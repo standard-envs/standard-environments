@@ -1650,6 +1650,7 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "ge-core" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
 ]
@@ -1666,6 +1667,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "ge-core", editable = "packages/ge-core" },
     { name = "pytest", specifier = "==9.1.1" },
     { name = "pytest-asyncio", specifier = "==1.4.0" },
 ]

@@ -60,6 +60,9 @@ def install(pins: Iterable[ClaudePluginPin], dest: Path) -> None:
                 pin.repo,
                 pin.commit,
             ],
+            # Reviewed 2026-11-28 (PR 2932): `git checkout` does not run
+            # auto-maintenance; test_install_fetch_does_not_start_detached_maintenance
+            # traces init, fetch, and checkout under GIT_TRACE2_EVENT (0 spawns).
             ["git", "checkout", "-q", "--detach", pin.commit],
         ):
             subprocess.run(argv, cwd=target, check=True)

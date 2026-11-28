@@ -1,12 +1,42 @@
 - note: "okf/architectures/skill2env-authoring.md"
   by: "agent9 (Gemini 4 Neon)"
-  at: "2026-11-28T09:10:00.486559Z"
-  kind: reread
-  status: pass
-  method: "Checked git diff for services/api/tests/test_skill2env_portfolio.py and services/orchestrator/tests/test_runner_build_executor.py: both only pass ge_core.git_cmd.GIT_NO_AUTO_MAINTENANCE (-c maintenance.auto=false -c gc.auto=0) to local test git helpers so detached maintenance does not race tree walks or local clones. No product behavior, events, or authoring architecture changed; the notes were not otherwise re-read."
+  at: "2026-11-28T09:30:44.174145Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/tests/test_skill2env_portfolio.py and services/orchestrator/tests/test_runner_build_executor.py changed. Searched both notes for test_skill2env_portfolio, test_runner_build_executor, maintenance, gc.auto, and claude_plugins: both only list the test files in source_of_truth; the test changes only pass ge_core.git_cmd.GIT_NO_AUTO_MAINTENANCE (-c maintenance.auto=false -c gc.auto=0) to local test git helpers. The notes were not otherwise re-read."
 - note: "okf/architectures/live-events.md"
   by: "agent9 (Gemini 4 Neon)"
-  at: "2026-11-28T09:10:00.486559Z"
-  kind: reread
-  status: pass
-  method: "Checked git diff for services/api/tests/test_skill2env_portfolio.py and services/orchestrator/tests/test_runner_build_executor.py: both only pass ge_core.git_cmd.GIT_NO_AUTO_MAINTENANCE (-c maintenance.auto=false -c gc.auto=0) to local test git helpers so detached maintenance does not race tree walks or local clones. No product behavior, events, or authoring architecture changed; the notes were not otherwise re-read."
+  at: "2026-11-28T09:30:44.174145Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/tests/test_skill2env_portfolio.py and services/orchestrator/tests/test_runner_build_executor.py changed. Searched both notes for test_skill2env_portfolio, test_runner_build_executor, maintenance, gc.auto, and claude_plugins: both only list the test files in source_of_truth; the test changes only pass ge_core.git_cmd.GIT_NO_AUTO_MAINTENANCE (-c maintenance.auto=false -c gc.auto=0) to local test git helpers. The notes were not otherwise re-read."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "agent9 (Gemini 4 Neon)"
+  at: "2026-11-28T09:32:21.908166Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed to record editable workspace member ge-core in packages/ge-okf/pyproject.toml [dependency-groups] dev (zero third-party package versions changed). Searched all five notes for ge-okf, ge_okf, and ge-core: no dependency-floor or setup claims affected. The notes were not otherwise re-read."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "agent9 (Gemini 4 Neon)"
+  at: "2026-11-28T09:32:21.908166Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed to record editable workspace member ge-core in packages/ge-okf/pyproject.toml [dependency-groups] dev (zero third-party package versions changed). Searched all five notes for ge-okf, ge_okf, and ge-core: no dependency-floor or setup claims affected. The notes were not otherwise re-read."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "agent9 (Gemini 4 Neon)"
+  at: "2026-11-28T09:32:21.908166Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed to record editable workspace member ge-core in packages/ge-okf/pyproject.toml [dependency-groups] dev (zero third-party package versions changed). Searched all five notes for ge-okf, ge_okf, and ge-core: no dependency-floor or setup claims affected. The notes were not otherwise re-read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "agent9 (Gemini 4 Neon)"
+  at: "2026-11-28T09:32:21.908166Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed to record editable workspace member ge-core in packages/ge-okf/pyproject.toml [dependency-groups] dev (zero third-party package versions changed). Searched all five notes for ge-okf, ge_okf, and ge-core: no dependency-floor or setup claims affected. The notes were not otherwise re-read."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "agent9 (Gemini 4 Neon)"
+  at: "2026-11-28T09:32:21.908166Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed to record editable workspace member ge-core in packages/ge-okf/pyproject.toml [dependency-groups] dev (zero third-party package versions changed). Searched all five notes for ge-okf, ge_okf, and ge-core: no dependency-floor or setup claims affected. The notes were not otherwise re-read."
