@@ -2394,6 +2394,11 @@ def test_a_judge_is_its_model_and_level_whatever_route_reaches_it() -> None:
         HAIKU_CLI_MEDIUM,
         {"REWARDKIT_JUDGE": "openai/byok/anthropic/claude-haiku-5-5"},
     )
+    # A provider whose platform and saved-key routes take different prefixes.
+    assert same_judge_selectors(
+        {"REWARDKIT_JUDGE": "openai/cheaperinference/m-1"},
+        {"REWARDKIT_JUDGE": "openai/byok/cheaperinference/m-1"},
+    )
 
 
 def test_another_vendor_or_an_unresolved_route_is_another_judge() -> None:

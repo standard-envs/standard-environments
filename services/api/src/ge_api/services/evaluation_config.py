@@ -337,10 +337,8 @@ def judge_identity(env: Mapping[str, str]) -> dict[str, str]:
 
 
 def _judge_model(backend: object, model: object) -> object:
-    """The model a judge record names as `<provider>/<slug>`, the provider row's own
-    Harbor prefix: a CLI judge's model, or the slug a routed or saved-key selector
-    names after its route prefix. Unresolved, it stays the record's backend and model.
-    """
+    """A judge's model as `<provider>/<slug>`: a CLI's model, or what a routed or
+    saved-key selector names after its route prefix; else its backend and model."""
     provider = (
         judge_provider_for_selector(backend) if isinstance(backend, str) else None
     )
@@ -354,12 +352,10 @@ def _judge_model(backend: object, model: object) -> object:
             route = provider.judge_route_prefix
         slug = (named or str(backend)).removeprefix(f"{route}/")
     if provider is None or not slug:
-        # Review 2026-11-28: an unknown route or a CLI naming no model keeps its old
-        # key, so it never reads as the task default or as another known judge.
+        # An unknown route or a CLI naming no model never reads as the task default.
         return ("unresolved", backend, model)
-    # Agy (`antigravity`) and OpenRouter keep their own prefix: their slugs spell a
-    # vendor's model differently (a tier suffix, dotted versions), so they never
-    # match that vendor's direct route; a different vendor never matches either.
+    # Agy and OpenRouter keep their own prefix: their slugs spell a vendor's model
+    # differently (tier suffix, dotted versions), so they never match its direct route.
     prefix = provider.harbor_model_prefix
     return f"{prefix}/{slug.removeprefix(f'{prefix}/')}"
 
@@ -367,8 +363,6 @@ def _judge_model(backend: object, model: object) -> object:
 def _judge_key(judge: Mapping[str, object]) -> tuple[object, object]:
     """A recorded judge as campaigns compare it: its model and level, where a record
     with no level reads as the level a judge naming none runs at now."""
-    # Principal ruling (2026-11-28): one judge is one model at one level; the CLI
-    # or API-key route that reached it (its backend) does not make it another judge.
     backend, model, effort = (
         judge.get(name) for name in ("backend", "model", "effort")
     )
