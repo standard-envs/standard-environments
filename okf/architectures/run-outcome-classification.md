@@ -2048,7 +2048,12 @@ uploaded, and `GET /analyses/{id}/files?after=&limit=` returns them a page at a 
 an analysis filed before rows existed is indexed from its manifest on its first read. The
 detail no longer lists files. Leaderboard rows carry `latest_analysis_id`, the ready analysis of the highest revision and then
 the newest upload, skipping an owner-only report because the board is one build for every
-viewer (every dataset leaderboard; a round whose only reports are owner-only links none), and the table's
+viewer (every dataset leaderboard; a round whose only reports are owner-only links none). Since
+report-input-trials (2026-11-28) it also skips a report over a trial that has left the public
+pool. The check is the clause round membership uses (`public_task_trial_clause`), applied to
+the trials the report recorded, or to the round's current members when it recorded none. A
+trial turned owner-only therefore moves the link to the next older report every viewer can
+open. The table's
 Analysis column links it to `/benchmarks/analyses/{id}`, which renders `SUMMARY.md`, each
 capability group's reports and `results.csv` as a filterable table; images in a report
 render as their alt text, so a published report cannot make a reader's browser fetch a URL,

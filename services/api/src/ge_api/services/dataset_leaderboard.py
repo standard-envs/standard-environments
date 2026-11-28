@@ -59,6 +59,11 @@ from ge_api.services.retained_metrics import (
 )
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_api.services.run_group_membership import group_job_membership
+from ge_api.services.run_group_visibility import (
+    recorded_inputs,
+    refused_recorded_input,
+    refused_round_member,
+)
 from ge_api.services.run_visibility import (
     HARBOR_RUN_KIND,
     pinned_version_of,
@@ -1294,8 +1299,13 @@ async def dataset_leaderboard(
         .where(
             Analysis.round_id == CompletedRound.round_id,
             Analysis.status == AnalysisStatus.READY,
-            # One build serves every viewer, so a writer-only report is skipped.
+            # One build serves every viewer, so it skips a writer-only report and one
+            # over a now-private trial it recorded (a member, when it recorded none).
             ~Analysis.owner_only,
+            ~refused_recorded_input(public_task_trial_clause()),
+            sa.or_(
+                recorded_inputs(), ~refused_round_member(public_task_trial_clause())
+            ),
         )
         .order_by(
             Analysis.round_revision.desc(),

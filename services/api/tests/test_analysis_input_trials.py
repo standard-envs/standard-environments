@@ -26,6 +26,8 @@ from test_analysis_input_privacy import (
 from test_custom_benchmark_rounds_api import _benchmark as _custom_benchmark
 from test_custom_benchmark_rounds_api import _group as _custom_group
 from test_dataset_reads_api import (
+    _run,
+    _score,
     _stored_round,
     two_publications,  # noqa: F401 (fixture)
 )
@@ -37,11 +39,15 @@ from ge_api.db.tables import (
     Analysis,
     AnalysisFile,
     AnalysisInputTrial,
+    CanonicalDatasetTask,
     CompletedRound,
+    Job,
     JobSubmission,
     RunGroup,
     RunGroupJob,
+    Task,
     Trial,
+    TrialReward,
 )
 from ge_api.services.analyses import record_input_trials
 from ge_api.services.run_group_visibility import (
@@ -90,6 +96,49 @@ async def _second_attempt(session, member_id: UUID) -> UUID:
     }
     values.update(trial_id=uuid4(), trial_name=f"{member.trial_name}-retry")
     session.add(Trial(**values))
+    await session.commit()
+    return values["trial_id"]
+
+
+async def _scored_sibling(session, member_id: UUID, task_id: UUID) -> UUID:
+    """A scored trial of a round member's job on *task_id*, outside the round's dataset,
+    counted in the job's inventory, as when a job ran more than the dataset's tasks."""
+    member = await session.get(Trial, member_id)
+    task = await session.get(Task, task_id)
+    assert member is not None and task is not None
+    values = {
+        attr.key: getattr(member, attr.key)
+        for attr in sa.inspect(Trial).mapper.column_attrs
+    }
+    values.update(
+        trial_id=uuid4(),
+        trial_name=f"{member.trial_name}-{task.name}",
+        task_id=task.task_id,
+        task_name=task.name,
+        task_digest=task.digest,
+    )
+    session.add(Trial(**values))
+    await session.execute(
+        sa.update(Job)
+        .where(Job.job_id == member.job_id)
+        .values(
+            n_total_trials=Job.n_total_trials + 1,
+            n_completed_trials=Job.n_completed_trials + 1,
+        )
+    )
+    await session.flush()
+    for reward in await session.scalars(
+        sa.select(TrialReward).where(TrialReward.trial_id == member_id)
+    ):
+        session.add(
+            TrialReward(
+                **{
+                    attr.key: getattr(reward, attr.key)
+                    for attr in sa.inspect(TrialReward).mapper.column_attrs
+                }
+                | {"trial_id": values["trial_id"]}
+            )
+        )
     await session.commit()
     return values["trial_id"]
 
@@ -164,6 +213,99 @@ async def test_a_round_report_hides_over_a_private_attempt_it_read_beyond_the_me
 
     await _mark_trial_private(session, attempt)
     assert not {ADMIN, STRANGER} & await _readers(client, analysis_id)
+
+
+async def test_the_board_links_the_newest_round_report_whose_recorded_trials_are_public(
+    client,
+    session,
+    users,
+    two_publications,  # noqa: F811 (the imported fixture)
+    tmp_path: Path,
+) -> None:
+    """One board build serves every viewer, so a newer report whose recorded sibling
+    trial turned private is skipped for the older one, which read only public trials."""
+    round_id, _job_id = await _round(session, two_publications["alpha"])
+    row = await session.get(CompletedRound, round_id)
+    assert row is not None
+    older = await _publish(client, f"round={round_id}", USER, tmp_path)
+    assert older.status_code == 201, older.text
+    elsewhere = await session.scalar(
+        sa.select(CanonicalDatasetTask.task_id).where(
+            CanonicalDatasetTask.dataset_id == two_publications["beta"]
+        )
+    )
+    sibling = await _scored_sibling(session, row.member_trial_ids[0], elsewhere)
+    newer = await _publish(client, f"round={round_id}", USER, tmp_path)
+    assert newer.status_code == 201, newer.text
+    await session.execute(
+        sa.update(Analysis)
+        .where(Analysis.analysis_id == UUID(newer.json()["analysis_id"]))
+        .values(created_at=Analysis.created_at + timedelta(minutes=5))
+    )
+    await session.commit()
+
+    async def linked() -> str:
+        """The report the board's completed round links, as a stranger reads it."""
+        board = await client.get(
+            f"/datasets/{two_publications['alpha']}/leaderboard",
+            headers=as_user(READER),
+        )
+        assert board.status_code == 200, board.text
+        return board.json()["items"][0]["latest_analysis_id"]
+
+    assert await linked() == newer.json()["analysis_id"]
+    await _mark_trial_private(session, sibling)
+    assert await linked() == older.json()["analysis_id"]
+
+
+async def test_the_board_drops_a_report_that_recorded_nothing_over_a_private_member(
+    client,
+    session,
+    users,
+    two_publications,  # noqa: F811 (the imported fixture)
+    tmp_path: Path,
+) -> None:
+    """A later run refills a private member's slot, so the round stays complete, and
+    until the sweep a report that recorded nothing is checked on the round's members."""
+    round_id, _job_id = await _round(session, two_publications["alpha"])
+    row = await session.get(CompletedRound, round_id)
+    assert row is not None
+    member_id = row.member_trial_ids[0]
+    published = await _publish(client, f"round={round_id}", USER, tmp_path)
+    assert published.status_code == 201, published.text
+    analysis_id = published.json()["analysis_id"]
+    await session.execute(
+        sa.delete(AnalysisInputTrial).where(
+            AnalysisInputTrial.analysis_id == UUID(analysis_id)
+        )
+    )
+    member = await session.get(Trial, member_id, populate_existing=True)
+    assert member is not None
+    task = await session.get(Task, member.task_id)
+    assert task is not None
+    refill = await _run(session, task, status=RunStatus.SUCCEEDED)
+    await _score(
+        session,
+        refill,
+        task,
+        seed="refill",
+        config_version="1.0.0",
+        finished_at=member.finished_at + timedelta(minutes=1),
+    )
+    await session.commit()
+
+    async def linked() -> str | None:
+        """The report the board's completed round links, as a stranger reads it."""
+        board = await client.get(
+            f"/datasets/{two_publications['alpha']}/leaderboard",
+            headers=as_user(READER),
+        )
+        assert board.status_code == 200, board.text
+        return board.json()["items"][0]["latest_analysis_id"]
+
+    assert await linked() == analysis_id
+    await _mark_trial_private(session, member_id)
+    assert await linked() is None
 
 
 async def test_an_upload_at_an_older_round_revision_is_refused_and_records_nothing(

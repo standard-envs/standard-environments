@@ -454,6 +454,21 @@ def refused_recorded_input(readable: sa.ColumnElement[bool]) -> sa.Exists:
     )
 
 
+def refused_round_member(readable: sa.ColumnElement[bool]) -> sa.Exists:
+    """Whether a current member trial of the `CompletedRound` row is refused by
+    *readable*, the check a round report that recorded no inputs gets."""
+    from ge_api.db.tables import CompletedRound
+
+    return (
+        sa.exists()
+        .where(
+            Trial.trial_id == sa.any_(CompletedRound.member_trial_ids),
+            readable.is_not(True),
+        )
+        .correlate(CompletedRound)
+    )
+
+
 def shared_analysis(principal: Principal) -> sa.ColumnElement[bool]:
     """A report is shared through its group or every execution job it names, while the
     reader can open each trial it recorded or, with none recorded, the group's."""

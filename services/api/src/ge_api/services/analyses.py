@@ -50,6 +50,7 @@ from ge_api.services.run_group_visibility import (
     group_trialless_jobs_readable_to,
     recorded_inputs,
     refused_recorded_input,
+    refused_round_member,
     shared_analysis,
     submitter_evidence_readable_for_retry,
 )
@@ -213,14 +214,10 @@ async def _rounds_reading_hidden(
     wanted = set(round_ids)
     if not wanted:
         return set()
-    member = sa.exists().where(
-        Trial.trial_id == sa.any_(CompletedRound.member_trial_ids),
-        readable.is_not(True),
-    )
     return set(
         await session.scalars(
             sa.select(CompletedRound.round_id).where(
-                CompletedRound.round_id.in_(wanted), member
+                CompletedRound.round_id.in_(wanted), refused_round_member(readable)
             )
         )
     )
