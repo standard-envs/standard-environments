@@ -1,0 +1,6 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t67-docstrings"
+  at: "2026-11-28T21:30:17.890464Z"
+  kind: reread
+  status: pass
+  method: "Reread the start-route passages (lines 320-327 on PipelineBlocked 409, the T67 one-unfinished-run 409 pipeline_run_active and dispatch failures, and line 1039 on the owner-only 403) against routers/dataset_pipelines.py create_dataset_pipeline_run. The change adds only a docstring restating those responses (202, 403, 404, 409 blocked or unfinished run, 503), so the note needs no edit. Other sections not reread."
