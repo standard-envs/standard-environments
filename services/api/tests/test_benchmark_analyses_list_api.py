@@ -626,7 +626,7 @@ async def test_analysis_create_and_delete_notify_benchmark_analyses_subject(
     from sqlalchemy.ext.asyncio import async_sessionmaker
     from test_live_changes import _heard, _sent
 
-    from ge_api.services.analyses import store_analysis, target_spec
+    from ge_api.services.analyses import resolve_target, store_analysis, target_spec
     from ge_api.services.analysis_deletion import (
         delete_analysis,
         preview_analysis_deletion,
@@ -660,18 +660,24 @@ async def test_analysis_create_and_delete_notify_benchmark_analyses_subject(
         await writer.commit()
 
         subject = f"benchmark_analyses:{benchmark.benchmark_id}"
+        # Built while the rows are loaded: an upload's rollback expires them.
+        group_spec = target_spec(round_id=None, group_id=group.group_id, job_ids=[])
+        jobs_spec = target_spec(round_id=None, group_id=None, job_ids=[job.job_id])
         async with _heard(isolated_engine) as heard:
             # 1. Run-group analysis uploaded by OWNER -> notifies benchmark subject.
             group_row = await store_analysis(
                 writer,
                 storage,
-                target_spec(round_id=None, group_id=group.group_id, job_ids=[]),
+                group_spec,
                 _body(),
                 principal=owner,
                 producer="test@1.0",
                 model=None,
                 revision=None,
                 key_prefix="ge_",
+                started=await resolve_target(
+                    writer, group_spec, owner, finished_only=True
+                ),
             )
             assert subject in await _sent(writer, heard)
 
@@ -679,13 +685,16 @@ async def test_analysis_create_and_delete_notify_benchmark_analyses_subject(
             jobs_row = await store_analysis(
                 writer,
                 storage,
-                target_spec(round_id=None, group_id=None, job_ids=[job.job_id]),
+                jobs_spec,
                 _body(),
                 principal=owner,
                 producer="test@1.0",
                 model=None,
                 revision=None,
                 key_prefix="ge_",
+                started=await resolve_target(
+                    writer, jobs_spec, owner, finished_only=True
+                ),
             )
             assert subject in await _sent(writer, heard)
 
@@ -696,7 +705,9 @@ async def test_analysis_create_and_delete_notify_benchmark_analyses_subject(
             )
             assert subject in await _sent(writer, heard)
 
-            # 4. Deleting the run-group analysis -> notifies benchmark.
+            # 4. Deleting the run-group analysis -> notifies benchmark. The jobs
+            # upload's rollback expired the row, so it is read again, as the route does.
+            await writer.refresh(group_row)
             group_preview = await preview_analysis_deletion(writer, group_row, owner)
             await delete_analysis(
                 writer, group_row, owner, group_preview.preview_token, None
@@ -763,7 +774,7 @@ async def test_launch_finish_and_round_report_notify_benchmark_analyses(
     from ge_api.analysis_targets import PluginLaunch
     from ge_api.db.tables import PluginSettings, UserCredential
     from ge_api.services import plugin_runs
-    from ge_api.services.analyses import store_analysis, target_spec
+    from ge_api.services.analyses import resolve_target, store_analysis, target_spec
     from ge_api.services.plugin_results import file_plugin_result
     from ge_api.settings import ApiSettings
     from ge_api.testing import seed_dev_users
@@ -892,17 +903,21 @@ async def test_launch_finish_and_round_report_notify_benchmark_analyses(
             assert bm_subject in await _sent(writer, heard)
 
             # 3. Storing a round report emits benchmark_analyses:<dataset_id>.
+            round_spec = target_spec(
+                round_id=completed_round.round_id, group_id=None, job_ids=[]
+            )
             await store_analysis(
                 writer,
                 storage,
-                target_spec(
-                    round_id=completed_round.round_id, group_id=None, job_ids=[]
-                ),
+                round_spec,
                 _body(),
                 principal=admin,
                 producer="test@1.0",
                 model=None,
                 revision=None,
                 key_prefix="ge_",
+                started=await resolve_target(
+                    writer, round_spec, admin, finished_only=True
+                ),
             )
             assert ds_subject in await _sent(writer, heard)
