@@ -597,3 +597,15 @@ it("suppresses the retry-state error banner when controller retry-state returns 
   expect(screen.queryByText(/Run-group retry state request failed/)).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+it("subscribes stored withheld rows to run_group live events while REST is pending", async () => {
+  installFakeEventSource();
+  vi.spyOn(zeroReads, "useZeroRunGroupList").mockReturnValue([withheldSummary()]);
+  const fetch = vi.fn(() => new Promise<Response>(() => {}));
+  vi.stubGlobal("fetch", fetch);
+  const { Wrapper } = liveWrapper();
+  const view = renderHook(() => useRunGroups(VIEWER, SOURCE, { limit: 50, offset: 0 }), { wrapper: Wrapper });
+  await waitFor(() => expect(view.result.current.data?.items[0]?.groupId).toBe(GROUP_ID));
+  expect(streamSubjects()).toContain(SUBJECT);
+  view.unmount();
+});

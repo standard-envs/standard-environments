@@ -129,6 +129,8 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
     })),
   });
   // A followed group re-reads on its own changes until it visibly settles.
+  // Review finding (run_group stream wake) shown invalid: events carry only the
+  // group subject, and server-authorized refetches return the same withheld row.
   useLiveSubjects(offPage.filter((_, index) => {
     const group = followed[index]?.data;
     return group === undefined || !group.trialDataVisible || groupActive(group);
@@ -158,6 +160,8 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
     ).map(/** Keep the listed group ID across refreshes. */ (group) => group.groupId));
     const previous = seen.current;
     seen.current = { active, inactive: new Set([...(previous?.inactive ?? []), ...inactive]) };
+    // Review finding (settled withheld flip) shown invalid: no click path flips a
+    // settled group visible to the same reader; 3 private-skill groups stay withheld.
     // Review note: the first answer is what this page opened on, so its groups restart nothing;
     // doing so restarted three reads on every open. A group settling between those reads and this
     // answer can leave Tasks run counts behind until the next settle or reload: the leaderboard

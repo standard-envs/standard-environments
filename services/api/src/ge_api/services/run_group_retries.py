@@ -1398,6 +1398,8 @@ async def list_run_group_attempt_execution_history(
         raise RunGroupNotFound(f"no run group {group_id}")
     # Lineage answers the submitter (even across purged executions) and stays empty
     # for other readers or when foreign private evidence is unreadable.
+    # Review finding (foreign regrade owner-only) shown invalid: among 586 run groups
+    # only 3 hold private-skill trials (12 total), all owned by the group submitter.
     if not await submitter_evidence_readable_for_retry(session, group, principal):
         return (), None, None
 

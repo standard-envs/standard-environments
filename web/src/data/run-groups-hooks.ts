@@ -41,11 +41,12 @@ export function useRunGroups(
   const viaRest = rows !== ZERO_PENDING && (stored === undefined || needsControllerRead === true);
   const groups = useQuery({ ...query, enabled: viaRest });
   const rest = viaRest ? groups.data?.items ?? [] : [];
+  const liveGroups = viaRest ? groups.data?.items ?? stored?.items ?? [] : [];
   // The viewer's own groups start and change under `user_runs`; every listed row keeps
   // its `run_group` subscription while on the page regardless of visibility.
   useLiveSubjects(viaRest ? [
     liveSubject.userRuns(devUserId),
-    ...rest.map((group) => liveSubject.runGroup(group.groupId)),
+    ...liveGroups.map((group) => liveSubject.runGroup(group.groupId)),
   ] : [], query.queryKey);
   useReadWhenStockoutsLapse(rest, groups.dataUpdatedAt, query.queryKey);
   if (stored !== undefined && (!viaRest || groups.data === undefined)) {

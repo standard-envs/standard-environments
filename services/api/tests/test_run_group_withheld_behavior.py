@@ -176,6 +176,25 @@ async def test_a_shared_reader_gets_only_the_withheld_lineage_marker(
     assert allowed.json()["total"] == 1
 
 
+async def test_readable_empty_lineage_stays_visible_with_zero_total(
+    client, session, users
+) -> None:
+    """An authorized group with no executions reports visible empty lineage."""
+    _, group, _ = await _public_benchmark(session)
+    await session.flush()
+    response = await client.get(
+        f"/run-groups/{group.group_id}/lineage", headers=as_user(USER)
+    )
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "items": [],
+        "total": 0,
+        "limit": 50,
+        "next_cursor": None,
+        "trial_data_visible": True,
+    }
+
+
 @pytest.mark.parametrize(
     "returned_fork", [False, True], ids=["direct", "returned-fork"]
 )
