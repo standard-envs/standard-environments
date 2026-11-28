@@ -54,3 +54,10 @@
   status: pass
   method: "Re-read the reset bullets against dataset_activities.py _update: a refused terminal write returns, any other refused write raises pipeline_run_stage_passed or pipeline_run_finished."
   details: "A replay of only the finishing write is a no-op success."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t44-stage-order"
+  at: "2026-11-28T07:45:05.782771Z"
+  kind: reread
+  status: pass
+  method: "Re-read the run-write sentences, the Terminal handling paragraph and the stage vocabulary against run_write_rule and DATASET_PIPELINE_STAGES (ge_api/db/tables/dataset_pipelines.py), dataset_activities.py _update, and ge_api/services/dataset_pipelines.py _write_run, start_run and request_cancel; the five API race tests pass here."
+  details: "Stage vocabulary gains classify; mark_failed and mark_cancelled land only on an unfinished run; a failed dispatch stays unfinished."

@@ -327,12 +327,10 @@ async def start_run(
             await workflow.cancel(workflow_id=started_workflow_id)
             raise RuntimeError("workflow identity mismatch")
     except Exception as exc:
+        # Not final: Temporal may have accepted the start, and its worker may still
+        # take the run on to its own result.
         await _write_run(
-            session,
-            run,
-            status="failed",
-            error_code="workflow_dispatch_failed",
-            finished_at=sa.func.now(),
+            session, run, status="failed", error_code="workflow_dispatch_failed"
         )
         raise PipelineWorkflowDispatchFailed(str(exc)) from exc
     return run
@@ -382,7 +380,8 @@ async def request_cancel(
     except Exception as exc:
         # The worker may have won the race and completed while Temporal was
         # answering. Its terminal projection remains authoritative.
-        if not await _write_run(
+        await session.refresh(run)
+        if run.status in _TERMINAL_RUN_STATUSES or not await _write_run(
             session,
             run,
             status="cancel_requested",

@@ -2998,9 +2998,8 @@ class _SqliteSession:
 
 @pytest.fixture
 def run_table(monkeypatch: pytest.MonkeyPatch):
-    """Store one run in an in-memory SQLite copy of its table for the activities.
-    Sequential writes cover concurrent Postgres writers: the rule is the UPDATE's
-    WHERE, and under READ COMMITTED a waiting UPDATE re-checks it on the new row."""
+    """Store one run in an in-memory SQLite copy of its table for the activities;
+    Postgres re-checks a waiting UPDATE's WHERE on the new row under READ COMMITTED."""
     table = DatasetPipelineRun.__table__
     names = ("run_id", "stage", "status", "finished_at", "task_total")
     names += ("publication_dataset_id", "error_code", "error_detail")

@@ -439,7 +439,7 @@ async def _finish_run(session: AsyncSession, run_id: UUID, **values: object) -> 
     await session.execute(
         sa.update(DatasetPipelineRun)
         .where(DatasetPipelineRun.run_id == run_id)
-        .values(finished_at=sa.func.now(), **values)
+        .values(**{"finished_at": sa.func.now(), **values})
         .execution_options(synchronize_session=False)
     )
     await session.commit()
@@ -472,23 +472,30 @@ async def test_a_cancel_racing_a_finishing_run_leaves_its_result(
     assert run.finished_at is not None
 
 
-async def test_a_cancel_whose_dispatch_fails_after_the_run_finished_returns_it(
-    session, users
+@pytest.mark.parametrize("finished", [True, False])
+async def test_a_cancel_whose_dispatch_fails_after_the_run_failed_returns_it(
+    session, users, finished
 ) -> None:
+    """A run that failed while the cancel was in flight keeps its failure, whether the
+    worker finished it or a failed dispatch left it without `finished_at`."""
     run = await _started_run(session, users["admin"])
 
-    class FinishingThenFailingClient(CancellingWorkflowClient):
+    class FailingThenRefusingClient(CancellingWorkflowClient):
+        """Fails the run, then fails the cancel's dispatch."""
+
         async def cancel(self, *, workflow_id: str) -> None:
+            """Commit the run's failure, then raise as Temporal would."""
             await _finish_run(
                 self.session,
                 run.run_id,
                 status="failed",
                 error_code="workflow_dispatch_failed",
+                finished_at=sa.func.now() if finished else None,
             )
             raise RuntimeError("temporal unavailable")
 
     returned = await request_cancel(
-        session, FinishingThenFailingClient(session=session), run_id=run.run_id
+        session, FailingThenRefusingClient(session=session), run_id=run.run_id
     )
 
     assert (returned.status, returned.error_code) == (
@@ -500,13 +507,17 @@ async def test_a_cancel_whose_dispatch_fails_after_the_run_finished_returns_it(
 async def test_a_dispatch_failure_after_the_run_finished_leaves_its_result(
     session, users
 ) -> None:
+    """A start whose reply fails after the worker finished the run keeps that result."""
     entry = _admitted_entry("example/ready", manifest="ready/tasks/dataset.toml")
     await replace_catalog_snapshot(session, _snapshot(entry))
     definition = await session.scalar(sa.select(DatasetPipelineDefinition))
     assert definition is not None
 
     class FinishingThenFailingClient(RecordingWorkflowClient):
+        """Finishes the run, then fails the start's reply."""
+
         async def start(self, *, run_id: UUID, **kwargs: object) -> str:
+            """Commit the run's success, then raise as a late Temporal reply would."""
             await _finish_run(session, run_id, status="succeeded", stage="complete")
             raise RuntimeError("temporal answered too late")
 
@@ -669,7 +680,6 @@ async def test_start_route_dispatch_failure_returns_stable_service_error(
     assert run is not None
     assert run.status == "failed"
     assert run.error_code == "workflow_dispatch_failed"
-    assert run.finished_at is not None, "a failed dispatch finishes the run"
     with pytest.raises(PipelineRunTerminal):
         await request_cancel(
             session, CancellingWorkflowClient(session=session), run_id=run.run_id
