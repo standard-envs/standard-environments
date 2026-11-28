@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 from argparse import Namespace
 from collections.abc import Callable, Iterator
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -206,6 +207,32 @@ esac
     ]
 
 
+def test_restore_refuses_missing_python3_before_creating_database(
+    tmp_path: Path,
+) -> None:
+    """Missing python3 fails upfront before creating the target database."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for tool in ("awk", "basename", "bash", "mkdir", "mktemp", "rm"):
+        resolved = shutil.which(tool)
+        assert resolved is not None, f"missing host tool {tool}"
+        (bin_dir / tool).symlink_to(resolved)
+    for tool in ("psql", "pg_restore"):
+        (bin_dir / tool).write_text(FAKE)
+        (bin_dir / tool).chmod(0o755)
+    dump = tmp_path / "night.dump"
+    dump.write_bytes(b"PGDMP")
+    env = {
+        "HOME": str(tmp_path),
+        "PATH": str(bin_dir),
+        "FAKE_LOG": str(tmp_path / "calls"),
+    }
+    done = _restore(env, str(dump), "ge_test_missing_py")
+    assert done.returncode == 2
+    assert "python3" in done.stderr
+    assert not (tmp_path / "calls").exists()
+
+
 @pytest.mark.parametrize("name", ["ge", "postgres", "ge_test", "ge_test_x; drop"])
 def test_anything_but_a_ge_test_database_is_refused(
     tools: dict[str, str], tmp_path: Path, name: str
@@ -268,11 +295,12 @@ def _start_cluster(
     root: Path,
     extra_options: str = "",
     pick_port: Callable[[], int] = _pick_port,
-    max_attempts: int = 5,
 ) -> int:
     """Start a temporary PostgreSQL cluster, retrying if a chosen port is busy."""
+    # PostgreSQL rejects port 0 (range 1..65535), so retry distinct busy ports uncapped.
     log_path = root / "server.log"
-    for attempt in range(max_attempts):
+    failed_ports: set[int] = set()
+    while True:
         port = pick_port()
         log_path.unlink(missing_ok=True)
         opts = f"-h 127.0.0.1 -p {port} -k {root}"
@@ -285,7 +313,8 @@ def _start_cluster(
         )
         if result.returncode == 0:
             return port
-        if attempt + 1 < max_attempts and _port_in_use(log_path):
+        if port not in failed_ports and _port_in_use(log_path):
+            failed_ports.add(port)
             continue
         detail = (
             log_path.read_text(errors="replace") if log_path.exists() else result.stderr
@@ -293,22 +322,24 @@ def _start_cluster(
         raise subprocess.CalledProcessError(
             result.returncode, result.args, output=result.stdout, stderr=detail
         )
-    raise AssertionError("unreachable")
 
 
 def test_start_cluster_retries_when_selected_port_is_taken() -> None:
-    """Cluster startup retries with a fresh port when the first chosen port is busy."""
+    """Cluster startup retries past busy ports without an arbitrary attempt cap."""
     if not all(shutil.which(tool) for tool in ("initdb", "pg_ctl")):
         pytest.skip("needs PostgreSQL server tools")
     cache = Path.home() / ".cache" / "ge-db-restore-tests"
     cache.mkdir(parents=True, exist_ok=True)
     with (
         tempfile.TemporaryDirectory(prefix="port-retry-", dir=cache) as folder,
-        socket.socket() as blocker,
+        ExitStack() as stack,
     ):
-        blocker.bind(("127.0.0.1", 0))
-        blocker.listen(1)
-        busy_port = int(blocker.getsockname()[1])
+        busy_ports: list[int] = []
+        for _ in range(6):
+            blocker = stack.enter_context(socket.socket())
+            blocker.bind(("127.0.0.1", 0))
+            blocker.listen(1)
+            busy_ports.append(int(blocker.getsockname()[1]))
         root = Path(folder)
         data = root / "data"
         pwfile = root / "pw"
@@ -328,19 +359,17 @@ def test_start_cluster_retries_when_selected_port_is_taken() -> None:
             check=True,
             capture_output=True,
         )
-        first = True
+        pending = list(busy_ports)
 
         def pick() -> int:
-            """Return the held busy port first, then fresh ephemeral ports."""
-            nonlocal first
-            if first:
-                first = False
-                return busy_port
+            """Return the held busy ports first, then fresh ephemeral ports."""
+            if pending:
+                return pending.pop(0)
             return _pick_port()
 
         port = _start_cluster(data, root, pick_port=pick)
         try:
-            assert port != busy_port
+            assert port not in busy_ports
         finally:
             subprocess.run(
                 ["pg_ctl", "-D", str(data), "-w", "stop", "-m", "fast"],
@@ -632,4 +661,77 @@ def test_statement_statistics_install_and_downgrade(
             )
     finally:
         ge_engine.dispose()
+        engine.dispose()
+
+
+def test_statement_statistics_preserves_existing_schema_installation(
+    extension_archive: ExtensionArchive,
+) -> None:
+    """Upgrade and downgrade leave pg_stat_statements untouched outside query_stats."""
+    name = f"{extension_archive.stem}_preinstalled"
+    server = (
+        f"postgresql://postgres:{extension_archive.password}"
+        f"@127.0.0.1:{extension_archive.port}"
+    )
+    subprocess.run(
+        [
+            "psql",
+            f"{server}/postgres",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-c",
+            f'CREATE DATABASE "{name}"',
+        ],
+        check=True,
+        capture_output=True,
+    )
+    url = (
+        f"postgresql+psycopg://postgres:{extension_archive.password}"
+        f"@127.0.0.1:{extension_archive.port}/{name}"
+    )
+    api = ROOT / "services/api"
+    config = Config(str(api / "alembic.ini"))
+    config.set_main_option("script_location", str(api / "migrations"))
+    config.set_main_option("sqlalchemy.url", url)
+    config.cmd_opts = Namespace(x=[f"url={url}"])
+    engine = sa.create_engine(url)
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("CREATE EXTENSION pg_stat_statements WITH SCHEMA public")
+            )
+            before_oid = connection.scalar(
+                sa.text(
+                    "SELECT oid FROM pg_extension WHERE extname = 'pg_stat_statements'"
+                )
+            )
+        assert before_oid is not None
+        command.upgrade(config, "a42c9d3b761e")
+        with engine.connect() as connection:
+            row = connection.execute(
+                sa.text(
+                    "SELECT e.oid, n.nspname, "
+                    "EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'query_stats') "
+                    "FROM pg_extension e "
+                    "JOIN pg_namespace n ON n.oid = e.extnamespace "
+                    "WHERE e.extname = 'pg_stat_statements'"
+                )
+            ).one()
+            assert (row[0], row[1], bool(row[2])) == (before_oid, "public", False)
+        command.downgrade(config, "8a4841b9ac79")
+        with engine.connect() as connection:
+            row = connection.execute(
+                sa.text(
+                    "SELECT e.oid, n.nspname "
+                    "FROM pg_extension e "
+                    "JOIN pg_namespace n ON n.oid = e.extnamespace "
+                    "WHERE e.extname = 'pg_stat_statements'"
+                )
+            ).one()
+            assert (row[0], row[1]) == (before_oid, "public")
+            assert (
+                connection.scalar(sa.text("SELECT version_num FROM alembic_version"))
+                == "8a4841b9ac79"
+            )
+    finally:
         engine.dispose()

@@ -16,6 +16,12 @@ if [[ ! "${name}" =~ ^ge_test_[a-z0-9_]+$ ]]; then
   exit 2
 fi
 [[ -f "${dump}" ]] || { echo "restore.sh: no dump at ${dump}" >&2; exit 2; }
+for tool in psql pg_restore awk python3; do
+  command -v "${tool}" >/dev/null 2>&1 || {
+    echo "restore.sh: ${tool} is required on PATH" >&2
+    exit 2
+  }
+done
 
 mkdir -p "${HOME}/.cache/ge-db-restore"
 work="$(mktemp -d "${HOME}/.cache/ge-db-restore/toc.XXXXXX")"
@@ -30,6 +36,7 @@ psql "${server}/postgres" -XAt -v ON_ERROR_STOP=1 -c "
   WHERE NOT r.rolsuper AND v.superuser AND NOT v.trusted
 " 3<&- >"${work}/untrusted"
 pg_restore --list <&3 >"${work}/all"
+python3 -c 'import os; os.lseek(3, 0, 0)'
 # Review finding (TOC field offset) shown invalid: active pg_restore --list rows omit
 # leading `;` (e.g. `2; 3079 16400 EXTENSION - name`), so type is $4 and name is $6/$7.
 awk '
@@ -40,7 +47,6 @@ awk '
 ' "${work}/untrusted" "${work}/all" >"${work}/selected"
 
 psql "${server}/postgres" -v ON_ERROR_STOP=1 -qc "create database ${name}" 3<&-
-python3 -c 'import os; os.lseek(3, 0, 0)'
 pg_restore --dbname="${server}/${name}" --no-owner --no-acl --exit-on-error \
   --use-list="${work}/selected" <&3
 exec 3<&-
