@@ -833,8 +833,8 @@ def test_run_setup_web_search_sentence_follows_the_pinned_harnesses():
 
 
 def test_retry_guide_states_the_taskless_regrade_fallback():
-    """The Regrade paragraph grades a taskless kept trial against its original trial's
-    newest runnable version, and names the stored-bundle refusal the preview applies."""
+    """The Regrade paragraph grades a run against its original trial's task, the newest
+    benchmark version the owner may run, and names the stored-bundle refusal."""
     from ge_api.services.regrade import NO_STORED_BUNDLE
 
     text = _inline(
@@ -842,8 +842,12 @@ def test_retry_guide_states_the_taskless_regrade_fallback():
     )
 
     assert "never recorded on it or on the original trial" not in text
-    assert '"no task None" when neither trial has one' in text
-    assert "graded against the newest version of that task the owner may run" in text
+    assert '"no task None" when the original trial has none' in text
+    assert (
+        "the newest version of its task in the run's benchmark that the run's owner "
+        "may run" in text
+    )
+    assert "a newer version outside the benchmark, even the owner's own" in text
     assert f"task cannot be regraded: {NO_STORED_BUNDLE}" in text
 
 

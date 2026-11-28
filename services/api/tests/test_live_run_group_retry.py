@@ -141,6 +141,9 @@ RETRY_FIXED: dict[str, dict[str, str]] = {
         "digest": "a task row is one version: no writer changes its identity",
         "archive_digest": "its one later writer (`bundle_restore`) re-stores the "
         "same verified bytes, so a Regrade refusal reads the same `task.toml`",
+        "runtime_has_explicit_steps": "set from the version's `task.toml` when it is "
+        "stored; the submit index, `_refresh_indexed` and the runtime backfill derive "
+        "it again from the same bytes, so only a new `RUNTIME_INDEX_REVISION` moves it",
     },
     "canonical_dataset_tasks": {
         "row": "a publish inserts a new dataset's members; nothing updates them"

@@ -107,8 +107,8 @@ def _terminal_worker(order, outcome_status):
         runner_image_held_at=None,
         runner_image_retry_at=None,
         due_at=None,
-        # An agent run, as `JobSubmission.replaces_grade` reads for no grading_purpose.
-        replaces_grade=False,
+        # An agent run regrades no trial.
+        retry_of_trial_id=None,
     )
     # A poll looks at a row Harbor has not yet reported finished.
     session.get.return_value = SimpleNamespace(

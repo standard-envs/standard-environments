@@ -2503,8 +2503,8 @@ async def retry_grading_job(
     choices = await regrade_task_choices(
         session, trial, principal=principal, storage=storage
     )
-    # A counted regrade grades the latest version, no matter what (principal, Oct 31),
-    # a run group's slot included; a named version or an added grade pins one.
+    # A counted regrade grades the latest version, no matter what (principal, Oct 31);
+    # a run group's slot names its benchmark's newest, and an added grade pins one.
     if task_id is None and purpose == REPLACE_GRADING:
         choice = await latest_regrade_choice(session, choices, principal)
     else:

@@ -4,7 +4,6 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.exc import IntegrityError
 from test_benchmark_sharing_forks import _shared_parent
 from test_forks_api import FORKER, STRANGER
 from test_run_groups_api_regrade import _fail, _keep_trial
@@ -99,21 +98,8 @@ async def test_external_successor_regrade_cannot_enter_pinned_group_projection(
         sa.select(RunGroupAttemptSlot).where(RunGroupAttemptSlot.group_id == group_id)
     )
     slot_id = slot.slot_id
-    with pytest.raises(IntegrityError) as rejected:
-        async with session.begin_nested():
-            session.add(
-                RunGroupAttemptExecution(
-                    slot_id=slot_id,
-                    group_id=group_id,
-                    task_id=task_id,
-                    attempt_number=1,
-                    job_id=external_id,
-                    predecessor_attempt_number=0,
-                    predecessor_job_id=source_id,
-                )
-            )
-            await session.flush()
-    assert "job_id, task_id" in str(rejected.value)
+    # Migration b4d81f3c6e27 dropped the `(job_id, task_id)` key this once inserted
+    # against; the pinned regrade below holds that no private version reaches the slot.
     assert (
         await client.get(f"/jobs/{external_id}", headers=as_user(STRANGER))
     ).status_code == 404

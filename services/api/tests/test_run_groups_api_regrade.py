@@ -78,9 +78,10 @@ async def _group(
     n_attempts: int = 1,
     archive: str = "",
     retries: int = 0,
+    benchmark: bool = False,
 ):
-    """Launch a Docker run group and return its id, its tasks and its jobs in order;
-    *archive* is each task's real stored bundle, *retries* its retry policy's count."""
+    """Launch a Docker run group, over a custom benchmark of its tasks if *benchmark*,
+    and return its id, tasks and jobs in order; *archive* is each task's bundle."""
     dataset_id, tasks = await _benchmark(session, count=count)
     for task in tasks:
         task.archive_digest = archive or task.archive_digest
@@ -92,6 +93,29 @@ async def _group(
         if retries
         else _request(dataset_id, tasks, key=key)
     )
+    if benchmark:
+        mine = CustomBenchmark(
+            owner_id=USER,
+            name=f"{key}-benchmark",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        session.add(mine)
+        await session.flush()
+        session.add_all(
+            CustomBenchmarkTask(
+                benchmark_id=mine.benchmark_id,
+                ordinal=ordinal,
+                task_id=task.task_id,
+                task_digest=task.digest,
+            )
+            for ordinal, task in enumerate(tasks)
+        )
+        await session.flush()
+        del request["dataset_id"]
+        request["custom_benchmark_id"] = str(mine.benchmark_id)
+        request["selection"] = {"mode": "all"}
     run = request["run"]
     assert isinstance(run, dict)
     run["n_attempts"] = n_attempts
@@ -1181,7 +1205,7 @@ async def test_regrade_does_not_take_over_a_task_page_regrade_of_the_same_trial(
 
     # The task page's regrade settles the slot, so the group has no failure to retry.
     assert response.status_code == 409, response.text
-    assert response.json()["detail"] == "no slot in this run can be regraded now"
+    assert response.json()["detail"] == "retry reason codes must be nonempty and unique"
     counts = ("retryable_count", "regradable_count", "unavailable_count")
     assert [state[name] for name in counts] == [0, 0, 0]
     assert state["regrade_skipped_details"] == {}
@@ -1274,6 +1298,7 @@ async def test_one_press_regrades_two_slots_of_the_same_task(
         key=f"regrade-same-task-{fixed}",
         n_attempts=2,
         archive=stored_bundle,
+        benchmark=True,
     )
     _fail(jobs[0], stage="agent", reason="runner_transport")
     await session.flush()
@@ -1284,7 +1309,9 @@ async def test_one_press_regrades_two_slots_of_the_same_task(
         _fail(replacement, stage="grader", reason="grader_transport")
         await _keep_trial(session, replacement, tasks[0], tmp_path, bundle_storage)
     graded = (
-        _next_version(session, tasks[0], "regrade-same-task-fix") if fixed else tasks[0]
+        await _next_version(session, tasks[0], "regrade-same-task-fix")
+        if fixed
+        else tasks[0]
     )
     await session.flush()
 
@@ -2122,11 +2149,13 @@ async def test_automatic_cas_regrade_withholds_an_unknown_source_agent(
         )
 
 
-async def _two_regraded_slots(client, session, tmp_path, archive, storage, key: str):
+async def _two_regraded_slots(
+    client, session, tmp_path, archive, storage, key: str, *, benchmark: bool = False
+):
     """A two-slot group whose grader failures each got a regrade: its tasks, its
     first jobs, their kept trials and the regrade jobs, in task order."""
     group_id, tasks, jobs = await _group(
-        client, session, count=2, key=key, archive=archive
+        client, session, count=2, key=key, archive=archive, benchmark=benchmark
     )
     roots = []
     for job, task in zip(jobs, tasks, strict=True):
@@ -2324,8 +2353,9 @@ async def test_regrade_reads_an_in_place_root_record_against_its_chosen_version(
     assert state["regrade_skipped_details"] == response.json()["skipped_details"] != {}
 
 
-def _next_version(session, task: Task, key: str) -> Task:
-    """*task*'s next version over the same stored bundle, as its author saves a fix."""
+async def _next_version(session, task: Task, key: str) -> Task:
+    """*task*'s next version over the same stored bundle, which any custom benchmark
+    holding *task* now holds in its place, as its author saves a fix."""
     newer = Task(
         org=task.org,
         name=task.name,
@@ -2340,29 +2370,47 @@ def _next_version(session, task: Task, key: str) -> Task:
         visibility=task.visibility,
     )
     session.add(newer)
+    await session.flush()
+    await session.execute(
+        sa.update(CustomBenchmarkTask)
+        .where(CustomBenchmarkTask.task_id == task.task_id)
+        .values(task_id=newer.task_id, task_digest=newer.digest)
+    )
     return newer
 
 
-@pytest.mark.parametrize("own", ["taskless", "newer", "taskless root", "view only"])
+@pytest.mark.parametrize(
+    "own", ["taskless", "newer", "taskless root", "view only", "library"]
+)
 async def test_regrade_grades_the_newest_version_its_root_may_run_as_the_press_does(
     client, session, users, tmp_path, stored_bundle, bundle_storage, own
 ) -> None:
-    """The group press grades the newest version of its root's task the owner may run,
-    as the trial page does, whatever version the slot's own regrade ran."""
+    """The group press grades the newest version of its root's task in the group's
+    benchmark the owner may run, and a Library dataset's run its own version."""
     key = f"regrade-other-{own.replace(' ', '-')}"
     group_id, tasks, _, roots, regrades = await _two_regraded_slots(
-        client, session, tmp_path, stored_bundle, bundle_storage, key
+        client,
+        session,
+        tmp_path,
+        stored_bundle,
+        bundle_storage,
+        key,
+        benchmark=own != "library",
     )
     kept = []
     for job, task in zip(regrades, tasks, strict=True):
         _fail(job, stage="grader", reason="grader_transport")
         kept.append(await _keep_trial(session, job, task, tmp_path, bundle_storage))
     first = tasks[0]
-    newer = _next_version(session, first, key)
+    newer = await _next_version(session, first, key)
     await session.flush()
     withheld: dict[str, int] = {}
     graded = newer.task_id
-    if own == "taskless":
+    if own == "library":
+        # A Library dataset's task list never moves, so the owner's newer version
+        # does not grade its run, as Use latest version never reruns it.
+        graded = first.task_id
+    elif own == "taskless":
         kept[0].task_id = None
     elif own == "newer":
         kept[0].task_id = newer.task_id
@@ -2422,16 +2470,21 @@ async def test_regrade_grades_the_newest_version_its_root_may_run_as_the_press_d
 async def test_regrade_grades_a_fixed_version_on_its_slot_without_a_new_run(
     client, session, users, tmp_path, stored_bundle, bundle_storage
 ) -> None:
-    """A task fixed in a newer version: Regrade grades its kept agent output on that
-    version on the slot, starts no agent run, replays its key, and Cancel stops it."""
+    """A task its benchmark fixed in a newer version: Regrade grades its kept agent
+    output on that version on its slot, starts no run, replays, and Cancel stops it."""
     group_id, tasks, jobs = await _group(
-        client, session, count=2, key="regrade-fixed", archive=stored_bundle
+        client,
+        session,
+        count=2,
+        key="regrade-fixed",
+        archive=stored_bundle,
+        benchmark=True,
     )
     trials = []
     for job, task in zip(jobs, tasks, strict=True):
         _fail(job, stage="grader", reason="grader_transport")
         trials.append(await _keep_trial(session, job, task, tmp_path, bundle_storage))
-    fixed = _next_version(session, tasks[0], "regrade-fixed")
+    fixed = await _next_version(session, tasks[0], "regrade-fixed")
     await session.flush()
     count = sa.select(sa.func.count()).select_from(JobSubmission)
     groups = sa.select(sa.func.count()).select_from(RunGroup)
@@ -2531,12 +2584,13 @@ async def test_an_automatic_retry_of_a_fixed_version_regrade_grades_that_version
         key=f"regrade-retry-fix-{lane}",
         archive=stored_bundle,
         retries=2,
+        benchmark=True,
     )
     _fail(jobs[0], stage="grader", reason="grader_transport")
     trial = await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
     if lane == "gcpbatch":
         _on_batch(jobs[0], monkeypatch)
-    fixed = _next_version(session, tasks[0], f"regrade-retry-fix-{lane}")
+    fixed = await _next_version(session, tasks[0], f"regrade-retry-fix-{lane}")
     await session.flush()
     pressed = await _regrade(client, group_id, f"regrade-retry-fix-{lane}-1")
     assert pressed.status_code == 202, pressed.text

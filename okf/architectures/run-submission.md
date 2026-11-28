@@ -1461,10 +1461,17 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   named as `_trial_regrade_job` refuses it, and a slot whose own job was purged, or is no longer
   failed, is named first, as `_create_run_group_attempt_replacement` refuses it, such as
   the cancelled regrades that a Retry cancelled group capped below the group's size leaves
-  current). Every slot that kept a trial grades the newest version of its lineage root's
-  task that the job's owner (else the viewer) may run (`latest_regrade_choice`, read once
-  per owner and task), as the press does with no `task_id`. With none, the slot is named
-  `no task <root's task id>`, and `no task None` when the root has no task id. For a job
+  current). Every slot that kept a trial grades the version `_regrade_versions` picks for
+  its lineage root's task, read once per owner: in a custom benchmark's group, the newest
+  benchmark member of that `org/name` the job's owner (else the viewer) may run, the one
+  Use latest version would rerun (`_runnable_newest_members`, the same read
+  `newer_version_task_ids` makes), when it is newer than the root's version; otherwise,
+  and in a Library dataset's or a comparison's group, the root's own version. The press
+  (`_trial_regrade_job`) names that version as `task_id`, so an owner's newer version
+  outside the benchmark, such as a private successor, never grades a slot its readers read
+  (`test_benchmark_sharing_group_version_pins.py`). A root version the owner cannot see,
+  and no version at all, is named `no task <root's task id>`, and `no task None` when the
+  root has no task id. For a job
   that ran for one slot, a slot whose trial a regrade grades is no longer a failure
   (`_regrade_holds_slot`: a regrade is queued or running, or a completed one replaced the
   trial's grade, so `authoritative_trial` fails). It leaves the operator candidates, so
