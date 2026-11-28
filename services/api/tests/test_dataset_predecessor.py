@@ -46,7 +46,6 @@ from ge_api.services.harbor_dataset_publish import SessionScope
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.layer_manifest import digest_bytes
 from ge_core.ports.identity import Role
-from ge_orchestrator import dataset_predecessor
 from ge_orchestrator.dataset_predecessor import (
     PredecessorCheckingPublisher,
     _Pin,
@@ -306,18 +305,6 @@ async def test_pin_preserves_publication_bytes_and_order_then_reopens_on_replay(
         run_id = run.run_id
         publisher = publisher_factory(storage)
         wrapper = PredecessorCheckingPublisher(publisher, scope, storage, limits, run)
-        if not has_base:
-
-            async def fail_read(digest: str, max_bytes: int) -> bytes:
-                """Inject a retryable filesystem read error."""
-                raise OSError(errno.EIO, "injected manifest read failure")
-
-            with monkeypatch.context() as midway:
-                midway.setattr(storage, "get_prefix", fail_read)
-                with pytest.raises(OSError, match="injected manifest read failure"):
-                    await wrapper.publish(target)
-            assert not (await _persisted_run(scope, run_id)).reuse_base_decided
-            assert not publisher.publish_reached
 
         report = await wrapper.publish(target)
         assert report.status == "accepted"
@@ -371,12 +358,12 @@ async def test_pin_preserves_publication_bytes_and_order_then_reopens_on_replay(
             _Pin(base_id, base.manifest_digest),
         ) == (None, "legacy")
 
-        async def forbidden_read(digest: str, max_bytes: int) -> bytes:
+        async def forbidden_read(digest: str) -> int:
             """Fail if legacy replay tries to read predecessor bytes."""
             raise AssertionError("legacy replay reopened a predecessor")
 
         with monkeypatch.context() as during_legacy:
-            during_legacy.setattr(storage, "get_prefix", forbidden_read)
+            during_legacy.setattr(storage, "stat", forbidden_read)
             legacy_replay = PredecessorCheckingPublisher(
                 publisher_factory(storage),
                 scope,
@@ -404,48 +391,49 @@ async def test_pin_preserves_publication_bytes_and_order_then_reopens_on_replay(
     assert [ordinal for ordinal, _ in observations[0][2]] == [0, 1]
 
 
-async def test_predecessor_manifest_over_the_hard_cap_refuses(
+@pytest.mark.parametrize("unavailable", [False, True], ids=["extra-byte", "io-error"])
+async def test_unverified_candidate_records_full_path(
     session: AsyncSession,
     users: dict[str, str],
     canonical_import: ValidatedDatasetImport,
     publisher_factory: PublisherFactory,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    unavailable: bool,
 ) -> None:
-    """Read at most the independent cap plus its overflow byte."""
+    """The full target can publish when the candidate cannot be verified."""
     base = _release(canonical_import, "1.0.0")
     target = _release(canonical_import, "1.0.1")
-    storage = LocalFileStorage(tmp_path / "cap")
+    storage = LocalFileStorage(tmp_path / "candidate")
     assert (await publisher_factory(storage).publish(base)).status == "accepted"
     run = await _new_run(session, users["admin"], target.manifest_digest)
     run_id = run.run_id
     scope = session_scope_for(session)
-    publisher = publisher_factory(storage)
     wrapper = PredecessorCheckingPublisher(
-        publisher, scope, storage, ImportLimits(), run
+        publisher_factory(storage), scope, storage, ImportLimits(), run
     )
-    hard_cap = len(base.manifest_bytes) - 1
-    monkeypatch.setattr(
-        dataset_predecessor,
-        "_PREDECESSOR_MANIFEST_HARD_CAP_BYTES",
-        hard_cap,
-        raising=False,
-    )
-    real_get_prefix = storage.get_prefix
-    read_limits: list[int] = []
 
-    async def record_read(digest: str, max_bytes: int) -> bytes:
-        """Record the byte bound the storage port receives."""
-        read_limits.append(max_bytes)
-        return await real_get_prefix(digest, max_bytes)
+    stored_size = len(base.manifest_bytes)
+    if not unavailable:
+        storage._path_for(base.manifest_digest).write_bytes(base.manifest_bytes + b"x")
+    real_stat = storage.stat
 
-    monkeypatch.setattr(storage, "get_prefix", record_read)
-    with pytest.raises(ApplicationError) as raised:
-        await wrapper.publish(target)
-    assert raised.value.type == "pipeline_reuse_base_invalid"
-    assert read_limits == [hard_cap + 1]
-    assert not publisher.publish_reached
-    assert not (await _persisted_run(scope, run_id)).reuse_base_decided
+    async def recorded_size(digest: str) -> int:
+        """Keep the predecessor metadata size at its original byte length."""
+        if digest != base.manifest_digest:
+            return await real_stat(digest)
+        if unavailable:
+            raise OSError(errno.EIO, "injected manifest stat failure")
+        return stored_size
+
+    monkeypatch.setattr(storage, "stat", recorded_size)
+    assert (await wrapper.publish(target)).status == "accepted"
+    recorded = await _persisted_run(scope, run_id)
+    assert (
+        recorded.reuse_base_decided,
+        recorded.reuse_base_dataset_id,
+        recorded.reuse_base_manifest_digest,
+    ) == (True, None, None)
 
 
 async def test_predecessor_created_at_run_cutoff_is_ineligible(

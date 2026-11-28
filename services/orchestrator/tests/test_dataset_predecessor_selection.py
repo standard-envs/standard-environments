@@ -111,3 +111,28 @@ def test_no_orderable_predecessor_chooses_full_path(target: str) -> None:
     from ge_orchestrator.dataset_predecessor import _select_predecessor
 
     assert _select_predecessor([row("1.0.0"), row("1.0.1")], manifest(target)) is None
+
+
+@pytest.mark.parametrize(
+    ("key", "mismatch"),
+    [
+        ("manifest_format", "ge.harbor-dataset-manifest/v2"),
+        ("converter_name", "other-converter"),
+        ("converter_version", "2"),
+        ("converter_source_commit", "a" * 40),
+        ("converter_mapping_digest", "sha256:" + "b" * 64),
+        ("harbor_version", "2"),
+        ("harbor_source_commit", "a" * 40),
+    ],
+)
+def test_each_incompatible_predecessor_field_yields_full(
+    key: str, mismatch: str
+) -> None:
+    """Each recorded compatibility key independently controls selection."""
+    from ge_orchestrator.dataset_predecessor import _select_predecessor
+
+    candidate = row("1.0.0")
+    target = manifest("1.0.1")
+    assert _select_predecessor([candidate], target) is candidate
+    setattr(candidate, key, mismatch)
+    assert _select_predecessor([candidate], target) is None

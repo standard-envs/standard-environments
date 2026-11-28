@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from typing import cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -23,8 +25,8 @@ from ge_api.services.harbor_dataset_import import (
 )
 from ge_api.services.harbor_dataset_publish import SessionScope
 from ge_core.ports.storage import ObjectStorage
+from ge_core.storage_stream import CorruptObject, read_exactly
 
-_PREDECESSOR_MANIFEST_HARD_CAP_BYTES = 128 * 1024 * 1024
 _RELEASE = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
 _Release = tuple[tuple[int, str], ...]
 
@@ -173,24 +175,24 @@ class PredecessorCheckingPublisher:
             session.expunge(candidate)
             return candidate, task_count
 
+    def _read_stored_manifest(self, digest: str, size: int) -> HarborDatasetManifestV1:
+        """Verify the recorded stream and reject bytes past its reported end."""
+        source = self.storage.open_reader(digest, expected_size=size)
+        with io.BufferedReader(cast(io.RawIOBase, source)) as reader:
+            raw = read_exactly(reader, size)
+        if self.storage.read_range(digest, size, size):
+            raise CorruptObject("predecessor manifest exceeds its recorded size")
+        limits = replace(self.limits, max_manifest_bytes=size)
+        return verify_stored_manifest(raw, digest, limits)
+
     async def _read_base(
         self, row: CanonicalDatasetPublication, task_count: int
     ) -> HarborDatasetManifestV1:
-        """Read bounded CAS bytes and authenticate the row against the manifest."""
-        limits = self.limits.for_curated_dataset(task_count)
-        limits = replace(
-            limits,
-            max_manifest_bytes=min(
-                limits.max_manifest_bytes, _PREDECESSOR_MANIFEST_HARD_CAP_BYTES
-            ),
-        )
+        """Authenticate the stored manifest against the publication metadata."""
+        digest = row.manifest_digest
         try:
-            raw = await self.storage.get_prefix(
-                row.manifest_digest, limits.max_manifest_bytes + 1
-            )
-            base = await asyncio.to_thread(
-                verify_stored_manifest, raw, row.manifest_digest, limits
-            )
+            size = await self.storage.stat(digest)
+            base = await asyncio.to_thread(self._read_stored_manifest, digest, size)
         except ValueError as exc:
             raise _invalid() from exc
         if (
@@ -206,14 +208,21 @@ class PredecessorCheckingPublisher:
         return base
 
     async def _proposal(self, target: HarborDatasetManifestV1) -> _Pin | None:
-        """An absent predecessor manifest before selection permits the full path."""
+        """Select a candidate only when its stored manifest verifies."""
         candidate = await self._candidate(target)
         if candidate is None:
             return None
         row, task_count = candidate
         try:
             base = await self._read_base(row, task_count)
-        except FileNotFoundError:
+        except Exception as exc:
+            activity.logger.info(
+                "dataset_publish_predecessor_ineligible run_id=%s "
+                "base_dataset_id=%s reason=%s",
+                self.run.run_id,
+                row.dataset_id,
+                type(exc).__name__,
+            )
             return None
         if base.apps:
             return None
