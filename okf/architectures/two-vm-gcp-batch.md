@@ -1075,10 +1075,10 @@ when the look began, such as a spent budget while a Batch cancel is pending, ask
 pass; the next pass picks it up, at latest on the 30 s `dispatcher-wake` row.
 `RunHandle.placement_held` marks a phase holding no live Batch job, waiting for capacity or
 a runner image, including a zone hop that still carries its ended job's name until the next
-job exists; no event can wake such a phase, so the five-minute `local-recovery` reconcile
+job exists; no event can wake such a phase, so each `local-recovery` reconcile pass
 retries one oldest held row per run group through `held_heads`. The 10 s batch status sweep
 did that until its schedule was removed. Capacity freed outside this system now reaches a
-held head within 300 s. A held sibling that places (`_arm_poll`) or ends (`finish`:
+held head within 300 s by default. A held sibling that places (`_arm_poll`) or ends (`finish`:
 cancelled, failed or out of hold time) still wakes it at once (`_wake_next_held`). The ended
 row's group is read from its execution, so a retry that has already taken its slot does not
 stop the wake.
@@ -1092,7 +1092,7 @@ Schedules). Until 2026-11-27 the batch status sweep also ran this look every 10 
 that day. The sweep's 10 s schedule is now removed too. Batch publishes only state changes,
 so a status event that leaves the state unchanged (`QUOTA_CHECK`, or
 `RESOURCE_POOL_EXHAUSTED` on a lane without reserve-first) is now found at the next
-reconcile pass instead of within 10 s: passes start every 300 s, a pass still running
+reconcile pass instead of within 10 s: passes start every 300 s by default, a pass still running
 delays the next one, and `wake_due` then wakes the row. Such an event logs no
 `batch event missed`, since it sent no message to lose (`BatchLook.moved`). A stack with no
 `batch_events_subscription` (a laptop; the setting is production-only) finds every Batch

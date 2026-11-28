@@ -1007,8 +1007,9 @@ name and its required preview token of 1–100 characters.
 When deletion removes the benchmark, its Task QA sessions go too, deleted and read in one
 statement so that a generation the dispatcher commits during the deletion is read; the API
 signals each `starting` or `running` generation after commit so its next activity sees the
-missing row and stops. If the signal fails, the five-minute `local-recovery` reconcile finds
-its open workflow with no session row and signals it.
+missing row and stops. If the signal fails, the next `local-recovery` reconcile (interval:
+`okf/architectures/temporal-orchestration.md`, Schedules) finds its open workflow with no
+session row and signals it.
 
 The detail page's header keeps Edit, Archive… and Delete… in one `⋯` menu ("Benchmark actions"; Edit and Archive… only while it is not archived), and each card under My benchmarks on `/tasks` has its own `⋯` holding Delete…, both through `components/benchmark-delete.tsx`, for anyone who can write when the benchmark is private, and for an admin whatever its visibility (`canDeleteBenchmark`, the server's `can_delete` rule for its owner); a card delete that leaves the benchmark archived keeps its note under My benchmarks with a link to the benchmark's page, since the list holds unarchived benchmarks only. The preview names how many runs go now, how many more past the 200 cap a later delete takes, how many are still running and how many are held back; Delete confirms. A refused confirm clears its spent preview, so the next Delete… previews again.
 
