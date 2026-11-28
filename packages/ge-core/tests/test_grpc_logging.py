@@ -13,11 +13,14 @@ PROBE = (
     "import os, sys\n"
     "seen = []\n"
     "class _Watch:\n"
+    '    """Record GRPC_VERBOSITY when grpc first loads; never change the import."""\n'
     "    def find_spec(self, name, path, target=None):\n"
+    '        """Return None so the normal import machinery carries on."""\n'
     "        if name == 'grpc' and not seen:\n"
     "            seen.append(os.environ.get('GRPC_VERBOSITY'))\n"
     "sys.meta_path.insert(0, _Watch())\n"
     "import {package}\n"
+    "import grpc\n"
     "print(os.environ.get('GRPC_VERBOSITY'), seen[0] if seen else 'grpc-not-loaded')\n"
 )
 
