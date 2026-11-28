@@ -37,6 +37,22 @@ from sqlalchemy.orm import Mapped, mapped_column
 from ge_api.db.base import PG_DIGEST_REGEX, Base, Timestamp, created_at, digest_check
 
 
+class DatasetCasGenerationProof(Base):
+    """One GCS object generation whose live bytes were verified against SHA-256."""
+
+    __tablename__ = "dataset_cas_generation_proofs"
+    __table_args__ = (
+        digest_check("digest"),
+        sa.CheckConstraint("generation > 0", name="generation_positive"),
+        sa.CheckConstraint("size_bytes >= 0", name="size_nonnegative"),
+    )
+
+    namespace: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    digest: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    generation: Mapped[int] = mapped_column(sa.BigInteger, primary_key=True)
+    size_bytes: Mapped[int] = mapped_column(sa.BigInteger)
+
+
 class CanonicalDatasetPublication(Base):
     """The provenance record for one canonical publication of a dataset.
 

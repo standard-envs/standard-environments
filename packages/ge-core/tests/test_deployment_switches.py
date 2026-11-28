@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[3]
 PROD_TEMPLATE = ROOT / "infra" / "main-vm" / "env.example"
 PROD_COMPOSE = ROOT / "infra" / "main-vm" / "compose.yaml"
 DEV_TEMPLATE = ROOT / ".env.local.example"
+BEAST_TEMPLATE = ROOT / "infra" / "beast" / "env.example"
 
 
 def template_values(
@@ -114,6 +115,26 @@ def test_the_prod_template_sets_every_prod_switch() -> None:
 def test_the_dev_template_sets_every_dev_switch() -> None:
     """The laptop template sets every required and dev-only row, at its value."""
     assert template_problems(dev_template(), present=DEV_SETS) == []
+
+
+def test_the_beast_worker_template_sets_every_dataset_worker_switch() -> None:
+    """Beast's worker env sets each dataset-worker row, which no API report expects."""
+    # The whole file is the worker's env: its header opens it and nothing closes it.
+    values = template_values(BEAST_TEMPLATE, "orchestrator.env on beast", "\0")
+    rows = {
+        row.env: row
+        for row in DEPLOYMENT_SWITCHES
+        if row.intent is SwitchIntent.DATASET_WORKER
+    }
+
+    assert "GE_API_DATASET_REUSE_PREDECESSOR" in rows
+    assert values.get("GE_API_DATASET_REUSE_PREDECESSOR") == "true"
+    assert {env: values.get(env) for env in rows} == {
+        env: row.prod_value for env, row in rows.items()
+    }
+    assert not any(
+        row.expected_on(local=local) for row in rows.values() for local in (True, False)
+    )
 
 
 def test_production_serves_no_host_queue() -> None:

@@ -118,6 +118,10 @@ from ge_api.services.controlled_taxonomy import (
     require_controlled_taxonomy_evidence,
 )
 from ge_api.services.custom_benchmarks import refresh_listings
+from ge_api.services.dataset_cas_generation_proofs import (
+    verify_carried_generations,
+    verify_reader,
+)
 from ge_api.services.harbor_dataset_import import (
     AppRecord,
     DatasetIdentity,
@@ -136,8 +140,14 @@ from ge_core.layer_manifest import CONTENT_TYPE, MAX_LAYER_MANIFEST_BYTES
 from ge_core.models.catalog import ComponentKind, SecurityReviewState
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal
-from ge_core.ports.storage import ObjectStorage, StoredObject
+from ge_core.ports.storage import (
+    FileIdentityStorage,
+    GenerationVerifiedStorage,
+    ObjectStorage,
+    StoredObject,
+)
 from ge_core.publish_progress import end_pass, file_done, start_pass
+from ge_core.storage_stream import CorruptObject
 from ge_core.taxonomy_evidence import TaxonomyEvidenceError
 
 SessionScope = Callable[[], AbstractAsyncContextManager[AsyncSession]]
@@ -1113,9 +1123,7 @@ class PostgresDatasetPublisher:
     async def _require_declared_objects_present(
         self, validated: ValidatedDatasetImport
     ) -> None:
-        """Check the store for every declared object, including objects outside uploads.
-        For sparse imports, also require the stored sizes to match the manifest.
-        """
+        """Check the declared inventory and verify every carried sparse object."""
         objects = validated.manifest.objects
         digests = [record.digest for record in objects]
         dataset = validated.manifest.dataset
@@ -1125,15 +1133,47 @@ class PostgresDatasetPublisher:
             files=len(digests),
         )
         if validated.sparse:
-            present = await self._storage.all_exist(
-                digests,
-                expected_sizes={record.digest: record.size_bytes for record in objects},
-            )
+            try:
+                present = await self._check_sparse_objects(validated)
+            except (CorruptObject, FileNotFoundError, IsADirectoryError) as exc:
+                raise PublicationRefused(
+                    "publication_conflict", kind="storage"
+                ) from exc
         else:
             present = await self._storage.all_exist(digests)
         if not present:
             raise PublicationRefused("publication_conflict", kind="storage")
         end_pass()
+
+    async def _check_sparse_objects(self, validated: ValidatedDatasetImport) -> bool:
+        """Check inventory presence and size, then verify every carried digest."""
+        sizes = {
+            record.digest: record.size_bytes for record in validated.manifest.objects
+        }
+        carried = validated.carried_digests
+        storage = self._storage
+        if carried and isinstance(storage, GenerationVerifiedStorage):
+            if not await verify_carried_generations(
+                storage, self._session_scope, sizes, carried
+            ):
+                return False
+            file_done(len(sizes))
+            return True
+        if not await storage.all_exist(list(sizes), expected_sizes=sizes):
+            return False
+        if not carried:
+            return True
+        if not isinstance(storage, FileIdentityStorage):
+            return False
+        carried_sizes = {digest: sizes[digest] for digest in sorted(carried)}
+        identities = await storage.object_identities(carried_sizes)
+        if identities is None:
+            return False
+        for digest, size in carried_sizes.items():
+            await verify_reader(
+                partial(storage.open_reader, digest, expected_size=size)
+            )
+        return await storage.object_identities(carried_sizes) == identities
 
     async def _publish_locked(
         self,

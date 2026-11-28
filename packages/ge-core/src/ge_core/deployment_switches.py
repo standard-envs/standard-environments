@@ -24,6 +24,8 @@ class SwitchIntent(StrEnum):
     REQUIRED = "required"
     PROD_ONLY = "prod-only"
     DEV_ONLY = "dev-only"
+    #: Set in the hosted dataset worker's own env file; no API report expects it.
+    DATASET_WORKER = "dataset-worker"
     OFF = "off"
 
 
@@ -283,8 +285,9 @@ DEPLOYMENT_SWITCHES: tuple[DeploymentSwitch, ...] = (
         "api",
         "dataset_reuse_predecessor",
         "reuse of verified predecessor objects on the dataset worker",
-        SwitchIntent.OFF,
-        reason="initial rollout retains the full publication path in every deployment",
+        SwitchIntent.DATASET_WORKER,
+        reason="added by hand to the dataset worker's env file; the API never reads it",
+        prod_value="true",
     ),
     DeploymentSwitch(
         "api",

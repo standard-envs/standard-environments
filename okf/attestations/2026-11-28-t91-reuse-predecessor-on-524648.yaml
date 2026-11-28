@@ -1,0 +1,12 @@
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/t91-reuse-predecessor-on"
+  at: "2026-11-28T18:44:56.470921Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for predecessor, DATASET_REUSE, dataset_reuse and sparse: no match. The one change in temporal-orchestration.md says where GE_API_DATASET_REUSE_PREDECESSOR is set. The rest of the note was not read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/t91-reuse-predecessor-on"
+  at: "2026-11-28T23:15:59.885211Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for predecessor, DATASET_REUSE, dataset_reuse, sparse, carried and CAS: no match. The one change in security-threat-model.md says beast's dataset worker turns predecessor reuse on. The rest of the note was not read."

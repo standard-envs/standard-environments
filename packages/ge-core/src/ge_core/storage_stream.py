@@ -14,6 +14,7 @@ from functools import partial
 from typing import IO, TYPE_CHECKING, Any
 
 from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE
+from ge_core.thread_work import joined, shielded_thread
 
 if TYPE_CHECKING:
     from ge_core.layer_manifest import LayerEntry
@@ -76,24 +77,33 @@ class VerifyingReader(io.RawIOBase):
     def readinto(self, target: bytearray | memoryview) -> int:  # type: ignore[override]
         """Fill *target* from the next fetched chunk; 0 means verified end of stream."""
         if not self._buffer:
-            if self._offset >= self._size:
-                self._finish()
-                return 0
-            end = min(self._offset + self._chunk, self._size)
-            data = self._fetch(self._offset, end - 1)
-            if not data:
-                raise CorruptObject(f"object ended early for {self._digest}")
-            self._offset += len(data)
-            if self._offset > self._size:
-                raise CorruptObject(
-                    f"object is larger than recorded for {self._digest}"
-                )
-            self._hasher.update(data)
-            self._buffer = data
+            self._buffer = self._fetch_next()
         count = min(len(target), len(self._buffer))
         target[:count] = self._buffer[:count]
         self._buffer = self._buffer[count:]
         return count
+
+    def verify_next_chunk(self) -> bool:
+        """Hash and discard one range. False means the object verified at EOF."""
+        if self.closed:
+            raise ValueError("I/O operation on closed file")
+        self._buffer = b""
+        return bool(self._fetch_next())
+
+    def _fetch_next(self) -> bytes:
+        """Hash the next range and return it, or verify at the end."""
+        if self._offset >= self._size:
+            self._finish()
+            return b""
+        end = min(self._offset + self._chunk, self._size)
+        data = self._fetch(self._offset, end - 1)
+        if not data:
+            raise CorruptObject(f"object ended early for {self._digest}")
+        self._offset += len(data)
+        if self._offset > self._size:
+            raise CorruptObject(f"object is larger than recorded for {self._digest}")
+        self._hasher.update(data)
+        return data
 
     def _finish(self) -> None:
         """Verify the whole stream once, at its end."""
@@ -220,6 +230,16 @@ async def run_blocking[R](
     return await asyncio.get_running_loop().run_in_executor(
         blocking_pool(), partial(context.run, function, *args, **kwargs)
     )
+
+
+async def run_blocking_to_completion[T](operation: Callable[[], T]) -> T:
+    """Run one blocking call off-loop and wait for it when cancelled."""
+    return await shielded_thread(operation)
+
+
+async def run_pooled_to_completion[T](operation: Callable[[], T]) -> T:
+    """`run_blocking_to_completion` on the storage pool, for reads from a store."""
+    return await joined(asyncio.create_task(run_blocking(operation)))
 
 
 async def stored_chunks(

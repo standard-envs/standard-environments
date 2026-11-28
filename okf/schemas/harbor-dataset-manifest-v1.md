@@ -43,7 +43,7 @@ covers:
 
 The file `harbor-dataset-manifest.v1.json` is the contract between dataset conversion and the API's dataset import. `HarborDatasetManifestV1` in `services/api/src/ge_api/services/harbor_dataset_import.py` is the schema. Every model is closed: unknown fields are refused, and types are strict.
 
-A registered import can reuse a pinned predecessor when both verified inventories agree on an object's SHA-256, size and kind. Current authenticated task layers bind carried blobs to paths and modes. Publication retains every V1 field and object declaration.
+A registered import can reuse a pinned predecessor when both verified inventories agree on an object's SHA-256, size and kind. Current authenticated task layers bind carried blobs to paths and modes. Sparse publication requires an app-free target and verifies carried digests against the store. Publication retains every V1 field and object declaration. GCS generation proofs live in Postgres alongside the publication flow.
 
 ## Top-level fields
 

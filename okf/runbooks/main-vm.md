@@ -837,10 +837,12 @@ retained native/ATIF artifacts; green image builds do not prove callback reachab
 
 Every hidden control a deployment turns on is a row in
 `packages/ge-core/src/ge_core/deployment_switches.py`: `required` (dev and prod),
-`prod-only`, `dev-only` or `off`, each non-required row with its reason, and an exact
-template value where it is not a secret. Tests hold both `infra/main-vm/env.example` and
-`.env.local.example` to the rows and fail when a new bool control defaulting off has none,
-so the next switch costs one row. At startup the API logs one `capability off:` warning per
+`prod-only`, `dev-only`, `dataset-worker` or `off`, each non-required row with its reason,
+and an exact template value where it is not a secret. A `dataset-worker` row is set only in
+beast's dataset worker env, so the API's report reads it off by design. Tests hold
+`infra/main-vm/env.example` and `.env.local.example` to the rows, hold `infra/beast/env.example`
+to the `dataset-worker` rows, and fail when a new bool control defaulting off has no row, so
+the next switch costs one row. At startup the API logs one `capability off:` warning per
 switch that should be on, CLI a model catalog needs that is missing from `PATH`, and Harbor
 install that cannot prove its pin (the chain is in `okf/architectures/harbor-fork-chain.md`,
 manifest `/opt/ge/harbor-wheels.json`); lanes and platform catalogs follow from a background
@@ -861,10 +863,33 @@ are dropped. See [Skill2Env](../architectures/skill2env-authoring.md#removal-202
 
 ## Beast's dataset worker
 
-`GE_API_DATASET_REUSE_PREDECESSOR` is registered off in both deployment types.
-It takes effect on the dataset worker and uses the verified predecessor already pinned
-to the run. Operator rollout follows the one-file publication comparison in the dataset
-loading pipeline.
+**Predecessor reuse (#2910).** `infra/beast/env.example`, the template for beast's
+`~/.config/ge/orchestrator.env`, sets `GE_API_DATASET_REUSE_PREDECESSOR=true` (switch intent
+`dataset-worker`). With that line, beast's dataset worker publishes a new dataset version
+from the verified predecessor pinned to its run. `release.sh` does not copy the template
+into that file, so an operator adds the line by hand: a merge or a release alone changes
+nothing. The setting's default stays false. What reuse skips, what it still verifies and when it does
+not apply are under "Reusing a verified predecessor" in the
+[dataset loading pipeline](../architectures/dataset-loading-pipeline.md).
+
+- **State:** the line has been in beast's `orchestrator.env` since 2026-11-28. A worker
+  process has it only if it started after that edit. This prints 1 for one that does:
+  `tr '\0' '\n' < /proc/$(systemctl --user show -p MainPID --value ge-dataset-orchestrator)/environ | grep -c '^GE_API_DATASET_REUSE_PREDECESSOR=true$'`
+- **Code it needs:** the carried-object SHA-256 check shipped in `fa36fa6292` (#2962).
+  Remove the line before releasing a commit older than that.
+- **First use:** as of 2026-11-28 no publish had run on beast with reuse on. The first one
+  that reuses a predecessor has its time per stage, and whether its published task digests
+  equal the bundle's, recorded in issue #2910.
+- **Turn it on or off:** add or remove the line. Then, with no `DatasetPublishWorkflow` or
+  `DatasetImagesWorkflow` open, run `systemctl --user restart ge-dataset-orchestrator.service`
+  and run the check above. A restart fails an open activity of either type, as described
+  below, and `release.sh` waits for them only before its own restart. The unit file does
+  not change, so it needs no `daemon-reload`.
+- **Which path a run took:** `journalctl --user -u ge-dataset-orchestrator --grep
+  'publish_progress run=<run id>'` lists the run's passes. A publish or replay on the full
+  path logs `stage=import_object_check`; one that reuses its predecessor never logs it and
+  starts at `stage=import_snapshot`. `dataset_publish_predecessor ... selection=pinned`
+  alone does not show the path, because a full publish with a recorded pin logs it too.
 
 Dataset publish, image builds, catalog sync and the submit-time registry probe run on
 beast's orchestrator, natively, because image builds need beast's docker. It runs from
