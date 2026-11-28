@@ -1,5 +1,5 @@
-"""Muse Code's model list from `GET /muse-code/models` (2026-11-28), split from
-`test_provider_http_catalogs.py` so that module stops growing per adapter."""
+"""Tests for the Muse adapter's request (bearer, `x-client-id`), its picker filters
+and its failure reasons."""
 
 from __future__ import annotations
 

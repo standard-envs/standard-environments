@@ -1,0 +1,83 @@
+---
+type: architecture
+title: "Muse Code Harness: Credentials, Model List and Launch Options"
+description: "The muse provider row, Meta credentials, the model list read from Meta's /muse-code/models, launch options and the unpinned installer."
+resource: "packages/ge-core/src/ge_core/models/model_providers.py"
+tags:
+  - architecture
+  - harbor
+  - agent-harness
+  - muse-code
+  - meta
+timestamp: "2026-11-28T20:24:30Z"
+status: stable
+sources:
+  - "packages/ge-core/src/ge_core/models/model_providers.py"
+  - "packages/ge-core/src/ge_core/adapters/provider_http_catalogs.py"
+  - "packages/ge-core/src/ge_core/models/model_shapes.py"
+  - "packages/ge-core/src/ge_core/harbor/provider_support.py"
+  - "packages/ge-core/src/ge_core/harbor/reviewed_hosts.py"
+  - "packages/ge-core/tests/test_muse_models_catalog.py"
+  - "services/api/src/ge_api/adapters/harbor_roster.py"
+stale_after: "2027-04-28T00:00:00Z"
+related:
+  - "okf/architectures/harbor-harness-matrix.md"
+  - "okf/architectures/oidc-byok-vaulting.md"
+  - "okf/architectures/harbor-fork-chain.md"
+  - "okf/architectures/run-submission.md"
+  - "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+depends_on: []
+implements: []
+supersedes: []
+---
+
+# Muse Code Harness: Credentials, Model List and Launch Options
+
+muse-code runs on a Meta API key or, since 2026-11-21, a `muse login` sign-in, through
+the `muse` provider row (`meta/` model prefix, credential provider `meta`, kinds
+`oauth_subscription` and `api_key`, run surface only). The row's `access_mode` stays
+`api_key`: `build_model_catalog_service` skips a `USER_LISTED` row before it reads the
+mode, `credential_scope` holds the row's preferred runnable credential of either kind,
+and `_is_own_key_row` needs a row with no harness. The roster offers both
+kinds by reading them off this row: `_credential_kinds` in `harbor_roster.py` takes
+every harness's kinds from its provider row, and a harness with no row gets an API key
+only. A key reaches the run as
+`META_API_KEY`, a sign-in as the `MUSE_AUTH_JSON` file the runner names in
+`MUSE_AUTH_JSON_PATH`, and each kind's `env_for` unsets the other's variables and
+`MUSE_CODE_BASE_URL`, so the CLI reaches its native endpoint (no base-URL override).
+Harbor seeds the file only without a key (harbor-patches#106), just before the CLI runs,
+and removes it once the CLI ends, so the verifier cannot read it (harbor-patches#107,
+[harbor-fork-chain.md](harbor-fork-chain.md)). Since 2026-11-28 the model list is the
+one `muse` itself reads, `GET https://api.meta.ai/muse-code/models` (`MuseModelsCatalog`,
+listing kind `models_api` like grok-build's). Each credential keeps its own unversioned
+list (`per_credential`), because Meta grants models per account, and admission checks the
+launching credential's list. A key is sent as the bearer. A sign-in sends its `providers.meta.api_key`, because
+that endpoint answers 401 to the sign-in's `access_token`. A sign-in with no
+`api_key` lists as `credential_unusable` without a request. Each request carries
+`x-client-id: tbh:exec`, as `muse exec` does. The body lists every Meta model with its
+`metadata["muse-code"]`; the row keeps the ones the CLI's picker shows (not hidden,
+tool-calling, text output, not a `-contributor` twin): muse-ember-1.0, muse-wonder-1.0,
+muse-spark-1.3 and muse-spark-1.2 on 2026-11-28 (fixture
+`meta-muse-code-models-2026-11-28.json`). A model's efforts are its listed `variants`
+that `MUSE_CODE_EFFORT_VALUES` holds (Meta's `max` is dropped: the CLI takes it, but
+Harbor's `MuseCodeOptions.reasoning_effort` refuses it), its default effort is
+`options.reasoningEffort`, and its context length is `limit.context`. The agent card
+lists the stored models under `meta/` like any listed harness, with no model until the
+sweep stores a list. Admission refuses a `meta/<slug>` the launching credential's
+stored list does not hold (`_listed_for_admission`). A launch that names no model runs
+the CLI's default, as it does on every harness. Until 2026-11-28 the model was free text
+admitted by shape (`CatalogSource.SHAPE_ADMITTED`, a `prefix` on the roster's catalog and
+a text field on the card); that source, the `prefix` field and the text field are
+removed. The launch options are `reasoning_effort` and `max_model_steps`; since
+2026-11-28 the row binds `reasoning_effort → efforts` (`effort_agent_kwarg`), as codex's
+and grok-build's do, so a launch takes only an effort the picked model lists (`ultra`,
+a CLI level no listed model has, is refused). The gateway route stays blocked: no retained
+smoke run proves `MUSE_CODE_BASE_URL` (`gateway_blocker` in `provider_support.py`).
+
+Muse Code's installer is not pinned: Harbor pipes `https://dev.meta.ai/install.sh`
+into `bash`, Meta's installer takes no version, and Harbor refuses a version pin for the
+harness, so no `HarnessRelease` row pins or verifies it and no page calls the install
+pinned. A launch still runs the installer's latest, and `REVIEWED_HOSTS` records the
+setup host `dev.meta.ai` and the native model host `api.meta.ai` for it. The owner
+accepted the unpinned installer on 2026-11-21, and the Muse Code row's comments in
+`model_providers.py` and `reviewed_hosts.py` record that ruling.
