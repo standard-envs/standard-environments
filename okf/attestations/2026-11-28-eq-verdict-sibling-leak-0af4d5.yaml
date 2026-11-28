@@ -19,13 +19,6 @@
   status: unknown
   method: "Dependency-only: named because run-submission.md changed. Searched it with rg -i for trial_data_visible, withheld/withhold, stockout, quota_paced, CALCULATION_VERSION and verdicts; read lines 548-562 and 706-730 on how PlacementDecisionObserver stores quota_paced and how gcp_zone_stockouts marks are written. It describes storing them, not showing them, so the withheld-badge rule does not touch it; the rest was not read."
   details: "No change: run_group_visibility.withhold_trial_derived_data now nulls stockout and quota_paced in a withheld read, which this note does not describe."
-- note: "okf/architectures/campaigns.md"
-  by: "claude/eq-verdict-sibling-leak"
-  at: "2026-11-28T05:19:30.231644Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: named because run-submission.md changed. Searched it with rg -i for trial_data_visible, withheld/withhold, stockout, quota_paced, CALCULATION_VERSION and verdicts and found no match; the note body was not read."
-  details: "No change: the edited run-submission.md passage covers the withheld group read (badges, recalculated rows, CALCULATION_VERSION 6), which this note does not cite."
 - note: "okf/architectures/task-qa.md"
   by: "claude/eq-verdict-sibling-leak"
   at: "2026-11-28T05:19:31.413394Z"
@@ -68,13 +61,6 @@
   status: pass
   method: "Read the stored run-group rows paragraph's last three sentences (Both reads calculate ...) against run_groups.read_run_group and read_run_groups (lines 1509-1565: _calculated_reads, then _evidence_readable_groups, then _with_trial_access) and test_a_hidden_regrade_beside_the_grant_lookup_never_reaches_the_reader in test_run_group_visibility.py; the rest of the note was not reread for this stamp."
   details: "Both group reads calculate values before the grant lookup, so a hidden regrade committed between them withholds the read; the note names the reverse race left out and why."
-- note: "okf/architectures/campaigns.md"
-  by: "claude/eq-verdict-sibling-leak"
-  at: "2026-11-28T07:55:26.273756Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: named because run-submission.md gained the purge sentence for shared group rows. Searched each with rg -i for _unpurged, purged_at and trial_visible_to and found no match; the note bodies were not read."
-  details: "No change: none of these notes describes which audiences apply the purge check to a shared run group row."
 - note: "okf/architectures/human-review-artifacts.md"
   by: "claude/eq-verdict-sibling-leak"
   at: "2026-11-28T07:55:26.273756Z"
