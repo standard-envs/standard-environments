@@ -13,6 +13,7 @@ const SAFE = "5d0c1e2f-0000-4000-8000-000000000001";
 const WITHHELD = "5d0c1e2f-0000-4000-8000-000000000002";
 const WITHHELD_B = "5d0c1e2f-0000-4000-8000-000000000004";
 const MISSING = "5d0c1e2f-0000-4000-8000-000000000003";
+const EXTRA = "5d0c1e2f-0000-4000-8000-000000000005";
 const SOURCE = { kind: "custom", id: BENCHMARK } as const;
 
 type Listener = (rows: unknown, resultType: string) => void;
@@ -231,4 +232,22 @@ it("never treats the list as complete before idsForSource is server-complete, th
   view.unmount();
   expect(sync.views).toHaveLength(2);
   for (const child of sync.views) expect(child.destroy).toHaveBeenCalledTimes(1);
+});
+
+it("filters out an extra summary row absent from the completed id view", /** Verify summary rows not in the completed id view never enter the displayed list. */ async () => {
+  const fetchSpy = vi.spyOn(api, "fetchRunGroups").mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 });
+  const view = renderHook(() => useRunGroups("viewer", SOURCE, { limit: 50, offset: 0 }), { wrapper: wrapper() });
+
+  await waitFor(() => expect(sync.views).toHaveLength(2));
+  act(() => {
+    deliver("runGroups.forSource", [
+      { groupId: EXTRA, summary: storedSummary(EXTRA, true) },
+      { groupId: SAFE, summary: storedSummary(SAFE, true) },
+    ], "complete");
+    deliver("runGroups.idsForSource", [{ groupId: SAFE }], "complete");
+  });
+
+  await waitFor(() => expect(view.result.current.data?.items.map((g) => g.groupId)).toEqual([SAFE]));
+  expect(fetchSpy).not.toHaveBeenCalled();
+  view.unmount();
 });
