@@ -395,6 +395,44 @@ async def test_private_job_evidence_withholds_the_group_summary(
     assert row.detail["children"][0]["outcomes"] is None
 
 
+@pytest.mark.parametrize(
+    "private_job_config",
+    [{"owner_only": True}, {"skill_overlay": {"owner_only": True}}],
+    ids=["job-owner-only", "private-skill-overlay"],
+)
+async def test_a_private_job_whose_submitter_is_gone_stays_hidden(
+    session, users, private_job_config
+) -> None:
+    """A deleted account nulls its job's submitter, and that job's trials stay hidden
+    from every other reader and audience instead of passing as an unknown owner."""
+    group, _task, source_job, source, _voids = await _group_with_local_source(
+        session, rewards=(0.99,), void_count=0
+    )
+    source.owner_only = False
+    source_job.harbor_job_config = {
+        **source_job.harbor_job_config,
+        **private_job_config,
+    }
+    await session.flush()
+
+    async def visible(principal: Principal | None, **audience) -> bool | None:
+        """The trial predicate's answer on the source trial for one reader."""
+        return await session.scalar(
+            sa.select(trial_visible_to(principal, **audience)).where(
+                Trial.trial_id == source.trial_id
+            )
+        )
+
+    assert await visible(Principal(user_id=USER, role=Role.CONTRIBUTOR)) is True
+    source_job.submitted_by = None
+    await session.flush()
+
+    assert await visible(Principal(user_id=READER, role=Role.CONTRIBUTOR)) is False
+    assert await visible(Principal(user_id=ADMIN, role=Role.ADMIN)) is False
+    assert await visible(Principal(user_id="", role=Role.ADMIN)) is False
+    assert await visible(None, benchmark_id=group.custom_benchmark_id) is False
+
+
 async def test_visitor_trial_read_requires_a_public_task(session, users) -> None:
     """The anonymous trial predicate does not admit a private task's evidence."""
     _group, task, _job, source, _voids = await _group_with_local_source(
