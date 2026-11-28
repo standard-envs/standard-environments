@@ -13,7 +13,7 @@ from temporalio.service import RPCError, RPCStatusCode
 
 from ge_api.settings import ApiSettings
 from ge_core.config import IdentitySettings
-from ge_worker.settings import WorkerSettings
+from ge_worker.settings import DEFAULT_RECONCILE_INTERVAL_SECONDS, WorkerSettings
 from ge_worker.workflows.payloads import ReconcileInput, ReconcileRow
 
 logger = logging.getLogger(__name__)
@@ -84,7 +84,10 @@ def housekeeping(
 ) -> tuple[Sweep, ...]:
     """The Schedule rows; the reconcile interval paces the estate, and *review_runners*
     says the review-runner App's settings are all set."""
-    reconcile = timedelta(seconds=max(settings.reconcile_interval_seconds, 60))
+    reconcile_seconds = settings.reconcile_interval_seconds
+    if reconcile_seconds <= 0:
+        reconcile_seconds = DEFAULT_RECONCILE_INTERVAL_SECONDS
+    reconcile = timedelta(seconds=max(reconcile_seconds, 60))
     rows = [
         Sweep(
             "human-review-repair",
@@ -131,16 +134,15 @@ def housekeeping(
             "A crashed workflow sends no message, so its rows wait to be released.",
         ),
     ]
-    if settings.reconcile_interval_seconds > 0:
-        rows.append(
-            Sweep(
-                "remote-lane-reconcile",
-                reconcile,
-                "reconcile_remote_lanes",
-                Kind.OUTSIDE_SYSTEM,
-                "Batch and Cloud Run send no message when a run's end event is lost.",
-            )
+    rows.append(
+        Sweep(
+            "remote-lane-reconcile",
+            reconcile,
+            "reconcile_remote_lanes",
+            Kind.OUTSIDE_SYSTEM,
+            "Recovers local exits, deleted workflows and held heads; scans providers when enabled.",
         )
+    )
     if settings.plugin_trigger_project:
         # A lease keepalive (Code rule 11): Gmail's watch lasts 7 days, renewed daily.
         rows.append(

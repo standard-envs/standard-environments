@@ -4,3 +4,24 @@
   kind: reread
   status: pass
   method: "Re-read the dispatcher, Sweep registry, and batch-status removal section against schedules.py, ReconcileWorkflow, and reconcile_relay_lapses; the relay-lapses row remains one of six unconditional rows and the remote-lane reconcile remains the batched recovery."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent6/eq-batch-status-sweep-removal"
+  at: "2026-11-28T04:30:22.461104Z"
+  kind: reread
+  status: pass
+  method: "Reread the Initial guides passage against services/api/src/ge_api/docs_seed/custom-benchmarks.json and the benchmark deletion API; confirmed the guide covers access, preview counts, blockers and active Task QA sessions. The rest of the note was not reread."
+  details: "Added coverage for the Custom benchmarks Delete a benchmark guide section."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent6/eq-batch-status-sweep-removal"
+  at: "2026-11-28T04:30:29.182186Z"
+  kind: reread
+  status: pass
+  method: "Reread the schedule and removed-sweep passages against schedules.housekeeping, reconcile_remote_lanes and the WorkerService interval guard; confirmed zero disables provider scans but keeps shared deleted-workflow, held-head and local-exit recovery. The rest of the note was not reread."
+  details: "Clarified the zero-interval recovery row and its 60-second minimum."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent6/eq-batch-status-sweep-removal"
+  at: "2026-11-28T04:41:45.684499Z"
+  kind: reread
+  status: pass
+  method: "Reread the schedule and recovery passages against schedules.housekeeping, DEFAULT_RECONCILE_INTERVAL_SECONDS and the WorkerService interval guard; confirmed zero uses the 300-second shared recovery interval while provider scans remain disabled. The rest of the note was not reread."
+  details: "Corrected the zero-interval shared recovery cadence to the 300-second default."

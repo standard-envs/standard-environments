@@ -616,9 +616,11 @@ reconcile tick starts no row whose last run is still going (`_start_row` returns
 `WorkflowAlreadyStartedError`) and queues nothing, so a row that runs longer than its period
 runs less often than its period says.
 
-`schedules.housekeeping(settings)` lists the rows: remote-lane reconcile (every
-`reconcile_interval_seconds`; reconcile is not scheduled at 0; since 2026-10-30 the reconcile
-also wakes rows whose Batch job changed with no event received, logging `batch event missed`
+`schedules.housekeeping(settings)` lists the rows: remote-lane reconcile uses
+`max(reconcile_interval_seconds, 60)` seconds when positive, or the 300-second default when the
+value is 0. A value of 0 disables provider scans but keeps the shared row's local-exit,
+deleted-workflow and held-head recovery. Since 2026-10-30 the reconcile also wakes rows whose
+Batch job changed with no event received, logging `batch event missed`
 for the `ge/missed_events` metric when a job's state moved and its latest status event (its creation when it has none) is over `EVENT_DELIVERY_SECONDS` (120 s) old on
 a stack reading that subscription), image-build progress recovery, campaign reconcile (`campaign-reconcile`, every
 five minutes, the only timer campaigns use: repairs tiles a drain missed or whose retry
@@ -724,7 +726,8 @@ window, and the benchmark-deletion service returns every cascaded Task QA workfl
 custom-benchmark route. The next activity read sees a missing row and ends that workflow. If a
 signal fails, the open-workflow-versus-row check in `reconcile_remote_lanes` signals it within
 five minutes. The legacy activity remains callable for an already-open history. Held heads are
-selected and woken by `reconcile_remote_lanes` every five minutes, one oldest row per group.
+selected and woken by `reconcile_remote_lanes` each tick, one oldest row per group (five
+minutes by default, including when provider scans are disabled).
 Until `zombie-fence` provides a post-reap event, that same shared reconcile's `exited` step
 marks and wakes local rows whose last runtime member was reaped; it runs only where the worker
 serves both `control` and `host`. Production serves no local runner on the control plane. Batch

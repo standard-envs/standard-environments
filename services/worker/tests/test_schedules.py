@@ -257,8 +257,8 @@ async def test_poll_interval_does_not_change_the_reconcile_tick(
     assert (await handle.describe()).status == WorkflowExecutionStatus.RUNNING
 
 
-def test_a_disabled_estate_sweep_is_never_a_row_of_the_reconcile() -> None:
-    """A row the settings turn off is not in the tick's input, so it never starts."""
+def test_a_disabled_estate_scan_keeps_shared_recovery_scheduled() -> None:
+    """Zero disables provider scans but keeps the shared recovery pass."""
     on = reconcile_input(
         housekeeping(WorkerSettings(reconcile_interval_seconds=300)), PROD, 120.0
     )
@@ -267,7 +267,9 @@ def test_a_disabled_estate_sweep_is_never_a_row_of_the_reconcile() -> None:
     )
 
     assert "reconcile_remote_lanes" in {row.method for row in on.rows}
-    assert "reconcile_remote_lanes" not in {row.method for row in off.rows}
+    off_rows = {row.method: row for row in off.rows}
+    assert "reconcile_remote_lanes" in off_rows
+    assert off_rows["reconcile_remote_lanes"].every == timedelta(minutes=5)
 
 
 async def test_legacy_cli_listing_schedule_is_removed(temporal) -> None:
