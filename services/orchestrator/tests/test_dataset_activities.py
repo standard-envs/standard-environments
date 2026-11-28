@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import subprocess
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -2897,6 +2898,19 @@ def _pulsing_env(
     return env
 
 
+async def _run_until_it_returns(
+    env: ActivityEnvironment, step: Callable[..., Awaitable[object]], *args: object
+) -> asyncio.Task[object]:
+    """Run `step` and hand back its finished task. Nothing cancels it from outside: a
+    run still going 5 s on fails the test, so only the pulse's own exit can end it."""
+    run = asyncio.ensure_future(env.run(step, *args))
+    done, _ = await asyncio.wait({run}, timeout=5)
+    if not done:
+        run.cancel()
+        pytest.fail("the stage did not return by itself once its body ended")
+    return run
+
+
 async def test_each_long_stage_pulses_until_it_ends(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2918,9 +2932,12 @@ async def test_each_long_stage_pulses_until_it_ends(
     enough = asyncio.Event()
     env = _pulsing_env(beats, enough)
 
+    pulses: list[asyncio.Task[object]] = []
+
     async def held_step(request: DatasetWorkflowInput):
-        """Hold the stage until its third pulse, then stop it."""
+        """Hold the stage until its third pulse, keep its pulse task, then stop it."""
         await enough.wait()
+        pulses.extend(_live_pulses())
         raise _StageEntered
 
     monkeypatch.setattr(activities, "_context", held_step)
@@ -2928,12 +2945,14 @@ async def test_each_long_stage_pulses_until_it_ends(
     for name in sorted(PULSED_ACTIVITIES):
         beats.clear()
         enough.clear()
+        pulses.clear()
         stage = getattr(activities, name.removeprefix("dataset_"))
-        with pytest.raises(_StageEntered):
-            await asyncio.wait_for(env.run(stage, request), timeout=5)
+        run = await _run_until_it_returns(env, stage, request)
+        assert isinstance(run.exception(), _StageEntered)
         assert len(beats) >= 3
         assert set(beats) == {("saved",)}
-        assert _live_pulses() == []
+        assert len(pulses) == 1
+        assert pulses[0].cancelled()
 
 
 async def test_a_pulsed_stage_stops_pulsing_when_it_returns() -> None:
@@ -2942,15 +2961,20 @@ async def test_a_pulsed_stage_stops_pulsing_when_it_returns() -> None:
     enough = asyncio.Event()
     env = _pulsing_env(beats, enough)
 
+    pulses: list[asyncio.Task[object]] = []
+
     @_pulsed
     async def stage() -> str:
-        """Return after the third pulse."""
+        """Return after the third pulse, keeping its pulse task."""
         await enough.wait()
+        pulses.extend(_live_pulses())
         return "done"
 
-    assert await asyncio.wait_for(env.run(stage), timeout=5) == "done"
+    run = await _run_until_it_returns(env, stage)
+    assert run.result() == "done"
     assert len(beats) >= 3
-    assert _live_pulses() == []
+    assert len(pulses) == 1
+    assert pulses[0].cancelled()
 
 
 class _OneRunSession:
