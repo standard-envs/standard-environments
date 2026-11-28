@@ -269,6 +269,63 @@ async def test_a_re_drive_answered_under_another_id_cancels_it_and_writes_nothin
     assert (run.status, run.error_code, run.finished_at) == ("queued", None, None)
 
 
+async def test_a_re_drive_whose_cancel_of_the_stray_fails_still_names_the_run(
+    session, users
+) -> None:
+    """A stray whose cancel fails leaves the run's dispatch failure, with its id, as the
+    answer, and the run stays queued."""
+    run_id = await _queued_run_with_no_code(session, users["admin"])
+
+    class Stray(ScriptedClient):
+        """Answers the start under a workflow id that is not the run's."""
+
+        async def start(self, *, run_id, definition_id, definition) -> str:
+            """Report a start under a stray id."""
+            await super().start(
+                run_id=run_id, definition_id=definition_id, definition=definition
+            )
+            return "dataset-publish-stray"
+
+    client = Stray(starts=[None], cancels=[_lost()])
+
+    with pytest.raises(PipelineWorkflowDispatchFailed) as failed:
+        await start_run(
+            session,
+            client,
+            definition_id=(await session.get(DatasetPipelineRun, run_id)).definition_id,
+            requested_by=users["admin"],
+        )
+
+    run = await session.get(DatasetPipelineRun, run_id)
+    await session.refresh(run)
+    assert failed.value.run_id == run_id
+    assert client.calls == ["start", "cancel"]
+    assert (run.status, run.error_code, run.finished_at) == ("queued", None, None)
+
+
+async def test_a_re_drive_the_worker_starts_while_it_fails_returns_the_run(
+    session, users
+) -> None:
+    """A re-drive whose reply is lost after the worker started the run returns the run,
+    with no dispatch error, as the first start does."""
+    run_id = await _queued_run_with_no_code(session, users["admin"])
+
+    async def worker_starts(started_run: UUID) -> None:
+        """The worker's first stage write lands while the start is in flight."""
+        await _worker_starts(session, started_run)
+
+    run = await start_run(
+        session,
+        ScriptedClient(starts=[_lost()], on_start=worker_starts),
+        definition_id=(await session.get(DatasetPipelineRun, run_id)).definition_id,
+        requested_by=users["admin"],
+    )
+
+    await session.refresh(run)
+    assert run.run_id == run_id
+    assert (run.status, run.stage, run.finished_at) == ("running", "prepare", None)
+
+
 async def test_no_transaction_is_open_while_a_re_drive_asks_temporal(
     session, users
 ) -> None:

@@ -235,6 +235,7 @@ describe("dataset pipeline client", () => {
     expect((caught as Error).message).not.toContain("/home/operator");
   });
 
+  // Shown-invalid finding: test callbacks take their it() title as their doc, as here.
   it("names the unfinished run a refused start points at", async () => {
     vi.stubGlobal(
       "fetch",

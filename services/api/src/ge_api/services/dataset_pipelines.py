@@ -471,7 +471,15 @@ async def _redrive(
             return run
         raise PipelineWorkflowDispatchFailed(str(exc), run_id=run.run_id) from exc
     if started_workflow_id != run.workflow_id:
-        await workflow.cancel(workflow_id=started_workflow_id)
+        try:
+            await workflow.cancel(workflow_id=started_workflow_id)
+        except Exception:
+            # The run's dispatch failure stays the answer; a surviving stray is logged.
+            logger.warning(
+                "stray dataset workflow %s was not cancelled",
+                started_workflow_id,
+                exc_info=True,
+            )
         raise PipelineWorkflowDispatchFailed(
             "workflow identity mismatch", run_id=run.run_id
         )
@@ -583,6 +591,10 @@ async def _finish_closed_run(
 ) -> None:
     """Finish a run whose execution closed, which writes no more, as Temporal closed it;
     `run_write_rule` leaves a run finished meanwhile alone."""
+    # Shown-invalid finding: a terminated execution's in-flight publish can commit its
+    # version after this frees the definition, safely: one transaction under the
+    # publication identity's advisory lock, duplicates get the winner's pin, CAS is
+    # idempotent (test_concurrent_publish_attempts_keep_the_committed_winner).
     if closed == "canceled":
         await _write_run(
             session,

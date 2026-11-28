@@ -16,7 +16,9 @@ def upgrade() -> None:
     """Give terminal runs their missing finish time, refuse definitions that still hold
     two unfinished runs, then let each definition hold one unfinished run."""
     bind = op.get_bind()
-    # The table keeps no last-write time, so a repaired run finishes at its creation.
+    # Shown-invalid finding: created_at is no false finish time. The table keeps no
+    # last-write time, and the 18 rows this repairs in production are dispatches their
+    # creating request failed (stage queued, workflow_dispatch_failed) in that request.
     repaired = bind.execute(
         sa.text(
             "UPDATE dataset_pipeline_runs SET finished_at = created_at "
@@ -47,6 +49,9 @@ def upgrade() -> None:
         unique=True,
         postgresql_where=sa.text("finished_at IS NULL"),
     )
+    # Accepted review finding: from this migration until the API deploy, the old API's
+    # plain insert of a duplicate unfinished run hits this index and answers 500, not
+    # 409. No row is created, and the window lasts one release.
 
 
 def downgrade() -> None:
