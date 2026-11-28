@@ -9,6 +9,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import JobSubmission, RunGroup, RunGroupAttemptExecution, Trial
 from ge_api.schemas import RunGroupRead
 from ge_api.services.benchmark_access import shared_group, shared_job
@@ -60,7 +61,10 @@ def _group_list_audience(group: RunGroup) -> tuple[Principal | None, UUID | None
 
 
 def _contributing_trials(
-    *, group: Any = RunGroup, group_ids: Sequence[UUID] | None = None
+    *,
+    group: Any = RunGroup,
+    group_ids: Sequence[UUID] | None = None,
+    candidate_ids: sa.Select[tuple[UUID]] | None = None,
 ) -> sa.CompoundSelect[Any]:
     """A group's source and authoritative replacement trials; a replaced source stays,
     since its job still supplies cost and retained usage."""
@@ -72,13 +76,19 @@ def _contributing_trials(
         .join(Trial, Trial.job_id == RunGroupAttemptExecution.job_id)
         .distinct()
     )
-    source_query = (
-        source_query.where(RunGroupAttemptExecution.group_id.in_(group_ids))
-        if group_ids is not None
-        else source_query.where(
+    correlated = group_ids is None and candidate_ids is None
+    if group_ids is not None:
+        source_query = source_query.where(
+            RunGroupAttemptExecution.group_id == sa.any_(uuid_array(group_ids))
+        )
+    elif candidate_ids is not None:
+        source_query = source_query.where(
+            RunGroupAttemptExecution.group_id.in_(candidate_ids)
+        )
+    else:
+        source_query = source_query.where(
             RunGroupAttemptExecution.group_id == group.group_id
         ).correlate(group)
-    )
     sources = source_query.subquery()
     source_trials = sa.select(sources.c.group_id, sources.c.trial_id)
     replacement = sa.orm.aliased(JobSubmission)
@@ -99,13 +109,17 @@ def _contributing_trials(
             complete_grade(replacement_trial),
             authoritative_trial(replacement_trial),
         )
-        .correlate(group)
     )
+    if correlated:
+        regrades = regrades.correlate(group)
     return sa.union(source_trials, regrades)
 
 
 def _trialless_jobs(
-    *, group: Any = RunGroup, group_ids: Sequence[UUID] | None = None
+    *,
+    group: Any = RunGroup,
+    group_ids: Sequence[UUID] | None = None,
+    candidate_ids: sa.Select[tuple[UUID]] | None = None,
 ) -> sa.Subquery:
     """Each execution whose job has no Trial row yet, which `_contributing_trials`
     does not return; its child still shows the job's task, status and progress."""
@@ -117,13 +131,16 @@ def _trialless_jobs(
         RunGroupAttemptExecution.group_id.label("group_id"),
         RunGroupAttemptExecution.job_id.label("job_id"),
     ).where(~sa.exists().where(Trial.job_id == RunGroupAttemptExecution.job_id))
-    query = (
-        query.where(RunGroupAttemptExecution.group_id.in_(group_ids))
-        if group_ids is not None
-        else query.where(RunGroupAttemptExecution.group_id == group.group_id).correlate(
-            group
+    if group_ids is not None:
+        query = query.where(
+            RunGroupAttemptExecution.group_id == sa.any_(uuid_array(group_ids))
         )
-    )
+    elif candidate_ids is not None:
+        query = query.where(RunGroupAttemptExecution.group_id.in_(candidate_ids))
+    else:
+        query = query.where(
+            RunGroupAttemptExecution.group_id == group.group_id
+        ).correlate(group)
     return query.subquery()
 
 
@@ -147,6 +164,22 @@ def _hidden_jobs(
         .join(JobSubmission, JobSubmission.job_id == jobs.c.job_id)
         .where(readable.is_not(True))
     )
+
+
+def _hidden_group_arms(
+    contributing: sa.Subquery,
+    jobs: sa.Subquery,
+    trial_readable: sa.ColumnElement[bool],
+    job_readable: sa.ColumnElement[bool],
+) -> tuple[sa.Select[tuple[UUID]], sa.Select[tuple[UUID]]]:
+    """Trial and trial-less job arms selecting groups that fail the access rule."""
+    hidden_trials = (
+        sa.select(contributing.c.group_id)
+        .select_from(contributing)
+        .join(Trial, Trial.trial_id == contributing.c.trial_id)
+        .where(trial_readable.is_not(True))
+    )
+    return hidden_trials, _hidden_jobs(jobs, job_readable)
 
 
 async def _hidden_job_group_ids(
@@ -227,22 +260,62 @@ def group_trial_data_readable_to(
     principal: Principal, group: Any = RunGroup
 ) -> sa.ColumnElement[bool]:
     """Whether *principal* can open each trial behind this group's stored values."""
-    contributing = _contributing_trials(group=group).subquery()
-    hidden = (
-        sa.select(1)
-        .select_from(Trial)
-        .join(contributing, contributing.c.trial_id == Trial.trial_id)
-        .where(trial_visible_to(principal).is_not(True))
-        .correlate(group)
-        .exists()
-    )
-    hidden_job = (
-        _hidden_jobs(_trialless_jobs(group=group), _job_visible(principal))
-        .correlate(group)
-        .exists()
+    hidden_trials, hidden_jobs = _hidden_group_arms(
+        _contributing_trials(group=group).subquery(),
+        _trialless_jobs(group=group),
+        trial_visible_to(principal),
+        _job_visible(principal),
     )
     return sa.or_(
-        group.submitted_by == principal.user_id, sa.and_(~hidden, ~hidden_job)
+        group.submitted_by == principal.user_id,
+        sa.and_(
+            ~hidden_trials.correlate(group).exists(),
+            ~hidden_jobs.correlate(group).exists(),
+        ),
+    )
+
+
+def group_list_trial_data_query(
+    principal: Principal, sources: set[UUID]
+) -> sa.Select[tuple[UUID, UUID, bool, bool]]:
+    """List *sources*' run groups with set-based trial readability in one statement."""
+    candidates = (
+        sa.select(
+            RunGroup.group_id.label("group_id"),
+            sa.func.coalesce(RunGroup.dataset_id, RunGroup.custom_benchmark_id).label(
+                "source"
+            ),
+            (RunGroup.submitted_by == principal.user_id).label("mine"),
+        )
+        .where(
+            sa.or_(
+                RunGroup.dataset_id.in_(sources),
+                RunGroup.custom_benchmark_id.in_(sources),
+            ),
+            *group_list_visibility(principal),
+        )
+        .cte("group_list_candidates")
+    )
+    non_owner = sa.select(candidates.c.group_id).where(candidates.c.mine.is_not(True))
+    hidden_trials, hidden_jobs = _hidden_group_arms(
+        _contributing_trials(candidate_ids=non_owner).subquery(),
+        _trialless_jobs(candidate_ids=non_owner),
+        trial_visible_to(principal),
+        _job_visible(principal),
+    )
+    hidden_groups = sa.union(hidden_trials, hidden_jobs).cte("hidden_groups")
+    return (
+        sa.select(
+            candidates.c.group_id,
+            candidates.c.source,
+            candidates.c.mine,
+            sa.or_(
+                candidates.c.mine.is_(True),
+                hidden_groups.c.group_id.is_(None),
+            ).label("trial_data_readable"),
+        )
+        .select_from(candidates)
+        .outerjoin(hidden_groups, hidden_groups.c.group_id == candidates.c.group_id)
     )
 
 
@@ -356,6 +429,28 @@ def withhold_trial_derived_data(read: RunGroupRead) -> RunGroupRead:
     )
 
 
+def _audience_buckets(
+    groups: Sequence[RunGroup],
+) -> list[tuple[Principal | None, UUID | None, list[UUID]]]:
+    """Partition *groups* by distinct shared audience `(principal, benchmark_id)`."""
+    buckets: dict[
+        tuple[tuple[str, Role] | None, UUID | None],
+        tuple[Principal | None, UUID | None, list[UUID]],
+    ] = {}
+    for group in groups:
+        audience, benchmark_id = _group_list_audience(group)
+        key = (
+            None if audience is None else (audience.user_id, audience.role),
+            benchmark_id,
+        )
+        entry = buckets.get(key)
+        if entry is None:
+            buckets[key] = (audience, benchmark_id, [group.group_id])
+        else:
+            entry[2].append(group.group_id)
+    return list(buckets.values())
+
+
 async def _hidden_shared_group_ids(
     session: AsyncSession, groups: tuple[RunGroup, ...]
 ) -> set[UUID]:
@@ -363,36 +458,28 @@ async def _hidden_shared_group_ids(
     checked = tuple(group for group in groups if not group.owner_only)
     if not checked:
         return set()
-    contributing = _contributing_trials(
-        group_ids=tuple(group.group_id for group in checked)
-    ).subquery()
-    audience_access_terms = []
-    for group in checked:
-        audience, benchmark_id = _group_list_audience(group)
-        audience_access_terms.append(
-            sa.and_(
-                contributing.c.group_id == group.group_id,
-                trial_visible_to(audience, benchmark_id=benchmark_id),
-            )
+    all_ids = tuple(group.group_id for group in checked)
+    contributing = _contributing_trials(group_ids=all_ids).subquery()
+    jobs = _trialless_jobs(group_ids=all_ids)
+    buckets = _audience_buckets(checked)
+    trial_terms = [
+        sa.and_(
+            contributing.c.group_id == sa.any_(uuid_array(bucket_ids)),
+            trial_visible_to(audience, benchmark_id=benchmark_id),
         )
-    audience_access = sa.or_(*audience_access_terms)
-    jobs = _trialless_jobs(group_ids=tuple(group.group_id for group in checked))
-    job_access = sa.or_(
-        *(
-            sa.and_(
-                jobs.c.group_id == group.group_id,
-                _job_visible(audience, benchmark_id=benchmark_id),
-            )
-            for group in checked
-            for audience, benchmark_id in (_group_list_audience(group),)
+        for audience, benchmark_id, bucket_ids in buckets
+    ]
+    job_terms = [
+        sa.and_(
+            jobs.c.group_id == sa.any_(uuid_array(bucket_ids)),
+            _job_visible(audience, benchmark_id=benchmark_id),
         )
+        for audience, benchmark_id, bucket_ids in buckets
+    ]
+    trial_access = sa.or_(*trial_terms) if trial_terms else sa.false()
+    job_access = sa.or_(*job_terms) if job_terms else sa.false()
+    hidden_trials, hidden_jobs = _hidden_group_arms(
+        contributing, jobs, trial_access, job_access
     )
-    hidden = await session.scalars(
-        sa.union(
-            sa.select(contributing.c.group_id)
-            .join(Trial, Trial.trial_id == contributing.c.trial_id)
-            .where(audience_access.is_not(True)),
-            _hidden_jobs(jobs, job_access),
-        )
-    )
+    hidden = await session.scalars(sa.union(hidden_trials, hidden_jobs))
     return set(hidden)

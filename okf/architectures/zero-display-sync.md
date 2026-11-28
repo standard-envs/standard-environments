@@ -280,14 +280,19 @@ What Zero does not give a viewer (2026-11-15, read in `run_list_rows.py`, `publi
 Run group trial data (2026-11-27) stays in the shared row only when one identity-free,
 least-privileged audience check can open every contributing trial, including successful,
 unpurged external replacement regrades. Owner-only groups need no check because only their
-submitter reads them. Dataset groups use an identity-free operator; public custom benchmarks
-use a contributor with no grants; private custom benchmarks use only that benchmark's
-read-share context. Each check excludes owner-only trial evidence and private skill-job
+submitter reads them. Dataset groups use an identity-free operator; both public and private
+custom benchmarks use the identity-free benchmark context `(None, custom_benchmark_id)`, and
+the visibility predicates evaluate that benchmark's visibility and read-share grants. Each check excludes owner-only trial evidence and private skill-job
 evidence. Otherwise `run_group_summaries` stores `trial_data_visible: false` and removes
 trial outcomes, errors, ids, usage, costs, retained metrics, Harbor aggregates, leaderboard
 reasons and newer task-version ids from both `summary` and `detail`. `/sync/authorize`
 also grants each listed group whose trials this reader cannot all open as
-`run_group_withheld` (`sync_reads.py`), and both Zero group lists (`forSource` and
+`run_group_withheld` (`sync_reads.py`), computed in that same single statement by the
+set-based CTE query `group_list_trial_data_query` in `run_group_visibility.py` (sharing
+`_hidden_group_arms`, `_contributing_trials`, `_trialless_jobs`, `trial_visible_to` and
+`_job_visible` with `group_trial_data_readable_to`, failing closed on NULL or missing
+access answers; measured 2026-11-28 on local Postgres 18 at 10,000 groups: 1,818 ms to
+511 ms warm median), and both Zero group lists (`forSource` and
 `ownForSource` in `services/zero/src/queries.ts`) keep such a group's row only while it is
 marked `trialDataVisible: false`. To keep a source list complete while any withheld summary
 is still unscrubbed or a new group lacks a summary row, `run_groups` publishes `(group_id,
