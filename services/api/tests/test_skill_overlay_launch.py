@@ -26,6 +26,7 @@ from ge_api.services.jobs import task_job_config
 from ge_api.services.runs import skill_overlay_read
 from ge_api.services.skill_overlays import overlay_record
 from ge_api.services.skill_overlays import overlay_skills as overlay_skills_for
+from ge_api.services.visibility import private_job
 from ge_api.testing import as_user, write_bundle
 from ge_core.bundle import bundle_path, skill_reference
 from ge_core.models.market import CredentialSource
@@ -126,9 +127,13 @@ OWNER = "dev-contributor"
 STRANGER = "dev-reviewer"
 
 
-async def _overlay(session, owner: str = OWNER) -> SkillOverlay:
-    """A stored overlay shaped as `store_skill_overlay` records one."""
+async def _overlay(
+    session, owner: str = OWNER, *, owner_only: bool = False
+) -> SkillOverlay:
+    """A stored overlay shaped as `store_skill_overlay` records one, or as a skill
+    refinement records its private one when *owner_only*."""
     row = SkillOverlay(
+        owner_only=owner_only,
         owner_id=owner,
         manifest_digest=OVERLAY,
         folders=["review-orchestrator", "review-security"],
@@ -321,6 +326,57 @@ async def test_a_retried_child_keeps_the_overlay(client, session, users) -> None
     assert replacement is not None
     assert replacement.harbor_job_config["skill_overlay"] == overlay_record(overlay)
     assert replacement.harbor_job_config["agents"] == source.harbor_job_config["agents"]
+
+
+@pytest.mark.parametrize("stage", ["agent", "grader"])
+async def test_a_retry_of_a_private_overlay_run_stays_private(
+    client, session, users, stage
+) -> None:
+    """Both retry builders, the rerun and the regrade of retained output, keep a
+    private overlay's record, so a report over the replacement stays owner-only."""
+    overlay = await _overlay(session, owner_only=True)
+    request = await _launch_request(session)
+    created = await client.post(
+        "/run-groups",
+        json=request(f"private-{stage}", {"skill_overlay_id": str(overlay.overlay_id)}),
+        headers=as_user(OWNER),
+    )
+    assert created.status_code == 202, created.text
+    (source, *_) = await _children(session, created)
+    assert private_job(source)
+    slot = await session.scalar(
+        sa.select(RunGroupAttemptSlot)
+        .where(
+            RunGroupAttemptSlot.group_id == UUID(created.json()["group_id"]),
+            RunGroupAttemptSlot.task_id == source.task_id,
+        )
+        .limit(1)
+    )
+    assert slot is not None
+    source.status = source.terminal_status = RunStatus.FAILED
+    source.failure_stage = stage
+    source.failure_retryable = True
+    if stage == "grader":
+        source.failure_reason = "capacity_unavailable"
+        source.retained_output_ref = "cas:" + "a" * 64
+    else:
+        source.failure_reason = "bundle_unavailable"
+
+    retried = await create_run_group_attempt_replacement(
+        session,
+        slot.slot_id,
+        Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+        idempotency_key=f"private-{stage}-1",
+        policy=_retry_policy(1, "0"),
+        now=datetime.now(UTC),
+    )
+
+    replacement = await session.get(JobSubmission, retried.execution.job_id)
+    assert replacement is not None
+    # A regrade drops the agents: this is how the two builders are told apart.
+    assert ("agents" in replacement.harbor_job_config) is (stage == "agent")
+    assert replacement.harbor_job_config["skill_overlay"] == overlay_record(overlay)
+    assert private_job(replacement)
 
 
 async def test_completing_a_round_replays_its_overlay(session, users) -> None:

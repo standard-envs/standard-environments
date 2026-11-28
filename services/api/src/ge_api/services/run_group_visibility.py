@@ -356,6 +356,10 @@ async def group_holds_private_evidence(session: AsyncSession, group_id: UUID) ->
         trial_evidence_allowed(None),
         job_evidence_allowed(None),
     )
+    # Review finding (no test reaches `hidden_jobs`) answered without one: no writer
+    # puts a private job under an unflagged group, since group creation flags the group
+    # from its jobs and a retry or regrade copies its source's config (0 of 580 groups,
+    # 2026-11-28). The arm keeps this stamp on the page read's own helper.
     return bool(
         await session.scalar(
             sa.select(sa.or_(hidden_trials.exists(), hidden_jobs.exists()))

@@ -15,6 +15,7 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from test_analyses_api import OWNER, STRANGER, _custom_run_group, _job
+from test_analysis_input_privacy import _make_private, _purge
 from test_dataset_reads_api import two_publications  # noqa: F401  (fixture)
 
 from ge_api.analysis_targets import AnalysisStatus
@@ -527,6 +528,30 @@ async def test_operator_cancels_private_analysis_without_read_access(
     assert row.status == "cancelled"
     assert row.ended_at is not None
     assert (await client.get(path, headers=as_user(ADMIN))).status_code == 404
+
+
+async def test_a_launch_over_a_private_run_is_stamped_and_stays_stamped_after_purge(
+    client, session, users
+) -> None:
+    """The launch stamps a report over a private run owner-only before staging, and a
+    purge of that run leaves the stamp, so only its writer reads it."""
+    await _set_up(client)
+    job, _ = await _two_model_job(session)
+    await _make_private(session, job.job_id)
+
+    launched = await _launch(client, job_ids=[job.job_id])
+
+    assert launched.status_code == 201, launched.text
+    row = await session.get(Analysis, UUID(launched.json()["analysis_id"]))
+    assert row is not None
+    assert row.owner_only is True
+    path = f"/analyses/{row.analysis_id}"
+    assert (await client.get(path, headers=as_user(STRANGER))).status_code == 404
+    await _purge(session, job.job_id)
+    await session.refresh(row)
+    assert row.owner_only is True
+    assert (await client.get(path, headers=as_user(ADMIN))).status_code == 404
+    assert (await client.get(path, headers=as_user(OWNER))).status_code == 200
 
 
 async def test_the_launcher_cancels_the_run_and_a_stranger_cannot(
