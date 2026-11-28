@@ -1188,7 +1188,7 @@ async def dataset_leaderboard(
     eligible, complete_rounds = relation.eligible, relation.complete
     incomplete_rounds, round_total = relation.incomplete, relation.total
     held_digests = (
-        await _held_round_digests(session, eligible, held_round)
+        await _held_round_digests(session, dataset_id, held_round)
         if held_round is not None and section != "completed"
         else []
     )
@@ -1470,17 +1470,55 @@ def _incomplete_order(rounds: Any) -> tuple[Any, ...]:
 
 
 async def _held_round_digests(
-    session: AsyncSession, eligible: Any, held: DatasetRoundKey
+    session: AsyncSession, dataset_id: UUID, held: DatasetRoundKey
 ) -> list[str]:
-    """The stored digests `progress_configuration` publishes as the held key's digest; a
-    stored digest's config never changes, so a later snapshot gives the same answer."""
-    found = await session.execute(
-        sa.select(eligible.c.config, eligible.c.config_digest)
-        .where(
-            eligible.c.round_pool == held.round_pool,
-            eligible.c.round_number == held.round_number,
+    """The stored digests `progress_configuration` publishes as the held key's digest;
+    matches `eligible` under `community_scope` without repeating `row_number()`."""
+    if held.round_pool != "community":
+        return []
+    scope = community_scope(dataset_id)
+    in_scope = scope.restrict_lineage(
+        sa.select(Trial.trial_id)
+        .select_from(Trial)
+        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+        .where(JobSubmission.kind == HARBOR_RUN_KIND)
+    ).cte("held_scoped_trials")
+    root_agent_job = sa.orm.aliased(JobSubmission, name="held_root_agent_job")
+    eligible_rows = scope.restrict_rounds(
+        sa.select(
+            _round_document(),
+            Trial.evaluation_config_digest.label("config_digest"),
+            scope.slot_task_id.label("slot_task_id"),
+            scope.task_version.label("task_version"),
         )
+        .select_from(TrialOutcome)
+        .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
+        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+        .join(
+            root_agent_job,
+            root_agent_job.job_id == TrialOutcome.root_agent_job_id,
+        )
+        .where(
+            TrialOutcome.eligible,
+            JobSubmission.purged_at.is_(None),
+            TrialOutcome.trial_id.in_(sa.select(in_scope.c.trial_id)),
+            sa.or_(
+                TrialOutcome.root_trial_id == TrialOutcome.trial_id,
+                TrialOutcome.root_trial_id.in_(sa.select(in_scope.c.trial_id)),
+            ),
+        ),
+        root_agent_job,
+    ).subquery("held_eligible_trials")
+    found = await session.execute(
+        sa.select(eligible_rows.c.config, eligible_rows.c.config_digest)
         .distinct()
+        .group_by(
+            eligible_rows.c.config_digest,
+            eligible_rows.c.config,
+            eligible_rows.c.slot_task_id,
+            eligible_rows.c.task_version,
+        )
+        .having(sa.func.count() >= held.round_number)
     )
     return [
         digest

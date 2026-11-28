@@ -103,3 +103,10 @@
   status: pass
   method: "Read the Complete-this-round sentence of dataset-taxonomy-publication.md against ROUNDS_CHANGED in services/round_completion.py, the RoundCompletionRefused to 409 mapping in routers/round_completion_http.py, and the 129-character completion test in test_round_completion_api.py"
   details: "Completion refuses a mismatched configuration digest, including one that names no round, as a moved round with 409 and 'the incomplete rounds changed since this page loaded; refresh and retry'."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/eq-progress-midrun-wake"
+  at: "2026-11-28T07:07:55.001168Z"
+  kind: reread
+  status: pass
+  method: "code-read"
+  details: "Verified held-round 409 message wording in round_completion.py and dataset-taxonomy-publication.md line 653 (BD3z)."

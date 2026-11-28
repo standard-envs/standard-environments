@@ -648,9 +648,10 @@ model that differ only in those values would otherwise read alike.
 (signed-in only) returns the run-group requests that run every task the round at that
 panel position still misses with its exact configuration
 (`services/round_completion.py`). A source trial with a recorded agent failure is rerun,
-not regraded, even if it retained an output. `config_digest` is the digest the panel showed, and a
-mismatch, including a digest that names no round, is refused as a moved round with 409 and "the
-incomplete rounds changed since this page loaded; refresh and retry". The Library panel sends the public configuration
+not regraded, even if it retained an output. `config_digest` is the digest the panel showed; when an incomplete round sits at that position, a
+mismatch (including a digest that names no round) is refused as a moved round with 409 and "the
+incomplete rounds changed since this page loaded; refresh and retry", and when none sits there
+it is refused with 409 and "this round is complete or no longer offered; refresh the leaderboard". The Library panel sends the public configuration
 digest, pool and round number it received. The server resolves the stored digest without
 publishing it for Studio load settings. Completion and campaign conversion ask for a
 refresh if the displayed key changed. Pool and number narrow the match when rounds

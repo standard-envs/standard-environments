@@ -301,6 +301,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
     ? [{ progress: page.nearestIncompleteRound, offset: page.incompleteRoundOffset, total: page.incompleteRoundTotal }]
     : [];
   const held = heldRound(live, heldCopy, (entry) => progressActionKey(entry.progress, entry.offset));
+  const heldGone = held !== null && held.index < 0;
   const shownRound = held?.round ?? live[0];
   const returnedRoundKey = page?.nearestIncompleteRound
     ? `${page.nearestIncompleteRound.configuration.digest}:${page.nearestIncompleteRound.roundNumber}`
@@ -416,8 +417,9 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
         <IncompleteRoundProgress
           datasetId={datasetId}
           progress={shownRound.progress}
-          incompleteRoundTotal={shownRound.total}
-          incompleteRoundOffset={shownRound.offset}
+          incompleteRoundTotal={heldGone ? page.incompleteRoundTotal : shownRound.total}
+          incompleteRoundOffset={heldGone ? incompleteOffset : shownRound.offset}
+          heldGone={heldGone}
           onIncompleteOffsetChange={(nextOffset) => {
             hold(null);
             setIncompleteOffset(nextOffset);
