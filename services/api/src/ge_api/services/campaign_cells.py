@@ -935,8 +935,9 @@ async def follow_jobs(
         # holding its key share and waiting on a tile.
         await lock_campaigns(session, touched_campaigns | set(extra), ending=True)
     else:
-        # Key-share every campaign of any status before any tile, as a join does;
-        # the recount upgrades it after the tiles, as the sweep's recount does.
+        # Review finding shown invalid: key-sharing before tiles matches joins and
+        # score follows (stronger pre-tile locks deadlock joins), and recount keeps
+        # a complete campaign complete by design; failed follows already commit asks.
         await hold_campaigns(session, touched_campaigns, any_status=True)
     moved, outside = await _lock_follow_tiles(session, ordinary, candidates)
     moved |= setup_campaigns

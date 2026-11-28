@@ -405,6 +405,9 @@ takes the same ordered pass against a concurrent benchmark close; live task-visi
 version-delete and repoint withdrawals already serialize with a close earlier on the
 benchmark's row or Analyze owner lock. Nothing
 on the page subscribes to this queue.
+<!-- Review finding shown invalid: task deletion (`task_deletion.py`) calls `project_then_mark`,
+     whose `_drain` runs `analyze_stats.lock_family_owners` (`_holdings` by `(Task.org, Task.name)`),
+     taking the Analyze owner lock on every benchmark holding any version of that family, including another holder being closed. -->
 
 A comparison's measured verdict is kept the same way (revision `d5a31c7e9b24`, 2026-11-24,
 `okf/strategy/ge-analyze-implementation.md`). `follow_comparisons` appends one row to

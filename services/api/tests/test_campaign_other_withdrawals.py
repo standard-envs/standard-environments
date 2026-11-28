@@ -324,7 +324,8 @@ async def test_failed_task_follow_replay_and_last_close_reopen_the_carry(
         tile = await check.get_one(CampaignTask, (campaign_id, old_id))
         assert tile.state == "finished" and tile.trial_id is not None
 
-    close_paused, release_close, replay_lock = (asyncio.Event() for _ in range(3))
+    close_paused, release_close = asyncio.Event(), asyncio.Event()
+    replay_locks: list[tuple[str, str]] = []
     real_publication_changed = benchmark_publishing.publication_changed
     original_follow = campaign_cells.follow_jobs
 
@@ -338,13 +339,16 @@ async def test_failed_task_follow_replay_and_last_close_reopen_the_carry(
     monkeypatch.setattr(benchmark_publishing, "publication_changed", pause_close)
 
     def sent(_connection, _cursor, statement, *_args):
-        """Observe the replay's actual campaign lock request."""
-        if (
-            _ACTOR.get() == "replay"
-            and "FROM campaigns" in statement
-            and ("FOR NO KEY UPDATE" in statement or "FOR UPDATE" in statement)
-        ):
-            replay_lock.set()
+        """Record the replay's campaign and tile lock statements in order."""
+        if _ACTOR.get() != "replay":
+            return
+        if "FROM campaigns" in statement:
+            for mode in ("FOR KEY SHARE", "FOR NO KEY UPDATE", "FOR UPDATE"):
+                if mode in statement:
+                    replay_locks.append(("campaign", mode))
+                    break
+        elif "FROM campaign_tasks" in statement and "FOR UPDATE" in statement:
+            replay_locks.append(("tile", "FOR UPDATE"))
 
     sa.event.listen(isolated_engine.sync_engine, "before_cursor_execute", sent)
 
@@ -414,7 +418,11 @@ async def test_failed_task_follow_replay_and_last_close_reopen_the_carry(
         assert (await check.get_one(CustomBenchmark, holder2)).visibility == "private"
         assert await check.get(CampaignFollowAsk, ask_id) is None
     await _assert_reopened(factory, campaign_id, old_id, before)
-    assert waited and replay_lock.is_set(), "replay skipped the campaign lock"
+    assert waited, "replay did not wait on the carried tile lock"
+    first_tile = replay_locks.index(("tile", "FOR UPDATE"))
+    before_tile, after_tile = replay_locks[:first_tile], replay_locks[first_tile + 1 :]
+    assert before_tile == [("campaign", "FOR KEY SHARE")], replay_locks
+    assert ("campaign", "FOR NO KEY UPDATE") in after_tile, replay_locks
 
 
 async def test_family_withdrawal_replay_does_not_deadlock_with_an_in_flight_join(
@@ -548,11 +556,16 @@ async def test_family_withdrawal_replay_does_not_deadlock_with_an_in_flight_join
         replay_task = asyncio.create_task(run_replay())
         await asyncio.wait_for(replay_locked_families.wait(), 20)
         lock_probe = asyncio.create_task(_wait_for_lock(factory, replay_task))
-        await asyncio.wait(
+        done, _ = await asyncio.wait(
             (replay_task, lock_probe),
             return_when=asyncio.FIRST_COMPLETED,
             timeout=20,
         )
+        assert done, "replay neither finished nor blocked while join was paused"
+        if replay_task not in done:
+            assert lock_probe.result(), (
+                "replay stayed pending without reaching a PostgreSQL lock wait"
+            )
         release_join.set()
         join_response = await asyncio.wait_for(join_task, 30)
         await asyncio.wait_for(replay_task, 30)
