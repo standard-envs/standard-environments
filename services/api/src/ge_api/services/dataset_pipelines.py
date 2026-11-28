@@ -274,8 +274,8 @@ async def start_run(
     requested_by: str,
     force_add: bool = False,
 ) -> DatasetPipelineRun:
-    """Insert a queued run for an admitted definition and start its workflow; a failed
-    start marks the run failed under `run_write_rule` and raises."""
+    """Insert a queued run and start its workflow. A lost start reply resolves by one
+    existence check: accepted, failed for good, or left `dispatch_unknown`."""
     definition = await session.get(DatasetPipelineDefinition, definition_id)
     if definition is None or not definition.active:
         raise PipelineNotFound(definition_id)
@@ -339,12 +339,21 @@ async def start_run(
         try:
             exists = await workflow.workflow_exists(workflow_id=workflow_id)
         except Exception:
+            logger.warning(
+                "dataset run %s: existence check failed after a start error",
+                run.run_id,
+                exc_info=True,
+            )
             # Unknown, so the run stays unfinished for the reconcile follow-up.
-            await _write_run(session, run, error_code="dispatch_unknown")
+            await _write_run(
+                session, run, unfinished_only=True, error_code="dispatch_unknown"
+            )
             raise PipelineWorkflowDispatchFailed(str(exc)) from exc
         if exists:
             logger.warning(
-                "dataset run %s: start reply failed, workflow exists", run.run_id
+                "dataset run %s: start reply failed, workflow exists",
+                run.run_id,
+                exc_info=True,
             )
             return run
         # Final: no workflow can take the run. A late worker write is refused by
@@ -361,7 +370,11 @@ async def start_run(
 
 
 async def _write_run(
-    session: AsyncSession, run: DatasetPipelineRun, **values: object
+    session: AsyncSession,
+    run: DatasetPipelineRun,
+    *,
+    unfinished_only: bool = False,
+    **values: object,
 ) -> bool:
     """One UPDATE under `run_write_rule`, then reload and commit, so no transaction
     stays open; False when the run finished first and the rule refused the write."""
@@ -369,6 +382,13 @@ async def _write_run(
         DatasetPipelineRun.run_id == run.run_id
     )
     rule = run_write_rule(values)
+    if unfinished_only:
+        # A fact that must not replace a finished run's result or an existing code.
+        unfinished = sa.and_(
+            DatasetPipelineRun.finished_at.is_(None),
+            DatasetPipelineRun.error_code.is_(None),
+        )
+        rule = unfinished if rule is None else sa.and_(rule, unfinished)
     if rule is not None:
         statement = statement.where(rule)
     result = await session.execute(
@@ -392,6 +412,7 @@ async def request_cancel(
         raise PipelineRunNotFound(run_id)
     if run.status in _TERMINAL_RUN_STATUSES:
         raise PipelineRunTerminal(run.status)
+    unknown_start = run.error_code == "dispatch_unknown"
 
     # Intent precedes the fallible network dispatch. A process crash therefore
     # leaves an observable, retryable state rather than losing the request.
@@ -407,7 +428,15 @@ async def request_cancel(
         # The worker may have won the race and completed while Temporal was
         # answering. Its terminal projection remains authoritative.
         await session.refresh(run)
-        if run.status in _TERMINAL_RUN_STATUSES or not await _write_run(
+        if run.status in _TERMINAL_RUN_STATUSES:
+            return run
+        if unknown_start and await _no_workflow(workflow, workflow_id):
+            # Nothing was ever started for this run, so cancelling it finishes it.
+            await _write_run(
+                session, run, status="cancelled", finished_at=sa.func.now()
+            )
+            return run
+        if not await _write_run(
             session,
             run,
             status="cancel_requested",
@@ -417,6 +446,15 @@ async def request_cancel(
             return run
         raise PipelineCancellationDispatchFailed from exc
     return run
+
+
+async def _no_workflow(workflow: DatasetWorkflowClient, workflow_id: str) -> bool:
+    """True only when Temporal answers that no such workflow exists; any other
+    answer, including a failed check, is not a finding."""
+    try:
+        return not await workflow.workflow_exists(workflow_id=workflow_id)
+    except Exception:
+        return False
 
 
 __all__ = [

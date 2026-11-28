@@ -628,6 +628,13 @@ class DatasetActivities:
     ) -> None:
         """Write the run's projection under `run_write_rule`; a refused terminal write
         is a no-op, and any other refused write fails non-retryably with its reason."""
+        if values.get("status") == "running":
+            # The first running write proves the start landed, so it clears
+            # dispatch_unknown and leaves any other code as it is.
+            values["error_code"] = sa.case(
+                (DatasetPipelineRun.error_code == "dispatch_unknown", sa.null()),
+                else_=DatasetPipelineRun.error_code,
+            )
         if preserve_cancel_requested and "status" in values:
             desired_status = values["status"]
             values["status"] = sa.case(

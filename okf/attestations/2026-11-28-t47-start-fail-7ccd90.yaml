@@ -23,3 +23,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named by the impact check because dataset-loading-pipeline.md depends on it. Searched the body for cancel, describe, workflow_exists, TemporalDatasetWorkflowClient and dataset-publish: it describes job and runner workflows, and the one added client call is a read-only describe. Not re-read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t47-start-fail"
+  at: "2026-11-28T11:16:19.112156Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start-failure paragraph against start_run's except branch, _write_run's unfinished_only rule and request_cancel's dispatch_unknown branch with _no_workflow (services/api/src/ge_api/services/dataset_pipelines.py), the CLI handler's exit 5 (services/api/src/ge_api/cli.py) and _update's running write (services/orchestrator/src/ge_orchestrator/dataset_activities.py). The new tests in the four test files were run and pass."
+  details: "Adds: the unknown mark only on an unfinished row with no code; the first running write clears dispatch_unknown; cancel with no workflow ends a dispatch_unknown run as cancelled; the CLI exits 5 with the cause on stderr."

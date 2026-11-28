@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from temporalio.service import RPCError, RPCStatusCode
 
 from ge_api import temporal_client
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
@@ -472,3 +473,70 @@ async def test_the_round_registry_is_one_workflow_per_deployment() -> None:
         ("round-registry.prod", "ge-runs-control.prod", "ask"),
         ("round-registry.mine", "ge-runs-control.mine", "ask"),
     ]
+
+
+class _DescribeHandle:
+    """A workflow handle whose describe raises the configured error, or succeeds."""
+
+    def __init__(self, error: Exception | None) -> None:
+        """Hold the error the describe raises, if any."""
+        self.error = error
+
+    async def describe(self) -> object:
+        """Raise the configured error, or answer with a description."""
+        if self.error is not None:
+            raise self.error
+        return object()
+
+
+class _DescribeClient:
+    """A Temporal client whose every workflow handle is the given one."""
+
+    def __init__(self, handle: _DescribeHandle) -> None:
+        """Hold the handle every lookup returns."""
+        self.handle = handle
+
+    def get_workflow_handle(
+        self, workflow_id: str, **kwargs: object
+    ) -> _DescribeHandle:
+        """Return the handle, whatever the workflow id."""
+        del workflow_id, kwargs
+        return self.handle
+
+
+def _control_describing(
+    monkeypatch: pytest.MonkeyPatch, error: Exception | None
+) -> TemporalDatasetWorkflowClient:
+    """A dataset client whose connection answers describe with the given error."""
+    control = TemporalDatasetWorkflowClient(TemporalSettings())
+
+    async def connected() -> _DescribeClient:
+        """Return the fake connection."""
+        return _DescribeClient(_DescribeHandle(error))
+
+    monkeypatch.setattr(control, "_client", connected)
+    return control
+
+
+async def test_a_not_found_describe_means_no_workflow(monkeypatch) -> None:
+    """Only a NOT_FOUND answer means the workflow does not exist."""
+    error = RPCError("not found", RPCStatusCode.NOT_FOUND, b"")
+    control = _control_describing(monkeypatch, error)
+
+    assert await control.workflow_exists(workflow_id="dataset-publish-x") is False
+
+
+async def test_another_rpc_error_is_not_an_answer(monkeypatch) -> None:
+    """Any other RPC error raises, so an outage never reads as a missing workflow."""
+    error = RPCError("unavailable", RPCStatusCode.UNAVAILABLE, b"")
+    control = _control_describing(monkeypatch, error)
+
+    with pytest.raises(RPCError):
+        await control.workflow_exists(workflow_id="dataset-publish-x")
+
+
+async def test_a_described_workflow_exists_in_any_status(monkeypatch) -> None:
+    """A describe that answers means the workflow exists, whatever its status."""
+    control = _control_describing(monkeypatch, None)
+
+    assert await control.workflow_exists(workflow_id="dataset-publish-x") is True

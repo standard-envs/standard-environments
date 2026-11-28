@@ -1102,3 +1102,135 @@ async def test_a_start_whose_existence_check_fails_is_dispatch_unknown(
         "dispatch_unknown",
         None,
     )
+
+
+async def test_a_finished_run_keeps_its_own_failure_when_the_check_fails(
+    session, users
+) -> None:
+    """A worker that finishes the run before the existence check fails keeps its own
+    failure; the unknown-start fact does not replace it."""
+    definition_id = await _admitted_definition_id(session)
+
+    class FinishingThenUnreachableClient(LostStartReplyClient):
+        """Finishes the run as the worker would, then loses the reply."""
+
+        async def start(
+            self,
+            *,
+            run_id: UUID,
+            definition_id: UUID,
+            definition: PipelineContract,
+        ) -> str:
+            """Let the worker finish the run, then lose the reply."""
+            del definition_id, definition
+            await _finish_run(
+                session,
+                run_id,
+                status="failed",
+                error_code="catalog_task_count_drift",
+                error_detail="drift",
+            )
+            raise RuntimeError("start reply lost")
+
+    with pytest.raises(PipelineWorkflowDispatchFailed):
+        await start_run(
+            session,
+            FinishingThenUnreachableClient(exists=RuntimeError("temporal unreachable")),
+            definition_id=definition_id,
+            requested_by=users["admin"],
+        )
+
+    run = await session.scalar(sa.select(DatasetPipelineRun))
+    assert run is not None
+    assert (run.status, run.error_code, run.error_detail) == (
+        "failed",
+        "catalog_task_count_drift",
+        "drift",
+    )
+
+
+class MissingWorkflowClient(LostStartReplyClient):
+    """Refuses cancellation as Temporal does for a workflow that never started."""
+
+    async def cancel(self, *, workflow_id: str) -> None:
+        """Fail the cancel with Temporal's not-found answer."""
+        raise RuntimeError(f"workflow {workflow_id} not found")
+
+
+async def _unknown_start_run(session: AsyncSession, users) -> UUID:
+    """Start a run whose reply and existence check both fail; return its id."""
+    definition_id = await _admitted_definition_id(session)
+    with pytest.raises(PipelineWorkflowDispatchFailed):
+        await start_run(
+            session,
+            LostStartReplyClient(exists=RuntimeError("temporal unreachable")),
+            definition_id=definition_id,
+            requested_by=users["admin"],
+        )
+    run = await session.scalar(sa.select(DatasetPipelineRun))
+    assert run is not None
+    assert run.error_code == "dispatch_unknown"
+    return run.run_id
+
+
+async def test_cancelling_an_unknown_start_with_no_workflow_ends_it_cancelled(
+    session, users
+) -> None:
+    """Temporal has no workflow for the lost start, so cancelling finishes the run as
+    cancelled instead of asking for a retry that can never succeed."""
+    run_id = await _unknown_start_run(session, users)
+
+    returned = await request_cancel(
+        session, MissingWorkflowClient(exists=False), run_id=run_id
+    )
+
+    assert (returned.status, returned.error_code) == ("cancelled", None)
+    assert returned.finished_at is not None
+
+
+async def test_a_worker_write_after_a_cancelled_unknown_start_is_refused(
+    session, users
+) -> None:
+    """Once the cancel finishes the run, the worker's first stage write is refused and
+    the row stays as the cancel left it."""
+    run_id = await _unknown_start_run(session, users)
+    await request_cancel(session, MissingWorkflowClient(exists=False), run_id=run_id)
+    run = await session.scalar(sa.select(DatasetPipelineRun))
+    assert run is not None
+    before = (run.status, run.stage, run.error_code, run.finished_at)
+
+    late = await session.execute(
+        sa.update(DatasetPipelineRun)
+        .where(
+            DatasetPipelineRun.run_id == run.run_id,
+            run_write_rule({"stage": "prepare"}),
+        )
+        .values(stage="prepare")
+        .execution_options(synchronize_session=False)
+    )
+    await session.commit()
+    await session.refresh(run)
+
+    assert late.rowcount == 0
+    assert (run.status, run.stage, run.error_code, run.finished_at) == before
+
+
+async def test_cancelling_an_unknown_start_whose_check_fails_keeps_the_failure(
+    session, users
+) -> None:
+    """When the existence check fails too, cancel keeps its dispatch-failure result."""
+    run_id = await _unknown_start_run(session, users)
+
+    with pytest.raises(PipelineCancellationDispatchFailed):
+        await request_cancel(
+            session,
+            MissingWorkflowClient(exists=RuntimeError("temporal unreachable")),
+            run_id=run_id,
+        )
+
+    run = await session.scalar(sa.select(DatasetPipelineRun))
+    assert run is not None
+    assert (run.status, run.error_code) == (
+        "cancel_requested",
+        "cancellation_dispatch_failed",
+    )
