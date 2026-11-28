@@ -1,0 +1,21 @@
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/held-round-vacated-offset"
+  at: "2026-11-28T09:21:53.209442Z"
+  kind: reread
+  status: pass
+  method: "code-read"
+  details: "Verified held-round pager offset retention and unmount guard in benchmarks-index.tsx against dataset-taxonomy-publication.md."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/held-round-vacated-offset"
+  at: "2026-11-28T09:21:54.200522Z"
+  kind: reread
+  status: pass
+  method: "code-read"
+  details: "Verified _scoped_stored_trials in dataset_leaderboard.py preserves numbered_stored_trials and _held_round_digests scope semantics."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/held-round-vacated-offset"
+  at: "2026-11-28T09:21:55.187302Z"
+  kind: reread
+  status: pass
+  method: "code-read"
+  details: "Verified dataset_leaderboard.py refactor leaves skill2env authoring boundaries unchanged."

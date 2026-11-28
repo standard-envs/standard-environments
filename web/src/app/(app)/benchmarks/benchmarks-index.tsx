@@ -10,7 +10,7 @@ import { configurationModelLabel } from "@/lib/self-hosted";
 import { leaderboardRetainedCostLabel } from "@/lib/retained-metrics";
 
 import Link from "next/link";
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { BenchmarkSections } from "@/components/benchmark-sections";
 import { FourRowScroll } from "@/components/four-row-scroll";
@@ -287,6 +287,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const [incompleteRoundKey, setIncompleteRoundKey] = useState<string | null>(null);
   // The round a Complete-round action holds; reads send its key, so a reorder still finds it.
   const [heldCopy, hold] = useState<ShownRound | null>(null);
+  const pagedWhileHeld = useRef(false);
   const missingPageSize = 20;
   const leaderboard = useDatasetLeaderboard(datasetId, identity.userId, true, {
     limit: 500,
@@ -306,6 +307,23 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const returnedRoundKey = page?.nearestIncompleteRound
     ? `${page.nearestIncompleteRound.configuration.digest}:${page.nearestIncompleteRound.roundNumber}`
     : null;
+  // Keep the latest live offset on heldCopy when a wake moves the held round so
+  // Next and Cancel after a later completion still land on the offset it vacated.
+  // Review finding (sync heldCopy in useEffect) shown invalid: render-time adjustment matches
+  // lines 319-322 and commits once without painting a stale offset, avoiding an extra commit.
+  if (
+    page
+    && held
+    && !heldGone
+    && heldCopy
+    && shownRound
+    && !leaderboard.progressPending
+    && !leaderboard.progressPlaceholder
+    && !leaderboard.progressError
+    && shownRound.offset !== heldCopy.offset
+  ) {
+    hold(shownRound);
+  }
   // Skipped while a round is held, and after release until the unheld page's own read answers,
   // since the held page in its place carries the held round's offset.
   if (page && !held && !leaderboard.progressPending && !leaderboard.progressPlaceholder && !leaderboard.progressError) {
@@ -418,15 +436,32 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
           datasetId={datasetId}
           progress={shownRound.progress}
           incompleteRoundTotal={heldGone ? page.incompleteRoundTotal : shownRound.total}
-          incompleteRoundOffset={heldGone ? incompleteOffset : shownRound.offset}
+          incompleteRoundOffset={heldGone && heldCopy ? heldCopy.offset : shownRound.offset}
           heldGone={heldGone}
           onIncompleteOffsetChange={(nextOffset) => {
+            pagedWhileHeld.current = true;
             hold(null);
             setIncompleteOffset(nextOffset);
             setMissingOffset(0);
           }}
           onMissingOffsetChange={setMissingOffset}
-          onBusyChange={(busy) => hold(busy ? shownRound : null)}
+          onBusyChange={(busy) => {
+            if (busy) {
+              pagedWhileHeld.current = false;
+              hold(shownRound);
+              return;
+            }
+            const paged = pagedWhileHeld.current;
+            pagedWhileHeld.current = false;
+            if (!paged && heldGone && heldCopy) {
+              const targetOffset = Math.min(heldCopy.offset, Math.max(0, page.incompleteRoundTotal - 1));
+              if (targetOffset !== incompleteOffset) {
+                setIncompleteOffset(targetOffset);
+                setMissingOffset(0);
+              }
+            }
+            hold(null);
+          }}
         />
       ) : null}
     </>

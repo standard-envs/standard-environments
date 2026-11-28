@@ -1351,14 +1351,8 @@ async def test_a_held_round_is_read_by_its_key_wherever_it_now_sits(
     )
 
 
-async def test_a_held_round_moved_between_its_lookup_and_page_read_is_still_that_round(
-    isolated_engine, monkeypatch
-) -> None:
-    """A score committed after the held key is looked up and before the page is read
-    puts the held round first; the read still answers that round, at its new place."""
-    factory = async_sessionmaker(
-        isolated_engine, expire_on_commit=False, autoflush=SESSION_AUTOFLUSH
-    )
+async def _seed_held_race(factory) -> tuple[UUID, list[Task]]:
+    """Seed one dataset with three tasks and two incomplete rounds."""
     async with factory() as seeding:
         await seed_dev_users(seeding)
         dataset = await _publication(seeding, name="alpha", seed="a", task_count=3)
@@ -1380,12 +1374,27 @@ async def test_a_held_round_moved_between_its_lookup_and_page_read_is_still_that
         await drain_score_queue(seeding, rebuild=False)
         await seeding.commit()
     await rebuild_all_marked(factory)
-    reader = Principal(user_id=READER, role=Role.CONTRIBUTOR)
+    return dataset, tasks
 
-    async def second_round(
+
+async def _run_held_race_read(
+    factory,
+    monkeypatch,
+    dataset: UUID,
+    *,
+    offset: int,
+    before_covered: int,
+    race: tuple[Task, str],
+) -> tuple[DatasetRoundKey, DatasetLeaderboard]:
+    """Read *offset* while scoring *race* right before the page statement."""
+    reader = Principal(user_id=READER, role=Role.CONTRIBUTOR)
+    race_task, race_version = race
+
+    async def read_page(
+        read_offset: int,
         held_round: DatasetRoundKey | None = None,
     ) -> DatasetLeaderboard:
-        """The reader's page at the second incomplete round, holding *held_round*."""
+        """The reader's page at *read_offset*, holding *held_round*."""
         async with factory() as session:
             return await dataset_leaderboard(
                 session,
@@ -1393,37 +1402,36 @@ async def test_a_held_round_moved_between_its_lookup_and_page_read_is_still_that
                 dataset,
                 limit=20,
                 offset=0,
-                incomplete_offset=1,
+                incomplete_offset=read_offset,
                 missing_limit=20,
                 missing_offset=0,
                 held_round=held_round,
             )
 
-    before = await second_round()
+    before = await read_page(offset)
     assert before.nearest_incomplete_round is not None
-    assert before.nearest_incomplete_round.covered_task_count == 1
+    assert before.nearest_incomplete_round.covered_task_count == before_covered
     held = before.nearest_incomplete_round.round_key
     execute = AsyncSession.execute
-    moved = False
+    raced = False
 
     async def score_before_the_page_read(self, statement, *args, **kwargs):
-        """Once, just before the page statement, commit round 2.0.0's second task on
-        another connection, so the held round moves after its lookup has run."""
-        nonlocal moved
+        """Once before the page read, score *race_task* on another connection."""
+        nonlocal raced
         page_read = isinstance(statement, sa.Select) and (
             "nearest_incomplete_community_round"
             in str(statement.compile(dialect=self.bind.dialect))
         )
-        if page_read and not moved:
-            moved = True
+        if page_read and not raced:
+            raced = True
             async with factory() as writer:
-                job = await _run(writer, tasks[1], status=RunStatus.SUCCEEDED)
+                job = await _run(writer, race_task, status=RunStatus.SUCCEEDED)
                 await _score(
                     writer,
                     job,
-                    tasks[1],
-                    seed="race-2.0.0-1",
-                    config_version="2.0.0",
+                    race_task,
+                    seed=f"race-{race_version}-extra",
+                    config_version=race_version,
                     finished_at=datetime(2026, 9, 8, tzinfo=UTC),
                 )
                 await drain_score_queue(writer, rebuild=False)
@@ -1432,13 +1440,57 @@ async def test_a_held_round_moved_between_its_lookup_and_page_read_is_still_that
         return await execute(self, statement, *args, **kwargs)
 
     monkeypatch.setattr(AsyncSession, "execute", score_before_the_page_read)
-    after = await second_round(held)
-    assert moved
+    after = await read_page(offset, held)
+    assert raced
+    return held, after
+
+
+async def test_a_held_round_moved_between_its_lookup_and_page_read_is_still_that_round(
+    isolated_engine, monkeypatch
+) -> None:
+    """A score committed after the held key is looked up and before the page is read
+    puts the held round first; the read still answers that round, at its new place."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=SESSION_AUTOFLUSH
+    )
+    dataset, tasks = await _seed_held_race(factory)
+    held, after = await _run_held_race_read(
+        factory,
+        monkeypatch,
+        dataset,
+        offset=1,
+        before_covered=1,
+        race=(tasks[1], "2.0.0"),
+    )
     # Both rounds now cover two tasks, and round 2.0.0's later finish puts it first.
     assert after.nearest_incomplete_round is not None
     assert after.nearest_incomplete_round.round_key == held
     assert after.nearest_incomplete_round.covered_task_count == 2
     assert after.incomplete_round_offset == 0
+
+
+async def test_held_round_completed_between_lookup_and_page_falls_back_to_offset(
+    isolated_engine, monkeypatch
+) -> None:
+    """When a concurrent score completes the held round after `_held_round_digests`
+    runs, the page statement falls back to the round at the requested offset."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=SESSION_AUTOFLUSH
+    )
+    dataset, tasks = await _seed_held_race(factory)
+    held, after = await _run_held_race_read(
+        factory,
+        monkeypatch,
+        dataset,
+        offset=0,
+        before_covered=2,
+        race=(tasks[2], "1.0.0"),
+    )
+    assert after.incomplete_round_total == 1
+    assert after.incomplete_round_offset == 0
+    assert after.nearest_incomplete_round is not None
+    assert after.nearest_incomplete_round.round_key != held
+    assert after.nearest_incomplete_round.covered_task_count == 1
 
 
 async def test_a_lone_config_digest_on_the_leaderboard_is_a_422(
