@@ -1380,6 +1380,7 @@ def test_the_retry_branch_copies_the_marked_checkpoint_to_the_fresh_object(
         f'"Error-Group: {group}"}}]\' ;;\n'
         "esac",
     )
+    # Piped modes drain stdin like the real script; else pipefail sees a SIGPIPE.
     stub(
         "uv",
         f"""out=""
@@ -1393,8 +1394,9 @@ for arg in "$@"; do
   esac
 done
 case "$*" in
-  *--trusted-pulls*) echo {group} ;;
-  *--write-checkpoint*) printf '%s\t%s\t0\n' {group} "$fixing" > "$out" ;;
+  *--trusted-pulls*) cat >/dev/null; echo {group} ;;
+  *--write-checkpoint*) cat >/dev/null
+    printf '%s\t%s\t0\n' {group} "$fixing" > "$out" ;;
   *--mark-retry*) sed -i '' 's/\t0$/\t1/' "$out" 2>/dev/null ||
                   sed -i 's/\t0$/\t1/' "$out"; echo mark >> {log} ;;
 esac""",
