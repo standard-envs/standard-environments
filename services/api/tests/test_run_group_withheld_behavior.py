@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from run_groups_api_support import USER
-from test_custom_benchmark_rounds_api import ADMIN, OWNER, STRANGER, _slot_revision
+from test_custom_benchmark_rounds_api import ADMIN, STRANGER, _slot_revision
 from test_custom_benchmark_rounds_api import _benchmark as _custom_benchmark
 from test_custom_benchmark_rounds_api import _group as _custom_group
 from test_group_void_rerun import _shared_job, _slots
@@ -82,7 +82,7 @@ async def test_controller_cannot_read_a_foreign_private_trial_through_the_list(
     benchmark, group, task = await _public_benchmark(session)
     _, (trial,), _, _ = await _shared_job(session, group, task, rewards=(0.8,), voids=0)
     trial.owner_only = True
-    trial.submitted_by = OWNER
+    trial.submitted_by = users["lab"]
     await session.flush()
     await drain_group_asks(session)
     for viewer in (USER, ADMIN, STRANGER):
@@ -92,7 +92,7 @@ async def test_controller_cannot_read_a_foreign_private_trial_through_the_list(
         )
         assert response.status_code == 200, response.text
         [row] = response.json()["items"]
-        assert row["trial_data_visible"] is False
+        assert row["trial_data_visible"] is False, viewer
         assert row["attempts"]["scored_count"] is None
         assert str(trial.trial_id) not in response.text
 

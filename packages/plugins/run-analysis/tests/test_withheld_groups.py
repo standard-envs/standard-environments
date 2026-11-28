@@ -6,11 +6,12 @@ import json
 
 import pytest
 import ra_fetch
+from ra_common import EXIT_FATAL
 from ra_test_support import DATASET, EARLY, request_key
 
 
 @pytest.mark.parametrize("lookup", ["full", "short", "second-page"])
-def test_withheld_lineage_names_the_refusal_without_writing_an_index(api, out, lookup):
+def test_withheld_lineage_names_the_refusal_without_writing_an_index(api, out, capsys, lookup):
     """A private lineage page is distinct from a legacy empty or shared list row."""
     route = f"/run-groups/{EARLY}/lineage"
     first = request_key(route, {"limit": "200"})
@@ -28,13 +29,14 @@ def test_withheld_lineage_names_the_refusal_without_writing_an_index(api, out, l
     else:
         api.world[first] = withheld
     argv = ["--group", group, "--benchmark", DATASET, "--out", str(out)]
-    with pytest.raises(ra_fetch.Fatal, match=f"{EARLY}.*withheld"):
-        ra_fetch.main(argv)
+    assert ra_fetch.main(argv) == EXIT_FATAL
+    error = capsys.readouterr().err
+    assert EARLY in error and "withheld trial data" in error
     assert not (out / "run.json").exists()
     assert not api.downloads()
 
 
-def test_legacy_recording_refuses_withholding_from_the_group_detail(tmp_path, out, api):
+def test_legacy_recording_refuses_withholding_from_the_group_detail(tmp_path, out, api, capsys):
     """A recording can predate the lineage marker and still say evidence was withheld."""
     route = f"/run-groups/{EARLY}"
     (tmp_path / "responses.json").write_text(
@@ -46,6 +48,8 @@ def test_legacy_recording_refuses_withholding_from_the_group_detail(tmp_path, ou
         ),
         encoding="utf-8",
     )
-    with pytest.raises(ra_fetch.Fatal, match=f"{EARLY}.*withheld"):
-        ra_fetch.main(["--group", EARLY, "--recorded", str(tmp_path), "--out", str(out)])
+    argv = ["--group", EARLY, "--recorded", str(tmp_path), "--out", str(out)]
+    assert ra_fetch.main(argv) == EXIT_FATAL
+    error = capsys.readouterr().err
+    assert EARLY in error and "withheld trial data" in error
     assert not (out / "run.json").exists()
