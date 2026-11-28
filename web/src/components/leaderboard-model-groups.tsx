@@ -277,7 +277,9 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
       {query.data.items.length ? <LeaderboardTable rows={query.data.items} benchmarkId={benchmarkId} ownerKind={ownerKind} modelGroups audience={audience} offset={offset} sort={sort} setSort={setSort} /> : NO_GROUPS}
       {/* Review 1444: `items` holds every group, zero-round ones included, because
           `model_group_page` pages `ranked + incomplete`; so the panel reads `items` alone. */}
+      {/* Keyed by audience, so a held round never carries over to the other one. */}
       <RowRoundProgress
+        key={audience}
         rounds={incompleteRowRounds(query.data.items, /** Name the group's next round for completion. */ (row, roundNumber) => ({ kind: "modelGroup", ownerKind, ownerId: benchmarkId, audience, modelGroupId: row.model_group_id, roundNumber }), /** Head the panel with the group's name. */ (row) => row.model_group_name)}
         runsHref={/** Link a launched completion to its run group. */ (groupId) => ownerKind === "dataset" ? `/benchmarks/${benchmarkId}?view=runs&group=${groupId}` : `/benchmarks/custom/${benchmarkId}?view=runs&group=${groupId}`}
         canLaunch={ownerKind === "dataset" || canLaunch}

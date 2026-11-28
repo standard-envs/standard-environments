@@ -21,6 +21,7 @@ from ge_api.db.tables import (
     CompletedRound,
     CustomBenchmark,
     StoredDatasetRoundRow,
+    StoredDatasetRounds,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services.analyses import analysis_facts
@@ -67,9 +68,9 @@ LIVE_KINDS: dict[
     "scores": "open",
     LANE_READINESS_SUBJECT: "open",
     # Review (PR 1597), declined: any viewer may hear a Building page's wake. It names
-    # an id the page holds and says only that a page of that owner was rebuilt, like
-    # `scores`; gating it means a per-viewer leaderboard read check on each subscription
-    # (`20261107_live_leaderboard_pages`).
+    # an id the page holds and says only that a page of that owner was rebuilt or that
+    # a held score mark was written on its rounds header, like `scores`; gating it means
+    # a per-viewer read check on each subscription (`20261107_live_leaderboard_pages`).
     "leaderboard": "open_id",
     "comparison_definition": "comparison",
     "docs": "open",
@@ -94,14 +95,18 @@ async def notify_leaderboard_pages(
     users: Collection[str] = (),
     rounds: Collection[UUID] = (),
     configs: Collection[str] = (),
+    boards: Collection[UUID] = (),
 ) -> None:
-    """Queue `leaderboard:<id>` once per dataset named, or showing these users' names,
-    rounds' ids or analyses, or configurations' efforts; sent on the caller's commit."""
+    """Queue `leaderboard:<id>` once per dataset named or whose header is in *boards*,
+    or showing users' names, round ids or analyses, or config efforts, on commit."""
     stored = StoredDatasetRoundRow
     found: list[sa.Select[Any]] = []
     if datasets:
         named = sa.func.unnest(uuid_array(datasets)).label("dataset_id")
         found.append(sa.select(named))
+    if boards:
+        headed = StoredDatasetRounds.board_id == sa.any_(uuid_array(boards))
+        found.append(sa.select(StoredDatasetRounds.dataset_id).where(headed))
     if rounds:
         wanted = CompletedRound.round_id == sa.any_(uuid_array(rounds))
         found.append(sa.select(CompletedRound.dataset_id).where(wanted))

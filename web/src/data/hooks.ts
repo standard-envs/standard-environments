@@ -617,7 +617,6 @@ export function useDatasetLeaderboard(
   const queryClient = useQueryClient();
   const leaderboardKey = [...queryKeys.dataset(datasetId, devUserId), "leaderboard"];
   const completedKey = [...leaderboardKey, allCompleted ? "snapshot" : query];
-  // A score held mid-run builds no header, so it can lag until the run's end, another dataset event or a reload.
   // Each dataset wake runs the cache wrapper's invalidation (okf/architectures/live-events.md).
   const completed = useBenchmarkQuery({
     queryKey: completedKey,
@@ -628,9 +627,16 @@ export function useDatasetLeaderboard(
     staleTime: 30_000,
     refetchOnWindowFocus: false,
   });
-  const progressKey = [...leaderboardKey, "progress", query.incompleteOffset ?? 0, query.missingLimit ?? 20, query.missingOffset ?? 0];
-  const progress = useBenchmarkQuery({
+  const progressPage = [...leaderboardKey, "progress", query.incompleteOffset ?? 0, query.missingLimit ?? 20, query.missingOffset ?? 0];
+  const progressKey = [...progressPage, query.heldRound ?? null];
+  const progress = useBenchmarkQuery<datasetApi.DatasetLeaderboardPage | null>({
     queryKey: progressKey,
+    // Review finding (defer unheld read in test) shown invalid: `benchmarks-index.test.tsx`'s
+    // Cancel test uses an `async` mock that yields while React renders `Cancel`, so removing
+    // `!leaderboard.progressPlaceholder` already fails line 1076 (`1 failed | 63 skipped`).
+    // Holding or releasing a round keeps the page shown until its own read answers.
+    placeholderData: (previous, previousQuery) =>
+      JSON.stringify(previousQuery?.queryKey.slice(0, -1)) === JSON.stringify(progressPage) ? previous : undefined,
     queryFn: async ({ signal }) => {
       const page = await datasetApi.fetchDatasetLeaderboard(datasetId, signal, { ...query, section: "progress" });
       if (page && !page.nearestIncompleteRound && (query.incompleteOffset ?? 0) > 0) {
@@ -665,6 +671,8 @@ export function useDatasetLeaderboard(
     } : completed.data,
     progressError: allCompleted ? progress.error : null,
     progressPending: allCompleted && progress.isPending,
+    // True while the progress read shows the page cached under the other `heldRound` key until its own read answers.
+    progressPlaceholder: allCompleted && progress.isPlaceholderData,
     refreshProgress: progress.refetch,
   };
 }

@@ -201,6 +201,26 @@ it("offers the closest partly covered group round under the group's name and com
   );
 });
 
+it("drops a held round's confirm when the viewer switches the dataset's group audience", /** Review (#2901): a round held under one audience never launches under the other, even when the other's page is already read. */ async () => {
+  modelUrl();
+  const unfinished = /** One partly covered group named for its audience. */ (name: string) => row({ model_group_id: SECOND, model_group_name: name, rank: null, mean_score: 0.5, completed_rounds: 0, covered_tasks: 1, next_round_covered_tasks: 1, pass_at_k: {}, unfinished: true });
+  mount(/** Answer each audience with its own group, and its round's plan. */ (url) => url.includes("/settings") ? settings() : url.includes("/completion") ? { progress: { missing_task_total: 1 }, requests: [{}] } : page({ items: [unfinished(url.includes("kind=public") ? "Public so far" : "Yours so far")], total: 1 }), "dataset");
+  const heading = /** The round panel's heading once it names `name`. */ (name: string) => screen.findByRole("heading", { name: `Closest incomplete round · ${name}` });
+  await heading("Yours so far");
+  const audience = screen.getByLabelText("Model group audience");
+  fireEvent.change(audience, { target: { value: "public" } });
+  await heading("Public so far");
+  fireEvent.change(audience, { target: { value: "custom" } });
+  await heading("Yours so far");
+  fireEvent.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+  await screen.findByRole("group", { name: "Confirm round completion" });
+
+  fireEvent.change(audience, { target: { value: "public" } });
+
+  expect(await heading("Public so far")).toBeInTheDocument();
+  expect(screen.queryByRole("group", { name: "Confirm round completion" })).not.toBeInTheDocument();
+});
+
 it("offers a group round's Complete only to a reader who may run the benchmark, and on any dataset", /** Review 1444: a view-only share cannot launch it. */ async () => {
   modelUrl();
   const unfinished = row({ model_group_id: SECOND, model_group_name: "So far", rank: null, mean_score: 0.5, completed_rounds: 0, covered_tasks: 1, next_round_covered_tasks: 1, pass_at_k: {}, unfinished: true });
