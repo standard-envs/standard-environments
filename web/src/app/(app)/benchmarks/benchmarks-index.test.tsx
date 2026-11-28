@@ -1212,6 +1212,106 @@ describe("BenchmarksPage", () => {
       expect(read).toHaveBeenLastCalledWith(APEX_AGENTS.id, expect.any(AbortSignal), expect.objectContaining({ incompleteOffset: 1 }));
     });
 
+    it("keeps a held round's moved live offset on Next after a later wake completes it", /** A held round that moves during one wake and completes during a later wake must advance Next to its last live offset. */ async () => {
+      const user = userEvent.setup();
+      vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue(subsetPlan("complete-round:moved-completed-next"));
+      vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+      let stage: "initial" | "moved" | "completed" = "initial";
+      mockLeaderboard().mockImplementation(/** Advance held round 1 from offset 0 to offset 1 before completing it. */ async (_id, _signal, query) => {
+        const offset = query?.incompleteOffset ?? 0;
+        if (stage === "initial") {
+          const rounds = [keyedProgress(1, 236), keyedProgress(2, 234), keyedProgress(3, 230)];
+          return {
+            total: 0, limit: 500, offset: 0, taskCount: 240, items: [],
+            incompleteRoundTotal: 3, incompleteRoundOffset: offset,
+            nearestIncompleteRound: rounds[offset] ?? rounds[0],
+          };
+        }
+        if (stage === "moved") {
+          const rounds = [keyedProgress(2, 238), keyedProgress(1, 236), keyedProgress(3, 230)];
+          const matchedOffset = query?.heldRound ? 1 : offset;
+          return {
+            total: 0, limit: 500, offset: 0, taskCount: 240, items: [],
+            incompleteRoundTotal: 3, incompleteRoundOffset: matchedOffset,
+            nearestIncompleteRound: rounds[matchedOffset] ?? rounds[0],
+          };
+        }
+        const remaining = [keyedProgress(2, 238), keyedProgress(3, 230)];
+        const clamped = Math.min(offset, remaining.length - 1);
+        return {
+          total: 0, limit: 500, offset: 0, taskCount: 240, items: [],
+          incompleteRoundTotal: 2, incompleteRoundOffset: clamped,
+          nearestIncompleteRound: remaining[clamped],
+        };
+      });
+      const { client } = renderPage();
+      await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
+      await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
+      await screen.findByRole("group", { name: "Confirm round completion" });
+
+      stage = "moved";
+      await deliverWake(client);
+      expect(await screen.findByText("2 of 3 incomplete rounds")).toBeInTheDocument();
+
+      stage = "completed";
+      await deliverWake(client);
+      const pager = screen.getByRole("navigation", { name: "Incomplete round pages" });
+      await user.click(within(pager).getByRole("button", { name: "Next incomplete round" }));
+
+      expect(await screen.findByText("230/240 tasks complete · 10 remaining")).toBeInTheDocument();
+      expect(screen.queryByRole("group", { name: "Confirm round completion" })).not.toBeInTheDocument();
+    });
+
+    it("releases a moved and completed held round onto its vacated offset when Cancel runs", /** Canceling a held round that moved to offset 1 and later completed must keep offset 1. */ async () => {
+      const user = userEvent.setup();
+      vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue(subsetPlan("complete-round:moved-completed-cancel"));
+      vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+      let stage: "initial" | "moved" | "completed" = "initial";
+      const read = mockLeaderboard().mockImplementation(/** Advance held round 1 from offset 0 to offset 1 before completing it. */ async (_id, _signal, query) => {
+        const offset = query?.incompleteOffset ?? 0;
+        if (stage === "initial") {
+          const rounds = [keyedProgress(1, 236), keyedProgress(2, 234), keyedProgress(3, 230)];
+          return {
+            total: 0, limit: 500, offset: 0, taskCount: 240, items: [],
+            incompleteRoundTotal: 3, incompleteRoundOffset: offset,
+            nearestIncompleteRound: rounds[offset] ?? rounds[0],
+          };
+        }
+        if (stage === "moved") {
+          const rounds = [keyedProgress(2, 238), keyedProgress(1, 236), keyedProgress(3, 230)];
+          const matchedOffset = query?.heldRound ? 1 : offset;
+          return {
+            total: 0, limit: 500, offset: 0, taskCount: 240, items: [],
+            incompleteRoundTotal: 3, incompleteRoundOffset: matchedOffset,
+            nearestIncompleteRound: rounds[matchedOffset] ?? rounds[0],
+          };
+        }
+        const remaining = [keyedProgress(2, 238), keyedProgress(3, 230)];
+        const clamped = Math.min(offset, remaining.length - 1);
+        return {
+          total: 0, limit: 500, offset: 0, taskCount: 240, items: [],
+          incompleteRoundTotal: 2, incompleteRoundOffset: clamped,
+          nearestIncompleteRound: remaining[clamped],
+        };
+      });
+      const { client } = renderPage();
+      await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
+      await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
+      await screen.findByRole("group", { name: "Confirm round completion" });
+
+      stage = "moved";
+      await deliverWake(client);
+      expect(await screen.findByText("2 of 3 incomplete rounds")).toBeInTheDocument();
+
+      stage = "completed";
+      await deliverWake(client);
+      const round = screen.getByRole("region", { name: "Incomplete benchmark round" });
+      await user.click(within(round).getByRole("button", { name: "Cancel" }));
+
+      expect(await screen.findByText("230/240 tasks complete · 10 remaining")).toBeInTheDocument();
+      expect(read).toHaveBeenLastCalledWith(APEX_AGENTS.id, expect.any(AbortSignal), expect.objectContaining({ incompleteOffset: 1 }));
+    });
+
     it("releases a held round when the viewer pages to another incomplete round", async () => {
       const user = userEvent.setup();
       vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue(subsetPlan("complete-round:paged-away"));
