@@ -13,15 +13,21 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 
 from ge_api.db.tables.canonical_datasets import DatasetCasGenerationProof
-from ge_api.services.harbor_dataset_import import _offload
 from ge_core.ports.storage import GenerationVerifiedStorage
-from ge_core.storage_stream import STREAM_CHUNK_BYTES, VerifyingReader
+from ge_core.storage_stream import (
+    STREAM_CHUNK_BYTES,
+    VerifyingReader,
+    run_blocking_to_completion,
+)
 
 if TYPE_CHECKING:
     from ge_api.services.harbor_dataset_publish import SessionScope
 
-# Below the asyncpg bind-count limit for the two-column IN predicate and inserts.
+# 2026-11-28: frontiercs-2's 22,053 digests would use 44,107 binds.
+# A local read-only probe reproduced asyncpg's 32,767 limit.
 _PROOF_BATCH_SIZE = 1_000
+# 2026-11-28: the Beast sample estimated 58 minutes serial. In the fixture,
+# 16 in flight lowered cold read time from 93.93 s to 7.73 s.
 _VERIFY_CONCURRENCY = 16
 
 
@@ -29,13 +35,15 @@ async def verify_reader(open_reader: Callable[[], BinaryIO]) -> None:
     """Drain a verified stream without buffering the payload or abandoning a range."""
     with ExitStack() as opened:
         # Register close in the worker so cancellation cannot drop the reader.
-        reader = await _offload(lambda: opened.enter_context(open_reader()))
+        reader = await run_blocking_to_completion(
+            lambda: opened.enter_context(open_reader())
+        )
         next_chunk: Callable[[], bool | bytes]
         if isinstance(reader, VerifyingReader):
             next_chunk = reader.verify_next_chunk
         else:
             next_chunk = partial(reader.read, STREAM_CHUNK_BYTES)
-        while await _offload(next_chunk):
+        while await run_blocking_to_completion(next_chunk):
             pass
 
 

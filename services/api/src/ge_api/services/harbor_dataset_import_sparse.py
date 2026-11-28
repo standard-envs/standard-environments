@@ -22,7 +22,6 @@ from ge_api.services.harbor_dataset_import import (
     ValidatedObjectSnapshot,
     ValidatedSparseTask,
     _JobCounters,
-    _offload,
     _Refusal,
     _relative_parts,
     _Snapshot,
@@ -38,7 +37,7 @@ from ge_core.layer_manifest import (
 )
 from ge_core.ports.storage import ObjectStorage
 from ge_core.publish_progress import end_pass, file_done, start_pass
-from ge_core.storage_stream import CorruptObject, TooLarge
+from ge_core.storage_stream import CorruptObject, TooLarge, run_blocking_to_completion
 from ge_core.task_tree import LazyFiles, ManifestPath, ManifestTree, StoredTreeCorrupt
 from ge_core.taxonomy_evidence import TaxonomyEvidenceError
 
@@ -81,7 +80,7 @@ async def publish_sparse(
         """Open and authenticate one new-to-base object from the envelope."""
         item = staged.get(record.digest)
         if item is None:
-            snapshot = await _offload(
+            snapshot = await run_blocking_to_completion(
                 partial(
                     reader.snapshot_object,
                     root_fd,
@@ -113,8 +112,8 @@ async def publish_sparse(
                 carried.add(layer.digest)
             else:
                 layer_path = await stage(layer)
-                layer_raw = await _offload(layer_path.read_bytes)
-            entries, resources = await _offload(
+                layer_raw = await run_blocking_to_completion(layer_path.read_bytes)
+            entries, resources = await run_blocking_to_completion(
                 partial(_decode_sparse_layer, task, layer_raw, limits)
             )
             entries_in_job += len(entries)
@@ -148,7 +147,7 @@ async def publish_sparse(
                 ),
             )
             tasks.append(
-                await _offload(
+                await run_blocking_to_completion(
                     partial(
                         _validate_sparse_view,
                         task,

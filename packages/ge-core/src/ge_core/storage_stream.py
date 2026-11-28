@@ -10,6 +10,7 @@ import hashlib
 import io
 from collections.abc import AsyncGenerator, Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from functools import partial
 from typing import IO, TYPE_CHECKING, Any
 
@@ -229,6 +230,18 @@ async def run_blocking[R](
     return await asyncio.get_running_loop().run_in_executor(
         blocking_pool(), partial(context.run, function, *args, **kwargs)
     )
+
+
+async def run_blocking_to_completion[T](operation: Callable[[], T]) -> T:
+    """Run one blocking call off-loop and wait for it when cancelled."""
+    task = asyncio.create_task(asyncio.to_thread(operation))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        if not task.done():
+            with suppress(BaseException):
+                await asyncio.shield(task)
+        raise
 
 
 async def stored_chunks(

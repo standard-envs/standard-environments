@@ -32,6 +32,7 @@ class _Media:
         self.sizes = dict.fromkeys(self.payloads, 4)
         self.carried = frozenset(self.sizes)
         self.corrupt: str | None = None
+        self.replace_on_recheck: str | None = None
         self.loop = asyncio.get_running_loop()
         self.loop.set_default_executor(ThreadPoolExecutor(max_workers=16))
         self.started: asyncio.Queue[str] = asyncio.Queue()
@@ -41,9 +42,12 @@ class _Media:
         self.rechecks = 0
 
     async def object_generations(self, sizes: Mapping[str, int]) -> dict[str, int]:
-        """Report the same live generation on the preflight and recheck."""
+        """Report a replacement at the live recheck when the test requests one."""
         self.rechecks += 1
-        return dict.fromkeys(sizes, 1)
+        generations = dict.fromkeys(sizes, 1)
+        if self.rechecks == 2 and self.replace_on_recheck is not None:
+            generations[self.replace_on_recheck] = 2
+        return generations
 
     def open_generation_reader(
         self, digest: str, *, expected_size: int, generation: int
@@ -176,3 +180,20 @@ async def test_out_of_order_reads_record_the_same_complete_proof_set(
         task.cancel()
         media.unblock()
         await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_replacement_at_live_recheck_leaves_no_proof(
+    session: AsyncSession,
+) -> None:
+    """A generation change after all streams verify prevents every proof insert."""
+    media = _Media(4)
+    media.replace_on_recheck = min(media.sizes)
+    media.unblock()
+
+    assert not await verify_carried_generations(
+        media, session_scope_for(session), media.sizes, media.carried
+    )
+    assert set(await _get_readers(media.closed, 4)) == media.carried
+    assert all(starts == [0, 2] for starts in media.range_starts.values())
+    assert media.rechecks == 2
+    assert await media.proofs(session) == set()
