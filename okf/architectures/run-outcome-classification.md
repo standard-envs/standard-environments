@@ -2043,8 +2043,9 @@ once the round's revision has moved on, `GET /analyses/{id}` adds the target's d
 uploaded, and `GET /analyses/{id}/files?after=&limit=` returns them a page at a time by path
 (1,000 at most, `next` naming where the following page starts), evidence only to its readers;
 an analysis filed before rows existed is indexed from its manifest on its first read. The
-detail no longer lists files. Leaderboard rows carry `latest_analysis_id`, the analysis of the highest revision and then
-the newest upload, and the table's
+detail no longer lists files. Leaderboard rows carry `latest_analysis_id`, the ready analysis of the highest revision and then
+the newest upload, skipping an owner-only report because the board is one build for every
+viewer (every dataset leaderboard; a round whose only reports are owner-only links none), and the table's
 Analysis column links it to `/benchmarks/analyses/{id}`, which renders `SUMMARY.md`, each
 capability group's reports and `results.csv` as a filterable table; images in a report
 render as their alt text, so a published report cannot make a reader's browser fetch a URL,
