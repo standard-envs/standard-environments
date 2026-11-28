@@ -416,6 +416,8 @@ async def list_target_analyses(
 ) -> list[AnalysisRead]:
     """One target's or benchmark's analyses the caller may read, newest first."""
     before = _parse_cursor(cursor)
+    # Review (Gitar, PR 2954), shown declined: list_analyses stays filter-only (no split
+    # into a second service function) to avoid restructuring it across open stacks.
     if dataset_id is not None or custom_benchmark_id is not None:
         if (
             (dataset_id is not None and custom_benchmark_id is not None)

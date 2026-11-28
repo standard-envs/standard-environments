@@ -346,6 +346,18 @@ async def test_custom_benchmark_lists_group_jobs_and_regrade_and_omits_compariso
         str(rg_report.analysis_id),
     ]
 
+    # A read-only share reader passes the benchmark gate and sees shared reports only.
+    shared_res = await client.get(
+        f"/analyses?custom_benchmark_id={benchmark.benchmark_id}",
+        headers=as_user(SHARE_READER),
+    )
+    assert shared_res.status_code == 200, shared_res.text
+    assert [row["analysis_id"] for row in shared_res.json()] == [
+        str(regrade_report.analysis_id),
+        str(jobs_report.analysis_id),
+        str(rg_report.analysis_id),
+    ]
+
 
 async def test_dataset_lists_round_group_and_jobs_analyses(
     client,
