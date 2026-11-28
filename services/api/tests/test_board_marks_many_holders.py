@@ -460,11 +460,13 @@ async def test_a_builders_driver_error_ends_the_read_without_answering(
     change = CountedBy([job.job_id])
     asks = [(change.on(family), owner) for owner in owners]
     sent: list[int] = []
+    statements: list[str] = []
     real = session.scalars
 
     async def failing(statement, *args, **kwargs):
         """Send the first builder's statement, then fail the second as asyncpg may."""
         sent.append(1)
+        statements.append(str(statement))
         if len(sent) == 2:
             raise sa.exc.InterfaceError("SELECT", None, None)
         return await real(statement, *args, **kwargs)
@@ -472,11 +474,18 @@ async def test_a_builders_driver_error_ends_the_read_without_answering(
     monkeypatch.setattr(session, "scalars", failing)
     with pytest.raises(sa.exc.InterfaceError):
         await CountedBy.read_all(session, asks)
-    # The third builder is never asked, and the answers are written only at the end:
-    # the retried read answers every builder, so the failure retained nothing.
+    # The third builder is never asked, and the answers are written only at the end.
     assert len(sent) == 2
-    monkeypatch.undo()
+    async def recording(statement, *args, **kwargs):
+        """Record the retry's statements, then send them."""
+        statements.append(str(statement))
+        return await real(statement, *args, **kwargs)
+
+    monkeypatch.setattr(session, "scalars", recording)
+    statements.clear()
     await CountedBy.read_all(session, asks)
+    # The retry asks all three builders, so the failed read had saved none of them.
+    assert len([text for text in statements if "keyed" in text]) == 3
     for _, owner in asks:
         assert await change(session, owner) is True
 
