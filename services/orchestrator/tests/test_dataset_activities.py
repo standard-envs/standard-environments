@@ -9,7 +9,7 @@ import os
 import subprocess
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from uuid import uuid4
@@ -45,6 +45,7 @@ from ge_orchestrator.dataset_activities import (
     _curation_relative_license_evidence,
     _expected_manifest_digest,
     _pinned_definition,
+    _pulsed,
     _task_total,
 )
 from ge_orchestrator.dataset_workflow import (
@@ -2864,11 +2865,42 @@ class _StageEntered(Exception):
     """Stops a stage once it has shown it runs inside a pulse."""
 
 
-async def test_each_long_stage_pulses_while_it_runs(
+def _live_pulses() -> list[asyncio.Task[object]]:
+    """Pulse loops still running on this event loop."""
+    return [
+        task
+        for task in asyncio.all_tasks()
+        if getattr(task.get_coro(), "__qualname__", "") == "heartbeating.<locals>.beat"
+    ]
+
+
+def _pulsing_env(
+    beats: list[tuple[object, ...]], enough: asyncio.Event
+) -> ActivityEnvironment:
+    """An activity that pulses about every millisecond, keeping each pulse's details
+    and setting `enough` at the third."""
+    env = ActivityEnvironment()
+    env.info = replace(
+        env.info,
+        heartbeat_timeout=timedelta(milliseconds=4),
+        heartbeat_details=("saved",),
+    )
+
+    def record(*details: object) -> None:
+        """Keep the pulse's details."""
+        beats.append(details)
+        if len(beats) >= 3:
+            enough.set()
+
+    env.on_heartbeat = record
+    return env
+
+
+async def test_each_long_stage_pulses_until_it_ends(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The five stages given a heartbeat timeout pulse from their first step, and no
-    other stage claims the pulse."""
+    """The five stages given a heartbeat timeout repeat the last try's details on every
+    pulse while they run and stop pulsing when they raise; no other stage pulses."""
     activities = DatasetActivities(
         settings=SimpleNamespace(  # type: ignore[arg-type]
             dataset_catalog_root=tmp_path
@@ -2881,22 +2913,99 @@ async def test_each_long_stage_pulses_while_it_runs(
     }
     assert pulsed == PULSED_ACTIVITIES
 
-    pulse = asyncio.Event()
-    env = ActivityEnvironment()
-    env.on_heartbeat = lambda *details: pulse.set()
+    beats: list[tuple[object, ...]] = []
+    enough = asyncio.Event()
+    env = _pulsing_env(beats, enough)
 
-    async def first_step(request: DatasetWorkflowInput):
-        """Return only after the stage's first pulse."""
-        await pulse.wait()
+    async def held_step(request: DatasetWorkflowInput):
+        """Hold the stage until its third pulse, then stop it."""
+        await enough.wait()
         raise _StageEntered
 
-    monkeypatch.setattr(activities, "_context", first_step)
+    monkeypatch.setattr(activities, "_context", held_step)
     request = _workflow_input(run_id="run-id", definition_id="definition-id")
     for name in sorted(PULSED_ACTIVITIES):
-        pulse.clear()
+        beats.clear()
+        enough.clear()
         stage = getattr(activities, name.removeprefix("dataset_"))
         with pytest.raises(_StageEntered):
             await asyncio.wait_for(env.run(stage, request), timeout=5)
+        assert len(beats) >= 3
+        assert set(beats) == {("saved",)}
+        assert _live_pulses() == []
+
+
+async def test_a_pulsed_stage_stops_pulsing_when_it_returns() -> None:
+    """A stage that returns ends its pulse with it."""
+    beats: list[tuple[object, ...]] = []
+    enough = asyncio.Event()
+    env = _pulsing_env(beats, enough)
+
+    @_pulsed
+    async def stage() -> str:
+        """Return after the third pulse."""
+        await enough.wait()
+        return "done"
+
+    assert await asyncio.wait_for(env.run(stage), timeout=5) == "done"
+    assert len(beats) >= 3
+    assert _live_pulses() == []
+
+
+class _OneRunSession:
+    """Applies run updates to one stored row, as the table would under their filter."""
+
+    def __init__(self, row: dict[str, object]) -> None:
+        """Hold the stored row."""
+        self.row = row
+
+    async def execute(self, statement):
+        """Update the row unless the update skips finished runs and this one is."""
+        compiled = statement.compile()
+        if "finished_at IS NULL" in str(compiled) and self.row["finished_at"]:
+            return SimpleNamespace(rowcount=0)
+        self.row.update({k: v for k, v in compiled.params.items() if k in self.row})
+        return SimpleNamespace(rowcount=1)
+
+    async def scalar(self, statement):
+        """The stored run exists."""
+        del statement
+        return self.row["run_id"]
+
+
+async def test_a_late_stage_write_never_moves_a_finished_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Once cleanup finishes a run, a stage write a late attempt sends fails
+    non-retryably and the run keeps its complete stage and succeeded status."""
+    run_id = uuid4()
+    row: dict[str, object] = {
+        "run_id": run_id,
+        "stage": "replay",
+        "status": "running",
+        "finished_at": None,
+    }
+
+    @asynccontextmanager
+    async def one_run_session(settings):
+        """Yield a session over the one stored run."""
+        del settings
+        yield _OneRunSession(row)
+
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.session_scope", one_run_session
+    )
+    activities = DatasetActivities(settings=SimpleNamespace())  # type: ignore[arg-type]
+    request = _workflow_input(run_id=str(run_id), definition_id=str(uuid4()))
+    await activities.cleanup(request)
+    assert (row["stage"], row["status"]) == ("complete", "succeeded")
+
+    with pytest.raises(ApplicationError) as caught:
+        await activities._update(str(run_id), stage="curate", task_total=1)
+
+    assert caught.value.type == "pipeline_run_finished"
+    assert caught.value.non_retryable
+    assert (row["stage"], row["status"]) == ("complete", "succeeded")
 
 
 def _landable_fixture(out_root: Path) -> SimpleNamespace:

@@ -625,6 +625,8 @@ class DatasetActivities:
         preserve_cancel_requested: bool = False,
         **values: object,
     ) -> None:
+        """Write the run's projection; a write that does not finish the run leaves a
+        finished run as it is and fails with `pipeline_run_finished`."""
         if preserve_cancel_requested and "status" in values:
             desired_status = values["status"]
             values["status"] = sa.case(
@@ -634,18 +636,22 @@ class DatasetActivities:
                 ),
                 else_=desired_status,
             )
+        this_run = DatasetPipelineRun.run_id == UUID(run_id)
+        statement = sa.update(DatasetPipelineRun).where(this_run)
+        finishing = "finished_at" in values
+        if not finishing:
+            # Only the write that finishes a run touches a finished one: a late attempt
+            # of a stage the run already passed must not move its stage back.
+            statement = statement.where(DatasetPipelineRun.finished_at.is_(None))
         async with session_scope(self._settings) as session:
-            result = await session.execute(
-                sa.update(DatasetPipelineRun)
-                .where(DatasetPipelineRun.run_id == UUID(run_id))
-                .values(**values)
-            )
+            result = await session.execute(statement.values(**values))
             if getattr(result, "rowcount", None) != 1:
-                raise ApplicationError(
-                    "pipeline_run_missing",
-                    type="pipeline_run_missing",
-                    non_retryable=True,
-                )
+                code = "pipeline_run_missing"
+                if not finishing and await session.scalar(
+                    sa.select(DatasetPipelineRun.run_id).where(this_run)
+                ):
+                    code = "pipeline_run_finished"
+                raise ApplicationError(code, type=code, non_retryable=True)
 
     async def _full_admission_report(self, context: _Context) -> AdmissionReport:
         admission_definition = _admission_contract(context.definition)

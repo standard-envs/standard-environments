@@ -57,3 +57,10 @@
   status: pass
   method: "Review round 1 (T27): rewrote the curate row's codes and the 'A stalled stage' landed-envelope sentences, and read both against dataset_activities.py (_adopt_landed, curate, _envelope_state, _sweep_earlier_attempts, _curate_atomically) and the four changed curate tests. The rest of the note was not re-read."
   details: "A landed envelope is adopted by digest in the same attempt (no curation_envelope_landed); unnumbered pre-upgrade staging is swept; the symlink clause is gone."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t27-dataset-heartbeat"
+  at: "2026-11-28T05:50:00.626625Z"
+  kind: reread
+  status: pass
+  method: "Review round 2 (T27): wrote the finished-run sentence in 'A stalled stage' and read it against dataset_activities.py _update (finished_at guard, pipeline_run_finished), every run writer listed in the T27 round-2 audit, and test_a_late_stage_write_never_moves_a_finished_run. The rest of the note was not re-read."
+  details: "Non-finishing run writes skip finished runs; pipeline_run_finished; mid-run stage order left to a follow-up ticket."
