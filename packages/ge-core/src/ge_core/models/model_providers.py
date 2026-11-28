@@ -615,6 +615,9 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                     CredentialKind.OAUTH_SUBSCRIPTION,
                     CredentialKind.API_KEY,
                 ),
+                # Review finding shown invalid: a launch naming no model runs the CLI's
+                # default on every harness (admission returns early, jobs.py), so Muse
+                # alone requiring one would break Code rule 8 parity.
                 catalog_source=CatalogSource.USER_LISTED,
                 #: Run only: no RewardKit judge drives muse-code yet.
                 surfaces=_RUN_ONLY,

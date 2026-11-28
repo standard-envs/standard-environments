@@ -598,6 +598,8 @@ class MuseModelsCatalog(_HttpCatalog):
             meta = metadata.get("muse-code") if isinstance(metadata, dict) else None
             if not isinstance(meta, dict) or not _muse_picker_shows(meta):
                 continue
+            # Review finding shown invalid: the bare id is the picker's key only;
+            # `configuredRunRequest` sends its `meta/` name, which admission checks.
             model = self._model(model_id, str(meta.get("name") or model_id))
             if model is None:
                 continue

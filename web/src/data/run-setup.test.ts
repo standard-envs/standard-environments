@@ -358,3 +358,56 @@ it("serializes selected gateway effort for both benchmark and task submissions",
   const request = configuredRunRequest({ roster: [agent], selectedTargets: [picked], judgeSources: [], judgeBackend: "", judgeModel: "", judgeEffort: "", judgeCredentialId: "", sandboxProvider: "docker" });
   expect(request).toMatchObject({ gateway: "litellm", agentOptions: { reasoning_effort: "high" } });
 });
+
+// Greptile 2026-11-28 said a listed Muse model launches by its bare id; the request carries `meta/`.
+it("launches a listed Muse model by the meta/ name admission checks, not its bare picker id", () => {
+  const model = {
+    providerModelId: "muse-spark-1.3",
+    harborModelName: "meta/muse-spark-1.3",
+    displayName: "Muse Spark 1.3",
+    contextLength: 1_000_000,
+    inputModalities: ["text"],
+    outputModalities: ["text"],
+    supportedParameters: [],
+    price: null,
+    efforts: [],
+    isFree: false,
+    available: true,
+  };
+  const muse: AgentRosterEntry = {
+    name: "muse-code",
+    state: "available",
+    credentialKinds: ["oauth_subscription", "api_key"],
+    credentialProvider: "meta",
+    routing: {
+      classification: "subscription-cli",
+      acceptedProviders: ["meta"],
+      credentialChannel: "harbor_env",
+      evidenceFreshness: "fresh",
+    },
+    modelCatalog: { state: "credential_derived", choices: [], freshness: "fresh", userListed: true },
+    credentialChoices: [{
+      credentialId: "meta-sign-in",
+      provider: "meta",
+      kind: "oauth_subscription",
+      source: "byo_oauth",
+      label: "Meta",
+      preferred: true,
+      modelCatalog: {
+        state: "credential_derived",
+        choices: [model.harborModelName],
+        freshness: "fresh",
+        userListed: true,
+        models: [model],
+      },
+    }],
+  };
+  const picked: RunTargetSelection = {
+    harness: "muse-code",
+    providerModelId: model.providerModelId,
+    credentialId: "meta-sign-in",
+    credentialSource: "byo_oauth",
+  };
+  const request = configuredRunRequest({ roster: [muse], selectedTargets: [picked], judgeSources: [], judgeBackend: "", judgeModel: "", judgeEffort: "", judgeCredentialId: "", sandboxProvider: "docker" });
+  expect(request).toMatchObject({ selection: "muse-code", model: "meta/muse-spark-1.3", credentialId: "meta-sign-in" });
+});

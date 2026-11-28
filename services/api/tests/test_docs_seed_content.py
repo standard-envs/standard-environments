@@ -745,7 +745,7 @@ def test_guides_describe_muse_code_s_stored_model_list():
     run_setup = _inline(_block("run-setup", "run-setup-agent-p")["content"])
     assert "Muse Code lists the models muse itself offers" in run_setup
     assert "without Meta's -contributor copies" in run_setup
-    assert "runs only a meta/ model the launching credential's list holds" in run_setup
+    assert "refuses a meta/ model the launching credential's list does not" in run_setup
     assert "text field" not in run_setup
     credentials = _inline(
         _block("settings-credentials", "settings-credentials-add-a-credential-p-2")[
