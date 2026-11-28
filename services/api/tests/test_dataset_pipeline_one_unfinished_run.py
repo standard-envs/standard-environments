@@ -1,0 +1,245 @@
+"""A definition holds one unfinished run: a start re-drives it or names it in a 409."""
+
+from __future__ import annotations
+
+import asyncio
+from uuid import UUID, uuid4
+
+import httpx
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from test_dataset_pipelines_api import _finish_run
+from test_dataset_pipelines_start_cancel_api import (
+    ScriptedClient,
+    _admitted_definition_id,
+    _lost,
+    _worker_starts,
+)
+
+from ge_api.db.tables import DatasetPipelineDefinition, DatasetPipelineRun
+from ge_api.services.dataset_pipelines import (
+    PipelineRunActive,
+    PipelineWorkflowDispatchFailed,
+    start_run,
+)
+from ge_api.testing import seed_dev_users
+
+
+async def _runs(session: AsyncSession) -> set[UUID]:
+    """Every run's id."""
+    return set(await session.scalars(sa.select(DatasetPipelineRun.run_id)))
+
+
+async def _queued_run_with_no_code(session: AsyncSession, admin: str) -> UUID:
+    """The run two unanswered starts leave: queued, unstarted, unfinished, no code."""
+    definition_id = await _admitted_definition_id(session)
+    with pytest.raises(PipelineWorkflowDispatchFailed) as failed:
+        await start_run(
+            session,
+            ScriptedClient(starts=[_lost(), _lost()]),
+            definition_id=definition_id,
+            requested_by=admin,
+        )
+    assert failed.value.run_id is not None
+    return failed.value.run_id
+
+
+async def test_a_started_run_blocks_the_next_start_and_is_named(session, users) -> None:
+    """A second start while the first run is under way inserts nothing, sends no
+    start, and names the run that holds the definition."""
+    definition_id = await _admitted_definition_id(session)
+    first = await start_run(
+        session,
+        ScriptedClient(starts=[None]),
+        definition_id=definition_id,
+        requested_by=users["admin"],
+    )
+    await _worker_starts(session, first.run_id)
+    client = ScriptedClient()
+
+    with pytest.raises(PipelineRunActive) as active:
+        await start_run(
+            session, client, definition_id=definition_id, requested_by=users["admin"]
+        )
+
+    assert active.value.run_id == first.run_id
+    assert client.calls == []
+    assert await _runs(session) == {first.run_id}
+
+
+async def test_a_finished_run_leaves_the_definition_free(session, users) -> None:
+    """Once the run has finished, the next start inserts and starts its own run."""
+    definition_id = await _admitted_definition_id(session)
+    first = await start_run(
+        session,
+        ScriptedClient(starts=[None]),
+        definition_id=definition_id,
+        requested_by=users["admin"],
+    )
+    await _finish_run(session, first.run_id, status="failed")
+
+    second = await start_run(
+        session,
+        ScriptedClient(starts=[None]),
+        definition_id=definition_id,
+        requested_by=users["admin"],
+    )
+
+    assert second.run_id != first.run_id
+    assert await _runs(session) == {first.run_id, second.run_id}
+
+
+async def test_a_retry_re_drives_the_queued_run_with_no_code(session, users) -> None:
+    """A start finding the same unstarted run queued sends that run's own start and
+    returns it, so the run two unanswered starts left is resolved by a retry."""
+    run_id = await _queued_run_with_no_code(session, users["admin"])
+    started: list[UUID] = []
+
+    async def record(started_run: UUID) -> None:
+        """Note which run the start was sent for."""
+        started.append(started_run)
+
+    run = await start_run(
+        session,
+        ScriptedClient(starts=[None], on_start=record),
+        definition_id=(await session.get(DatasetPipelineRun, run_id)).definition_id,
+        requested_by=users["admin"],
+    )
+
+    assert run.run_id == run_id
+    assert started == [run_id]
+    assert await _runs(session) == {run_id}
+    await session.refresh(run)
+    assert (run.status, run.finished_at, run.error_code) == ("queued", None, None)
+
+
+async def test_an_unstarted_run_asked_for_differently_is_named(session, users) -> None:
+    """A queued run is re-driven only by the same request: a different force_add
+    gets the 409 with that run's id and no start."""
+    run_id = await _queued_run_with_no_code(session, users["admin"])
+    client = ScriptedClient()
+
+    with pytest.raises(PipelineRunActive) as active:
+        await start_run(
+            session,
+            client,
+            definition_id=(await session.get(DatasetPipelineRun, run_id)).definition_id,
+            requested_by=users["admin"],
+            force_add=True,
+        )
+
+    assert active.value.run_id == run_id
+    assert client.calls == []
+
+
+async def test_an_unstarted_run_of_an_older_conversion_is_named(session, users) -> None:
+    """A queued run whose conversion identity no longer matches the definition is
+    not re-driven with the new definition: the start gets the 409."""
+    run_id = await _queued_run_with_no_code(session, users["admin"])
+    definition_id = (await session.get(DatasetPipelineRun, run_id)).definition_id
+    definition = await session.get(DatasetPipelineDefinition, definition_id)
+    definition.source_revision = "b" * 40
+    await session.commit()
+    client = ScriptedClient()
+
+    with pytest.raises(PipelineRunActive) as active:
+        await start_run(
+            session, client, definition_id=definition_id, requested_by=users["admin"]
+        )
+
+    assert active.value.run_id == run_id
+    assert client.calls == []
+
+
+async def test_an_unstarted_run_being_cancelled_is_named(session, users) -> None:
+    """A run whose cancel is recorded is left to that cancel, never started again."""
+    run_id = await _queued_run_with_no_code(session, users["admin"])
+    await session.execute(
+        sa.update(DatasetPipelineRun)
+        .where(DatasetPipelineRun.run_id == run_id)
+        .values(status="cancel_requested")
+    )
+    await session.commit()
+    client = ScriptedClient()
+
+    with pytest.raises(PipelineRunActive) as active:
+        await start_run(
+            session,
+            client,
+            definition_id=(await session.get(DatasetPipelineRun, run_id)).definition_id,
+            requested_by=users["admin"],
+        )
+
+    assert active.value.run_id == run_id
+    assert client.calls == []
+
+
+async def test_a_start_racing_an_uncommitted_run_is_named(isolated_engine) -> None:
+    """A start whose insert meets another session's run, committed or not yet,
+    inserts nothing and names that run."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as setup:
+        await seed_dev_users(setup)
+        definition_id = await _admitted_definition_id(setup)
+        await setup.commit()
+    async with factory() as holder, factory() as racer:
+        holder_run = uuid4()
+        holder.add(
+            DatasetPipelineRun(
+                run_id=holder_run,
+                definition_id=definition_id,
+                workflow_id=f"dataset-publish-{holder_run}",
+                requested_by="dev-admin",
+                conversion_identity="sha256:" + "a" * 64,
+                status="running",
+                stage="prepare",
+                started_at=sa.func.now(),
+            )
+        )
+        await holder.flush()
+        racing = asyncio.create_task(
+            start_run(
+                racer,
+                ScriptedClient(),
+                definition_id=definition_id,
+                requested_by="dev-admin",
+            )
+        )
+        await holder.commit()
+
+        with pytest.raises(PipelineRunActive) as active:
+            await racing
+
+        assert active.value.run_id == holder_run
+        assert await _runs(racer) == {holder_run}
+
+
+async def test_the_route_answers_409_with_the_unfinished_runs_id(
+    api_app, session, users
+) -> None:
+    """The start route turns the refusal into 409 `pipeline_run_active` with the id."""
+    definition_id = await _admitted_definition_id(session)
+    first = await start_run(
+        session,
+        ScriptedClient(starts=[None]),
+        definition_id=definition_id,
+        requested_by=users["admin"],
+    )
+    await _worker_starts(session, first.run_id)
+    api_app.state.dataset_workflow_client = ScriptedClient()
+    transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
+
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as client:
+        response = await client.post(
+            f"/dataset-pipelines/{definition_id}/runs",
+            headers={"X-Dev-User": users["admin"]},
+        )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == {
+        "code": "pipeline_run_active",
+        "run_id": str(first.run_id),
+    }

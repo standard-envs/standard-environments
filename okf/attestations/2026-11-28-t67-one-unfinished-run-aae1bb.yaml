@@ -1,0 +1,20 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t67-one-unfinished-run"
+  at: "2026-11-28T17:33:54.709997Z"
+  kind: reread
+  status: pass
+  method: "Re-read start_run's insert (ON CONFLICT DO NOTHING on the partial index), _redrivable_run, the start dispatch it shares, PipelineRunActive and its route and CLI mappings (services/api/src/ge_api/services/dataset_pipelines.py, routers/dataset_pipelines.py, cli.py), the table's Index, and migration 9c13d708c5b3; checked the new One unfinished run per definition paragraph, the queued no-code bullet, the reconciler bullet and the Stage 5 start sentence against them, and checked every terminal run write in dataset_activities.py and dataset_pipelines.py sets finished_at."
+  details: "A definition holds one unfinished run; an unstarted identical queued run is re-driven, any other refuses with 409 pipeline_run_active and the run id (CLI exit 6); the migration repairs terminal runs without finished_at, then refuses and lists remaining duplicates."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/t67-one-unfinished-run"
+  at: "2026-11-28T17:33:55.826786Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Dataset imports paragraph of services/api/src/ge_api/docs_seed/settings-admin.json against the changed sentence of this note."
+  details: "The guide now says a dataset has one unfinished import: a retry re-sends a queued one, any other start is refused with the run id."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/t67-one-unfinished-run"
+  at: "2026-11-28T17:33:56.921052Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because dataset-loading-pipeline.md depends on it. Searched the body for DatasetPublishWorkflow, dataset-publish, start_run, unfinished and 409; it lists the workflows the dataset orchestrator runs and their queues, which this diff does not change. Not re-read."

@@ -24,6 +24,7 @@ from ge_api.services.dataset_pipelines import (
     PipelineBlocked,
     PipelineCancellationDispatchFailed,
     PipelineNotFound,
+    PipelineRunActive,
     PipelineRunNotFound,
     PipelineRunTerminal,
     PipelineWorkflowDispatchFailed,
@@ -182,6 +183,11 @@ async def create_dataset_pipeline_run(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={"code": "pipeline_blocked", "reasons": exc.reasons},
+        ) from exc
+    except PipelineRunActive as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "pipeline_run_active", "run_id": str(exc.run_id)},
         ) from exc
     except PipelineWorkflowDispatchFailed as exc:
         raise HTTPException(

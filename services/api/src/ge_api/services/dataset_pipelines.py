@@ -10,6 +10,7 @@ from typing import Literal, NoReturn, Protocol, cast
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, defer
 
@@ -98,6 +99,15 @@ class PipelineWorkflowClosed(LookupError):
 
 class PipelineWorkflowMissing(LookupError):
     """Temporal holds no execution under the workflow id a cancel named."""
+
+
+class PipelineRunActive(RuntimeError):
+    """The definition holds an unfinished run that this start cannot re-drive."""
+
+    def __init__(self, run_id: UUID) -> None:
+        """Name the run that holds the definition."""
+        super().__init__(f"dataset pipeline run {run_id} is unfinished")
+        self.run_id = run_id
 
 
 class PipelineWorkflowDispatchFailed(RuntimeError):
@@ -291,8 +301,8 @@ async def start_run(
     requested_by: str,
     force_add: bool = False,
 ) -> DatasetPipelineRun:
-    """Insert a queued run and start its workflow. A lost start reply is answered by the
-    same start once more, which attaches, starts the execution, or finds it closed."""
+    """Insert a queued run, or take the definition's identical unstarted one, and start
+    it; another unfinished run raises PipelineRunActive. A lost reply is resent once."""
     definition = await session.get(DatasetPipelineDefinition, definition_id)
     if definition is None or not definition.active:
         raise PipelineNotFound(definition_id)
@@ -325,23 +335,31 @@ async def start_run(
         destination_identity=f"manifest:{definition.manifest_path}",
     )
     run_id = uuid4()
-    workflow_id = f"dataset-publish-{run_id}"
-    run = DatasetPipelineRun(
-        run_id=run_id,
-        definition_id=definition.definition_id,
-        workflow_id=workflow_id,
-        requested_by=requested_by,
-        force_add=force_add,
-        conversion_identity=identity,
-        status="queued",
-        stage="queued",
+    run = await session.scalar(
+        pg_insert(DatasetPipelineRun)
+        .values(
+            run_id=run_id,
+            definition_id=definition.definition_id,
+            workflow_id=f"dataset-publish-{run_id}",
+            requested_by=requested_by,
+            force_add=force_add,
+            conversion_identity=identity,
+            status="queued",
+            stage="queued",
+        )
+        .on_conflict_do_nothing(
+            index_elements=[DatasetPipelineRun.definition_id],
+            index_where=DatasetPipelineRun.finished_at.is_(None),
+        )
+        .returning(DatasetPipelineRun)
     )
-    session.add(run)
-    await session.flush()
     # Persist both identities and the queued state before dispatch. The worker
     # may start immediately; writing `queued` after dispatch could otherwise
     # overwrite the worker's first `running` transition.
     await session.commit()
+    if run is None:
+        run = await _redrivable_run(session, definition_id, force_add, identity)
+    workflow_id = run.workflow_id
     try:
         started_workflow_id = await workflow.start(
             run_id=run.run_id,
@@ -394,6 +412,28 @@ async def start_run(
         await workflow.cancel(workflow_id=started_workflow_id)
         raise RuntimeError("workflow identity mismatch")
     return run
+
+
+async def _redrivable_run(
+    session: AsyncSession, definition_id: UUID, force_add: bool, identity: str
+) -> DatasetPipelineRun:
+    """The run whose insert conflicted, when it is the same request still unstarted;
+    else raise its id. One that finished since the conflict is named as well."""
+    run = await session.scalar(
+        sa.select(DatasetPipelineRun)
+        .where(DatasetPipelineRun.definition_id == definition_id)
+        .order_by(DatasetPipelineRun.finished_at.desc().nulls_first())
+        .limit(1)
+        .execution_options(populate_existing=True)
+    )
+    assert run is not None, "a conflicting insert leaves its run in place"
+    state = (run.finished_at, run.started_at, run.status, run.force_add)
+    if (
+        state == (None, None, "queued", force_add)
+        and run.conversion_identity == identity
+    ):
+        return run
+    raise PipelineRunActive(run.run_id)
 
 
 async def _fail_refused_start(

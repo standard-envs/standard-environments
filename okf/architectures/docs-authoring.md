@@ -100,7 +100,8 @@ describes the current-fork preview and the Custom benchmarks guide locates the r
 Both guides explain how to retry a failed Prompts listing after an Edit-to-View downgrade.
 The Admin settings guide's Dataset imports paragraph says a run keeps the result it finishes with and that
 cancelling a finished import is refused, that a start which reported an error may still run (shown queued, then
-running) and a cancel stops it even before it starts, and that a refused start shows failed and never runs
+running) and a cancel stops it even before it starts, that a refused start shows failed and never runs, and that
+a dataset has one unfinished import: a retry re-sends a queued one, and any other refuses with its run id
 (`dataset-loading-pipeline.md`).
 `test_docs_seed.py` holds the import and update tests. `test_docs_seed_content.py` holds the checks of what
 the guides say and runs without the database. It checks the Round row, that the roles table has one row for each
