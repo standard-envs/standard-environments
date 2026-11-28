@@ -52,7 +52,6 @@ from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.session import wake_dispatcher, wake_dispatcher_on_commit
 from ge_api.db.tables import (
     Analysis,
-    AnalysisRolePick,
     GatewayLoginModel,
     JobGatewayRoute,
     JobLogRedactionContext,
@@ -62,7 +61,7 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.db.tables.task_qa import TaskQaSession
-from ge_api.services.access_looks import live_chats, mark_access_looks
+from ge_api.services.access_looks import live_chats, mark_access_looks, runs_spending
 from ge_api.services.gateway_cleanup import (
     request_gateway_cleanup,
     start_gateway_cleanup,
@@ -1029,18 +1028,6 @@ async def _mark_chats_on(connection: AsyncConnection, credential_id: UUID) -> bo
         return False
 
 
-def _credential_run_match(credential_id: UUID) -> sa.ColumnElement[bool]:
-    """Match runs spending *credential_id* directly or through a later role."""
-    return sa.or_(
-        Analysis.credential_id == credential_id,
-        Analysis.analysis_id.in_(
-            sa.select(AnalysisRolePick.analysis_id).where(
-                AnalysisRolePick.credential_id == credential_id
-            )
-        ),
-    )
-
-
 def _credential_analysis_cancellation(
     credential_id: UUID, revoked_at: datetime
 ) -> sa.Update:
@@ -1049,7 +1036,7 @@ def _credential_analysis_cancellation(
     return (
         sa.update(Analysis)
         .where(
-            _credential_run_match(credential_id),
+            runs_spending((credential_id,)),
             Analysis.status == AnalysisStatus.QUEUED,
         )
         .values(status=AnalysisStatus.CANCELLED, ended_at=revoked_at)
@@ -1067,7 +1054,7 @@ async def _cut_runs(engine: AsyncEngine, credential_id: UUID, moment: datetime) 
             free = await session.scalars(
                 sa.select(Analysis.analysis_id)
                 .where(
-                    _credential_run_match(credential_id),
+                    runs_spending((credential_id,)),
                     Analysis.status == AnalysisStatus.QUEUED,
                 )
                 .with_for_update(skip_locked=True, key_share=True)
@@ -1096,7 +1083,7 @@ async def _persist_revocation(
     if not isinstance(bind, AsyncEngine):
         await mark_access_looks(
             session,
-            runs=_credential_run_match(credential_id),
+            runs=runs_spending((credential_id,)),
             chats=TaskQaSession.credential_id == credential_id,
         )
         await session.execute(_credential_analysis_cancellation(credential_id, moment))
@@ -2088,7 +2075,7 @@ async def revoke_credential(
     # new holder of a live chat row must lock the registry before it, as revoke does.
     await mark_access_looks(
         session,
-        runs=_credential_run_match(credential_id),
+        runs=runs_spending((credential_id,)),
         chats=TaskQaSession.credential_id == credential_id,
     )
     await session.execute(_credential_analysis_cancellation(credential_id, revoked_at))

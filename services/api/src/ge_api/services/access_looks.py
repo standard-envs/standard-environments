@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Collection
 from typing import Any, cast
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.engine import CursorResult
@@ -44,16 +45,24 @@ def _credentials_of(user_ids: UserIds) -> sa.Select[tuple[Any]]:
     )
 
 
-def run_parties(user_ids: UserIds) -> sa.ColumnElement[bool]:
-    """Runs *user_ids* submitted, or pay for through the credential of any role."""
-    paid = _credentials_of(user_ids)
+def runs_spending(
+    credential_ids: Collection[UUID] | sa.Select[tuple[Any]],
+) -> sa.ColumnElement[bool]:
+    """Runs spending any of *credential_ids*, directly or through a later role."""
     later_roles = sa.select(AnalysisRolePick.analysis_id).where(
-        AnalysisRolePick.credential_id.in_(paid)
+        AnalysisRolePick.credential_id.in_(credential_ids)
     )
     return sa.or_(
-        Analysis.submitted_by.in_(user_ids),
-        Analysis.credential_id.in_(paid),
+        Analysis.credential_id.in_(credential_ids),
         Analysis.analysis_id.in_(later_roles),
+    )
+
+
+def run_parties(user_ids: UserIds) -> sa.ColumnElement[bool]:
+    """Runs *user_ids* submitted, or pay for through the credential of any role."""
+    return sa.or_(
+        Analysis.submitted_by.in_(user_ids),
+        runs_spending(_credentials_of(user_ids)),
     )
 
 

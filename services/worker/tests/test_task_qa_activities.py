@@ -692,6 +692,33 @@ def _this_stack(monkeypatch) -> None:  # noqa: ANN001
     )
 
 
+async def _paying_credential(db, store, analysis_id: UUID, payer: str) -> UUID:  # noqa: ANN001
+    """The run's own credential, or a second one a later role of the run spends."""
+    if payer == "direct":
+        return await db.scalar(sa.select(Analysis.credential_id))
+    second = await register_credential(
+        db,
+        store,
+        user_id=ADMIN,
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        label="later role",
+        secret="sk-later-role-0123456789",
+        salt="later-role",
+    )
+    db.add(
+        AnalysisRolePick(
+            analysis_id=analysis_id,
+            role="second",
+            agent="codex",
+            model="openai/gpt-6-luna",
+            picked_model="gpt-6-luna",
+            credential_id=second.credential_id,
+        )
+    )
+    return second.credential_id
+
+
 @pytest.mark.parametrize("payer", ["direct", "later-role"])
 @pytest.mark.parametrize("execution", [EXECUTION, None], ids=["launched", "unlaunched"])
 async def test_a_revoke_cancels_another_stacks_queued_run(
@@ -701,29 +728,7 @@ async def test_a_revoke_cancels_another_stacks_queued_run(
     since `live_runs` marks only the writer's stack."""
     analysis_id, _session_id, _service = await _running_pair(sessions, store)
     async with sessions() as db, db.begin():
-        revoked = await db.scalar(sa.select(Analysis.credential_id))
-        if payer == "later-role":
-            second = await register_credential(
-                db,
-                store,
-                user_id=ADMIN,
-                provider=CredentialProvider.OPENAI,
-                kind=CredentialKind.API_KEY,
-                label="later role",
-                secret="sk-later-role-0123456789",
-                salt="later-role",
-            )
-            revoked = second.credential_id
-            db.add(
-                AnalysisRolePick(
-                    analysis_id=analysis_id,
-                    role="second",
-                    agent="codex",
-                    model="openai/gpt-6-luna",
-                    picked_model="gpt-6-luna",
-                    credential_id=revoked,
-                )
-            )
+        revoked = await _paying_credential(db, store, analysis_id, payer)
         await db.execute(
             sa.update(Analysis).values(deployment="another-stack", execution=execution)
         )
@@ -737,6 +742,28 @@ async def test_a_revoke_cancels_another_stacks_queued_run(
         analysis = await db.get(Analysis, analysis_id)
         assert (analysis.status, analysis.ended_at is not None) == ("cancelled", True)
         assert analysis.look_at is not None
+
+
+@pytest.mark.parametrize("payer", ["direct", "later-role"])
+async def test_the_reconcile_cancels_the_queued_runs_a_revoke_matches(
+    sessions, store, payer
+) -> None:
+    """With the revoke's own cancel never run, the reconcile finds a revoked key's run
+    however it spends it, as the revoke does."""
+    analysis_id, _session_id, service = await _running_pair(sessions, store)
+    async with sessions() as db, db.begin():
+        revoked = await _paying_credential(db, store, analysis_id, payer)
+        await db.execute(
+            sa.update(UserCredential)
+            .where(UserCredential.credential_id == revoked)
+            .values(revoked_at=datetime.now(UTC))
+        )
+
+    runs, _conversations = await service.mark_revoked_runs()
+
+    assert runs == [analysis_id]
+    async with sessions() as db:
+        assert (await db.get(Analysis, analysis_id)).status == "cancelled"
 
 
 async def _shared_reconcile(service: Any) -> list[str]:

@@ -60,7 +60,6 @@ from ge_api.db.base import uuid_array
 from ge_api.db.session import wake_dispatcher_on_commit
 from ge_api.db.tables import (
     Analysis,
-    AnalysisRolePick,
     Campaign,
     CostAttribution,
     DraftQualityCheckRun,
@@ -89,6 +88,7 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.db.tables.task_qa import TaskQaSession
+from ge_api.services.access_looks import runs_spending
 from ge_api.services.campaign_reconcile import reconcile_campaigns
 from ge_api.services.comparison_verdicts import reconcile_comparisons
 from ge_api.services.completed_rounds import register_completed_rounds
@@ -7537,17 +7537,11 @@ class JobService:
         # plugin runs and 15 Task QA sessions ever, one submitter in 30 days, none live
         # (read 2026-10-30), so batching the checks would save nothing measured.
         async with self._sessionmaker() as session:
-            revoked_role_runs = (
-                sa.select(AnalysisRolePick.analysis_id)
-                .join(
-                    UserCredential,
-                    UserCredential.credential_id == AnalysisRolePick.credential_id,
-                )
+            # Uncorrelated: the outer query joins the payer's own credential row.
+            credential_revoked = runs_spending(
+                sa.select(UserCredential.credential_id)
                 .where(UserCredential.revoked_at.is_not(None))
-            )
-            credential_revoked = sa.or_(
-                UserCredential.revoked_at.is_not(None),
-                Analysis.analysis_id.in_(revoked_role_runs),
+                .correlate(None)
             )
             launched = await session.execute(
                 sa.select(
