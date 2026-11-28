@@ -41,7 +41,6 @@ from ge_api.services.run_group_visibility import (
 )
 from ge_api.services.sync_reads import (
     GroupListSelection,
-    SyncResource,
     readable_group_lists,
 )
 from ge_api.services.task_access import visible_to
@@ -522,7 +521,6 @@ async def test_visibility_query_shape_parity_matches_literal_expected_ids(
         by_kind: dict[str, set[UUID]] = {
             "run_group_list": set(),
             "own_run_group_list": set(),
-            "run_group_withheld": set(),
         }
         for item in resources:
             by_kind[item.kind].add(item.id)
@@ -549,7 +547,6 @@ async def test_visibility_query_shape_parity_matches_literal_expected_ids(
             _G_DS_GONE,
             _G_DS_OWNER_ONLY,
         },
-        "run_group_withheld": set(),
     }
 
     org_member_grants = await grants(
@@ -561,9 +558,6 @@ async def test_visibility_query_shape_parity_matches_literal_expected_ids(
             _G_PUB_PRIVATE_TRIAL,
         },
         "own_run_group_list": set(),
-        "run_group_withheld": {
-            _G_PUB_PRIVATE_TRIAL,
-        },
     }
 
     grantee_grants = await grants(Principal(user_id=READER, role=Role.CONTRIBUTOR))
@@ -578,12 +572,6 @@ async def test_visibility_query_shape_parity_matches_literal_expected_ids(
             _G_PUB_PRIVATE_TRIAL,
         },
         "own_run_group_list": set(),
-        "run_group_withheld": {
-            _G_PB_ONE_PRIVATE,
-            _G_PB_REGRADE_HIDDEN,
-            _G_PB_TRIALLESS_PRIVATE,
-            _G_PUB_PRIVATE_TRIAL,
-        },
     }
 
     admin_grants = await grants(Principal(user_id=ADMIN, role=Role.ADMIN))
@@ -601,14 +589,6 @@ async def test_visibility_query_shape_parity_matches_literal_expected_ids(
             _G_PUB_PRIVATE_TRIAL,
         },
         "own_run_group_list": set(),
-        "run_group_withheld": {
-            _G_DS_WITHHELD,
-            _G_DS_GONE,
-            _G_PB_ONE_PRIVATE,
-            _G_PB_REGRADE_HIDDEN,
-            _G_PB_TRIALLESS_PRIVATE,
-            _G_PUB_PRIVATE_TRIAL,
-        },
     }
 
 
@@ -653,70 +633,3 @@ async def test_hidden_shared_group_ids_fails_closed_on_null_or_missing_access(
             group.group_id,
             tl_group.group_id,
         }
-
-
-async def test_readable_group_lists_fails_closed_on_null_or_missing_access(
-    session, users, monkeypatch
-) -> None:
-    """A NULL trial, trial-less job, or row access answer counts as withheld in (2)."""
-    from ge_api.services import sync_reads
-
-    group, _task, _job, _source, _voids = await _group_with_local_source(
-        session, rewards=(0.99,), void_count=0
-    )
-    benchmark, tasks = await _custom_benchmark(session, count=1)
-    benchmark.visibility = "public"
-    benchmark.published_at = datetime.now(UTC)
-    benchmark.published_by = ADMIN
-    tasks[0].visibility = TaskVisibility.BENCHMARK
-    tl_group = await _custom_group(session, benchmark, tasks, submitted_by=USER)
-    await _add_group_job(session, tl_group, tasks[0])
-
-    reader = Principal(user_id=READER, role=Role.CONTRIBUTOR)
-    selections = [
-        GroupListSelection(custom_benchmark_id=group.custom_benchmark_id),
-        GroupListSelection(custom_benchmark_id=benchmark.benchmark_id),
-    ]
-    baseline = await readable_group_lists(session, reader, selections)
-    assert {r.id for r in baseline if r.kind == "run_group_withheld"} == set()
-
-    with monkeypatch.context() as mp:
-        mp.setattr(
-            run_group_visibility,
-            "trial_visible_to",
-            lambda _principal, *, benchmark_id=None: sa.cast(sa.null(), sa.Boolean),
-        )
-        with_null_trial = await readable_group_lists(session, reader, selections)
-        assert (
-            SyncResource(kind="run_group_withheld", id=group.group_id)
-            in with_null_trial
-        )
-
-    with monkeypatch.context() as mp:
-        mp.setattr(
-            run_group_visibility,
-            "_job_visible",
-            lambda _principal, *, benchmark_id=None: sa.cast(sa.null(), sa.Boolean),
-        )
-        with_null_job = await readable_group_lists(session, reader, selections)
-        assert (
-            SyncResource(kind="run_group_withheld", id=tl_group.group_id)
-            in with_null_job
-        )
-
-    with monkeypatch.context() as mp:
-        mp.setattr(
-            sync_reads,
-            "group_list_trial_data_query",
-            lambda _principal, _sources: sa.select(
-                sa.literal(group.group_id, sa.Uuid),
-                sa.literal(group.custom_benchmark_id, sa.Uuid),
-                sa.literal(False),
-                sa.cast(sa.null(), sa.Boolean),
-            ),
-        )
-        with_null_answer = await readable_group_lists(session, reader, selections)
-        assert (
-            SyncResource(kind="run_group_withheld", id=group.group_id)
-            in with_null_answer
-        )

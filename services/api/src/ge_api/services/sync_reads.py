@@ -43,7 +43,7 @@ from ge_api.services.dataset_groups import readable_group
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.improvement_issues import readable_issue_ids
 from ge_api.services.leaderboard_model_groups import allowed_setup_page_ids
-from ge_api.services.run_group_visibility import group_list_trial_data_query
+from ge_api.services.run_group_visibility import group_list_visibility
 from ge_api.services.run_groups import evidence_readable_group_ids
 from ge_api.services.run_visibility import (
     job_visible_to,
@@ -378,11 +378,21 @@ async def readable_group_lists(
     sources = {source for source, _own in asked if source is not None}
     if not sources:
         return []
-    rows = await session.execute(group_list_trial_data_query(principal, sources))
+    rows = await session.execute(
+        sa.select(
+            RunGroup.group_id,
+            sa.func.coalesce(RunGroup.dataset_id, RunGroup.custom_benchmark_id),
+            RunGroup.submitted_by == principal.user_id,
+        ).where(
+            sa.or_(
+                RunGroup.dataset_id.in_(sources),
+                RunGroup.custom_benchmark_id.in_(sources),
+            ),
+            *group_list_visibility(principal),
+        )
+    )
     allowed: list[SyncResource] = []
-    for group_id, source, mine, trial_data_readable in rows:
-        if trial_data_readable is not True:
-            allowed.append(SyncResource(kind="run_group_withheld", id=group_id))
+    for group_id, source, mine in rows:
         if (source, False) in asked:
             allowed.append(SyncResource(kind="run_group_list", id=group_id))
         if mine and (source, True) in asked:
