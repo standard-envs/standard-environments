@@ -244,7 +244,7 @@ def _never_ending(page_for):
 
 
 async def test_anthropic_listing_ends_at_the_listing_deadline(monkeypatch) -> None:
-    """A fresh cursor on every page ends at the one listing deadline, not never."""
+    """A server sending a fresh cursor each page times out at the listing deadline."""
     monkeypatch.setattr(provider_http_catalogs, "_DEADLINE_SECONDS", 0.2)
     handler = _never_ending(
         lambda n: _anthropic_page([f"claude-{n}"], has_more=True, last_id=f"c{n}")
@@ -256,7 +256,7 @@ async def test_anthropic_listing_ends_at_the_listing_deadline(monkeypatch) -> No
 
 
 async def test_google_listing_ends_at_the_listing_deadline(monkeypatch) -> None:
-    """A fresh token on every page ends at the one listing deadline, not never."""
+    """A server sending a fresh token each page times out at the listing deadline."""
     monkeypatch.setattr(provider_http_catalogs, "_DEADLINE_SECONDS", 0.2)
     handler = _never_ending(lambda n: _google_page([f"gemini-{n}"], f"p{n}"))
 

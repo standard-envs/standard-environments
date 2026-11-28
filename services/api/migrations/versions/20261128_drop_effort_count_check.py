@@ -19,7 +19,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Restore the check NOT VALID: new writes are bounded, longer lists are kept."""
+    """Restore the check NOT VALID, which bounds new writes and keeps longer lists."""
     op.execute(
         sa.text(
             f"ALTER TABLE endpoint_models ADD CONSTRAINT {_NAME} "
