@@ -12,7 +12,6 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 from uuid import UUID
 
-import asyncpg
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -400,7 +399,7 @@ class CountedBy:
         session: AsyncSession, asks: Iterable[tuple[CountedBy | None, str | None]]
     ) -> None:
         """Answer each (view, builder) not yet read: per change, one read of its
-        builders' accounts, then one select of those that count, split if refused."""
+        builders' accounts, then one statement per builder of those that count."""
         changes: dict[
             int, dict[tuple[str | None, frozenset[tuple[str, str]] | None], CountedBy]
         ] = {}
@@ -423,8 +422,8 @@ class CountedBy:
             tuple[str | None, frozenset[tuple[str, str]] | None], CountedBy
         ],
     ) -> None:
-        """Answer one change's unread keys in one account read and one select, asked in
-        halves if asyncpg refuses its binds (`_answered`)."""
+        """Answer a change's unread keys: one account read, then one statement per
+        builder, its keys bound as arrays."""
         view = next(iter(missing.values()))
         cache = view._cache
         # A change's views share its jobs, so one bind serves every key.
@@ -455,12 +454,13 @@ class CountedBy:
                 some.setdefault(builder, []).extend((i, o, n) for o, n in families)
         if not keys:
             return
-        # One arm per builder: its keys go in as rows of three array binds however
-        # many saved groups ask, so no count of them meets a column or bind limit.
-        arms: list[sa.Select[tuple[int]]] = []
-        for builder in {*every, *some}:
+        # One execution per builder, in order, on this session's connection: its keys
+        # go in as rows of three array binds, so no count of them meets a bind limit.
+        answered: set[int] = set()
+        for builder in dict.fromkeys(b for b, _ in keys):
             principal = None if builder is None else cache.principals[builder]
             counted = sa.and_(jobs, counted_trials(principal))
+            arms: list[sa.Select[tuple[int]]] = []
             if builder in every:
                 listed = sa.func.unnest(
                     sa.literal(every[builder], sa.ARRAY(sa.Integer))
@@ -484,36 +484,10 @@ class CountedBy:
                 ran = _counted_families(counted)
                 on = sa.and_(ran.c.org == keyed.c.org, ran.c.name == keyed.c.name)
                 arms.append(sa.select(keyed.c.i).distinct().join_from(keyed, ran, on))
-        answered = await _answered(session, arms)
+            if arms:
+                sent = await session.scalars(sa.union_all(*arms))
+                answered |= set(sent.all())
         cache.counts.update({key: i in answered for i, key in enumerate(keys)})
-
-
-async def _answered(
-    session: AsyncSession, arms: list[sa.Select[tuple[int]]]
-) -> set[int]:
-    """The key indexes *arms* answer, asked in one union; if asyncpg refuses its binds,
-    each half of the arms is asked alone."""
-    try:
-        return set((await session.scalars(sa.union_all(*arms))).all())
-    except sa.exc.InterfaceError as error:
-        # Sent whole, not counted first; okf/architectures/analyze-board.md ("When a
-        # board is marked") gives why and how many builders asyncpg refuses.
-
-        # Review finding answered: one arm cannot pass the limit alone, as its keys bind
-        # as three arrays (`unnest` above) however many families its groups list.
-        if len(arms) == 1 or not _too_many_binds(error):
-            raise
-    half = len(arms) // 2
-    return await _answered(session, arms[:half]) | await _answered(session, arms[half:])
-
-
-def _too_many_binds(error: sa.exc.InterfaceError) -> bool:
-    """Whether asyncpg refused *error*'s statement for its bind count, which it checks
-    before binding, so the transaction and connection stay usable."""
-    cause = error.orig.__cause__ if error.orig is not None else None
-    return type(cause) is asyncpg.exceptions.InterfaceError and str(cause).startswith(
-        "the number of query arguments cannot exceed"
-    )
 
 
 def _counted_families(counted: sa.ColumnElement[bool]) -> sa.Subquery:

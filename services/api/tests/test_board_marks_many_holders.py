@@ -1,19 +1,15 @@
-"""One change marks every owner holding its family in a fixed number of statements, and
+"""One change marks every owner holding its family in one statement per builder, and
 each owner's boards exactly as its own builder may count the change (issue 1830)."""
 
 from datetime import UTC, datetime
-from typing import cast
 from uuid import UUID, uuid4
 
-import asyncpg
 import pytest
 import sqlalchemy as sa
 from leaderboard_groups_support import store_groups
-from sqlalchemy.dialects.postgresql.asyncpg import AsyncAdapt_asyncpg_dbapi
-from sqlalchemy.ext.asyncio import AsyncSession
 from test_analyze_board_public import _dataset, _group, _round
 from test_board_marks_privacy import _private, _public
-from test_custom_benchmark_rounds_api import OWNER, STRANGER, _trial
+from test_custom_benchmark_rounds_api import ADMIN, OWNER, STRANGER, _trial
 from test_custom_benchmark_rounds_api import _benchmark as _bench
 from test_custom_benchmark_rounds_api import _group as _run_group
 from test_dataset_reads_api import CURATOR, READER, _publication, _run, _score
@@ -38,7 +34,12 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.services import analyze_parts, analyze_stats
-from ge_api.services.analyze_parts import DATA, MARK, SCORE, CountedBy
+from ge_api.services.analyze_parts import (
+    DATA,
+    MARK,
+    SCORE,
+    CountedBy,
+)
 from ge_api.services.analyze_stats import mark_family_boards
 from ge_api.services.group_owners import dataset_owner
 from ge_api.services.identity import DatabasePrincipalRepository, read_principals
@@ -144,11 +145,9 @@ async def _holder(session, tasks, distinct: bool) -> UUID:
 
 
 @pytest.mark.parametrize("distinct", [False, True])
-async def test_a_change_marks_every_holder_in_statements_that_do_not_grow_with_them(
-    session, users, distinct
-):
-    """Two holders or seven, one owner's or each a different user's, cost one change
-    the same reads and writes."""
+async def test_a_change_asks_each_holder_one_statement(session, users, distinct):
+    """One holder or six, one owner's or each a different user's: one statement per
+    builder plus the same fixed reads."""
     benchmark, tasks = await _bench(session, 2)
     await _public(session, tasks)
     run = await _run_group(session, benchmark, tasks)
@@ -158,8 +157,10 @@ async def test_a_change_marks_every_holder_in_statements_that_do_not_grow_with_t
     few, _ = await _statements(session, family, [job.job_id])
     held += [await _holder(session, tasks, distinct) for _ in range(5)]
     many, marked = await _statements(session, family, [job.job_id])
-    assert many == few
-    # A flat count must not come from skipping the added holders.
+    # Exactly the fixed reads plus one statement per builder, at two holder counts: six
+    # listings by one owner are one builder and add nothing, six accounts add five.
+    assert many == few + (5 if distinct else 0)
+    # A count that grows by one per holder must not come from skipping any of them.
     assert set(held) <= marked
 
 
@@ -381,12 +382,12 @@ async def test_a_change_finds_more_benchmark_holders_than_one_statement_can_bind
     assert other not in boards
 
 
-async def test_a_score_held_by_more_builders_than_one_statement_binds_projects(
+async def test_a_thousand_holders_are_each_answered_from_their_own_access(
     session, users
 ):
-    """A family held by 1,000 contributors' saved groups, past the binds asyncpg sends
-    in one statement, still projects on one connection and marks the last holder."""
-    _, tasks = await _bench(session, 1)
+    """A family held by 1,000 contributors' saved groups: no statement is refused, each
+    holder's answer is what its own access decides, and the connection stays usable."""
+    benchmark, tasks = await _bench(session, 1)
     await _public(session, tasks)
     holders = [await _holder(session, tasks, True) for _ in range(1000)]
     # The setup's job-less rows drain first, as their own commits would, so the score
@@ -414,10 +415,8 @@ async def test_a_score_held_by_more_builders_than_one_statement_binds_projects(
         await drain_score_queue(session, rebuild=False)
     finally:
         sa.event.remove(connection.engine, "handle_error", note)
-    assert any("query arguments cannot exceed" in error for error in refused), (
-        "1,000 builders no longer exceed asyncpg's bind limit; raise the count",
-        refused,
-    )
+    # One statement per builder binds its keys as arrays, so nothing is refused.
+    assert not [error for error in refused if "query arguments cannot exceed" in error]
     failed = sa.select(sa.func.count()).where(ScoreRefreshQueue.failed_at.is_not(None))
     assert await session.scalar(failed) == 0
     # Projected rows are dequeued, so an empty queue is the projection's outcome.
@@ -427,8 +426,12 @@ async def test_a_score_held_by_more_builders_than_one_statement_binds_projects(
         "benchmark", holders[-1]
     ]
     assert last and set(await analyze_parts.marks_of(session, list(last))) == last
-    # Each half of a refused union answers its own builders, so none may go unmarked.
+    # None answered on another holder's statement, so none may go unmarked.
     assert set(holders) <= await _marked_owners(session)
+    # Every holder's answer is true (public trial, contributor holders), so all 1,000
+    # boards carry a mark and the fixture's own benchmark is the only other.
+    assert await _marked_owners(session) == {benchmark.benchmark_id, *holders}
+    assert await session.scalar(sa.text("SELECT 1")) == 1
     after = (await session.connection()).sync_connection
     assert not after.invalidated and after.connection.dbapi_connection is before
     await session.commit()
@@ -436,33 +439,56 @@ async def test_a_score_held_by_more_builders_than_one_statement_binds_projects(
     assert await session.scalar(found) == trial.trial_id
 
 
-async def test_a_driver_error_other_than_the_bind_limit_is_sent_once():
-    """asyncpg's "another operation is in progress" under the adapter's InterfaceError
-    leaves after one send; widening the check (always, or by type) sends it again."""
-    cause = asyncpg.exceptions.InterfaceError(
-        "cannot perform operation: another operation is in progress"
+async def test_a_builders_driver_error_ends_the_read_without_answering(
+    session, users, monkeypatch
+) -> None:
+    """One builder's statement failing leaves `read_all` with that error: the builders
+    after it are never asked, so none of their answers is recorded."""
+    benchmark, tasks = await _bench(session, 1)
+    await _public(session, tasks)
+    run = await _run_group(session, benchmark, tasks)
+    job, _ = await _trial(session, run, tasks[0], submitted_by=STRANGER)
+    family = frozenset({(tasks[0].org, tasks[0].name)})
+    held = [await _holder(session, tasks, True) for _ in range(3)]
+    owners = list(
+        await session.scalars(
+            sa.select(CustomBenchmark.owner_id).where(
+                CustomBenchmark.benchmark_id.in_(held)
+            )
+        )
     )
-    # Review finding answered: this is the chain SQLAlchemy's `_handle_exception` raises
-    # (`raise translated from error`), and the 1,000-builder test above sends a real
-    # refused union through that path, so a change to the wrapping turns that test red.
-    orig = AsyncAdapt_asyncpg_dbapi.InterfaceError(f"{type(cause)}: {cause}")
-    orig.__cause__ = cause
-    refused = sa.exc.InterfaceError("SELECT", None, orig)
-    sent: list[sa.CompoundSelect] = []
+    change = CountedBy([job.job_id])
+    asks = [(change.on(family), owner) for owner in owners]
+    sent: list[int] = []
+    statements: list[str] = []
+    real = session.scalars
 
-    class Failing:
-        """A session whose connection fails every statement sent on it."""
+    async def failing(statement, *args, **kwargs):
+        """Send the first builder's statement, then fail the second as asyncpg may."""
+        sent.append(1)
+        statements.append(str(statement))
+        if len(sent) == 2:
+            raise sa.exc.InterfaceError("SELECT", None, None)
+        return await real(statement, *args, **kwargs)
 
-        async def scalars(self, statement: sa.CompoundSelect) -> None:
-            """Record *statement*, then fail it as SQLAlchemy's asyncpg adapter does."""
-            sent.append(statement)
-            raise refused
+    monkeypatch.setattr(session, "scalars", failing)
+    with pytest.raises(sa.exc.InterfaceError):
+        await CountedBy.read_all(session, asks)
+    # The third builder is never asked, and the answers are written only at the end.
+    assert len(sent) == 2
 
-    arms = [sa.select(sa.literal(1)), sa.select(sa.literal(2))]
-    with pytest.raises(sa.exc.InterfaceError) as caught:
-        await analyze_parts._answered(cast(AsyncSession, Failing()), arms)
-    assert caught.value is refused
-    assert len(sent) == 1
+    async def recording(statement, *args, **kwargs):
+        """Record the retry's statements, then send them."""
+        statements.append(str(statement))
+        return await real(statement, *args, **kwargs)
+
+    monkeypatch.setattr(session, "scalars", recording)
+    statements.clear()
+    await CountedBy.read_all(session, asks)
+    # The retry asks all three builders, so the failed read had saved none of them.
+    assert len([text for text in statements if "keyed" in text]) == 3
+    for _, owner in asks:
+        assert await change(session, owner) is True
 
 
 def test_each_saved_group_reads_only_its_own_task_rows(monkeypatch):
@@ -725,3 +751,48 @@ async def test_two_owners_setups_each_count_a_change_as_their_own_builder(
     marked = await mark_model_settings_of(session, "benchmark", owners, families=family)
     every = {mine.benchmark_id, theirs.benchmark_id}
     assert marked == ({theirs.benchmark_id} if owner_only else every)
+
+
+async def test_every_builder_gets_the_answer_its_own_access_decides(
+    session, users
+) -> None:
+    """Each builder's key is answered as its own access decides it: the public pool, an
+    owner, a member, an admin, a gone account and a denied private run all agree."""
+    benchmark, tasks = await _bench(session, 2)
+    await _public(session, tasks)
+    run = await _run_group(session, benchmark, tasks)
+    public_job, _ = await _trial(session, run, tasks[0], submitted_by=STRANGER)
+    private_job, private_trial = await _trial(
+        session, run, tasks[1], submitted_by=OWNER
+    )
+    await _private(session, private_job, private_trial)
+    await session.commit()
+    jobs = [public_job.job_id, private_job.job_id]
+    private_family = {(tasks[1].org, tasks[1].name)}
+    public_family = {(tasks[0].org, tasks[0].name)}
+    gone = f"gone-{uuid4().hex}"
+    builders: list[str | None] = [None, OWNER, STRANGER, ADMIN, gone]
+    families: list[frozenset[tuple[str, str]] | None] = [
+        public_family,
+        private_family,
+        public_family | private_family,
+        None,
+    ]
+    change = CountedBy(jobs)
+    asks = [
+        (change if family is None else change.on(family), builder)
+        for builder in builders
+        for family in families
+    ]
+    await CountedBy.read_all(session, asks)
+
+    # Literal answers here: the public pool and a member count the public trial only,
+    # the submitter counts both, an admin and a gone account count neither.
+    for view, builder in asks:
+        if builder == gone:
+            expected = False
+        elif view.families == private_family:
+            expected = builder == OWNER
+        else:
+            expected = True
+        assert await view(session, builder) is expected, (builder, view.families)
