@@ -476,6 +476,7 @@ async def test_a_builders_driver_error_ends_the_read_without_answering(
         await CountedBy.read_all(session, asks)
     # The third builder is never asked, and the answers are written only at the end.
     assert len(sent) == 2
+
     async def recording(statement, *args, **kwargs):
         """Record the retry's statements, then send them."""
         statements.append(str(statement))
