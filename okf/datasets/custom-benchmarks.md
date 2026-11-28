@@ -1808,7 +1808,8 @@ saved group's stored page when that page is built and settled for the caller (20
 routes (`model_group_round_gap`, on a benchmark and a dataset alike) read the setup's stored
 model page (`_model_gap_page` through `_stored_model_page`, with `task_keys` from
 `setup_families`) under the same settled and reader rules (2026-11-28), and recompute live
-only while the board is unbuilt, building, updating, stale, or refused to the caller
+when the board is unbuilt, building, updating, stale, refused to the caller, or scored over
+a different task count or evidence key set than the caller's current families
 (`services/round_completion.py`). A Codex or Grok sign-in remains selectable after its access token
 expires; submission refreshes it and refuses an expired token that cannot be renewed.
 It then plans the way the public completion does: it replays the

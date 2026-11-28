@@ -108,12 +108,14 @@ async def _gap_both_ways(
     real = round_completion._row_gap
 
     async def watch(session, page, *args, **kwargs):
+        """Record the page passed to `_row_gap`, then compute the gap."""
         seen.append(page)
         return await real(session, page, *args, **kwargs)
 
     monkeypatch.setattr(round_completion, "_row_gap", watch)
 
     async def gap():
+        """Read the target model group's round gap."""
         return await round_completion.model_group_round_gap(
             session,
             owner,
@@ -422,3 +424,110 @@ async def test_a_reader_refused_the_stored_model_page_reads_live(
     assert [t["task_id"] for t in response.json()["missing_tasks"]] == [
         str(tasks[1].task_id)
     ]
+
+
+async def test_a_stored_page_scored_over_fewer_tasks_falls_back_to_live(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """When the requester sees an extra benchmark member the owner's stored page did
+    not score (lower `task_count`), `_model_gap_page` falls back to live."""
+    benchmark, tasks, target, _ = await _benchmark_setup(client, session, fake_catalogs)
+    # Add a third private member owned by dev-admin (owner cannot see it, admin can).
+    extra = Task(
+        org="dev-lab",
+        name="extra-admin-task",
+        version=1,
+        digest=f"sha256:3{'a' * 63}",
+        archive_digest=f"sha256:3{'b' * 63}",
+        contributor_id="dev-admin",
+        title="Admin-only member",
+        visibility=TaskVisibility.PRIVATE,
+    )
+    session.add(extra)
+    await session.flush()
+    from ge_api.db.tables import CustomBenchmarkTask
+
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=benchmark.benchmark_id,
+            ordinal=2,
+            task_id=extra.task_id,
+            task_digest=extra.digest,
+        )
+    )
+    await session.commit()
+    # Owner rebuilds without seeing `extra` (follows_members=True): stored task_count=2.
+    await rebuild_all_marked(worker_sessions(session))
+    admin = Principal(user_id="dev-admin", role=Role.ADMIN)
+    owner = ModelGroupOwner(benchmark.benchmark_id, admin, benchmark)
+
+    (from_path, path_statements, path_page), (from_live, _, _) = await _gap_both_ways(
+        session, owner, UUID(target["group_id"]), 1, monkeypatch
+    )
+
+    assert [s for s in path_statements if LIVE_MODEL_BUILD in s]
+    assert all(time is None for time in _times(path_page))
+    assert extra.task_id in from_path.missing
+    assert from_path == from_live
+
+
+async def test_a_stored_page_with_unknown_evidence_key_falls_back_to_live(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """When a settled stored page carries an evidence `task_key` outside the caller's
+    `setup_families`, `_model_gap_page` falls back to live instead of miscounting."""
+    benchmark, tasks, target, _ = await _benchmark_setup(client, session, fake_catalogs)
+    # Rewrite stored evidence part to name an alien task_key with matching digest.
+    from ge_api.db.tables import AnalyzeBoardPart
+    from ge_api.services.analyze_parts import EVIDENCE, Part
+
+    found = (
+        await session.execute(
+            sa.select(AnalyzeModelStats.board_id, AnalyzeModelStats.page).where(
+                AnalyzeModelStats.benchmark_id == benchmark.benchmark_id
+            )
+        )
+    ).one()
+    board_id, stored_page = found
+    assert stored_page is not None
+    parts = list(
+        await session.scalars(
+            sa.select(AnalyzeBoardPart).where(
+                AnalyzeBoardPart.board_id == board_id,
+                AnalyzeBoardPart.part.startswith(EVIDENCE, autoescape=True),
+            )
+        )
+    )
+    alien = str(UUID("00000000-0000-0000-0000-000000000099"))
+    page = dict(stored_page)
+    updated_items = []
+    part_digests: dict[str, str] = {}
+    for part in parts:
+        content = [{**item, "task_key": alien} for item in part.content]
+        rebuilt = Part(part.part, content)
+        part.content = content
+        part.digest = rebuilt.digest
+        part_digests[part.part] = rebuilt.digest
+    for item in page["items"]:
+        copy = dict(item)
+        if copy.get("evidence_part") in part_digests:
+            copy["evidence_digest"] = part_digests[copy["evidence_part"]]
+        updated_items.append(copy)
+    page["items"] = updated_items
+    await session.execute(
+        sa.update(AnalyzeModelStats)
+        .where(AnalyzeModelStats.board_id == board_id)
+        .values(page=page)
+    )
+    await session.commit()
+
+    principal = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+    owner = ModelGroupOwner(benchmark.benchmark_id, principal, benchmark)
+    (from_path, path_statements, path_page), (from_live, _, _) = await _gap_both_ways(
+        session, owner, UUID(target["group_id"]), 1, monkeypatch
+    )
+
+    assert [s for s in path_statements if LIVE_MODEL_BUILD in s]
+    assert all(time is None for time in _times(path_page))
+    assert from_path.missing == [tasks[1].task_id]
+    assert from_path == from_live

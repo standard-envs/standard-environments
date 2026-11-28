@@ -1000,6 +1000,7 @@ async def _model_gap_page(
     if (
         stored is not None
         and not (stored.building or stored.scores_updating or stored.scores_stale)
+        and all(row.task_count == len(task_keys) for row in stored.items)
         and all(
             e.task_key in key_set
             for row in stored.items
