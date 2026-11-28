@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from run_group_summary_support import ASK_COLUMN_CHANGES, _asked, _migration
+from run_group_summary_support import ASK_COLUMN_CHANGES, _asked, _migration, _row
 from run_groups_api_support import USER, _benchmark
 from test_custom_benchmark_rounds_api import (
     ADMIN,
@@ -64,14 +64,6 @@ from ge_core.models.task import TaskVisibility
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
-
-
-async def _row(session, group_id: UUID) -> RunGroupSummary:
-    """The group's persisted summary after queued work has flushed."""
-    await session.flush()
-    row = await session.get(RunGroupSummary, group_id, populate_existing=True)
-    assert row is not None
-    return row
 
 
 async def _group_with_local_source(
@@ -1492,6 +1484,7 @@ async def test_a_generated_origin_change_asks_for_run_group_summary(
     visibility, state = task.visibility, task.state
     task.generated_origin = GENERATED_ORIGIN_APPROVED
     await session.flush()
+    await session.refresh(task)
 
     assert (task.visibility, task.state) == (visibility, state)
     assert await _asked(session, group.group_id) == 1

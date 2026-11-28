@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from run_group_summary_support import ASK_COLUMN_CHANGES, _asked, _migration
+from run_group_summary_support import ASK_COLUMN_CHANGES, _asked, _migration, _row
 from run_groups_api_support import USER, _benchmark, _request
 from statement_columns import statement_columns
 from test_custom_benchmark_rounds_api import (
@@ -98,14 +98,6 @@ def _ask_tables() -> tuple[tuple[str, str, tuple[str, ...]], ...]:
         (table, groups, changed.get(table, columns))
         for table, groups, columns in tables
     )
-
-
-async def _row(session, group_id: UUID) -> RunGroupSummary:
-    """The group's stored row as committed work left it."""
-    await session.flush()
-    row = await session.get(RunGroupSummary, group_id, populate_existing=True)
-    assert row is not None
-    return row
 
 
 async def _version(session, group_id: UUID) -> str:

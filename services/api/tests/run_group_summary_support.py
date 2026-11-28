@@ -7,7 +7,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 
-from ge_api.db.tables import RunGroupSummaryAsk
+from ge_api.db.tables import RunGroupSummary, RunGroupSummaryAsk
 
 
 async def _asked(session, group_id: UUID) -> int:
@@ -19,6 +19,14 @@ async def _asked(session, group_id: UUID) -> int:
         .where(RunGroupSummaryAsk.group_id == group_id)
     )
     return count or 0
+
+
+async def _row(session, group_id: UUID) -> RunGroupSummary:
+    """The group's stored row as committed work left it."""
+    await session.flush()
+    row = await session.get(RunGroupSummary, group_id, populate_existing=True)
+    assert row is not None
+    return row
 
 
 def _migration(path: Path) -> Any:

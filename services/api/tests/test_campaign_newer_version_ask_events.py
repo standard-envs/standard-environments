@@ -10,11 +10,11 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
+from run_group_summary_support import _asked
 from run_groups_api_support import USER
 from sqlalchemy.orm import class_mapper
 from test_campaign_newer_versions_stored import FIELD, _failed_with_a_fix, _summary
 from test_campaigns_custom_api import _push_fix
-from test_run_group_summaries import _asked
 
 from ge_api.db.tables import CampaignTask, CustomBenchmarkTask, RunGroup, Task
 
