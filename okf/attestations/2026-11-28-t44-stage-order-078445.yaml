@@ -1,31 +1,3 @@
-- note: "okf/architectures/dataset-loading-pipeline.md"
-  by: "claude/t44-stage-order"
-  at: "2026-11-28T06:57:33.978746Z"
-  kind: reread
-  status: pass
-  method: "T44: rewrote the open-run stage sentence in 'A stalled stage' and read it against dataset_activities.py _update (STAGE_ORDER guard) and test_a_late_earlier_stage_write_never_moves_an_open_run_back, test_a_retry_of_the_current_stage_still_writes, test_the_first_write_on_a_new_run_lands, test_the_stage_order_is_the_tables_closed_stage_list. The rest of the note was not re-read."
-  details: "Stage writes within an open run repeat or move forward in the stage_closed order; a late earlier-stage write fails with pipeline_run_stage_passed."
-- note: "okf/runbooks/main-vm.md"
-  by: "claude/t44-stage-order"
-  at: "2026-11-28T06:57:35.229773Z"
-  kind: reread
-  status: pass
-  method: "T44: added two paragraphs to 'Beast's dataset worker' and read them against dataset_activities.py _update (STAGE_ORDER guard), dataset_workflow.py (heartbeat timeout, PULSED_ACTIVITIES) and taxonomy_classification.py (_CLASSIFICATION_CONCURRENCY 8). The cost figure is the pararecover publish measurement. The rest of the note was not re-read."
-  details: "Workflow reset of a dataset run fails on the stage-order guard; overlapping classify attempts' duplicate spend is bounded and accepted."
-- note: "okf/architectures/dataset-loading-pipeline.md"
-  by: "claude/t44-stage-order"
-  at: "2026-11-28T07:07:08.565073Z"
-  kind: reread
-  status: pass
-  method: "T44 review round: rewrote the run-write sentences in 'A stalled stage' as one state machine and read them against dataset_activities.py _run_write_rule and _update, ge_api/db/tables/dataset_pipelines.py DATASET_PIPELINE_STAGES, and the run_table tests (late earlier stage, same-stage retry, first write, failed-run forward write, cancel after cleanup, failure after success, retried cleanup, cancel during publish). The rest of the note was not re-read."
-  details: "Run writes follow one rule: stage forward or same, first terminal write wins with later ones a no-op, facts always land."
-- note: "okf/runbooks/main-vm.md"
-  by: "claude/t44-stage-order"
-  at: "2026-11-28T07:07:09.753762Z"
-  kind: reread
-  status: pass
-  method: "T44 review round: rewrote the workflow-reset paragraph in 'Beast's dataset worker' and read it against dataset_activities.py _run_write_rule and _update (pipeline_run_stage_passed on open runs, pipeline_run_finished on finished ones, terminal no-op) and dataset_workflow.py's mark_failed handler. The rest of the note was not re-read."
-  details: "A reset fails an open run on stage order and fails the workflow but keeps a finished run's result."
 - note: "okf/architectures/temporal-orchestration.md"
   by: "claude/t44-stage-order"
   at: "2026-11-28T07:21:35.280947Z"
@@ -42,22 +14,15 @@
   details: "Named by the impact check for docs_seed/settings-admin.json; not re-read."
 - note: "okf/architectures/dataset-loading-pipeline.md"
   by: "claude/t44-stage-order"
-  at: "2026-11-28T07:29:26.211225Z"
-  kind: reread
-  status: pass
-  method: "Re-read the run-write sentences against ge_api/db/tables/dataset_pipelines.py run_write_rule, dataset_activities.py _update, and ge_api/services/dataset_pipelines.py _write_run, start_run and request_cancel; test_a_cancel_racing_a_finishing_run_leaves_its_result failed on b9d19108da and origin/main and passes here."
-  details: "The state machine moved beside the run table; the API's dispatch-failure and cancel writes apply it."
-- note: "okf/runbooks/main-vm.md"
-  by: "claude/t44-stage-order"
-  at: "2026-11-28T07:29:27.361200Z"
-  kind: reread
-  status: pass
-  method: "Re-read the reset bullets against dataset_activities.py _update: a refused terminal write returns, any other refused write raises pipeline_run_stage_passed or pipeline_run_finished."
-  details: "A replay of only the finishing write is a no-op success."
-- note: "okf/architectures/dataset-loading-pipeline.md"
-  by: "claude/t44-stage-order"
   at: "2026-11-28T07:45:05.782771Z"
   kind: reread
   status: pass
   method: "Re-read the run-write sentences, the Terminal handling paragraph and the stage vocabulary against run_write_rule and DATASET_PIPELINE_STAGES (ge_api/db/tables/dataset_pipelines.py), dataset_activities.py _update, and ge_api/services/dataset_pipelines.py _write_run, start_run and request_cancel; the five API race tests pass here."
   details: "Stage vocabulary gains classify; mark_failed and mark_cancelled land only on an unfinished run; a failed dispatch stays unfinished."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/t44-stage-order"
+  at: "2026-11-28T08:14:14.705330Z"
+  kind: reread
+  status: pass
+  method: "Re-read the two dataset-run paragraphs at the end of 'Beast's dataset worker' against run_write_rule (ge_api/db/tables/dataset_pipelines.py), dataset_activities.py _update, start_run's dispatch-failure write (no finished_at) in ge_api/services/dataset_pipelines.py, and taxonomy_classification.py (_CLASSIFICATION_CONCURRENCY 8); the cost figure is the pararecover publish measurement."
+  details: "Finishing writes are final; a failed start does not finish the run; replays on a finished run fail or no-op; duplicate classify spend is bounded and accepted."
