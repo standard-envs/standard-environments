@@ -2539,6 +2539,43 @@ it.each([
   expect(screen.queryByRole("button", { name: "Start mocked launch" })).not.toBeInTheDocument();
 });
 
+it("hides refused benchmark detail while members are still refreshing", /** A member read must not delay the recipient's permission check. */ async () => {
+  const savedMember = member(1);
+  serve([savedMember]);
+  const detail = vi.mocked(customBenchmarksApi.fetchCustomBenchmark).mockResolvedValue(
+    customBenchmark({ ownerId: "another-account", taskCount: 1, canEdit: false, canLaunch: false, canShare: false }),
+  );
+  const { client } = renderDetail("tasks");
+  const table = { name: "Benchmark tasks" };
+  const tasksTab = { name: /^Tasks\b/ };
+  expect(await screen.findByRole("table", table)).toBeVisible();
+  expect(screen.getByRole("tab", tasksTab)).toBeVisible();
+  await waitFor(/** Settle the initial detail and member reads. */ () => expect(client.isFetching()).toBe(0));
+
+  const recipient = identityStore.PRESETS.contributor.userId;
+  const memberQuery = { queryKey: customBenchmarkKeys.members(recipient, BENCHMARK_ID), exact: true };
+  const memberPage = { items: [savedMember], total: 1, limit: 500, offset: 0 };
+  const heldMembers = Promise.withResolvers<typeof memberPage>();
+  vi.mocked(customBenchmarksApi.fetchCustomBenchmarkMembers).mockReturnValue(heldMembers.promise);
+  try {
+    await act(/** Keep the member refresh in flight through the notice. */ async () => { void client.refetchQueries(memberQuery); });
+    expect(client.isFetching(memberQuery)).toBe(1);
+    detail.mockRejectedValue(new customBenchmarksApi.CustomBenchmarkRequestError("Benchmark access refused", 403));
+    await act(/** Deliver the recipient's own share removal notice. */ async () => {
+      emitChange([`comparison_definition:${BENCHMARK_ID}:${recipient}`]);
+    });
+
+    await waitFor(/** The refused detail hides both controls while members are held. */ () => expect({
+      table: screen.queryByRole("table", table) !== null,
+      tasksTab: screen.queryByRole("tab", tasksTab) !== null,
+    }, "REFUSAL_HIDES_CONTENT_WHILE_MEMBERS_PENDING").toEqual({ table: false, tasksTab: false }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Benchmark access refused");
+    expect(client.isFetching(memberQuery)).toBe(1);
+  } finally {
+    await act(/** Release the held response after the immediate refusal check. */ async () => heldMembers.resolve(memberPage));
+  }
+});
+
 it("withdraws prompt editing while keeping the published prompt readable", /** Only the matching recipient and benchmark notice makes the editor read-only. */ async () => {
   serve([member(1)]);
   const prompts = createPromptWorkspaceTestFixture();
