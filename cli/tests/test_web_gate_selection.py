@@ -13,16 +13,19 @@ RELATED = [*VITEST, "related", "--run"]
 # Every way a web test opens files itself, and two tests that open none.
 TESTS = {
     "a.test.ts": 'import { a } from "./a";\n',
+    "actual.test.ts": 'const fs = await vi.importActual<object>("node:fs");\n',
     "globs.test.ts": 'const pages = import.meta.glob("./*.ts");\n',
     "lints.test.ts": 'import { ESLint } from "eslint";\n',
+    "loads.test.ts": 'import { createRequire } from "node:module";\n',
     "names-fs.test.ts": 'const kind = "fs";\n',
     "reads.test.ts": 'import { existsSync } from "node:fs";\n',
     "requires.test.ts": 'const fs = require("fs/promises");\n',
+    "snapshots.test.ts": 'await expect(text).toMatchFileSnapshot("./a.d.mts");\n',
     "spawns.test.ts": 'const child = await import("node:child_process");\n',
+    "types.test.ts": 'import ts from "typescript";\n',
 }
-OPENS_FILES = [
-    f"src/{name}.test.ts" for name in ("globs", "lints", "reads", "requires", "spawns")
-]
+NAMES = [name.removesuffix(".test.ts") for name in TESTS]
+OPENS_FILES = sorted(f"src/{name}.test.ts" for name in set(NAMES) - {"a", "names-fs"})
 
 
 def _write(tree: Path, files: dict[str, str]) -> None:
@@ -130,7 +133,10 @@ def _git(tree: Path, *command: str) -> str:
     ).stdout.strip()
 
 
-@pytest.mark.parametrize("source", ["web/src/old.ts", "services/zero/src/old.ts"])
+@pytest.mark.parametrize(
+    "source",
+    ["web/src/old.ts", "services/zero/src/old.ts", "services/zero/src/old.mts"],
+)
 @pytest.mark.parametrize("operation", ["delete", "rename"])
 def test_a_deleted_or_renamed_module_keeps_the_full_suite(
     tree: Path, monkeypatch: pytest.MonkeyPatch, operation: str, source: str

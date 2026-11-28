@@ -72,12 +72,13 @@ WEB_SOURCE_TEST_SUFFIXES = (
 )
 WEB_SCRIPT_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
 #: What a web module can import, so what `vitest related` can follow.
-WEB_MODULE_SUFFIXES = (*WEB_SCRIPT_SUFFIXES, ".json", ".css")
+WEB_MODULE_SUFFIXES = (*WEB_SCRIPT_SUFFIXES, ".mts", ".cts", ".json", ".css")
 #: A web test with one of these opens files that no import leads to.
 WEB_OPENS_FILES = re.compile(
-    r"(?:\bfrom|\brequire\(|\bimport\()\s*"
-    r"""["'](?:(?:node:)?(?:fs|fs/promises|child_process)|eslint)["']"""
-    r"|\bimport\.meta\.glob\b"
+    r"""["']node:(?:fs|fs/promises|child_process|module)["']"""
+    r"|(?:\bfrom|\brequire\(|\bimport\(|\bimportActual\()\s*"
+    r"""["'](?:fs|fs/promises|child_process|module|eslint|typescript)["']"""
+    r"|\btoMatchFileSnapshot\b|\bimport\.meta\.glob\b"
 )
 PYTHON_LINT_CONFIGS = frozenset({"ruff.toml", ".ruff.toml", "mypy.ini", "setup.cfg"})
 PYTHON_RUNTIME_INPUTS = frozenset({"pyproject.toml", "uv.lock", ".python-version"})

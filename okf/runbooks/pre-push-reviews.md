@@ -349,8 +349,8 @@ suite. It is given the changed modules (every changed file under `web/src` that 
 Markdown, and changed script, JSON and CSS files outside `web/`, because web code imports
 `services/zero` and package data), the changed web tests, the web tests naming a changed file outside
 `web/`, and every web test that opens files itself: one whose text imports Node's `fs`,
-`fs/promises` or `child_process`, or ESLint, or uses `import.meta.glob`. vitest adds the tests whose
-imports lead to a changed module. The full suite still runs when a changed `web/` file other than a
+`fs/promises`, `child_process` or `module`, or ESLint or TypeScript, or uses `toMatchFileSnapshot`
+or `import.meta.glob`. vitest adds the tests whose imports lead to a changed module. The full suite still runs when a changed `web/` file other than a
 test or Markdown is outside `web/src` (package and lock files, the vitest config and setup, tsconfig,
 the Zero aliases, the Next config and `web/scripts` tools are all there), or when a changed module,
 in `web/` or outside it, was deleted or renamed, since no import leads from a missing file. The hook

@@ -1590,7 +1590,7 @@ def test_pre_push_runs_web_static_and_vitest_without_python(tmp_path: Path):
         "make <contracts-okf> <contracts-temp> <lint-web>",
         "pnpm <--dir> <web> <install> <--frozen-lockfile>",
         _zero_link(tmp_path),
-        "pnpm <--dir> <web> <exec> <vitest> <run>",
+        "pnpm <--dir> <web> <exec> <vitest> <related> <--run> <src/screen.tsx>",
     ]
 
 
@@ -1631,7 +1631,10 @@ def test_pre_push_combines_python_and_web_surfaces(tmp_path: Path):
     )
     assert len([call for call in calls if "bounded_suite.py>" in call]) == 1
     assert f"<{_linked_test('services/api/src/ge_api/main.py')}>" in calls[-2]
-    assert calls[-1] == "pnpm <--dir> <web> <exec> <vitest> <run>"
+    assert calls[-1] == (
+        "pnpm <--dir> <web> <exec> <vitest> <related> <--run> <src/screen.tsx> "
+        "<src/screen.test.tsx>"
+    )
 
 
 @pytest.mark.parametrize("path", ("pyproject.toml", "uv.lock", "conftest.py"))
