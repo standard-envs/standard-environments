@@ -65,6 +65,7 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.schemas import DatasetRoundKey
+from ge_api.services.analyze_rebuild import rebuild_all_marked
 from ge_api.services.completed_rounds import (
     mark_every_round_registry,
     membership_digest,
@@ -1367,8 +1368,11 @@ async def test_a_held_round_moved_between_its_lookup_and_page_read_is_still_that
                     seed=f"race-{version}-{index}",
                     config_version=version,
                 )
-        await drain_score_queue(seeding)
+        # Project before committing, then rebuild on factory so worker_sessions never
+        # contends with an uncommitted MARK lock on isolated_engine.
+        await drain_score_queue(seeding, rebuild=False)
         await seeding.commit()
+    await rebuild_all_marked(factory)
     reader = Principal(user_id=READER, role=Role.CONTRIBUTOR)
 
     async def second_round(
@@ -1415,8 +1419,9 @@ async def test_a_held_round_moved_between_its_lookup_and_page_read_is_still_that
                     config_version="2.0.0",
                     finished_at=datetime(2026, 9, 8, tzinfo=UTC),
                 )
-                await drain_score_queue(writer)
+                await drain_score_queue(writer, rebuild=False)
                 await writer.commit()
+            await rebuild_all_marked(factory)
         return await execute(self, statement, *args, **kwargs)
 
     monkeypatch.setattr(AsyncSession, "execute", score_before_the_page_read)
