@@ -692,9 +692,12 @@ async def test_start_route_dispatch_failure_returns_stable_service_error(
         )
 
     assert response.status_code == 503
-    assert response.json()["detail"] == {"code": "workflow_dispatch_failed"}
     run = await session.scalar(sa.select(DatasetPipelineRun))
     assert run is not None
+    assert response.json()["detail"] == {
+        "code": "workflow_dispatch_failed",
+        "run_id": str(run.run_id),
+    }
     assert run.status == "failed"
     assert run.error_code == "workflow_dispatch_failed"
     with pytest.raises(PipelineRunTerminal):

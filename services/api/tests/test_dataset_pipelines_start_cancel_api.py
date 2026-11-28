@@ -429,3 +429,46 @@ async def test_cancelling_an_orphan_whose_workflow_is_alive_stays_cancel_request
         "cancellation_dispatch_failed",
         None,
     )
+
+
+class StartedInTheGapClient(LostStartReplyClient):
+    """Loses the start reply; the worker starts the run before the failed write."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        """Hold the session the worker writes through."""
+        super().__init__(exists=False)
+        self.session = session
+        self.asked: list[str] = []
+
+    async def workflow_exists(self, *, workflow_id: str) -> bool:
+        """Answer no workflow, then land the worker's first running write."""
+        self.asked.append(workflow_id)
+        await self.session.execute(
+            sa.update(DatasetPipelineRun)
+            .where(DatasetPipelineRun.workflow_id == workflow_id)
+            .values(status="running", stage="prepare", started_at=sa.func.now())
+            .execution_options(synchronize_session=False)
+        )
+        await self.session.commit()
+        return False
+
+
+async def test_a_run_the_worker_starts_before_the_failed_write_is_accepted(
+    session, users
+) -> None:
+    """Temporal answers no workflow, then the worker starts the run: the start is
+    accepted, keeps the worker's state, and is never failed."""
+    definition_id = await _admitted_definition_id(session)
+    client = StartedInTheGapClient(session)
+
+    returned = await start_run(
+        session, client, definition_id=definition_id, requested_by=users["admin"]
+    )
+
+    assert (returned.status, returned.stage, returned.error_code) == (
+        "running",
+        "prepare",
+        None,
+    )
+    assert returned.finished_at is None
+    assert client.asked == [f"dataset-publish-{returned.run_id}"]

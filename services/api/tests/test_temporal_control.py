@@ -493,50 +493,56 @@ class _DescribeClient:
     """A Temporal client whose every workflow handle is the given one."""
 
     def __init__(self, handle: _DescribeHandle) -> None:
-        """Hold the handle every lookup returns."""
+        """Hold the handle every lookup returns, and record the ids looked up."""
         self.handle = handle
+        self.looked_up: list[str] = []
 
     def get_workflow_handle(
         self, workflow_id: str, **kwargs: object
     ) -> _DescribeHandle:
-        """Return the handle, whatever the workflow id."""
-        del workflow_id, kwargs
+        """Record the workflow id asked for, and return the handle."""
+        del kwargs
+        self.looked_up.append(workflow_id)
         return self.handle
 
 
 def _control_describing(
     monkeypatch: pytest.MonkeyPatch, error: Exception | None
-) -> TemporalDatasetWorkflowClient:
+) -> tuple[TemporalDatasetWorkflowClient, _DescribeClient]:
     """A dataset client whose connection answers describe with the given error."""
     control = TemporalDatasetWorkflowClient(TemporalSettings())
+    client = _DescribeClient(_DescribeHandle(error))
 
     async def connected() -> _DescribeClient:
         """Return the fake connection."""
-        return _DescribeClient(_DescribeHandle(error))
+        return client
 
     monkeypatch.setattr(control, "_client", connected)
-    return control
+    return control, client
 
 
 async def test_a_not_found_describe_means_no_workflow(monkeypatch) -> None:
     """Only a NOT_FOUND answer means the workflow does not exist."""
     error = RPCError("not found", RPCStatusCode.NOT_FOUND, b"")
-    control = _control_describing(monkeypatch, error)
+    control, client = _control_describing(monkeypatch, error)
 
     assert await control.workflow_exists(workflow_id="dataset-publish-x") is False
+    assert client.looked_up == ["dataset-publish-x"]
 
 
 async def test_another_rpc_error_is_not_an_answer(monkeypatch) -> None:
     """Any other RPC error raises, so an outage never reads as a missing workflow."""
     error = RPCError("unavailable", RPCStatusCode.UNAVAILABLE, b"")
-    control = _control_describing(monkeypatch, error)
+    control, client = _control_describing(monkeypatch, error)
 
     with pytest.raises(RPCError):
         await control.workflow_exists(workflow_id="dataset-publish-x")
+    assert client.looked_up == ["dataset-publish-x"]
 
 
 async def test_a_described_workflow_exists_in_any_status(monkeypatch) -> None:
     """A describe that answers means the workflow exists, whatever its status."""
-    control = _control_describing(monkeypatch, None)
+    control, client = _control_describing(monkeypatch, None)
 
     assert await control.workflow_exists(workflow_id="dataset-publish-x") is True
+    assert client.looked_up == ["dataset-publish-x"]

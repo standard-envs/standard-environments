@@ -2130,7 +2130,10 @@ async def _run_dataset_pipeline_start(args: argparse.Namespace) -> int:
             print(f"dataset pipeline blocked: {','.join(exc.reasons)}", file=sys.stderr)
             return 4
         except PipelineWorkflowDispatchFailed as exc:
-            print(f"dataset pipeline start dispatch failed: {exc}", file=sys.stderr)
+            print(
+                f"dataset pipeline start dispatch failed: run_id={exc.run_id}: {exc}",
+                file=sys.stderr,
+            )
             return 5
     print(f"run_id={run.run_id}")
     print(f"workflow_id={run.workflow_id}")

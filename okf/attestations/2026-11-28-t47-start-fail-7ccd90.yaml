@@ -37,3 +37,10 @@
   status: pass
   method: "Re-read the start and cancel branches of services/api/src/ge_api/services/dataset_pipelines.py (start_run except, _write_run unstarted_only, request_cancel) and checked each bullet of the start-failure section against them."
   details: "Ruling 7: no dispatch_unknown mark; a failed check leaves a queued run with no code (503); a started run is accepted; cancel finishes a never-started run as cancelled only through the unstarted_only SQL check."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t47-start-fail"
+  at: "2026-11-28T12:53:53.025034Z"
+  kind: reread
+  status: pass
+  method: "Re-read start_run's final failed write (unstarted-only guard and the refused branch), the 503 body in routers/dataset_pipelines.py and the CLI line in cli.py against this bullet."
+  details: "Ruling 8: a refused failed-for-good write is accepted only when the worker started and has not finished the run; the 503 body and the CLI line now carry the run id."

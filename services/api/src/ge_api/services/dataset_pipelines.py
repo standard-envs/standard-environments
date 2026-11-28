@@ -89,7 +89,12 @@ class PipelineCancellationDispatchFailed(RuntimeError):
 
 
 class PipelineWorkflowDispatchFailed(RuntimeError):
-    pass
+    """A workflow could not take a start or sync; `run_id` names the run it left."""
+
+    def __init__(self, message: str, *, run_id: UUID | None = None) -> None:
+        """Keep the message, and the run the failure left behind when it is a run's."""
+        super().__init__(message)
+        self.run_id = run_id
 
 
 def _definition_id(catalog_dataset_id: str, manifest_path: str) -> UUID:
@@ -339,9 +344,8 @@ async def start_run(
         try:
             exists = await workflow.workflow_exists(workflow_id=workflow_id)
         except Exception:
-            # No answer: the row stays as written, queued and never started, the same
-            # row an API crash after commit leaves. Only the worker's own start write
-            # (started_at) proves the start landed, so that case is accepted.
+            # No answer: the row stays queued and unstarted, as after an API crash.
+            # Only the worker's start write (started_at) proves the start landed.
             await session.refresh(run)
             logger.warning(
                 "dataset run %s: existence check failed after a start error",
@@ -350,7 +354,7 @@ async def start_run(
             )
             if run.started_at is not None:
                 return run
-            raise PipelineWorkflowDispatchFailed(str(exc)) from exc
+            raise PipelineWorkflowDispatchFailed(str(exc), run_id=run.run_id) from exc
         if exists:
             logger.warning(
                 "dataset run %s: start reply failed, workflow exists",
@@ -358,16 +362,24 @@ async def start_run(
                 exc_info=True,
             )
             return run
-        # Final: no workflow can take the run. A late worker write is refused by
-        # run_write_rule, so the row stays as written here.
-        await _write_run(
+        # Final: no workflow can take the run. A refused write means the worker
+        # started or finished it after the check; a started, unfinished run is accepted.
+        if not await _write_run(
             session,
             run,
+            unstarted_only=True,
             status="failed",
             error_code="workflow_dispatch_failed",
             finished_at=sa.func.now(),
-        )
-        raise PipelineWorkflowDispatchFailed(str(exc)) from exc
+        ):
+            await session.refresh(run)
+            if run.started_at is not None and run.finished_at is None:
+                logger.warning(
+                    "dataset run %s: the worker started the run after a failed check",
+                    run.run_id,
+                )
+                return run
+        raise PipelineWorkflowDispatchFailed(str(exc), run_id=run.run_id) from exc
     return run
 
 

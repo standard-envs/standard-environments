@@ -3,6 +3,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
+from uuid import UUID
 
 import pytest
 
@@ -72,7 +73,9 @@ async def test_pipeline_start_exits_five_on_a_dispatch_failure(
     async def refused(*args: object, **kwargs: object) -> None:
         """Fail the start as an unreachable Temporal would."""
         del args, kwargs
-        raise PipelineWorkflowDispatchFailed("temporal unreachable")
+        raise PipelineWorkflowDispatchFailed(
+            "temporal unreachable", run_id=UUID("00000000-0000-0000-0000-0000000000aa")
+        )
 
     monkeypatch.setattr(cli, "_pipeline_operator", operator)
     monkeypatch.setattr(cli, "_ensure_user", admin)
@@ -85,4 +88,7 @@ async def test_pipeline_start_exits_five_on_a_dispatch_failure(
     )
 
     assert await cli._run_dataset_pipeline_start(args) == 5
-    assert "dispatch failed: temporal unreachable" in capsys.readouterr().err
+    assert (
+        "dispatch failed: run_id=00000000-0000-0000-0000-0000000000aa: "
+        "temporal unreachable"
+    ) in capsys.readouterr().err
