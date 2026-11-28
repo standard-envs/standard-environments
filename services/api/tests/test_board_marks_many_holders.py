@@ -428,9 +428,8 @@ async def test_a_thousand_holders_are_each_answered_from_their_own_access(
     assert last and set(await analyze_parts.marks_of(session, list(last))) == last
     # None answered on another holder's statement, so none may go unmarked.
     assert set(holders) <= await _marked_owners(session)
-    # Every holder's answer is true: the trial is public and each holder is a
-    # contributor, so all 1,000 boards carry a mark, and the fixture's own benchmark
-    # with its listing alone is the only other one.
+    # Every holder's answer is true (public trial, contributor holders), so all 1,000
+    # boards carry a mark and the fixture's own benchmark is the only other.
     assert await _marked_owners(session) == {benchmark.benchmark_id, *holders}
     assert await session.scalar(sa.text("SELECT 1")) == 1
     after = (await session.connection()).sync_connection
@@ -744,9 +743,8 @@ async def test_two_owners_setups_each_count_a_change_as_their_own_builder(
 async def test_every_builder_gets_the_answer_its_own_access_decides(
     session, users
 ) -> None:
-    """Each builder's execution answers its key as `counted_trials` decides it for that
-    builder: the public pool, an owner, a member, an admin, a gone account, and a member
-    who cannot open a private run's trial all agree with one reference query per key."""
+    """Each builder's key is answered as its own access decides it: the public pool, an
+    owner, a member, an admin, a gone account and a denied private run all agree."""
     benchmark, tasks = await _bench(session, 2)
     await _public(session, tasks)
     run = await _run_group(session, benchmark, tasks)
@@ -775,9 +773,8 @@ async def test_every_builder_gets_the_answer_its_own_access_decides(
     ]
     await CountedBy.read_all(session, asks)
 
-    # Literal answers for this fixture: the public pool and a member count the public
-    # trial only, the submitter counts both, an admin counts no private trial, and a
-    # gone account counts nothing.
+    # Literal answers here: the public pool and a member count the public trial only,
+    # the submitter counts both, an admin and a gone account count neither.
     for view, builder in asks:
         key = (builder, view.families)
         if builder == gone:
