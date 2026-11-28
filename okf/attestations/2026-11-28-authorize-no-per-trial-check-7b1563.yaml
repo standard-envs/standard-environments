@@ -1,0 +1,7 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/fix/authorize-no-per-trial-check"
+  at: "2026-11-28T21:25:24.593122Z"
+  kind: reread
+  status: pass
+  method: "Read the 'run group summaries' paragraph against sync_reads.readable_group_lists, run_group_visibility.py and services/zero/src/queries.ts sourceRows; the rest of the note was not re-read."
+  details: "/sync/authorize no longer grants run_group_withheld; group_list_trial_data_query is removed."

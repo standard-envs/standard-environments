@@ -286,15 +286,13 @@ the visibility predicates evaluate that benchmark's visibility and read-share gr
 evidence. Otherwise `run_group_summaries` stores `trial_data_visible: false` and removes
 trial outcomes, errors, ids, usage, costs, retained metrics, Harbor aggregates, leaderboard
 reasons and newer task-version ids from both `summary` and `detail`. `/sync/authorize`
-also grants each listed group whose trials this reader cannot all open as
-`run_group_withheld` (`sync_reads.py`), computed in that same single statement by the
-set-based CTE query `group_list_trial_data_query` in `run_group_visibility.py` (sharing
-`_hidden_group_arms`, `_contributing_trials`, `_trialless_jobs`, `trial_visible_to` and
-`_job_visible` with `group_trial_data_readable_to`, failing closed on NULL or missing
-access answers; measured 2026-11-28 on local Postgres 18 at 10,000 groups: 1,818 ms to
-511 ms warm median), and both Zero group lists (`forSource` and
-`ownForSource` in `services/zero/src/queries.ts`) keep such a group's row only while it is
-marked `trialDataVisible: false`. To keep a source list complete while any withheld summary
+grants no `run_group_withheld` since 2026-11-28: the per-viewer trial query behind it
+(`group_list_trial_data_query`) was removed during that day's slow `/sync/authorize`
+incident, so `readable_group_lists` (`sync_reads.py`) reads only `group_list_visibility`
+and a group list shows the stored row as written. Both Zero group lists (`forSource` and
+`ownForSource` in `services/zero/src/queries.ts`) still drop a row named in
+`ctx.withheldGroupLists` unless it is marked `trialDataVisible: false`; that list is now
+always empty. To keep a source list complete while any withheld summary
 is still unscrubbed or a new group lacks a summary row, `run_groups` publishes `(group_id,
 dataset_id, custom_benchmark_id)` and `runGroups.idsForSource` returns every `ctx.listedGroups`
 id for the source (one extra id-only subscription per open list, sharing the same

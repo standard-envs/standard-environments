@@ -293,50 +293,6 @@ def group_trial_data_readable_to(
     )
 
 
-def group_list_trial_data_query(
-    principal: Principal, sources: set[UUID]
-) -> sa.Select[tuple[UUID, UUID, bool, bool]]:
-    """List *sources*' run groups with set-based trial readability in one statement."""
-    candidates = (
-        sa.select(
-            RunGroup.group_id.label("group_id"),
-            sa.func.coalesce(RunGroup.dataset_id, RunGroup.custom_benchmark_id).label(
-                "source"
-            ),
-            (RunGroup.submitted_by == principal.user_id).label("mine"),
-        )
-        .where(
-            sa.or_(
-                RunGroup.dataset_id.in_(sources),
-                RunGroup.custom_benchmark_id.in_(sources),
-            ),
-            *group_list_visibility(principal),
-        )
-        .cte("group_list_candidates")
-    )
-    non_owner = sa.select(candidates.c.group_id).where(candidates.c.mine.is_not(True))
-    hidden_trials, hidden_jobs = _hidden_group_arms(
-        _contributing_trials(candidate_ids=non_owner).subquery(),
-        _trialless_jobs(candidate_ids=non_owner),
-        trial_visible_to(principal),
-        _job_visible(principal),
-    )
-    hidden_groups = sa.union(hidden_trials, hidden_jobs).cte("hidden_groups")
-    return (
-        sa.select(
-            candidates.c.group_id,
-            candidates.c.source,
-            candidates.c.mine,
-            sa.or_(
-                candidates.c.mine.is_(True),
-                hidden_groups.c.group_id.is_(None),
-            ).label("trial_data_readable"),
-        )
-        .select_from(candidates)
-        .outerjoin(hidden_groups, hidden_groups.c.group_id == candidates.c.group_id)
-    )
-
-
 def group_trial_evidence_readable_to(
     principal: Principal, group: Any = RunGroup
 ) -> sa.ColumnElement[bool]:
