@@ -196,41 +196,37 @@ the commit (see "Marks and the rebuild"). The writers:
   a migration's 2 s lock wait. Whether each builder may count the change is batched too:
   each reader hands `CountedBy.read_all` every (builder, families) pair it needs. That is
   one read of the builders' accounts (`identity.read_principals`, the accounts
-  `can_sign_in` admits) and one select with one arm per builder, returning the index of
-  each pair that counts. A builder's pairs go in as rows of one `unnest` of three arrays
+  `can_sign_in` admits) and then one statement per builder, returning the index of each
+  pair that counts. A builder's pairs go in as rows of one `unnest` of three arrays
   (pair index, org, name), joined to the families that builder's counted trials ran on (a
   returned fork's under its parent). `_counted_families` reads them once per builder as
   one union that scans its counted trials twice, once for their own tasks and once for
   returned forks' parents, so the
-  select grows with trials plus pairs, not their product: a 500-trial change against 180
+  statement grows with trials plus pairs, not their product: a 500-trial change against 180
   groups of 500 families took 3,363 ms checking each pair, 45 ms joined (2026-11-24).
-  No number of saved groups meets PostgreSQL's 1,664-column limit or asyncpg's 32,767
-  parameters; a custom dataset group is any user's to save,
-  and one read carries every holder's groups. Only a drain that passes the change's
+  A custom dataset group is any user's to save, and one read carries every holder's
+  groups, each builder's keys as arrays. Only a drain that passes the change's
   jobs (the scored and run-end branches of `_project_and_mark` in `score_projection.py`)
-  asks each builder; a family-wide row marks without asking any. Every arm shares one
-  jobs bind. A drain asks only through views `mark_family_boards` narrows to the
+  asks each builder; a family-wide row marks without asking any. Each builder's statement
+  binds its own jobs. A drain asks only through views `mark_family_boards` narrows to the
   families each owner holds (`change.on`), so a builder's keys, its listing's and each
   saved group's, go in as rows of one family-scoped arm; no drain asks a view of every
   family. One builder's arm binds 42 parameters, whether it holds a listing alone or a
   listing and saved groups, so its keys never meet the parameter limit however many
   saved groups list them.
-  Since 2026-11-28 `CountedBy.read_all` sends **one statement per builder, in order, on
-  the session and connection the read already holds**, rather than one union of one arm
-  per builder. Each arm's indexes and families go in as bind parameters (three arrays),
-  not literals, so a member builder's statement is the same statement every other
-  member's is: the engine compiles it once and keeps one compiled entry for all of them,
-  while an admin, a public pool and an account holding capabilities keep their own. The
-  old union held one arm tree per builder in the statement and, through the compiled
-  statement cache, ~2.9 MB per builder after it returned: 1,000 holders peaked at
-  3,010 MB and left 2,925 MB in `engine._compiled_cache` (clearing it returned the
-  process to 31 MB), against 65 MB peak and 56 MB retained for the per-builder form at
-  the same 1,000 holders, 115 s against 349 s. No statement is refused for its bind
-  count, so the halves-on-refusal path `_answered` used to carry is gone; any other
-  driver error leaves from its own builder's send, and the change still projects on the
-  same connection and transaction. Production asks about one builder per family (read
-  on 2026-11-28: 15 benchmarks, 12 saved groups, 2 dataset groups), so this is a
-  headroom change, not a launch fix.
+  Since 2026-11-28 `CountedBy.read_all` sends **one statement per builder, in its key
+  order, on the session and connection the read already holds**, rather than one union
+  of one arm per builder. The union held one arm tree per builder in one statement and,
+  through the compiled-statement cache, about 2.9 MB per builder after it returned:
+  1,000 holders peaked at 3,010 MB and left 2,925 MB in `engine._compiled_cache`
+  (clearing it returned the process to 31 MB), against 65 MB peak and 56 MB retained for
+  the per-builder form at the same 1,000 holders, 115 s against 349 s. One builder's
+  arm binds 42 parameters either way, so no statement is refused for its bind count and
+  the halves-on-refusal path `_answered` carried is gone; a driver error leaves from its
+  own builder's send, and the change still projects on the same connection and
+  transaction. Production asks about one builder per family (read on 2026-11-28: 15
+  benchmarks, 12 saved groups, 2 dataset groups), so this is a headroom change, not a
+  launch fix.
   The pause-only /rounds check still issues reads per eligible idle benchmark
   (`_rounds_owners` with `held_only` reads its owner's account and stored page).
   `db_ms` measures elapsed time within the driver's cursor calls during
