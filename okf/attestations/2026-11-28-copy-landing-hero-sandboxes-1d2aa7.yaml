@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/copy/landing-hero-sandboxes"
+  at: "2026-11-28T11:53:25.529750Z"
+  kind: reread
+  status: pass
+  method: "Read the se-landing public-site Worker paragraph (lines 271-306) against landing/src/pages/index.astro and landing/tests/landing-build.test.mjs; it names the 6-card feature showcase and no card copy, so nothing in it moved. VM boot, Terraform, release-watcher and monitoring sections were not re-read against code."
+  details: "Rewrote the 2 \u00b7 Run card's heading and body in plain language (no Harbor or VM topology; agent and grader each in their own sandbox) and moved the landing test's grading assertion to the Isolated runs line that still names in-place grading."
