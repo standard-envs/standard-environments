@@ -1856,6 +1856,7 @@ def test_curation_logs_its_pass_up_to_every_source_file_and_task(
 ) -> None:
     """Real curation counts each file read and each task, converted or not."""
     caplog.set_level(logging.INFO, logger="ge_core.publish_progress")
+    monkeypatch.setattr("ge_core.publish_progress.monotonic", lambda: 0.0)
     catalog_root = tmp_path / "catalog"
     definition, _ = _write_valid_catalog(catalog_root)
     report = validate_dataset_admission(catalog_root, definition, mode="full")
@@ -1903,6 +1904,7 @@ def test_a_refused_curation_leaves_its_pass_stopped(
     )
 
     def refuse(source_root, out_root, **kwargs):
+        """Stand in for a curator that refuses the tree."""
         raise CurationRefused("resource_limit", "tasks")
 
     monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", refuse)

@@ -108,6 +108,7 @@ async def test_files_finished_on_threads_and_tasks_count_toward_the_pass(
     """Upload fans out over asyncio tasks, and the copies run on threads."""
 
     async def on_task() -> None:
+        """Finish one file from a task of its own."""
         file_done()
 
     start_pass("object_upload", "d@1", files=4)

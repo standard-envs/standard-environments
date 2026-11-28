@@ -1,6 +1,6 @@
 """Progress lines for a publish's file-by-file passes, in the process log.
 
-A slow publish keeps logging its counts; a hung one goes quiet."""
+Only a finished file or task logs a count, so quiet alone does not prove a hang."""
 
 from __future__ import annotations
 

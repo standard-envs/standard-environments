@@ -318,6 +318,7 @@ from ge_core.ports.model_gateway import ModelTarget
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import EnumerableSecretStore, SecretStore
 from ge_core.ports.storage import ObjectStorage
+from ge_core.publish_progress import end_pass, start_pass
 from ge_core.task_taxonomy import (
     TAXONOMY_CLASSIFIER_VERSION,
     TAXONOMY_REGISTRY,
@@ -1960,6 +1961,7 @@ def _run_dataset_curate(args: argparse.Namespace) -> int:
     Wrapping it in `_offload` would buy nothing and hide the fact that a run
     over the real corpus holds one core busy for hours.
     """
+    start_pass("dataset_curate", args.path.resolve().name)
     try:
         envelope = curate_dataset(
             args.path,
@@ -1967,9 +1969,12 @@ def _run_dataset_curate(args: argparse.Namespace) -> int:
             limits=ImportLimits.from_settings(get_api_settings()),
             limit=args.limit,
         )
+        end_pass()
     except CurationRefused as exc:
         print(f"refused: {exc.code}: {exc.detail}", file=sys.stderr)
         return _CURATE_REFUSED
+    finally:
+        end_pass("stopped")  # a no-op unless the curate pass failed
 
     metrics = envelope.metrics
     values: dict[str, object] = {
