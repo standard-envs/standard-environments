@@ -13,7 +13,7 @@ import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroAnalysisFiles, us
 const sync = vi.hoisted(() => ({ constructFails: false, options: [] as Record<string, unknown>[], listeners: [] as ((...args: unknown[]) => void)[], connection: "connected", connectionListeners: new Set<(state: { name: string }) => void>() }));
 vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: "alice" } }) }));
 vi.mock("../../../services/zero/src/schema", () => ({ schema: {} }));
-vi.mock("../../../services/zero/src/queries", () => ({ ANALYSIS_FILE_PAGE: 2, queries: { analyses: { files: vi.fn((args) => args) }, trials: { display: vi.fn((args) => args) }, jobs: { viewport: vi.fn((args) => args) }, runGroups: { forSource: vi.fn((args) => args) } } }));
+vi.mock("../../../services/zero/src/queries", () => ({ ANALYSIS_FILE_PAGE: 2, queries: { analyses: { files: vi.fn((args) => args) }, trials: { display: vi.fn((args) => args) }, jobs: { viewport: vi.fn((args) => args) }, runGroups: { forSource: vi.fn((args) => args), idsForSource: vi.fn((args) => args) } } }));
 vi.mock("@rocicorp/zero", () => ({
   Zero: class {
     connection = { connect: vi.fn(), state: { get current() { return { name: sync.connection }; },
@@ -91,14 +91,20 @@ const CASES: Record<Exclude<FallbackReason, LeaderboardReason | DeadlineReason>,
   },
   "not-answering": async () => {
     render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
-    await waitFor(() => expect(sync.listeners).toHaveLength(1));
+    await waitFor(() => expect(sync.listeners).toHaveLength(2));
     act(() => connectTo("offline"));
   },
   withdrawn: async () => {
     render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
-    await waitFor(() => expect(sync.listeners).toHaveLength(1));
-    act(() => sync.listeners[0]([{ groupId: "g1", summary: {} }], "complete"));
-    act(() => sync.listeners[0]([], "complete"));
+    await waitFor(() => expect(sync.listeners).toHaveLength(2));
+    act(() => {
+      sync.listeners[0]([{ groupId: "g1", summary: {} }], "complete");
+      sync.listeners[1]([{ groupId: "g1" }], "complete");
+    });
+    act(() => {
+      sync.listeners[0]([], "complete");
+      sync.listeners[1]([], "complete");
+    });
   },
 };
 
@@ -117,8 +123,11 @@ it("has a case for every reason in the registry that this file or the leaderboar
 
 it("reports a list read's complete empty answer as no-row", async () => {
   render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
-  await waitFor(() => expect(sync.listeners).toHaveLength(1));
-  act(() => sync.listeners[0]([], "complete"));
+  await waitFor(() => expect(sync.listeners).toHaveLength(2));
+  act(() => {
+    sync.listeners[0]([], "complete");
+    sync.listeners[1]([], "complete");
+  });
   await waitFor(() => expect(fallbacks()).toEqual(["runGroups.forSource: no-row"]));
 });
 
@@ -225,8 +234,12 @@ const FIRST_ROWS: Record<string, [ComponentType, unknown]> = {
 it.each(Object.keys(FIRST_ROWS))("times a page from the first rows a %s read gets, and the token and connection before them", async (kind) => {
   const [Read, rows] = FIRST_ROWS[kind];
   render(<ZeroReadProvider><Read /></ZeroReadProvider>);
-  await waitFor(() => expect(sync.listeners).toHaveLength(1));
-  act(() => sync.listeners[0](rows, "complete"));
+  const expectedListeners = kind === "list" ? 2 : 1;
+  await waitFor(() => expect(sync.listeners).toHaveLength(expectedListeners));
+  act(() => {
+    sync.listeners[0](rows, "complete");
+    if (kind === "list") sync.listeners[1]([{ groupId: GROUP_ROW.groupId }], "complete");
+  });
   markContent();
   expect(loads()[0]).toMatchObject({ tokenMs: expect.any(Number), connectedMs: expect.any(Number), firstRowsMs: expect.any(Number) });
 });

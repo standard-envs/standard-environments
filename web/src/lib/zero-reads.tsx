@@ -445,16 +445,63 @@ export function useZeroJobs(jobIds: readonly string[], enabled: boolean): ZeroJo
 
 /** One source's stored run group row: its id and the summary REST rebuilds a group from. */
 export type ZeroRunGroupRow = { groupId: string; summary: unknown };
-/** The replica view of one source's stored group rows, keyed by the source's kind and id. */
-const openRunGroupList = (zero: Zero<Schema>, key: string) => {
+/** One listed run group id of a source, used to verify the summary list is complete. */
+type ZeroRunGroupIdRow = { groupId: string };
+/** The replica view of one source's stored group rows, complete only when both `forSource`
+ *  and `idsForSource` are server-complete and every listed group id has a summary row. */
+const openRunGroupList = (zero: Zero<Schema>, key: string): FileView => {
   const [kind, id] = JSON.parse(key) as [string, string];
-  return zero.materialize(queries.runGroups.forSource(kind === "dataset" ? { datasetId: id } : { customBenchmarkId: id }), { ttl: 60 }) as FileView;
+  const args = kind === "dataset" ? { datasetId: id } : { customBenchmarkId: id };
+  const rowsView = zero.materialize(queries.runGroups.forSource(args), { ttl: 60 }) as FileView;
+  const idsView = zero.materialize(queries.runGroups.idsForSource(args), { ttl: 60 }) as FileView;
+  let destroyed = false;
+  return {
+    /** Reconcile both views so rows synced by another query never satisfy completeness. */
+    addListener(listener) {
+      let rowsSnap: { rows: ZeroRunGroupRow[]; complete: boolean } | undefined;
+      let idsSnap: { ids: string[]; complete: boolean } | undefined;
+      /** Emit filtered rows with `"complete"` only when both views are complete and every listed id has a row. */
+      const emit = () => {
+        if (destroyed) return;
+        if (!rowsSnap?.complete || !idsSnap?.complete) {
+          listener([], "unknown");
+          return;
+        }
+        const idSet = new Set(idsSnap.ids);
+        const byId = new Set(rowsSnap.rows.map((row) => row.groupId));
+        const allPresent = idsSnap.ids.length > 0 && idsSnap.ids.every((groupId) => byId.has(groupId));
+        // Reviewed 2026-11-28 (PR 2934): asymmetric updates between the two views fail safe:
+        // a new id without a row or a dropped row emits [] -> REST; a dropped id is filtered out
+        // by `idSet`; a new row before its id keeps the prior complete list until `idsView` fires
+        // in the same synchronous `applyDiffs` poke (or next poke), never exposing unlisted rows.
+        listener(allPresent ? rowsSnap.rows.filter((row) => idSet.has(row.groupId)) : [], "complete");
+      };
+      const stopRows = rowsView.addListener(/** Track `forSource` summary rows and readiness. */ (rows, resultType) => {
+        rowsSnap = { rows: [...(rows as Iterable<ZeroRunGroupRow>)].map(pickRunGroupRow), complete: resultType === "complete" };
+        emit();
+      });
+      const stopIds = idsView.addListener(/** Track `idsForSource` listed group ids and readiness. */ (rows, resultType) => {
+        idsSnap = { ids: [...(rows as Iterable<ZeroRunGroupIdRow>)].map(({ groupId }) => groupId), complete: resultType === "complete" };
+        emit();
+      });
+      return /** Stop both view listeners. */ () => { stopRows?.(); stopIds?.(); };
+    },
+    /** Tear down both underlying replica views. */
+    destroy() {
+      destroyed = true;
+      rowsView.destroy();
+      idsView.destroy();
+    },
+  };
 };
 /** A stored group row copied off the live row. */
 const pickRunGroupRow = ({ groupId, summary }: ZeroRunGroupRow): ZeroRunGroupRow => ({ groupId, summary });
 
-/** Every stored group row of a source in the REST list's order; REST answers while the replica has none. */
+/** Every stored group row of a source once both `forSource` and `idsForSource` are server-complete
+ *  and every listed group id has a summary row; REST answers otherwise. */
 export function useZeroRunGroupList(source: { readonly kind: "dataset" | "custom"; readonly id: string }, enabled: boolean): ZeroRunGroupRow[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  // Reviewed 2026-11-28 (PR 2934): `emptyIsAnswer` stays off as on main so an empty source
+  // or incomplete summary list (emitted as [] complete) falls back to REST.
   return useZeroRows(JSON.stringify([source.kind, source.id]), openRunGroupList, pickRunGroupRow, enabled, { read: "runGroups.forSource" });
 }
 

@@ -43,3 +43,8 @@ test('run list rows and preference parts replicate approved columns only', /** P
   assert.deepEqual(table('run_list_parts'), ['has_preference', 'job_id', 'key', 'part', 'preference']);
   assert.equal(table('run_list_asks'), undefined);
 });
+
+test('run_groups replicates only its group id and source foreign keys', /** Pin the run_groups allowlist so no other metadata is published. */ () => {
+  const columns = committed.tables.find(/** Locate the run_groups table. */ (entry: {table: string}) => entry.table === 'run_groups')?.columns;
+  assert.deepEqual(columns, ['custom_benchmark_id', 'dataset_id', 'group_id']);
+});

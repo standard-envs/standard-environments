@@ -76,6 +76,11 @@ const improvementIssues = table('improvementIssues').from('improvement_issues').
   issueId: string().from('issue_id'), state: string(), lastSeenAt: number().from('last_seen_at'),
   dismissedReason: string().from('dismissed_reason').optional(), dismissedAt: number().from('dismissed_at').optional(),
 }).primaryKey('issueId');
+// Id and source only: lets the browser confirm a source's summary list is complete.
+const runGroups = table('runGroups').from('run_groups').columns({
+  groupId: string().from('group_id'), datasetId: string().from('dataset_id').optional(),
+  customBenchmarkId: string().from('custom_benchmark_id').optional(),
+}).primaryKey('groupId');
 // Named columns only: `detail` (children, Harbor aggregates, up to 170 KB) stays behind REST.
 const runGroupSummaries = table('runGroupSummaries').from('run_group_summaries').columns({
   groupId: string().from('group_id'), datasetId: string().from('dataset_id').optional(),
@@ -110,7 +115,7 @@ const runListRelations = relationships(runList, /** A run's keys: the `runListKe
   preferenceParts: many({sourceField: ['jobId'], destField: ['jobId'], destSchema: runListParts}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, taskDisplay, trialDisplay, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analysisFiles, analyzeBoardParts, campaigns, campaignTasks, improvementIssues, runGroupSummaries, runList, runListKeys, runListParts, publicBenchmarkParts],
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, taskDisplay, trialDisplay, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analysisFiles, analyzeBoardParts, campaigns, campaignTasks, improvementIssues, runGroups, runGroupSummaries, runList, runListKeys, runListParts, publicBenchmarkParts],
   relationships: [trialDisplayRelations, runListRelations]});
 export type Schema = typeof schema;
 export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; listedGroups?: string[]; ownGroups?: string[]; withheldGroupLists?: string[]; allowedIssues?: string[]; allowedLeaderboardPages?: string[]; allowedEvidence?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedBoards?: string[]; allowedCampaigns?: string[];

@@ -171,6 +171,14 @@
       ]
     },
     {
+      "table": "run_groups",
+      "columns": [
+        "custom_benchmark_id",
+        "dataset_id",
+        "group_id"
+      ]
+    },
+    {
       "table": "run_list_keys",
       "columns": [
         "job_id",

@@ -1,0 +1,30 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent9 (Gemini 4 Neon)"
+  at: "2026-11-28T10:06:46.220190Z"
+  kind: reread
+  status: pass
+  method: "Updated and verified the Run group trial data paragraph of zero-display-sync.md against services/zero/src/schema.ts, services/zero/publication.json, services/zero/src/queries.ts, web/src/lib/zero-reads.tsx, and the Zero/web/API completeness tests; the rest of the note was not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9 (Gemini 4 Neon)"
+  at: "2026-11-28T10:06:47.251052Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/lib/zero-reads.tsx or okf/architectures/zero-display-sync.md changed. Searched all four notes for useZeroRunGroupList, forSource, idsForSource, and run_group_summaries: no conflicting statements found. The notes were not otherwise re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent9 (Gemini 4 Neon)"
+  at: "2026-11-28T10:06:47.251052Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/lib/zero-reads.tsx or okf/architectures/zero-display-sync.md changed. Searched all four notes for useZeroRunGroupList, forSource, idsForSource, and run_group_summaries: no conflicting statements found. The notes were not otherwise re-read."
+- note: "okf/architectures/live-events.md"
+  by: "agent9 (Gemini 4 Neon)"
+  at: "2026-11-28T10:06:47.251052Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/lib/zero-reads.tsx or okf/architectures/zero-display-sync.md changed. Searched all four notes for useZeroRunGroupList, forSource, idsForSource, and run_group_summaries: no conflicting statements found. The notes were not otherwise re-read."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "agent9 (Gemini 4 Neon)"
+  at: "2026-11-28T10:06:47.251052Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/lib/zero-reads.tsx or okf/architectures/zero-display-sync.md changed. Searched all four notes for useZeroRunGroupList, forSource, idsForSource, and run_group_summaries: no conflicting statements found. The notes were not otherwise re-read."
