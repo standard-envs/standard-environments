@@ -1760,9 +1760,8 @@ async def test_an_archived_benchmark_offers_no_newer_version_and_keeps_its_state
 async def test_use_latest_version_leaves_a_slot_regrade_grades_on_the_fix(
     client, session, users, code: str
 ) -> None:
-    """A failed slot whose agent kept its answer, whatever its grader recorded, or whose
-    trial a regrade graded, is Regrade's; one with no agent output, or whose fix adds
-    steps, reruns."""
+    """A kept answer, whatever its grader recorded, or a regraded trial is Regrade's;
+    no agent output, or a fix that adds steps, reruns."""
     benchmark_id, forks = await _custom_benchmark(session, count=4)
     # One attempt, so each job ran for one slot, the only shape Regrade grades.
     first = await _launch(

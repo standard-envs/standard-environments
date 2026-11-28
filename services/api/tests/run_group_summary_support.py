@@ -49,4 +49,6 @@ ASK_COLUMN_CHANGES = (
     / "services/api/migrations/versions/20261114_summary_ask_provider_phases.py",
     Path(__file__).resolve().parents[3]
     / "services/api/migrations/versions/20261127_run_group_trial_visibility.py",
+    Path(__file__).resolve().parents[3]
+    / "services/api/migrations/versions/20261127_slot_regrade_newer_version.py",
 )

@@ -162,8 +162,8 @@ async def test_external_successor_regrade_cannot_enter_pinned_group_projection(
 async def test_a_slot_regrade_on_a_version_the_reader_cannot_see_stays_private(
     client, session, users, bundle_storage, tmp_path
 ):
-    """A slot's regrade on a newer version that later leaves the benchmark, so a reader
-    of the shared run no longer sees it, is read only with access to that version."""
+    """Once a slot regrade's newer version leaves the benchmark, a reader of the shared
+    run reads that job only with their own access to the version."""
     owner = Principal(user_id=FORKER, role=Role.CONTRIBUTOR)
     parent = await _shared_parent(session, bundle_storage, tmp_path, edit=False)
     from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare

@@ -16,6 +16,28 @@ depends_on: str | Sequence[str] | None = None
 _TABLE = "run_group_attempt_executions"
 _PINNED = "fk_run_group_attempt_executions_job_id_task_id"
 _JOB = "fk_run_group_attempt_executions_job_id"
+#: The `job_submissions` columns the group summary ask watched before this revision,
+#: copied from `fcc1fa9bc54b`, which a migration may not import.
+_ASKED_BEFORE = (
+    "status",
+    "terminal_status",
+    "last_error",
+    "environment",
+    "external_ref",
+    "wait_reason",
+    "harbor_job_config",
+    "credential_source",
+    "source_agent_job_id",
+    "retry_of_trial_id",
+    "grading_purpose",
+    "submitted_at",
+    "purged_at",
+    "output_dir",
+    "retained_output_ref",
+)
+#: The registry's `job_submissions` columns from this revision on, read by its tests:
+#: a group row now lists the task its job ran, which deleting that version clears.
+ASK_COLUMNS = {"job_submissions": (*_ASKED_BEFORE, "task_id")}
 
 
 def _exists(name: str) -> bool:
@@ -26,6 +48,18 @@ def _exists(name: str) -> bool:
         f"AND conrelid = '{_TABLE}'::regclass)"
     )
     return bool(op.get_bind().scalar(query, {"name": name}))
+
+
+def _ask_on(columns: Sequence[str]) -> None:
+    """Fire the `job_submissions` update ask when any of *columns* moves; replacing
+    the trigger blocks writes, not reads, until the commit."""
+    old = ", ".join(f"OLD.{column}" for column in columns)
+    new = ", ".join(f"NEW.{column}" for column in columns)
+    op.execute(
+        f"""CREATE OR REPLACE TRIGGER run_group_ask_update AFTER UPDATE
+            ON job_submissions FOR EACH ROW WHEN (({old}) IS DISTINCT FROM ({new}))
+            EXECUTE FUNCTION run_group_ask_update_job_submissions()"""
+    )
 
 
 def upgrade() -> None:
@@ -44,6 +78,7 @@ def upgrade() -> None:
     # The NOT VALID add's lock ends at this commit; the scan then blocks no writes.
     with op.get_context().autocommit_block():
         op.execute(f"ALTER TABLE {_TABLE} VALIDATE CONSTRAINT {_JOB}")
+    _ask_on(ASK_COLUMNS["job_submissions"])
 
 
 def downgrade() -> None:
@@ -58,3 +93,4 @@ def downgrade() -> None:
         ondelete="RESTRICT",
     )
     op.drop_constraint(_JOB, _TABLE, type_="foreignkey")
+    _ask_on(_ASKED_BEFORE)

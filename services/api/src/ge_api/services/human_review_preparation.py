@@ -162,9 +162,9 @@ async def _match_slot(
         return _UnavailableSlot("ambiguous_execution")
     trial = matches[0]
     ran = trial.task_digest
+    # A regrade on a newer version copies the regraded trial's agent output, so
+    # the version that agent ran is the one this slot's review compares.
     if ran != executed_digest and regrade:
-        # A regrade on a newer version copies the regraded trial's agent output, so
-        # the version that agent ran is the one this slot's review compares.
         # Review finding shown invalid: one hop is the lineage root, since
         # `retry_grading_job` swaps a regrade for its root and
         # `_build_version_regrade_retry` copies it; production held no chained

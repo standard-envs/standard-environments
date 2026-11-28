@@ -54,3 +54,10 @@
   status: unknown
   method: "Dependency-only: test_jobs_api.py changed only regrade assertions (newer-version admission sets the grader machine, 409 text); searched the runbook for regrade, admission, sandbox and test_jobs_api, and no setup step reads them. Body not re-read."
   details: "No runbook step depends on the changed tests."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/worktree-regrade-latest-version"
+  at: "2026-11-28T04:22:36.878971Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for test_run_groups_api_replay.py, whose one change adds current_job_task_id to an expected child. Searched the body for current_job_task_id and current_job_id (neither occurs) and checked the Run-group read batching section against the diff. The cited sources and tests were not otherwise read."
+  details: "The ADR decides which credential a retry keeps; listing the task a child's current job ran changes no credential selection, binding or retry authority. No note text changes."

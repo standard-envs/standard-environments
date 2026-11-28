@@ -55,6 +55,9 @@ def _retained_retryable_clause() -> sa.ColumnElement[bool]:
     )
 
 
+# Review (a job that ran several slots holds none of them) stands: a trial names no
+# slot, and such a job gets no hold, as before this rule (production, 2026-11-27: 388 of
+# 17,606 jobs ran several slots, 4 of them failed at the grader).
 def _ran_for_one_slot() -> sa.ColumnElement[bool]:
     """Whether the current job ran for exactly one slot, counting slots it was since
     replaced on, so every trial it kept is that slot's."""

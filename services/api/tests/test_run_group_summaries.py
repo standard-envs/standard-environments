@@ -904,3 +904,23 @@ async def test_a_trials_new_record_asks_and_the_row_drops_its_count(
 
     counted = (await _row(session, group_id)).summary["leaderboard_unrecorded"]
     assert [(row["reason"], row["count"]) for row in counted] == [(None, 1)]
+
+
+async def test_a_jobs_cleared_task_asks_and_the_row_drops_it(
+    client, session, users
+) -> None:
+    """Deleting the version a slot's job graded clears the job's task, so it asks."""
+    group_id, job, task, _trials = await _group_with_voids(
+        client, session, key="job-task-ask"
+    )
+    await drain_group_asks(session)
+    [before] = (await _row(session, group_id)).detail["children"]
+    # What the job key's ON DELETE SET NULL writes when that version is deleted.
+    job.task_id = None
+
+    assert await _asked(session, group_id) == 1
+    await drain_group_asks(session)
+
+    [after] = (await _row(session, group_id)).detail["children"]
+    assert before["current_job_task_id"] == str(task.task_id)
+    assert after["current_job_task_id"] is None

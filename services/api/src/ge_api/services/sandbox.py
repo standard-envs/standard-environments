@@ -469,8 +469,6 @@ def version_admission(
         task: Task, selection: dict[str, Any]
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         """*task*'s sandbox kwargs on *selection*, and any publish hold it starts."""
-        # Any user's regrade may start a publish, as any retry may: a publish only
-        # records an org's images or builds them from its catalog.
         # Review (a gke source fails this validation) stands: run groups launch only on
         # registered lanes, and production holds no gke job (read-only, 2026-11-27), so
         # no slot or trial a regrade admits names a lane `SandboxSelection` refuses.
@@ -481,6 +479,8 @@ def version_admission(
                 storage=storage,
                 task=task,
                 session=session,
+                # Any user's regrade may start a publish, as any retry may: a publish
+                # only records an org's images or builds them from its catalog.
                 image_publisher=image_publisher,
                 image_liveness=image_liveness,
             )

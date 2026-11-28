@@ -228,8 +228,8 @@ def same_task_step(
 def _in_shared_run(
     principal: Principal, shared: Any, job_id: Any
 ) -> sa.ColumnElement[bool]:
-    """Whether a run in `shared` launched this job or holds it as a replacement; one
-    on another version than its slot's, as a regrade on a newer one, needs that read."""
+    """Whether a run in `shared` launched this job or holds it as a replacement; on
+    a version other than its slot's, the principal must also see that version."""
     member, execution = aliased(RunGroupJob), aliased(RunGroupAttemptExecution)
     ran = aliased(JobSubmission)
     readable = sa.select(shared.c.group_id)

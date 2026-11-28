@@ -1223,13 +1223,13 @@ since in production they were mostly quotas that reset hours later.
   open, since only Harbor can judge their declared inputs. A record nothing has refused
   is still asked of Harbor once. Before this, seven Gemini trials whose agent never ran
   each booted a grader VM that Harbor refused.
-  Since 2026-10-31 a counted regrade grades against the latest version of the trial's
-  task (same org and name) the user may run, whatever the request names
-  (`regrade.latest_regrade_choice`), so a version a View grant only reads is never
+  Since 2026-10-31 a counted regrade from the trial page grades against the latest
+  version of the trial's task (same org and name) the user may run, whatever the request
+  names (`regrade.latest_regrade_choice`), so a version a View grant only reads is never
   picked and its verifier never gets the user's key: the trials route passes it no version, and the
   trial page names the latest and offers no other. A latest version Harbor cannot
   regrade refuses the regrade, with no fallback to an older one. A run group's Regrade
-  grades on that same latest version (2026-11-27: Use latest version reran agents whose
+  instead names the version it grades, as below (2026-11-27: Use latest version reran agents whose
   output only needed a regrade), and an added grade may name `task_id`, a version the user may run, staying on the trial's own without it. A version whose
   ordered step names differ from the recorded trial's is refused, since Harbor
   replays the same steps. Another version is admitted on the source's lane exactly
@@ -1244,7 +1244,10 @@ since in production they were mostly quotas that reset hours later.
   images: it keeps every valid digest the source froze, whether or not
   the stored index names it, and resolves the rest through the version's own bindings
   (`jobs.replacement_images`, 2026-10-30), so a later inspector fix reaches it. A regrade against another version or lane takes its admission's images.
-  A run-group slot's regrade passes no `task_id`, so it takes that latest version. The
+  A run-group slot's regrade names its `task_id` (`_trial_regrade_job`): in a custom
+  benchmark's group the newest benchmark member of the root task's `org/name` the run's
+  owner may run, when that is newer than the root's version; otherwise, and in a Library
+  dataset's or a comparison's group, the root's own version (`_regrade_versions`). The
   execution's foreign keys pin `(slot_id, group_id, task_id)` to the slot and `job_id`
   alone to its job (migration `b4d81f3c6e27` dropped the `(job_id, task_id)` pin,
   2026-11-27), so a regrade on a newer version is the slot's next attempt, its execution
@@ -1471,10 +1474,12 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   outside the benchmark, such as a private successor, never grades a slot its readers read
   (`test_benchmark_sharing_group_version_pins.py`). A root version the owner cannot see,
   and no version at all, is named `no task <root's task id>`, and `no task None` when the
-  root has no task id. For a job
-  that ran for one slot, a slot whose trial a regrade grades is no longer a failure
-  (`_regrade_holds_slot`: a regrade is queued or running, or a completed one replaced the
-  trial's grade, so `authoritative_trial` fails). It leaves the operator candidates, so
+  root has no task id. On every lane
+  (Docker, GKE and GCP Batch), for a job that ran for one slot, a slot whose trial a
+  regrade grades is no longer a failure (`_regrade_holds_slot`: a regrade is queued or
+  running, or a completed one replaced the trial's grade, so `authoritative_trial`
+  fails). A job that ran for several slots holds none of them, so Retry failed still
+  offers its failed slots. A held slot leaves the operator candidates, so
   Regrade and Retry failed skip it. It also leaves the retry state's failed and pending
   counts, so the runs table's "not retried" count leaves it out. A trial-page regrade of a slot's trial holds it the same
   way. The automatic scheduler leaves a held slot undecided (`automatic_retry_due`). A
@@ -3731,7 +3736,10 @@ statement per row), so a verifier's map costs two asks, not one per dimension. A
 `retry_of_trial_id`. A stockout mark asks only for groups with queued or running children:
 production's worst zone reaches 154 groups, and 3 have open work. `run_group_task_revisions`
 asks too: a draft runs in its base task's slot, so deleting the draft removes that row while
-the group stays, and the stored child drops its draft revision label.
+the group stays, and the stored child drops its draft revision label. Since migration
+`b4d81f3c6e27` (2026-11-27) a `job_submissions` update asks when `task_id` moves too: a stored
+child names the task its current job ran (`current_job_task_id`, a newer version after a
+slot's Regrade), and deleting that version clears it on the job.
 
 Before storing a shared row, `store_run_group` checks every source trial and every successful,
 unpurged external replacement regrade with one query against the least-privileged audience

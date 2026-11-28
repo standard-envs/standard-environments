@@ -1011,9 +1011,10 @@ class _RegradeEvidence:
         return task_regrade_refusal_reason([refusal]) if refusal else None
 
 
-# Review (PR 2618): moving the Regrade preview into its own module is a separate
-# refactor (Git rule 3: one purpose per PR); it reads this module's candidate clause
-# and refusal constants, which a split would have to move or import back.
+# Review (PR 2618, 2911): splitting out the Regrade preview and its version choice is a
+# separate refactor (Git rule 3); they share this module's candidate clause, refusals
+# and `_runnable_newest_members`, which a split would move or import back. A declined
+# finding's reason stays at its code (Code rule 2, Git rule 8).
 async def _regrade_candidates(
     session: AsyncSession,
     group: RunGroup,
@@ -1069,6 +1070,10 @@ async def _regrade_candidates(
     return [_RegradeCandidate(*row) for row in rows.tuples()]
 
 
+# Review (retry-state reads Regrade evidence twice) stands: the second read took 22 to
+# 26 ms of server time, 14 to 17% of a request (production, 2026-11-27), and only 6 to
+# 7 ms (21 to 22 statements) repeats the first whoever asks, in-region round trips
+# unmeasured: too little to couple a viewer's read to the submitter's.
 async def _slots_regrade_takes(session: AsyncSession, group: RunGroup) -> list[UUID]:
     """The failed slots whose kept trial a Regrade press grades on the newest version,
     read without task.toml; Use latest version leaves these to it."""
@@ -4225,7 +4230,7 @@ async def schedule_automatic_run_group_retries(
         .join(Trial, Trial.trial_id == JobSubmission.retry_of_trial_id)
         .where(JobSubmission.job_id == sa.any_(uuid_array(complete_source_ids)))
     )
-    roots = {source: root for source, root in regraded.tuples()}
+    roots = {source: root for source, root in regraded.tuples() if root is not None}
     locked_rows = (
         await session.execute(
             sa.select(JobSubmission.job_id, _automatic_retryable_source())

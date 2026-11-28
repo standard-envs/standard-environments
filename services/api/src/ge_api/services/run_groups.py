@@ -2511,7 +2511,7 @@ async def _calculated_reads(
         tuple[UUID, UUID], list[tuple[SandboxPhase, SandboxStage] | None]
     ] = {}
     current_job_ids: dict[tuple[UUID, UUID], list[UUID]] = {}
-    current_job_tasks: dict[tuple[UUID, UUID], list[UUID]] = {}
+    current_job_tasks: dict[tuple[UUID, UUID], list[UUID | None]] = {}
     execution_phase_stages: dict[UUID, list[tuple[SandboxPhase, SandboxStage]]] = {
         group.group_id: [] for group in groups
     }
