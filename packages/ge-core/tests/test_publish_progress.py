@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
+import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -122,6 +124,149 @@ async def test_files_finished_on_threads_and_tasks_count_toward_the_pass(
     assert "state=done files=4/4" in lines()[-1]
 
 
+def test_work_still_running_when_its_pass_ends_logs_nothing_more(
+    lines: Callable[[], list[str]], clock: list[float]
+) -> None:
+    """A storage thread still holds the pass after a cancelled publish ends it."""
+    start_pass("object_upload", "d@1", files=3)
+    straggler = contextvars.copy_context()
+    straggler.run(file_done)
+    end_pass("stopped")
+    clock[0] += 60
+    straggler.run(file_done)
+
+    assert [line.split(" state=")[1] for line in lines()] == [
+        "started files=0/3 elapsed_s=0",
+        "stopped files=1/3 elapsed_s=0",
+    ]
+
+
+def test_two_counts_crossing_the_quiet_stretch_together_log_one_line(
+    lines: Callable[[], list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first pauses before it updates the last-line time, so the two overlap."""
+    inside, second_done = threading.Event(), threading.Event()
+
+    class HeldStretch(float):
+        """A `LINE_SECONDS` whose comparison pauses the first counting thread."""
+
+        def hold(self) -> None:
+            """Pause that one thread once, for half a second at most."""
+            if threading.current_thread() is first and not inside.is_set():
+                inside.set()
+                second_done.wait(0.5)
+
+        def __gt__(self, other: float) -> bool:
+            """Reached by `age < LINE_SECONDS`."""
+            self.hold()
+            return float(self) > other
+
+        def __le__(self, other: float) -> bool:
+            """Reached by `age >= LINE_SECONDS`."""
+            self.hold()
+            return float(self) <= other
+
+    monkeypatch.setattr(publish_progress, "LINE_SECONDS", HeldStretch(30.0))
+    monkeypatch.setattr(
+        publish_progress,
+        "monotonic",
+        lambda: 0.0 if threading.current_thread() is threading.main_thread() else 60.0,
+    )
+    start_pass("object_upload", "d@1", files=2)
+    first, second = (
+        threading.Thread(target=contextvars.copy_context().run, args=(file_done,))
+        for _ in range(2)
+    )
+    first.start()
+    assert inside.wait(5)
+    second.start()
+    second.join(0.1)
+    second_done.set()
+    first.join(5)
+    second.join(5)
+
+    assert [line.split(" state=")[1].split()[0] for line in lines()] == [
+        "started",
+        "running",
+    ]
+
+
+class _Sink(logging.Handler):
+    """A log handler that runs `act` on every line holding `marker`."""
+
+    def __init__(self, marker: str, act: Callable[[], None]) -> None:
+        """Remember which lines to act on."""
+        super().__init__()
+        self.marker, self.act = marker, act
+
+    def emit(self, record: logging.LogRecord) -> None:
+        """Act when the line holds the marker."""
+        if self.marker in record.getMessage():
+            self.act()
+
+
+def test_a_slow_log_sink_does_not_hold_up_other_counts(
+    monkeypatch: pytest.MonkeyPatch, clock: list[float]
+) -> None:
+    """The lock covers the counts only, never the log call."""
+    finished: list[bool] = []
+
+    def count_from_another_thread() -> None:
+        """While this line is being written, another worker finishes a file."""
+        worker = threading.Thread(target=other.run, args=(file_done,))
+        worker.start()
+        worker.join(2)
+        finished.append(not worker.is_alive())
+
+    sink = _Sink("state=running", count_from_another_thread)
+    monkeypatch.setattr(logging.getLogger(LOGGER), "handlers", [sink])
+    start_pass("object_upload", "d@1", files=2)
+    other = contextvars.copy_context()
+    clock[0] += 60
+    file_done()
+
+    assert finished == [True]
+
+
+def _explode() -> None:
+    """Fail the way a broken handler or filter does."""
+    raise RuntimeError("log sink exploded")
+
+
+@pytest.mark.parametrize("marker", ["state=started", "state=running", "state=done"])
+def test_a_raising_log_handler_never_reaches_the_caller(
+    monkeypatch: pytest.MonkeyPatch, clock: list[float], marker: str
+) -> None:
+    """Every hook returns, whichever line the handler fails on."""
+    sink = _Sink(marker, _explode)
+    monkeypatch.setattr(logging.getLogger(LOGGER), "handlers", [sink])
+    start_pass("object_upload", "d@1", files=2, tasks=1)
+    clock[0] += 60
+    file_done()
+    clock[0] += 60
+    task_done()
+    end_pass()
+
+
+def test_an_interrupt_from_a_log_handler_still_propagates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only an `Exception` is dropped; an interrupt or cancellation is not."""
+
+    class Interrupt(BaseException):
+        """Stands in for KeyboardInterrupt, which would stop the whole pytest run."""
+
+    def interrupt() -> None:
+        """Interrupt while the line is being written."""
+        raise Interrupt
+
+    sink = _Sink("state=started", interrupt)
+    monkeypatch.setattr(logging.getLogger(LOGGER), "handlers", [sink])
+
+    with pytest.raises(Interrupt):
+        start_pass("object_upload", "d@1", files=1)
+
+
 @pytest.mark.parametrize(
     "store",
     [
@@ -135,7 +280,7 @@ async def test_a_layered_upload_counts_each_file_and_no_directory(
     lines: Callable[[], list[str]],
     store: Callable[[Path], Any],
 ) -> None:
-    """Two identical files are two files, as the manifest's file counts have it."""
+    """Two identical files count twice, as in the manifest's file counts."""
     tree = tmp_path / "tree"
     (tree / "tests").mkdir(parents=True)
     (tree / "empty").mkdir()

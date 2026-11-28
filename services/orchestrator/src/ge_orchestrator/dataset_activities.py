@@ -83,7 +83,7 @@ from ge_core.dataset_pipeline import (
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.taxonomy_classifier import TaxonomyClassifier
-from ge_core.publish_progress import end_pass, start_pass
+from ge_core.publish_progress import end_pass, label_run, start_pass
 from ge_core.task_taxonomy import parse_subscription_routes
 from ge_core.taxonomy_report import TaskTaxonomyResult
 
@@ -491,6 +491,7 @@ class DatasetActivities:
         return self._taxonomy_subscription
 
     async def _context(self, request: DatasetWorkflowInput) -> _Context:
+        label_run(request.run_id)
         try:
             run_id = UUID(request.run_id)
             definition_id = UUID(request.definition_id)

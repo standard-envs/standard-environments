@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -15,6 +16,7 @@ from harbor_dataset_curate_support import write_strict_harbor_tree
 # same name does not read as a redefinition of the import it resolves against.
 from harbor_dataset_test_support import (
     CanonicalFixture,
+    FailingStorage,
     ForgetfulStorage,
     PublisherFactory,
     admin_principal,
@@ -43,7 +45,7 @@ _LAST_LINE = re.compile(
 def test_curation_counts_every_converted_file_and_task(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Shared bytes still count once for each task's file that carries them."""
+    """A file shared by several tasks counts once for each task."""
     caplog.set_level(logging.INFO, logger=LOGGER)
     source = write_strict_harbor_tree(
         tmp_path / "source", tasks=("alpha", "beta", "gamma"), shared_payload=b"w\n"
@@ -175,3 +177,85 @@ async def test_a_dry_run_ends_after_the_snapshot_pass(
         ("import_object_check", "done"),
         ("import_snapshot", "done"),
     ]
+
+
+class _RaisingSink(logging.Handler):
+    """A log handler that raises on every line holding `marker`."""
+
+    def __init__(self, marker: str) -> None:
+        """Remember which lines to fail on."""
+        super().__init__()
+        self.marker = marker
+
+    def emit(self, record: logging.LogRecord) -> None:
+        """Fail the way a broken handler or filter does."""
+        if self.marker in record.getMessage():
+            raise RuntimeError("log sink exploded")
+
+
+def _break_progress_log(monkeypatch: pytest.MonkeyPatch, marker: str) -> None:
+    """Make the progress logger raise on the lines holding `marker`."""
+    monkeypatch.setattr(logging.getLogger(LOGGER), "handlers", [_RaisingSink(marker)])
+
+
+async def test_a_publication_runs_to_the_end_when_every_progress_line_raises(
+    canonical_app_fixture: CanonicalFixture,
+    publisher_factory: PublisherFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The publication is accepted although the handler fails on every line."""
+    _break_progress_log(monkeypatch, "publish_progress")
+
+    report = await _import(canonical_app_fixture, publisher_factory(valid_storage()))
+
+    assert report.status == "accepted"
+
+
+@pytest.mark.parametrize("marker", ["publish_progress", "state=stopped"])
+async def test_a_raising_progress_line_masks_no_error_and_skips_no_cleanup(
+    canonical_app_fixture: CanonicalFixture,
+    publisher_factory: PublisherFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    marker: str,
+) -> None:
+    """The storage's error is raised, the root closed and the snapshot removed."""
+    snapshots = tmp_path / "snapshots"
+    snapshots.mkdir()
+    opened: list[int] = []
+    closed: list[int] = []
+    real_close = os.close
+
+    class Reader(LocalManifestReader):
+        """Remember the dataset root's descriptor."""
+
+        def open_root(self, root: Path) -> int:
+            """The real open, recorded."""
+            opened.append(super().open_root(root))
+            return opened[-1]
+
+    def close(fd: int) -> None:
+        """The real close, recorded."""
+        closed.append(fd)
+        real_close(fd)
+
+    original = ConnectionResetError("the store dropped the write")
+    monkeypatch.setattr(os, "close", close)
+    _break_progress_log(monkeypatch, marker)
+    importer = HarborDatasetImporter(
+        principal=admin_principal(),
+        reader=Reader(),
+        publisher=publisher_factory(FailingStorage(fail_on_call=1, error=original)),
+        limits=ImportLimits(),
+        snapshot_parent=snapshots,
+    )
+
+    with pytest.raises(ConnectionResetError) as caught:
+        await importer.import_harbor_dataset(
+            ManifestLocation(root=canonical_app_fixture.root),
+            canonical_app_fixture.manifest_digest,
+        )
+
+    assert caught.value is original
+    assert opened[0] in closed
+    assert list(snapshots.iterdir()) == []

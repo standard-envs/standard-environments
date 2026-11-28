@@ -64,3 +64,10 @@
   kind: reread
   status: pass
   method: "Publish progress (#2909) review follow-up: read the changed 'Reading a slow publish' sentences against precheck and publish in harbor_dataset_publish.py, the steps after the last task in curate_dataset (searched, store close, prune and manifest write), _curate_candidate's checks, and _run_dataset_curate with _main's log setup in cli.py. The rest of the note was not re-read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/feat/publish-progress-2909"
+  at: "2026-11-28T04:18:39.829872Z"
+  kind: reread
+  status: pass
+  method: "Publish progress (#2909) second follow-up: re-read the 'Reading a slow publish' paragraphs against publish_progress.py, DatasetActivities._context, prepare_bundle in bundles.py, the task and component loops in PostgresDatasetPublisher.upload, the snapshot checks in harbor_dataset_import.py and _run_dataset in cli.py; searched the dataset_pipeline_runs migrations and start_run for a one-active-run guard and found none. The rest of the note was not re-read."
+  details: "Lines carry run=; late-line, dropped-Exception and quiet per-tree work stated; second CLI lane named."
