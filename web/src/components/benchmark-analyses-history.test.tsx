@@ -150,12 +150,27 @@ it("updates the benchmark analysis list via live subjects without a timer", asyn
     const subjects = streamSubjects();
     expect(subjects).toContain(`analysis:${queuedId}`);
     expect(subjects).toContain("user:dev-contributor");
+    expect(subjects).toContain(`benchmark_analyses:${FIRST}`);
 
     vi.mocked(fetchBenchmarkAnalyses).mockResolvedValue([
       saved({ analysisId: queuedId, status: "ready" }),
     ]);
     await act(async () => { emitChange([`analysis:${queuedId}`]); });
     await waitFor(() => expect(fetchBenchmarkAnalyses).toHaveBeenCalledTimes(readsBefore + 1));
+
+    const otherAuthorReport = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    vi.mocked(fetchBenchmarkAnalyses).mockResolvedValue([
+      saved({ analysisId: otherAuthorReport, author: "Another User", status: "ready" }),
+      saved({ analysisId: queuedId, status: "ready" }),
+    ]);
+    await act(async () => { emitChange([`benchmark_analyses:${FIRST}`]); });
+    await waitFor(() => expect(fetchBenchmarkAnalyses).toHaveBeenCalledTimes(readsBefore + 2));
+
+    vi.mocked(fetchBenchmarkAnalyses).mockResolvedValue([
+      saved({ analysisId: queuedId, status: "ready" }),
+    ]);
+    await act(async () => { emitChange([`benchmark_analyses:${FIRST}`]); });
+    await waitFor(() => expect(fetchBenchmarkAnalyses).toHaveBeenCalledTimes(readsBefore + 3));
   } finally {
     vi.useRealTimers();
   }

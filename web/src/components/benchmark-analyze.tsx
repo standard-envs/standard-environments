@@ -789,6 +789,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     workspace === "analysis"
       ? [
           liveSubject.user(identity.userId),
+          liveSubject.benchmarkAnalyses(source.id),
           ...benchmarkAnalyses.filter((entry) => entry.status === "queued").map((entry) => liveSubject.analysis(entry.analysisId)),
         ]
       : [],

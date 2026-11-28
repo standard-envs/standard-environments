@@ -423,6 +423,8 @@ export const liveSubject = {
    *  retry decided or landing, a trial or grade, the group's cancel or reopen; never a stage or cost tick. */
   runGroupRetry: (id: string | null | undefined) => (id ? `run_group_retry:${id}` : null),
   analysis: (id: string | null | undefined) => (id ? `analysis:${id}` : null),
+  /** Reports created, finished or deleted on a benchmark or dataset, for any authorized viewer. */
+  benchmarkAnalyses: (id: string | null | undefined) => (id ? `benchmark_analyses:${id}` : null),
   /** A task version's or draft's Harbor checks card: a run queued, or its lines recorded. */
   harborChecks: (id: string | null | undefined) => (id ? `harbor_checks:${id}` : null),
   /** The viewer's own jobs, runs, run groups and analyses. */

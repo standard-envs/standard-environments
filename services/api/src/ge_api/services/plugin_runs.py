@@ -1189,6 +1189,9 @@ async def launch_plugin_run(
         for source_id in spec.analysis_ids
     )
     await session.flush()
+    from ge_api.services.live_changes import notify_benchmark_analyses
+
+    await notify_benchmark_analyses(session, analysis_ids=[analysis.analysis_id])
     return analysis
 
 

@@ -76,3 +76,18 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because run-outcome-classification.md, ge-analyze-implementation.md, or docs_seed/analyze.json changed; searched this note for GET /analyses, list_analyses, All analyses of this benchmark, and targetOf; none of its claims were affected. Not otherwise re-read."
+- note: "okf/architectures/live-events.md"
+  by: "agent9/old-analyses-reachable"
+  at: "2026-11-28T17:46:00Z"
+  kind: reread
+  status: pass
+  method: "Read the LIVE_KINDS subject table (lines 483-504) against live_changes.LIVE_KINDS, REST_READS, _rest_readable_benchmarks, benchmark_analysis_owners, notify_benchmark_analyses, its four callers (analyses.store_analysis, plugin_runs.launch_analysis, plugin_results, analysis_deletion), and benchmark-analyze.tsx useLiveSubjects. Did not re-read the rest of the note."
+  details: "Added the benchmark_analyses subject row documenting Python-side pg_notify delivery (no DB trigger/migration), REST benchmark-read authorization, and that the wake carries no report data while refetch filters through analysis_facts."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent9/old-analyses-reachable"
+  at: "2026-11-28T17:48:30Z"
+  kind: reread
+  status: pass
+  dependency_only: true
+  method: "Searched okf/architectures/in-app-docs.md for live-events, LIVE_KINDS, benchmark_analyses, and analysis:; the note depends on okf/architectures/live-events.md only for docs/docs_drafts subjects, which did not change. The rest of the note was not re-read."
+  details: "Dependency-only attestation after adding benchmark_analyses to okf/architectures/live-events.md."

@@ -582,3 +582,121 @@ async def test_benchmark_list_statement_count_is_constant_from_1_to_30_reports(
 
     print(f"benchmark_list_statements: 1_report={count_1}, 30_reports={count_30}")
     assert count_30 == count_1, f"1 report={count_1} statements, 30 reports={count_30}"
+
+
+async def test_benchmark_analyses_subject_follows_benchmark_read_gate(
+    session,
+    users,
+    two_publications,  # noqa: F811
+) -> None:
+    """`benchmark_analyses:<id>` admits readers of published datasets and readable
+    benchmarks, and drops strangers on a private benchmark."""
+    from ge_api.services.live_changes import readable_subjects
+    from ge_core.ports.identity import Principal, Role
+
+    benchmark = await _custom_benchmark(session, OWNER, share_with=SHARE_READER)
+    await session.commit()
+    dataset_id = two_publications["alpha"]
+    subjects = [
+        f"benchmark_analyses:{dataset_id}",
+        f"benchmark_analyses:{benchmark.benchmark_id}",
+    ]
+
+    share_reader = Principal(user_id=SHARE_READER, role=Role.CONTRIBUTOR)
+    stranger = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
+
+    assert await readable_subjects(session, share_reader, subjects) == frozenset(
+        subjects
+    )
+    assert await readable_subjects(session, stranger, subjects) == frozenset(
+        {f"benchmark_analyses:{dataset_id}"}
+    )
+
+
+async def test_analysis_create_and_delete_notify_benchmark_analyses_subject(
+    isolated_engine, tmp_path
+) -> None:
+    """Creating (for both run-group and group-less jobs reports) and deleting a report
+    emits `benchmark_analyses:<benchmark_id>` on PG live_changes with no DB trigger."""
+    import io
+    import tarfile
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+    from test_live_changes import _heard, _sent
+
+    from ge_api.services.analyses import store_analysis, target_spec
+    from ge_api.services.analysis_deletion import (
+        delete_analysis,
+        preview_analysis_deletion,
+    )
+    from ge_api.testing import seed_dev_users
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.ports.identity import Principal, Role
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    storage = LocalFileStorage(tmp_path / "cas")
+    owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+
+    async def _body():
+        """Async chunk iterator of a minimal valid `.tar.gz` report archive."""
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            payload = b"# Summary\n\nAll clear.\n"
+            info = tarfile.TarInfo("SUMMARY.md")
+            info.size = len(payload)
+            tar.addfile(info, io.BytesIO(payload))
+        yield buf.getvalue()
+
+    async with factory() as writer:
+        await seed_dev_users(writer)
+        benchmark = await _custom_benchmark(writer, OWNER, share_with=SHARE_READER)
+        task = await _task(writer, OWNER)
+        group = await _run_group(
+            writer, OWNER, custom_benchmark_id=benchmark.benchmark_id
+        )
+        job = await _group_job(writer, group, task, OWNER)
+        await writer.commit()
+
+        subject = f"benchmark_analyses:{benchmark.benchmark_id}"
+        async with _heard(isolated_engine) as heard:
+            # 1. Run-group analysis uploaded by OWNER -> notifies benchmark subject.
+            group_row = await store_analysis(
+                writer,
+                storage,
+                target_spec(round_id=None, group_id=group.group_id, job_ids=[]),
+                _body(),
+                principal=owner,
+                producer="test@1.0",
+                model=None,
+                revision=None,
+                key_prefix="ge_",
+            )
+            assert subject in await _sent(writer, heard)
+
+            # 2. Group-less jobs analysis uploaded by OWNER -> notifies benchmark.
+            jobs_row = await store_analysis(
+                writer,
+                storage,
+                target_spec(round_id=None, group_id=None, job_ids=[job.job_id]),
+                _body(),
+                principal=owner,
+                producer="test@1.0",
+                model=None,
+                revision=None,
+                key_prefix="ge_",
+            )
+            assert subject in await _sent(writer, heard)
+
+            # 3. Deleting the group-less jobs analysis -> notifies benchmark.
+            jobs_preview = await preview_analysis_deletion(writer, jobs_row, owner)
+            await delete_analysis(
+                writer, jobs_row, owner, jobs_preview.preview_token, None
+            )
+            assert subject in await _sent(writer, heard)
+
+            # 4. Deleting the run-group analysis -> notifies benchmark.
+            group_preview = await preview_analysis_deletion(writer, group_row, owner)
+            await delete_analysis(
+                writer, group_row, owner, group_preview.preview_token, None
+            )
+            assert subject in await _sent(writer, heard)
