@@ -515,6 +515,20 @@ describe("AnalysisView", () => {
     expect(links).toEqual(["/benchmarks/analyses/11111111-1111-4111-8111-111111111111"]);
   });
 
+  it("preserves trialIds so a trial-scoped jobs report links its exact siblings and hides empty-trial reports", async () => {
+    const jobs = { ...DETAIL, targetKind: "jobs" as const, roundId: null, roundRevision: null, stale: false };
+    renderView({ ...jobs, jobIds: ["job-a", "job-b"], trialIds: ["trial-1", "trial-2"] });
+    vi.mocked(analysesApi.fetchAnalyses).mockResolvedValue([
+      { ...jobs, analysisId: "11111111-1111-4111-8111-111111111111", jobIds: ["job-b", "job-a"], trialIds: ["trial-2", "trial-1"] },
+      { ...jobs, analysisId: "22222222-2222-4222-8222-222222222222", jobIds: ["job-a", "job-b"], trialIds: [] },
+      { ...jobs, analysisId: "33333333-3333-4333-8333-333333333333", jobIds: ["job-a", "job-b"], trialIds: ["trial-1"] },
+    ]);
+
+    const nav = await screen.findByRole("navigation", { name: "Other analyses of this target" });
+    const links = within(nav).getAllByRole("link").map((link) => link.getAttribute("href"));
+    expect(links).toEqual(["/benchmarks/analyses/11111111-1111-4111-8111-111111111111"]);
+  });
+
   it("opens the next analysis on its own entry file, not the last one's section", async () => {
     const user = userEvent.setup();
     const view = renderView();

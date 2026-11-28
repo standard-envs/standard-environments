@@ -7,6 +7,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -39,6 +40,7 @@ from ge_api.services.bundle_stream import (
     UploadRefused,
     store_streamed_bundle,
 )
+from ge_api.services.run_group_membership import credited_membership
 from ge_api.services.run_group_visibility import (
     group_holds_private_evidence,
     group_trial_data_readable_to,
@@ -924,17 +926,59 @@ async def analysis_facts(
     )
 
 
+def _benchmark_analyses_filter(
+    *, dataset_id: UUID | None, custom_benchmark_id: UUID | None
+) -> sa.ColumnElement[bool]:
+    """Match round, run-group and credited-jobs analyses of one benchmark."""
+    benchmark_groups = sa.select(RunGroup.group_id).where(
+        RunGroup.dataset_id == dataset_id
+        if dataset_id is not None
+        else RunGroup.custom_benchmark_id == custom_benchmark_id
+    )
+    credited = credited_membership(
+        sa.select(AnalysisJob.job_id).distinct(), group_ids=benchmark_groups
+    )
+    arms: list[sa.ColumnElement[bool]] = [
+        sa.and_(
+            Analysis.target_kind == AnalysisTarget.RUN_GROUP,
+            Analysis.group_id.in_(benchmark_groups),
+        ),
+        sa.and_(
+            Analysis.target_kind == AnalysisTarget.JOBS,
+            sa.exists().where(
+                AnalysisJob.analysis_id == Analysis.analysis_id,
+                AnalysisJob.job_id.in_(sa.select(credited.c.job_id)),
+            ),
+        ),
+    ]
+    if dataset_id is not None:
+        arms.append(
+            sa.and_(
+                Analysis.target_kind == AnalysisTarget.ROUND,
+                Analysis.round_id.in_(
+                    sa.select(CompletedRound.round_id).where(
+                        CompletedRound.dataset_id == dataset_id
+                    )
+                ),
+            )
+        )
+    return sa.or_(*arms)
+
+
 async def list_analyses(
     session: AsyncSession,
-    spec: AnalysisTargetSpec,
+    spec: AnalysisTargetSpec | None,
     principal: Principal,
     *,
     limit: int | None,
     only: AnalysisStatus | None = None,
     comparisons: bool = False,
+    dataset_id: UUID | None = None,
+    custom_benchmark_id: UUID | None = None,
+    before: tuple[datetime, UUID] | None = None,
 ) -> list[tuple[Analysis, str | None]]:
-    """The target's newest *limit* analyses, all when None (of status *only* if given),
-    with publishers' names; for a job, only the caller's jobs' (any, for admins)."""
+    """The target's or benchmark's newest *limit* analyses, all when None (of status
+    *only* if given), with publishers' names; for a job, only readable jobs'."""
     query = sa.select(Analysis, User.display_name).outerjoin(
         User, User.user_id == Analysis.submitted_by
     )
@@ -948,7 +992,13 @@ async def list_analyses(
         )
     if only is not None:
         query = query.where(Analysis.status == only)
-    if spec.kind is AnalysisTarget.ROUND:
+    if dataset_id is not None or custom_benchmark_id is not None:
+        query = query.where(
+            _benchmark_analyses_filter(
+                dataset_id=dataset_id, custom_benchmark_id=custom_benchmark_id
+            )
+        )
+    elif spec is not None and spec.kind is AnalysisTarget.ROUND:
         query = query.where(Analysis.round_id == spec.round_id)
         if not principal.is_admin:
             # As `analysis_facts` reads it, filtered before the limit so a private
@@ -959,9 +1009,10 @@ async def list_analyses(
                     Analysis.submitted_by == principal.user_id,
                 )
             )
-    elif spec.kind is AnalysisTarget.RUN_GROUP:
+    elif spec is not None and spec.kind is AnalysisTarget.RUN_GROUP:
         query = query.where(Analysis.group_id == spec.group_id)
     else:
+        assert spec is not None
         query = query.where(
             Analysis.analysis_id.in_(
                 sa.select(AnalysisJob.analysis_id).where(
@@ -1005,7 +1056,7 @@ async def list_analyses(
     result: list[tuple[Analysis, str | None]] = []
     # Rows per query, whatever *limit* asks; the limit only says where the list stops.
     batch_size = 50
-    cursor = None
+    cursor = before
     while limit is None or len(result) < limit:
         page = query
         if cursor is not None:

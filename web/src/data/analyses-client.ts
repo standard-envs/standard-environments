@@ -175,6 +175,22 @@ export function analysesKey(userId: string | undefined, target: AnalysisTarget) 
   return ["analyses", userId, "target", target] as const;
 }
 
+/** One benchmark whose analysis history is listed together: a published dataset or custom benchmark. */
+export interface BenchmarkAnalysesScope {
+  readonly kind: "dataset" | "custom";
+  readonly id: string;
+}
+
+/** Cache key for one benchmark's full analysis history, sharing the `analyses` prefix for invalidation. */
+export function benchmarkAnalysesKey(userId: string | undefined, source: BenchmarkAnalysesScope) {
+  return ["analyses", userId, "benchmark", source.kind, source.id] as const;
+}
+
+/** Keyset cursor from the last item of a previous benchmark analyses page. */
+export function analysisCursor(entry: Pick<Analysis, "createdAt" | "analysisId">): string {
+  return `${entry.createdAt}|${entry.analysisId}`;
+}
+
 /** Whether *entry* analyzed *target* itself: a jobs list also holds analyses of larger
  *  job sets, and of other trial sets within these jobs. */
 export function analyzedTarget(entry: Analysis, target: AnalysisTarget): boolean {
@@ -247,6 +263,22 @@ export async function fetchAnalyses(
 ): Promise<Analysis[]> {
   const query = targetQuery(target);
   if (comparisons) query.set("comparisons", "true");
+  const wire = z.array(analysisWireSchema).parse(
+    await datasetJson(`/analyses?${query}`, signal),
+  );
+  return wire.map(analysisFromWire);
+}
+
+/** One page of round, run-group and jobs analyses belonging to *source*, newest first. */
+export async function fetchBenchmarkAnalyses(
+  source: BenchmarkAnalysesScope,
+  options: { readonly limit?: number; readonly before?: string } = {},
+  signal?: AbortSignal,
+): Promise<Analysis[]> {
+  const query = new URLSearchParams();
+  query.set(source.kind === "dataset" ? "dataset_id" : "custom_benchmark_id", source.id);
+  if (options.limit !== undefined) query.set("limit", String(options.limit));
+  if (options.before) query.set("before", options.before);
   const wire = z.array(analysisWireSchema).parse(
     await datasetJson(`/analyses?${query}`, signal),
   );

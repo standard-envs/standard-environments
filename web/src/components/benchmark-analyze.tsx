@@ -1,6 +1,6 @@
 "use client";
 
-import { hashKey, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { hashKey, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import Link from "next/link";
@@ -22,8 +22,8 @@ import { runTracesQuery } from "@/data/run-traces-query";
 import { AnalyzeControl } from "@/components/analyze-control";
 import { PickYourOwnLink } from "@/components/pick-your-own-link";
 import { FourRowScroll } from "@/components/four-row-scroll";
-import { Button } from "@/components/ui/button";
-import { analyzedTarget, fetchAnalyses, fetchAnalysis, launchAnalysis, launchComparison, type Analysis, type AnalysisTarget } from "@/data/analyses-client";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { analysisCursor, analyzedTarget, benchmarkAnalysesKey, fetchAnalyses, fetchAnalysis, fetchBenchmarkAnalyses, launchAnalysis, launchComparison, type Analysis, type AnalysisTarget } from "@/data/analyses-client";
 import { fetchAllDatasetLeaderboard } from "@/data/dataset-client";
 import { fetchRunGroup, fetchRunGroups, type RunGroup, type BenchmarkSource } from "@/data/run-groups-client";
 import { analyzeReportKey } from "@/lib/comparison-query-keys";
@@ -46,6 +46,8 @@ import { effortLabel, PROVIDER_DEFAULT } from "@/lib/effort-label";
 
 // Metrics is the stored Analyze board on both kinds, which compares up to this many run groups.
 const BOARD_LINEUP = 20;
+// Page size for benchmark-wide analysis history; +1 lookahead stays within list_analyses's 50-row batch.
+const BENCHMARK_ANALYSES_PAGE = 25;
 // A public board's lineup is `lineup`: GE Analyze there picks runs in `compare`, not run groups.
 // A model setup's board keeps its own lineup of model groups, `model_lineup`, on benchmarks and datasets alike.
 const SELECTION_FIELDS = ["compare", "lineup", "model_lineup", "baseline", "analysis"] as const;
@@ -318,6 +320,47 @@ function pickedFor(picks: readonly string[], runId: string): string | undefined 
 /** Thousands of tokens, or a dash when the run reported none. */
 function tokensIn(a: Analysis): string {
   return a.tokens == null ? "—" : `${Math.round(a.tokens.input / 1000).toLocaleString()}k`;
+}
+
+/** Human label for a benchmark history row's target kind. */
+function targetKindLabel(kind: Analysis["targetKind"]): string {
+  if (kind === "round") return "Round";
+  if (kind === "run_group") return "Run group";
+  return "Jobs";
+}
+
+/** Semantic color class for an analysis row's status (UI rule 2). */
+function statusTone(status: Analysis["status"]): string {
+  if (status === "failed") return "text-err";
+  if (status === "queued") return "text-accent";
+  if (status === "cancelled") return "text-warn";
+  return "";
+}
+
+/** All round, run-group and jobs analyses of this benchmark, newest first, with button-styled links and no count. */
+function BenchmarkAnalysesList({ analyses, hasMore, loadingMore, onLoadMore, onDeleted }: {
+  analyses: readonly Analysis[];
+  hasMore: boolean;
+  loadingMore: boolean;
+  onLoadMore: () => void;
+  onDeleted: (ids: readonly string[]) => void;
+}) {
+  if (!analyses.length) return null;
+  return <details className="rounded-lg border border-border-soft p-3">
+    <summary className="cursor-pointer text-sm text-faint">All analyses of this benchmark</summary>
+    <div className="mt-2 overflow-x-auto"><table className="w-full text-left text-sm">
+      <thead><tr className="text-xs text-muted"><th className="pr-3">Started</th><th className="pr-3">Target</th><th className="pr-3">Plugin</th><th className="pr-3">Model</th><th className="pr-3">Status</th><th /></tr></thead>
+      <tbody>{analyses.map((a) => <tr key={a.analysisId} className="border-t border-border-soft">
+        <td className="whitespace-nowrap py-2 pr-3"><time dateTime={a.createdAt}>{new Date(a.createdAt).toLocaleString()}</time></td>
+        <td className="whitespace-nowrap pr-3">{targetKindLabel(a.targetKind)}</td>
+        <td className="whitespace-nowrap pr-3">{a.producer.replace("run-analysis@", "v")}</td>
+        <td className="pr-3">{displayModelName(a.model ?? a.agent ?? "")}</td>
+        <td className={`pr-3 ${statusTone(a.status)}`}>{a.status}</td>
+        <td className="whitespace-nowrap py-1"><span className="inline-flex items-center gap-2"><Link className={buttonVariants({ size: "sm" })} href={`/benchmarks/analyses/${a.analysisId}`}>Open</Link><AnalysisDeleteMenu analysis={a} onDeleted={onDeleted} /></span></td>
+      </tr>)}</tbody>
+    </table></div>
+    {hasMore ? <div className="mt-2"><Button size="sm" disabled={loadingMore} onClick={onLoadMore}>{loadingMore ? "Loading…" : "Load more"}</Button></div> : null}
+  </details>;
 }
 
 /** Every analysis of one run: choose the one shown, open it, or delete it. */
@@ -717,6 +760,35 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     queryFn: ({ signal }: { signal: AbortSignal }) => fetchAnalyses(c.target!, signal, true),
     enabled: workspace === "analysis" && c.target !== undefined,
   })) });
+  const benchmarkHistoryKey = benchmarkAnalysesKey(identity.userId, source);
+  const benchmarkHistory = useInfiniteQuery({
+    queryKey: benchmarkHistoryKey,
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) => fetchBenchmarkAnalyses(source, { limit: BENCHMARK_ANALYSES_PAGE + 1, before: pageParam }, signal),
+    getNextPageParam: (lastPage) => lastPage.length > BENCHMARK_ANALYSES_PAGE ? analysisCursor(lastPage[BENCHMARK_ANALYSES_PAGE - 1]) : undefined,
+    enabled: workspace === "analysis",
+  });
+  const benchmarkAnalyses = useMemo(() => {
+    const seen = new Set<string>();
+    const items: Analysis[] = [];
+    for (const page of benchmarkHistory.data?.pages ?? []) {
+      for (const entry of page.slice(0, BENCHMARK_ANALYSES_PAGE)) {
+        if (seen.has(entry.analysisId)) continue;
+        seen.add(entry.analysisId);
+        items.push(entry);
+      }
+    }
+    return items;
+  }, [benchmarkHistory.data]);
+  useLiveSubjects(
+    workspace === "analysis"
+      ? [
+          liveSubject.user(identity.userId),
+          ...benchmarkAnalyses.filter((entry) => entry.status === "queued").map((entry) => liveSubject.analysis(entry.analysisId)),
+        ]
+      : [],
+    benchmarkHistoryKey,
+  );
   const savedComparisons = [...new Map(histories.flatMap((h) => (h.data ?? []).filter((a) => a.targetKind === "comparison").map((a) => [a.analysisId, a] as const))).values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const launchable = chosen.filter((candidate): candidate is Candidate & { target: AnalysisTarget } => candidate.launchable && candidate.target !== undefined);
   const launch = useMutation({
@@ -859,6 +931,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
       <p className="text-xs text-muted">This saved comparison keeps its original source reports and baseline. Selection changes above do not alter it.</p>
     </div> : null}
     {workspace === "analysis" ? <ComparisonVerdicts groupIds={chosen.flatMap((c) => c.target?.kind === "run_group" ? [c.target.groupId] : [])} /> : null}
+    {workspace === "analysis" ? <BenchmarkAnalysesList analyses={benchmarkAnalyses} hasMore={Boolean(benchmarkHistory.hasNextPage)} loadingMore={benchmarkHistory.isFetchingNextPage} onLoadMore={() => void benchmarkHistory.fetchNextPage()} onDeleted={dismissDeletedAnalyses} /> : null}
     {workspace === "analysis" && savedComparisons.length ? <details><summary>Saved comparisons ({savedComparisons.length})</summary><ul>{savedComparisons.map((a) => <li key={a.analysisId} className="flex flex-wrap items-center gap-2"><Link className="text-accent underline" href={`/benchmarks/analyses/${a.analysisId}`}>{new Date(a.createdAt).toLocaleString()} · {a.status} · {a.analysisId.slice(0, 8)}</Link><AnalysisDeleteMenu analysis={a} onDeleted={dismissDeletedComparison} /></li>)}</ul></details> : null}
     {options.data?.refusal === "not_picked" ? <p className="text-sm text-muted"><PickYourOwnLink label="analysis" plugin={options.data.plugin} />. Existing reports remain readable.</p> : options.data?.refusal ? <p className="text-sm text-muted">Analysis launch: {options.data.refusal.replaceAll("_", " ")}. Existing reports remain readable.</p> : null}
     {modelFallback ? <p role="status" className="text-sm text-muted">{modelFallback}</p> : null}

@@ -35844,7 +35844,7 @@
     },
     "/analyses": {
       "get": {
-        "description": "One target's analyses the caller may read, newest first (the newest *limit* when\ngiven); for jobs, every analysis that read any of them.",
+        "description": "One target's or benchmark's analyses the caller may read, newest first.",
         "operationId": "listTargetAnalyses",
         "parameters": [
           {
@@ -35908,6 +35908,44 @@
             }
           },
           {
+            "description": "A published dataset",
+            "in": "query",
+            "name": "dataset_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A published dataset",
+              "title": "Dataset Id"
+            }
+          },
+          {
+            "description": "A custom benchmark",
+            "in": "query",
+            "name": "custom_benchmark_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A custom benchmark",
+              "title": "Custom Benchmark Id"
+            }
+          },
+          {
             "in": "query",
             "name": "limit",
             "required": false,
@@ -35922,6 +35960,24 @@
                 }
               ],
               "title": "Limit"
+            }
+          },
+          {
+            "description": "Cursor '<created_at>|<analysis_id>' from a previous page",
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Cursor '<created_at>|<analysis_id>' from a previous page",
+              "title": "Before"
             }
           },
           {
@@ -35961,7 +36017,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "A target's published analyses, newest first",
+        "summary": "A target's or benchmark's published analyses, newest first",
         "tags": [
           "datasets"
         ]

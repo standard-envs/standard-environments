@@ -98,6 +98,7 @@ vi.mock("@/data/improvement-issues", async (importOriginal) => {
 vi.mock("@/data/analyses-client", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/data/analyses-client")>(),
   fetchAnalyses: vi.fn(async (target) => [{ analysisId: target.groupId, status: "ready", agent: "codex", producer: "run-analysis@0.4.0", createdAt: "2026-10-12T12:00:00Z" }]),
+  fetchBenchmarkAnalyses: vi.fn(async () => []),
   // A ready analysis always names its entry file (`AnalysisDetail.entryFile`).
   fetchAnalysis: vi.fn(async () => ({ entryFile: "SUMMARY.md", files: [{ path: "SUMMARY.md" }, { path: "metrics.json" }] })),
   fetchAnalysisLaunchOptions: vi.fn(async () => ({ refusal: null })),
