@@ -376,11 +376,19 @@ async def test_dataset_list_fallback_applies_shared_mask_to_recalculation(
 async def test_private_job_evidence_withholds_the_group_summary(
     session, users, private_job_config
 ) -> None:
-    """Job-level privacy applies even when its Trial.owner_only bit is false."""
+    """Making a job private after its group's row is stored asks for the group again,
+    and the new row withholds it even though its Trial.owner_only bit is false."""
     group, _task, source_job, source, _voids = await _group_with_local_source(
         session, rewards=(0.99,), void_count=0
     )
     source.owner_only = False
+    await session.flush()
+    await drain_group_asks(session)
+    visible = await _row(session, group.group_id)
+    assert visible.trial_data_visible is True
+    assert visible.summary["retained_metrics"] is not None
+    assert visible.detail["children"][0]["outcomes"] is not None
+
     source_job.harbor_job_config = {
         **source_job.harbor_job_config,
         **private_job_config,
