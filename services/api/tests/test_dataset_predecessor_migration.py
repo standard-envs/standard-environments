@@ -12,7 +12,7 @@ from test_migrations import _alembic_config
 from ge_api.testing import temporary_migrated_database
 from ge_core.ports.identity import Role
 
-BASE = "a42c9d3b761e"
+BASE = "c17a6f4b92de"
 PIN = "e63b5d8c41a9"
 DIGEST = "sha256:" + "f" * 64
 
