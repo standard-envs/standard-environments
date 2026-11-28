@@ -1267,9 +1267,7 @@ async def test_pause_on_purged_dataset_group_stores_shared_projection(
     job.purged_at = datetime.now(UTC)
     await session.flush()
 
-    paused = await client.post(
-        f"/run-groups/{group_id}/pause", headers=as_user(USER)
-    )
+    paused = await client.post(f"/run-groups/{group_id}/pause", headers=as_user(USER))
     assert paused.status_code == 200, paused.text
     assert paused.json()["trial_data_visible"] is False
     assert paused.json()["progress"]["queued_count"] is None
