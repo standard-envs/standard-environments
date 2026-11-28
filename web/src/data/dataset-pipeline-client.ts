@@ -171,6 +171,8 @@ export class DatasetPipelineRequestError extends Error {
   }
 }
 
+/** The error a failed request raises: the API's detail, its reasons or code, and the run
+ * it names when it names one; a body that is not the error shape reports the status. */
 function requestError(payload: unknown, status: number): DatasetPipelineRequestError {
   const parsed = errorWireSchema.safeParse(payload);
   if (!parsed.success) {
