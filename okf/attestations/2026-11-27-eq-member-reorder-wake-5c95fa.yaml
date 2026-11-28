@@ -55,3 +55,17 @@
   status: pass
   method: "re-read the same comparison_definition passage at 478-492 after review thread 68-CZM, and replaced the 'an order already in place sends none' clause with the gap case the UPDATE actually matches; no other row was read"
   details: "a save that writes no ordinal sends none, but one closing a gap a task deletion left does"
+- note: "okf/architectures/live-events.md"
+  by: "deepseek/eq-member-reorder-wake"
+  at: "2026-11-28T01:53:17.572340Z"
+  kind: reread
+  status: pass
+  method: "re-read the same comparison_definition clause at 478-492 after review thread 68-1ha, and made it say a save wakes on a drop or on a written ordinal; no other row was read"
+  details: "a save that neither drops nor writes an ordinal sends none; a drop wakes even when no survivor moves"
+- note: "okf/architectures/live-events.md"
+  by: "deepseek/eq-member-reorder-wake"
+  at: "2026-11-28T03:58:30.299787Z"
+  kind: reread
+  status: pass
+  method: "Resolved the rebase conflict in the same comparison_definition paragraph against _rewrite_members' one ordinal UPDATE and the drop/reorder tests, keeping main's detail-tab, REST-access and private-save sentences beside the branch's wake rule; no other row of the note was read"
+  details: "the wake rule keeps both halves, a drop or a written ordinal, and main's recipient-subject detail sentences are unchanged"
