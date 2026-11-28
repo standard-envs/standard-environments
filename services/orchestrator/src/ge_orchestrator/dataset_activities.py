@@ -1181,19 +1181,28 @@ class DatasetActivities:
         if snapshot_parent is not None:
             await asyncio.to_thread(snapshot_parent.mkdir, parents=True, exist_ok=True)
         default_limits = ImportLimits.from_settings(self._settings)
+        predecessor = PredecessorCheckingPublisher(
+            publisher=publisher,
+            sessions=lambda: session_scope(self._settings),
+            storage=storage,
+            limits=default_limits,
+            run=context.run,
+            replay=replay,
+        )
         importer = HarborDatasetImporter(
             principal=principal,
             reader=LocalManifestReader(),
-            publisher=PredecessorCheckingPublisher(
-                publisher=publisher,
-                sessions=lambda: session_scope(self._settings),
-                storage=storage,
-                limits=default_limits,
-                run=context.run,
-                replay=replay,
-            ),
+            publisher=predecessor,
             limits=default_limits.for_curated_dataset(context.definition.task_count),
             snapshot_parent=snapshot_parent,
+            prepare_reuse=(
+                functools.partial(
+                    predecessor.prepare_reuse,
+                    taxonomy_required=taxonomy_report is not None,
+                )
+                if getattr(self._settings, "dataset_reuse_predecessor", False)
+                else None
+            ),
         )
         report = await importer.import_harbor_dataset(
             ManifestLocation(root=context.envelope_root),

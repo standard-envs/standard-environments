@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -18,12 +19,15 @@ import rfc8785
 import sqlalchemy as sa
 from harbor_dataset_test_support import (
     PublisherFactory,
+    ReviewedComponent,
     publisher_for_session,
     read_canonical_projection,
     session_scope_for,
     validated_import,
     write_n_task_fixture,
 )
+from harbor_dataset_test_support import canonical_app_fixture as canonical_app_fixture
+from harbor_dataset_test_support import canonical_app_import as canonical_app_import
 from harbor_dataset_test_support import canonical_fixture as canonical_fixture
 from harbor_dataset_test_support import canonical_import as canonical_import
 from harbor_dataset_test_support import (
@@ -33,6 +37,9 @@ from harbor_dataset_test_support import (
     canonical_two_task_import as canonical_two_task_import,
 )
 from harbor_dataset_test_support import publisher_factory as publisher_factory
+from harbor_dataset_test_support import (
+    reviewed_canonical_component as reviewed_canonical_component,
+)
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from temporalio.exceptions import ApplicationError
 
@@ -401,6 +408,7 @@ async def test_unverified_candidate_records_full_path(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     failure: str,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """The full target can publish when the candidate cannot be verified."""
     base = _release(canonical_import, "1.0.0")
@@ -439,7 +447,20 @@ async def test_unverified_candidate_records_full_path(
             side_effect=AssertionError("oversized predecessor opened")
         )
         monkeypatch.setattr(storage, "open_reader", blocked_reader)
-    assert (await wrapper.publish(target)).status == "accepted"
+    with caplog.at_level(logging.INFO, logger="temporalio.activity"):
+        assert (await wrapper.publish(target)).status == "accepted"
+    [entry] = [
+        record
+        for record in caplog.records
+        if record.getMessage().startswith("dataset_publish_predecessor_ineligible ")
+    ]
+    if failure == "io-error":
+        assert entry.levelno == logging.WARNING
+        assert "reason=OSError" in entry.getMessage()
+        assert entry.exc_info and isinstance(entry.exc_info[1], OSError)
+    else:
+        assert entry.levelno == logging.INFO
+        assert not entry.exc_info
     if failure == "oversized":
         blocked_reader.assert_not_called()
     recorded = await _persisted_run(scope, run_id)
@@ -480,3 +501,75 @@ async def test_predecessor_created_at_run_cutoff_is_ineligible(
         None,
         None,
     )
+
+
+@pytest.mark.parametrize(
+    "app_case",
+    [
+        pytest.param("target", id="app-bearing-target"),
+        pytest.param("predecessor", id="app-bearing-predecessor"),
+    ],
+)
+async def test_app_bearing_target_or_predecessor_records_full_path(
+    session: AsyncSession,
+    users: dict[str, str],
+    canonical_import: ValidatedDatasetImport,
+    canonical_app_import: ValidatedDatasetImport,
+    reviewed_canonical_component: ReviewedComponent,
+    publisher_factory: PublisherFactory,
+    tmp_path: Path,
+    app_case: str,
+) -> None:
+    """Either app-bearing side prevents pinning an otherwise compatible release."""
+    app_import = canonical_app_import
+    plain_import = canonical_import
+    predecessor = _release(
+        app_import if app_case == "predecessor" else plain_import, "1.0.0"
+    )
+    target = _release(app_import if app_case == "target" else plain_import, "1.0.1")
+    assert bool(predecessor.manifest.apps) is (app_case == "predecessor")
+    assert bool(target.manifest.apps) is (app_case == "target")
+
+    storage = LocalFileStorage(tmp_path / app_case)
+    assert (await publisher_factory(storage).publish(predecessor)).status == "accepted"
+    registered = await session.scalar(
+        sa.select(CanonicalDatasetPublication).where(
+            CanonicalDatasetPublication.manifest_digest == predecessor.manifest_digest
+        )
+    )
+    assert registered is not None
+    assert registered.name == target.manifest.dataset.name
+    assert registered.source_upstream == target.manifest.provenance.upstream
+    assert registered.version == "1.0.0" < target.manifest.dataset.version
+    assert (
+        registered.manifest_format,
+        registered.converter_name,
+        registered.converter_version,
+        registered.converter_source_commit,
+        registered.converter_mapping_digest,
+        registered.harbor_version,
+        registered.harbor_source_commit,
+    ) == (
+        target.manifest.format_version,
+        target.manifest.converter.name,
+        target.manifest.converter.version,
+        target.manifest.converter.source_commit,
+        target.manifest.converter.mapping_digest,
+        target.manifest.harbor.version,
+        target.manifest.harbor.source_commit,
+    )
+
+    run = await _new_run(session, users["admin"], target.manifest_digest)
+    assert registered.created_at < run.created_at
+    scope = session_scope_for(session)
+    wrapper = PredecessorCheckingPublisher(
+        publisher_factory(storage), scope, storage, ImportLimits(), run
+    )
+    assert (await wrapper.publish(target)).status == "accepted"
+
+    stored = await _persisted_run(scope, run.run_id)
+    assert (
+        stored.reuse_base_decided,
+        stored.reuse_base_dataset_id,
+        stored.reuse_base_manifest_digest,
+    ) == (True, None, None)

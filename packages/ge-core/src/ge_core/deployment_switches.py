@@ -281,6 +281,13 @@ DEPLOYMENT_SWITCHES: tuple[DeploymentSwitch, ...] = (
     ),
     DeploymentSwitch(
         "api",
+        "dataset_reuse_predecessor",
+        "reuse of verified predecessor objects on the dataset worker",
+        SwitchIntent.OFF,
+        reason="initial rollout retains the full publication path in every deployment",
+    ),
+    DeploymentSwitch(
+        "api",
         "database_echo",
         "SQL echo",
         SwitchIntent.OFF,

@@ -126,21 +126,19 @@ from ge_api.services.harbor_dataset_import import (
     ImportReport,
     ValidatedDatasetImport,
     ValidatedObjectSnapshot,
+    ValidatedSparseTask,
+    taxonomy_evidence_expectation,
     tree_file_total,
 )
 from ge_api.services.ingest import ManifestEntry, dataset_content_hash
 from ge_api.services.score_projection import project_then_mark
-from ge_core.layer_manifest import MAX_LAYER_MANIFEST_BYTES
+from ge_core.layer_manifest import CONTENT_TYPE, MAX_LAYER_MANIFEST_BYTES
 from ge_core.models.catalog import ComponentKind, SecurityReviewState
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage, StoredObject
 from ge_core.publish_progress import end_pass, file_done, start_pass
-from ge_core.taxonomy_evidence import (
-    TaxonomyEvidenceError,
-    taxonomy_evidence_digest,
-    taxonomy_evidence_from_bundle,
-)
+from ge_core.taxonomy_evidence import TaxonomyEvidenceError
 
 SessionScope = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
@@ -285,34 +283,17 @@ def _legacy_content_hash(validated: ValidatedDatasetImport) -> str:
 def _taxonomy_evidence_expectations(
     validated: ValidatedDatasetImport,
 ) -> dict[str, tuple[str, str]]:
+    """Collect the evidence fingerprints expected by the admitted report."""
     dataset = validated.manifest.dataset
     expected: dict[str, tuple[str, str]] = {}
     for task in validated.tasks:
-        topology = task.record.topology
-        runtime_shape = [
-            ("environment_type", topology.environment_type),
-            ("verifier_environment_mode", topology.verifier_environment_mode),
-            ("step_count", str(topology.step_count)),
-        ]
-        if topology.dimensions:
-            runtime_shape.append(("dimensions", ",".join(topology.dimensions)))
-        evidence = taxonomy_evidence_from_bundle(
-            task.snapshot,
-            task_id=task.record.source_task_id,
-            benchmark_id=dataset.name,
-            title=task.record.harbor_name,
-            summary=dataset.description or "",
-            source_labels=(
-                ("dataset_name", dataset.name),
-                ("dataset_version", dataset.version),
-            ),
-            declared_tools=task.record.app_identities,
-            runtime_shape=runtime_shape,
-        )
-        expected[task.record.harbor_name] = (
-            task.record.source_task_id,
-            taxonomy_evidence_digest(evidence),
-        )
+        if isinstance(task, ValidatedSparseTask):
+            digest = task.taxonomy_digest
+            if digest is None:
+                raise TaxonomyEvidenceError("taxonomy_evidence_missing")
+        else:
+            digest = taxonomy_evidence_expectation(task.record, task.snapshot, dataset)
+        expected[task.record.harbor_name] = (task.record.source_task_id, digest)
     return expected
 
 
@@ -1025,14 +1006,32 @@ class PostgresDatasetPublisher:
             raise PublicationRefused("publication_conflict", kind="storage")
         prepared_tasks: list[PreparedBundle] = []
         dataset_metadata = validated.manifest.dataset.model_dump(mode="python")
+        layers = (
+            {item.digest: item for item in validated.manifest.objects}
+            if validated.sparse
+            else {}
+        )
         for task in validated.tasks:
-            prepared = await prepare_bundle(
-                self._storage,
-                task.snapshot,
-                layered=True,
-                dataset=dataset_metadata,
-                dataset_id=validated.manifest.dataset.name,
-            )
+            if isinstance(task, ValidatedSparseTask):
+                layer = layers[task.record.bundle_manifest_digest]
+                prepared = PreparedBundle(
+                    metadata=task.metadata,
+                    digest=task.record.bundle_digest,
+                    stored=StoredObject(
+                        digest=layer.digest,
+                        size_bytes=layer.size_bytes,
+                        content_type=CONTENT_TYPE,
+                    ),
+                    catalog_dataset_id=validated.manifest.dataset.name,
+                )
+            else:
+                prepared = await prepare_bundle(
+                    self._storage,
+                    task.snapshot,
+                    layered=True,
+                    dataset=dataset_metadata,
+                    dataset_id=validated.manifest.dataset.name,
+                )
             _require_receipt(prepared.digest, task.record.bundle_digest)
             _require_receipt(
                 prepared.archive_digest, task.record.bundle_manifest_digest
@@ -1123,8 +1122,15 @@ class PostgresDatasetPublisher:
         the question is what is retrievable now, not what we believe we sent.
         """
         digests = [record.digest for record in validated.manifest.objects]
+        dataset = validated.manifest.dataset
+        start_pass(
+            "declared_objects_check",
+            f"{dataset.name}@{dataset.version}",
+            files=len(digests),
+        )
         if not await self._storage.all_exist(digests):
             raise PublicationRefused("publication_conflict", kind="storage")
+        end_pass()
 
     async def _publish_locked(
         self,
@@ -1454,6 +1460,10 @@ class PostgresDatasetPublisher:
         self.publish_reached = True
         try:
             initial = await self.precheck(validated)
+            dataset = validated.manifest.dataset
+            name = f"{dataset.name}@{dataset.version}"
+            if validated.sparse and (initial.duplicate or initial.metadata_updated):
+                await self._require_declared_objects_present(validated)
             if initial.duplicate:
                 return await self.record_terminal(
                     self._report(
@@ -1465,15 +1475,12 @@ class PostgresDatasetPublisher:
                 )
             if initial.metadata_updated:
                 return await self._publish_license_update(validated)
-            dataset = validated.manifest.dataset
-            name = f"{dataset.name}@{dataset.version}"
-            files = tree_file_total(validated.manifest) + len(validated.objects)
+            files = len(validated.objects)
+            if not validated.sparse:
+                files += tree_file_total(validated.manifest)
             start_pass("object_upload", name, files=files)
             uploaded = await self.upload(validated, initial)
-            declared = len(validated.manifest.objects)
-            start_pass("declared_objects_check", name, files=declared)
             await self._require_declared_objects_present(validated)
-            end_pass()
             async with self._session_scope() as session:
                 await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
                 await _lock_publication_identities(session, validated)
