@@ -169,6 +169,7 @@ async def test_a_shared_reader_gets_only_the_withheld_lineage_marker(
         "limit": 50,
         "next_cursor": None,
         "trial_data_visible": False,
+        "has_analyzable_inputs": False,
     }
     allowed = await client.get(path, headers=as_user(USER))
     assert allowed.status_code == 200, allowed.text
@@ -192,6 +193,7 @@ async def test_readable_empty_lineage_stays_visible_with_zero_total(
         "limit": 50,
         "next_cursor": None,
         "trial_data_visible": True,
+        "has_analyzable_inputs": True,
     }
 
 

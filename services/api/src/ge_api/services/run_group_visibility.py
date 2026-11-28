@@ -412,6 +412,18 @@ async def group_holds_private_evidence(session: AsyncSession, group_id: UUID) ->
     )
 
 
+async def group_has_analyzable_inputs(session: AsyncSession, group_id: UUID) -> bool:
+    """Whether *group_id* is analyzable: false when it has executions and every job
+    is purged (nothing remains to launch an analysis over)."""
+    any_exec = sa.exists().where(RunGroupAttemptExecution.group_id == group_id)
+    unpurged = sa.exists().where(
+        RunGroupAttemptExecution.group_id == group_id,
+        JobSubmission.job_id == RunGroupAttemptExecution.job_id,
+        JobSubmission.purged_at.is_(None),
+    )
+    return not bool(await session.scalar(sa.select(sa.and_(any_exec, ~unpurged))))
+
+
 def shared_analysis(principal: Principal) -> sa.ColumnElement[bool]:
     """A report is shared through its group while the reader can open the group's
     trials, or when every execution job it names is shared with them."""

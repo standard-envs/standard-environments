@@ -316,6 +316,7 @@ const lineagePageWireSchema = z.object({
   // (`services/api/src/ge_api/services/run_group_retries.py:1401-1402`, `routers/run_groups.py:1081-1086`),
   // so no trial-derived items ever reach this schema without the marker.
   trial_data_visible: z.boolean().optional().default(true),
+  has_analyzable_inputs: z.boolean().optional(),
 });
 
 const operatorRetryWireSchema = z.object({
@@ -647,6 +648,7 @@ export interface RunGroupLineagePage {
   readonly limit: number;
   readonly nextCursor: string | null;
   readonly trialDataVisible: boolean;
+  readonly hasAnalyzableInputs: boolean;
 }
 
 export interface RunGroupOperatorRetryResult {
@@ -1155,6 +1157,7 @@ export async function fetchRunGroupLineage(
     limit: wire.limit,
     nextCursor: wire.next_cursor,
     trialDataVisible: wire.trial_data_visible,
+    hasAnalyzableInputs: wire.has_analyzable_inputs ?? wire.trial_data_visible,
   };
 }
 

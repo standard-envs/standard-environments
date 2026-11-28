@@ -609,3 +609,48 @@ it("subscribes stored withheld rows to run_group live events while REST is pendi
   expect(streamSubjects()).toContain(SUBJECT);
   view.unmount();
 });
+
+it("offers no Analyze on a withheld controller row when every job is purged", async () => {
+  installFakeEventSource();
+  const fetch = vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/run-groups?")) {
+      return Promise.resolve(pageOf([groupWire({
+        dataset_id: null,
+        custom_benchmark_id: SOURCE.id,
+        trial_data_visible: false,
+        children: [],
+        progress: { queued_count: null, running_count: null, terminal_count: null, succeeded_count: null, failed_count: null, cancelled_count: null },
+      })]));
+    }
+    if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
+      return Promise.resolve(json(groupWire({
+        dataset_id: null,
+        custom_benchmark_id: SOURCE.id,
+        trial_data_visible: false,
+        children: [],
+        progress: { queued_count: null, running_count: null, terminal_count: null, succeeded_count: null, failed_count: null, cancelled_count: null },
+      })));
+    }
+    if (url.endsWith("/retry-state")) {
+      return Promise.resolve(json(retryStateWire({ retryable_count: 1, retryable_estimated_usd: "0.25" })));
+    }
+    if (url.includes("/lineage?")) {
+      return Promise.resolve(json(lineagePage({ items: [], total: 1, trial_data_visible: true, has_analyzable_inputs: false })));
+    }
+    if (url === apiUrl("/analyses/launch-options")) {
+      return Promise.resolve(json({ plugin: "run-analysis", version: "0.1.0", targets: ["run_group"], refusal: null }));
+    }
+    if (url.startsWith(apiUrl("/analyses?"))) {
+      return Promise.resolve(json([]));
+    }
+    return Promise.resolve(json({}));
+  });
+  vi.stubGlobal("fetch", fetch);
+  const { Wrapper } = liveWrapper();
+  render(<Wrapper><RunGroupsTable devUserId={VIEWER} source={SOURCE} initialGroupId={GROUP_ID} /></Wrapper>);
+
+  expect(await screen.findByText("No retained execution lineage.")).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Retry failed" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "SE analyze" })).toBeNull();
+});

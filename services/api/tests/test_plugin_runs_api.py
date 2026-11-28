@@ -11,6 +11,7 @@ import zipfile
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -2510,21 +2511,99 @@ async def test_plugin_runs_and_conversations_cursor_breaks_tied_timestamps_by_id
 async def test_submitter_launches_analysis_on_own_group_with_purged_job(
     client, session, users
 ) -> None:
-    """A non-admin submitter with one purged job may launch a run-group analysis."""
-    from test_analysis_input_privacy import _shared_group
-    from test_custom_benchmark_rounds_api import STRANGER
+    """A non-admin submitter with part of the group purged may launch a run-group
+    analysis."""
+    from datetime import UTC, datetime
+
+    from run_groups_api_support import USER
+    from test_custom_benchmark_rounds_api import ADMIN, STRANGER
+    from test_custom_benchmark_rounds_api import _benchmark as _custom_benchmark
+    from test_custom_benchmark_rounds_api import _group as _custom_group
+    from test_group_void_rerun import _shared_job
+
+    from ge_core.models.task import TaskVisibility
 
     await _set_up(client)
     await _own_pick(client, STRANGER)
-    group_id, job_id = await _shared_group(session)
-    await _purge(session, job_id)
+    benchmark, tasks = await _custom_benchmark(session, count=2)
+    benchmark.visibility = "public"
+    benchmark.published_at = datetime.now(UTC)
+    benchmark.published_by = ADMIN
+    tasks[0].visibility = TaskVisibility.BENCHMARK
+    tasks[1].visibility = TaskVisibility.BENCHMARK
+    group = await _custom_group(session, benchmark, tasks, submitted_by=USER)
+    purged_job, _, _, _ = await _shared_job(
+        session, group, tasks[0], rewards=(0.5,), voids=0
+    )
+    _live_job, _, _, _ = await _shared_job(
+        session, group, tasks[1], rewards=(0.7,), voids=0
+    )
+    await session.commit()
+    group_id = group.group_id
+    await _purge(session, purged_job.job_id)
 
     refused = await _launch(client, user=STRANGER, group_id=group_id)
     assert refused.status_code == 404, refused.text
 
+    lineage = await client.get(
+        f"/run-groups/{group_id}/lineage", headers=as_user(OWNER)
+    )
+    assert lineage.status_code == 200, lineage.text
+    assert lineage.json()["has_analyzable_inputs"] is True
+
     launched = await _launch(client, user=OWNER, group_id=group_id)
 
     assert launched.status_code == 201, launched.text
+
+
+async def test_submitter_launch_is_refused_over_all_purged_group(
+    client, session, users, tmp_path: Path
+) -> None:
+    """A controller's group whose every job is purged launches no empty analysis, while
+    existing reports stay readable and an in-flight report upload still succeeds."""
+    from test_analyses_api import GZIP, _report
+    from test_analysis_input_privacy import _shared_group
+
+    await _set_up(client)
+    group_id, job_id = await _shared_group(session)
+    published = await client.post(
+        f"/analyses?group_id={group_id}&producer=run-analysis",
+        content=_report(tmp_path / "existing"),
+        headers={**as_user(OWNER), **GZIP},
+    )
+    assert published.status_code == 201, published.text
+    existing_id = published.json()["analysis_id"]
+
+    await _purge(session, job_id)
+    before = await _counts(session)
+
+    lineage = await client.get(
+        f"/run-groups/{group_id}/lineage", headers=as_user(OWNER)
+    )
+    assert lineage.status_code == 200, lineage.text
+    assert lineage.json()["has_analyzable_inputs"] is False
+
+    refused = await _launch(client, user=OWNER, group_id=group_id)
+
+    assert refused.status_code == 404, refused.text
+    assert refused.json()["detail"] == {
+        "code": "target_missing",
+        "message": f"no run group {group_id}",
+    }
+    assert await _counts(session) == before
+
+    listed = await client.get(f"/analyses?group_id={group_id}", headers=as_user(OWNER))
+    assert listed.status_code == 200, listed.text
+    assert [row["analysis_id"] for row in listed.json()] == [existing_id]
+    opened = await client.get(f"/analyses/{existing_id}", headers=as_user(OWNER))
+    assert opened.status_code == 200, opened.text
+
+    inflight = await client.post(
+        f"/analyses?group_id={group_id}&producer=run-analysis",
+        content=_report(tmp_path / "inflight"),
+        headers={**as_user(OWNER), **GZIP},
+    )
+    assert inflight.status_code == 201, inflight.text
 
 
 async def test_submitter_launch_is_refused_over_another_accounts_owner_only_trial(

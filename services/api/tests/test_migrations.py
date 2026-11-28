@@ -7191,3 +7191,153 @@ def test_trialless_group_visibility_asks_backfills_existing_summaries(
         finally:
             command.upgrade(config, "head")
             engine.dispose()
+
+
+def test_75f64c52890d_batch_triggers_queue_trialless_group(
+    database_url: str,
+) -> None:
+    """75f64c52890d's batch triggers queue a trial-less group on task_run_returns and
+    custom_benchmark_tasks changes."""
+    with temporary_migrated_database(database_url, purpose="trialless-batch") as url:
+        config = _alembic_config(url)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        digest = "sha256:" + "b" * 64
+        parent_digest = "sha256:" + "c" * 64
+        fork_task = uuid4()
+        parent_task = uuid4()
+        group_benchmark = uuid4()
+        other_benchmark = uuid4()
+        trialless_group = uuid4()
+        trialless_job = uuid4()
+        slot_id = uuid4()
+        try:
+            command.downgrade(config, "b4d81f3c6e27")
+            with engine.begin() as connection:
+                for stmt, params in (
+                    (
+                        "INSERT INTO users (user_id, role) VALUES (:u, 'contributor')",
+                        {"u": "mig-tl-batch"},
+                    ),
+                    (
+                        "INSERT INTO tasks (task_id, org, name, version, digest, "
+                        "state, provenance, contributor_id, title) VALUES "
+                        "(:t, 'mig', 'tl-fork', 1, :d, 'draft'::review_state, "
+                        "'benchmark_reference'::task_provenance, :u, 'TL Fork')",
+                        {"t": fork_task, "d": digest, "u": "mig-tl-batch"},
+                    ),
+                    (
+                        "INSERT INTO tasks (task_id, org, name, version, digest, "
+                        "state, provenance, contributor_id, title) VALUES "
+                        "(:t, 'mig', 'tl-parent', 1, :d, 'draft'::review_state, "
+                        "'benchmark_reference'::task_provenance, :u, 'TL Parent')",
+                        {"t": parent_task, "d": parent_digest, "u": "mig-tl-batch"},
+                    ),
+                    (
+                        "INSERT INTO custom_benchmarks (benchmark_id, owner_id, "
+                        "name, domain_keys, capability_keys, taxonomy_version) "
+                        "VALUES (:b, :u, 'mig-tl-group', '{software_computing}', "
+                        "'{coding_software_maintenance}', 'v1')",
+                        {"b": group_benchmark, "u": "mig-tl-batch"},
+                    ),
+                    (
+                        "INSERT INTO custom_benchmarks (benchmark_id, owner_id, "
+                        "name, domain_keys, capability_keys, taxonomy_version) "
+                        "VALUES (:b, :u, 'mig-tl-other', '{software_computing}', "
+                        "'{coding_software_maintenance}', 'v1')",
+                        {"b": other_benchmark, "u": "mig-tl-batch"},
+                    ),
+                    (
+                        "INSERT INTO job_submissions (job_id, kind, status, "
+                        "environment, harbor_job_config, task_id) "
+                        "VALUES (:j, 'harbor_run', 'pending', 'docker', '{}', :t)",
+                        {"j": trialless_job, "t": fork_task},
+                    ),
+                    (
+                        "INSERT INTO run_groups (group_id, custom_benchmark_id, "
+                        "dataset_manifest_digest, submitted_by, idempotency_key, "
+                        "request_digest, task_set_digest, n_attempts, "
+                        "selected_task_count, target_count, planned_trial_count, "
+                        "retry_max_retries, retry_spend_ceiling_usd, environment) "
+                        "VALUES (:g, :b, :d, 'mig-tl-batch', 'k-tl-b', :d, :d, "
+                        "1, 1, 1, 1, 0, 0, 'docker')",
+                        {"g": trialless_group, "b": group_benchmark, "d": digest},
+                    ),
+                    (
+                        "INSERT INTO run_group_tasks (group_id, ordinal, "
+                        "task_id, task_digest, archive_digest) VALUES "
+                        "(:g, 0, :t, :d, :d)",
+                        {"g": trialless_group, "t": fork_task, "d": digest},
+                    ),
+                    (
+                        "INSERT INTO run_group_targets (group_id, ordinal, "
+                        "harness) VALUES (:g, 0, 'nop')",
+                        {"g": trialless_group},
+                    ),
+                    (
+                        "INSERT INTO run_group_sample_ordinals (group_id, "
+                        "sample_ordinal, n_attempts) VALUES (:g, 0, 1)",
+                        {"g": trialless_group},
+                    ),
+                    (
+                        "INSERT INTO run_group_jobs (job_id, group_id, task_id) "
+                        "VALUES (:j, :g, :t)",
+                        {"j": trialless_job, "g": trialless_group, "t": fork_task},
+                    ),
+                    (
+                        "INSERT INTO run_group_attempt_slots (slot_id, "
+                        "group_id, task_id, target_ordinal, sample_ordinal) "
+                        "VALUES (:s, :g, :t, 0, 0)",
+                        {"s": slot_id, "g": trialless_group, "t": fork_task},
+                    ),
+                    (
+                        "INSERT INTO run_group_attempt_executions (slot_id, "
+                        "attempt_number, group_id, task_id, job_id) VALUES "
+                        "(:s, 0, :g, :t, :j)",
+                        {
+                            "s": slot_id,
+                            "g": trialless_group,
+                            "t": fork_task,
+                            "j": trialless_job,
+                        },
+                    ),
+                ):
+                    connection.execute(sa.text(stmt), params)
+
+            command.upgrade(config, "75f64c52890d")
+            with engine.begin() as connection:
+                connection.execute(sa.text("DELETE FROM run_group_summary_asks"))
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO task_run_returns (fork_task_id, parent_task_id, "
+                        "fork_digest, parent_org, parent_name, parent_version) "
+                        "VALUES (:f, :p, :d, 'mig', 'tl-parent', 1)"
+                    ),
+                    {"f": fork_task, "p": parent_task, "d": digest},
+                )
+            with engine.connect() as connection:
+                asks = set(
+                    connection.execute(
+                        sa.text("SELECT group_id FROM run_group_summary_asks")
+                    ).scalars()
+                )
+            assert asks == {trialless_group}
+
+            with engine.begin() as connection:
+                connection.execute(sa.text("DELETE FROM run_group_summary_asks"))
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO custom_benchmark_tasks (benchmark_id, ordinal, "
+                        "task_id, task_digest) VALUES (:b, 0, :t, :d)"
+                    ),
+                    {"b": other_benchmark, "t": fork_task, "d": digest},
+                )
+            with engine.connect() as connection:
+                asks = set(
+                    connection.execute(
+                        sa.text("SELECT group_id FROM run_group_summary_asks")
+                    ).scalars()
+                )
+            assert asks == {trialless_group}
+        finally:
+            command.upgrade(config, "head")
+            engine.dispose()

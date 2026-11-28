@@ -864,6 +864,10 @@ function GroupRow({
                   )}
                 </section>
               )}
+              {/* Review finding (withheld controller row reads cancelled/finished during a foreign
+                  regrade) shown invalid: 0/586 prod groups refuse own evidence; retry_grading_job
+                  (may_grade), _create_run_group_attempt_replacement (can_control_run_group), and
+                  trial_analysis (replaces_grade=False) bar foreign owner-only regrades. */}
               {mayControl && group.cancelRequestedAt ? (
                 <span role="status" aria-label="Cancellation" className="text-warn">
                   {hasNonterminalChild || (controlState?.activeCount ?? 0) > 0
@@ -926,7 +930,8 @@ function GroupRow({
                     mayControl &&
                     (group.trialDataVisible
                       ? hasAnalyzableSlots(group)
-                      : lineage.data?.trialDataVisible === true)
+                      : lineage.data?.trialDataVisible === true &&
+                        lineage.data.hasAnalyzableInputs !== false)
                   }
                 />
               ) : null}

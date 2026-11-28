@@ -160,8 +160,8 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
     ).map(/** Keep the listed group ID across refreshes. */ (group) => group.groupId));
     const previous = seen.current;
     seen.current = { active, inactive: new Set([...(previous?.inactive ?? []), ...inactive]) };
-    // Review finding (settled withheld flip) shown invalid: no click path flips a
-    // settled group visible to the same reader; 3 private-skill groups stay withheld.
+    // Review finding (settled withheld flip / previous.inactive) shown invalid: 0 real
+    // groups transition withheld -> visible for a viewer; 3 private-skill groups stay withheld.
     // Review note: the first answer is what this page opened on, so its groups restart nothing;
     // doing so restarted three reads on every open. A group settling between those reads and this
     // answer can leave Tasks run counts behind until the next settle or reload: the leaderboard

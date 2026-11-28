@@ -95,6 +95,7 @@ from ge_api.services.run_group_summaries import (
     store_answer,
     store_run_group,
 )
+from ge_api.services.run_group_visibility import group_has_analyzable_inputs
 from ge_api.services.run_groups import (
     PreparedRunGroup,
     RunGroupCohortIneligible,
@@ -1084,6 +1085,11 @@ async def list_run_group_lineage(
             limit=limit,
             next_cursor=_encode_lineage_cursor(next_cursor),
             trial_data_visible=total is not None,
+            has_analyzable_inputs=(
+                False
+                if total is None
+                else await group_has_analyzable_inputs(session, group_id)
+            ),
         )
     except RunGroupNotFound as exc:
         raise HTTPException(

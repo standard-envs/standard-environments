@@ -3802,7 +3802,8 @@ up its grant. An expanded controller row (`mayControl`) always loads `/retry-sta
 regardless of `trialDataVisible`, offers Pause, Resume, Cancel, Run again and paused/cancelling
 notices from controller authority and the group's own control state (`pausedAt`, `cancelRequestedAt`,
 `activeCount`, `pendingCount`), renders execution lineage whenever `lineage.data.trialDataVisible`
-is `true`, hides lineage cleanly on the documented refusal (`trial_data_visible: false`), and
+is `true`, enables `Analyze` on a withheld controller row only when `lineage.data.trialDataVisible`
+is `true` and `lineage.data.hasAnalyzableInputs` is not `false`, hides lineage cleanly on the documented refusal (`trial_data_visible: false`), and
 displays unexpected errors on both reads (treating only 404 on `/retry-state` as refusal).
 REST-listed withheld controller rows also show detail loading and error state (`needsDetail`).
 Non-controller rows that mount or flip to withheld (`!mayControl && !listed.trialDataVisible`, even
@@ -3812,10 +3813,10 @@ while a refused reader sees nothing.
 In REST fallback (`useRunGroups` and `useMembersRefreshOnSettle`), every row on the page keeps its
 `run_group:<id>` live subscription regardless of `trialDataVisible` until the group visibly settles.
 The REST retry-state read checks each contributor and returns 404 for unreadable evidence.
-A purge does not hide retry state, execution history or Analyze launches from the group's submitter
+A purge does not hide retry state or execution history from the group's submitter
 (`submitter_evidence_readable_for_retry` in `services/api/src/ge_api/services/run_group_visibility.py`,
 applying `trial_readable_to` and `job_visible_to` without a purge filter so foreign private
-regrades still hide from the submitter); admins bypass purge via `trial_visible_to` and
+regrades still hide from the submitter), and partially purged groups still allow Analyze launches, while groups whose every job is purged return `has_analyzable_inputs: false` on `/lineage` and refuse Analyze launches with 404 `target_missing` (`group_has_analyzable_inputs` in `resolve_target`); admins bypass purge via `trial_visible_to` and
 `_job_visible`, while other readers (including benchmark recipients on lineage) stay on
 `trial_data_visible_to_group_list`. Group detail keeps the purge rule and withholds the
 trial evidence; `_hidden_job_group_ids` short-circuits before joining `custom_benchmark_shares` when

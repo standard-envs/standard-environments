@@ -26168,6 +26168,11 @@
       "RunGroupLineagePage": {
         "description": "A page of lineage, with no execution data when trial evidence is withheld.",
         "properties": {
+          "has_analyzable_inputs": {
+            "default": true,
+            "title": "Has Analyzable Inputs",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/RunGroupAttemptExecutionRead"

@@ -33,6 +33,7 @@ from ge_api.db.tables import (
     PluginRoleSettings,
     PluginRunGatewayRoute,
     PluginSettings,
+    RunGroup,
     SkillOverlay,
     UserCredential,
     UserPluginPick,
@@ -71,6 +72,7 @@ from ge_api.services.jobs import (
     own_key_request_cost,
     validate_models_for_selected_credential,
 )
+from ge_api.services.run_group_visibility import group_has_analyzable_inputs
 from ge_api.services.task_tree import TaskFileNotFound
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services
@@ -1001,6 +1003,10 @@ async def launch_plugin_run(
         target = await resolve_target(session, spec, principal)
     except AnalysisTargetMissing as exc:
         raise PluginRunRefused(str(exc), code="target_missing") from exc
+    if isinstance(target, RunGroup) and not await group_has_analyzable_inputs(
+        session, target.group_id
+    ):
+        raise PluginRunRefused(f"no run group {spec.group_id}", code="target_missing")
     credentials: dict[str, UserCredential] = {}
     # Review (PR 827), by design: on Admins only, saving their own credential is the
     # owner's consent to sponsor admins' runs; a role change does not withdraw it, and

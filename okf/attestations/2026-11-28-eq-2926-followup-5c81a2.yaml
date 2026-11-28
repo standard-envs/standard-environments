@@ -1,0 +1,68 @@
+- note: "okf/architectures/run-submission.md"
+  by: "agent7/eq/2926-followup"
+  at: "2026-11-28T20:03:30.000000Z"
+  kind: reread
+  status: pass
+  method: "Read lines 3795-3842 and updated the withheld controller Analyze and all-purged group launch/lineage behavior against resolve_target, group_has_analyzable_inputs, list_run_group_lineage, RunGroupsTable, and test_submitter_launch_is_refused_over_all_purged_group."
+  details: "Documented has_analyzable_inputs and all-purged group launch refusal."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent7/eq/2926-followup"
+  at: "2026-11-28T20:03:30.000000Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1-60 and 285-305 and searched zero-display-sync.md for useMembersRefreshOnSettle, 75f64c52890d, and has_analyzable_inputs; confirmed custom-benchmarks-hooks.ts received only a comment note and sync contracts are unchanged."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent7/eq/2926-followup"
+  at: "2026-11-28T20:03:30.000000Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1510-1535 describing useMembersRefreshOnSettle and confirmed custom-benchmarks-hooks.ts comment update preserves all documented settlement refresh behavior."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "agent7/eq/2926-followup"
+  at: "2026-11-28T20:03:30.000000Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/skill2env-authoring.md for 75f64c52890d, trialless, ask_run_groups_for_tasks, and has_analyzable_inputs; okf/architectures/skill2env-authoring.md was not read (test_migrations.py added trigger tests for migration 75f64c52890d)."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "agent7/eq/2926-followup"
+  at: "2026-11-28T20:39:00.000000Z"
+  kind: reread
+  status: pass
+  method: "Read lines 55-75 and updated lines 62-64 against plugin_runs.launch_plugin_run, group_has_analyzable_inputs, and test_submitter_launch_is_refused_over_all_purged_group."
+  details: "Documented the all-purged group launch refusal vs preserved reads and in-flight report uploads."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent7/eq/2926-followup"
+  at: "2026-11-28T20:39:00.000000Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1-60 describing manual guide prose updates in docs_seed/*.json and verified docs_seed/analyze.json edit against test_docs_pages.py."
+- note: "okf/architectures/campaigns.md"
+  by: "agent7/eq/2926-followup"
+  at: "2026-11-28T20:39:00.000000Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/campaigns.md for group_has_analyzable_inputs, has_analyzable_inputs, all-purged, every job is purged, target_missing; campaigns.md was not read (run-submission.md edit documents controller Analyze launch gating on all-purged groups only)."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent7/eq/2926-followup"
+  at: "2026-11-28T20:39:00.000000Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/human-review-artifacts.md for group_has_analyzable_inputs, has_analyzable_inputs, all-purged, every job is purged, target_missing; human-review-artifacts.md was not read (no human-review paths changed)."
+- note: "okf/architectures/task-qa.md"
+  by: "agent7/eq/2926-followup"
+  at: "2026-11-28T20:39:00.000000Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/task-qa.md for group_has_analyzable_inputs, has_analyzable_inputs, all-purged, every job is purged, target_missing; task-qa.md was not read (plugin_runs.py launch gate affects only AnalysisTarget.RUN_GROUP)."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent7/eq/2926-followup"
+  at: "2026-11-28T20:39:00.000000Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/temporal-orchestration.md for group_has_analyzable_inputs, has_analyzable_inputs, all-purged, every job is purged, target_missing; temporal-orchestration.md was not read (run-submission.md edit touches API launch gating and web Analyze visibility only)."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent7/eq/2926-followup"
+  at: "2026-11-28T20:39:00.000000Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/runbooks/worker-loop.md for group_has_analyzable_inputs, has_analyzable_inputs, all-purged, every job is purged, target_missing; worker-loop.md was not read (no worker loop behavior changed)."

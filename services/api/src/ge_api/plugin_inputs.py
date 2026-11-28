@@ -287,6 +287,9 @@ class _Recorder:
                 break
         purged_job_ids: set[str] = set()
         if candidate_job_ids := {UUID(str(row["job_id"])) for row in items}:
+            # Review finding (asyncpg bind limit on candidate_job_ids) shown invalid:
+            # prod's max group has 460 rows / 460 distinct jobs in
+            # run_group_attempt_executions (read-only SQL), far below 32,767.
             purged_job_ids = {
                 str(job_id)
                 for job_id in await s.scalars(

@@ -2131,6 +2131,7 @@ class RunGroupLineagePage(BaseModel):
     limit: int = Field(ge=1)
     next_cursor: str | None
     trial_data_visible: bool = True
+    has_analyzable_inputs: bool = True
 
 
 class AgentRetryRequest(BaseModel):
