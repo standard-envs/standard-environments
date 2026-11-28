@@ -20,6 +20,7 @@ from ge_core.gcp_batch.testing import Harness
 from ge_core.ports.runner import RunHandle, RunStatus
 from ge_core.runner_images import (
     RUNNER_PREPARATION_DEADLINE,
+    RunnerImageRequest,
     RunnerPreparationPending,
     runner_launch_preparation,
 )
@@ -268,11 +269,12 @@ async def test_a_held_phase_boundary_is_due_at_its_preparation_deadline(
     assert harness.batch.requests == []
 
 
+@pytest.mark.parametrize("passes_during", ["placement", "registry"])
 async def test_a_look_that_straddles_its_preparation_deadline_still_fails_at_it(
-    isolated_engine, tmp_path, monkeypatch
+    isolated_engine, tmp_path, monkeypatch, passes_during
 ):
-    """A deadline that passes mid-look is stored as the due time and asks for a pass,
-    whose look fails the run."""
+    """A deadline that passes mid-look, in placement or a registry read, is stored as
+    the due time and asks for a pass, whose look fails the run."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     async with factory() as session:
         row = await store.enqueue(session, harbor_job_config={}, environment="gcpbatch")
@@ -312,18 +314,40 @@ async def test_a_look_that_straddles_its_preparation_deadline_still_fails_at_it(
             return clock[0]
 
     async def slow_status(_, handle, *, session=None):
-        """The production placement look, answering after the deadline has passed."""
+        """The production placement look, answering after the deadline in one case."""
         current = await harness.runner.status(handle)
-        clock[0] = expiry + timedelta(seconds=1)
+        if passes_during == "placement":
+            clock[0] = expiry + timedelta(seconds=1)
         return current
 
+    request = RunnerImageRequest(
+        "gcpbatch", "registry.test/ge/runner", "a" * 16, "b" * 40
+    )
+
+    async def missing_image(_, *, reference=None):
+        """A repairable registry answer that arrives after the deadline."""
+        clock[0] = expiry + timedelta(seconds=1)
+        return ["runner_image_missing: gone"], None
+
+    build = AsyncMock(return_value=None)
     monkeypatch.setattr("ge_worker.service.datetime", Clock)
-    service._prepare_runner_image = no_selected_pool
     service._runner_status = slow_status
+    if passes_during == "placement":
+        service._prepare_runner_image = no_selected_pool
+    else:
+        # The real preparation runs; only its policy, registry and build reads are fake.
+        del service._prepare_runner_image
+        monkeypatch.setattr(harness.runner, "runner_image_request", lambda _: request)
+        service._runner_policy_identity = AsyncMock(return_value=request.workflow_id)
+        service._runner_image_reasons = missing_image
+        images = SimpleNamespace(runner_image_result=build)
+        service._runner_images_client = lambda: images
     async with factory() as session:
         row = await persisted_job(session, job_id)
         row.external_ref = held.external_ref
         row.runner_image_started_at = started
+        row.runner_image_workflow_id = request.workflow_id
+        row.runner_image_run_id = "exact"
         await session.commit()
         # No stored look or due time, so no dispatcher timer waits for this deadline.
         await session.execute(sa.update(JobSubmission).values(look_at=None))
@@ -333,6 +357,7 @@ async def test_a_look_that_straddles_its_preparation_deadline_still_fails_at_it(
         assert await service.poll_once(job_id, "owner", arm=True)
     assert asked == ["pass"]
     assert clock[0] > expiry
+    assert build.await_count == (1 if passes_during == "registry" else 0)
     async with factory() as reader:
         row = await persisted_job(reader, job_id)
         assert row.placement_held_at is not None
