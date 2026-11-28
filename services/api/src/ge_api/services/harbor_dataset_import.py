@@ -55,6 +55,7 @@ from ge_core.layer_manifest import (
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.publish_progress import end_pass, file_done, start_pass
+from ge_core.storage_stream import CorruptObject, TooLarge
 from ge_core.task_tree import (
     LazyFiles,
     ManifestPath,
@@ -1257,7 +1258,9 @@ class HarborDatasetImporter:
                         reuse.storage, layer.digest, max_bytes=layer.size_bytes
                     )
                     if len(layer_raw) != layer.size_bytes:
-                        raise _Refusal("task_digest_mismatch", kind="task")
+                        raise CorruptObject(
+                            "carried layer size differs from its inventory"
+                        )
                     carried.add(layer.digest)
                 else:
                     layer_path = await stage(layer)
@@ -1313,7 +1316,7 @@ class HarborDatasetImporter:
                     file_done()
                 else:
                     await stage(record)
-        except (FileNotFoundError, StoredTreeCorrupt) as exc:
+        except (CorruptObject, FileNotFoundError, StoredTreeCorrupt, TooLarge) as exc:
             raise _Refusal("publication_conflict", kind="storage") from exc
         end_pass()
         return await reuse.publisher.publish(

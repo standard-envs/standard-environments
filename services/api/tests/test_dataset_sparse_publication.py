@@ -263,6 +263,8 @@ async def test_sparse_import_matches_full_and_replay_checks_carried_payloads(
     [
         ("manifest", "manifest_digest_mismatch"),
         ("layer", "member_replaced"),
+        ("carried-layer", "publication_conflict"),
+        ("oversized-layer", "publication_conflict"),
         ("link", "path_forbidden"),
         ("missing", "publication_conflict"),
         ("corrupt", "publication_conflict"),
@@ -303,6 +305,13 @@ async def test_sparse_import_refuses_unverified_content_before_new_publication(
         layer.unlink()
         layer.write_bytes(original.replace(b'"mode":"0644"', b'"mode":"0755"', 1))
         assert layer.read_bytes() != original
+    elif damage in {"carried-layer", "oversized-layer"}:
+        digest = document["tasks"][1]["bundle_manifest_digest"]
+        path = storage._path_for(digest)
+        layer = path.read_bytes()
+        path.write_bytes(
+            layer + b"x" if damage == "oversized-layer" else b"x" + layer[1:]
+        )
     elif damage == "link":
         task = document["tasks"][0]
         layer = task["bundle_manifest_digest"]
