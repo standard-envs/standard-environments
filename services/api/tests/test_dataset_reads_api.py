@@ -3155,13 +3155,15 @@ async def test_a_default_revision_is_the_one_before_the_upload_streamed(
     import ge_api.services.analyses as analyses_service
 
     stored = await _stored_round(session, two_publications["alpha"])
+    # The upload rolls this shared session back, which expires `stored`.
+    round_id = stored.round_id
     original = analyses_service.store_streamed_bundle
 
     async def bump_then_store(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
         """Store the body after the registry moved the round to revision 2."""
         await session.execute(
             sa.update(CompletedRound)
-            .where(CompletedRound.round_id == stored.round_id)
+            .where(CompletedRound.round_id == round_id)
             .values(revision=2, membership_digest="sha256:" + "b" * 64)
         )
         await session.commit()
@@ -5721,6 +5723,32 @@ async def test_the_leaderboard_links_the_newest_ready_analysis_past_a_failed_one
     )
 
     assert board.json()["items"][0]["latest_analysis_id"] == str(ready.analysis_id)
+
+
+async def test_the_leaderboard_links_the_newest_report_every_reader_can_open(
+    client, session, two_publications, tmp_path: Path
+) -> None:
+    """The board is built once for every viewer, so a newer round report only its
+    writer may read leaves the row on the older one, even for that writer."""
+    from ge_api.db.tables import Analysis
+
+    stored = await _stored_round(session, two_publications["alpha"])
+    url = f"/rounds/{stored.round_id}/analyses?producer=run-analysis%400.2.0"
+    headers = {**as_user(READER), "content-type": "application/gzip"}
+    older = await client.post(url, content=_report(tmp_path / "older"), headers=headers)
+    newer = await client.post(url, content=_report(tmp_path / "newer"), headers=headers)
+    assert older.status_code == newer.status_code == 201, (older.text, newer.text)
+    hidden = await session.get(Analysis, UUID(newer.json()["analysis_id"]))
+    assert hidden is not None
+    hidden.owner_only = True
+    hidden.created_at += timedelta(minutes=5)
+    await session.flush()
+
+    board = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard", headers=as_user(READER)
+    )
+
+    assert board.json()["items"][0]["latest_analysis_id"] == older.json()["analysis_id"]
 
 
 async def test_completed_snapshot_matches_scores_without_progress(

@@ -67,9 +67,12 @@ def job_evidence_allowed(principal: Principal | None) -> sa.ColumnElement[bool]:
             False,
         ),
     )
+    # A deleted user nulls `submitted_by`; False keeps a negated caller from passing it.
     return sa.or_(
         sa.func.coalesce(private, False).is_(False),
-        JobSubmission.submitted_by == principal.user_id if principal else sa.false(),
+        sa.func.coalesce(JobSubmission.submitted_by == principal.user_id, False)
+        if principal
+        else sa.false(),
     )
 
 
@@ -103,8 +106,7 @@ def trial_evidence_allowed(
         sa.exists()
         .where(
             JobSubmission.job_id == Trial.job_id,
-            # A deleted user nulls `submitted_by`, making this NULL rather than False.
-            job_evidence_allowed(principal).is_not(True),
+            ~job_evidence_allowed(principal),
         )
         .correlate(Trial)
     )
