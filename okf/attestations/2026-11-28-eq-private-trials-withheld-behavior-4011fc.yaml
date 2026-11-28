@@ -1,0 +1,105 @@
+- note: "okf/architectures/run-submission.md"
+  by: "agent4/eq/private-trials-withheld-behavior"
+  at: "2026-11-28T05:35:43.372064Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sections against run_group_visibility, run_group_summaries, the trial-less migration, run-groups-hooks, custom-benchmarks-hooks, run-groups-table, plugin_inputs and ra_fetch. No production counts or deployment behavior were checked."
+  details: "Documented authorized controller list and actions, event-driven settlement, trial-less visibility asks, and the Run Analysis withholding marker."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent4/eq/private-trials-withheld-behavior"
+  at: "2026-11-28T05:35:43.372064Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sections against run_group_visibility, run_group_summaries, the trial-less migration, run-groups-hooks, custom-benchmarks-hooks, run-groups-table, plugin_inputs and ra_fetch. No production counts or deployment behavior were checked."
+  details: "Documented authorized controller list and actions, event-driven settlement, trial-less visibility asks, and the Run Analysis withholding marker."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent4/eq/private-trials-withheld-behavior"
+  at: "2026-11-28T05:35:43.372064Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sections against run_group_visibility, run_group_summaries, the trial-less migration, run-groups-hooks, custom-benchmarks-hooks, run-groups-table, plugin_inputs and ra_fetch. No production counts or deployment behavior were checked."
+  details: "Documented authorized controller list and actions, event-driven settlement, trial-less visibility asks, and the Run Analysis withholding marker."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "agent4/eq/private-trials-withheld-behavior"
+  at: "2026-11-28T05:35:43.372064Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sections against run_group_visibility, run_group_summaries, the trial-less migration, run-groups-hooks, custom-benchmarks-hooks, run-groups-table, plugin_inputs and ra_fetch. No production counts or deployment behavior were checked."
+  details: "Documented authorized controller list and actions, event-driven settlement, trial-less visibility asks, and the Run Analysis withholding marker."
+- note: "okf/architectures/campaigns.md"
+  by: "agent4/eq/private-trials-withheld-behavior"
+  at: "2026-11-28T05:35:44.488930Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the run-group summary and withholding rule, trial-less execution, lineage visibility and settle hook. Did not read these dependency notes in full or recheck their runtime paths."
+  details: "Indirect impact from the run-submission, custom-benchmarks and Zero notes, Runs guide text, or the trial visibility service."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent4/eq/private-trials-withheld-behavior"
+  at: "2026-11-28T05:35:44.488930Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the run-group summary and withholding rule, trial-less execution, lineage visibility and settle hook. Did not read these dependency notes in full or recheck their runtime paths."
+  details: "Indirect impact from the run-submission, custom-benchmarks and Zero notes, Runs guide text, or the trial visibility service."
+- note: "okf/architectures/task-qa.md"
+  by: "agent4/eq/private-trials-withheld-behavior"
+  at: "2026-11-28T05:35:44.488930Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the run-group summary and withholding rule, trial-less execution, lineage visibility and settle hook. Did not read these dependency notes in full or recheck their runtime paths."
+  details: "Indirect impact from the run-submission, custom-benchmarks and Zero notes, Runs guide text, or the trial visibility service."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent4/eq/private-trials-withheld-behavior"
+  at: "2026-11-28T05:35:44.488930Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the run-group summary and withholding rule, trial-less execution, lineage visibility and settle hook. Did not read these dependency notes in full or recheck their runtime paths."
+  details: "Indirect impact from the run-submission, custom-benchmarks and Zero notes, Runs guide text, or the trial visibility service."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent4/eq/private-trials-withheld-behavior"
+  at: "2026-11-28T05:35:44.488930Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the run-group summary and withholding rule, trial-less execution, lineage visibility and settle hook. Did not read these dependency notes in full or recheck their runtime paths."
+  details: "Indirect impact from the run-submission, custom-benchmarks and Zero notes, Runs guide text, or the trial visibility service."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agent4/eq/private-trials-withheld-behavior"
+  at: "2026-11-28T05:35:44.488930Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the run-group summary and withholding rule, trial-less execution, lineage visibility and settle hook. Did not read these dependency notes in full or recheck their runtime paths."
+  details: "Indirect impact from the run-submission, custom-benchmarks and Zero notes, Runs guide text, or the trial visibility service."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent4/eq/private-trials-withheld-behavior"
+  at: "2026-11-28T05:35:44.488930Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the run-group summary and withholding rule, trial-less execution, lineage visibility and settle hook. Did not read these dependency notes in full or recheck their runtime paths."
+  details: "Indirect impact from the run-submission, custom-benchmarks and Zero notes, Runs guide text, or the trial visibility service."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "agent4/eq/private-trials-withheld-behavior"
+  at: "2026-11-28T05:35:44.488930Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the run-group summary and withholding rule, trial-less execution, lineage visibility and settle hook. Did not read these dependency notes in full or recheck their runtime paths."
+  details: "Indirect impact from the run-submission, custom-benchmarks and Zero notes, Runs guide text, or the trial visibility service."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent4/eq/private-trials-withheld-behavior"
+  at: "2026-11-28T05:35:44.488930Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the run-group summary and withholding rule, trial-less execution, lineage visibility and settle hook. Did not read these dependency notes in full or recheck their runtime paths."
+  details: "Indirect impact from the run-submission, custom-benchmarks and Zero notes, Runs guide text, or the trial visibility service."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent4/eq/private-trials-withheld-behavior"
+  at: "2026-11-28T05:35:44.488930Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the run-group summary and withholding rule, trial-less execution, lineage visibility and settle hook. Did not read these dependency notes in full or recheck their runtime paths."
+  details: "Indirect impact from the run-submission, custom-benchmarks and Zero notes, Runs guide text, or the trial visibility service."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "agent4/eq/private-trials-withheld-behavior"
+  at: "2026-11-28T05:35:44.488930Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the run-group summary and withholding rule, trial-less execution, lineage visibility and settle hook. Did not read these dependency notes in full or recheck their runtime paths."
+  details: "Indirect impact from the run-submission, custom-benchmarks and Zero notes, Runs guide text, or the trial visibility service."

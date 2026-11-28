@@ -3787,21 +3787,17 @@ outcomes and counts, trial errors and ids, usage, costs, retained metrics, Harbo
 leaderboard-unrecorded reasons, newer task-version ids, and the stockout and quota-pacing
 badges, which exist only once the group's work is placed and would show that the work is
 running and how large its placement wave is. The Zero grant stays at the group
-list level; the row itself is safe for every reader. Non-owner list reads always use this
-shared projection, even when a reader's own grants could open more. A reader who cannot open
-every contributing trial (`group_trial_data_readable_to`) gets the row withheld from REST
-either way: read from its stored row, or recalculated because that row was missing or of an
-older shape. `group_trial_evidence_readable_to` is the same check without its purge filter,
-built from the same pieces (`_group_inputs_readable` over `_hidden_group_arms`). It decides who
-reads a report published over the group, which a private input hides and a purge alone does
-not; the group branch of `shared_analysis` and `analysis_facts` use it (2026-11-28). The Runs list reads
-this one shared Zero row, including for the submitting owner. The owner sees full values
-on the group page and its expansion; direct REST detail reads for other readers apply trial
-visibility per reader; for a benchmark-share reader that check runs in the statement that looks
-up its grant.
-An expanded row loads execution lineage only when its resolved REST
-group read says trial data is visible. The shared stored row stays universal for non-owner
-list readers.
+list level; the row itself is safe for every reader. A page with a withheld row goes through
+the existing whole-page REST read for that group's submitter or an operator. REST
+recalculates their missing or withheld rows when they can open every contributing trial and
+trial-less job. Readers who only have the benchmark share get the shared projection (`group_trial_data_readable_to`
+still withholds it on REST if they cannot open every contributing trial). `group_trial_evidence_readable_to`
+is the same check without its purge filter, built from the same pieces (`_group_inputs_readable` over
+`_hidden_group_arms`). It decides who reads a report published over the group, which a private input
+hides and a purge alone does not; the group branch of `shared_analysis` and `analysis_facts` use it (2026-11-28).
+REST detail and lineage apply the requesting reader's access; for a benchmark-share reader that check runs in the statement that looks
+up its grant. An expanded row loads lineage when its resolved group read allows trial access.
+It offers Pause, Resume, Cancel and Run again when that read lets the controller see the group's trial data.
 A group whose job has no trial row yet gets the same check at the job level. The job must be
 unpurged, must not be owner-only or a private skill job, and must be on a public task or in a
 shared run. One job that fails withholds the group, as an unreadable trial would. A withheld
@@ -3815,12 +3811,17 @@ answers 409, as an ungraded one does; the group's own submitter still finds it i
 An expanded replica row
 whose REST re-read fails drops the earlier read and shows the error, so an old visibility
 marker no longer keeps lineage on screen.
+Withheld lineage returns an empty page with `trial_data_visible: false`. This is the same
+withholding marker as the list row. A readable empty lineage page carries `true`.
 `CALCULATION_VERSION` 6 refills the existing rows, so a withheld row stored before the badges
 were withheld loses them; a stored row without the marker fails
 closed in the web reader while the worker recalculates it. Direct task-share, benchmark-share
 and account-role changes do not ask for a new row; task visibility, task state, benchmark
 visibility, membership and fork changes still do. This applies to Docker, GKE and GCP Batch
 groups.
+Migration `75f64c52890d` extends the existing task-driven summary asks to jobs before their
+first trial arrives, including returned forks whose parent changes. It also asks once for
+existing summaries that include a trial-less execution.
 
 A campaign group on a custom benchmark also stores, in `summary`, the newer task versions
 its submitter's retry state would name (`newer_version_task_ids`, 2026-11-14,

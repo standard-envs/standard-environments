@@ -1,6 +1,7 @@
 import { hashKey, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
+import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { useZeroOwnRunGroupList, useZeroRunGroupList, type ZeroRunGroupRow } from "@/lib/zero-reads";
@@ -21,18 +22,21 @@ import {
   type RunGroupPage,
 } from "./run-groups-client";
 
-/** One page of a source's run groups: the replica's stored rows paged here once they arrive,
- *  else REST re-read on the viewer's own changes and on each listed group still working. */
+/** One page of stored rows, with a REST page when Zero cannot serve it or a controller
+ *  has a withheld row. REST reads again on the viewer's and active groups' events. */
 export function useRunGroups(
   devUserId: string,
   source: BenchmarkSource,
   page: { readonly limit: number; readonly offset: number },
 ): { readonly data: RunGroupPage; readonly error: Error | null } | { readonly data: undefined; readonly error: Error | null } {
   const query = runGroupsQuery(devUserId, source, page);
+  const { capabilities } = useIdentity();
   const rows = useZeroRunGroupList(source, true);
   const stored = useStoredRunGroupPage(rows, page);
-  // REST answers only when the replica will not: a connected one still answering is waited for.
-  const viaRest = stored === undefined && rows !== ZERO_PENDING;
+  const needsControllerRead = stored?.items.some((group) =>
+    !group.trialDataVisible && (group.submittedBy === devUserId || capabilities.isAdmin),
+  );
+  const viaRest = rows !== ZERO_PENDING && (stored === undefined || needsControllerRead === true);
   const groups = useQuery({ ...query, enabled: viaRest });
   const rest = viaRest ? groups.data?.items ?? [] : [];
   // The viewer's own groups start and change under `user_runs`; a listed group that is
@@ -42,7 +46,9 @@ export function useRunGroups(
     ...rest.filter(groupActive).map((group) => liveSubject.runGroup(group.groupId)),
   ] : [], query.queryKey);
   useReadWhenStockoutsLapse(rest, groups.dataUpdatedAt, query.queryKey);
-  if (stored !== undefined) return { data: stored, error: null };
+  if (stored !== undefined && (!viaRest || groups.data === undefined)) {
+    return { data: stored, error: viaRest ? groups.error : null };
+  }
   // While the replica re-syncs, a page REST already filled stays; a cold mount has none yet.
   return { data: groups.data, error: groups.error };
 }

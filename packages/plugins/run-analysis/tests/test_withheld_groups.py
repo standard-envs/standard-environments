@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 import ra_fetch
 from ra_test_support import DATASET, EARLY, request_key
@@ -30,3 +32,20 @@ def test_withheld_lineage_names_the_refusal_without_writing_an_index(api, out, l
         ra_fetch.main(argv)
     assert not (out / "run.json").exists()
     assert not api.downloads()
+
+
+def test_legacy_recording_refuses_withholding_from_the_group_detail(tmp_path, out, api):
+    """A recording can predate the lineage marker and still say evidence was withheld."""
+    route = f"/run-groups/{EARLY}"
+    (tmp_path / "responses.json").write_text(
+        json.dumps(
+            {
+                route: {**api.world[route], "trial_data_visible": False},
+                f"{route}/lineage": {"items": [], "total": 0, "next_cursor": None},
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ra_fetch.Fatal, match=f"{EARLY}.*withheld"):
+        ra_fetch.main(["--group", EARLY, "--recorded", str(tmp_path), "--out", str(out)])
+    assert not (out / "run.json").exists()

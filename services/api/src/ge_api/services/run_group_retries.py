@@ -1388,21 +1388,16 @@ async def list_run_group_attempt_execution_history(
     *,
     limit: int,
     cursor: LineageCursor | None,
-) -> tuple[tuple[GroupAttemptExecutionRead, ...], int, LineageCursor | None]:
-    """Page group ancestry for an authorized owner, operator or benchmark recipient."""
+) -> tuple[tuple[GroupAttemptExecutionRead, ...], int | None, LineageCursor | None]:
+    """Page authorized group ancestry; a missing total means evidence is withheld."""
     group = await session.get(RunGroup, group_id)
     if group is None or not (
         can_read_run_group(group, principal)
         or await may_read_shared_group(session, group, principal)
     ):
         raise RunGroupNotFound(f"no run group {group_id}")
-    if (
-        group.submitted_by != principal.user_id
-        and not await trial_data_visible_to_group_list(
-            session, group, principal=principal
-        )
-    ):
-        return (), 0, None
+    if not await trial_data_visible_to_group_list(session, group, principal=principal):
+        return (), None, None
 
     total = int(
         await session.scalar(

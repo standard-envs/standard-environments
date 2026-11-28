@@ -215,18 +215,24 @@ async def _contributing_trial_ids(
 async def _hidden_trial_ids(
     session: AsyncSession,
     trial_ids: set[UUID],
-    principal: Principal | None,
+    principal: Principal,
 ) -> set[UUID]:
     """Return contributing trials unreadable to *principal* in one query."""
     if not trial_ids:
         return set()
     rows = await session.scalars(
         sa.select(Trial.trial_id).where(
-            Trial.trial_id.in_(trial_ids),
+            _matches_trial_ids(trial_ids),
             trial_visible_to(principal).is_not(True),
         )
     )
     return set(rows)
+
+
+def _matches_trial_ids(trial_ids: set[UUID]) -> sa.ColumnElement[bool]:
+    """Bind all trial ids as one parameter even on a large group page."""
+    ids = sa.bindparam("trial_ids", list(trial_ids), type_=sa.ARRAY(sa.Uuid))
+    return Trial.trial_id == sa.any_(ids)
 
 
 async def trial_data_visible_to_group_list(
@@ -244,7 +250,7 @@ async def trial_data_visible_to_group_list(
     )
     readable = trial_visible_to(audience, benchmark_id=benchmark_id)
     if trial_ids is not None:
-        hidden = sa.exists().where(Trial.trial_id.in_(trial_ids), readable.is_not(True))
+        hidden = sa.exists().where(_matches_trial_ids(trial_ids), readable.is_not(True))
     else:
         contributing = _contributing_trials(group_ids=[group.group_id]).subquery()
         hidden = (
@@ -275,12 +281,9 @@ def _group_inputs_readable(
         trial_readable,
         job_readable,
     )
-    return sa.or_(
-        group.submitted_by == principal.user_id,
-        sa.and_(
-            ~hidden_trials.correlate(group).exists(),
-            ~hidden_jobs.correlate(group).exists(),
-        ),
+    return sa.and_(
+        ~hidden_trials.correlate(group).exists(),
+        ~hidden_jobs.correlate(group).exists(),
     )
 
 
@@ -314,10 +317,10 @@ def group_list_trial_data_query(
         )
         .cte("group_list_candidates")
     )
-    non_owner = sa.select(candidates.c.group_id).where(candidates.c.mine.is_not(True))
+    all_candidates = sa.select(candidates.c.group_id)
     hidden_trials, hidden_jobs = _hidden_group_arms(
-        _contributing_trials(candidate_ids=non_owner).subquery(),
-        _trialless_jobs(candidate_ids=non_owner),
+        _contributing_trials(candidate_ids=all_candidates).subquery(),
+        _trialless_jobs(candidate_ids=all_candidates),
         trial_visible_to(principal),
         _job_visible(principal),
     )
@@ -327,10 +330,7 @@ def group_list_trial_data_query(
             candidates.c.group_id,
             candidates.c.source,
             candidates.c.mine,
-            sa.or_(
-                candidates.c.mine.is_(True),
-                hidden_groups.c.group_id.is_(None),
-            ).label("trial_data_readable"),
+            hidden_groups.c.group_id.is_(None).label("trial_data_readable"),
         )
         .select_from(candidates)
         .outerjoin(hidden_groups, hidden_groups.c.group_id == candidates.c.group_id)

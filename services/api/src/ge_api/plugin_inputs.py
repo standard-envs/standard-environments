@@ -254,11 +254,15 @@ class _Recorder:
     async def group(self, group_id: UUID) -> list[str]:
         """A run group and its whole lineage, merged into one page; its job ids."""
         p, s = self.principal, self.session
-        if (
-            await self.read(f"/run-groups/{group_id}", get_run_group(p, s, group_id))
-            is None
-        ):
+        group = await self.read(
+            f"/run-groups/{group_id}", get_run_group(p, s, group_id)
+        )
+        if group is None:
             return []
+        if not group["trial_data_visible"]:
+            raise ValueError(
+                f"run group {group_id} has withheld trial data for this reader"
+            )
         items: list[Any] = []
         cursor: str | None = None
         while True:
@@ -267,6 +271,10 @@ class _Recorder:
                     p, s, self.reads.api_settings, group_id, _LINEAGE_PAGE, cursor
                 )
             )
+            if not page["trial_data_visible"]:
+                raise ValueError(
+                    f"run group {group_id} has withheld trial data for this reader"
+                )
             items += page["items"]
             cursor = page.get("next_cursor")
             if not cursor:

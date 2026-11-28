@@ -2923,11 +2923,7 @@ async def _trial_data_visibility(
         for group_id, visible in (trial_data_visible or {}).items()
         if visible is not None
     }
-    checked_group_ids = {
-        group.group_id
-        for group in groups
-        if principal.user_id != group.submitted_by and group.group_id not in answered
-    }
+    checked_group_ids = {group_id for group_id in group_ids if group_id not in answered}
     trial_ids_by_group = await _contributing_trial_ids(
         session, tuple(checked_group_ids)
     )
@@ -2936,13 +2932,13 @@ async def _trial_data_visibility(
     )
     hidden_trial_ids = await _hidden_trial_ids(session, checked_trial_ids, principal)
     hidden_job_group_ids = await _hidden_job_group_ids(
-        session, tuple(checked_group_ids), principal
+        session,
+        tuple(group_id for group_id in checked_group_ids if jobs_by_group[group_id]),
+        principal,
     )
     visible: dict[UUID, bool] = {}
     for group in groups:
-        if principal.user_id == group.submitted_by:
-            visible[group.group_id] = True
-        elif group.group_id in answered:
+        if group.group_id in answered:
             visible[group.group_id] = answered[group.group_id]
         else:
             # Review finding (partial per-reader sums leak) shown invalid:

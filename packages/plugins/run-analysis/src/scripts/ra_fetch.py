@@ -179,11 +179,7 @@ def resolve_groups(api: Api, given: list[str], benchmark: str | None) -> list[di
     groups: dict[str, dict[str, Any]] = {}
     for name in given:
         if UUID_RE.fullmatch(name):
-            name = uid(name, "run group")
-            try:
-                group = api.json(f"/run-groups/{name}")
-            except NotFound:
-                raise Fatal(f"run group {name} was not found or is not readable with this key") from None
+            group_id = uid(name, "run group")
         else:
             if benchmark is None:
                 raise Fatal(f"{name} is a short id: pass --benchmark so it can be looked up")
@@ -194,6 +190,14 @@ def resolve_groups(api: Api, given: list[str], benchmark: str | None) -> list[di
             if len(matches) > 1:
                 raise Fatal(f"{name} matches several run groups: " + ", ".join(g["group_id"] for g in matches))
             group = matches[0]
+            group_id = group["group_id"]
+            if group.get("trial_data_visible") is not False:
+                groups[group_id] = group
+                continue
+        try:
+            group = api.json(f"/run-groups/{group_id}")
+        except NotFound:
+            raise Fatal(f"run group {group_id} was not found or is not readable with this key") from None
         groups[group["group_id"]] = group
     benchmarks = {(g["dataset_id"] or g["custom_benchmark_id"]) for g in groups.values()}
     if len(benchmarks) > 1:
@@ -202,11 +206,13 @@ def resolve_groups(api: Api, given: list[str], benchmark: str | None) -> list[di
 
 
 def lineage(api: Api, group_id: str) -> list[dict[str, Any]]:
-    """Every attempt row of a run group, following the cursor."""
+    """Read every lineage page or refuse a group whose trial data is withheld."""
     rows: list[dict[str, Any]] = []
     cursor = None
     while True:
         page = api.json(f"/run-groups/{group_id}/lineage", limit=200, **({"cursor": cursor} if cursor else {}))
+        if page.get("trial_data_visible") is False:
+            raise Fatal(f"run group {group_id} has withheld trial data for this reader")
         rows += page["items"]
         cursor = page.get("next_cursor")
         if not cursor:
@@ -338,6 +344,8 @@ def build_index(api: Api, groups: list[dict[str, Any]], job_ids: list[str], bar:
     executions: list[dict[str, Any]] = []
     task_ids: list[str] = []
     for group in groups:
+        if group.get("trial_data_visible") is False:
+            raise Fatal(f"run group {group['group_id']} has withheld trial data for this reader")
         rows = lineage(api, group["group_id"])
         shared = Counter(row["job_id"] for row in rows)
         read: set[str] = set()
