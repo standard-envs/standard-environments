@@ -1,10 +1,10 @@
 "use client";
 
 import { queryView, useMarkContent } from "@/lib/page-reads";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { AgentSelector } from "@/components/agent-selector";
 import { FourRowScroll, listedHeight, rowGapBefore } from "@/components/four-row-scroll";
@@ -30,6 +30,7 @@ import {
   fetchPluginRuns,
   fetchPluginSettings,
   pickFromRequest,
+  pluginCursor,
   routeRefusal,
   saveHarborChecksPick,
   saveHarborChecksSettings,
@@ -652,30 +653,60 @@ function conversationRow(row: PluginConversation): KeptRow {
   };
 }
 
+// Review (PR 2961), not valid: this is a page size, not a cap — every older run or
+// conversation is reached via Load more, and 50 matches the server default.
+const PLUGIN_RUNS_PAGE = 50;
+
 /** A plugin's recent work, each row opening to the files it kept, downloadable one by
  *  one or together: a one-shot plugin's runs, or a chat plugin's conversations. */
 function PluginRuns({ plugin, conversational }: { plugin: string; conversational: boolean }) {
   const noun = conversational ? "conversations" : "runs";
-  const rows = useQuery({
+  const rows = useInfiniteQuery({
     queryKey: [...PLUGINS_KEY, plugin, noun],
-    queryFn: async ({ signal }) =>
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam, signal }) =>
       conversational
-        ? (await fetchPluginConversations(plugin, signal)).map(conversationRow)
-        : (await fetchPluginRuns(plugin, signal)).map(runRow),
+        ? (await fetchPluginConversations(plugin, { limit: PLUGIN_RUNS_PAGE + 1, cursor: pageParam }, signal)).map(conversationRow)
+        : (await fetchPluginRuns(plugin, { limit: PLUGIN_RUNS_PAGE + 1, cursor: pageParam }, signal)).map(runRow),
+    /** Request 51 rows and page on the 50th when a 51st confirms another page exists. */
+    getNextPageParam: (lastPage) =>
+      lastPage.length > PLUGIN_RUNS_PAGE
+        ? pluginCursor(lastPage[PLUGIN_RUNS_PAGE - 1].createdAt, lastPage[PLUGIN_RUNS_PAGE - 1].id)
+        : undefined,
   });
-  const owners = usePersonNames((rows.data ?? []).flatMap(/** The row's owner id, or none for a row that names no owner. */ (row) => (typeof row.what === "string" ? [] : [row.what.userId])));
+  /** Flatten loaded pages to 50 rows each and drop ids already shown on an earlier page. */
+  const items = useMemo(() => {
+    const seen = new Set<string>();
+    const combined: KeptRow[] = [];
+    for (const page of rows.data?.pages ?? []) {
+      for (const row of page.slice(0, PLUGIN_RUNS_PAGE)) {
+        if (seen.has(row.id)) continue;
+        seen.add(row.id);
+        combined.push(row);
+      }
+    }
+    return combined;
+  }, [rows.data]);
+  const owners = usePersonNames(items.flatMap(/** The row's owner id, or none for a row that names no owner. */ (row) => (typeof row.what === "string" ? [] : [row.what.userId])));
   return (
     <Panel title={`Recent ${noun}`}>
-      {rows.isError ? <p role="alert" className="text-[12px] text-err">Could not read the {noun}.</p> : null}
-      {rows.data?.length === 0 ? <p className="text-[12px] text-muted">No {noun} yet.</p> : null}
-      {rows.data?.length ? (
+      {rows.isError || rows.isFetchNextPageError ? <p role="alert" className="text-[12px] text-err">Could not read the {noun}.</p> : null}
+      {rows.isSuccess && items.length === 0 ? <p className="text-[12px] text-muted">No {noun} yet.</p> : null}
+      {items.length ? (
         <FourRowScroll label={`Recent plugin ${noun} for ${plugin}`} rowSelector="li[data-plugin-run-row]" rowHeight={collapsedPluginRunHeight}>
           <ul className="min-w-0 flex flex-col gap-1">
-            {rows.data.map((row) => (
+            {items.map((row) => (
               <RunFiles key={row.id} row={row} owners={owners} />
             ))}
           </ul>
         </FourRowScroll>
+      ) : null}
+      {rows.hasNextPage ? (
+        <div className="mt-2">
+          <Button size="sm" disabled={rows.isFetching} onClick={() => void rows.fetchNextPage()}>
+            {rows.isFetchingNextPage ? "Loading…" : "Load more"}
+          </Button>
+        </div>
       ) : null}
     </Panel>
   );
@@ -708,7 +739,7 @@ function RunFiles({ row, owners }: { row: KeptRow; owners: ReturnType<typeof use
     <li data-plugin-run-row data-analysis-id={row.id} className="min-w-0 rounded border border-border px-2 py-1.5 text-[12px]">
       <button type="button" data-run-summary className="min-w-0 flex w-full flex-wrap items-baseline gap-2 text-left" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className="font-mono text-[11px] text-faint">{formatViewerDate(row.createdAt)}</span>
-        <span>{typeof row.what === "string" ? row.what : <PersonName person={owners.data?.get(row.what.userId)} settled={owners.isSuccess} />}</span>
+        <span>{typeof row.what === "string" ? row.what : <PersonName person={owners.data?.get(row.what.userId)} settled={owners.isSuccess || Boolean(owners.data?.has(row.what.userId))} />}</span>
         <span className="min-w-0 break-all font-mono text-[11px] text-muted">{row.detail}</span>
         <span className={cn("ml-auto font-mono text-[11px]", RUN_STATUS_TONE[row.status] ?? "text-muted")}>{row.status}</span>
       </button>

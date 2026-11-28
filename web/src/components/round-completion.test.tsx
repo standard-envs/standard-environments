@@ -1167,3 +1167,160 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     expect(screen.queryByRole("region", { name: "Incomplete benchmark round" })).not.toBeInTheDocument();
   });
 });
+
+it("keeps the picks a failed plan was sent with, for its retry alone", /** A 503 must not cost the picks; leaving the failed step still drops every one. */ async () => {
+  const user = userEvent.setup();
+  const KEY = "22222222-2222-4222-8222-222222222222";
+  const SIGN_IN = "33333333-3333-4333-8333-333333333333";
+  let failures = 0;
+  const plan = vi
+    .spyOn(datasetApi, "fetchRoundCompletion")
+    .mockImplementation(async (_target, _judge, version, credential) => {
+      if (failures === 1) {
+        failures += 1;
+        // The exact error the client raises for a 503 that carries no body.
+        throw new clientApi.ApiRequestError(
+          clientApi.requestErrorDetail(null, 503, "Run group"),
+          503,
+        );
+      }
+      return {
+        kind: "ready",
+        missingTaskCount: 1,
+        requests: [
+          {
+            idempotency_key: "complete-round:kept",
+            run: {
+              harness_versions: { codex: version ?? "0.155.0" },
+              credential_id: credential ?? KEY,
+            },
+          },
+        ],
+        regrades: [],
+        harnessVersions: ["0.156.1", "0.155.0"],
+        harnessVersion: version ?? "0.155.0",
+        agentCredentials: [
+          { id: KEY, label: "work_key", provider: "anthropic", kind: "api_key" },
+          { id: SIGN_IN, label: "second_account", provider: "anthropic", kind: "oauth_subscription" },
+        ],
+        missingTasks: [{ taskId: TASK, name: "task-1", taskVersion: 1 }],
+      };
+    });
+  mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
+
+  await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+  let confirm = await screen.findByRole("group", { name: "Confirm round completion" });
+  await user.selectOptions(within(confirm).getByRole("combobox", { name: "Agent credential" }), SIGN_IN);
+  await waitFor(() => expect(plan).toHaveBeenLastCalledWith(standard(1), null, null, SIGN_IN));
+  failures = 1;
+  await user.selectOptions(within(confirm).getByRole("combobox", { name: "CLI version" }), "0.156.1");
+
+  // The failed step shows the 503, and its own button retries with both picks.
+  expect(await screen.findByRole("alert")).toHaveTextContent(/503/);
+  await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+  await waitFor(() =>
+    expect(plan).toHaveBeenLastCalledWith(standard(1), null, "0.156.1", SIGN_IN),
+  );
+  confirm = await screen.findByRole("group", { name: "Confirm round completion" });
+  expect(within(confirm).getByRole("combobox", { name: "CLI version" })).toHaveValue("0.156.1");
+  expect(within(confirm).getByRole("combobox", { name: "Agent credential" })).toHaveValue(SIGN_IN);
+
+  // The read Launch makes first is the same plan read: its 503 keeps the picks too.
+  failures = 1;
+  await user.click(within(confirm).getByRole("button", { name: "Launch 1 task" }));
+  expect(await screen.findByRole("alert")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+  await waitFor(() =>
+    expect(plan).toHaveBeenLastCalledWith(standard(1), null, "0.156.1", SIGN_IN),
+  );
+  confirm = await screen.findByRole("group", { name: "Confirm round completion" });
+
+  // A second failure, then Done: leaving the failed step drops the two picks, and the
+  // judge stays as main keeps it.
+  failures = 1;
+  await user.selectOptions(within(confirm).getByRole("combobox", { name: "CLI version" }), "0.155.0");
+  expect(await screen.findByRole("alert")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Done" }));
+  await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+  await waitFor(() => expect(plan).toHaveBeenLastCalledWith(standard(1), null, null, null));
+  confirm = await screen.findByRole("group", { name: "Confirm round completion" });
+  expect(within(confirm).getByRole("combobox", { name: "CLI version" })).toHaveValue("0.155.0");
+  expect(within(confirm).getByRole("combobox", { name: "Agent credential" })).toHaveValue(KEY);
+});
+
+it("returns to the defaults when a launch submission fails", /** A refused submit may be the pick's fault, so the next plan asks with the defaults. */ async () => {
+  const user = userEvent.setup();
+  const KEY = "22222222-2222-4222-8222-222222222222";
+  const SIGN_IN = "33333333-3333-4333-8333-333333333333";
+  const plan = vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(
+    async (_target, _judge, version, credential) => ({
+      kind: "ready",
+      missingTaskCount: 1,
+      requests: [{ idempotency_key: "complete-round:refused", run: { credential_id: credential ?? KEY } }],
+      regrades: [],
+      harnessVersions: ["0.156.1", "0.155.0"],
+      harnessVersion: version ?? "0.155.0",
+      agentCredentials: [
+        { id: KEY, label: "work_key", provider: "anthropic", kind: "api_key" },
+        { id: SIGN_IN, label: "second_account", provider: "anthropic", kind: "oauth_subscription" },
+      ],
+      missingTasks: [{ taskId: TASK, name: "task-1", taskVersion: 1 }],
+    }),
+  );
+  vi.spyOn(runGroupsApi, "submitRunGroupBody").mockRejectedValue(
+    new clientApi.ApiRequestError(clientApi.requestErrorDetail(null, 409, "Run group"), 409),
+  );
+  mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
+
+  await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+  const confirm = await screen.findByRole("group", { name: "Confirm round completion" });
+  await user.selectOptions(within(confirm).getByRole("combobox", { name: "Agent credential" }), SIGN_IN);
+  await user.selectOptions(within(confirm).getByRole("combobox", { name: "CLI version" }), "0.156.1");
+  await waitFor(() => expect(plan).toHaveBeenLastCalledWith(standard(1), null, "0.156.1", SIGN_IN));
+  await user.click(within(confirm).getByRole("button", { name: "Launch 1 task" }));
+
+  expect(await screen.findByRole("alert")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+  await waitFor(() => expect(plan).toHaveBeenLastCalledWith(standard(1), null, null, null));
+});
+
+it("returns to the defaults when the other action opens after a failure", /** Only the failed action's own retry keeps the picks; the other action starts fresh. */ async () => {
+  const user = userEvent.setup();
+  const KEY = "22222222-2222-4222-8222-222222222222";
+  const SIGN_IN = "33333333-3333-4333-8333-333333333333";
+  let failures = 0;
+  const plan = vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(
+    async (_target, _judge, version, credential) => {
+      if (failures === 1) {
+        failures += 1;
+        throw new clientApi.ApiRequestError(clientApi.requestErrorDetail(null, 503, "Run group"), 503);
+      }
+      return {
+        kind: "ready",
+        missingTaskCount: 1,
+        requests: [{ idempotency_key: "complete-round:switch", run: { credential_id: credential ?? KEY } }],
+        regrades: [],
+        harnessVersions: ["0.156.1", "0.155.0"],
+        harnessVersion: version ?? "0.155.0",
+        agentCredentials: [
+          { id: KEY, label: "work_key", provider: "anthropic", kind: "api_key" },
+          { id: SIGN_IN, label: "second_account", provider: "anthropic", kind: "oauth_subscription" },
+        ],
+        missingTasks: [{ taskId: TASK, name: "task-1", taskVersion: 1 }],
+      };
+    },
+  );
+  mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)), true);
+
+  await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+  const confirm = await screen.findByRole("group", { name: "Confirm round completion" });
+  await user.selectOptions(within(confirm).getByRole("combobox", { name: "Agent credential" }), SIGN_IN);
+  await user.selectOptions(within(confirm).getByRole("combobox", { name: "CLI version" }), "0.156.1");
+  await waitFor(() => expect(plan).toHaveBeenLastCalledWith(standard(1), null, "0.156.1", SIGN_IN));
+  failures = 1;
+  await user.selectOptions(within(confirm).getByRole("combobox", { name: "CLI version" }), "0.155.0");
+
+  expect(await screen.findByRole("alert")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Convert to Campaign" }));
+  await waitFor(() => expect(plan).toHaveBeenLastCalledWith(standard(1), null, null, null));
+});

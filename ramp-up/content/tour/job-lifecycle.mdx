@@ -106,7 +106,7 @@ flowchart TD
 | DONE | row missing, or `status` in succeeded/failed/cancelled | `job_finish`, `job_release_gateway`, then the workflow returns |
 | CANCEL | `cancel_requested_at` set | `job_cancel` |
 | TERMINALIZE | `terminal_status` set | `job_terminalize` |
-| POLL | `status=running` and `external_ref` set | `job_poll_once`, then a wait for `wake` (the runtime's event, the batch status sweep, or `due_at`) |
+| POLL | `status=running` and `external_ref` set | `job_poll_once`, then a wait for `wake` (the runtime's event, a held sibling's release, a reconcile, or `due_at`) |
 | LAUNCH | `status=running` and `external_ref` NULL | `job_launch` if the previous phase was ADMIT, else `job_recover_launch` |
 | WAIT | `pending` and `available_at > now` (retry backoff) | `job_look_later` sets `due_at = available_at`; the dispatcher's due pass wakes it |
 | PREPARE | `pending` and `wait_reason` in `image_publish`, `sandbox_preflight`, `runner_image` | `job_prepare_wait`, then a wait for `wake` (the build's awaiter, or `due_at`) |

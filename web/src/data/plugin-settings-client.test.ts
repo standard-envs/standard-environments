@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  fetchPluginConversations,
   fetchPluginRunArchive,
   fetchPluginRunFile,
   fetchPluginRunFiles,
   fetchPluginRuns,
   fetchPluginSettings,
   pickFromRequest,
+  pluginCursor,
   routeRefusal,
   saveOwnPluginPick,
   savePluginSettings,
@@ -142,6 +144,21 @@ describe("plugin run reads", () => {
         error: null,
         createdAt: "2026-10-12T15:55:00Z",
       },
+    ]);
+  });
+
+  it("passes limit and cursor to plugin runs and conversations reads", async () => {
+    const cursor = pluginCursor("2026-10-12T15:55:00Z", ANALYSIS);
+    const runUrls = stubFetch(Response.json([]));
+    await fetchPluginRuns("alert-triage", { limit: 51, cursor });
+    expect(runUrls).toEqual([
+      `/api/ge/settings/plugins/alert-triage/runs?limit=51&cursor=${encodeURIComponent(cursor)}`,
+    ]);
+
+    const convUrls = stubFetch(Response.json([]));
+    await fetchPluginConversations("benchmark-builder", { limit: 51, cursor });
+    expect(convUrls).toEqual([
+      `/api/ge/settings/plugins/benchmark-builder/conversations?limit=51&cursor=${encodeURIComponent(cursor)}`,
     ]);
   });
 

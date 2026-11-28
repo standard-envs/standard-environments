@@ -26177,6 +26177,7 @@
         "type": "object"
       },
       "RunGroupLineagePage": {
+        "description": "A page of lineage, with no execution data when trial evidence is withheld.",
         "properties": {
           "items": {
             "items": {
@@ -26205,6 +26206,11 @@
             "minimum": 0.0,
             "title": "Total",
             "type": "integer"
+          },
+          "trial_data_visible": {
+            "default": true,
+            "title": "Trial Data Visible",
+            "type": "boolean"
           }
         },
         "required": [
@@ -35844,7 +35850,7 @@
     },
     "/analyses": {
       "get": {
-        "description": "One target's analyses the caller may read, newest first (the newest *limit* when\ngiven); for jobs, every analysis that read any of them.",
+        "description": "One target's or benchmark's analyses the caller may read, newest first.",
         "operationId": "listTargetAnalyses",
         "parameters": [
           {
@@ -35908,6 +35914,44 @@
             }
           },
           {
+            "description": "A published dataset",
+            "in": "query",
+            "name": "dataset_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A published dataset",
+              "title": "Dataset Id"
+            }
+          },
+          {
+            "description": "A custom benchmark",
+            "in": "query",
+            "name": "custom_benchmark_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A custom benchmark",
+              "title": "Custom Benchmark Id"
+            }
+          },
+          {
             "in": "query",
             "name": "limit",
             "required": false,
@@ -35922,6 +35966,24 @@
                 }
               ],
               "title": "Limit"
+            }
+          },
+          {
+            "description": "Cursor '<created_at>|<analysis_id>' from a previous page",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Cursor '<created_at>|<analysis_id>' from a previous page",
+              "title": "Cursor"
             }
           },
           {
@@ -35961,7 +36023,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "A target's published analyses, newest first",
+        "summary": "A target's or benchmark's published analyses, newest first",
         "tags": [
           "datasets"
         ]
@@ -36294,7 +36356,7 @@
     },
     "/analyses/{analysis_id}/delete": {
       "post": {
-        "description": "Deletes the previewed set; refused (409) once the set has changed.",
+        "description": "Delete the previewed set and wake its workflows after commit; refuse\nstale sets.",
         "operationId": "confirmDeleteAnalysis",
         "parameters": [
           {
@@ -55091,6 +55153,24 @@
               "title": "Limit",
               "type": "integer"
             }
+          },
+          {
+            "description": "Cursor '<created_at>|<session_id>' from a previous page",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Cursor '<created_at>|<session_id>' from a previous page",
+              "title": "Cursor"
+            }
           }
         ],
         "responses": {
@@ -55209,6 +55289,24 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Cursor '<created_at>|<analysis_id>' from a previous page",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Cursor '<created_at>|<analysis_id>' from a previous page",
+              "title": "Cursor"
             }
           }
         ],

@@ -28,7 +28,11 @@ from ge_api.services.analyses import (
 )
 from ge_api.services.analysis_usage import retain_final_usage
 from ge_api.services.deleted_analysis_trees import remember_deleted_analysis_trees
-from ge_api.services.live_changes import notify_leaderboard_pages
+from ge_api.services.live_changes import (
+    benchmark_analysis_owners,
+    notify_benchmark_analyses,
+    notify_leaderboard_pages,
+)
 from ge_api.services.plugin_runs import PluginRunRefused
 from ge_core.plugin_exec import PluginResult, run_files
 from ge_core.ports.identity import Principal
@@ -262,6 +266,7 @@ async def delete_analysis(
         for row in plan.ordered
         if row.round_id is not None and row.status == AnalysisStatus.READY
     }
+    benchmark_owners = await benchmark_analysis_owners(session, deleted)
     try:
         # The predecessor key is deferred; checked here, a violation is refused before
         # any file goes rather than failing the commit after.
@@ -295,6 +300,7 @@ async def delete_analysis(
         await remember_deleted_analysis_trees(session, trees)
         await session.flush()
         await notify_leaderboard_pages(session, rounds=rounds)
+        await notify_benchmark_analyses(session, owner_ids=benchmark_owners)
     except IntegrityError as exc:
         await session.rollback()
         raise PluginRunRefused(_STALE_MESSAGE, code="stale") from exc

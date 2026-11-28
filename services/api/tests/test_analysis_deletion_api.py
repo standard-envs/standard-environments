@@ -3,6 +3,7 @@ comparison built on it, follow-ups keep their report, and the files go too."""
 
 from __future__ import annotations
 
+import asyncio
 from uuid import UUID
 
 import pytest
@@ -19,6 +20,16 @@ from ge_api.testing import as_user
 
 ADMIN = "dev-admin"
 TREE = "sha256:" + "d" * 64
+
+
+@pytest.fixture(autouse=True)
+def no_workflow_wakes(api_app):
+    """Keep deletion tests off Temporal unless they assert the wake contract."""
+
+    async def ignore(**_: str) -> None:
+        """Discard a deleted row's wake in tests without a Temporal server."""
+
+    api_app.state.workflow_waker = ignore
 
 
 @pytest.fixture
@@ -126,6 +137,84 @@ async def test_the_launcher_deletes_a_finished_analysis(client, session, users) 
     assert confirm.status_code == 200, confirm.text
     assert confirm.json()["deleted_analysis_ids"] == [str(row.analysis_id)]
     assert not await _exists(session, row.analysis_id)
+
+
+async def test_deleted_analyses_wake_their_exact_workflows_after_commit(
+    client, session, users, api_app
+) -> None:
+    """The committed delete signals the exact workflow for every deleted comparison."""
+    from ge_core.run_plugins import plugin_run_workflow_id
+
+    group = await _custom_run_group(session, OWNER)
+    row = await _analysis(session, group.group_id)
+    comparison = await _comparison(session, row)
+    await session.commit()
+    woken: list[str] = []
+    open_at_wake: list[bool] = []
+
+    async def wake(*, workflow_id: str) -> None:
+        """Record whether the delete's transaction is still open at this wake."""
+        # Read before any await: a query here would open a transaction of its own.
+        open_at_wake.append(session.in_transaction())
+        woken.append(workflow_id)
+
+    api_app.state.workflow_waker = wake
+    preview = await _preview(client, row.analysis_id)
+    confirm = await _confirm(client, row.analysis_id, preview.json()["preview_token"])
+
+    assert confirm.status_code == 200, confirm.text
+    assert open_at_wake == [False, False]
+    assert set(woken) == {
+        plugin_run_workflow_id(row.analysis_id),
+        plugin_run_workflow_id(comparison.analysis_id),
+    }
+    for analysis in (row, comparison):
+        assert not await _exists(session, analysis.analysis_id)
+
+
+async def test_analysis_delete_wakes_all_rows_concurrently(
+    client, session, users, api_app
+) -> None:
+    """Several committed delete wakes overlap without serializing their wait."""
+    from ge_core.run_plugins import plugin_run_workflow_id
+
+    peaks: list[int] = []
+    for _ in range(3):
+        group = await _custom_run_group(session, OWNER)
+        row = await _analysis(session, group.group_id)
+        comparisons = [await _comparison(session, row) for _ in range(3)]
+        await session.commit()
+        active = peak = 0
+        woken: list[str] = []
+
+        async def wake(*, workflow_id: str, woken_ids: list[str] = woken) -> None:
+            """Model a delayed workflow wake while measuring overlap."""
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            try:
+                await asyncio.sleep(0.15)
+            finally:
+                active -= 1
+            woken_ids.append(workflow_id)
+
+        api_app.state.workflow_waker = wake
+        preview = await _preview(client, row.analysis_id)
+        confirm = await _confirm(
+            client, row.analysis_id, preview.json()["preview_token"]
+        )
+        peaks.append(peak)
+
+        assert confirm.status_code == 200, confirm.text
+        assert set(woken) == {
+            plugin_run_workflow_id(analysis.analysis_id)
+            for analysis in [row, *comparisons]
+        }
+        for analysis in [row, *comparisons]:
+            assert not await _exists(session, analysis.analysis_id)
+
+    print(f"analysis_delete_peak_inflight={peaks} items=4 delay_ms=150")
+    assert peaks == [4, 4, 4]
 
 
 async def test_a_queued_analysis_is_cancelled_before_it_is_deleted(

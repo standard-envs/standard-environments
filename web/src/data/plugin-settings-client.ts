@@ -339,12 +339,37 @@ const pluginRunWireSchema = z.object({
   created_at: z.string(),
 });
 
+/** Keyset cursor from the last item of a previous plugin runs or conversations page. */
+export function pluginCursor(createdAt: string, id: string): string {
+  return `${createdAt}|${id}`;
+}
+
+/** Query parameters for a cursor-paged plugin runs or conversations read. */
+export interface PluginListPageOptions {
+  readonly limit?: number;
+  readonly cursor?: string;
+}
+
+/** Format optional pagination parameters for plugin runs and conversations endpoints. */
+function pageQuery(options?: PluginListPageOptions): string {
+  if (!options) return "";
+  const query = new URLSearchParams();
+  if (options.limit !== undefined) query.set("limit", String(options.limit));
+  if (options.cursor) query.set("cursor", options.cursor);
+  const encoded = query.toString();
+  return encoded ? `?${encoded}` : "";
+}
+
 /** A plugin's recent runs, newest first; admins only. */
-export async function fetchPluginRuns(plugin: string, signal?: AbortSignal): Promise<PluginRun[]> {
-  const response = await fetch(`${API_BASE_URL}/settings/plugins/${encodeURIComponent(plugin)}/runs`, {
-    cache: "no-store",
-    signal,
-  });
+export async function fetchPluginRuns(
+  plugin: string,
+  options?: PluginListPageOptions,
+  signal?: AbortSignal,
+): Promise<PluginRun[]> {
+  const response = await fetch(
+    `${API_BASE_URL}/settings/plugins/${encodeURIComponent(plugin)}/runs${pageQuery(options)}`,
+    { cache: "no-store", signal },
+  );
   return z
     .array(pluginRunWireSchema)
     .parse(await parsed(response))
@@ -440,11 +465,15 @@ function conversationPath(sessionId: string): string {
 }
 
 /** A chat plugin's recent conversations, every user's, newest first; admins only. */
-export async function fetchPluginConversations(plugin: string, signal?: AbortSignal): Promise<PluginConversation[]> {
-  const response = await fetch(`${API_BASE_URL}/settings/plugins/${encodeURIComponent(plugin)}/conversations`, {
-    cache: "no-store",
-    signal,
-  });
+export async function fetchPluginConversations(
+  plugin: string,
+  options?: PluginListPageOptions,
+  signal?: AbortSignal,
+): Promise<PluginConversation[]> {
+  const response = await fetch(
+    `${API_BASE_URL}/settings/plugins/${encodeURIComponent(plugin)}/conversations${pageQuery(options)}`,
+    { cache: "no-store", signal },
+  );
   return z
     .array(pluginConversationWireSchema)
     .parse(await parsed(response))

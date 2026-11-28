@@ -41,6 +41,7 @@ from ge_core.pinned_clis import pinned_cli
 from ge_core.plugin_exec import CredentialKind as RuntimeCredential
 from ge_core.plugin_session import SESSION_ORDER_ENV, SessionOrder
 from ge_core.run_plugins import DEFAULT_ROLE
+from ge_core.task_qa import task_qa_workflow_id
 from ge_worker.metering import (
     close_cloud_run,
     cloud_run_recorder,
@@ -76,11 +77,6 @@ async def session_revoked(
     except HTTPException:
         return True
     return False
-
-
-def task_qa_workflow_id(session_id: UUID | str, generation: int) -> str:
-    """The one workflow that follows a session's generation."""
-    return f"task-qa/{session_id}/{generation}"
 
 
 class TaskQaActivities:

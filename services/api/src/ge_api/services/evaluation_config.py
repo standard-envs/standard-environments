@@ -336,9 +336,33 @@ def judge_identity(env: Mapping[str, str]) -> dict[str, str]:
     }
 
 
-def _judge_key(judge: Mapping[str, object]) -> tuple[object, object, object]:
-    """A recorded judge as campaigns compare it: backend, model and level, where a
-    record with no level reads as the level a judge naming none runs at now."""
+def _judge_model(backend: object, model: object) -> object:
+    """A judge's model as `<provider>/<slug>`: a CLI's model, or what a routed or
+    saved-key selector names after its route prefix; else its backend and model."""
+    provider = (
+        judge_provider_for_selector(backend) if isinstance(backend, str) else None
+    )
+    named = (
+        model if isinstance(model, str) and model not in ("", TASK_DEFAULT) else None
+    )
+    slug: str | None = named
+    if provider is not None and provider.judge_selector is JudgeSelector.PROVIDER_ROUTE:
+        route = provider.own_key_judge_prefix
+        if not (route and str(backend).startswith(f"{route}/")):
+            route = provider.judge_route_prefix
+        slug = (named or str(backend)).removeprefix(f"{route}/")
+    if provider is None or not slug:
+        # An unknown route or a CLI naming no model never reads as the task default.
+        return ("unresolved", backend, model)
+    # Agy and OpenRouter keep their own prefix: their slugs spell a vendor's model
+    # differently (tier suffix, dotted versions), so they never match its direct route.
+    prefix = provider.harbor_model_prefix
+    return f"{prefix}/{slug.removeprefix(f'{prefix}/')}"
+
+
+def _judge_key(judge: Mapping[str, object]) -> tuple[object, object]:
+    """A recorded judge as campaigns compare it: its model and level, where a record
+    with no level reads as the level a judge naming none runs at now."""
     backend, model, effort = (
         judge.get(name) for name in ("backend", "model", "effort")
     )
@@ -349,11 +373,12 @@ def _judge_key(judge: Mapping[str, object]) -> tuple[object, object, object]:
         # Runs before 2026-11-10 named no judge level; every launch since fills one.
         named = {"REWARDKIT_JUDGE": str(backend), "REWARDKIT_MODEL": model}
         effort = (with_default_judge_effort(named) or {}).get(selector, effort)
-    return backend, model, effort
+    return _judge_model(backend, model), effort
 
 
 def same_judge(env: Mapping[str, str], recorded: object) -> bool:
-    """Whether a trial's `recorded` judge is the one `env` selects, level included."""
+    """Whether a trial's `recorded` judge is the one `env` selects: the same model at
+    the same level, by whichever route."""
     return isinstance(recorded, Mapping) and _judge_key(recorded) == _judge_key(
         judge_identity(env)
     )

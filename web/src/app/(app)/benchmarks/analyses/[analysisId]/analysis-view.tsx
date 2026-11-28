@@ -32,7 +32,7 @@ function targetOf(detail: AnalysisDetail): AnalysisTarget | null {
   if (detail.targetKind === "comparison" || detail.targetKind === "refinement" || detail.targetKind === "event") return null;
   if (detail.targetKind === "round") return { kind: "round", roundId: detail.roundId! };
   if (detail.targetKind === "run_group") return { kind: "run_group", groupId: detail.groupId! };
-  return { kind: "jobs", jobIds: detail.jobIds };
+  return { kind: "jobs", jobIds: detail.jobIds, trialIds: detail.trialIds };
 }
 
 /** The header's link back, title and what the analysis read, per target kind. */

@@ -1,5 +1,6 @@
 """Conversation generations are isolated from other workers and container leases."""
 
+import asyncio
 import contextlib
 import dataclasses
 import json
@@ -62,6 +63,7 @@ from ge_core.models.user import Role
 from ge_core.plugin_session import SESSION_ORDER_ENV, SessionOrder
 from ge_core.run_plugins import DEFAULT_ROLE, plugins_root
 from ge_core.run_plugins import plugin as run_plugin
+from ge_worker import service as service_module
 from ge_worker import task_qa as task_qa_module
 from ge_worker.activities import JOBS, PLUGIN_RUNS, TASK_QA, JobActivities
 from ge_worker.service import JobService
@@ -152,13 +154,12 @@ async def _revoke(sessions, what: str) -> None:
 
 @pytest.mark.parametrize(
     ("revoked", "run_stops", "session_stops"),
-    [(LAUNCHER, True, False), (ADMIN, True, True), ("credential", False, True)],
+    [(LAUNCHER, True, False), (ADMIN, True, True), ("credential", True, True)],
 )
 async def test_lost_access_marks_exactly_the_rows_their_polls_would_stop(
     sessions, store, revoked, run_stops, session_stops
 ) -> None:
-    """Revoking sends no event, and each poll is what stops the execution, so the sweep
-    asks the polls' own question; a wake then runs that poll."""
+    """The shared reconcile marks access lost outside the writer's deployment."""
     analysis_id, session_id, service = await _running_pair(sessions, store)
     assert await service.mark_revoked_runs() == ([], [])
 
@@ -172,7 +173,10 @@ async def test_lost_access_marks_exactly_the_rows_their_polls_would_stop(
         row = await db.get(TaskQaSession, session_id)
         assert (analysis.look_at is not None) is run_stops
         assert (row.look_at is not None) is session_stops
-    assert await service.mark_revoked_runs() == ([], [])
+    assert await service.mark_revoked_runs() == (
+        ([analysis_id] if revoked == "credential" else []),
+        [],
+    )
 
 
 PROVIDER = "oidc:https://api.workos.com/:client_test"
@@ -244,11 +248,19 @@ async def test_the_write_that_loses_access_marks_the_rows_its_polls_would_stop(
         assert (row.look_at is not None) is chat_marked
 
 
-async def test_a_dispatcher_pass_wakes_the_rows_a_write_marked(sessions, store) -> None:
+@pytest.mark.parametrize(
+    "write", ["tombstone-admin", "revoke-credential", "probe-rejection"]
+)
+async def test_a_dispatcher_pass_wakes_the_rows_a_write_marked(
+    sessions, store, monkeypatch, write
+) -> None:
     """A mark is a plain look: one `wake_due` pass signals each workflow it names and
     clears the look, with no sweep in between."""
     analysis_id, session_id, _service = await _running_pair(sessions, store)
-    await _lose_access(sessions, store, "tombstone-admin")
+    if write == "probe-rejection":
+        await _probe_rejects_chat_credential(sessions, store, monkeypatch, session_id)
+    else:
+        await _lose_access(sessions, store, write)
     signalled: list[str] = []
 
     def handle(workflow_id: str) -> Any:
@@ -274,6 +286,125 @@ async def test_a_dispatcher_pass_wakes_the_rows_a_write_marked(sessions, store) 
     assert sorted(signalled) == sorted(
         [f"plugin-run/{analysis_id}", f"task-qa/{session_id}/{generation}"]
     )
+
+
+@pytest.mark.parametrize(
+    ("write", "paid"),
+    [
+        ("revoke-credential", "primary"),
+        ("probe-rejection", "primary"),
+        ("revoke-credential", "later-role"),
+        ("probe-rejection", "later-role"),
+    ],
+)
+async def test_a_plugin_only_credential_revoke_wakes_the_running_plugin(
+    sessions, store, monkeypatch, write, paid
+) -> None:
+    """A plugin-only revoke wakes a run paid directly or by a later role pick."""
+    from ge_api.db.background import drain_beside
+    from ge_api.db.session import set_dispatcher_waker
+
+    analysis_id, session_id, _service = await _running_pair(sessions, store)
+    credential_id = None
+    credential_user = ADMIN
+    if paid == "later-role":
+        async with sessions() as db, db.begin():
+            db.add(User(user_id=PAYER, role=Role.DEV, is_active=True))
+            await db.flush()
+            credential = await register_credential(
+                db,
+                store,
+                user_id=PAYER,
+                provider=CredentialProvider.ANTHROPIC,
+                kind=CredentialKind.API_KEY,
+                secret=PAYER_KEYS["run-role"][1],
+                salt=SALT,
+            )
+            credential_id = credential.credential_id
+            credential_user = PAYER
+            await _as_alert_triage_run(db, analysis_id, credential)
+    async with sessions() as db, db.begin():
+        chat = await db.get(TaskQaSession, session_id)
+        chat.status, chat.execution = "starting", None
+    async with sessions() as db, db.begin():
+        await db.execute(
+            sa.update(TaskQaSession)
+            .where(TaskQaSession.session_id == session_id)
+            .values(look_at=None)
+        )
+
+    asked: list[bool] = []
+
+    async def waker() -> None:
+        """Record the dispatch pass requested after the credential write."""
+        asked.append(True)
+
+    set_dispatcher_waker(waker)
+    engine = sessions.kw["bind"].sync_engine
+
+    def suppress_analysis_trigger(connection: Any) -> None:
+        """Keep the status trigger from standing in for the credential's event mark."""
+        connection.execute(
+            sa.text("SELECT set_config('ge.look_owner', :owner, true)"),
+            {"owner": str(analysis_id)},
+        )
+
+    sa.event.listen(engine, "begin", suppress_analysis_trigger)
+    try:
+        if write == "probe-rejection":
+            await _probe_rejects_chat_credential(
+                sessions,
+                store,
+                monkeypatch,
+                session_id,
+                credential_id=credential_id,
+            )
+        elif credential_id is not None:
+            async with sessions() as db, db.begin():
+                await db.execute(
+                    sa.text("SELECT set_config('ge.look_owner', :owner, true)"),
+                    {"owner": str(analysis_id)},
+                )
+                await revoke_credential(
+                    db, credential_id=credential_id, user_id=credential_user
+                )
+        else:
+            await _lose_access(sessions, store, write)
+        await drain_beside()
+    finally:
+        sa.event.remove(engine, "begin", suppress_analysis_trigger)
+        set_dispatcher_waker(None)
+
+    signalled: list[str] = []
+
+    def handle(workflow_id: str) -> Any:
+        """Return a workflow handle that records the due pass signal."""
+
+        async def signal(name: str) -> None:
+            """Record the exact workflow that received the wake."""
+            assert name == "wake"
+            signalled.append(workflow_id)
+
+        return SimpleNamespace(signal=signal)
+
+    activities: Any = JobActivities.__new__(JobActivities)
+    activities._service = SimpleNamespace(sessionmaker=sessions, deployment="qa-test")
+    activities._client = SimpleNamespace(get_workflow_handle=handle)
+    async with sessions() as db:
+        analysis = await db.get(Analysis, analysis_id)
+        assert analysis.status == "cancelled"
+        assert analysis.look_at is not None
+        assert (await db.get(TaskQaSession, session_id)).look_at is None
+    await activities.wake_due()
+
+    async with sessions() as db:
+        analysis = await db.get(Analysis, analysis_id)
+        chat = await db.get(TaskQaSession, session_id)
+        assert analysis.status == "cancelled"
+        assert analysis.look_at is None
+        assert chat.look_at is None
+    assert asked == [True]
+    assert signalled == [f"plugin-run/{analysis_id}"]
 
 
 async def test_a_tombstone_whose_marks_fail_is_not_written(
@@ -434,14 +565,18 @@ def _provider_rejects(monkeypatch) -> None:  # noqa: ANN001
 
 
 async def _probe_rejects_chat_credential(
-    sessions, store, monkeypatch, session_id: UUID
+    sessions,
+    store,
+    monkeypatch,
+    session_id: UUID,
+    *,
+    credential_id: UUID | None = None,
 ) -> tuple[datetime | None, datetime | None]:
-    """Run the preflight probe on the chat's credential while the provider rejects it,
-    and read back the credential's `revoked_at` and the chat's `look_at`."""
+    """Reject a credential at preflight, then read its revoke and the chat look."""
     _provider_rejects(monkeypatch)
     async with sessions() as db:
         row = await db.get(TaskQaSession, session_id)
-        credential = await db.get(UserCredential, row.credential_id)
+        credential = await db.get(UserCredential, credential_id or row.credential_id)
         with pytest.raises(CredentialUnusable, match="was rejected by"):
             await preflight_probe(
                 db,
@@ -451,7 +586,7 @@ async def _probe_rejects_chat_credential(
             )
     async with sessions() as db:
         row = await db.get(TaskQaSession, session_id)
-        credential = await db.get(UserCredential, row.credential_id)
+        credential = await db.get(UserCredential, credential_id or row.credential_id)
         return credential.revoked_at, row.look_at
 
 
@@ -557,15 +692,226 @@ def _this_stack(monkeypatch) -> None:  # noqa: ANN001
     )
 
 
-@pytest.mark.parametrize(
-    "write", ["tombstone-admin", "switch-off", "demote-admin", "probe-rejection"]
-)
-async def test_a_write_leaves_another_stacks_rows_to_their_own_sweep(
+async def _paying_credential(db, store, analysis_id: UUID, payer: str) -> UUID:  # noqa: ANN001
+    """The run's own credential, or a second one a later role of the run spends."""
+    if payer == "direct":
+        return await db.scalar(sa.select(Analysis.credential_id))
+    second = await register_credential(
+        db,
+        store,
+        user_id=ADMIN,
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        label="later role",
+        secret="sk-later-role-0123456789",
+        salt="later-role",
+    )
+    db.add(
+        AnalysisRolePick(
+            analysis_id=analysis_id,
+            role="second",
+            agent="codex",
+            model="openai/gpt-6-luna",
+            picked_model="gpt-6-luna",
+            credential_id=second.credential_id,
+        )
+    )
+    return second.credential_id
+
+
+@pytest.mark.parametrize("payer", ["direct", "later-role"])
+@pytest.mark.parametrize("execution", [EXECUTION, None], ids=["launched", "unlaunched"])
+async def test_a_revoke_cancels_another_stacks_queued_run(
+    sessions, store, execution, payer
+) -> None:
+    """A revocation never narrows by stack; the status trigger marks the cancelled row,
+    since `live_runs` marks only the writer's stack."""
+    analysis_id, _session_id, _service = await _running_pair(sessions, store)
+    async with sessions() as db, db.begin():
+        revoked = await _paying_credential(db, store, analysis_id, payer)
+        await db.execute(
+            sa.update(Analysis).values(deployment="another-stack", execution=execution)
+        )
+    async with sessions() as db, db.begin():
+        await db.execute(sa.update(Analysis).values(look_at=None))
+
+    async with sessions() as db, db.begin():
+        await revoke_credential(db, credential_id=revoked, user_id=ADMIN)
+
+    async with sessions() as db:
+        analysis = await db.get(Analysis, analysis_id)
+        assert (analysis.status, analysis.ended_at is not None) == ("cancelled", True)
+        assert analysis.look_at is not None
+
+
+@pytest.mark.parametrize("payer", ["direct", "later-role"])
+async def test_the_reconcile_cancels_the_queued_runs_a_revoke_matches(
+    sessions, store, payer
+) -> None:
+    """With the revoke's own cancel never run, the reconcile finds a revoked key's run
+    however it spends it, as the revoke does."""
+    analysis_id, _session_id, service = await _running_pair(sessions, store)
+    async with sessions() as db, db.begin():
+        revoked = await _paying_credential(db, store, analysis_id, payer)
+        await db.execute(
+            sa.update(UserCredential)
+            .where(UserCredential.credential_id == revoked)
+            .values(revoked_at=datetime.now(UTC))
+        )
+
+    runs, _conversations = await service.mark_revoked_runs()
+
+    assert runs == [analysis_id]
+    async with sessions() as db:
+        assert (await db.get(Analysis, analysis_id)).status == "cancelled"
+
+
+async def _shared_reconcile(service: Any) -> list[str]:
+    """Run the shared reconcile's local recovery once; return the workflows it woke."""
+    service.mark_exited_supervisors = AsyncMock(return_value=[])
+    service.held_heads = AsyncMock(return_value=[])
+    signalled: list[str] = []
+
+    def handle(workflow_id: str) -> Any:
+        """Return a handle that records a workflow the reconcile wakes."""
+
+        async def signal(name: str) -> None:
+            """Record the exact wake delivered to the workflow."""
+            assert name == "wake"
+            signalled.append(workflow_id)
+
+        return SimpleNamespace(signal=signal)
+
+    activities: Any = JobActivities(
+        service,
+        SimpleNamespace(get_workflow_handle=handle),
+        SimpleNamespace(control_task_queue="qa-control"),
+        host_queue=None,
+    )
+    activities.wake_deleted_rows = AsyncMock(return_value=0)
+    await activities.recover_local()
+    return signalled
+
+
+async def _another_run(sessions, analysis_id: UUID) -> UUID:
+    """A second run like *analysis_id*, spending the same credential."""
+    copy_id = uuid4()
+    async with sessions() as db, db.begin():
+        first = await db.get(Analysis, analysis_id)
+        values = {
+            attribute.key: getattr(first, attribute.key)
+            for attribute in sa.inspect(Analysis).column_attrs
+        }
+        db.add(Analysis(**{**values, "analysis_id": copy_id}))
+    return copy_id
+
+
+async def test_a_held_run_row_costs_the_revocation_neither_its_commit_nor_a_wait(
+    sessions, store, monkeypatch
+) -> None:
+    """The revocation commits before a run row is touched; only the row another
+    transaction holds stays queued, and the free one is cancelled."""
+    held_id, session_id, _service = await _running_pair(sessions, store)
+    free_id = await _another_run(sessions, held_id)
+
+    async with sessions() as holder, holder.begin():
+        await holder.get(Analysis, held_id, with_for_update=True)
+        # A hang guard: a revocation that waited for the held row would never return.
+        async with asyncio.timeout(30):
+            revoked_at, look_at = await _probe_rejects_chat_credential(
+                sessions, store, monkeypatch, session_id
+            )
+
+    assert revoked_at is not None and look_at is not None
+    async with sessions() as db:
+        held = await db.get(Analysis, held_id)
+        free = await db.get(Analysis, free_id)
+        assert (held.status, free.status) == ("queued", "cancelled")
+
+
+async def test_the_shared_reconcile_stops_a_launched_run_the_revoke_skipped(
+    sessions, store, monkeypatch
+) -> None:
+    """A launched run held during the revocation stays queued until the owner's
+    reconcile cancels and wakes it."""
+    analysis_id, session_id, service = await _running_pair(sessions, store)
+    async with sessions() as holder, holder.begin():
+        await holder.get(Analysis, analysis_id, with_for_update=True)
+        await _probe_rejects_chat_credential(sessions, store, monkeypatch, session_id)
+    async with sessions() as db:
+        analysis = await db.get(Analysis, analysis_id)
+        assert (analysis.status, analysis.look_at) == ("queued", None)
+
+    signalled = await _shared_reconcile(service)
+
+    async with sessions() as db:
+        analysis = await db.get(Analysis, analysis_id)
+        assert analysis.status == "cancelled"
+    assert f"plugin-run/{analysis_id}" in signalled
+
+
+async def test_a_failed_run_cut_never_undoes_the_revocation(
+    sessions, store, monkeypatch
+) -> None:
+    """The runs are cut in a second transaction: its failure leaves the committed
+    revocation, the refusal and the chat's dispatcher pass."""
+    from ge_api.db.background import drain_beside
+    from ge_api.db.session import set_dispatcher_waker
+
+    analysis_id, session_id, _service = await _running_pair(sessions, store)
+    lost = sa.exc.OperationalError("UPDATE analyses", {}, Exception("connection lost"))
+    cut = AsyncMock(side_effect=lost)
+    monkeypatch.setattr(credentials_module, "mark_access_looks", cut)
+    asked: list[int] = []
+
+    async def wake() -> None:
+        """Count one asked dispatcher pass."""
+        asked.append(1)
+
+    set_dispatcher_waker(wake)
+    try:
+        revoked_at, look_at = await _probe_rejects_chat_credential(
+            sessions, store, monkeypatch, session_id
+        )
+        await drain_beside()
+    finally:
+        set_dispatcher_waker(None)
+
+    cut.assert_awaited_once()
+    assert revoked_at is not None and look_at is not None
+    assert asked == [1]
+    async with sessions() as db:
+        analysis = await db.get(Analysis, analysis_id)
+        assert analysis.status == "queued"
+
+
+async def test_a_child_row_write_does_not_make_the_revoke_skip_its_run(
+    sessions, store, monkeypatch
+) -> None:
+    """A child row insert holds only a key share on its run, which blocks no status
+    change, so the revocation still cancels the run."""
+    analysis_id, session_id, _service = await _running_pair(sessions, store)
+
+    async with sessions() as holder, holder.begin():
+        await holder.execute(
+            sa.select(Analysis.analysis_id)
+            .where(Analysis.analysis_id == analysis_id)
+            .with_for_update(read=True, key_share=True)
+        )
+        await _probe_rejects_chat_credential(sessions, store, monkeypatch, session_id)
+
+    async with sessions() as db:
+        analysis = await db.get(Analysis, analysis_id)
+        assert analysis.status == "cancelled"
+
+
+@pytest.mark.parametrize("write", ["revoke-credential", "probe-rejection"])
+async def test_the_shared_reconcile_wakes_another_stacks_revoked_rows(
     sessions, store, monkeypatch, write
 ) -> None:
-    """A mark on another stack's row would slow its revocation: only this stack's
-    dispatcher is signalled, and that stack's sweep skips a row with a look."""
-    analysis_id, session_id, _service = await _running_pair(sessions, store)
+    """A writer cancels a foreign run and signals no foreign workflow; the owner's
+    reconcile wakes its launched run and its chat."""
+    analysis_id, session_id, service = await _running_pair(sessions, store)
     async with sessions() as db, db.begin():
         for model in (Analysis, TaskQaSession):
             await db.execute(sa.update(model).values(deployment="another-stack"))
@@ -577,8 +923,51 @@ async def test_a_write_leaves_another_stacks_rows_to_their_own_sweep(
         await _lose_access(sessions, store, write)
 
     async with sessions() as db:
-        assert (await db.get(Analysis, analysis_id)).look_at is None
-        assert (await db.get(TaskQaSession, session_id)).look_at is None
+        analysis = await db.get(Analysis, analysis_id)
+        row = await db.get(TaskQaSession, session_id)
+        assert analysis.status == "cancelled" and analysis.look_at is not None
+        assert row.look_at is None
+
+    service._services.settings.deployment = "another-stack"
+    signalled = await _shared_reconcile(service)
+
+    async with sessions() as db:
+        analysis = await db.get(Analysis, analysis_id)
+        chat = await db.get(TaskQaSession, session_id)
+        assert analysis.status == "cancelled"
+        assert analysis.look_at is None and chat.look_at is None
+        generation = chat.generation
+    assert sorted(signalled) == sorted(
+        [f"plugin-run/{analysis_id}", f"task-qa/{session_id}/{generation}"]
+    )
+
+
+@pytest.mark.parametrize("write", ["revoke-credential", "probe-rejection"])
+async def test_the_owners_dispatcher_pass_wakes_a_foreign_run_a_revoke_cancels(
+    sessions, store, monkeypatch, write
+) -> None:
+    """The status trigger gives a cancelled foreign run its look, so the owner's next
+    dispatcher pass wakes it; its unmarked chat waits for the reconcile."""
+    from test_look_at import _Client
+
+    from ge_worker.activities import JobActivities
+
+    analysis_id, session_id, service = await _running_pair(sessions, store)
+    async with sessions() as db, db.begin():
+        for model in (Analysis, TaskQaSession):
+            await db.execute(sa.update(model).values(deployment="another-stack"))
+            await db.execute(sa.update(model).values(look_at=None))
+
+    if write == "probe-rejection":
+        await _probe_rejects_chat_credential(sessions, store, monkeypatch, session_id)
+    else:
+        await _lose_access(sessions, store, write)
+
+    service._services.settings.deployment = "another-stack"
+    client = _Client()
+    await JobActivities(service, client, None, host_queue=None).wake_due()  # type: ignore[arg-type]
+
+    assert client.signals == [f"plugin-run/{analysis_id}"]
 
 
 async def test_the_cloud_run_listing_holds_no_database_transaction(
@@ -612,6 +1001,44 @@ async def test_the_cloud_run_listing_holds_no_database_transaction(
     async with sessions() as db:
         assert (await db.get(Analysis, analysis_id)).look_at is not None
         assert (await db.get(TaskQaSession, session_id)).look_at is not None
+
+
+@pytest.mark.parametrize(
+    "filed",
+    [
+        {
+            "status": "ready",
+            "manifest_digest": "sha256:" + "a" * 64,
+            "file_count": 1,
+            "unpacked_bytes": 1,
+        },
+        {"status": "failed", "error": "the run exited 1"},
+    ],
+    ids=["ready", "failed"],
+)
+async def test_a_report_filed_while_recovery_reads_keeps_its_run_finished(
+    sessions, store, monkeypatch, filed: dict[str, Any]
+) -> None:
+    """A report filed between recovery's read and its cancel stays filed."""
+    analysis_id, _session_id, service = await _running_pair(sessions, store)
+    await _revoke(sessions, "credential")
+
+    async def report_lands(_session: Any, _row: Any) -> bool:
+        """File the report after recovery has read the run, before it writes."""
+        async with sessions() as db, db.begin():
+            await db.execute(
+                sa.update(Analysis)
+                .where(Analysis.analysis_id == analysis_id)
+                .values(ended_at=sa.func.now(), **filed)
+            )
+        return False
+
+    monkeypatch.setattr(service_module, "session_revoked", report_lands)
+    await service.mark_revoked_runs()
+
+    async with sessions() as db:
+        analysis = await db.get(Analysis, analysis_id)
+        assert analysis is not None and analysis.status == filed["status"]
 
 
 async def test_the_sweep_wakes_lost_access_before_it_reads_held_rows() -> None:

@@ -229,9 +229,13 @@ running dispatcher histories replay) starts one per queued analysis its own depl
 (`analyses.deployment`), so stacks sharing Cloud SQL on separate Temporals never both start it. It stages, launches the Cloud Run job, then
 looks at the execution once per `wake` signal with no timer of its own (`plugin-run-timerless-v1`, now a deprecated
 patch marker; the 30 s pause of older histories was deleted): the execution's `/Jobs.RunJob` audit entry on `ge-run-events`, the reconcile's
-execution listing, a status change on its `analyses` row, a tombstone of its launcher or payer, or the batch status sweep finding
-them gone sets `look_at`, and the dispatcher's wake pass or the sweep signals it. It then retries finish with its secret intact until hand-back and filing
-succeed, before deleting the secret (`okf/architectures/run-submission.md`). Staging
+execution listing, a status change on its `analyses` row or an access-changing write's
+`look_at` mark wakes it. Analysis deletion signals each deleted workflow after commit; its
+next activity read sees no row and ends the execution. If that signal fails, the next
+`local-recovery` reconcile (every `reconcile_interval_seconds`, never under 60 s, and every
+300 s when that is 0) recovers it. It then retries finish with its secret intact until
+hand-back and filing succeed, before deleting the secret
+(`okf/architectures/run-submission.md`). Staging
 heartbeats across both database transactions and its recording of inputs, with a one-minute
 heartbeat timeout and a one-hour deadline per attempt. Since 2026-10-31 (#1320) it opens no
 stored run file: the job reads and scrubs those, so a large selection no longer shares a GIL
@@ -515,8 +519,8 @@ purpose: both stacks share one Batch estate.
 ## Reconcile loop
 
 One long-lived workflow per deployment, `reconcile.<deployment>`, runs every housekeeping row.
-`ReconcileWorkflow` loops on one timer aligned to the tick (the finest row, `batch-status-sweep`
-at 10 s by default, never under Temporal's one second). Each iteration starts the rows whose
+`ReconcileWorkflow` loops on one timer aligned to the 30 s dispatcher nudge; the removed
+`batch-status-sweep` no longer sets a 10 s tick. Each iteration starts the rows whose
 period it crossed since the previous iteration (`ReconcileRow(row id, every_ticks, method)`;
 `every_ticks` rounds down, so a row never runs less often than asked, and a late wake loses no
 period) as `HousekeepingWorkflow` children (id `housekeeping-<row>.<deployment>`, parent close
@@ -529,10 +533,10 @@ After the parent continues as new, an abandoned child's failure does not reach t
 into the new one ([Temporal child workflows](https://docs.temporal.io/child-workflows)); that late failure
 gets no warning from the old parent. A row still
 running refuses its second start and is skipped, so a slow row never delays another. Every
-`wake_every_ticks` (30 s) it also signals the dispatcher directly; a signal that finds no
+tick (30 s) it also signals the dispatcher directly; a signal that finds no
 dispatcher fails `ExternalWorkflowExecutionNotFound`, and the loop then starts the
 `wake_dispatcher` row, which starts one. The loop reads no database. It continues as new every
-`iterations_per_run` (40, about 7 minutes at 10 s, lowered from 180 on 2026-11-23 after the
+`iterations_per_run` (40, about 20 minutes at 30 s, lowered from 180 on 2026-11-23 after the
 2026-11-20 deadlock at event 1577) iterations or when the server suggests it, carrying the last
 tick in its input, so a run's history stays near 560 events (14 per iteration at the default
 rows; it was near 2,500 at 180). The lower count also ends the run once it is reached
@@ -554,8 +558,8 @@ branch (`test_the_loop_recorded_on_a_local_server_still_replays` replays a recor
 Measured on the local server (`ge-polling-rt-worker` tick-cost script, Temporal CLI 1.9.1, Server
 1.32.0), a tick costs 3.1 persistence writes and 5 history events here against 6 to 8.6 writes
 and 5 events plus the Schedule's own wake-up when a Schedule started a new workflow each time;
-a child costs about 8 writes and an activity 4 more, so with default settings the roughly 21,000
-children a day, not the 8,640 ticks, are most of the load. An owner who needs lost-notice
+a child costs about 8 writes and an activity 4 more. The old 21,000 daily child estimate
+included 8,640 starts from the removed 10 s batch-status row. An owner who needs lost-notice
 recovery adds a `Sweep(row id, cadence, method, kind, reason)` line to `schedules.housekeeping`
 and a `JobService` method (or one on `JobActivities` named in `_ACTIVITY_SWEEPS`); a test fails
 when a method does not resolve.
@@ -570,17 +574,22 @@ rule 11). A row holding work of two kinds names both until a later PR splits it.
 removes one shortens the list.
 `JobActivities.housekeeping` writes one INFO line per run, `housekeeping row=<method> ms=<n>
 result=<value>` (`result=error:<ExceptionType>` when the sweep raises, and the error still
-reaches the workflow), so a row's cost can be read from the log. Since 2026-11-17 the three
-rows that cost the most while trials run keep that prefix and add fields after `result=`:
+reaches the workflow), so a row's cost can be read from the log. Since 2026-11-17 the rows
+listed below keep that prefix and add fields after `result=`:
 first the counts that scale the row, then each step's milliseconds. `timed_row` and
 `ROW_FIELDS` in `pass_timing.py` write them from the same kind of tally the rebuild pass
 keeps, and every other row's line is unchanged.
 
-- `sweep_batch_status`: `held` (held rows retried, the oldest of each run group) and
-  `woken` (workflows signalled), then `revoked_ms`, `exited_ms`, `deleted_ms`, `held_ms`
-  and `wake_ms`. Until 2026-11-27 the sweep also ran the Batch look, and its line carried
-  `live`, `listed`, `due`, `batch_rows_ms`, `batch_list_ms` and `batch_marks_ms`, which
-  now appear only on the reconcile's line.
+- `recover_local` (the `local-recovery` row): `held` (the oldest held row of each run group),
+  `deleted` (deleted-row workflows woken) and `woken` (workflows signalled), then
+  `revoked_ms`, `exited_ms` (post-reap local exits when the worker serves `host`),
+  `deleted_ms`, `held_ms` and `wake_ms`.
+- `sweep_batch_status`: legacy fields for an already-open history: `held` (the oldest held
+  row of each run group) and `woken` (workflows signalled), then `revoked_ms`, `exited_ms`,
+  `deleted_ms`, `held_ms` and `wake_ms`. New runs do not start this row. Until 2026-11-27
+  the sweep also ran the Batch look, and its line carried `live`, `listed`, `due`,
+  `batch_rows_ms`, `batch_list_ms` and `batch_marks_ms`, which now appear only on the
+  reconcile's line.
 - `register_completed_rounds` (since 2026-11-27 a `RoundRegistryWorkflow` pass calls the
   activity, not a row; see Round registry): `datasets` (marked datasets registered) and
   `rounds` (complete rounds checked), both 0 on a pass with no marks, then `datasets_ms` (reading
@@ -599,9 +608,9 @@ keeps, and every other row's line is unchanged.
   `lane_reconcile_ms` (each lane's own `reconcile`, which for GCP Batch still lists every
   managed job), `batch_rows_ms`, `batch_list_ms` (reading the running rows' jobs by name,
   concurrently; the step kept the name it had as one list call), `batch_marks_ms`,
-  `cloud_run_ms` and
-  `refinements_ms`. Since 2026-11-19 each lane's two reads commit before its `reconcile`
-  runs, so no database connection idles in an open transaction during its provider calls.
+  `cloud_run_ms` and `refinements_ms`. Since 2026-11-19 each lane's two reads commit before its
+  `reconcile` runs, so no database connection idles in an open transaction during its
+  provider calls.
 
 The steps do not overlap, so `ms` minus their sum is the time spent outside them. A step
 that raises still shows its time, and the counts show what was counted before the raise.
@@ -610,12 +619,14 @@ reconcile tick starts no row whose last run is still going (`_start_row` returns
 `WorkflowAlreadyStartedError`) and queues nothing, so a row that runs longer than its period
 runs less often than its period says.
 
-`schedules.housekeeping(settings)` lists the rows: remote-lane reconcile (every
-`reconcile_interval_seconds`; reconcile is not scheduled at 0; since 2026-10-30 the reconcile
-also wakes rows whose Batch job changed with no event received, logging `batch event missed`
+`schedules.housekeeping(settings)` lists the rows: `local-recovery` and
+`remote-lane-reconcile` run every `max(reconcile_interval_seconds, 60)` seconds when the value
+is positive; `local-recovery` runs every 300 seconds when it is 0. At 0 no
+`remote-lane-reconcile` row is listed, so no provider scan runs, while local-exit,
+deleted-workflow and held-head recovery go on. Since 2026-10-30 the remote-lane reconcile also
+wakes rows whose Batch job changed with no event received, logging `batch event missed`
 for the `ge/missed_events` metric when a job's state moved and its latest status event (its creation when it has none) is over `EVENT_DELIVERY_SECONDS` (120 s) old on
-a stack reading that subscription), the batch status sweep
-(`batch-status-sweep`, every `poll_interval_seconds`, below), image-build progress recovery, campaign reconcile (`campaign-reconcile`, every
+a stack reading that subscription. The other rows are image-build progress recovery, campaign reconcile (`campaign-reconcile`, every
 five minutes, the only timer campaigns use: repairs tiles a drain missed or whose retry
 decision wrote no job, frees claims a crash left, deletes abandoned starts, recounts every open
 campaign in one statement and publishes the complete ones), orphan
@@ -710,32 +721,58 @@ round, or a newest round whose outputs are still publishing. A running job is ta
 most once, when its launch joins a round, and otherwise waits for its finish event, so
 there is no per-item timer.
 
-The batch status sweep wakes what changes with no event, in this order: plugin runs and Task QA
-sessions whose people or credential lost access (`mark_revoked_runs`, which repeats each poll's
-own check), unscheduled `RUNNING` local rows whose supervisor is dead (`mark_exited_supervisors`,
-kept in the shape of the Zero timers in Code rule 11 only until ticket `zombie-fence` provides a
-post-reap event and removed in that ticket's PR), open plugin and Task QA workflows whose row a
-delete removed (`wake_deleted_rows`, one visibility listing of this deployment's control queue,
-since an analysis delete leaves a tombstone but a benchmark delete cascades its Task QA rows
-away), and the oldest placement-held row of each run group (`held_heads`; a head that places
-wakes the next one). Since 2026-11-27 the sweep reads no Batch job. A Batch status event that
-sends no message waits for the remote-lane reconcile's look (`two-vm-gcp-batch.md`, State
-changes arrive as events).
+The 10 s `batch-status-sweep` schedule was removed on 2026-11-27. Before this change, a
+settings revoke canceled queued plugin rows but requested a dispatcher pass only when it
+marked a live Task QA chat; probe rejection marked local chats and requested a pass only when
+one was marked. Now both paths mark this deployment's launched plugin runs and Task QA chats,
+cancel every queued plugin run on the credential, on every deployment, and request a dispatcher
+pass after commit even when no chat was marked. Probe rejection commits the revocation and its
+chat marks on its own connection first, then cuts the runs in a second transaction
+(`credentials._cut_runs`) that takes only the rows no other transaction holds (`FOR NO KEY
+UPDATE SKIP LOCKED`, the cancel's own lock): a held unlaunched run is refused at launch, a held
+launched one is cancelled by its owner's reconcile, and a failure there is logged without
+undoing the revocation. A writer cannot wake another deployment's workflows. A run it cancels
+there gets a `look_at` from the status trigger, and that deployment's next dispatcher pass
+(nudged every 30 s) wakes it. Its Task QA chats, and plugin runs no write cancelled or
+marked, wait for the `local-recovery` row (`JobActivities.recover_local`), which runs
+`mark_revoked_runs` for its own deployment, then the `exited`, `deleted` and `held` steps,
+and signals what they find. It is its own `HousekeepingWorkflow` child beside
+`remote-lane-reconcile`, which only publishes and scans providers, so a scan that is slow,
+failing or disabled holds none of those steps back. It runs every
+`reconcile_interval_seconds` (300 s by default and when set to 0, never under 60 s); a run
+still open at a tick is not started again until it ends, within its activity's 30-minute
+limit and heartbeat timeout. The legacy `sweep_batch_status` activity remains callable for
+already-open histories and calls the same method; no registry row starts it. Analysis
+deletion and benchmark deletion signal exact PluginRun or Task QA workflows after commit,
+concurrently; the benchmark-deletion service deletes its Task QA rows with `RETURNING` and
+gives its route the workflow id of each `starting` or `running` one, including a generation the
+dispatcher commits during the deletion. The next activity read sees a missing row and ends that
+workflow. If a signal
+fails, `local-recovery`'s open-workflow-versus-row check signals it at its next run. Its
+`held` step wakes one oldest held row per group.
+Until `zombie-fence` provides a post-reap event, its `exited` step marks and wakes local
+rows whose last runtime member was reaped; it runs only where the worker serves both
+`control` and `host`. Production serves no local runner on the control plane. Batch
+status changes with no message are still found by the remote-lane reconcile
+(`two-vm-gcp-batch.md`, State changes arrive as events).
 
 Four writes that end a person's or credential's access set `look_at` on the live rows each
 reaches that this stack owns (`deployment`), in the write's own transaction
-(`access_looks.mark_access_looks`, which asks for a dispatcher pass at commit). A row of
-another stack keeps no mark, because only this stack's dispatcher is signalled and that
-stack's sweep skips a row that has a look. The four writes: a tombstone page marks the plugin runs and Task QA chats its
-deleted accounts submitted, own or pay for; a credential revoke marks the chats on that
-credential; a plugin settings save marks the chats on that plugin; a role change marks the
-chats that user owns. The preflight probe's rejection of a credential marks its chats in a
-savepoint of its own connection and asks for the dispatcher pass after that connection
-commits (the refusal rolls its session back), so a chat row another transaction holds
-locked stays unmarked and the revocation still commits. A running plugin run stops only
-on access of its people (`parties_active`); it reads a credential's health once, at launch,
-and has no expiry deadline. The sweep's access lap stays as the backstop for an edit made
-by hand in the database, which no write sees.
+(`access_looks.mark_access_looks`, which asks for a dispatcher pass at commit). A write
+marks no other stack's row, because only this stack's dispatcher is signalled; a foreign run a
+revocation cancels gets its `look_at` from the status trigger, and its owner's next dispatcher
+pass wakes it. The four writes: a tombstone page marks the plugin runs and Task QA chats its
+deleted accounts submitted, own or pay for; a credential revoke marks the plugin runs and
+chats using that credential; a plugin settings save marks the chats on that plugin; a role
+change marks the chats that user owns. Probe rejection marks chats in a savepoint on its
+independent connection, so a locked chat stays unmarked and the revocation still commits, and
+marks its plugin runs in the second transaction that cancels them; both commit apart from the
+request, whose refusal rolls its session back. `plugin_run_poll` stops a run when its row is no
+longer queued or any launcher or payer is inactive; credential revocation cancels its row,
+and its credential health is otherwise read at launch. Direct database edits bypass these
+event writers, and the owner's reconcile finds only what `mark_revoked_runs` reads (a revoked
+credential, an inactive launcher or payer, a refused chat), up to 300 s later by default; use
+the supported write paths.
 
 A plugin run or Task QA generation only waits while its row is live: `queued`, or `starting` and
 `running`. Events and the Cloud Run reconcile match only those rows, so a poll that finds a row
@@ -746,10 +783,10 @@ Local supervisor and surviving-runtime exits set their row's `look_at` from kern
 (`watch_supervisors`), and a `host` worker adopts every running local row once at start
 (`wake_exited_beside`), adopting each row off the event loop after its read session closes.
 `_local_runners` is empty when `host` is not in `WorkerSettings.serves`. Until ticket
-`zombie-fence` provides a post-reap event, `mark_exited_supervisors` in `sweep_batch_status`
-wakes rows whose supervisor is dead, re-waking on every pass a row whose runtime is still live
-under an armed waiter. `live-events.md` item 9 describes the waiters, startup adoption, staged
-publication recovery and this sweep in full.
+`zombie-fence` provides a post-reap event, the `local-recovery` row's and legacy history's
+`mark_exited_supervisors` step wake rows whose supervisor is dead, re-waking on every pass a
+row whose runtime is still live under an armed waiter. `live-events.md` item 9 describes the
+waiters, startup adoption, staged publication recovery and this step in full.
 
 ## Errors and history
 
@@ -920,11 +957,15 @@ and is never refreshed (a `SUBSCRIPTION_REFRESH` sign-in, which each launch refr
 (re-armed only if `expires_at` changes, evaluating `credential_health` at
 `max(datetime.now(UTC), workflow_now)`, and woken once at control-worker startup by
 `wake_expiring_sessions_beside` so open pre-deploy runs adopt the deadline). The execution's audit entry on `ge-run-events`,
-the reconcile's execution listing, a status or generation change on the session row, a write that ends its access (tombstone, credential revoke or
-probe rejection, plugin settings save, role change) or the batch status
-sweep finding its access gone (`session_revoked`: owner, credential or plugin settings) sets `look_at`. It stops revoked runtimes and cleans its secret;
-late generations cannot update their replacement. Native checkpoints allow a new
-generation after the ten-minute idle timeout. See [Task QA](task-qa.md).
+the reconcile's execution listing, a status or generation change on the session row, or a
+supported write that ends its access (tombstone, credential revoke or probe rejection, plugin
+settings save, role change) sets `look_at` and asks the owning dispatcher after commit. The
+credential writer marks only its deployment's rows; each deployment's `local-recovery` row
+also marks and wakes its own rows when another stack revokes their credential. The removed
+batch-status row is not part of this path; the legacy activity remains for already-open
+histories. It stops revoked runtimes and cleans its secret; late generations cannot update
+their replacement. Native checkpoints allow a new generation after the ten-minute idle
+timeout. See [Task QA](task-qa.md).
 
 ## Compute usage metering (2026-10-18)
 

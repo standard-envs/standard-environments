@@ -1189,6 +1189,9 @@ async def launch_plugin_run(
         for source_id in spec.analysis_ids
     )
     await session.flush()
+    from ge_api.services.live_changes import notify_benchmark_analyses
+
+    await notify_benchmark_analyses(session, analysis_ids=[analysis.analysis_id])
     return analysis
 
 
@@ -1446,28 +1449,24 @@ async def _active_launch(
                 "Create a revision to run refinement again", code="refinement_finished"
             )
         return linked
+    queued = (
+        Analysis.producer.startswith(f"{name}@"),
+        Analysis.submitted_by == principal.user_id,
+        Analysis.target_kind == spec.kind,
+        Analysis.round_id.is_not_distinct_from(spec.round_id),
+        Analysis.group_id.is_not_distinct_from(spec.group_id),
+        Analysis.status == AnalysisStatus.QUEUED,
+        Analysis.skill_overlay_id.is_not_distinct_from(overlay_id),
+        Analysis.previous_analysis_id.is_not_distinct_from(previous_analysis_id),
+        Analysis.baseline_analysis_id.is_not_distinct_from(spec.baseline_analysis_id),
+        # An unstamped match from an older API is adopted, not launched again.
+        sa.or_(
+            Analysis.deployment == current_deployment(),
+            Analysis.deployment.is_(None),
+        ),
+    )
     candidates = await session.scalars(
-        sa.select(Analysis)
-        .where(
-            Analysis.producer.startswith(f"{name}@"),
-            Analysis.submitted_by == principal.user_id,
-            Analysis.target_kind == spec.kind,
-            Analysis.round_id.is_not_distinct_from(spec.round_id),
-            Analysis.group_id.is_not_distinct_from(spec.group_id),
-            Analysis.status == AnalysisStatus.QUEUED,
-            Analysis.skill_overlay_id.is_not_distinct_from(overlay_id),
-            Analysis.previous_analysis_id.is_not_distinct_from(previous_analysis_id),
-            Analysis.baseline_analysis_id.is_not_distinct_from(
-                spec.baseline_analysis_id
-            ),
-            # An unstamped match from an older API is adopted, not launched again.
-            sa.or_(
-                Analysis.deployment == current_deployment(),
-                Analysis.deployment.is_(None),
-            ),
-        )
-        .order_by(Analysis.created_at.desc())
-        .with_for_update()
+        sa.select(Analysis).where(*queued).order_by(Analysis.created_at.desc())
     )
     rows = list(candidates)
     if not rows:
@@ -1496,18 +1495,25 @@ async def _active_launch(
         for analysis_id, source_id in links:
             jobs[analysis_id].add(source_id)
     wanted = set(spec.analysis_ids or spec.job_ids)
-    match = next(
-        (
-            row
-            for row in rows
-            if jobs[row.analysis_id] == wanted
-            and trials[row.analysis_id] == set(spec.trial_ids)
-        ),
-        None,
-    )
-    if match is not None and match.deployment is None and match.execution is None:
-        match.deployment = current_deployment()  # this stack's worker now starts it
-    return match
+    for row in rows:
+        if jobs[row.analysis_id] != wanted or trials[row.analysis_id] != set(
+            spec.trial_ids
+        ):
+            continue
+        # Only the returned run is locked, so a probe's revoke can cancel the others;
+        # one that left the match while unlocked is passed over.
+        match = await session.scalar(
+            sa.select(Analysis)
+            .where(Analysis.analysis_id == row.analysis_id, *queued)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if match is None:
+            continue
+        if match.deployment is None and match.execution is None:
+            match.deployment = current_deployment()  # this stack's worker now starts it
+        return match
+    return None
 
 
 async def plugin_settings(

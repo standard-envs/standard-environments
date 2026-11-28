@@ -129,6 +129,7 @@ covers:
   - "services/api/src/ge_api/services/task_qa_wakes.py"
   - "services/api/src/ge_api/services/task_qa_expiry.py"
   - "services/worker/tests/test_task_qa_expiry.py"
+  - "services/worker/tests/test_task_qa_benchmark_deletion.py"
   - "services/api/src/ge_api/services/task_share_invalidation.py"
   - "services/api/tests/test_task_qa_wakes.py"
   - "services/api/src/ge_api/services/task_qa_analyze.py"
@@ -370,7 +371,8 @@ Only the conversation owner may read or change it, including when the caller is
 another admin. Its kept traces are the one exception (2026-11-12): Settings → Plugins lists
 every user's conversations of a plugin to admins, each named by its owner's saved name
 ("Unnamed" when none, never the `owner_id` the read carries, since #1494) and with its masked native logs and ATIF
-files to download (`GET /settings/plugins/{name}/conversations`). Those files hold the
+files to download (`GET /settings/plugins/{name}/conversations`, 50 per page newest first
+with optional keyset `cursor=<created_at>|<session_id>` and a `Load more` button). Those files hold the
 conversation's prompts, answers and tool calls, masked of credentials only, so an admin who
 downloads one reads what was said; its page, title, history and export stay the owner's. The history picker returns only the owner's session IDs and titles;
 older pages remain reachable through Load older conversations. The picker omits session
@@ -892,11 +894,20 @@ A generation exits after 110 minutes, before Cloud Run's two-hour job limit.
 The worker checks revocation and execution status each time the generation's workflow is
 woken (`task_qa_poll`, evaluating `credential_health` at `max(datetime.now(UTC), workflow_now)`
 under `task-qa-credential-expiry-v1/<waits>`): the execution's Cloud Run audit entry (`ge-run-events`), the
-reconcile's execution listing, a status or generation change on the session row, a write that
+reconcile's execution listing, a status or generation change on the session row, and a write that
 ends access (a tombstone of the owner or payer, a credential revoke or rejected probe, a save of
-the plugin's settings, a role change of the owner) or the batch status sweep finding access gone
-(every `poll_interval_seconds`) sets `look_at` (`temporal-orchestration.md`), while a credential that is never refreshed (an API key given an
-expiry in Settings, an imported Claude Code sign-in) sets a one-shot `wait_condition`
+the plugin's settings, a role change of the owner) set `look_at` (`temporal-orchestration.md`).
+A benchmark delete removes its chats' rows and reads their generations in one statement
+(`DELETE … RETURNING`, 2026-11-28), so a dispatcher pass skips a row being removed and the
+deletion reads a generation a pass committed first. After commit the API signals each `starting`
+or `running` generation, whose next activity sees the missing row and stops. A signal that
+arrives before its workflow has started finds none and is dropped: that launch finds no row and
+starts nothing, and a launch already past its first read cancels the container it started
+(`test_task_qa_benchmark_deletion.py`). If a signal fails, the next `local-recovery`
+reconcile (interval: `temporal-orchestration.md`, Schedules) finds its open workflow with no
+session row and signals it.
+The 10 s batch status sweep was removed on 2026-11-27. A credential that is never refreshed
+(an API key given an expiry in Settings, an imported Claude Code sign-in) sets a one-shot `wait_condition`
 deadline at `Seen.expires_at` (re-armed only when `expires_at` moves, with `wake_expiring_sessions_beside`
 waking live pre-deploy sessions once at control-worker startup, and a re-import that fills in a held
 sign-in's expiry setting a fresh `look_at` on its live sessions, even over a pending one, for the dispatcher's next `wake_due`; a signal that finds no workflow

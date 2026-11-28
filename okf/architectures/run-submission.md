@@ -3787,21 +3787,38 @@ outcomes and counts, trial errors and ids, usage, costs, retained metrics, Harbo
 leaderboard-unrecorded reasons, newer task-version ids, and the stockout and quota-pacing
 badges, which exist only once the group's work is placed and would show that the work is
 running and how large its placement wave is. The Zero grant stays at the group
-list level; the row itself is safe for every reader. Non-owner list reads always use this
-shared projection, even when a reader's own grants could open more. A reader who cannot open
-every contributing trial (`group_trial_data_readable_to`) gets the row withheld from REST
-either way: read from its stored row, or recalculated because that row was missing or of an
-older shape. `group_trial_evidence_readable_to` is the same check without its purge filter,
-built from the same pieces (`_group_inputs_readable` over `_hidden_group_arms`). It decides who
-reads a report published over the group, which a private input hides and a purge alone does
-not; the group branch of `shared_analysis` and `analysis_facts` use it (2026-11-28). The Runs list reads
-this one shared Zero row, including for the submitting owner. The owner sees full values
-on the group page and its expansion; direct REST detail reads for other readers apply trial
-visibility per reader; for a benchmark-share reader that check runs in the statement that looks
-up its grant.
-An expanded row loads execution lineage only when its resolved REST
-group read says trial data is visible. The shared stored row stays universal for non-owner
-list readers.
+list level; the row itself is safe for every reader. A page with a withheld row goes through
+the existing whole-page REST read for that group's submitter or an operator. REST
+recalculates their missing or withheld rows when they can open every contributing trial and
+trial-less job. Readers who only have the benchmark share get the shared projection (`group_trial_data_readable_to`
+still withholds it on REST if they cannot open every contributing trial). `group_trial_evidence_readable_to`
+is the same check without its purge filter, built from the same pieces (`_group_inputs_readable` over
+`_hidden_group_arms`). It decides who reads a report published over the group, which a private input
+hides and a purge alone does not; the group branch of `shared_analysis` and `analysis_facts` use it (2026-11-28).
+Unlike live trial-data reads, `group_trial_evidence_readable_to` keeps the group's submitter (`group.submitted_by == principal.user_id`) so a submitter keeps reading reports on their own group.
+REST detail and lineage apply the requesting reader's access; for a benchmark-share reader that check runs in the statement that looks
+up its grant. An expanded controller row (`mayControl`) always loads `/retry-state` and `/lineage`
+regardless of `trialDataVisible`, offers Pause, Resume, Cancel, Run again and paused/cancelling
+notices from controller authority and the group's own control state (`pausedAt`, `cancelRequestedAt`,
+`activeCount`, `pendingCount`), renders execution lineage whenever `lineage.data.trialDataVisible`
+is `true`, hides lineage cleanly on the documented refusal (`trial_data_visible: false`), and
+displays unexpected errors on both reads (treating only 404 on `/retry-state` as refusal).
+REST-listed withheld controller rows also show detail loading and error state (`needsDetail`).
+Non-controller rows that mount or flip to withheld (`!mayControl && !listed.trialDataVisible`, even
+with no SSE event) synchronously cancel/remove cached or in-flight pre-flip detail (`cancelQueries`
++ `removeQueries`) and start one fresh detail read so a private-trial owner sees authorized detail
+while a refused reader sees nothing.
+In REST fallback (`useRunGroups` and `useMembersRefreshOnSettle`), every row on the page keeps its
+`run_group:<id>` live subscription regardless of `trialDataVisible` until the group visibly settles.
+The REST retry-state read checks each contributor and returns 404 for unreadable evidence.
+A purge does not hide retry state, execution history or Analyze launches from the group's submitter
+(`submitter_evidence_readable_for_retry` in `services/api/src/ge_api/services/run_group_visibility.py`,
+applying `trial_readable_to` and `job_visible_to` without a purge filter so foreign private
+regrades still hide from the submitter); admins bypass purge via `trial_visible_to` and
+`_job_visible`, while other readers (including benchmark recipients on lineage) stay on
+`trial_data_visible_to_group_list`. Group detail keeps the purge rule and withholds the
+trial evidence; `_hidden_job_group_ids` short-circuits before joining `custom_benchmark_shares` when
+the batch holds no trial-less jobs.
 A group whose job has no trial row yet gets the same check at the job level. The job must be
 unpurged, must not be owner-only or a private skill job, and must be on a public task or in a
 shared run. One job that fails withholds the group, as an unreadable trial would. A withheld
@@ -3815,12 +3832,18 @@ answers 409, as an ungraded one does; the group's own submitter still finds it i
 An expanded replica row
 whose REST re-read fails drops the earlier read and shows the error, so an old visibility
 marker no longer keeps lineage on screen.
+Withheld lineage returns an empty page with `trial_data_visible: false`. This is the same
+withholding marker as the list row. A readable empty lineage page carries `true`.
 `CALCULATION_VERSION` 6 refills the existing rows, so a withheld row stored before the badges
 were withheld loses them; a stored row without the marker fails
 closed in the web reader while the worker recalculates it. Direct task-share, benchmark-share
 and account-role changes do not ask for a new row; task visibility, task state, benchmark
 visibility, membership and fork changes still do. This applies to Docker, GKE and GCP Batch
 groups.
+Migration `75f64c52890d` (`down_revision = b4d81f3c6e27`) extends the existing task-driven summary asks to jobs before their
+first trial arrives (matching both `run_group_attempt_executions.task_id` and `job_submissions.task_id`
+for newer-version regrades), including returned forks whose parent changes. It also asks once for
+existing summaries that include a trial-less execution.
 
 A campaign group on a custom benchmark also stores, in `summary`, the newer task versions
 its submitter's retry state would name (`newer_version_task_ids`, 2026-11-14,
@@ -4700,8 +4723,12 @@ or, for an API-key run (every one is gateway-routed), the key it mints for the C
 writing the login's entry, with the gateway's address on the order (`gateway_base_url`); and starts one execution of the Cloud Run job `ge-plugin-run` with the run's order as its
 only env (`plugin_exec.PluginOrder`). It looks at the execution each time its
 workflow is woken: the execution's `/Jobs.RunJob` audit entry on the `ge-run-events` subscription, the reconcile's
-listing of the job's executions (every `reconcile_interval_seconds`), a status change on the analysis row, or the
-tombstone of its launcher or payer, or the batch status sweep finding them suspended or deleted (every `poll_interval_seconds`). It cancels it
+listing of the job's executions (every `reconcile_interval_seconds`), a status change on the analysis row or an
+access-changing write's `look_at` mark. Deleting an analysis signals its exact workflow after
+commit; the next activity read sees the missing row and stops the execution. If the signal fails,
+the next `local-recovery` reconcile (every `reconcile_interval_seconds`, never under 60 s, and
+every 300 s when that is 0) finds the open workflow with no analysis row and signals it.
+The 10 s batch status sweep was removed on 2026-11-27. It cancels it
 once the analysis is no longer queued (cancelled, or already filed by another execution), then publishes credential rotations and files the
 result before revoking a gateway-routed run's key and deleting the secret. Retryable finish errors retain the per-run secret;
 terminated workflows still require the labelled-secret operator cleanup.
@@ -4806,7 +4833,10 @@ no second copy in the job's memory-backed `/work`, and nothing is refused. A nam
 masking changed, or one already taken, gets the file's index so no two collide. A file that
 fails to upload is logged and never fails the run.
 Admins read them back in Settings → Plugins: `GET /settings/plugins/{name}/runs` lists a
-plugin's runs newest first, `GET /settings/plugins/runs/{id}/files` lists everything under
+plugin's runs newest first (default `limit=50`, optional keyset `cursor=<created_at>|<analysis_id>`
+with no `total`; 422 on malformed or naive cursor, skipping unreadable runs across `max(limit, 50)`-row batches so
+pages do not shrink; the page requests `limit=51` and shows a `Load more` button for older runs),
+`GET /settings/plugins/runs/{id}/files` lists everything under
 `plugin-runs/<id>/` and `GET /settings/plugins/runs/{id}/files/{path}` streams one file as
 an attachment, never read whole. `GET /settings/plugins/runs/{id}/archive` streams the whole
 folder as `plugin-run-<id>.zip`, written as it is sent and copying each file 1 MiB at a time,
@@ -4816,7 +4846,8 @@ Each also checks the run's report with `analysis_facts`, for every target kind: 
 one that read a trial the admin cannot open) is left out of the list, and its files and
 archive return 404, because they hold what the report read.
 A conversational plugin has no runs, so the same panel lists its conversations instead
-(`GET /settings/plugins/{name}/conversations`, admin-only), each with the traces its checkpoints kept.
+(`GET /settings/plugins/{name}/conversations`, admin-only, accepting the same optional
+`cursor=<created_at>|<session_id>` pagination with `Load more`), each with the traces its checkpoints kept.
 Before keeping either, it matches the run's own credential values literally (an API key
 whole, each token and key of a sign-in, a refreshed one included), since an opaque refresh
 token fits no credential shape. An error tail holding one is replaced by a fixed message,

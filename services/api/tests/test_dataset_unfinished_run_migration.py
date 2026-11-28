@@ -14,7 +14,7 @@ from test_migrations import _alembic_config
 from ge_api.testing import temporary_migrated_database
 from ge_core.ports.identity import Role
 
-PARENT = "b4d81f3c6e27"
+PARENT = "75f64c52890d"
 REVISION = "9c13d708c5b3"
 DIGEST = "sha256:" + "f" * 64
 CREATED = datetime(2026, 9, 3, 20, 30, 46, tzinfo=UTC)

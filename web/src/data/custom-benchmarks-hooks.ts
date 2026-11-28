@@ -128,10 +128,10 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
       queryFn: ({ signal }: { signal: AbortSignal }) => fetchRunGroup(groupId, signal),
     })),
   });
-  // A followed group re-reads on its own changes until it settles.
+  // A followed group re-reads on its own changes until it visibly settles.
   useLiveSubjects(offPage.filter((_, index) => {
     const group = followed[index]?.data;
-    return group === undefined || groupActive(group);
+    return group === undefined || !group.trialDataVisible || groupActive(group);
   }).map((groupId) => liveSubject.runGroup(groupId)), ["run-group", devUserId]);
   const refresh = useCallback(() => {
     const filters: QueryFilters[] = [
@@ -148,8 +148,14 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
   useEffect(() => {
     const items = groups.data?.items;
     if (!items) return;
-    const active = new Set(items.filter(groupActive).map((group) => group.groupId));
-    const inactive = new Set(items.filter((group) => !groupActive(group)).map((group) => group.groupId));
+    const active = new Set(items.filter(
+      /** Keep withheld rows followed until their settled result becomes visible. */
+      (group) => !group.trialDataVisible || groupActive(group),
+    ).map(/** Keep the listed group ID across refreshes. */ (group) => group.groupId));
+    const inactive = new Set(items.filter(
+      /** A withheld result cannot tell whether the group settled. */
+      (group) => group.trialDataVisible && !groupActive(group),
+    ).map(/** Keep the listed group ID across refreshes. */ (group) => group.groupId));
     const previous = seen.current;
     seen.current = { active, inactive: new Set([...(previous?.inactive ?? []), ...inactive]) };
     // Review note: the first answer is what this page opened on, so its groups restart nothing;
@@ -158,14 +164,15 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
     // follows its stored row and rounds hear `user_runs:`. Closing it needs a finish time on groups.
     if (!previous) return;
     if ([...inactive].some((id) => !previous.inactive.has(id))) refresh();
-    const left = [...previous.active].filter((id) => !active.has(id) && !inactive.has(id));
+    const listed = new Set(items.map((group) => group.groupId));
+    const left = [...previous.active].filter((id) => !listed.has(id));
     if (left.length > 0) setOffPage((current) => [...new Set([...current, ...left])]);
   }, [groups.data, refresh]);
 
   const settledKey = offPage
     .filter((_, index) => {
       const group = followed[index]?.data;
-      return group !== undefined && !groupActive(group);
+      return group?.trialDataVisible === true && !groupActive(group);
     })
     .join();
   const handled = useRef(new Set<string>());

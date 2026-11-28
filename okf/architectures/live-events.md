@@ -486,6 +486,7 @@ open vault, agent roster and judge catalog re-read, and other users cannot subsc
 | `job_stage` | job id | the `job` read rule (`SAME_RULE` in `live_changes.py`): a run's stage, cancel request, error or finish moving |
 | `run_group_retry` | run group id | the `run_group` read rule (`SAME_RULE`): a write that can change the group's retry state |
 | `analysis` | row id | the REST read (`analysis_facts`) in any status, from `REST_READS`: Zero's rule serves only ready, indexed analyses, and a page waits on a queued one |
+| `benchmark_analyses` | benchmark or dataset id | the REST read (`_rest_readable_benchmarks` in `REST_READS`): published datasets and readable custom benchmarks (`benchmark_access(..., edit=False)`). Sent by `notify_benchmark_analyses` (no table trigger) on commit when an analysis is uploaded (`store_analysis`), launched (`launch_plugin_run`), finished (`file_plugin_result`), or deleted (`delete_analysis`) for any `run_group`, `jobs` (via `credited_membership`), or `round` report belonging to that benchmark, so every viewer with its Analyze history open sees another author's new or deleted report without polling. The wake reaches every viewer who may watch the benchmark, including for a report that viewer cannot read; it carries no report data and the refetch still filters through `analysis_facts`, showing them nothing new. A jobs report uploaded over a regrade job before `TrialOutcome` records `root_agent_job_id` misses this wake and is not yet listed by `_benchmark_analyses_filter` (which uses the same `credited_membership` relation); 0 production analyses have hit that window as of 2026-11-28 |
 | `harbor_checks` | task id or draft id | the REST read from `REST_READS` (2026-11-11): `visible_to` for a task version, the draft read rule for a draft (`authoring.readable_drafts`): one set-based query on `task_drafts` drops unknown ids and admits the viewer's own drafts (any, for an operator), so only another author's draft takes the per-draft base-task check. `harbor_check_runs` sends it when a run is queued or deleted and when its `passed` or `recorded_at` moves; a draft's subject is its draft id, so one subscription covers every revision |
 | `user` | user id | that user: their jobs, run groups and analyses |
 | `user_runs` | user id | that user: their runs appearing, finishing or going, kept apart from `user` so a run list does not re-read on a job's other columns |
@@ -674,6 +675,8 @@ new grant allows one. On 2026-11-14 the campaign panel heard `run_group:` under 
 all of a viewer's groups, so each routine event re-read every group back to back: one
 viewer sent 6,219 retry-state reads in 50 minutes, 70% of the API's database time in one
 window.
+The retry-state read also checks contributing trial and trial-less job access, including
+draft and benchmark lineage grants. These are access facts checked on each retry-state read.
 
 The tests live in two modules. `test_live_run_group_retry.py` places each fact the read uses
 in one of `RETRY_READ` (with a reason each), `RETRY_FIXED` (no later write can change it,
@@ -1109,8 +1112,8 @@ authorization and durable evidence rules.
    head now and leaves an armed head untouched. A busy group or row-locked head keeps
    its asks for a later pass while other groups proceed; a successful release wakes
    the dispatcher after commit. The existing reconcile wake recovers a lost signal;
-   under default settings it runs every 30 s (three 10 s ticks); the interval follows
-   the reconcile tick and is 60 s when its shortest configured row is 60 s.
+   under default settings its tick is 30 s; the interval follows the reconcile tick
+   and is 60 s when its shortest configured row is 60 s.
    Normal cancellation transfers the timer atomically and adds no probe here; after
    a crash the committed ask arms an unarmed successor on a dispatcher pass. A departure
    without an ask relies on startup recovery.
@@ -1179,15 +1182,15 @@ authorization and durable evidence rules.
    mismatches or lost membership close without permanently consuming the bare PID, and
    `OSError` / `PermissionError` on failed arming or restricted `/proc` propagates for
    failure-retry recovery; a worker without `host` scope keeps no local runner, so the
-   `exited` step below runs only in a worker serving both `host` and `control`. Because
-   only `ESRCH` (`ProcessLookupError` on `os.killpg`) proves a process group `INACTIVE`
-   and the last member's exit event fires while that member is still an unreaped zombie,
-   `sweep_batch_status` retains its `exited` step (`JobService.mark_exited_supervisors`,
-   waking unscheduled `RUNNING` local rows whose supervisor is dead) in the same shape as
-   the Zero timers in Code rule 11, only until ticket `zombie-fence` provides the
-   post-reap event, and removes it in that ticket's PR. A row whose runtime is still live
-   under an armed waiter is woken again on every pass, because its status pass sets no
-   `due_at`.
+   shared reconcile's `exited` step runs only in a worker serving both `host` and `control`.
+   Because only `ESRCH` (`ProcessLookupError` on `os.killpg`) proves a process group
+   `INACTIVE` and the last member's exit event fires while that member is still an unreaped
+   zombie, `JobActivities.recover_local` (the `local-recovery` row) retains
+   `JobService.mark_exited_supervisors` until ticket `zombie-fence` provides the post-reap
+   event. The legacy `sweep_batch_status` history keeps
+   its old step, but no registry row starts that 10 s sweep. Production serves no local runner
+   on its control plane. A row whose runtime is still live under an armed waiter is woken again
+   by each `local-recovery` run (300 s by default), because the mark sets no `due_at`.
    Existing process-group cleanup, receipt authority and macOS process handling remain.
 10. Removed on 2026-11-21 with the Skill2Env conversion: its local runner and runtime
     rechecked child and runtime state every 200 ms, and its vendored generator checked a
@@ -1260,20 +1263,40 @@ authorization and durable evidence rules.
   both streams' one-second batch hold are marked allowed waits.
 - `services/worker/src/ge_worker/schedules.py` is the shared bounded reconcile that Code
   rule 10 allows. The one `reconcile.<deployment>` workflow, `ReconcileWorkflow`, is the
-  one recurring timer: it sleeps to each tick (the finest row, 10 s by default), starts the
-  registry rows whose period it crossed as `HousekeepingWorkflow` children without
-  awaiting them, and signals the dispatcher every 30 s. The registry
-  holds 13 unconditional rows and seven that settings gate (`remote-lane-reconcile`,
-  `secret-gc` and `harness-release-sync` on by default, `usage-close` off, `workos-identity`
-  when the WorkOS key and client id are set, `plugin-trigger-renew` when
-  `plugin_trigger_project` is set, and `review-runner-relaunch` while the review-runner App's
-  settings are set, `okf/architectures/review-runners.md`). An owner that
-  needs lost-notice recovery adds a `Sweep(row id, cadence, method, kind, reason)` line
-  (the kinds are in `okf/architectures/temporal-orchestration.md`) and a method,
-  never a timer of its own. `JobDispatcherWorkflow` holds no timer: it waits for a
-  `wake` signal or its earliest stored `look_at`/`due_at`, and the loop's 30 s signal is the
-  recovery for a lost wake (a missing dispatcher is started by the `wake_dispatcher` row).
-  Campaign, orphan, status, credential and repair reads remain registry rows.
+  one recurring timer: its tick is 30 s, the dispatcher's nudge period, and it starts the
+  registry rows whose periods it crossed as `HousekeepingWorkflow` children without
+  awaiting them. The registry has seven unconditional rows and seven settings-gated rows.
+  `local-recovery` is unconditional; the remote-lane reconcile (a `reconcile_interval_seconds`
+  above 0), secret GC and harness release sync are enabled by default, while
+  usage close, WorkOS identity sync, plugin-trigger renewal and review-runner relaunch need
+  their settings. The 10 s `batch-status-sweep` row was removed on 2026-11-27. Before this
+  change, a settings revoke canceled queued plugin rows but asked for a dispatcher pass only
+  when it marked a live Task QA chat. It marks local launched plugin runs before cancelling
+  them, and now it asks after commit even with no chat mark. Before this change, probe
+  rejection marked only local chats and asked for a pass only when one was marked, and it
+  stopped no plugin run; now it cancels queued plugin rows and asks after its independent
+  commit even with no chat. It commits the revocation and the chat marks first,
+  then marks and cancels, in a second transaction that cannot undo them, the queued runs no
+  other transaction holds (`FOR NO KEY UPDATE SKIP LOCKED`). A held run stays queued: an
+  unlaunched one is refused at launch, and a launched one waits for its owner's reconcile.
+  Neither cancel is limited to the writer's deployment, but a writer marks and signals only
+  its own. A run cancelled on another deployment gets its `look_at` from the status trigger,
+  and that deployment's next dispatcher pass (nudged every 30 s) wakes it. Before this
+  change a deployment's 10 s row found the chats and inactive people another stack's write
+  had ended; now its `local-recovery` row marks and wakes its own revoked plugin runs and Task QA
+  chats, as a child separate from `remote-lane-reconcile`, so a provider scan that is slow,
+  failing or disabled holds none of this back. The row runs every `reconcile_interval_seconds`
+  (300 s by default and when set to 0, never under 60 s). Another deployment's chats, held
+  launched runs and access lost with no write that marks or cancels the row wait up to that
+  long, plus the run's own time; a run still open at a tick is not started again until it
+  ends, within its activity's 30-minute limit and heartbeat timeout. The legacy
+  `sweep_batch_status` activity remains callable for histories already open at deploy.
+  Analysis and custom-benchmark delete routes wake every exact workflow concurrently after
+  commit; `local-recovery` signals a deleted row's still-open workflow when that wake failed
+  and wakes held group heads, so both wait for its next run.
+  `JobDispatcherWorkflow` holds no timer: it waits for a `wake` signal or its earliest
+  stored `look_at`/`due_at`, and the loop's 30 s signal recovers a lost dispatcher wake
+  (`wake_dispatcher` starts one).
 - WorkOS identity sync no longer has a timer of its own (the `identity-sync` compose
   service and its shell loop are deleted). A signed `user.deleted` webhook
   (`web/src/app/api/workos/webhook/route.ts` relays it to

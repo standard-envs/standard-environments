@@ -972,12 +972,23 @@ async def test_a_jobs_new_submitter_asks(client, session, users) -> None:
 
 
 async def _seat_regrade(
-    session, group: RunGroup, slot: RunGroupAttemptSlot, ran: UUID, newer: Task
+    session,
+    group: RunGroup,
+    slot: RunGroupAttemptSlot,
+    ran: UUID,
+    newer: Task,
+    *,
+    submitted_by: str = OWNER,
 ) -> None:
     """A scored grading of job *ran*'s output on *newer*, made *slot*'s current
     execution as a slot regrade seats it."""
     regrade, _graded = await _trial(
-        session, group, newer, member=False, finished_at=FINISHED + timedelta(hours=1)
+        session,
+        group,
+        newer,
+        member=False,
+        submitted_by=submitted_by,
+        finished_at=FINISHED + timedelta(hours=1),
     )
     regrade.source_agent_job_id = ran
     evals = {"nop": {"metrics": [{"mean": 1.0}], "pass_at_k": {}}}
@@ -1004,7 +1015,13 @@ async def _seat_regrade(
 
 
 async def _slots_graded_on_newer_versions(
-    session, seed: str, *, count: int = 1, submitted_by: str = OWNER, moved: bool = True
+    session,
+    seed: str,
+    *,
+    count: int = 1,
+    submitted_by: str = OWNER,
+    regrade_submitted_by: str = OWNER,
+    moved: bool = True,
 ) -> tuple[RunGroup, list[Task], list[Task]]:
     """A shared private benchmark's slots, each graded on the version that replaced its
     member unless not *moved*: the group, the slots' tasks and the newer ones."""
@@ -1027,14 +1044,21 @@ async def _slots_graded_on_newer_versions(
         )
         if moved:
             newers.append(await _next_version(session, source, f"{seed}-{index}"))
-            await _seat_regrade(session, group, slot, ran.job_id, newers[-1])
+            await _seat_regrade(
+                session,
+                group,
+                slot,
+                ran.job_id,
+                newers[-1],
+                submitted_by=regrade_submitted_by,
+            )
     return group, sources, newers
 
 
 @pytest.mark.parametrize("size", [1, 3])
 @pytest.mark.parametrize(
     "source, stored, read",
-    [("dataset", 11, 9), ("custom", 12, 10), ("custom, moved", 13, 11)],
+    [("dataset", 11, 15), ("custom", 12, 16), ("custom, moved", 13, 17)],
 )
 async def test_a_group_read_checks_a_moved_slots_version_in_one_more_statement(
     client, session, users, source: str, stored: int, read: int, size: int
@@ -1164,7 +1188,7 @@ async def test_a_reader_who_cannot_view_a_regrades_version_gets_no_task_id(
 ) -> None:
     """A submitter whose view of the newer version ends keeps the run, not that id."""
     group, [source], [newer] = await _slots_graded_on_newer_versions(
-        session, "left", submitted_by=STRANGER
+        session, "left", submitted_by=STRANGER, regrade_submitted_by=STRANGER
     )
     submitter = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
     owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
@@ -1222,7 +1246,7 @@ async def test_a_grantee_gets_nothing_of_a_regrade_on_an_unapproved_version(
             child.outcomes,
             read.harbor_aggregates,
         ) == (False, None, None, [])
-    assert history == ((), 0, None)
+    assert history == ((), None, None)
     assert str(newer.task_id) not in json.dumps([row.summary, row.detail])
 
 
@@ -1252,5 +1276,27 @@ async def test_a_grantee_gets_nothing_once_a_regrades_version_leaves_the_benchma
         False,
         None,
         None,
-        ((), 0, None),
+        ((), None, None),
     )
+
+
+async def test_pause_on_purged_dataset_group_stores_shared_projection(
+    client, session, users
+) -> None:
+    """Pausing a dataset group when its submitter's read is redacted stores the
+    ask worker's shared projection rather than flagging redacted fields visible."""
+    group_id, job_id = await _launched(client, session, "pause-redacted-shared")
+    job = await session.get(JobSubmission, job_id)
+    assert job is not None
+    job.purged_at = datetime.now(UTC)
+    await session.flush()
+
+    paused = await client.post(f"/run-groups/{group_id}/pause", headers=as_user(USER))
+    assert paused.status_code == 200, paused.text
+    assert paused.json()["trial_data_visible"] is False
+    assert paused.json()["progress"]["queued_count"] is None
+
+    row = await _row(session, group_id)
+    assert row.trial_data_visible is True
+    assert row.summary["progress"]["queued_count"] == 2
+    assert row.detail["children"][0]["status"] == "pending"

@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
@@ -79,6 +80,7 @@ from ge_worker.plugin_runs import (
     PluginRunUnavailable,
     Seen,
 )
+from ge_worker.service import JobService
 
 ADMIN = "plugin-admin"
 LAUNCHER = "plugin-launcher"
@@ -870,6 +872,50 @@ async def test_a_launch_refuses_a_suspended_launcher_owner_or_dead_credential(
     assert (jobs.runs, secrets.versions) == ([], {})
 
 
+async def test_a_queued_run_a_revoke_skipped_is_refused_at_launch(
+    sessions, store, tmp_path, monkeypatch
+) -> None:
+    """A run row held during a probe rejection stays queued, and its launch reads the
+    committed revocation and starts nothing."""
+    from ge_api.services import credentials as credentials_module
+    from ge_core.credentials.live_probe import ProbeResult, ProbeVerdict
+    from ge_worker.plugin_runs import PluginRunUnavailable
+
+    async def reject(provider, kind, secret, *, http):  # noqa: ANN001, ANN202
+        """The provider turns the credential's secret down."""
+        return ProbeResult(ProbeVerdict.REJECTED, "401 authentication_error")
+
+    monkeypatch.setattr(credentials_module, "probe_credential", reject)
+    wakes: list[None] = []
+    monkeypatch.setattr(
+        credentials_module, "wake_dispatcher", lambda: wakes.append(None)
+    )
+    analysis_id = await _seed(sessions, store)
+    async with sessions() as holder, holder.begin():
+        held = await holder.get(Analysis, analysis_id, with_for_update=True)
+        async with sessions() as session:
+            with pytest.raises(credentials_module.CredentialUnusable):
+                await credentials_module.preflight_probe(
+                    session,
+                    store,
+                    user_id=ADMIN,
+                    credential_ids=[held.credential_id],
+                )
+    async with sessions() as session:
+        analysis = await session.get(Analysis, analysis_id)
+        credential = await session.get(UserCredential, analysis.credential_id)
+        assert analysis.status == AnalysisStatus.QUEUED
+        assert credential.revoked_at is not None
+    assert len(wakes) == 1
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+
+    with pytest.raises(PluginRunUnavailable):
+        await activities.launch(str(analysis_id), "cas:x/y")
+
+    assert (jobs.runs, secrets.versions) == ([], {})
+
+
 async def test_a_queued_run_launches_on_the_pick_it_was_queued_with(
     sessions, store, tmp_path
 ) -> None:
@@ -1406,6 +1452,54 @@ async def test_revoking_the_credential_stops_a_run_already_executing(
     assert jobs.cancelled == [EXECUTION]
 
 
+@pytest.mark.parametrize("starts", ["before the read", "between read and write"])
+async def test_recovery_stops_a_revoked_run_whose_execution_is_or_turns_live(
+    sessions, store, tmp_path, starts: str
+) -> None:
+    """Recovery cuts a revoked run its revoke's cancel skipped, at the next pass when
+    the execution is recorded after a read, and the poll then stops it."""
+    analysis_id = await _seed(sessions, store)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+    async with sessions() as session:
+        row = await session.get(Analysis, analysis_id)
+        assert row is not None
+        deployment = row.deployment
+    service: Any = JobService.__new__(JobService)
+    service._sessionmaker = sessions
+    service._services = SimpleNamespace(settings=SimpleNamespace(deployment=deployment))
+
+    async def revoke_without_its_cancel() -> None:
+        """Commit the revocation alone, as when its cancel skips a locked row."""
+        async with sessions() as session, session.begin():
+            await session.execute(
+                sa.update(UserCredential).values(revoked_at=datetime.now(UTC))
+            )
+
+    started = jobs.run
+
+    async def run_as_recovery_passes(env, **options):  # noqa: ANN001, ANN003, ANN202
+        """Revoke and run a whole recovery pass before the execution is recorded."""
+        await revoke_without_its_cancel()
+        assert await service.mark_revoked_runs() == ([], [])
+        return await started(env, **options)
+
+    if starts == "between read and write":
+        jobs.run = run_as_recovery_passes  # type: ignore[method-assign]
+    launched = await activities.launch(str(analysis_id), "cas:x/y")
+    if starts == "before the read":
+        await revoke_without_its_cancel()
+    assert jobs.cancelled == []
+
+    assert await service.mark_revoked_runs() == ([analysis_id], [])
+    seen = await activities.poll(str(analysis_id), launched.execution)
+
+    assert (seen.state, jobs.cancelled) == (ExecutionState.CANCELLED, [EXECUTION])
+    async with sessions() as session:
+        analysis = await session.get(Analysis, analysis_id)
+    assert analysis is not None and analysis.status == AnalysisStatus.CANCELLED
+
+
 @pytest.mark.parametrize("deleted", [ADMIN, LAUNCHER])
 async def test_a_deleted_launcher_or_payer_stops_a_run_already_executing(
     sessions, store, tmp_path, deleted: str
@@ -1440,6 +1534,48 @@ async def test_a_deleted_launcher_or_payer_stops_a_run_already_executing(
             AnalysisStatus.CANCELLED,
             True,
         )
+
+
+async def test_a_switch_off_or_a_role_change_leaves_an_executing_run_running(
+    sessions, store, tmp_path
+) -> None:
+    """Both writes refuse a new launch, and the poll reads neither for a run already
+    executing, so their writers mark chats only."""
+    from ge_api.services.identity import DatabasePrincipalRepository
+    from ge_api.services.plugin_runs import (
+        PluginPick,
+        queued_run_refusal,
+        save_settings,
+    )
+    from ge_api.services.user_roles import set_role
+
+    analysis_id = await _seed(sessions, store)
+    jobs, secrets = FakeJobs(ExecutionState.RUNNING), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+    launched = await activities.launch(str(analysis_id), "cas:x/y")
+    async with sessions() as session, session.begin():
+        admin = await DatabasePrincipalRepository.read_principal(session, ADMIN)
+        assert admin is not None
+        await save_settings(
+            session,
+            admin,
+            "run-analysis",
+            launch=PluginLaunch.OFF,
+            pick=PluginPick(None, None, None),
+        )
+        await set_role(session, LAUNCHER, Role.CONTRIBUTOR)
+    async with sessions() as session:
+        analysis = await session.get(Analysis, analysis_id)
+        assert analysis is not None
+        assert await queued_run_refusal(session, analysis, "run-analysis") is not None
+
+    seen = await activities.poll(str(analysis_id), launched.execution)
+
+    assert seen.state is ExecutionState.RUNNING
+    assert jobs.cancelled == []
+    async with sessions() as session:
+        analysis = await session.get(Analysis, analysis_id)
+        assert analysis is not None and analysis.status == AnalysisStatus.QUEUED
 
 
 async def test_a_run_whose_analysis_is_gone_is_stopped(

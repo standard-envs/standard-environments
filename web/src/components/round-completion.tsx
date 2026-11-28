@@ -312,16 +312,18 @@ function CompleteRoundAction({
     setJudge(null);
     setChoosingJudge(false);
   };
-  /** Read the first plan, on the round's default CLI version, and open the confirm or
-   * say why it cannot open; a pick a refused launch left behind is dropped. */
-  const prepare = async (chosen: CompletionJudge | null) => {
+  /** Read the plan on the picks its caller passes, and open the confirm or say why it
+   * cannot open; only a failed plan's retry keeps a pick. */
+  const prepare = async (
+    chosen: CompletionJudge | null,
+    version: string | null,
+    credential: string | null,
+  ) => {
     planRead.current += 1;
     setState({ step: "preparing" });
     edited.current = { cap: false };
-    setHarnessVersion(null);
-    setAgentCredential(null);
     try {
-      const completion = await fetchPlan(chosen, null, null);
+      const completion = await fetchPlan(chosen, version, credential);
       prefill(completion);
       dropPicks(completion);
       if (completion.kind === "refused" && completion.judgeReplaceable) setChoosingJudge(true);
@@ -348,8 +350,7 @@ function CompleteRoundAction({
       setState(planned(completion));
     } catch (error) {
       if (read !== planRead.current) return;
-      setHarnessVersion(null);
-      setAgentCredential(null);
+      // The picks stay for the failed step's own retry; leaving it drops them.
       setState({ step: "failed", message: errorMessage(error) });
     } finally {
       if (read === planRead.current) setReplanning(false);
@@ -364,8 +365,16 @@ function CompleteRoundAction({
     setReplanning(false);
     setState({ step: "launching" });
     const groupIds: string[] = [];
+    let plan: RoundCompletion;
     try {
-      const plan = await fetchPlan(judge);
+      plan = await fetchPlan(judge);
+    } catch (error) {
+      // A plan read that fails is the same failure the confirm's retry covers, so the
+      // picks stay for it.
+      setState({ step: "failed", message: errorMessage(error) });
+      return;
+    }
+    try {
       if (plan.kind !== "ready") {
         dropPicks(plan);
         setState(planned(plan));
@@ -405,11 +414,14 @@ function CompleteRoundAction({
       const launched = groupIds.length
         ? ` (${groupIds.length} of ${confirmed.requests.length} groups launched)`
         : "";
+      // A refused launch may be the pick's own doing, so it returns to the defaults.
+      setHarnessVersion(null);
+      setAgentCredential(null);
       setState({ step: "failed", message: `${errorMessage(error)}${launched}` });
     }
   };
-  /** Close the confirm or a launch's status, dropping any re-plan still answering and the
-   * version and credential picks. */
+  /** Close the confirm, a launch's status or a failed plan, dropping any re-plan still
+   * answering and the version and credential picks. */
   const cancel = () => {
     planRead.current += 1;
     setReplanning(false);
@@ -644,7 +656,14 @@ function CompleteRoundAction({
   /** Open the confirm for `next`: both actions read the same plan. */
   const open = (next: "complete" | "convert") => {
     setMode(next);
-    void prepare(judge);
+    if (state.step === "failed" && next === mode) {
+      void prepare(judge, harnessVersion, agentCredential);
+      return;
+    }
+    // A fresh plan starts from the round's defaults, so a stale pick cannot stick.
+    setHarnessVersion(null);
+    setAgentCredential(null);
+    void prepare(judge, null, null);
   };
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2">

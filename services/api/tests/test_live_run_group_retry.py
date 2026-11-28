@@ -207,9 +207,22 @@ RETRY_ACCESS: dict[str, dict[str, str]] = {
         "submitted_by": "only its submitter, or an admin, reads retry state",
         "owner_only": "an owner-only group shuts an admin out",
     },
+    "draft_revision_runs": {
+        "job_id": "draft job evidence stays with its permitted readers",
+    },
+    "run_group_task_revisions": {
+        "group_id": "benchmark grants cannot open a group that ran private drafts",
+    },
+    "run_group_jobs": {"group_id": "a job can use the grant of its benchmark group"},
     "job_submissions": {
         "submitted_by": "a press regrades as the job's owner, under that owner's "
         "`visible_to`, which the read and the press each check",
+        "retry_of_job_id": "retry lineage can inherit a benchmark grant",
+        "task_id": "a trial-less job checks access to the task it runs",
+    },
+    "trials": {
+        "owner_only": "a private trial requires its owner's authority",
+        "submitted_by": "a trial's submitter can check its privacy and group access",
     },
 }
 #: Each column written with an already watched column by its production writer.

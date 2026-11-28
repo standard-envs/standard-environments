@@ -57,6 +57,7 @@ LIVE_KINDS: dict[
     "run_group": "sync",
     "run_group_retry": "sync",
     "analysis": "rest",
+    "benchmark_analyses": "rest",
     "harbor_checks": "rest",
     "user": "self",
     "user_runs": "self",
@@ -172,6 +173,92 @@ async def notify_comparison_definition(
         )
 
 
+async def benchmark_analysis_owners(
+    session: AsyncSession, analysis_ids: Collection[UUID]
+) -> set[UUID]:
+    """The dataset and benchmark ids whose report history includes *analysis_ids*."""
+    if not analysis_ids:
+        return set()
+    from ge_api.db.tables import AnalysisJob, AnalysisTarget, RunGroup
+    from ge_api.services.run_group_membership import credited_membership
+
+    ids = uuid_array(analysis_ids)
+    run_group_owners = (
+        sa.select(
+            sa.func.coalesce(RunGroup.dataset_id, RunGroup.custom_benchmark_id).label(
+                "owner_id"
+            )
+        )
+        .select_from(Analysis)
+        .join(RunGroup, RunGroup.group_id == Analysis.group_id)
+        .where(
+            Analysis.analysis_id == sa.any_(ids),
+            Analysis.target_kind == AnalysisTarget.RUN_GROUP,
+        )
+    )
+    # Review (PR 2954, 2026-11-28): a jobs report uploaded over a regrade job before
+    # TrialOutcome records root_agent_job_id misses this wake, and an upload-time wake
+    # would not help because _benchmark_analyses_filter reads credited_membership too.
+    # Prod count: 0 hit the window (1 regrade-job analysis, created 52h after finish).
+    credited = credited_membership(
+        sa.select(AnalysisJob.job_id)
+        .join(Analysis, Analysis.analysis_id == AnalysisJob.analysis_id)
+        .where(
+            Analysis.analysis_id == sa.any_(ids),
+            Analysis.target_kind == AnalysisTarget.JOBS,
+        )
+        .distinct()
+    )
+    jobs_owners = (
+        sa.select(
+            sa.func.coalesce(RunGroup.dataset_id, RunGroup.custom_benchmark_id).label(
+                "owner_id"
+            )
+        )
+        .select_from(credited)
+        .join(RunGroup, RunGroup.group_id == credited.c.group_id)
+    )
+    round_owners = (
+        sa.select(CompletedRound.dataset_id.label("owner_id"))
+        .select_from(Analysis)
+        .join(CompletedRound, CompletedRound.round_id == Analysis.round_id)
+        .where(
+            Analysis.analysis_id == sa.any_(ids),
+            Analysis.target_kind == AnalysisTarget.ROUND,
+        )
+    )
+    owners = sa.union(run_group_owners, jobs_owners, round_owners).subquery()
+    return {
+        owner_id
+        for owner_id in await session.scalars(
+            sa.select(owners.c.owner_id).where(owners.c.owner_id.is_not(None))
+        )
+        if owner_id is not None
+    }
+
+
+async def notify_benchmark_analyses(
+    session: AsyncSession,
+    *,
+    analysis_ids: Collection[UUID] = (),
+    owner_ids: Collection[UUID] = (),
+) -> None:
+    """Queue `benchmark_analyses:<id>` for each benchmark whose report history
+    includes *analysis_ids* or *owner_ids*; identical notices fold on commit."""
+    owners = set(owner_ids)
+    if analysis_ids:
+        owners |= await benchmark_analysis_owners(session, analysis_ids)
+    if not owners:
+        return
+    subjects = [f"benchmark_analyses:{owner_id}" for owner_id in sorted(owners)]
+    changes = (
+        sa.func.unnest(sa.cast(subjects, sa.ARRAY(sa.Text)))
+        .table_valued("subject")
+        .render_derived()
+    )
+    await session.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, changes.c.subject)))
+
+
 async def _rest_readable_analyses(
     session: AsyncSession, principal: Principal, ids: set[UUID]
 ) -> set[UUID]:
@@ -180,6 +267,31 @@ async def _rest_readable_analyses(
         await session.scalars(sa.select(Analysis).where(Analysis.analysis_id.in_(ids)))
     )
     return set((await analysis_facts(session, rows, principal)).readable)
+
+
+async def _rest_readable_benchmarks(
+    session: AsyncSession, principal: Principal, ids: set[UUID]
+) -> set[UUID]:
+    """The published datasets and readable custom benchmarks the viewer may watch."""
+    from ge_api.db.tables import CanonicalDatasetPublication
+    from ge_api.services.custom_benchmarks import benchmark_access
+
+    datasets = set(
+        await session.scalars(
+            sa.select(CanonicalDatasetPublication.dataset_id).where(
+                CanonicalDatasetPublication.dataset_id.in_(ids)
+            )
+        )
+    )
+    benchmarks = set(
+        await session.scalars(
+            sa.select(CustomBenchmark.benchmark_id).where(
+                CustomBenchmark.benchmark_id.in_(ids - datasets),
+                benchmark_access(principal, edit=False),
+            )
+        )
+    )
+    return datasets | benchmarks
 
 
 async def _rest_readable_harbor_checks(
@@ -205,6 +317,7 @@ REST_READS: dict[
     str, Callable[[AsyncSession, Principal, set[UUID]], Awaitable[set[UUID]]]
 ] = {
     "analysis": _rest_readable_analyses,
+    "benchmark_analyses": _rest_readable_benchmarks,
     "harbor_checks": _rest_readable_harbor_checks,
 }
 

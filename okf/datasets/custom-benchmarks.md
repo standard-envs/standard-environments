@@ -1004,6 +1004,13 @@ name and its required preview token of 1–100 characters.
 - Order: after those identity locks and the benchmark row's lock (`_deletable`), the confirm spends and checks its preview token, so a stale or spent token, or one naming any run outside this benchmark's lineage, is refused (409) before any run goes. Then the runs go, then each run group is cancelled (`run_groups.request_group_cancel`), which stops unstarted and failed runs; a run already under way finishes first.
 - The outcome: `deleted` when nothing is left (the run groups and the benchmark row go; members, its prompt workspace and its repository link cascade); `archived` while any run remains, naming how many, until a later delete, archived benchmarks included; `kept` when the benchmark, re-read under its lock after the runs went, may no longer be deleted by the caller (it went public, say), with the deleted runs still reported.
 
+When deletion removes the benchmark, its Task QA sessions go too, deleted and read in one
+statement so that a generation the dispatcher commits during the deletion is read; the API
+signals each `starting` or `running` generation after commit so its next activity sees the
+missing row and stops. If the signal fails, the next `local-recovery` reconcile (interval:
+`okf/architectures/temporal-orchestration.md`, Schedules) finds its open workflow with no
+session row and signals it.
+
 The detail page's header keeps Edit, Archive… and Delete… in one `⋯` menu ("Benchmark actions"; Edit and Archive… only while it is not archived), and each card under My benchmarks on `/tasks` has its own `⋯` holding Delete…, both through `components/benchmark-delete.tsx`, for anyone who can write when the benchmark is private, and for an admin whatever its visibility (`canDeleteBenchmark`, the server's `can_delete` rule for its owner); a card delete that leaves the benchmark archived keeps its note under My benchmarks with a link to the benchmark's page, since the list holds unarchived benchmarks only. The preview names how many runs go now, how many more past the 200 cap a later delete takes, how many are still running and how many are held back; Delete confirms. A refused confirm clears its spent preview, so the next Delete… previews again.
 
 ## Run scores
@@ -1512,7 +1519,9 @@ owner is not an admin). `test_follow_origin.py` covers each rule.
   `useRunGroups`, shared with the Runs tab) and rereads the members once per group
   that settles: one seen going inactive after the page's first answer, or one
   pushed off the first page by newer groups, which is followed on its own query
-  until it settles. Groups already settled in that first answer change nothing, since
+  until it settles. A controller's readable REST progress follows the same events,
+  and a withheld result signals no settlement. Groups already settled in that
+  first answer change nothing, since
   the page's own reads hold them; a group settling between those reads and that answer
   leaves its run counts behind until the next settle or reload. A settle rereads Run scores too, and Run scores re-reads on the
   viewer's runs appearing, finishing or going (`user_runs:`) and when stored scores commit
@@ -1805,7 +1814,11 @@ read from `GET .../round-gap` only when the list opens, so a panel at rest makes
 saved group's stored page when that page is built and settled for the caller (2026-11-27,
 `private_round_gap`; "Round completion on a Standard saved group" in
 `okf/architectures/analyze-board.md`), and otherwise recomputes the view live. The model-group
-routes (`model_group_round_gap`, on a benchmark and a dataset alike) recompute it live
+routes (`model_group_round_gap`, on a benchmark and a dataset alike) read the setup's stored
+model page (`_model_gap_page` through `_stored_model_page`, with `task_keys` from
+`setup_families`) under the same settled and reader rules (2026-11-28), and recompute live
+when the board is unbuilt, building, updating, stale, refused to the caller, or scored over
+a different task count or evidence key set than the caller's current families
 (`services/round_completion.py`). A Codex or Grok sign-in remains selectable after its access token
 expires; submission refreshes it and refuses an expired token that cannot be renewed.
 It then plans the way the public completion does: it replays the
@@ -1858,7 +1871,9 @@ whose model list (`harness_models`) leaves out the round's model is not offered,
 run would be "Model not allowed"; a version with no list admits every model. A refused pick,
 Cancel, and each new `Complete this round` click return the plan to the default version (so a
 version the group stopped admitting cannot stick); a refusal that only asks for another judge
-keeps the pick. The cap follows each re-plan's default until the caller
+keeps the pick. Since 2026-11-28 a failed plan read is the one exception: the same action's
+retry keeps the version and credential it was sent with, so a 503 costs no pick, and Done,
+Cancel or the other action still returns the plan to the defaults. The cap follows each re-plan's default until the caller
 types one, so a new judge's subscription cap is not posted as none, and only the newest
 re-plan's answer shows. These are refused with 409
 and the reason, never planned:

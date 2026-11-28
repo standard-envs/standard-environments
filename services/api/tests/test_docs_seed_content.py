@@ -57,6 +57,22 @@ def test_credentials_guide_says_where_a_saved_key_or_sign_in_goes():
     assert "no page or API returns one" not in kept
 
 
+def test_credentials_guide_explains_what_revoking_a_credential_stops():
+    """The saved-key guide tells users that revocation stops queued and active work."""
+    text = _text(
+        _block("settings-credentials", "settings-credentials-what-a-run-receives-p")
+    )
+
+    assert (
+        "Revoking a credential cancels queued plugin runs and wakes active plugin "
+        "runs and Task QA chats that use it."
+    ) in text
+    assert (
+        "Most stop at once; one that cannot be stopped at that moment is stopped "
+        "by the next recovery check, which runs every five minutes by default."
+    ) in text
+
+
 def test_credentials_guide_sends_each_refreshed_sign_in_to_a_separate_login():
     """Each refreshed sign-in comes from its own login (ADR-0008): every home the guide
     sets runs that CLI as its command, and the row names the auth.json written there."""

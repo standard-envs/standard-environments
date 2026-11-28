@@ -1033,8 +1033,14 @@ the owner cannot read a saved task version, a key names another version of its f
 viewer who cannot see that version is granted no page id and reads live, on the REST read
 and through Zero, whatever lane ran the trials. A row that gains an id this way gets a new
 `page_id`. The gap never reads an attempt's `completion_seconds`, the one field the stored
-page fills and the completion read's live build leaves empty. The dataset and model-group
-completion reads still build live. Custom and dataset groups are both scored by `group_page`,
+page fills and the completion read's live build leaves empty. Model-group round gap and
+completion (on a benchmark and on `Yours`/`Public` dataset audiences alike), plus Community
+benchmark model-group campaign conversion (`round_completion._model_gap_page`, 2026-11-28),
+read their setup's stored model page whole (`_stored_model_page`, `limit=ALL_ROWS`, with
+`task_keys` from `setup_families`) while the page is settled (`not (building or
+scores_updating or scores_stale)`), readable (`reads_stored_setup`), and matches the
+caller's current task count and evidence keys, falling back to the live build otherwise.
+Dataset Standard completion reads still build live. Custom and dataset groups are both scored by `group_page`,
 so every row of either lists evidence in the group's saved task order. `_keep_page` marks
 each page it stores with `saved_order`. A custom or dataset group page without that key may
 still list its keys and evidence in task id order, so `backfill_board_sections` has it

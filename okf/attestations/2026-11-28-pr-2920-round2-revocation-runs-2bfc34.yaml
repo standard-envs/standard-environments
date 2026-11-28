@@ -1,0 +1,21 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/pr-2920-round2-revocation"
+  at: "2026-11-28T08:07:49.680349Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraphs this commit changes against credentials.py (revoke_credential, _persist_revocation, _cut_runs), plugin_runs.py (_active_launch), activities.py (_recover_local, wake_due, WAKE_TABLES), service.py (mark_revoked_runs here and on main), schedules.py (housekeeping, DISPATCHER_NUDGE) and the look_at trigger migration; the rest of each note was not re-read."
+  details: "A revoke cancels queued runs on every deployment; probe rejection commits first and cancels only unheld rows; a launch locks only the run it returns; a foreign cancelled run wakes on the owner's 30 s dispatcher nudge while foreign chats, inactive people and held runs wait for the 300 s reconcile."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/pr-2920-round2-revocation"
+  at: "2026-11-28T08:07:49.680349Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraphs this commit changes against credentials.py (revoke_credential, _persist_revocation, _cut_runs), plugin_runs.py (_active_launch), activities.py (_recover_local, wake_due, WAKE_TABLES), service.py (mark_revoked_runs here and on main), schedules.py (housekeeping, DISPATCHER_NUDGE) and the look_at trigger migration; the rest of each note was not re-read."
+  details: "A revoke cancels queued runs on every deployment; probe rejection commits first and cancels only unheld rows; a launch locks only the run it returns; a foreign cancelled run wakes on the owner's 30 s dispatcher nudge while foreign chats, inactive people and held runs wait for the 300 s reconcile."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/pr-2920-round2-revocation"
+  at: "2026-11-28T08:07:49.680349Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraphs this commit changes against credentials.py (revoke_credential, _persist_revocation, _cut_runs), plugin_runs.py (_active_launch), activities.py (_recover_local, wake_due, WAKE_TABLES), service.py (mark_revoked_runs here and on main), schedules.py (housekeeping, DISPATCHER_NUDGE) and the look_at trigger migration; the rest of each note was not re-read."
+  details: "A revoke cancels queued runs on every deployment; probe rejection commits first and cancels only unheld rows; a launch locks only the run it returns; a foreign cancelled run wakes on the owner's 30 s dispatcher nudge while foreign chats, inactive people and held runs wait for the 300 s reconcile."

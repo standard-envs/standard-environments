@@ -32,6 +32,7 @@ implements:
 supersedes:
   - ".notes/planning/task-store-architecture.md"
 covers:
+  - "services/api/src/ge_api/services/harbor_dataset_import_sparse.py"
   # Deleted with docs/ (2026-10-03); kept so a change at this path still maps here.
   - "docs/adr/0001-dataset-conversion-import-boundary.md"
 ---

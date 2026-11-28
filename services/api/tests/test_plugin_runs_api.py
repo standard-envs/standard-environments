@@ -3,6 +3,7 @@ credential it runs with, and a launch queues an analysis for the worker, no job.
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import os
@@ -10,6 +11,7 @@ import zipfile
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -1059,6 +1061,166 @@ async def test_simultaneous_launches_of_one_target_queue_one_run(
     assert queued == 1
 
 
+async def _committed_launcher(
+    isolated_engine, api_app, monkeypatch, submitters: tuple[str, ...]
+) -> tuple[Any, list[Any], Any, Any]:
+    """An Admins card on one key, a source job per submitter, and a launch that commits
+    as one request does; returns the sessions, sources, key and that launch."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.analysis_targets import PluginLaunch
+    from ge_api.db.tables import PluginSettings, User
+    from ge_api.services.analyses import target_spec
+    from ge_api.services.credentials import register_credential
+    from ge_api.settings import get_api_settings
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+    from ge_core.ports.identity import Principal, Role
+
+    services = api_app.state.services
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    roles = {ADMIN: Role.ADMIN, DEV: Role.DEV}
+    async with sessions() as session, session.begin():
+        session.add_all(
+            [
+                User(user_id=name, role=role, is_active=True)
+                for name, role in roles.items()
+            ]
+        )
+    async with sessions() as session, session.begin():
+        credential = await register_credential(
+            session,
+            services.secrets,
+            user_id=ADMIN,
+            provider=CredentialProvider.OPENAI,
+            kind=CredentialKind.API_KEY,
+            label="analysis",
+            secret=OPENAI_KEY,
+            salt="plugin-probe-lock",
+        )
+        session.add(
+            PluginSettings(
+                plugin="run-analysis",
+                launch=PluginLaunch.ADMINS,
+                agent="codex",
+                model="openai/gpt-6-luna",
+                picked_model="gpt-6-luna",
+                credential_id=credential.credential_id,
+            )
+        )
+        sources = [
+            JobSubmission(
+                harbor_job_config={}, submitted_by=name, status=RunStatus.SUCCEEDED
+            )
+            for name in submitters
+        ]
+        session.add_all(sources)
+
+    async def admits(session, **_):  # noqa: ANN001, ANN202
+        """The credential's live catalog admits the model."""
+        return {}
+
+    monkeypatch.setattr(plugin_runs, "validate_models_for_selected_credential", admits)
+
+    async def launch(user: str, source: Any) -> UUID:
+        """One launch in its own transaction, as one request runs it."""
+        async with sessions() as session, session.begin():
+            analysis = await plugin_runs.launch_plugin_run(
+                session,
+                services,
+                get_api_settings(),
+                target_spec(round_id=None, group_id=None, job_ids=[source.job_id]),
+                Principal(user_id=user, role=roles[user]),
+                "run-analysis",
+                catalogs=object(),  # type: ignore[arg-type]
+            )
+            return analysis.analysis_id
+
+    return sessions, sources, credential, launch
+
+
+@pytest.mark.parametrize("holder", [DEV, ADMIN], ids=["own-run", "anothers-run"])
+async def test_a_rejected_key_is_revoked_while_a_queued_run_spends_it(
+    isolated_engine, api_app, monkeypatch, holder: str
+) -> None:
+    """A launch locks no queued run it does not return, so its probe's rejection revokes
+    the key and cancels the queued run at once, whoever launched that run."""
+    from ge_api.db.tables import UserCredential
+    from ge_api.services import credentials as credentials_module
+    from ge_core.credentials.live_probe import ProbeResult, ProbeVerdict
+
+    sessions, sources, credential, launch = await _committed_launcher(
+        isolated_engine, api_app, monkeypatch, (holder, DEV)
+    )
+    queued_id = await launch(holder, sources[0])
+
+    async def reject(provider, kind, secret, *, http):  # noqa: ANN001, ANN202
+        """The provider's answer: the key is rejected."""
+        return ProbeResult(ProbeVerdict.REJECTED, "401 authentication_error")
+
+    class Forced(credentials_module.CredentialPreflight):
+        """The preflight with the live probe on, as production runs it."""
+
+        def __init__(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+            """Turn the live probe on whatever the settings say."""
+            kwargs["enabled"] = True
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(credentials_module, "probe_credential", reject)
+    monkeypatch.setattr(plugin_runs, "CredentialPreflight", Forced)
+    # A hang guard: a revocation that waited on the launch's own lock never returns.
+    async with asyncio.timeout(30):
+        with pytest.raises(plugin_runs.PluginRunRefused):
+            await launch(DEV, sources[1])
+
+    async with sessions() as session:
+        stored = await session.get(UserCredential, credential.credential_id)
+        queued = await session.get(Analysis, queued_id)
+        assert stored is not None and queued is not None
+        assert stored.revoked_at is not None
+        assert queued.status == "cancelled"
+
+
+@pytest.mark.parametrize("cancelled", [True, False], ids=["cancelled", "released"])
+async def test_a_relaunch_reads_its_queued_run_again_under_the_lock(
+    isolated_engine, api_app, monkeypatch, cancelled: bool
+) -> None:
+    """A cancel that commits after the unlocked read makes the relaunch queue a new run;
+    a lock released with the run still queued returns it."""
+    sessions, sources, _credential, launch = await _committed_launcher(
+        isolated_engine, api_app, monkeypatch, (DEV,)
+    )
+    queued_id = await launch(DEV, sources[0])
+
+    locking = asyncio.Event()
+
+    def sees_the_lock(_conn, _cursor, statement: str, *_rest) -> None:  # noqa: ANN001
+        """Note the relaunch reaching for the queued run's row lock."""
+        if "FROM analyses" in statement and "FOR UPDATE" in statement:
+            locking.set()
+
+    async with sessions() as holder, holder.begin():
+        held = await holder.get(Analysis, queued_id, with_for_update=True)
+        assert held is not None
+        if cancelled:
+            held.status = AnalysisStatus.CANCELLED
+            await holder.flush()
+        engine = isolated_engine.sync_engine
+        sa.event.listen(engine, "before_cursor_execute", sees_the_lock)
+        try:
+            relaunch = asyncio.create_task(launch(DEV, sources[0]))
+            async with asyncio.timeout(30):  # a hang guard
+                await locking.wait()
+        finally:
+            sa.event.remove(engine, "before_cursor_execute", sees_the_lock)
+    again = await relaunch
+
+    async with sessions() as session:
+        runs = await session.scalar(sa.select(sa.func.count()).select_from(Analysis))
+        returned = await session.get(Analysis, again)
+    assert returned is not None and returned.status == "queued"
+    assert (again != queued_id, runs) == ((True, 2) if cancelled else (False, 1))
+
+
 async def test_the_legacy_round_route_lists_only_published_analyses(
     client,
     session,
@@ -2058,3 +2220,308 @@ async def test_an_own_pick_on_the_platform_key_is_refused_at_the_save(
 
     assert saved.status_code == 422, saved.text
     assert saved.json()["detail"] == plugin_runs.NO_OWN_CREDENTIAL
+
+
+async def test_plugin_runs_cursor_pages_skips_unreadable_and_keeps_constant_queries(
+    client, session, users
+) -> None:
+    """GET /settings/plugins/{name}/runs pages by cursor, skips unreadable runs,
+    rejects malformed cursors, and runs constant queries from 1 to 30 runs."""
+    from ge_api.analysis_targets import AnalysisTarget
+    from ge_api.db.tables.task_qa import TaskQaSession
+
+    t0 = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
+    group = await _custom_run_group(session, OWNER)
+    digest = "sha256:" + "a" * 64
+    tree = dict(manifest_digest=digest, file_count=1, unpacked_bytes=10)
+    r1 = Analysis(
+        target_kind=AnalysisTarget.RUN_GROUP,
+        group_id=group.group_id,
+        producer="alert-triage@0.2.0",
+        agent="codex",
+        model="openai/gpt-6",
+        status=AnalysisStatus.READY,
+        submitted_by=ADMIN,
+        created_at=t0,
+        **tree,
+    )
+    hidden = Analysis(
+        target_kind=AnalysisTarget.RUN_GROUP,
+        group_id=group.group_id,
+        producer="alert-triage@0.2.0",
+        agent="codex",
+        model="openai/gpt-6",
+        status=AnalysisStatus.READY,
+        submitted_by=OWNER,
+        owner_only=True,
+        created_at=t0 + timedelta(minutes=1),
+        **tree,
+    )
+    r2 = Analysis(
+        target_kind=AnalysisTarget.RUN_GROUP,
+        group_id=group.group_id,
+        producer="alert-triage@0.2.0",
+        agent="codex",
+        model="openai/gpt-6",
+        status=AnalysisStatus.READY,
+        submitted_by=ADMIN,
+        created_at=t0 + timedelta(minutes=2),
+        **tree,
+    )
+    r3 = Analysis(
+        target_kind=AnalysisTarget.RUN_GROUP,
+        group_id=group.group_id,
+        producer="alert-triage@0.2.0",
+        agent="codex",
+        model="openai/gpt-6",
+        status=AnalysisStatus.READY,
+        submitted_by=ADMIN,
+        created_at=t0 + timedelta(minutes=3),
+        **tree,
+    )
+    session.add_all([r1, hidden, r2, r3])
+    await session.commit()
+
+    page1 = await client.get(
+        "/settings/plugins/alert-triage/runs?limit=2", headers=as_user(ADMIN)
+    )
+    assert page1.status_code == 200, page1.text
+    rows1 = page1.json()
+    assert [row["analysis_id"] for row in rows1] == [
+        str(r3.analysis_id),
+        str(r2.analysis_id),
+    ]
+    cursor = f"{rows1[-1]['created_at']}|{rows1[-1]['analysis_id']}"
+    page2 = await client.get(
+        f"/settings/plugins/alert-triage/runs?limit=2&cursor={cursor}",
+        headers=as_user(ADMIN),
+    )
+    assert page2.status_code == 200, page2.text
+    assert [row["analysis_id"] for row in page2.json()] == [str(r1.analysis_id)]
+
+    for bad in (
+        "not-a-cursor",
+        "2026-11-20T12:00:00|" + str(r1.analysis_id),
+        "0001-01-01T00:00:00%2B01:00|" + str(r1.analysis_id),
+    ):
+        refused = await client.get(
+            f"/settings/plugins/alert-triage/runs?cursor={bad}",
+            headers=as_user(ADMIN),
+        )
+        assert refused.status_code == 422, (bad, refused.status_code, refused.text)
+
+    # Parity on conversations: cursor paging and 422 on bad cursor.
+    sessions = [
+        TaskQaSession(
+            owner_id=OWNER,
+            plugin="benchmark-builder",
+            plugin_version="0.1.0",
+            model="openai/gpt-6",
+            created_at=t0 + timedelta(minutes=i),
+        )
+        for i in range(3)
+    ]
+    session.add_all(sessions)
+    await session.commit()
+
+    c1 = await client.get(
+        "/settings/plugins/benchmark-builder/conversations?limit=2",
+        headers=as_user(ADMIN),
+    )
+    assert c1.status_code == 200, c1.text
+    c_rows = c1.json()
+    assert [row["session_id"] for row in c_rows] == [
+        str(sessions[2].session_id),
+        str(sessions[1].session_id),
+    ]
+    c_cursor = f"{c_rows[-1]['created_at']}|{c_rows[-1]['session_id']}"
+    c2 = await client.get(
+        f"/settings/plugins/benchmark-builder/conversations?limit=2&cursor={c_cursor}",
+        headers=as_user(ADMIN),
+    )
+    assert c2.status_code == 200, c2.text
+    assert [row["session_id"] for row in c2.json()] == [str(sessions[0].session_id)]
+
+    bad_c = await client.get(
+        "/settings/plugins/benchmark-builder/conversations?cursor=bad",
+        headers=as_user(ADMIN),
+    )
+    assert bad_c.status_code == 422
+
+    # Constant query count from 1 to 30 plugin runs.
+    session.add(
+        Analysis(
+            target_kind=AnalysisTarget.RUN_GROUP,
+            group_id=group.group_id,
+            producer="run-analysis@0.19.0",
+            agent="codex",
+            model="openai/gpt-6",
+            status=AnalysisStatus.READY,
+            submitted_by=ADMIN,
+            created_at=t0,
+            **tree,
+        )
+    )
+    await session.commit()
+    warm = await client.get(
+        "/settings/plugins/run-analysis/runs?limit=51", headers=as_user(ADMIN)
+    )
+    assert warm.status_code == 200, warm.text
+
+    connection = await session.connection()
+    statements: list[str] = []
+
+    def capture(_conn, _cursor, statement, _parameters, _context, _many):
+        """Count SQL SELECT statements issued by GET /settings/plugins/{name}/runs."""
+        if statement.lstrip().lower().startswith("select"):
+            statements.append(statement)
+
+    sa.event.listen(connection.sync_connection, "before_cursor_execute", capture)
+    try:
+        await session.commit()
+        session.expunge_all()
+        statements.clear()
+        res_1 = await client.get(
+            "/settings/plugins/run-analysis/runs?limit=51", headers=as_user(ADMIN)
+        )
+        assert len(res_1.json()) == 1
+        count_1 = len(statements)
+
+        session.add_all(
+            [
+                Analysis(
+                    target_kind=AnalysisTarget.RUN_GROUP,
+                    group_id=group.group_id,
+                    producer="run-analysis@0.19.0",
+                    agent="codex",
+                    model="openai/gpt-6",
+                    status=AnalysisStatus.READY,
+                    submitted_by=ADMIN,
+                    created_at=t0 + timedelta(minutes=i),
+                    **tree,
+                )
+                for i in range(1, 30)
+            ]
+        )
+        await session.commit()
+        session.expunge_all()
+        statements.clear()
+        res_30 = await client.get(
+            "/settings/plugins/run-analysis/runs?limit=51", headers=as_user(ADMIN)
+        )
+        assert len(res_30.json()) == 30
+        count_30 = len(statements)
+    finally:
+        sa.event.remove(connection.sync_connection, "before_cursor_execute", capture)
+
+    print(f"plugin_runs_statements: 1_run={count_1}, 30_runs={count_30}")
+    assert count_30 == count_1, f"1 run={count_1}, 30 runs={count_30}"
+
+
+async def test_plugin_runs_and_conversations_cursor_breaks_tied_timestamps_by_id(
+    client, session, users
+) -> None:
+    """Rows sharing one created_at across a page boundary return in strict descending
+    (created_at, id) order with no gaps or duplicates."""
+    from ge_api.analysis_targets import AnalysisTarget
+    from ge_api.db.tables.task_qa import TaskQaSession
+
+    tied = datetime(2026, 11, 21, 9, 0, tzinfo=UTC)
+    group = await _custom_run_group(session, OWNER)
+    digest = "sha256:" + "b" * 64
+    run_ids = sorted([uuid4(), uuid4(), uuid4()])
+    session.add_all(
+        [
+            Analysis(
+                analysis_id=run_id,
+                target_kind=AnalysisTarget.RUN_GROUP,
+                group_id=group.group_id,
+                producer="alert-triage@0.2.0",
+                agent="codex",
+                model="openai/gpt-6",
+                status=AnalysisStatus.READY,
+                submitted_by=ADMIN,
+                manifest_digest=digest,
+                file_count=1,
+                unpacked_bytes=10,
+                created_at=tied,
+            )
+            for run_id in run_ids
+        ]
+    )
+    conv_ids = sorted([uuid4(), uuid4(), uuid4()])
+    session.add_all(
+        [
+            TaskQaSession(
+                session_id=conv_id,
+                owner_id=OWNER,
+                plugin="benchmark-builder",
+                plugin_version="0.1.0",
+                model="openai/gpt-6",
+                created_at=tied,
+            )
+            for conv_id in conv_ids
+        ]
+    )
+    await session.commit()
+
+    page1 = await client.get(
+        "/settings/plugins/alert-triage/runs?limit=2", headers=as_user(ADMIN)
+    )
+    assert page1.status_code == 200, page1.text
+    rows1 = page1.json()
+    assert [row["analysis_id"] for row in rows1] == [
+        str(run_ids[2]),
+        str(run_ids[1]),
+    ]
+    cursor = f"{rows1[-1]['created_at']}|{rows1[-1]['analysis_id']}"
+    page2 = await client.get(
+        f"/settings/plugins/alert-triage/runs?limit=2&cursor={cursor}",
+        headers=as_user(ADMIN),
+    )
+    assert page2.status_code == 200, page2.text
+    rows2 = page2.json()
+    assert [row["analysis_id"] for row in rows2] == [str(run_ids[0])]
+    combined_runs = [row["analysis_id"] for row in rows1 + rows2]
+    assert combined_runs == [str(run_ids[2]), str(run_ids[1]), str(run_ids[0])]
+
+    c1 = await client.get(
+        "/settings/plugins/benchmark-builder/conversations?limit=2",
+        headers=as_user(ADMIN),
+    )
+    assert c1.status_code == 200, c1.text
+    c_rows1 = c1.json()
+    assert [row["session_id"] for row in c_rows1] == [
+        str(conv_ids[2]),
+        str(conv_ids[1]),
+    ]
+    c_cursor = f"{c_rows1[-1]['created_at']}|{c_rows1[-1]['session_id']}"
+    c2 = await client.get(
+        f"/settings/plugins/benchmark-builder/conversations?limit=2&cursor={c_cursor}",
+        headers=as_user(ADMIN),
+    )
+    assert c2.status_code == 200, c2.text
+    c_rows2 = c2.json()
+    assert [row["session_id"] for row in c_rows2] == [str(conv_ids[0])]
+    combined_convs = [row["session_id"] for row in c_rows1 + c_rows2]
+    assert combined_convs == [str(conv_ids[2]), str(conv_ids[1]), str(conv_ids[0])]
+
+
+async def test_submitter_launches_analysis_on_own_group_with_purged_job(
+    client, session, users
+) -> None:
+    """A non-admin submitter with one purged job may launch a run-group analysis."""
+    from test_analysis_input_privacy import _shared_group
+    from test_custom_benchmark_rounds_api import STRANGER
+
+    await _set_up(client)
+    await _own_pick(client, STRANGER)
+    group_id, job_id = await _shared_group(session)
+    await _purge(session, job_id)
+
+    refused = await _launch(client, user=STRANGER, group_id=group_id)
+    assert refused.status_code == 404, refused.text
+
+    launched = await _launch(client, user=OWNER, group_id=group_id)
+
+    assert launched.status_code == 201, launched.text

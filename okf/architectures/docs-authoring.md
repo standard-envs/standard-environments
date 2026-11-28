@@ -89,6 +89,9 @@ other in-span containers remain unless
 they match a saved login; an unrecognized schema keyword before overflow makes that schema fail closed as a whole, while a scalar extension value first seen after overflow is masked in place. Custom
 benchmarks' Tabs heading is bound to the tab strip (issue #1658, first
 slice), and the Benchmarks guide's Tabs heading under Open a benchmark to the catalog page's strip.
+The Custom benchmarks guide's Delete a benchmark section covers deletion rules, preview counts, blockers, and that every Task QA chat on a removed benchmark is deleted. The Settings and
+credentials guide's What a run receives paragraph says what a revoke stops, and what a launch's
+key check stops when the provider rejects a key (2026-11-28).
 Its Open a benchmark paragraph also says an open leaderboard refreshes itself when its dataset's
 rounds are rebuilt, and its closest incomplete round each time a task in a public run is scored.
 It says what a failed round progress refresh shows and retries (2026-11-27; `live-events.md` is

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Collection
 from typing import Any, cast
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.engine import CursorResult
@@ -44,16 +45,24 @@ def _credentials_of(user_ids: UserIds) -> sa.Select[tuple[Any]]:
     )
 
 
-def run_parties(user_ids: UserIds) -> sa.ColumnElement[bool]:
-    """Runs *user_ids* submitted, or pay for through the credential of any role."""
-    paid = _credentials_of(user_ids)
+def runs_spending(
+    credential_ids: Collection[UUID] | sa.Select[tuple[Any]],
+) -> sa.ColumnElement[bool]:
+    """Runs spending any of *credential_ids*, directly or through a later role."""
     later_roles = sa.select(AnalysisRolePick.analysis_id).where(
-        AnalysisRolePick.credential_id.in_(paid)
+        AnalysisRolePick.credential_id.in_(credential_ids)
     )
     return sa.or_(
-        Analysis.submitted_by.in_(user_ids),
-        Analysis.credential_id.in_(paid),
+        Analysis.credential_id.in_(credential_ids),
         Analysis.analysis_id.in_(later_roles),
+    )
+
+
+def run_parties(user_ids: UserIds) -> sa.ColumnElement[bool]:
+    """Runs *user_ids* submitted, or pay for through the credential of any role."""
+    return sa.or_(
+        Analysis.submitted_by.in_(user_ids),
+        runs_spending(_credentials_of(user_ids)),
     )
 
 
@@ -70,9 +79,9 @@ async def mark_access_looks(
     *,
     runs: sa.ColumnElement[bool] | None = None,
     chats: sa.ColumnElement[bool] | None = None,
-) -> None:
-    """Set `look_at` on the live runs and chats matching *runs* and *chats*, in the
-    caller's transaction, and ask for a dispatcher pass when it commits."""
+) -> bool:
+    """Set `look_at` on live runs and chats matching *runs* and *chats*, in the caller's
+    transaction, with a dispatcher pass on commit; True when any row was marked."""
     # Review finding shown invalid: no lock timeout, as only short transactions lock a
     # chat row and a bound would be a cap with no incident.
     marked = 0
@@ -87,3 +96,4 @@ async def mark_access_looks(
             marked += cast(CursorResult[Any], result).rowcount
     if marked:
         wake_dispatcher_on_commit(session.sync_session)
+    return bool(marked)

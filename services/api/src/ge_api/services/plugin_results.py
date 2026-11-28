@@ -19,7 +19,10 @@ from ge_api.services.analyses import (
 )
 from ge_api.services.analysis_usage import TOKEN_COLUMNS, retain_final_usage
 from ge_api.services.deleted_analysis_trees import remember_deleted_analysis_trees
-from ge_api.services.live_changes import notify_leaderboard_pages
+from ge_api.services.live_changes import (
+    notify_benchmark_analyses,
+    notify_leaderboard_pages,
+)
 from ge_api.services.task_tree import TaskFileUnsupported
 from ge_api.services.upload_secrets import UploadRefused, check_written_files
 from ge_core.adapters.cloud_run_jobs import ExecutionState
@@ -88,6 +91,7 @@ async def file_plugin_result(
         )
     await session.flush()
     await record_analysis_files(session, analysis.analysis_id, outcome.files)
+    await notify_benchmark_analyses(session, analysis_ids=[analysis.analysis_id])
     if outcome.status == AnalysisStatus.READY and analysis.round_id is not None:
         await notify_leaderboard_pages(session, rounds=[analysis.round_id])
     return analysis

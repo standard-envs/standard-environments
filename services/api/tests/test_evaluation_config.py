@@ -13,6 +13,8 @@ from ge_api.services.evaluation_config import (
     public_reasoning_effort,
     retained_reasoning_effort,
     round_identity_digest,
+    same_judge,
+    same_judge_selectors,
     same_options,
 )
 from ge_core.harbor.launch_options import LaunchOptionRefused
@@ -2360,3 +2362,73 @@ def test_a_resolved_trial_returns_its_record() -> None:
     assert evaluation_config_module.evaluate_configuration(
         payload(), credential_source=source
     ) == evaluation_config(payload(), credential_source=source)
+
+
+#: The campaign lock and the two production records (Argon on RandomBench, read
+#: 2026-11-28): the same Haiku at the same level, by the CLI and by a saved API key.
+HAIKU_CLI_MEDIUM = {
+    "REWARDKIT_JUDGE": "claude-code",
+    "REWARDKIT_MODEL": "claude-haiku-5-5",
+    "CLAUDE_CODE_MODEL_EFFORT": "medium",
+}
+HAIKU_BY_API_KEY = {
+    "model": "task_default",
+    "effort": "provider_default",
+    "backend": "openai/byok/anthropic/claude-haiku-5-5",
+    "credential_source": "byo_api_key",
+}
+HAIKU_BY_CLI = {
+    "model": "claude-haiku-5-5",
+    "effort": "provider_default",
+    "backend": "claude-code",
+    "credential_source": "byo_api_key",
+}
+
+
+def test_a_judge_is_its_model_and_level_whatever_route_reaches_it() -> None:
+    """Principal ruling (2026-11-28): one judge is one model at one reasoning level;
+    the CLI or API-key route that reached it does not make it another judge."""
+    assert same_judge(HAIKU_CLI_MEDIUM, HAIKU_BY_API_KEY)
+    assert same_judge(HAIKU_CLI_MEDIUM, HAIKU_BY_CLI)
+    assert same_judge_selectors(
+        HAIKU_CLI_MEDIUM,
+        {"REWARDKIT_JUDGE": "openai/byok/anthropic/claude-haiku-5-5"},
+    )
+    # A provider whose platform and saved-key routes take different prefixes.
+    assert same_judge_selectors(
+        {"REWARDKIT_JUDGE": "openai/cheaperinference/m-1"},
+        {"REWARDKIT_JUDGE": "openai/byok/cheaperinference/m-1"},
+    )
+
+
+def test_another_vendor_or_an_unresolved_route_is_another_judge() -> None:
+    """Only the route prefix is dropped: a vendor's namespace stays in the model, and
+    a selector the registry cannot resolve never reads as the task default."""
+    assert not same_judge_selectors(
+        {"REWARDKIT_JUDGE": "openrouter/meta-llama/model-x"},
+        {"REWARDKIT_JUDGE": "openrouter/otherlab/model-x"},
+    )
+    assert not same_judge(
+        {},
+        {
+            "backend": "openai/retired/foo",
+            "model": "task_default",
+            "effort": "provider_default",
+        },
+    )
+    assert not same_judge(
+        {"REWARDKIT_JUDGE": "claude-code"},
+        {"backend": "codex", "model": "task_default", "effort": "provider_default"},
+    )
+
+
+def test_another_model_or_level_is_another_judge() -> None:
+    """A different judge model, or the same one at another level, stays apart."""
+    assert not same_judge(
+        HAIKU_CLI_MEDIUM,
+        {**HAIKU_BY_API_KEY, "backend": "openai/byok/anthropic/claude-opus-5-5"},
+    )
+    assert not same_judge(HAIKU_CLI_MEDIUM, {**HAIKU_BY_CLI, "effort": "high"})
+    assert not same_judge_selectors(
+        HAIKU_CLI_MEDIUM, {**HAIKU_CLI_MEDIUM, "CLAUDE_CODE_MODEL_EFFORT": "low"}
+    )
