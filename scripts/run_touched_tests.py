@@ -76,7 +76,7 @@ WEB_MODULE_SUFFIXES = (*WEB_SCRIPT_SUFFIXES, ".mts", ".cts", ".json", ".css")
 #: A test or module with one of these opens files that no import leads to.
 WEB_OPENS_FILES = re.compile(
     r"""["']node:(?:fs|fs/promises|child_process|module)["']"""
-    r"|(?:\bfrom|\brequire\(|\bimport\(|\bimportActual\()\s*"
+    r"|(?:\bfrom|\brequire\(|\bimport\(|\bimportActual(?:<[^()]*>)?\()\s*"
     r"""["'](?:fs|fs/promises|child_process|module|eslint|typescript)["']"""
     r"|\btoMatchFileSnapshot\b|\bimport\.meta\.glob\b"
 )

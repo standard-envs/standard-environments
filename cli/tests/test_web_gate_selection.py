@@ -14,6 +14,7 @@ RELATED = [*VITEST, "related", "--run"]
 TESTS = {
     "a.test.ts": 'import { a } from "./a";\n',
     "actual.test.ts": 'const fs = await vi.importActual<object>("node:fs");\n',
+    "bare-actual.test.ts": 'await vi.importActual<Record<string, unknown>>("fs");\n',
     "globs.test.ts": 'const pages = import.meta.glob("./*.ts");\n',
     "lints.test.ts": 'import { ESLint } from "eslint";\n',
     "loads.test.ts": 'import { createRequire } from "node:module";\n',
