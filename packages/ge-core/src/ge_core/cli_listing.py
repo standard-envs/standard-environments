@@ -558,6 +558,10 @@ def _kill_group(proc: asyncio.subprocess.Process) -> None:
 
 async def _read_all(stream: asyncio.StreamReader) -> bytes:
     """All of `stream`, to EOF."""
+    # Review finding shown invalid: no byte bound here (Code rule 12, no incident).
+    # The CLIs are pinned in the image and list from their vendor's fixed endpoint;
+    # a user supplies only a sign-in, never the server, unlike the self-hosted
+    # probe's dated model cap.
     chunks: list[bytes] = []
     while chunk := await stream.read(64 * 1024):
         chunks.append(chunk)
