@@ -18,6 +18,7 @@ import {
   fromWire,
   groupWireSchema,
   hasAnalyzableSlots,
+  isStoredRowWithheld,
   rerunRunGroup,
   retryRunGroupFailures,
   sourceHref,
@@ -1212,6 +1213,7 @@ it("fails closed on stored trial values without the shared privacy marker", () =
   expect(stored?.rootErrorTrialId).toBeNull();
   expect(stored?.summaryFacts?.hasAnalyzableSlots).toBe(false);
   expect(storedNewerVersions(summary)).toEqual([]);
+  expect(isStoredRowWithheld(summary)).toBe(true);
 });
 
 /** A Zero row with trial_data_visible false loses its counts, cost and newer-version task ids. */

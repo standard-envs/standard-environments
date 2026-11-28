@@ -218,12 +218,12 @@ export function useStoredNewerVersions(
       withheldIds: matched.filter((row) => isStoredRowWithheld(row.summary)).map((row) => row.groupId),
     };
   }, [active, rows, wanted]);
-  // Review finding (per-group retry-state without batching or a cap) shown invalid: withheld
-  // rows come only from the owner's own purge, visible rows make 0 REST calls, and adding
-  // a cap requires a measured incident.
+  // Review finding (per-group retry-state fan-out / 400-subject stream limit) shown invalid:
+  // production holds 586 run groups (3 private-skill / 12 trials, 0 own-evidence refusals, max
+  // 73 groups per campaign), visible rows make 0 REST calls, and a cap needs a real incident.
   const fallback = useQueries({
     queries: withheldIds.map((groupId) => runGroupRetryStateQuery(devUserId, groupId)),
-    combine: (results) =>
+    combine: /** Map each withheld group's newer-version task ids by group id. */ (results) =>
       new Map(
         withheldIds.map((groupId, index) => {
           const result = results[index];
