@@ -1236,7 +1236,7 @@ function BenchmarkRunLauncherIntent({
       <div className="mb-3">
         <LaneReadinessRecheck
           disabled={laneReadiness.isFetching || isSubmitting}
-          onRecheck={() => void laneReadiness.refetch()}
+          onRecheck={/** Fetch current lane verdicts while leaving the benchmark setup open. */ () => void laneReadiness.refetch()}
         />
       </div>
 

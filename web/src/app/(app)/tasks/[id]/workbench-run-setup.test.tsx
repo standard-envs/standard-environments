@@ -48,10 +48,10 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(/** Restore the readiness and stream mocks between cases. */ () => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("workbench run actions", () => {
-  it("rechecks lane readiness in the saved workbench", async () => {
+  it("rechecks lane readiness in the saved workbench", /** Start Docker with a refusal and make it ready on the next read. */ async () => {
     const taskId = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
     const task: Task = {
       id: taskId, org: "acme", name: "docker-task", version: "1",
@@ -160,10 +160,10 @@ describe("workbench run actions", () => {
     expect(screen.getByText("GCP Batch")).toBeInTheDocument();
     expect(screen.getByText("pending")).toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: "Harness" })).not.toBeInTheDocument();
-    await act(async () => { markReady(); });
+    await act(/** Confirm the active run view's subscription. */ async () => { markReady(); });
     const readiness = vi.mocked(runGroupsApi.fetchRunGroupLaneReadiness);
     const reads = readiness.mock.calls.length;
-    await act(async () => { emitChange(["lane_readiness"]); });
+    await act(/** Deliver the readiness notice while run setup is closed. */ async () => { emitChange(["lane_readiness"]); });
     expect(readiness).toHaveBeenCalledTimes(reads);
     const cancelButton = screen.getByRole("button", { name: "Cancel" });
     expect(cancelButton).toBeEnabled();
@@ -183,7 +183,7 @@ describe("workbench run actions", () => {
       readiness.mockResolvedValue({
         lanes: [{ ...LANES[0], label: "Local Docker", acceptsDrafts: true, ready: false, reason: "daemon stopped" }],
       });
-      await act(async () => { markReady(); });
+      await act(/** Confirm the reopened picker's subscription so it can catch up. */ async () => { markReady(); });
       expect(await lanes.findByRole("option", { name: /daemon stopped/ })).toBeInTheDocument();
       expect(readiness).toHaveBeenCalledTimes(reads + 1);
     }

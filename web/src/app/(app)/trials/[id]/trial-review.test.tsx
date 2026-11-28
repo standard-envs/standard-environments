@@ -167,23 +167,27 @@ it.each([
   ["Regrade with this judge", "a failed readiness recheck", true],
 ] as const)(
   "does not POST from %s after %s",
+  /** Exercise both grading actions while Docker's old verdict is stale and after it updates. */
   async (submit, _case, recheckFails) => {
     vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue(JUDGE_SOURCES);
     vi.spyOn(api, "fetchCredentials").mockResolvedValue([JUDGE_CREDENTIAL]);
+    const docker = {
+      provider: "docker", label: "Local Docker", description: "this worker (docker or gke)",
+      accepts_drafts: true, sizes_boot_disk: false, ready: true, can_prepare: false, reason: null,
+    };
+    const freshReadiness = Promise.withResolvers<Response>();
     let recheck = false;
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const fetchMock = vi.fn(/** Keep the recheck pending while recording any grading submission. */ async (input: RequestInfo | URL, init?: RequestInit) => {
       if (init?.method === "POST") return Response.json({ detail: "unavailable" }, { status: 409 });
       if (String(input).endsWith("/run-groups/readiness")) {
-        if (recheck && recheckFails) {
-          return Response.json({ detail: "Lane readiness check failed" }, { status: 503 });
-        }
-        return Response.json({ lanes: [{
-          provider: "docker", label: "Local Docker", description: "", accepts_drafts: true,
-          ready: !recheck, reason: recheck ? "daemon stopped" : null,
-        }] });
+        return recheck ? freshReadiness.promise : Response.json({ lanes: [docker] });
       }
       return Response.json({ ...TRIAL_DETAIL, grading_retryable: true, grading_retry_reason: null, grading_retry_job_id: null });
     });
+    /** Isolate grading submissions from initial and recheck reads. */
+    const gradingPosts = () => fetchMock.mock.calls.filter(
+      /** Keep requests made with POST. */ ([, init]) => init?.method === "POST",
+    );
     vi.stubGlobal("fetch", fetchMock);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
@@ -202,16 +206,31 @@ it.each([
     const button = screen.getByRole("button", { name: submit });
     expect(button).toBeEnabled();
 
-    recheck = true;
-    await userEvent.click(screen.getByRole("button", { name: "Recheck readiness" }));
+    const recheckButton = screen.getByRole("button", { name: "Recheck readiness" });
+    try {
+      recheck = true;
+      await userEvent.click(recheckButton);
+      await waitFor(/** Wait until the recheck is in flight. */ () => expect(recheckButton).toBeDisabled());
+      expect(screen.getByRole("option", { name: "Local Docker" })).toBeEnabled();
+
+      await userEvent.click(button);
+      const posts = gradingPosts();
+      expect(posts, `Unexpected grading POSTs during readiness recheck: ${JSON.stringify(posts)}`).toEqual([]);
+      expect(button).toBeDisabled();
+    } finally {
+      freshReadiness.resolve(recheckFails
+        ? Response.json({ detail: "Lane readiness check failed" }, { status: 503 })
+        : Response.json({ lanes: [{ ...docker, ready: false, reason: "daemon stopped" }] }));
+    }
     if (recheckFails) {
       expect(await screen.findByText("Lane readiness check failed")).toBeVisible();
       expect(screen.getByRole("option", { name: "Local Docker" })).toBeEnabled();
     } else {
       await screen.findByRole("option", { name: "Local Docker — unavailable: daemon stopped" });
     }
+    expect(button, "Expected the grading action to be disabled after readiness settles").toBeDisabled();
     await userEvent.click(button);
-    const posts = fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
+    const posts = gradingPosts();
     expect(posts, `Unexpected grading POSTs: ${JSON.stringify(posts)}`).toEqual([]);
     expect(lane).toHaveValue("docker");
   },

@@ -259,9 +259,14 @@ async def test_lane_readiness_work_per_authenticated_read(
         "ge_api.services.run_group_lanes.require_local_docker",
         _REAL_REQUIRE_LOCAL_DOCKER,
     )
+
+    def probe_environment() -> dict[str, str]:
+        """Point the Docker CLI probe at the stub and its invocation log."""
+        return {"PATH": str(tmp_path), "GE_TEST_DOCKER_LOG": str(probe_log)}
+
     monkeypatch.setattr(
         "ge_api.services.run_group_lanes.docker_client_environment",
-        lambda: {"PATH": str(tmp_path), "GE_TEST_DOCKER_LOG": str(probe_log)},
+        probe_environment,
     )
     connection = (await session.connection()).sync_connection
     reads: list[str] = []

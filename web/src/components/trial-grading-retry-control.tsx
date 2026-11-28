@@ -130,7 +130,7 @@ export function TrialGradingRetryControl({
   // Readiness probes the daemon and Batch, so only a regradable trial asks (Codex).
   const executionLanes = useExecutionLanes(devUserId, { enabled: state.data?.retryable === true });
   const lanes = executionLanes.data?.lanes ?? [];
-  const selectedLane = lanes.find((lane) => lane.provider === pickedLane);
+  const selectedLane = lanes.find(/** Match the requested provider to its current readiness verdict. */ (lane) => lane.provider === pickedLane);
   const blockedLane = pickedLane !== "" && (executionLanes.isFetching
     || executionLanes.isError || !(selectedLane?.ready || selectedLane?.canPrepare));
   // The job whose finish still owes a trial-wide refresh: set when a retry is
@@ -321,7 +321,7 @@ export function TrialGradingRetryControl({
       submitDisabled={blockedLane}
       className={renderJudgePicker ? "border-0" : undefined}
       onSubmit={submitRetry}
-      onCancel={() => setPickingJudge(false)}
+      onCancel={/** Dismiss the judge picker and keep the selected lane. */ () => setPickingJudge(false)}
     />
   ) : null;
   const renderOpenJudgePicker = judgeSwitchable && judgePicker && renderJudgePicker;
@@ -379,7 +379,7 @@ export function TrialGradingRetryControl({
       ) : null}
       <LaneReadinessRecheck
         disabled={executionLanes.isFetching || retry.isPending}
-        onRecheck={() => void executionLanes.refetch()}
+        onRecheck={/** Fetch a fresh verdict before the user retries grading. */ () => void executionLanes.refetch()}
       />
       {executionLanes.error ? (
         <HeaderNote tone="err" text={executionLanes.error.message} />
@@ -387,7 +387,7 @@ export function TrialGradingRetryControl({
       {repeats ? null : (
         <Button
           disabled={retry.isPending || blockedLane}
-          onClick={() => submitRetry()}
+          onClick={/** Retry with the run's judge and the chosen lane. */ () => submitRetry()}
         >
           {retry.isPending ? "Retrying…" : "Retry grading"}
         </Button>

@@ -1,0 +1,57 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane-readiness-inflight-follow-up"
+  at: "2026-11-28T01:05:06.782625Z"
+  kind: reread
+  status: pass
+  method: "Read the grading retry paragraph against the readiness decoder, the selected-lane guard and option, and the grading request body. Compared the test for preparable GCP Batch with the API contract test. Other sections were not reread."
+  details: "The note now says a repairable GCP Batch verdict still allows selection and the grading POST includes the chosen environment."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/lane-readiness-inflight-follow-up"
+  at: "2026-11-28T01:05:08.114005Z"
+  kind: reread
+  status: pass
+  method: "Read the workbench readiness and retained grading passages against the existing Recheck readiness callbacks, the picker panel bounds and overflow, and the grading control guard. Other sections were not reread."
+  details: "The workbench changes add comments to the existing refetch and scrollable panel code."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/lane-readiness-inflight-follow-up"
+  at: "2026-11-28T01:05:08.114005Z"
+  kind: reread
+  status: pass
+  method: "Read the workbench readiness and retained grading passages against the existing Recheck readiness callbacks, the picker panel bounds and overflow, and the grading control guard. Other sections were not reread."
+  details: "The workbench changes add comments to the existing refetch and scrollable panel code."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/lane-readiness-inflight-follow-up"
+  at: "2026-11-28T01:05:09.342425Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the workbench resource entry and searched for Recheck readiness, Change judge and the judge picker. The diff adds comments to those workbench behaviors. The Skill2Env authoring and runtime passages were not reread."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/lane-readiness-inflight-follow-up"
+  at: "2026-11-28T01:05:10.575973Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the run-submission dependency and searched for locked lane selection, counted regrades, retained artifact scrubbing, and Task QA grading retry eligibility. The changed paragraph records the selected provider in the web grading request. The campaign, artifact and QA contracts were not reread."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/lane-readiness-inflight-follow-up"
+  at: "2026-11-28T01:05:10.575973Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the run-submission dependency and searched for locked lane selection, counted regrades, retained artifact scrubbing, and Task QA grading retry eligibility. The changed paragraph records the selected provider in the web grading request. The campaign, artifact and QA contracts were not reread."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/lane-readiness-inflight-follow-up"
+  at: "2026-11-28T01:05:10.575973Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the run-submission dependency and searched for locked lane selection, counted regrades, retained artifact scrubbing, and Task QA grading retry eligibility. The changed paragraph records the selected provider in the web grading request. The campaign, artifact and QA contracts were not reread."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/lane-readiness-inflight-follow-up"
+  at: "2026-11-28T01:05:11.768960Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the run-submission dependency and searched the runner image preparation sections for workflow deduplication and worker hold handling. The changed paragraph records what the web picker sends. Workflow and worker behavior were not reread."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/lane-readiness-inflight-follow-up"
+  at: "2026-11-28T01:05:11.768960Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the run-submission dependency and searched the runner image preparation sections for workflow deduplication and worker hold handling. The changed paragraph records what the web picker sends. Workflow and worker behavior were not reread."

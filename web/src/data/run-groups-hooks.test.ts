@@ -109,15 +109,15 @@ describe("run group reads wait for their run group's changes", () => {
     expect(streamSubjects()).toEqual([]);
   });
 
-  it("leaves lane readiness alone on repeated window focus", async () => {
+  it("leaves lane readiness alone on repeated window focus", /** Count reads over five visits after opening the picker. */ async () => {
     const fetch = vi.spyOn(api, "fetchRunGroupLaneReadiness").mockResolvedValue({ lanes: [] });
     const { Wrapper } = liveWrapper();
-    const view = renderHook(() => useExecutionLanes("dev-contributor"), { wrapper: Wrapper });
-    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    const view = renderHook(/** Open the contributor's lane picker. */ () => useExecutionLanes("dev-contributor"), { wrapper: Wrapper });
+    await act(/** Flush the opening readiness result. */ async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(fetch).toHaveBeenCalledTimes(1);
     try {
       for (let visit = 0; visit < 5; visit += 1) {
-        await act(async () => {
+        await act(/** Blur the window for two minutes, then focus it again. */ async () => {
           focusManager.setFocused(false);
           await vi.advanceTimersByTimeAsync(120_000);
           focusManager.setFocused(true);
@@ -132,7 +132,7 @@ describe("run group reads wait for their run group's changes", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
-  it("rereads lane readiness on a committed readiness notice", async () => {
+  it("rereads lane readiness on a committed readiness notice", /** Check that a readiness notice replaces the pending GCP Batch verdict. */ async () => {
     const lane = {
       provider: "gcpbatch", label: "GCP Batch", description: "private VM pair",
       acceptsDrafts: true, sizesBootDisk: true, canPrepare: false,
@@ -140,44 +140,45 @@ describe("run group reads wait for their run group's changes", () => {
     const pending = { lanes: [{ ...lane, ready: false, reason: "not ready: no check recorded" }] };
     const fetch = vi.spyOn(api, "fetchRunGroupLaneReadiness").mockResolvedValue(pending);
     const { Wrapper } = liveWrapper();
-    const view = renderHook(() => useExecutionLanes("dev-contributor"), { wrapper: Wrapper });
-    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    const view = renderHook(/** Subscribe the open picker to readiness. */ () => useExecutionLanes("dev-contributor"), { wrapper: Wrapper });
+    await act(/** Flush the opening readiness result. */ async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(view.result.current.data?.lanes[0].ready).toBe(false);
     expect(streamSubjects()).toContain("lane_readiness");
-    await act(async () => { markReady(); await vi.advanceTimersByTimeAsync(1); });
+    await act(/** Confirm the subscription and flush its catch-up read. */ async () => { markReady(); await vi.advanceTimersByTimeAsync(1); });
     expect(fetch).toHaveBeenCalledTimes(2);
-    await act(async () => { emitChange(["scores"]); await vi.advanceTimersByTimeAsync(1); });
+    await act(/** Deliver an unrelated score notice before publishing readiness. */ async () => { emitChange(["scores"]); await vi.advanceTimersByTimeAsync(1); });
     expect(fetch).toHaveBeenCalledTimes(2);
     fetch.mockResolvedValue({ lanes: [{ ...lane, ready: true, reason: null }] });
-    await act(async () => { emitChange(["lane_readiness"]); await vi.advanceTimersByTimeAsync(1); });
+    await act(/** Deliver the readiness notice and flush the resulting read. */ async () => { emitChange(["lane_readiness"]); await vi.advanceTimersByTimeAsync(1); });
     expect(fetch).toHaveBeenCalledTimes(3);
     expect(view.result.current.data?.lanes[0].ready).toBe(true);
   });
 
-  it("leaves a disabled readiness picker unsubscribed", async () => {
+  it("leaves a disabled readiness picker unsubscribed", /** Check for both an absent fetch and an empty subject list. */ async () => {
     const fetch = vi.spyOn(api, "fetchRunGroupLaneReadiness").mockResolvedValue({ lanes: [] });
     const { Wrapper } = liveWrapper();
-    renderHook(() => useExecutionLanes("dev-contributor", { enabled: false }), { wrapper: Wrapper });
-    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    renderHook(/** Mount a view whose lane picker cannot open. */ () => useExecutionLanes("dev-contributor", { enabled: false }), { wrapper: Wrapper });
+    await act(/** Give an unexpected readiness read time to start. */ async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(fetch).not.toHaveBeenCalled();
     expect(streamSubjects()).toEqual([]);
   });
 
   it.each([[403, 0], [503, 1]])(
     "makes %i readiness status retryable on the heartbeat only for server errors",
+    /** Compare recovery after an authorization refusal and a server failure. */
     async (status, retries) => {
       const fetch = vi.fn()
         .mockResolvedValueOnce(Response.json({ detail: "readiness unavailable" }, { status }))
         .mockResolvedValue(Response.json({ lanes: [] }));
       vi.stubGlobal("fetch", fetch);
       const { Wrapper } = liveWrapper();
-      const view = renderHook(() => useExecutionLanes("dev-contributor"), { wrapper: Wrapper });
-      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      const view = renderHook(/** Open the picker against the failing endpoint. */ () => useExecutionLanes("dev-contributor"), { wrapper: Wrapper });
+      await act(/** Flush the initial readiness error. */ async () => { await vi.advanceTimersByTimeAsync(1); });
       expect(view.result.current.error?.message).toContain("readiness unavailable");
       const stream = FakeSource.instances.at(-1);
       expect(stream).toBeDefined();
 
-      await act(async () => { stream?.emit("heartbeat"); await vi.advanceTimersByTimeAsync(1); });
+      await act(/** Send one heartbeat and let any eligible retry settle. */ async () => { stream?.emit("heartbeat"); await vi.advanceTimersByTimeAsync(1); });
       expect(fetch).toHaveBeenCalledTimes(1 + retries);
       if (retries) expect(view.result.current.data).toEqual({ lanes: [] });
     },
