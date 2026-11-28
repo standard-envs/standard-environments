@@ -2103,3 +2103,24 @@ async def test_the_joined_text_never_narrows_the_per_field_match(
         )
         assert jobs["launched"].job_id in live, q
         assert found == live & set(rows), q
+
+
+async def test_run_list_ask_functions_disable_jit(session):
+    """The function-level setting is what removes the measured per-statement JIT cost."""
+    rows = (
+        await session.execute(
+            sa.text(
+                """
+                SELECT p.proname, p.proconfig
+                FROM pg_proc p
+                WHERE p.proname LIKE 'run_list_ask_%'
+                  AND p.pronamespace = 'public'::regnamespace
+                ORDER BY p.proname
+                """
+            )
+        )
+    ).all()
+    assert len(rows) == 30
+    for name, config in rows:
+        assert config is not None, name
+        assert "jit=off" in config, name
