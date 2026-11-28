@@ -860,9 +860,8 @@ async def test_a_failed_run_cut_never_undoes_the_revocation(
 
     analysis_id, session_id, _service = await _running_pair(sessions, store)
     lost = sa.exc.OperationalError("UPDATE analyses", {}, Exception("connection lost"))
-    monkeypatch.setattr(
-        credentials_module, "mark_access_looks", AsyncMock(side_effect=lost)
-    )
+    cut = AsyncMock(side_effect=lost)
+    monkeypatch.setattr(credentials_module, "mark_access_looks", cut)
     asked: list[int] = []
 
     async def wake() -> None:
@@ -878,6 +877,7 @@ async def test_a_failed_run_cut_never_undoes_the_revocation(
     finally:
         set_dispatcher_waker(None)
 
+    cut.assert_awaited_once()
     assert revoked_at is not None and look_at is not None
     assert asked == [1]
     async with sessions() as db:
