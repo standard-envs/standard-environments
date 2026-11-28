@@ -56,6 +56,7 @@ from ge_api.services.harbor_dataset_curate import (
     curate_dataset,
 )
 from ge_api.services.harbor_dataset_import import (
+    MANIFEST_NAME,
     HarborDatasetImporter,
     ImportLimits,
     ImportReport,
@@ -121,7 +122,6 @@ from .taxonomy_classification import (
 #: Curated manifests run about 2 KiB per task; the default 32 MiB bound would
 #: refuse a dataset past ~16k tasks at publish, after classification was paid.
 _CURATED_MANIFEST_BYTES_PER_TASK = 32 * 1024
-_MANIFEST_NAME = "harbor-dataset-manifest.v1.json"
 
 
 @dataclass(frozen=True, slots=True)
@@ -394,7 +394,7 @@ def _envelope_state(final_root: Path) -> Literal["landed", "partial", "absent"]:
     """Read the root before its manifest, so a rename landing between the two reads
     shows as landed and never as a partial root."""
     present = final_root.exists()
-    if (final_root / _MANIFEST_NAME).is_file():
+    if (final_root / MANIFEST_NAME).is_file():
         return "landed"
     return "partial" if present else "absent"
 
@@ -820,7 +820,7 @@ class DatasetActivities:
     ) -> CurationResult:
         """Accept an envelope already in place once its manifest matches the digest a
         fresh curation of the pinned source yields."""
-        manifest_path = context.envelope_root / _MANIFEST_NAME
+        manifest_path = context.envelope_root / MANIFEST_NAME
         await self._require_retained_report(context, admission_report)
         try:
             expected_digest = await asyncio.to_thread(
@@ -916,7 +916,7 @@ class DatasetActivities:
     @_pulsed
     async def classify(self, request: DatasetWorkflowInput) -> ClassificationResult:
         context = await self._context(request)
-        manifest_path = context.envelope_root / "harbor-dataset-manifest.v1.json"
+        manifest_path = context.envelope_root / MANIFEST_NAME
         try:
             manifest = json.loads(await asyncio.to_thread(manifest_path.read_bytes))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -1116,9 +1116,7 @@ class DatasetActivities:
                     context.envelope_root / REPORT_NAME,
                     task_total=context.definition.task_count,
                 )
-                manifest_path = (
-                    context.envelope_root / "harbor-dataset-manifest.v1.json"
-                )
+                manifest_path = context.envelope_root / MANIFEST_NAME
                 manifest = json.loads(await asyncio.to_thread(manifest_path.read_bytes))
                 if not isinstance(manifest, dict):
                     raise TaxonomyClassificationRefused("taxonomy_manifest_invalid")

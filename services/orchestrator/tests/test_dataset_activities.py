@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import errno
 import hashlib
 import json
 import logging
@@ -3193,6 +3194,41 @@ async def test_an_envelope_landing_during_the_check_is_adopted_not_refused(
 
     assert landed == [True]
     assert result.task_total == 1
+
+
+async def test_an_envelope_winning_the_rename_is_adopted_by_the_loser(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An attempt whose own rename collides with an envelope that landed after its last
+    check adopts that envelope by digest in the same attempt."""
+
+    def curate(source_root, out_root, **kwargs):
+        """Curate the landable fixture envelope."""
+        del source_root, kwargs
+        return _landable_fixture(Path(out_root))
+
+    activities, context, report = _curate_stage(tmp_path, monkeypatch, curate)
+    real_rename = os.rename
+    landed: list[bool] = []
+
+    def rename(source: Path, target: Path) -> None:
+        """Land a competing attempt first, then fail this rename on its envelope."""
+        if landed:
+            return real_rename(source, target)
+        landed.append(True)
+        _curate_atomically(context, report, attempt=2)
+        raise OSError(errno.ENOTEMPTY, os.strerror(errno.ENOTEMPTY), str(target))
+
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.os.rename", rename)
+
+    result = await activities.curate(
+        _workflow_input(run_id="run-id", definition_id="definition-id")
+    )
+
+    assert landed == [True]
+    assert result.task_total == 1
+    parent = context.envelope_root.parent
+    assert sorted(path.name for path in parent.iterdir()) == ["run-id"]
 
 
 async def test_curate_removes_earlier_attempts_staging_once_the_envelope_lands(
