@@ -1,0 +1,12 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/agent4"
+  at: "2026-11-28T04:13:17.553043Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the prompt-workspaces dependency and references to retained recovery in both Task QA notes. The edit covers the Prompts listing error control. Neither Task QA note was reread against its implementation."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/agent4"
+  at: "2026-11-28T04:13:17.553043Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the prompt-workspaces dependency and references to retained recovery in both Task QA notes. The edit covers the Prompts listing error control. Neither Task QA note was reread against its implementation."

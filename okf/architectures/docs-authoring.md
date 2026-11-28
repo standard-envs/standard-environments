@@ -94,6 +94,7 @@ rounds are rebuilt, and what a failed round progress refresh shows and retries (
 `live-events.md` is a source ref).
 The Tasks and Custom benchmarks guides name the persistent Update fork action. The Tasks guide
 describes the current-fork preview and the Custom benchmarks guide locates the row menu action.
+Both guides explain how to retry a failed Prompts listing after an Edit-to-View downgrade.
 `test_docs_seed.py` holds the import and update tests. `test_docs_seed_content.py` holds the checks of what
 the guides say and runs without the database. It checks the Round row, that the roles table has one row for each
 `Role`, every row of the readers table and the words of its rule (the audience rows widest first, the reverse of

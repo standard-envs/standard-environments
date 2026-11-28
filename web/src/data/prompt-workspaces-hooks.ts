@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { customBenchmarkKeys } from "./custom-benchmarks-hooks";
-import { fetchPromptFile, fetchPromptListing, fetchPromptTree, type PromptRecoveryVersion } from "./prompt-workspaces-client";
+import { fetchPromptFile, fetchPromptListing, fetchPromptTree, type PromptListing, type PromptRecoveryVersion } from "./prompt-workspaces-client";
 
 /** Query keys for a benchmark's prompt workspace, under the benchmark's own key. */
 export const promptWorkspaceKeys = {
@@ -18,12 +18,17 @@ export const promptWorkspaceKeys = {
 };
 
 /** The benchmark's declared prompts, each marked when the workspace edited it. */
-export function usePromptListing(devUserId: string, benchmarkId: string) {
+export function usePromptListing(devUserId: string, benchmarkId: string, recoveryWithdrawn: boolean) {
+  /** Leave the refresh to Retry when a cached recovery conflict hides the tree. */
+  const refreshOnReturn = ({ state }: { state: { data: PromptListing | undefined } }) =>
+    !recoveryWithdrawn || !state.data?.rebaseConflict;
   return useQuery({
     queryKey: promptWorkspaceKeys.listing(devUserId, benchmarkId),
     queryFn: ({ signal }) => fetchPromptListing(benchmarkId, signal),
     // Edits made in another tab show on return, so built arms are checked against them.
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: refreshOnReturn,
+    refetchOnReconnect: refreshOnReturn,
+    ...(recoveryWithdrawn ? { retry: false } : {}),
     // The workspace prunes remembered files against a listing fetched on this visit.
     refetchOnMount: "always",
   });

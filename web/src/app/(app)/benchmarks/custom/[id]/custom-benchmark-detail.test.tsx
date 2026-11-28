@@ -2620,7 +2620,7 @@ it("withdraws prompt editing while keeping the published prompt readable", /** O
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
-it.each(["settled", "pending"] as const)("shows committed prompts after Edit-to-View withdraws recovery (%s listing)", /** A retained draft cannot keep the View recipient behind the old recovery screen. */ async (listingState) => {
+it.each(["settled", "pending", "failed"] as const)("shows committed prompts after Edit-to-View withdraws recovery (%s listing)", /** A retained draft cannot keep the View recipient behind the old recovery screen. */ async (listingState) => {
   serve([member(1)]);
   const prompts = createPromptWorkspaceTestFixture();
   prompts.reset();
@@ -2639,15 +2639,22 @@ it.each(["settled", "pending"] as const)("shows committed prompts after Edit-to-
   let hasEdit = true;
   let holdEditListing = false;
   let editListingStarted = false;
+  let rejectViewListing = listingState === "failed";
+  let viewListings = 0;
   const pendingListing = Promise.withResolvers<void>();
   const fetchPrompt = vi.mocked(fetch).getMockImplementation()!;
-  vi.stubGlobal("fetch", vi.fn(/** Hold a captured Edit listing and check the exact retained file identity. */ async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (holdEditListing && String(input).endsWith("/prompts") && (init?.method ?? "GET") === "GET") {
+  vi.stubGlobal("fetch", vi.fn(/** Serve listings by grant and check the retained file identity. */ async (input: RequestInfo | URL, init?: RequestInit) => {
+    const isListing = String(input).endsWith("/prompts") && (init?.method ?? "GET") === "GET";
+    if (isListing && holdEditListing) {
       holdEditListing = false;
       const editListing = await fetchPrompt(input, init);
       editListingStarted = true;
       await pendingListing.promise;
       return editListing;
+    }
+    if (isListing && !hasEdit) {
+      viewListings += 1;
+      if (rejectViewListing) return Response.json({ detail: "Prompt listing unavailable" }, { status: 503 });
     }
     if (!String(input).endsWith(`/prompts/files/${retainedPath}`)) return fetchPrompt(input, init);
     const headers = new Headers(init?.headers);
@@ -2666,6 +2673,7 @@ it.each(["settled", "pending"] as const)("shows committed prompts after Edit-to-
   await waitFor(/** Settle the opening reads before starting the held refresh. */ () => expect(client.isFetching()).toBe(0));
   const recipient = identityStore.PRESETS.contributor.userId;
   const listingQuery = { queryKey: promptWorkspaceKeys.listing(recipient, BENCHMARK_ID), exact: true };
+  if (listingState === "failed") client.setQueryDefaults(listingQuery.queryKey, { retry: 1, retryDelay: 0 });
   if (listingState === "pending") {
     onTestFinished(/** Release the deferred read even if an earlier assertion fails. */ () => pendingListing.resolve());
     holdEditListing = true;
@@ -2686,6 +2694,24 @@ it.each(["settled", "pending"] as const)("shows committed prompts after Edit-to-
     expect.soft(screen.queryByLabelText(recovery.name), "PENDING_DOWNGRADE_CLOSES_RECOVERY_REGION").not.toBeInTheDocument();
     expect.soft(screen.queryByLabelText(`Edit ${retainedPath}`), "PENDING_DOWNGRADE_CLOSES_RETAINED_TEXTBOX").not.toBeInTheDocument();
     await act(/** Deliver the captured Edit listing after the downgrade has rendered. */ async () => pendingListing.resolve());
+  }
+  if (listingState === "failed") {
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Prompt listing unavailable");
+    expect(screen.queryByRole("region", recovery)).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: `Edit ${retainedPath}` })).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: SKILL })).not.toBeInTheDocument();
+    const retry = within(alert).queryByRole("button", { name: "Retry" });
+    expect(retry, "DOWNGRADE_LISTING_FAILURE_HAS_RETRY").toBeVisible();
+    onTestFinished(/** Restore the focus manager after the test. */ () => { focusManager.setFocused(undefined); });
+    rejectViewListing = false;
+    await act(/** Focus leaves the failed listing waiting for Retry. */ async () => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    expect(viewListings).toBe(1);
+    await userEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect(viewListings).toBe(2);
   }
   await waitFor(/** The committed tree must replace the retained listing. */ () => {
     const checkbox = screen.queryByRole("checkbox", { name: SKILL });
