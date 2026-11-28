@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "alert-triage/gcp-0.ofhtatr9uiy7"
+  at: "2026-11-27T00:44:37.898917Z"
+  kind: reread
+  status: pass
+  method: "Read the new 2026-11-27 paragraph (search window 00:14Z to 00:36Z) in the Cloud Run error log line alert against infra/control-plane/dev/alerting.tf (filter severity>=ERROR, no system-line rule) and the triage log search figures; the shutdown line's exact text and the live revision state were not read. The rest of the section was not re-read."
+  details: "Alerts section records that the 2026-11-27 reopening on 00009-hn4 opened on a system termination-signal line during a clean scale-in, with only 2xx served."
