@@ -3757,9 +3757,11 @@ with no principal, so it checks the group's list audience (`_group_list_audience
 operator for a dataset group, the benchmark's own audience for a custom one. An owner-only
 row is checked the same way, so its submitter can get no id there for a version of theirs the
 benchmark cannot show. A withheld row drops `current_job_task_id` and keeps
-`current_job_id`. Each check is a column of the statement that already reads the jobs, one
-branch per benchmark for a stored batch, so the statement count does not change
-(`test_run_group_summaries.py`).
+`current_job_id`. The group read takes each job's task id from the statement that reads the
+jobs, and only when a slot's job ran another task does one more batched statement check who
+can view it, one branch per benchmark for a stored batch; any other read looks benchmark
+grants up only in its access statement (`test_benchmark_sharing_batch_reads.py`). The
+lineage checks in a column of its own statement.
 
 Before storing a shared row, `store_run_group` checks every source trial and every successful,
 unpurged external replacement regrade with one query against the least-privileged audience

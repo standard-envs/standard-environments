@@ -74,7 +74,12 @@ from ge_api.services.run_groups import (
     read_run_group,
 )
 from ge_api.services.sync_reads import GroupListSelection, readable_group_lists
-from ge_api.testing import as_user, drain_group_asks, worker_sessions
+from ge_api.testing import (
+    as_user,
+    drain_group_asks,
+    statement_log,
+    worker_sessions,
+)
 from ge_core.gcp_batch.placement import STOCKOUT_TTL_SECONDS
 from ge_core.models.task import TaskVisibility
 from ge_core.models.trial import RewardStatus
@@ -999,10 +1004,10 @@ async def _seat_regrade(
 
 
 async def _slots_graded_on_newer_versions(
-    session, seed: str, *, count: int = 1, submitted_by: str = OWNER
+    session, seed: str, *, count: int = 1, submitted_by: str = OWNER, moved: bool = True
 ) -> tuple[RunGroup, list[Task], list[Task]]:
     """A shared private benchmark's slots, each graded on the version that replaced its
-    member: the group, the slots' tasks and the newer ones."""
+    member unless not *moved*: the group, the slots' tasks and the newer ones."""
     benchmark, sources = await _custom_benchmark(session, count=count)
     for source in sources:
         source.visibility = TaskVisibility.PRIVATE
@@ -1020,9 +1025,49 @@ async def _slots_graded_on_newer_versions(
         ran, _trials, _voids, [slot] = await _shared_job(
             session, group, source, rewards=(0.5,), voids=0
         )
-        newers.append(await _next_version(session, source, f"{seed}-{index}"))
-        await _seat_regrade(session, group, slot, ran.job_id, newers[-1])
+        if moved:
+            newers.append(await _next_version(session, source, f"{seed}-{index}"))
+            await _seat_regrade(session, group, slot, ran.job_id, newers[-1])
     return group, sources, newers
+
+
+@pytest.mark.parametrize("size", [1, 3])
+@pytest.mark.parametrize(
+    "source, stored, read",
+    [("dataset", 10, 9), ("custom", 11, 10), ("custom, moved", 12, 11)],
+)
+async def test_a_group_read_checks_a_moved_slots_version_in_one_more_statement(
+    client, session, users, source: str, stored: int, read: int, size: int
+) -> None:
+    """A custom group whose job ran another version than its slot's costs one statement
+    more, stored or read; a batch of three costs what one costs."""
+    groups, reader = [], OWNER
+    if source == "dataset":
+        reader = USER
+        dataset_id, tasks = await _benchmark(session, count=1)
+    for index in range(size):
+        if source == "dataset":
+            created = await client.post(
+                "/run-groups",
+                json=_request(dataset_id, tasks, key=f"cost-{index}"),
+                headers=as_user(USER),
+            )
+            assert created.status_code == 202, created.text
+            group_id = UUID(created.json()["group_id"])
+            groups.append(await session.get(RunGroup, group_id))
+        else:
+            group, _sources, _newers = await _slots_graded_on_newer_versions(
+                session, f"cost-{index}", moved=source == "custom, moved"
+            )
+            groups.append(group)
+    await session.flush()
+    counts = []
+    for principal in (None, Principal(user_id=reader, role=Role.CONTRIBUTOR)):
+        with statement_log(session) as statements:
+            await _run_group_reads(session, tuple(groups), principal=principal)
+        counts.append(sum("SAVEPOINT" not in sql for sql in statements))
+
+    assert counts == [stored, read]
 
 
 async def test_a_slot_regrade_on_a_member_version_keeps_the_shared_row(
