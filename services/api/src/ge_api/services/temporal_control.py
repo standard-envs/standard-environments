@@ -281,7 +281,8 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
 
     async def wake_workflow(self, *, workflow_id: str) -> None:
         """Signal a deleted row's workflow; reconcile retries a failed wake."""
-        # polling-allowed: retry TemporalDatasetWorkflowClient.wake_workflow uses bounded RPC failure backoff.
+        # polling-allowed: retry TemporalDatasetWorkflowClient.wake_workflow bounded
+        # transient RPC retries end at the one-shot deadline.
         retry_wait = 1.0
         try:
             async with asyncio.timeout(WAKE_WORKFLOW_DEADLINE_SECONDS):

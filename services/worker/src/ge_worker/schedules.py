@@ -140,7 +140,8 @@ def housekeeping(
             reconcile,
             "reconcile_remote_lanes",
             Kind.OUTSIDE_SYSTEM,
-            "Recovers local exits, deleted workflows and held heads; scans providers when enabled.",
+            "Recovers local exits, deleted workflows and held heads; "
+            "scans providers when enabled.",
         )
     )
     if settings.plugin_trigger_project:

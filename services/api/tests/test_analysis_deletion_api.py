@@ -189,7 +189,7 @@ async def test_analysis_delete_wakes_overlap_and_wait_for_one_waker_window(
         last_finished: float | None = None
         woken: list[str] = []
 
-        async def wake(*, workflow_id: str) -> None:
+        async def wake(*, workflow_id: str, woken_ids: list[str] = woken) -> None:
             """Model a 50 ms workflow wake while measuring overlap."""
             nonlocal active, peak, first_started, last_finished
             active += 1
@@ -200,7 +200,7 @@ async def test_analysis_delete_wakes_overlap_and_wait_for_one_waker_window(
             finally:
                 last_finished = time.perf_counter()
                 active -= 1
-            woken.append(workflow_id)
+            woken_ids.append(workflow_id)
 
         api_app.state.workflow_waker = wake
         preview = await _preview(client, row.analysis_id)
