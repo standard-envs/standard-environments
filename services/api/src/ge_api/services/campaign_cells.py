@@ -813,7 +813,7 @@ async def follow_jobs(
     unfenced_return: sa.ColumnElement[bool] | None = None,
 ) -> set[UUID]:
     """Recompute the cells these jobs or task families touch, locking campaigns before
-    tiles; *extra* campaigns and withdrawals take FOR UPDATE."""
+    tiles; *extra* campaigns take FOR UPDATE, others FOR KEY SHARE until recount."""
     # campaigns uses this module for recount and the returned-tile precedence read.
     from ge_api.services.campaigns import adopt_follow_tiles, follow_score_candidates
 
@@ -920,20 +920,24 @@ async def follow_jobs(
         session, touched, setup_carries, jobs, families, unfenced_return=unfenced_return
     )
     if not (ordinary or candidates):
-        if withdrawing:
-            await lock_campaigns(session, setup_campaigns | set(extra), ending=True)
+        if extra:
+            await lock_campaigns(
+                session,
+                (setup_campaigns if withdrawing else set()) | set(extra),
+                ending=True,
+            )
         return setup_campaigns
     touched_campaigns = {campaign_id for campaign_id, _ in ordinary | candidates.keys()}
-    if extra or withdrawing:
+    if withdrawing:
+        touched_campaigns |= setup_campaigns
+    if extra:
         # A key share upgraded after the tile locks would deadlock with a join
         # holding its key share and waiting on a tile.
-        locked_campaigns = touched_campaigns | set(extra)
-        if withdrawing:
-            locked_campaigns |= setup_campaigns
-        await lock_campaigns(session, locked_campaigns, ending=True)
+        await lock_campaigns(session, touched_campaigns | set(extra), ending=True)
     else:
-        # Key-share every campaign of any status before any tile, as a join does;
-        # the recount upgrades it after the tiles, as the sweep's recount does.
+        # Review finding shown invalid: key-sharing before tiles matches joins and
+        # score follows (stronger pre-tile locks deadlock joins), and recount keeps
+        # a complete campaign complete by design; failed follows already commit asks.
         await hold_campaigns(session, touched_campaigns, any_status=True)
     moved, outside = await _lock_follow_tiles(session, ordinary, candidates)
     moved |= setup_campaigns
@@ -1306,7 +1310,7 @@ async def follow_queued_jobs(
     adding: bool = False,
 ) -> bool:
     """Follow queued jobs in savepoints, writing an ask on failure; *extra* campaigns
-    and withdrawals lock FOR UPDATE, and when *adding* get added members (True)."""
+    lock FOR UPDATE, others FOR NO KEY UPDATE on recount; *adding* appends (True)."""
     if not job_ids and not extra and not families:
         return False
     campaigns: set[UUID] = set()
@@ -1322,7 +1326,7 @@ async def follow_queued_jobs(
                 # An *extra* campaign upgraded from a weaker lock later would deadlock
                 # with a sweep's key share, so it is taken FOR UPDATE at once.
                 await lock_campaigns(
-                    session, campaigns | set(extra), ending=bool(extra) or withdrawing
+                    session, campaigns | set(extra), ending=bool(extra)
                 )
                 # Before the recount, so a queued score that finishes the last old tile
                 # cannot complete the campaign on the total the add is about to grow.

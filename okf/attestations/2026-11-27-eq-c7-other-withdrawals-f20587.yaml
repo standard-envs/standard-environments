@@ -1,0 +1,35 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "neon/c7-other-withdrawals"
+  at: "2026-11-27T20:07:14.637271Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named through live-events.md; searched in-app-docs.md for campaign, withdrawal, replay, finish_ask, withdrawing and carry. Matches concern doc publication withdrawal and guide target names; the rest was not read."
+  details: "The finish_ask withdrawing flag does not change in-app doc publishing."
+- note: "okf/architectures/campaigns.md"
+  by: "neon/c7-other-withdrawals"
+  at: "2026-11-27T20:07:15.751563Z"
+  kind: reread
+  status: pass
+  method: "Read Closing a Community benchmark, Model and Event chain passages against campaign_follow_asks.finish_ask, custom_benchmarks._follow_dropped and repoint_members. The rest of the note was not reread."
+  details: "Record that finish_ask passes withdrawing=bool(families) and that live withdrawals serialize on the benchmark row or Analyze owner lock."
+- note: "okf/architectures/live-events.md"
+  by: "neon/c7-other-withdrawals"
+  at: "2026-11-27T20:07:16.859972Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign_follows passage against campaign_follow_asks.finish_ask and custom_benchmarks._follow_dropped. The rest of the note was not reread."
+  details: "Document finish_ask withdrawing=bool(families) and existing live withdrawal serialization."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/c7-other-withdrawals"
+  at: "2026-11-28T04:32:49.099133Z"
+  kind: reread
+  status: pass
+  method: "Reread Pinned tasks on Community, Closing a Community benchmark, and Event chain passages against campaign_cells.follow_jobs, follow_queued_jobs, recount_campaigns, campaign_follow_asks.finish_ask, and lock_order.hold_campaigns/lock_campaigns on 869f7a5799 plus current Event chain wording update. The rest of the note was not reread."
+  details: "Record that withdrawal-only follows and replayed family asks without extra campaigns take FOR KEY SHARE before locking carried tiles, recheck carries under tile locks, and take FOR NO KEY UPDATE only at recount."
+- note: "okf/architectures/live-events.md"
+  by: "agent9/c7-other-withdrawals"
+  at: "2026-11-28T04:32:50.160561Z"
+  kind: reread
+  status: pass
+  method: "Reread the campaign_follows passage against task_deletion.py (project_then_mark), score_projection._drain, analyze_stats.lock_family_owners/_holdings, custom_benchmarks._follow_dropped, and campaign_follow_asks.finish_ask on 869f7a5799. The rest of the note was not reread."
+  details: "Keep live withdrawal serialization wording with inline review note explaining that lock_family_owners locks every benchmark holding any version of the deleted task family."
