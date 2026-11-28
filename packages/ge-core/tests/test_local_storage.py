@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -357,3 +358,45 @@ async def test_all_exist_checks_every_local_object(storage: LocalFileStorage) ->
     assert await storage.all_exist([first.digest, last.digest])
     await storage.delete(last.digest)
     assert not await storage.all_exist([first.digest, last.digest])
+
+
+@pytest.mark.parametrize(
+    ("error", "absent"),
+    [
+        (errno.EIO, False),
+        (errno.EACCES, False),
+        (errno.ENOENT, True),
+        (errno.ENOTDIR, True),
+    ],
+)
+async def test_all_exist_distinguishes_absence_from_stat_failure(
+    storage: LocalFileStorage,
+    monkeypatch: pytest.MonkeyPatch,
+    error: int,
+    absent: bool,
+) -> None:
+    """A filesystem error is evidence of absence only for missing paths."""
+    digest = "sha256:" + "1" * 64
+    target = storage._path_for(digest)
+    real_stat = Path.stat
+    real_is_file = Path.is_file
+
+    def inject_stat(path: Path, *args, **kwargs):
+        """Make only the checked object's stat fail."""
+        if path == target:
+            raise OSError(error, "injected object stat failure")
+        return real_stat(path, *args, **kwargs)
+
+    def modern_is_file(path: Path, *args, **kwargs) -> bool:
+        """Model Python 3.14's false result for an inaccessible path."""
+        return path != target and real_is_file(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", inject_stat)
+    monkeypatch.setattr(Path, "is_file", modern_is_file)
+
+    if absent:
+        assert not await storage.all_exist([digest])
+    else:
+        with pytest.raises(OSError) as raised:
+            await storage.all_exist([digest])
+        assert raised.value.errno == error

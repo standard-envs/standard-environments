@@ -1098,10 +1098,8 @@ class DatasetActivities:
         )
         return result
 
-    async def _publish_once(
-        self, context: _Context, run_id: str, *, record_publication: bool = False
-    ) -> PublishResult:
-        """Import once and record its projection when running the publish activity."""
+    async def _publish_once(self, context: _Context, run_id: str) -> PublishResult:
+        """Import the curated envelope and read the accepted publication receipt."""
         expected_digest = context.run.manifest_digest
         if expected_digest is None:
             raise ApplicationError(
@@ -1191,11 +1189,10 @@ class DatasetActivities:
             ),
             snapshot_parent=snapshot_parent,
         )
-        with record_run(run_id) as elapsed:
-            report = await importer.import_harbor_dataset(
-                ManifestLocation(root=context.envelope_root),
-                expected_digest,
-            )
+        report = await importer.import_harbor_dataset(
+            ManifestLocation(root=context.envelope_root),
+            expected_digest,
+        )
         if report.status not in {"accepted", "duplicate"}:
             if not publisher.publish_reached and report.manifest_digest.startswith(
                 "sha256:"
@@ -1207,15 +1204,6 @@ class DatasetActivities:
         dataset_id = attempts[-1].dataset_id if attempts else None
         if dataset_id is None:
             raise ApplicationError("publication_missing", type="publication_missing")
-        if record_publication:
-            if (upload_seconds := elapsed.get("object_upload")) is None:
-                await self._update(run_id, publication_dataset_id=dataset_id)
-            else:
-                await self._update(
-                    run_id,
-                    publication_dataset_id=dataset_id,
-                    upload_seconds=upload_seconds,
-                )
         publication_status = cast(Literal["accepted", "duplicate"], report.status)
         return PublishResult(status=publication_status, dataset_id=str(dataset_id))
 
@@ -1224,9 +1212,18 @@ class DatasetActivities:
     async def publish(self, request: DatasetWorkflowInput) -> PublishResult:
         context = await self._context(request)
         await self._update(request.run_id, stage="publish")
-        return await self._publish_once(
-            context, request.run_id, record_publication=True
-        )
+        with record_run(request.run_id) as elapsed:
+            result = await self._publish_once(context, request.run_id)
+        dataset_id = UUID(result.dataset_id)
+        if (upload_seconds := elapsed.get("object_upload")) is None:
+            await self._update(request.run_id, publication_dataset_id=dataset_id)
+        else:
+            await self._update(
+                request.run_id,
+                publication_dataset_id=dataset_id,
+                upload_seconds=upload_seconds,
+            )
+        return result
 
     @activity.defn(name="dataset_verify")
     async def verify(self, request: DatasetWorkflowInput) -> None:

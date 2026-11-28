@@ -21,6 +21,7 @@ supporting.
 from __future__ import annotations
 
 import asyncio
+import errno
 import gzip
 import hashlib
 import io
@@ -654,7 +655,13 @@ class LocalFileStorage:
     def _all_exist_sync(self, digests: Sequence[str]) -> bool:
         """Count each confirmed object during the filesystem pass."""
         for digest in digests:
-            if not self._path_for(digest).is_file():
+            try:
+                mode = self._path_for(digest).stat().st_mode
+            except OSError as exc:
+                if exc.errno in (errno.ENOENT, errno.ENOTDIR):
+                    return False
+                raise
+            if not stat.S_ISREG(mode):
                 return False
             file_done()
         return True
