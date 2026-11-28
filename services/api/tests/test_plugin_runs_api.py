@@ -17,6 +17,7 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from test_analyses_api import OWNER, STRANGER, _custom_run_group, _job
+from test_analysis_input_privacy import _make_private, _purge
 from test_dataset_reads_api import two_publications  # noqa: F401  (fixture)
 
 from ge_api.analysis_targets import AnalysisStatus
@@ -529,6 +530,30 @@ async def test_operator_cancels_private_analysis_without_read_access(
     assert row.status == "cancelled"
     assert row.ended_at is not None
     assert (await client.get(path, headers=as_user(ADMIN))).status_code == 404
+
+
+async def test_a_launch_over_a_private_run_is_stamped_and_stays_stamped_after_purge(
+    client, session, users
+) -> None:
+    """The launch stamps a report over a private run owner-only before staging, and a
+    purge of that run leaves the stamp, so only its writer reads it."""
+    await _set_up(client)
+    job, _ = await _two_model_job(session)
+    await _make_private(session, job.job_id)
+
+    launched = await _launch(client, job_ids=[job.job_id])
+
+    assert launched.status_code == 201, launched.text
+    row = await session.get(Analysis, UUID(launched.json()["analysis_id"]))
+    assert row is not None
+    assert row.owner_only is True
+    path = f"/analyses/{row.analysis_id}"
+    assert (await client.get(path, headers=as_user(STRANGER))).status_code == 404
+    await _purge(session, job.job_id)
+    await session.refresh(row)
+    assert row.owner_only is True
+    assert (await client.get(path, headers=as_user(ADMIN))).status_code == 404
+    assert (await client.get(path, headers=as_user(OWNER))).status_code == 200
 
 
 async def test_the_launcher_cancels_the_run_and_a_stranger_cannot(
@@ -1656,6 +1681,33 @@ async def test_admins_download_a_runs_kept_files_as_one_zip(
         f"{root}/traces/cli/stdout.jsonl": b'{"type": "turn"}\n',
     }
     assert (stranger.status_code, nothing.status_code) == (403, 404)
+
+
+async def test_an_admin_refused_a_report_is_refused_its_runs_files(
+    client, session, users, run_files
+) -> None:
+    """A run's kept files hold what its report read, so an admin the report refuses
+    neither lists the run nor reads its files or archive."""
+    await _set_up(client)
+    job, _trials = await _two_model_job(session)
+    await _make_private(session, job.job_id)
+    launched = await _launch(client, job_ids=[job.job_id])
+    assert launched.status_code == 201, launched.text
+    analysis_id = launched.json()["analysis_id"]
+    await run_files.write(f"plugin-runs/{analysis_id}/result.json", b"{}")
+    base = f"/settings/plugins/runs/{analysis_id}"
+
+    report = await client.get(f"/analyses/{analysis_id}", headers=as_user(ADMIN))
+    listed = await client.get(
+        "/settings/plugins/run-analysis/runs", headers=as_user(ADMIN)
+    )
+    files = await client.get(f"{base}/files", headers=as_user(ADMIN))
+    one = await client.get(f"{base}/files/result.json", headers=as_user(ADMIN))
+    archive = await client.get(f"{base}/archive", headers=as_user(ADMIN))
+
+    assert report.status_code == 404, report.text
+    assert analysis_id not in [run["analysis_id"] for run in listed.json()]
+    assert (files.status_code, one.status_code, archive.status_code) == (404, 404, 404)
 
 
 def test_the_zip_streams_a_large_file_in_pieces(tmp_path) -> None:

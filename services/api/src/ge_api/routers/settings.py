@@ -1371,6 +1371,8 @@ async def list_own_plugin_picks(
 
 def _source_scoped_diagnostics(row: Analysis) -> bool:
     """Private runs and derived comparisons retain their report source authorization."""
+    # Review (2026-11-28): reading the launch stamp is enough. A run turns owner-only
+    # only in `prepare_trial_analysis`, before it has a trial a report could read.
     return (
         row.owner_only
         or row.target_kind in {AnalysisTarget.REFINEMENT, AnalysisTarget.COMPARISON}

@@ -197,6 +197,8 @@ def target_owner_only(
     """Propagate private execution provenance into retained derived reports."""
     from ge_api.services.visibility import private_job
 
+    # Review (2026-11-28): no trial-level stamp, by the principal's order. Privacy is
+    # the run's or the group's, and that is what this reads.
     if isinstance(target, RunGroup):
         return bool(target.owner_only)
     if isinstance(target, list):
