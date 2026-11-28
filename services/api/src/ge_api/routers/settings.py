@@ -25,7 +25,7 @@ import io
 import logging
 import zipfile
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from functools import partial
 from pathlib import PurePosixPath
@@ -1396,16 +1396,17 @@ def _parse_plugin_cursor(raw: str | None) -> tuple[datetime, UUID] | None:
     try:
         created_at = datetime.fromisoformat(stamp)
         row_id = UUID(raw_id)
-    except ValueError as exc:
+        if created_at.tzinfo is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="cursor timestamp must include a timezone offset",
+            )
+        created_at = created_at.astimezone(UTC)
+    except (ValueError, OverflowError) as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="cursor must be '<created_at>|<id>'",
         ) from exc
-    if created_at.tzinfo is None:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="cursor timestamp must include a timezone offset",
-        )
     return created_at, row_id
 
 

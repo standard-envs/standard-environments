@@ -2137,7 +2137,11 @@ async def test_plugin_runs_cursor_pages_skips_unreadable_and_keeps_constant_quer
     assert page2.status_code == 200, page2.text
     assert [row["analysis_id"] for row in page2.json()] == [str(r1.analysis_id)]
 
-    for bad in ("not-a-cursor", "2026-11-20T12:00:00|" + str(r1.analysis_id)):
+    for bad in (
+        "not-a-cursor",
+        "2026-11-20T12:00:00|" + str(r1.analysis_id),
+        "0001-01-01T00:00:00%2B01:00|" + str(r1.analysis_id),
+    ):
         refused = await client.get(
             f"/settings/plugins/alert-triage/runs?cursor={bad}",
             headers=as_user(ADMIN),

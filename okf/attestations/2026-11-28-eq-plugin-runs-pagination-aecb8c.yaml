@@ -82,3 +82,10 @@
   status: unknown
   method: "Dependency-only: Searched this note for conversations, Recent runs, /runs, limit=50; unrelated sections were not re-read."
   details: "Dependency only: cursor pagination added to GET /settings/plugins/{name}/conversations; no claim in this note changed."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/plugin-runs-pagination"
+  at: "2026-11-28T17:58:30Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 4808-4823 against routers/settings.py (_parse_plugin_cursor, list_plugin_runs, list_plugin_conversations) after fixing the batch-size wording to max(limit, 50) and UTC overflow validation. Did not re-read the rest of the note."
+  details: "Corrected batch size wording from 50-row batches to max(limit, 50)-row batches."

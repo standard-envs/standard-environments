@@ -894,6 +894,42 @@ it("pages recent plugin conversations with Load more using cursor", async () => 
   expect(within(panel).queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
 });
 
+it("disables Load more while a background refetch of recent runs is in flight", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.admin);
+  const page1: pluginsApi.PluginRun[] = Array.from({ length: 51 }, (_, index) => ({
+    analysisId: `22222222-2222-4222-8222-${String(index + 1).padStart(12, "0")}`,
+    targetKind: "event",
+    targetId: null,
+    status: "ready",
+    producer: "run-analysis@0.19.0",
+    agent: "codex",
+    model: "gpt-6",
+    error: null,
+    createdAt: `2026-11-${String(28 - Math.floor(index / 2)).padStart(2, "0")}T${String(23 - (index % 2)).padStart(2, "0")}:00:00Z`,
+    files: [],
+  }));
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([UNSET]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  let resolveRefetch!: (rows: typeof page1) => void;
+  vi.spyOn(pluginsApi, "fetchPluginRuns")
+    .mockResolvedValueOnce(page1)
+    .mockImplementationOnce(() => new Promise((resolve) => { resolveRefetch = resolve; }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  nav.go("/settings?section=plugins&plugin=run-analysis");
+  render(
+    <QueryClientProvider client={client}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+  const panel = await screen.findByRole("region", { name: "Recent runs" });
+  expect(within(panel).getByRole("button", { name: "Load more" })).not.toBeDisabled();
+
+  void client.invalidateQueries({ queryKey: ["settings", "plugins", "run-analysis", "runs"] });
+  await waitFor(() => expect(within(panel).getByRole("button", { name: "Load more" })).toBeDisabled());
+  resolveRefetch(page1);
+  await waitFor(() => expect(within(panel).getByRole("button", { name: "Load more" })).not.toBeDisabled());
+});
+
 it("gives a non-admin the same card, on their own pick, with no switch and no recent runs", async () => {
   const user = userEvent.setup();
   identityStore.setIdentity(identityStore.PRESETS.contributor);

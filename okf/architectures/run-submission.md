@@ -4807,7 +4807,7 @@ masking changed, or one already taken, gets the file's index so no two collide. 
 fails to upload is logged and never fails the run.
 Admins read them back in Settings → Plugins: `GET /settings/plugins/{name}/runs` lists a
 plugin's runs newest first (default `limit=50`, optional keyset `cursor=<created_at>|<analysis_id>`
-with no `total`; 422 on malformed or naive cursor, skipping unreadable runs across 50-row batches so
+with no `total`; 422 on malformed or naive cursor, skipping unreadable runs across `max(limit, 50)`-row batches so
 pages do not shrink; the page requests `limit=51` and shows a `Load more` button for older runs),
 `GET /settings/plugins/runs/{id}/files` lists everything under
 `plugin-runs/<id>/` and `GET /settings/plugins/runs/{id}/files/{path}` streams one file as

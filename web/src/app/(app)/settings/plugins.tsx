@@ -666,11 +666,13 @@ function PluginRuns({ plugin, conversational }: { plugin: string; conversational
       conversational
         ? (await fetchPluginConversations(plugin, { limit: PLUGIN_RUNS_PAGE + 1, cursor: pageParam }, signal)).map(conversationRow)
         : (await fetchPluginRuns(plugin, { limit: PLUGIN_RUNS_PAGE + 1, cursor: pageParam }, signal)).map(runRow),
+    /** Request 51 rows and page on the 50th when a 51st confirms another page exists. */
     getNextPageParam: (lastPage) =>
       lastPage.length > PLUGIN_RUNS_PAGE
         ? pluginCursor(lastPage[PLUGIN_RUNS_PAGE - 1].createdAt, lastPage[PLUGIN_RUNS_PAGE - 1].id)
         : undefined,
   });
+  /** Flatten loaded pages to 50 rows each and drop ids already shown on an earlier page. */
   const items = useMemo(() => {
     const seen = new Set<string>();
     const combined: KeptRow[] = [];
@@ -699,7 +701,7 @@ function PluginRuns({ plugin, conversational }: { plugin: string; conversational
       ) : null}
       {rows.hasNextPage ? (
         <div className="mt-2">
-          <Button size="sm" disabled={rows.isFetchingNextPage} onClick={() => void rows.fetchNextPage()}>
+          <Button size="sm" disabled={rows.isFetching} onClick={() => void rows.fetchNextPage()}>
             {rows.isFetchingNextPage ? "Loading…" : "Load more"}
           </Button>
         </div>
