@@ -340,8 +340,8 @@ contract or importing Zero's queries was skipped when only the API or Zero chang
 Since 2026-11-28 `web/vitest.config.mts` runs at most 16 workers on a machine with 32 threads or
 more, for the hook and `pnpm test` alike. On a 32-thread box the default of 31 timed out tests
 with the 5 s default limit in 4 of 4 full runs; 16 passed 4 of 4 and ran no slower. A smaller
-machine keeps vitest's default, so the limit never raises a count, watch mode's half of the
-threads included, and `VITEST_MAX_WORKERS`, which vitest applies itself, still sets it.
+machine keeps vitest's default, so the limit never raises a worker count, in watch mode either.
+`VITEST_MAX_WORKERS`, which vitest applies itself, still sets the count.
 
 `ge-okf surface <base>` draws the same selection as graph nodes (`okf/surface.html`),
 and `ge-okf graph` adds a layer linking each test to the files it is aimed at. The
