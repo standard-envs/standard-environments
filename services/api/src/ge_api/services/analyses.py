@@ -17,6 +17,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     Analysis,
     AnalysisFile,
@@ -300,7 +301,9 @@ async def target_input_trials(
         if round_row is None:
             return []
         members = list(round_row.member_trial_ids)
-        query = sa.select(Trial.trial_id).where(Trial.trial_id.in_(members))
+        query = sa.select(Trial.trial_id).where(
+            Trial.trial_id == sa.any_(uuid_array(members))
+        )
     elif spec.kind is AnalysisTarget.JOBS:
         query = sa.select(Trial.trial_id).where(Trial.job_id.in_(spec.job_ids))
     else:
@@ -323,7 +326,7 @@ async def record_input_trials(
         return
     # Siblings get the same `trial_readable_to` answer today (the stamp's inputs are the
     # job's; 0 of 387 multi-trial jobs differ, 2026-11-28), so no test can split them.
-    jobs = sa.select(Trial.job_id).where(Trial.trial_id.in_(named))
+    jobs = sa.select(Trial.job_id).where(Trial.trial_id == sa.any_(uuid_array(named)))
     # A named trial with no stored files staged no root files, yet its siblings are
     # still recorded, which hides more and keeps one rule (ruled 2026-11-28).
     siblings = await session.scalars(
@@ -427,6 +430,9 @@ async def resolve_target(
         return sources
     if spec.kind is AnalysisTarget.ROUND:
         round_row = await session.get(CompletedRound, spec.round_id)
+        # Review finding (members checked, their whole jobs recorded) shown invalid:
+        # siblings share every column `trial_readable_to` reads (0 of 387 multi-trial
+        # jobs differ, 2026-11-28); if they ever did, only the writer would lose it.
         if round_row is None or (
             not shared_read
             and await _rounds_reading_hidden(
@@ -444,6 +450,9 @@ async def resolve_target(
             raise AnalysisTargetMissing(f"no run group {spec.group_id}")
         # The page's check: the submitter reads past purges and stays refused only for
         # unreadable foreign private evidence, while non-submitters check live trials.
+        # Review finding (siblings skipped) shown invalid: this check reads every
+        # trial of each lineage job, and a regrade's other trials share its
+        # readability (2026-11-28).
         if not shared_read and not await submitter_evidence_readable_for_retry(
             session, group, principal
         ):

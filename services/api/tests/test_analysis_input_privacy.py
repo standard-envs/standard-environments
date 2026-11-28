@@ -421,8 +421,8 @@ async def test_a_page_of_reports_checks_each_kinds_inputs_in_one_statement(
     )
     await session.commit()
     unrecorded, mixed = await count(rows[3:]), await count(rows)
-    # Shared reports, named jobs, named trials, round revisions, groups, job owners,
-    # private jobs and retained refinements; then the recorded inputs with a recorded
-    # group's trial-less jobs; then one check per kind for reports that recorded none.
+    # Eight base reads (shares, jobs, trials, rounds, groups, owners, private jobs,
+    # refinements) plus one for the recorded rows; reports that recorded none add one
+    # per kind.
     assert recorded == (9, 9)
     assert (unrecorded, mixed) == (12, 12)

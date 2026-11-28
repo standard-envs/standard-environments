@@ -40,7 +40,11 @@ from ge_api.plugin_inputs import (
     staging_target,
 )
 from ge_api.plugin_result_files import read_plugin_result
-from ge_api.services.analyses import CHECKED_INPUT_KINDS, record_input_trials
+from ge_api.services.analyses import (
+    CHECKED_INPUT_KINDS,
+    record_input_trials,
+    target_input_trials,
+)
 from ge_api.services.analysis_findings import keep_findings
 from ge_api.services.analysis_usage import retain_final_usage
 from ge_api.services.credentials import (
@@ -438,10 +442,13 @@ class PluginRunActivities:
                     session, recorded
                 )
                 if analysis.target_kind in CHECKED_INPUT_KINDS:
+                    # Also the upload's set, because a group's values include regrades
+                    # whose jobs are not in the lineage that staging reads.
+                    read = await target_input_trials(session, target.spec)
                     await record_input_trials(
                         session,
                         analysis.analysis_id,
-                        recorded_ids(recorded, "/trials/"),
+                        [*recorded_ids(recorded, "/trials/"), *read],
                     )
                 if analysis.target_kind == AnalysisTarget.ROUND:
                     analysis.public_inputs = (

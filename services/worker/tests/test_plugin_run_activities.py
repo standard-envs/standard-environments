@@ -2368,6 +2368,90 @@ async def test_staging_a_launch_narrowed_to_one_model_records_its_whole_job(
         assert set(rows) == {named_id, sibling_id}
 
 
+async def test_staging_a_group_report_records_a_regrade_outside_its_lineage(
+    sessions, store, tmp_path, monkeypatch
+):
+    """A group's values include its authoritative regrades, but staging reads only its
+    lineage jobs, so a regrade outside the lineage is recorded from the upload's set."""
+    from test_run_group_concurrency import _seed_capped_group
+
+    from ge_api.db.tables import AnalysisInputTrial, Job, Trial, TrialReward
+    from ge_api.db.tables.jobs import REPLACE_GRADING
+    from ge_core.models.market import CredentialSource
+    from ge_worker import plugin_runs
+
+    analysis_id = await _seed(sessions, store)
+
+    def trial(job_id: UUID, name: str) -> Trial:
+        """A finished trial of *job_id*, shaped as a Harbor result writes it."""
+        return Trial(
+            trial_id=uuid4(),
+            job_id=job_id,
+            trial_name=name,
+            task_name="org/task",
+            task_digest="sha256:" + "c" * 64,
+            agent_name="codex",
+            model_name="openai/gpt-5.6-terra",
+            submitted_by=LAUNCHER,
+            credential_source=CredentialSource.UNKNOWN,
+            finished_at=datetime.now(UTC),
+            harbor_payload={},
+        )
+
+    async with sessions() as session, session.begin():
+        group_id, (source_job,) = await _seed_capped_group(
+            session, submitted_by=LAUNCHER, max_concurrency=None, count=1
+        )
+        source_job.status = RunStatus.SUCCEEDED
+        session.add(Job(job_id=source_job.job_id, harbor_payload={}))
+        await session.flush()
+        source = trial(source_job.job_id, "task__source")
+        session.add(source)
+        await session.flush()
+        regrade_job = JobSubmission(
+            kind="harbor_run",
+            submitted_by=LAUNCHER,
+            task_id=source_job.task_id,
+            status=RunStatus.SUCCEEDED,
+            harbor_job_config={},
+            retry_of_trial_id=source.trial_id,
+            grading_purpose=REPLACE_GRADING,
+        )
+        session.add(regrade_job)
+        await session.flush()
+        session.add(Job(job_id=regrade_job.job_id, harbor_payload={}))
+        await session.flush()
+        regrade = trial(regrade_job.job_id, "task__regrade")
+        session.add(regrade)
+        await session.flush()
+        session.add(
+            TrialReward(trial_id=regrade.trial_id, dimension="reward", value=1.0)
+        )
+        analysis = await session.get(Analysis, analysis_id)
+        assert analysis is not None
+        analysis.target_kind = AnalysisTarget.RUN_GROUP
+        analysis.group_id = group_id
+        source_id, regrade_id = source.trial_id, regrade.trial_id
+
+    async def stage(*args, **kwargs):
+        """Return the lineage's records: the group and its source trial."""
+        recorded = {f"/run-groups/{group_id}": {}, f"/trials/{source_id}": {}}
+        return "cas:sha256:" + "b" * 64 + "/analyze-runs", recorded
+
+    monkeypatch.setattr(plugin_runs, "stage_plugin_run", stage)
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets())
+    )
+    assert await activities.stage(str(analysis_id))
+    async with sessions() as session:
+        rows = await session.scalars(
+            sa.select(AnalysisInputTrial.trial_id).where(
+                AnalysisInputTrial.analysis_id == analysis_id
+            )
+        )
+        assert set(rows) == {source_id, regrade_id}
+
+
 async def test_staging_heartbeats_while_recorded_inputs_are_uploaded(
     sessions, store, tmp_path, monkeypatch
 ) -> None:

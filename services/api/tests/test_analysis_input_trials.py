@@ -43,6 +43,7 @@ from ge_api.db.tables import (
     RunGroupJob,
     Trial,
 )
+from ge_api.services.analyses import record_input_trials
 from ge_api.services.run_group_visibility import (
     group_trial_data_readable_to,
     shared_analysis,
@@ -353,3 +354,23 @@ async def test_a_report_over_a_trial_whose_job_was_deleted(
     # The delete cascades `analysis_jobs`, and main reads a jobs report naming no job
     # to admins alone (ticket jobs-report-after-job-delete); the admin still reads it.
     assert ADMIN in await _readers(client, analysis_id)
+
+
+async def test_recording_more_trials_than_one_statement_can_bind_records_them_all(
+    client, session, users, tmp_path: Path
+) -> None:
+    """asyncpg binds at most 32,767 parameters to one statement, so recording names
+    its trials in one array and a report reading 32,768 of them keeps every row."""
+    group_id, _job_id = await _shared_group(session)
+    published = await _publish(client, f"group_id={group_id}", USER, tmp_path)
+    assert published.status_code == 201, published.text
+    analysis_id = UUID(published.json()["analysis_id"])
+    named = [uuid4() for _ in range(32_768)]
+
+    await record_input_trials(session, analysis_id, named)
+    await session.commit()
+
+    recorded = sa.select(sa.func.count()).where(
+        AnalysisInputTrial.analysis_id == analysis_id
+    )
+    assert await session.scalar(recorded) == len(named)
