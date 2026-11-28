@@ -21,15 +21,17 @@ function comparisons(count: number): string {
   return `${count} comparison${count === 1 ? "" : "s"}`;
 }
 
-/** What the confirm says goes, and which follow-ups only lose their link. */
+/** What the confirm says goes, and which follow-ups lose their link and close to
+ * their launchers and admins. */
 export function deletionQuestion(preview: AnalysisDeletionPreview): string {
   const what = preview.comparisons
     ? `Delete this analysis and the ${comparisons(preview.comparisons)} built on it?`
     : "Delete this analysis?";
   const followups = preview.clearedFollowups;
-  return followups
-    ? `${what} ${followups} follow-up${followups === 1 ? " keeps its report but loses its link" : "s keep their report but lose their links"} to this analysis.`
-    : what;
+  if (!followups) return what;
+  return followups === 1
+    ? `${what} 1 follow-up keeps its report but loses its link to this analysis, and only its launcher and admins can open it from then on.`
+    : `${what} ${followups} follow-ups keep their report but lose their links to this analysis, and only their launchers and admins can open them from then on.`;
 }
 
 /** A ⋯ menu on an analysis the viewer may delete (its launcher or an admin, once it has

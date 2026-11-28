@@ -273,10 +273,12 @@ async def delete_analysis(
         await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
         # Predecessor deletion clears links across authors, as confirmation discloses;
         # finished follow-ups retain their owner and report.
+        # With the link gone nothing checks the copied recommendations against their
+        # source, so each follow-up closes to its launcher and the admins.
         await session.execute(
             sa.update(Analysis)
             .where(Analysis.previous_analysis_id.in_(deleted))
-            .values(previous_analysis_id=None)
+            .values(previous_analysis_id=None, public_inputs=False)
         )
         for row in plan.ordered:
             session.add(

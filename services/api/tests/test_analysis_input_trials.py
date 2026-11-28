@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from harbor_dataset_test_support import insert_reviewed_binding_for
 from run_groups_api_support import USER
 from test_analysis_input_privacy import (
     ADMIN,
@@ -648,3 +649,47 @@ async def test_a_follow_up_hides_once_its_previous_report_reads_a_private_run(
 
     assert await _readers(client, source_id) == {USER}
     assert await _readers(client, follow_up_id) == {USER}
+
+
+async def test_deleting_a_round_report_closes_its_follow_up_to_its_launcher(
+    client,
+    session,
+    users,
+    two_publications,  # noqa: F811 (the imported fixture)
+    tmp_path: Path,
+) -> None:
+    """A follow-up of a public round report is open to all; once that report is deleted
+    and the link goes, only the follow-up's launcher and the admins read it."""
+    # The delete checks deferred constraints, which refuse an app no component binds.
+    for name, dataset_id in two_publications.items():
+        await insert_reviewed_binding_for(session, ADMIN, dataset_id, f"app-{name[0]}")
+    round_id, _job_id = await _round(session, two_publications["alpha"])
+    group_id, _group_job = await _shared_group(session)
+    source = await _publish(client, f"round={round_id}", USER, tmp_path)
+    follow_up = await _publish(client, f"group_id={group_id}", USER, tmp_path)
+    assert source.status_code == follow_up.status_code == 201, follow_up.text
+    source_id = UUID(source.json()["analysis_id"])
+    follow_up_id = follow_up.json()["analysis_id"]
+    previous = await session.get(Analysis, source_id)
+    assert previous is not None and previous.public_inputs
+    # A launch copies a round predecessor's `public_inputs` onto its follow-up.
+    await session.execute(
+        sa.update(Analysis)
+        .where(Analysis.analysis_id == UUID(follow_up_id))
+        .values(previous_analysis_id=source_id, public_inputs=previous.public_inputs)
+    )
+    await session.commit()
+    assert await _readers(client, follow_up_id) == set(EVERYONE)
+
+    preview = await client.post(
+        f"/analyses/{source_id}/delete/preview", headers=as_user(USER)
+    )
+    assert preview.status_code == 200, preview.text
+    deleted = await client.post(
+        f"/analyses/{source_id}/delete",
+        json={"preview_token": preview.json()["preview_token"]},
+        headers=as_user(USER),
+    )
+    assert deleted.status_code == 200, deleted.text
+
+    assert await _readers(client, follow_up_id) == {USER, ADMIN}

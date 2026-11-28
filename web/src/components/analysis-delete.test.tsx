@@ -31,12 +31,12 @@ afterEach(() => {
 });
 
 // Review (PR 928), shown invalid: it() callbacks carry no docstring; the test name is its description, as in every web test.
-it("says what goes and which follow-ups keep their report", () => {
+it("says what goes and that follow-ups keep their report but close to their launchers", () => {
   expect(deletionQuestion({ analysisIds: [], previewToken: "t", comparisons: 0, clearedFollowups: 0 })).toBe("Delete this analysis?");
   expect(deletionQuestion({ analysisIds: [], previewToken: "t", comparisons: 2, clearedFollowups: 1 }))
-    .toBe("Delete this analysis and the 2 comparisons built on it? 1 follow-up keeps its report but loses its link to this analysis.");
+    .toBe("Delete this analysis and the 2 comparisons built on it? 1 follow-up keeps its report but loses its link to this analysis, and only its launcher and admins can open it from then on.");
   expect(deletionQuestion({ analysisIds: [], previewToken: "t", comparisons: 1, clearedFollowups: 3 }))
-    .toBe("Delete this analysis and the 1 comparison built on it? 3 follow-ups keep their report but lose their links to this analysis.");
+    .toBe("Delete this analysis and the 1 comparison built on it? 3 follow-ups keep their report but lose their links to this analysis, and only their launchers and admins can open them from then on.");
 });
 
 it("shows no menu for an analysis the viewer may not delete", () => {

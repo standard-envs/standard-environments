@@ -4646,7 +4646,12 @@ sources cannot themselves be comparisons; failed and cancelled sources are refus
 at launch, while queued sources remain eligible to wait. Every source is authorized at launch,
 staging and read time. Comparison reports are private to the launcher and admins;
 adding private previous recommendations also makes an otherwise public analysis
-private. A source round's stale revision propagates to its comparison.
+private. Deleting a report closes each follow-up that named it: from then on only that
+follow-up's launcher and admins open it, on the report page, its files and every
+analysis list. `analysis_deletion` sets the follow-up's `public_inputs` false in the
+statement that clears its link, because nothing then checks the copied recommendations
+against their source.
+A source round's stale revision propagates to its comparison.
 Comparison launch accepts at most 20 hosted GE Analyze sources. Ready sources need
 supported structured metrics; uploaded reports remain readable but cannot establish
 verified comparison metrics. `GET /analyses?comparisons=true` lists comparisons using

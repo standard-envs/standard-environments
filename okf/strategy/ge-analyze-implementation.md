@@ -915,8 +915,9 @@ Deletion rules:
 - The delete is refused (403) when one of those comparisons is another user's,
   unless the viewer is an admin. Preview and confirmation use a generic refusal
   message so private comparison ownership and dependency metadata are not disclosed.
-- A follow-up that named it as `previous_analysis_id` keeps its report; only that
-  link is cleared, including across authors. Confirmation states that link loss;
+- A follow-up that named it as `previous_analysis_id` keeps its report; that link is
+  cleared, including across authors, and the follow-up closes to its launcher and
+  admins (`public_inputs` false). Confirmation states that link loss;
   follow-up ownership and report content remain unchanged. A queued follow-up refuses the delete (409 `running`) until it
   finishes, since it reads its predecessor's recommendations when it starts
   (`plugin_inputs`). Benchmark and task deletion still refuse a surviving follow-up
