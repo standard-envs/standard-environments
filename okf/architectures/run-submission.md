@@ -3795,7 +3795,7 @@ still withholds it on REST if they cannot open every contributing trial). `group
 is the same check without its purge filter, built from the same pieces (`_group_inputs_readable` over
 `_hidden_group_arms`). It decides who reads a report published over the group, which a private input
 hides and a purge alone does not; the group branch of `shared_analysis` and `analysis_facts` use it (2026-11-28).
-The report read has no submitter arm because a submitter always reads their own trials.
+Unlike live trial-data reads, `group_trial_evidence_readable_to` keeps the group's submitter (`group.submitted_by == principal.user_id`) so a submitter keeps reading reports on their own group.
 REST detail and lineage apply the requesting reader's access; for a benchmark-share reader that check runs in the statement that looks
 up its grant. An expanded controller row (`mayControl`) always loads `/retry-state` and `/lineage`
 regardless of `trialDataVisible`, offers Pause, Resume, Cancel, Run again and paused/cancelling
