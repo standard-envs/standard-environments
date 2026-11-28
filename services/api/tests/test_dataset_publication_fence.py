@@ -222,6 +222,7 @@ async def test_finishing_update_waits_for_the_publication_commit(
     parked = asyncio.Event()
     release = asyncio.Event()
     update_sent = asyncio.Event()
+    publication = None
     user_id = f"t95-fence-{uuid4().hex[:10]}"
     run_id = uuid4()
     definition_id = uuid4()
@@ -284,6 +285,15 @@ async def test_finishing_update_waits_for_the_publication_commit(
         publication = asyncio.create_task(publisher.publish(old))
         async with asyncio.timeout(60):
             await parked.wait()
+            async with async_sessionmaker(engine, expire_on_commit=False)() as probe:
+                with pytest.raises(DBAPIError) as caught:
+                    await probe.execute(
+                        sa.select(DatasetPipelineRun.run_id)
+                        .where(DatasetPipelineRun.run_id == run_id)
+                        .with_for_update(nowait=True)
+                    )
+                assert getattr(caught.value.orig, "sqlstate", None) == "55P03"
+                await probe.rollback()
             async with async_sessionmaker(
                 engine, expire_on_commit=False
             )() as finishing:
@@ -306,6 +316,8 @@ async def test_finishing_update_waits_for_the_publication_commit(
                 await finishing.commit()
     finally:
         release.set()
+        if publication is not None:
+            await asyncio.gather(publication, return_exceptions=True)
         event.remove(engine.sync_engine, "before_cursor_execute", note_update)
         await engine.dispose()
 
@@ -321,6 +333,8 @@ async def test_cancel_lock_timeout_returns_existing_cancel_error(
     statements: list[str] = []
 
     class LockTimeout(Exception):
+        """Stand in for PostgreSQL's lock-not-available exception."""
+
         sqlstate = "55P03"
 
     async def timeout_on_run_update(statement, *args, **kwargs):

@@ -890,16 +890,21 @@ async def test_mark_failed_is_a_noop_for_a_finished_run(
     statements: list[object] = []
 
     class FinishedRunSession:
+        """Return a no-op update and report that the run is finished."""
+
         async def execute(self, statement: object):
+            """Record the guarded update and report zero affected rows."""
             statements.append(statement)
             return SimpleNamespace(rowcount=0)
 
         async def scalar(self, statement: object) -> bool:
+            """Record the follow-up read and report the finished timestamp."""
             statements.append(statement)
             return True
 
     @asynccontextmanager
     async def finished_run_scope(settings):
+        """Yield the fake session used by the activity."""
         del settings
         yield FinishedRunSession()
 
