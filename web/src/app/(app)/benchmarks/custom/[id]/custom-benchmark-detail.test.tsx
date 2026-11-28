@@ -2646,6 +2646,8 @@ it.each(["settled", "pending"] as const)("shows committed prompts after Edit-to-
   expect(await screen.findByText(/Your access changed to View/)).toBeVisible();
   if (listingState === "pending") {
     expect(client.isFetching(listingQuery)).toBe(1);
+    expect.soft(screen.queryByLabelText(recovery.name), "PENDING_DOWNGRADE_CLOSES_RECOVERY_REGION").not.toBeInTheDocument();
+    expect.soft(screen.queryByLabelText(`Edit ${retainedPath}`), "PENDING_DOWNGRADE_CLOSES_RETAINED_TEXTBOX").not.toBeInTheDocument();
     await act(/** Deliver the captured Edit listing after the downgrade has rendered. */ async () => pendingListing.resolve());
   }
   await waitFor(/** The committed tree must replace the retained listing. */ () => {
