@@ -127,28 +127,6 @@ never-built setup itself and asked for the rebuild. One whose build stored nothi
 owner cannot see) reads live and unmarked until a change marks it. Previews do neither. A reader who cannot see one of the saved tasks gets
 409 before the stored page is consulted.
 
-Round completion on a Standard saved group reads that stored page too (2026-11-27,
-`round_completion._gap_page`): every row and the page's `task_keys`, through
-`stored_leaderboard_page` with no limit, while the page is built and settled for the
-caller. It is not Building, no change is queued or marked for it (`scores_updating`), no score
-projection has failed (`scores_stale`), and it holds `task_keys`. Any other state builds
-the page live as before, so a marked board never plans a round from old rows. On
-production (read-only, main 419993ebef, 2026-11-27, 3 warm runs each) that stored read
-took a median 0.19 s and the live build 5.21 s on the 258-task saved group 277101e1 of
-benchmark 5253b9ff. `task_keys`
-is a field of `BenchmarkLeaderboardPage` that no response carries (the task ids its rows
-were scored over, which can name a member the reader may not see, so the model excludes
-it from every dump); `_keep_page` writes it into a Standard group's page row beside
-`evidence_board_id`, and `backfill_board_sections` marks and rebuilds a group page stored
-without it, once. A dataset group or model setup page does not store it, as nothing reads
-it there. Zero syncs the stored `page` whole, so that row's `task_ids` also hold every id
-in `task_keys`. When the owner cannot read a saved task version, a key names another
-version of its family. A viewer who cannot see that version is granted no page id and
-reads live, on the REST read and through Zero, whatever lane ran the trials. A row that
-gains an id this way gets a new `page_id`. The gap never reads an attempt's
-`completion_seconds`, the one field the stored page fills and the completion read's live
-build leaves empty. The dataset and model-group completion reads still build live.
-
 A custom benchmark's rounds are stored once, in the owner's principal, at the end of
 `rebuild_benchmark` (a definition change is that same function). Header presence is the
 stored signal: no header means the read is still live, and a covered reader
@@ -738,7 +716,9 @@ a section `BOARD_SECTIONS` names, holds a usage round without a field
 `USAGE_ROUND_FIELDS` names, or holds statistics without a field `STATS_FIELDS` names
 (`task_corr_marks`, which every statistics pass writes since the 2026-11-03 significance
 change), or is a group board whose stored page lacks `task_keys` (2026-11-27, 23 group
-pages on production, scanned in 1.6 ms), and asks its owner's rebuild, in one commit
+pages on production, scanned in 1.6 ms), or is a custom or dataset group board whose
+stored page lacks `saved_order` (added 2026-11-27; no earlier build wrote it, so each is
+rebuilt once), and asks its owner's rebuild, in one commit
 (`backfill_board_sections`). The
 control worker's own start, not this step, asks the refresh (kind `listing`) of each public
 listing missing a part's digest or stored under an older shape of the public models or figure precision
@@ -1020,7 +1000,41 @@ instead falls back to the live computation, and also falls back when the viewer 
 see a task in `task_ids`, which the board aliases. `viewer_may_read_stored_page` asks all
 of it together, for the REST reader, the groups summary and Zero's permission endpoint: the
 viewer must see every run in `named_run_group_ids` and no run of the benchmark the owner
-does not (`viewer_sees_no_extra_run`), so the page they get is the page they would compute.
+does not (`viewer_sees_no_extra_run`). It does not compare task versions: the stored page
+is the owner's build, so a regrade on a task version the owner cannot read does not count
+on it, on any lane, even for a reader who may read that version.
+
+Round completion on a Standard saved group reads that group's stored page in
+`analyze_group_stats` too (2026-11-27, `round_completion._gap_page`): every row and the
+page's `task_keys`, through `stored_leaderboard_page` with no limit, while the page is
+built and settled for the caller. It is not Building, no change is queued or marked for it
+(`scores_updating`), no score projection has failed (`scores_stale`), and it holds
+`task_keys`. Any other state builds the page live as before, so a marked board never plans
+a round from old rows. A gap read from the stored page therefore still lists as missing a
+task covered only by a regrade on a version the owner cannot read. A marked, updating or
+unbuilt board reads live and counts that regrade for a reader who may read the version. On
+production (read-only, main 419993ebef, 2026-11-27, 3 warm runs each) that stored read
+took a median 0.19 s and the live build 5.21 s on the 258-task saved group 277101e1 of
+benchmark 5253b9ff. `task_keys` is a field of `BenchmarkLeaderboardPage` that no response
+carries: the task ids its rows were scored over, in the order the group saved its tasks.
+They can name a member the reader may not see, so the model excludes the field from every
+dump.
+`_keep_page` writes it into a Standard group's page row beside `evidence_board_id`, and
+`backfill_board_sections` marks and rebuilds a group page stored without it, once. A
+dataset group or model setup page does not store it, as nothing reads it there. Zero syncs
+the stored `page` whole, so that row's `task_ids` also hold every id in `task_keys`. When
+the owner cannot read a saved task version, a key names another version of its family. A
+viewer who cannot see that version is granted no page id and reads live, on the REST read
+and through Zero, whatever lane ran the trials. A row that gains an id this way gets a new
+`page_id`. The gap never reads an attempt's `completion_seconds`, the one field the stored
+page fills and the completion read's live build leaves empty. The dataset and model-group
+completion reads still build live. Custom and dataset groups are both scored by `group_page`,
+so every row of either lists evidence in the group's saved task order. `_keep_page` marks
+each page it stores with `saved_order`. A custom or dataset group page without that key may
+still list its keys and evidence in task id order, so `backfill_board_sections` has it
+rebuilt once; while its board is marked, the round gap builds live. A model setup page
+carries the key too and is not rebuilt for lacking it, as model groups already followed
+saved order.
 
 `GET /custom-benchmarks/{id}/analyze?group_id=&partition_id=` returns `computed_at`,
 `scores_updating`, `scores_stale`, `board` and `judge` (`AnalyzeBoardRead`; the two

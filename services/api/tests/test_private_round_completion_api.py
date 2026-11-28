@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from leaderboard_groups_support import comparison_document, store_groups
 from run_groups_api_support import USER, _children, _versioned_codex_launch
 from skill2env_support import stamp_historical_unapproved_tasks
+from test_custom_benchmark_leaderboard import _launch
 from test_leaderboard_groups import _save, _settings
 from test_round_completion_api import (  # noqa: F401 (stored_bundle is a fixture)
     ROUND_DIGEST,
@@ -25,13 +26,21 @@ from ge_api.db.tables import (
     CustomBenchmarkTask,
     ScoreRefreshQueue,
     Task,
+    TaskShare,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
-from ge_api.services import round_completion
+from ge_api.services import analyze_stats, round_completion
 from ge_api.services.analyze_parts import DATA, mark_boards
 from ge_api.services.analyze_rebuild import rebuild_all_marked
 from ge_api.services.run_groups import execution_snapshot
-from ge_api.testing import as_user, drain_score_queue, statement_log, worker_sessions
+from ge_api.testing import (
+    as_user,
+    build_benchmark_boards,
+    drain_score_queue,
+    statement_log,
+    worker_sessions,
+)
+from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
 #: A statement only the live group build sends, so a read that ran it was not stored.
@@ -628,12 +637,14 @@ async def test_a_comparison_that_keeps_task_versions_separate_is_refused(
 # Review finding (module length) shown invalid: this repository has no module-length
 # rule, and API feature suites live in one module per feature (test_jobs_api.py,
 # test_credentials.py). CLAUDE.md Git rule 8 requires this note.
-async def _stored_group(client, session, benchmark) -> str:
-    """Save one comparison over the benchmark's tasks and store its board, as the
-    worker does; the group's id."""
+async def _stored_group(client, session, benchmark, **choices) -> str:
+    """Save one comparison over the benchmark's tasks, `choices` replacing its fields,
+    and store its board as the worker does; the group's id."""
     await drain_score_queue(session)
     settings = await _settings(client, benchmark)
-    group = comparison_document(settings, harness_versions={"codex": ["0.155.0"]})
+    group = comparison_document(
+        settings, harness_versions={"codex": ["0.155.0"]}, **choices
+    )
     saved = await _save(client, benchmark, settings, group)
     assert saved.status_code == 200, saved.text
     await rebuild_all_marked(worker_sessions(session))
@@ -727,6 +738,206 @@ async def test_a_stored_group_page_answers_round_completion_without_a_live_build
     assert response.status_code == 200, response.text
     assert not [s for s in statements if LIVE_GROUP_BUILD in s]
     assert [s for s in statements if STORED_PAGE_TABLE in s]
+
+
+def _lab_share(task_id: UUID, user_id: str) -> TaskShare:
+    """The lab's share of its task version with `user_id`."""
+    return TaskShare(task_id=task_id, user_id=user_id, granted_by="dev-lab")
+
+
+async def test_a_reader_blind_to_a_task_a_stored_page_names_reads_their_gap_live(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """The owner lost the saved version, so the page names the one a run holds; a share
+    reader reads live until it is shared, then from store, and both give one answer."""
+    benchmark, *_ = await _private_source(client, session, fake_catalogs, count=1)
+    saved, held, newer = [
+        Task(
+            org="dev-lab",
+            name="shared-task",
+            version=version,
+            digest=f"sha256:{version}{'a' * 63}",
+            archive_digest=f"sha256:{version}{'b' * 63}",
+            contributor_id="dev-lab",
+            title="Shared task",
+            visibility=TaskVisibility.SHARED,
+        )
+        for version in (1, 2, 3)
+    ]
+    session.add(saved)
+    await session.flush()
+    lost = _lab_share(saved.task_id, USER)
+    member = CustomBenchmarkTask(
+        benchmark_id=benchmark.benchmark_id,
+        ordinal=1,
+        task_id=saved.task_id,
+        task_digest=saved.digest,
+    )
+    reader_share = _lab_share(saved.task_id, "dev-reviewer")
+    session.add_all([lost, reader_share, member, _view_share(benchmark)])
+    await session.commit()
+    group_id = await _stored_group(client, session, benchmark)
+    row = await _unfinished_row(client, benchmark, group_id)
+
+    # The lab publishes v2 and v3 to the owner, then withdraws the saved v1 from them.
+    session.add_all([held, newer])
+    await session.flush()
+    session.add_all([_lab_share(t.task_id, USER) for t in (held, newer)])
+    await _launch(session, benchmark, [held], [held])
+    await session.execute(
+        sa.update(CustomBenchmarkTask)
+        .where(CustomBenchmarkTask.task_id == saved.task_id)
+        .values(task_id=newer.task_id, task_digest=newer.digest)
+    )
+    await session.delete(lost)
+    await session.commit()
+    await drain_score_queue(session)
+    await build_benchmark_boards(session, benchmark)
+    page = await session.scalar(
+        sa.select(AnalyzeGroupStats.page).where(
+            AnalyzeGroupStats.group_id == UUID(group_id)
+        )
+    )
+    assert str(held.task_id) in page["task_keys"]
+
+    url = f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/round-gap"
+    params = {
+        "configuration_id": row["configuration_id"],
+        "round_number": 1,
+        "group_id": group_id,
+    }
+    with statement_log(session) as unshared:
+        live = await client.get(url, params=params, headers=as_user("dev-reviewer"))
+    assert live.status_code == 200, live.text
+    assert [s for s in unshared if LIVE_GROUP_BUILD in s]
+    assert str(held.task_id) not in live.text
+
+    session.add(_lab_share(held.task_id, "dev-reviewer"))
+    await session.commit()
+    # The grant queues the task's family, so the page reads as updating until rebuilt.
+    await drain_score_queue(session)
+    await build_benchmark_boards(session, benchmark)
+    with statement_log(session) as shared:
+        stored = await client.get(url, params=params, headers=as_user("dev-reviewer"))
+    assert stored.status_code == 200, stored.text
+    assert not [s for s in shared if LIVE_GROUP_BUILD in s]
+    assert [s for s in shared if STORED_PAGE_TABLE in s]
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            round_completion, "stored_leaderboard_page", AsyncMock(return_value=None)
+        )
+        with statement_log(session) as forced:
+            built = await client.get(
+                url, params=params, headers=as_user("dev-reviewer")
+            )
+    assert built.status_code == 200, built.text
+    assert [s for s in forced if LIVE_GROUP_BUILD in s]
+    assert stored.json() == built.json()
+
+
+async def _reversed_group(client, session, fake_catalogs):
+    """A stored group saved in descending id order over four members; the benchmark, the
+    saved task ids, the id of the one task that ran, and the group's id."""
+    benchmark, tasks, *_ = await _private_source(
+        client, session, fake_catalogs, count=1
+    )
+    ids = sorted(uuid4() for _ in range(3))
+    for ordinal, task_id in enumerate(ids, start=1):
+        task = Task(
+            task_id=task_id,
+            org="dev-lab",
+            name=f"ordered-{ordinal}",
+            version=1,
+            digest=f"sha256:{ordinal}{'c' * 63}",
+            archive_digest=f"sha256:{ordinal}{'d' * 63}",
+            contributor_id=USER,
+            title="Ordered task",
+            visibility=TaskVisibility.SHARED,
+        )
+        session.add(task)
+        await session.flush()
+        session.add(
+            CustomBenchmarkTask(
+                benchmark_id=benchmark.benchmark_id,
+                ordinal=ordinal,
+                task_id=task_id,
+                task_digest=task.digest,
+            )
+        )
+    await session.commit()
+    saved = [str(i) for i in sorted([tasks[0].task_id, *ids], reverse=True)]
+    group_id = await _stored_group(client, session, benchmark, task_ids=saved)
+    return benchmark, saved, str(tasks[0].task_id), group_id
+
+
+async def _missing_ids(client, benchmark, group_id: str) -> list[str]:
+    """The task ids the round gap of the group's one unranked row lists, in order."""
+    row = await _unfinished_row(client, benchmark, group_id)
+    gap = await client.get(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/round-gap",
+        params={
+            "configuration_id": row["configuration_id"],
+            "round_number": 1,
+            "group_id": group_id,
+        },
+        headers=as_user(USER),
+    )
+    assert gap.status_code == 200, gap.text
+    return [task["task_id"] for task in gap.json()["missing_tasks"]]
+
+
+async def test_a_stored_group_lists_its_task_keys_in_saved_order(
+    client, session, users, fake_catalogs
+) -> None:
+    """A group saved in descending id order, against its members' ascending one, stores
+    its task keys as saved, and the round gap lists the missing tasks in that order."""
+    benchmark, saved, ran, group_id = await _reversed_group(
+        client, session, fake_catalogs
+    )
+
+    page = await session.scalar(
+        sa.select(AnalyzeGroupStats.page).where(
+            AnalyzeGroupStats.group_id == UUID(group_id)
+        )
+    )
+
+    assert page["task_keys"] == saved
+    assert await _missing_ids(client, benchmark, group_id) == [
+        task_id for task_id in saved if task_id != ran
+    ]
+
+
+async def test_the_start_up_pass_rebuilds_a_page_stored_before_saved_order(
+    client, session, users, fake_catalogs
+) -> None:
+    """A page stored without the saved-order marker answers the gap in its old order
+    until the pass marks it; the rebuild stores the saved order, and marks it once."""
+    benchmark, saved, ran, group_id = await _reversed_group(
+        client, session, fake_catalogs
+    )
+    sessions = worker_sessions(session)
+    held = AnalyzeGroupStats.group_id == UUID(group_id)
+    assert await analyze_stats.backfill_board_sections(sessions) == 0
+    # The page as the earlier build stored it: no marker, its keys in id order.
+    page = await session.scalar(sa.select(AnalyzeGroupStats.page).where(held))
+    old = {key: value for key, value in page.items() if key != "saved_order"}
+    old["task_keys"] = sorted(saved)
+    await session.execute(sa.update(AnalyzeGroupStats).where(held).values(page=old))
+    await session.commit()
+    assert await _missing_ids(client, benchmark, group_id) == [
+        task_id for task_id in sorted(saved) if task_id != ran
+    ]
+
+    assert await analyze_stats.backfill_board_sections(sessions) == 1
+    await rebuild_all_marked(sessions)
+
+    page = await session.scalar(sa.select(AnalyzeGroupStats.page).where(held))
+    assert page["task_keys"] == saved
+    assert await _missing_ids(client, benchmark, group_id) == [
+        task_id for task_id in saved if task_id != ran
+    ]
+    assert await analyze_stats.backfill_board_sections(sessions) == 0
 
 
 async def _gap_both_ways(

@@ -1181,7 +1181,13 @@ async def group_page(
             "saved tasks or runs are unavailable; edit the group to choose evidence"
         )
     aliases = _visible_aliases(chosen_families, source.visible_tasks, chosen)
-    families = {family: aliases[family] for family in chosen_families.values()}
+    # In saved order, for custom and dataset groups alike, so the keys, a round's
+    # missing tasks and each row's evidence come out in the same order on every build.
+    families = {
+        chosen_families[task_id]: aliases[chosen_families[task_id]]
+        for task_id in group.task_ids
+        if task_id in chosen_families
+    }
     task_keys = list(dict.fromkeys(families.values()))
     updating, stale = await scores_state(session, [UUID(key) for key in task_keys])
     selected_runs = (

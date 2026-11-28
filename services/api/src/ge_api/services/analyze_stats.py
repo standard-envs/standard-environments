@@ -1091,6 +1091,7 @@ async def _keep_page(
         row.page_id = page_id_for(*key, covered, runs, named, tasks)
         row.page = json.loads(page.model_dump_json())
         row.page["evidence_board_id"] = str(row.board_id)
+        row.page[SAVED_ORDER] = True
         # `task_keys` is never dumped (no response carries it); the row keeps it here.
         if group:
             row.page["task_keys"] = page.task_keys
@@ -2232,11 +2233,14 @@ STATS_FIELDS = ("task_corr_marks",)
 #: The fields the current build writes into every frontier row; a board whose rows lack
 #: `complete` predates the 2026-11-06 complete-groups-only rule and is rebuilt once.
 FRONTIER_FIELDS = ("complete",)
+#: The key the current build writes into every stored page; a group page without it may
+#: list tasks and evidence in id order, and is rebuilt once.
+SAVED_ORDER = "saved_order"
 
 
 async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) -> int:
     """Mark each built board (a model setup's too) missing a `BOARD_SECTIONS`, round,
-    stats or frontier field, or whose group page lacks `task_keys`; a count."""
+    stats or frontier field, or a group page's `task_keys` or `SAVED_ORDER`; a count."""
     # Group, dataset and model setup boards get these sections; a judge board's never.
     # Review finding (PR 1371, batch or cap these rebuilds) does not hold: on production
     # (read-only, 2026-11-01) the pass finds 15 boards of 9 owners, once, and this repo
@@ -2277,6 +2281,17 @@ async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) ->
                 sa.select(AnalyzeGroupStats.board_id).where(
                     AnalyzeGroupStats.page.is_not(None),
                     ~AnalyzeGroupStats.page.has_key("task_keys"),
+                )
+            ),
+            # A group page stored before tasks and evidence followed the saved order.
+            AnalyzeBoardPart.board_id.in_(
+                sa.union_all(
+                    *(
+                        sa.select(table.board_id).where(
+                            table.page.is_not(None), ~table.page.has_key(SAVED_ORDER)
+                        )
+                        for table in (AnalyzeGroupStats, AnalyzeDatasetStats)
+                    )
                 )
             ),
         ),

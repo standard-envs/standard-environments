@@ -932,6 +932,56 @@ async def test_a_page_of_an_older_shape_is_marked_on_a_dataset_too(session, user
     assert await analyze_parts.marks_of(session, [stored.board_id])
 
 
+async def test_the_start_up_pass_rebuilds_a_dataset_page_stored_before_saved_order(
+    client, session, users
+):
+    """A dataset page stored without the saved-order marker keeps its old evidence order
+    until the pass marks it; the rebuild stores the saved order, and marks it once."""
+    dataset, members, _ = await _dataset(session)
+    saved = sorted(members, key=lambda task: task.task_id, reverse=True)
+    in_saved_order = [str(task.task_id) for task in saved]
+    group = await _group(session, dataset, saved)
+    await _round(session, members)
+    await drain_score_queue(session)
+    sessions = worker_sessions(session)
+    assert await analyze_stats.backfill_board_sections(sessions) == 0
+    # The page as the earlier build stored it: no marker, its evidence in id order.
+    stored = await _board(session, dataset, group)
+    [row] = stored.page["items"]
+    held = sa.and_(
+        AnalyzeBoardPart.board_id == stored.board_id,
+        AnalyzeBoardPart.part == row["evidence_part"],
+    )
+    content = await session.scalar(sa.select(AnalyzeBoardPart.content).where(held))
+    old = analyze_parts.Part(
+        row["evidence_part"], sorted(content, key=lambda item: item["task_id"])
+    )
+    row["evidence_digest"] = old.digest
+    stored.page.pop("saved_order", None)
+    await session.execute(
+        sa.update(AnalyzeBoardPart)
+        .where(held)
+        .values(content=old.content, digest=old.digest)
+    )
+    await session.execute(
+        sa.update(AnalyzeDatasetStats)
+        .where(AnalyzeDatasetStats.board_id == stored.board_id)
+        .values(page=stored.page)
+    )
+    await session.commit()
+
+    async def listed() -> list[str]:
+        """The task ids of the ranked row's evidence, as a reader gets them."""
+        page = (await _page(client, dataset, group, READER)).json()
+        return [item["task_id"] for item in page["items"][0]["evidence"]]
+
+    assert await listed() == in_saved_order[::-1]
+    assert await analyze_stats.backfill_board_sections(sessions) == 1
+    await rebuild_all_marked(sessions)
+    assert await listed() == in_saved_order
+    assert await analyze_stats.backfill_board_sections(sessions) == 0
+
+
 async def test_the_dataset_page_migration_round_trips_with_its_rows_intact(
     session, users
 ):

@@ -1,0 +1,84 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-round-gap-unreadable-page"
+  at: "2026-11-27T21:04:14.981015Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for task_keys, missing task, order of, ordered by, scored_rows, BenchmarkLeaderboardPage, group_page, cannot read and Complete this round; no sentence found claims an order of a stored group's task keys or states which build fills a page's scored rows. Read the Complete this round paragraph of custom-benchmarks.md. The rest of these notes was not re-read."
+  details: "Attestation only (round gap follow-up): comments and one docstring reworded in schemas.py and round_completion.py; group_page now orders a saved group's task rows by task id. No text of these notes changes."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/eq-round-gap-unreadable-page"
+  at: "2026-11-27T21:04:14.981015Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for task_keys, missing task, order of, ordered by, scored_rows, BenchmarkLeaderboardPage, group_page, cannot read and Complete this round; no sentence found claims an order of a stored group's task keys or states which build fills a page's scored rows. Read the Complete this round paragraph of custom-benchmarks.md. The rest of these notes was not re-read."
+  details: "Attestation only (round gap follow-up): comments and one docstring reworded in schemas.py and round_completion.py; group_page now orders a saved group's task rows by task id. No text of these notes changes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-round-gap-unreadable-page"
+  at: "2026-11-27T21:04:14.981015Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for task_keys, missing task, order of, ordered by, scored_rows, BenchmarkLeaderboardPage, group_page, cannot read and Complete this round; no sentence found claims an order of a stored group's task keys or states which build fills a page's scored rows. Read the Complete this round paragraph of custom-benchmarks.md. The rest of these notes was not re-read."
+  details: "Attestation only (round gap follow-up): comments and one docstring reworded in schemas.py and round_completion.py; group_page now orders a saved group's task rows by task id. No text of these notes changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-round-gap-unreadable-page"
+  at: "2026-11-27T21:04:14.981015Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for task_keys, missing task, order of, ordered by, scored_rows, BenchmarkLeaderboardPage, group_page, cannot read and Complete this round; no sentence found claims an order of a stored group's task keys or states which build fills a page's scored rows. Read the Complete this round paragraph of custom-benchmarks.md. The rest of these notes was not re-read."
+  details: "Attestation only (round gap follow-up): comments and one docstring reworded in schemas.py and round_completion.py; group_page now orders a saved group's task rows by task id. No text of these notes changes."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/eq-round-gap-unreadable-page"
+  at: "2026-11-27T21:04:14.981015Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for task_keys, missing task, order of, ordered by, scored_rows, BenchmarkLeaderboardPage, group_page, cannot read and Complete this round; no sentence found claims an order of a stored group's task keys or states which build fills a page's scored rows. Read the Complete this round paragraph of custom-benchmarks.md. The rest of these notes was not re-read."
+  details: "Attestation only (round gap follow-up): comments and one docstring reworded in schemas.py and round_completion.py; group_page now orders a saved group's task rows by task id. No text of these notes changes."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-round-gap-unreadable-page"
+  at: "2026-11-27T21:04:16.129288Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the Converting a round bullet of campaigns.md, which points at the moved paragraph by those opening words. Searched docs-authoring.md for benchmarks.json and Complete this round and found nothing about guide wording. The rest of these notes was not re-read."
+  details: "Attestation only (round gap follow-up): analyze-board.md moved its round completion paragraph under Reading a board with its opening words unchanged; one sentence added to a paragraph of docs_seed/benchmarks.json."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/eq-round-gap-unreadable-page"
+  at: "2026-11-27T21:04:16.129288Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the Converting a round bullet of campaigns.md, which points at the moved paragraph by those opening words. Searched docs-authoring.md for benchmarks.json and Complete this round and found nothing about guide wording. The rest of these notes was not re-read."
+  details: "Attestation only (round gap follow-up): analyze-board.md moved its round completion paragraph under Reading a board with its opening words unchanged; one sentence added to a paragraph of docs_seed/benchmarks.json."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-round-gap-unreadable-page"
+  at: "2026-11-27T21:43:56.083388Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: after group_page changed again, searched these notes for task_keys, missing task, saved order, task order, group_page, ordered by and order of; the missing-task hits in dataset-taxonomy-publication.md and run-submission.md name no order, and the task_keys hits in custom-benchmarks.md are the analyze sector field. Read those passages only; the rest was not re-read."
+  details: "Supersedes the earlier ordering description in this file: group_page keeps its task row query unchanged and lists a saved group task keys in the order the group saved its tasks."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/eq-round-gap-unreadable-page"
+  at: "2026-11-27T21:43:56.083388Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: after group_page changed again, searched these notes for task_keys, missing task, saved order, task order, group_page, ordered by and order of; the missing-task hits in dataset-taxonomy-publication.md and run-submission.md name no order, and the task_keys hits in custom-benchmarks.md are the analyze sector field. Read those passages only; the rest was not re-read."
+  details: "Supersedes the earlier ordering description in this file: group_page keeps its task row query unchanged and lists a saved group task keys in the order the group saved its tasks."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-round-gap-unreadable-page"
+  at: "2026-11-27T21:43:56.083388Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: after group_page changed again, searched these notes for task_keys, missing task, saved order, task order, group_page, ordered by and order of; the missing-task hits in dataset-taxonomy-publication.md and run-submission.md name no order, and the task_keys hits in custom-benchmarks.md are the analyze sector field. Read those passages only; the rest was not re-read."
+  details: "Supersedes the earlier ordering description in this file: group_page keeps its task row query unchanged and lists a saved group task keys in the order the group saved its tasks."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-round-gap-unreadable-page"
+  at: "2026-11-27T21:43:56.083388Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: after group_page changed again, searched these notes for task_keys, missing task, saved order, task order, group_page, ordered by and order of; the missing-task hits in dataset-taxonomy-publication.md and run-submission.md name no order, and the task_keys hits in custom-benchmarks.md are the analyze sector field. Read those passages only; the rest was not re-read."
+  details: "Supersedes the earlier ordering description in this file: group_page keeps its task row query unchanged and lists a saved group task keys in the order the group saved its tasks."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/eq-round-gap-unreadable-page"
+  at: "2026-11-27T21:43:56.083388Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: after group_page changed again, searched these notes for task_keys, missing task, saved order, task order, group_page, ordered by and order of; the missing-task hits in dataset-taxonomy-publication.md and run-submission.md name no order, and the task_keys hits in custom-benchmarks.md are the analyze sector field. Read those passages only; the rest was not re-read."
+  details: "Supersedes the earlier ordering description in this file: group_page keeps its task row query unchanged and lists a saved group task keys in the order the group saved its tasks."
