@@ -1,0 +1,21 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t44-stage-order"
+  at: "2026-11-28T06:57:33.978746Z"
+  kind: reread
+  status: pass
+  method: "T44: rewrote the open-run stage sentence in 'A stalled stage' and read it against dataset_activities.py _update (STAGE_ORDER guard) and test_a_late_earlier_stage_write_never_moves_an_open_run_back, test_a_retry_of_the_current_stage_still_writes, test_the_first_write_on_a_new_run_lands, test_the_stage_order_is_the_tables_closed_stage_list. The rest of the note was not re-read."
+  details: "Stage writes within an open run repeat or move forward in the stage_closed order; a late earlier-stage write fails with pipeline_run_stage_passed."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/t44-stage-order"
+  at: "2026-11-28T06:57:35.229773Z"
+  kind: reread
+  status: pass
+  method: "T44: added two paragraphs to 'Beast's dataset worker' and read them against dataset_activities.py _update (STAGE_ORDER guard), dataset_workflow.py (heartbeat timeout, PULSED_ACTIVITIES) and taxonomy_classification.py (_CLASSIFICATION_CONCURRENCY 8). The cost figure is the pararecover publish measurement. The rest of the note was not re-read."
+  details: "Workflow reset of a dataset run fails on the stage-order guard; overlapping classify attempts' duplicate spend is bounded and accepted."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/t44-stage-order"
+  at: "2026-11-28T06:58:26.796840Z"
+  kind: reread
+  status: pass
+  method: "Dependency-only (T44): searched the body for stage, _update, dataset_pipeline_runs and pipeline_run_; its dataset passage (heartbeat timeout, shutdown grace) defers run projection to dataset-loading-pipeline.md and names no stage write, so the stage-order guard changes nothing it states."
+  details: "No change: the dataset stage-order guard is described in dataset-loading-pipeline.md."

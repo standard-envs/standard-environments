@@ -881,6 +881,18 @@ warns about a pending commit with no unit (the case a deferral lands as the unit
 an open run, after `systemctl --user stop ge-release-apply` if a unit is waiting. Workflows
 the worker registers are classified in `test_beast_release_defer.py`.
 
+A dataset run's stage only moves forward. Do not `temporal workflow reset` a
+`DatasetPublishWorkflow` to an earlier event: the replayed stages write stages the run has
+passed, fail with `pipeline_run_stage_passed`, and the run fails. Start a new run instead.
+
+Two live attempts of `dataset_classify` on one run can both pay Jev for the batch in flight.
+That needs attempt 1 to time out on heartbeat while its process lives. Attempt 2 then starts
+in the same worker once it reaches Temporal, and attempt 1's next heartbeat (at most 60 s on)
+cancels it. The duplicate spend is at most about 60 s of 8-wide calls, at about $0.0004 a
+task (pararecover: $4.26 for 10,626 tasks, 2026-11-13), so cents per incident; it is
+accepted. If it shows up in production, the fix is an in-process single-flight on the
+provider call.
+
 The deploy's listing is tried again when it fails: four tries, waiting 2, 4 and 8 s between
 them. Each failed try prints one stderr line with its number and the CLI's error. After the
 fourth, `release.sh` prints `tailscale status --peers=false` and `tailscale ping -c 1 <endpoint

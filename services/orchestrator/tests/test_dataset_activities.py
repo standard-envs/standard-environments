@@ -7,6 +7,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import subprocess
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -17,9 +18,11 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+import sqlalchemy as sa
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 
+from ge_api.db.tables import DatasetPipelineRun
 from ge_api.services.dataset_admission import (
     AdmissionFinding,
     AdmissionReport,
@@ -40,6 +43,7 @@ from ge_core.layer_manifest import LayerEntry
 from ge_core.ports.identity import Role
 from ge_core.publish_progress import end_pass, start_pass
 from ge_orchestrator.dataset_activities import (
+    STAGE_ORDER,
     DatasetActivities,
     _approved_source_published_at,
     _contained,
@@ -2978,6 +2982,122 @@ async def test_a_pulsed_stage_stops_pulsing_when_it_returns() -> None:
     assert pulses[0].cancelled()
 
 
+class _SqliteSession:
+    """Runs the activities' run writes on an in-memory SQLite copy of the run table."""
+
+    def __init__(self, connection: sa.Connection) -> None:
+        """Hold the connection to the copy."""
+        self.connection = connection
+
+    async def execute(self, statement):
+        """Run the statement on the copy."""
+        return self.connection.execute(statement)
+
+    async def scalar(self, statement):
+        """Run the query on the copy and return its single value."""
+        return self.connection.scalar(statement)
+
+
+@pytest.fixture
+def run_table(monkeypatch: pytest.MonkeyPatch):
+    """Store one run in an in-memory SQLite copy of its table, send the activities'
+    sessions there, and hand back a reader for the stored row."""
+    table = DatasetPipelineRun.__table__
+    names = ("run_id", "stage", "status", "finished_at", "task_total")
+    copy = sa.Table(
+        table.name, sa.MetaData(), *(sa.Column(n, table.c[n].type) for n in names)
+    )
+    engine = sa.create_engine("sqlite://", poolclass=sa.pool.StaticPool)
+    with engine.connect() as connection:
+        copy.create(connection)
+
+        @asynccontextmanager
+        async def sqlite_session(settings):
+            """Yield a session over the copy."""
+            del settings
+            yield _SqliteSession(connection)
+
+        monkeypatch.setattr(
+            "ge_orchestrator.dataset_activities.session_scope", sqlite_session
+        )
+
+        def store(**row: object) -> Callable[[], dict[str, object]]:
+            """Insert the run and return a reader for it."""
+            connection.execute(sa.insert(copy).values(**row))
+            return lambda: dict(connection.execute(sa.select(copy)).mappings().one())
+
+        yield store
+    engine.dispose()
+
+
+async def test_a_late_earlier_stage_write_never_moves_an_open_run_back(
+    run_table,
+) -> None:
+    """A late attempt of a stage the open run has passed fails non-retryably, and the
+    run keeps its stage and the facts written with it."""
+    run_id = uuid4()
+    stored = run_table(
+        run_id=run_id, stage="publish", status="running", finished_at=None
+    )
+    activities = DatasetActivities(settings=SimpleNamespace())  # type: ignore[arg-type]
+
+    with pytest.raises(ApplicationError) as raised:
+        await activities._update(str(run_id), stage="classify", task_total=1)
+
+    assert raised.value.type == "pipeline_run_stage_passed"
+    assert raised.value.non_retryable
+    assert (stored()["stage"], stored()["task_total"]) == ("publish", None)
+
+
+async def test_a_retry_of_the_current_stage_still_writes(run_table) -> None:
+    """A stage may write again, as a retry or a second write does, and move forward."""
+    run_id = uuid4()
+    stored = run_table(
+        run_id=run_id, stage="curate", status="running", finished_at=None
+    )
+    activities = DatasetActivities(settings=SimpleNamespace())  # type: ignore[arg-type]
+
+    await activities._update(str(run_id), stage="curate", task_total=2)
+    assert (stored()["stage"], stored()["task_total"]) == ("curate", 2)
+    await activities._update(str(run_id), stage="classify")
+    assert stored()["stage"] == "classify"
+
+
+@pytest.mark.parametrize(
+    ("status", "kept"),
+    [("queued", "running"), ("cancel_requested", "cancel_requested")],
+)
+async def test_the_first_write_on_a_new_run_lands(
+    run_table, status: str, kept: str
+) -> None:
+    """Prepare's write moves a queued run to its first stage and keeps a cancel the
+    run already asked for."""
+    run_id = uuid4()
+    stored = run_table(run_id=run_id, stage="queued", status=status, finished_at=None)
+    activities = DatasetActivities(settings=SimpleNamespace())  # type: ignore[arg-type]
+
+    await activities._update(
+        str(run_id),
+        status="running",
+        stage="prepare",
+        preserve_cancel_requested=True,
+    )
+
+    assert (stored()["stage"], stored()["status"]) == ("prepare", kept)
+
+
+def test_the_stage_order_is_the_tables_closed_stage_list() -> None:
+    """The guard's order and the table's allowed stages name the same stages in the
+    same order, so a stage added to one alone fails here."""
+    (closed,) = (
+        constraint
+        for constraint in DatasetPipelineRun.__table__.constraints
+        if isinstance(constraint, sa.CheckConstraint)
+        and str(constraint.name).endswith("stage_closed")
+    )
+    assert tuple(re.findall(r"'([a-z]+)'", str(closed.sqltext))) == STAGE_ORDER
+
+
 class _OneRunSession:
     """Applies run updates to one stored row, as the table would under their filter."""
 
@@ -2994,9 +3114,9 @@ class _OneRunSession:
         return SimpleNamespace(rowcount=1)
 
     async def scalar(self, statement):
-        """The stored run exists."""
+        """Whether the stored run is finished."""
         del statement
-        return self.row["run_id"]
+        return self.row["finished_at"] is not None
 
 
 async def test_a_late_stage_write_never_moves_a_finished_run(

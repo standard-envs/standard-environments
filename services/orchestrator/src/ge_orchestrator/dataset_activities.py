@@ -123,6 +123,20 @@ from .taxonomy_classification import (
 #: refuse a dataset past ~16k tasks at publish, after classification was paid.
 _CURATED_MANIFEST_BYTES_PER_TASK = 32 * 1024
 
+#: The stages a run moves through, in the workflow's order (the `stage_closed` list).
+STAGE_ORDER = (
+    "queued",
+    "prepare",
+    "convert",
+    "curate",
+    "classify",
+    "publish",
+    "verify",
+    "replay",
+    "cleanup",
+    "complete",
+)
+
 
 @dataclass(frozen=True, slots=True)
 class _Context:
@@ -625,8 +639,8 @@ class DatasetActivities:
         preserve_cancel_requested: bool = False,
         **values: object,
     ) -> None:
-        """Write the run's projection; a stage or status write that does not finish the
-        run leaves a finished run as it is and fails with `pipeline_run_finished`."""
+        """Write the run's projection. A stage or status write that does not finish
+        the run fails on a finished run or one past its stage; facts always land."""
         if preserve_cancel_requested and "status" in values:
             desired_status = values["status"]
             values["status"] = sa.case(
@@ -644,14 +658,25 @@ class DatasetActivities:
             # A finished run keeps its stage and status: a late attempt cannot move them
             # back. Facts alone, such as the publication link, land as they always did.
             statement = statement.where(DatasetPipelineRun.finished_at.is_(None))
+            if "stage" in values:
+                # A stage write repeats the run's stage or moves it forward, never back.
+                reached = STAGE_ORDER[: STAGE_ORDER.index(str(values["stage"])) + 1]
+                statement = statement.where(DatasetPipelineRun.stage.in_(reached))
         async with session_scope(self._settings) as session:
             result = await session.execute(statement.values(**values))
             if getattr(result, "rowcount", None) != 1:
-                code = "pipeline_run_missing"
-                if guarded and await session.scalar(
-                    sa.select(DatasetPipelineRun.run_id).where(this_run)
-                ):
-                    code = "pipeline_run_finished"
+                finished = None
+                if guarded:
+                    finished = await session.scalar(
+                        sa.select(DatasetPipelineRun.finished_at.is_not(None)).where(
+                            this_run
+                        )
+                    )
+                code = {
+                    None: "pipeline_run_missing",
+                    True: "pipeline_run_finished",
+                    False: "pipeline_run_stage_passed",
+                }[finished]
                 raise ApplicationError(code, type=code, non_retryable=True)
 
     async def _full_admission_report(self, context: _Context) -> AdmissionReport:
