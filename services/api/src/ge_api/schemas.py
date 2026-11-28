@@ -3498,9 +3498,7 @@ def _no_nul(value: str) -> str:
     return value
 
 
-_StudioLoadSetting = Annotated[
-    str, StringConstraints(max_length=200), AfterValidator(_no_nul)
-]
+_StudioLoadSetting = Annotated[str, AfterValidator(_no_nul)]
 
 
 class StudioLoadRequest(BaseModel):

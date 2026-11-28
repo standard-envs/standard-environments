@@ -11,7 +11,6 @@ from typing import Any, Literal
 
 __all__ = [
     "LOAD_SETTINGS",
-    "MAX_ARGUMENT_CHARACTERS",
     "LoadSetting",
     "LoadSettingValues",
     "configuration_settings",
@@ -22,10 +21,6 @@ __all__ = [
 
 #: A model's or a run's load settings; a setting that is absent was not set.
 type LoadSettingValues = dict[str, str | tuple[str, ...]]
-
-#: The most argument text one model row or run keeps.
-MAX_ARGUMENT_CHARACTERS = 32_768
-_MAX_TEXT = 100
 
 
 @dataclass(frozen=True)
@@ -78,11 +73,11 @@ LOAD_SETTINGS: tuple[LoadSetting, ...] = (
 
 
 def _text(value: object) -> str | None:
-    """A short printable ASCII value, or None for anything else."""
+    """A printable ASCII value, or None for anything else."""
     if not isinstance(value, str) or not value.isascii() or not value.isprintable():
         return None
     value = value.strip()
-    return value if 0 < len(value) <= _MAX_TEXT else None
+    return value or None
 
 
 def _tokens(value: object) -> tuple[str, ...] | None:
@@ -94,7 +89,7 @@ def _tokens(value: object) -> tuple[str, ...] | None:
 
 def reported_load_settings(status: Mapping[str, object]) -> LoadSettingValues | None:
     """The settings a `/v1/status` body reports for its active model, a null or wrongly
-    typed one left out; None when the argument list is over the bound or unstorable."""
+    typed one left out; None when the argument list holds an unstorable character."""
     values: LoadSettingValues = {}
     for setting in LOAD_SETTINGS:
         reported = status.get(setting.status_key)
@@ -104,8 +99,6 @@ def reported_load_settings(status: Mapping[str, object]) -> LoadSettingValues | 
                 values[setting.name] = text
             continue
         tokens = _tokens(reported)
-        # Each token counts one more than its text, so an empty one is not free.
-        size = sum(len(token) + 1 for token in tokens or ())
         # A control character cannot be stored (Postgres refuses NUL in text).
         # Review (an empty argument refused as unprintable): `"".isprintable()` is True
         # in Python, so an empty token is storable and its report stays usable.
@@ -114,7 +107,7 @@ def reported_load_settings(status: Mapping[str, object]) -> LoadSettingValues | 
         # load request cap a typed list at 32 entries of 200 characters. A longer one
         # set in Studio's own screen is still stored here and sent by automatic loads,
         # and the form says why its Load is off; that cap is not this parser's to move.
-        if size > MAX_ARGUMENT_CHARACTERS or not storable:
+        if not storable:
             return None
         if tokens:
             values[setting.name] = tokens
@@ -163,9 +156,9 @@ def published_load_settings(
         if not value:
             continue
         # Review (text settings published as typed): KV cache type and the two modes
-        # are short llama-server keywords (`q8_0`, `off`, `auto`), held to 100
-        # characters; unlike an argument list they are not free text a key or a path
-        # would be put in, and a round is told apart by reading them.
+        # are llama-server keywords (`q8_0`, `off`, `auto`); unlike an argument list
+        # they are not free text a key or a path would be put in, and a round is
+        # told apart by reading them.
         published[setting.name] = describe_load_setting(value)
     return published
 

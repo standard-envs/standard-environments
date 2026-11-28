@@ -150,9 +150,7 @@ class _Tolerant(BaseModel):
     model_config = ConfigDict(extra="ignore", strict=True)
 
 
-_Text = Annotated[str, Field(min_length=1, max_length=4096)]
-_OptionalText = Annotated[str, Field(max_length=4096)]
-_ShortText = Annotated[str, Field(min_length=1, max_length=300)]
+_Text = Annotated[str, Field(min_length=1)]
 
 
 class _Architecture(_Tolerant):
@@ -194,17 +192,17 @@ class _Reasoning(_Tolerant):
 
 
 class _ProviderModel(_Tolerant):
-    id: Annotated[str, Field(min_length=1, max_length=200)]
-    canonical_slug: _OptionalText | None = None
-    hugging_face_id: _OptionalText | None = None
-    name: _ShortText
-    description: Annotated[str, Field(max_length=16384)]
-    context_length: Annotated[int, Field(ge=1, le=100_000_000)]
+    id: _Text
+    canonical_slug: str | None = None
+    hugging_face_id: str | None = None
+    name: _Text
+    description: str
+    context_length: Annotated[int, Field(ge=1)]
     architecture: _Architecture
     pricing: _Pricing
     supported_parameters: list[_Text]
     created: int | None = None
-    expiration_date: _OptionalText | None = None
+    expiration_date: str | None = None
     top_provider: _TopProvider | None = None
     per_request_limits: _RequestLimits | None = None
     default_parameters: dict[str, object] | None = None
@@ -229,19 +227,6 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
             raise ValueError("duplicate key")
         result[key] = value
     return result
-
-
-def _bounded(value: object, depth: int = 0) -> None:
-    if depth > 32 or isinstance(value, str) and len(value) > 16_384:
-        raise ValueError("provider JSON exceeds structural bounds")
-    if isinstance(value, list):
-        for item in value:
-            _bounded(item, depth + 1)
-    elif isinstance(value, dict):
-        for key, item in value.items():
-            if len(key) > 4096:
-                raise ValueError("provider JSON key exceeds bound")
-            _bounded(item, depth + 1)
 
 
 def _rate(raw: str) -> Decimal:
@@ -324,9 +309,9 @@ def _normalize(
     and counted, while a bad body, a duplicate id or broad drift fails closed."""
     try:
         raw = json.loads(body, object_pairs_hook=_unique_object)
-        _bounded(raw)
         response = _ProviderResponse.model_validate(raw)
     except (
+        RecursionError,  # the parser's own limit, on a body nested past it
         ValueError,
         UnicodeDecodeError,
         json.JSONDecodeError,

@@ -36,7 +36,8 @@ __all__ = [
     "unload_model",
 ]
 
-#: Matches the probe's own response-size ceiling (self_hosted_probe.py).
+#: Matches the probe's bound (self_hosted_probe.py); headless review (2026-11-28): the
+#: server is user-run, so an unbounded read fills the API process's memory.
 _MAX_BODY = 2 * 1024 * 1024
 
 #: A recorded 64k-context load took minutes; the probe's 10s default is for

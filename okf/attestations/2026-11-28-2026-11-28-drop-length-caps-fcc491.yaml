@@ -1,0 +1,77 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/drop-length-caps"
+  at: "2026-11-28T23:26:37.032473Z"
+  kind: reread
+  status: pass
+  method: "Read the changed probe, body-cap, model-id and load-setting sentences against self_hosted_probe.py (_MAX_BODY, _clean_id, _short_ascii), studio_control.py, endpoints.py (the one asyncio.timeout is in the background refresh; probe_now has none) and load_settings.py (reported_load_settings). Not read: the rest of either note."
+  details: "Length caps (2026-11-28): the probe keeps its 2 MiB body cap (dated), keeps model ids to 2,600 bytes, and no listed text, argument list or JSON depth has a length bound."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/drop-length-caps"
+  at: "2026-11-28T23:26:37.032473Z"
+  kind: reread
+  status: pass
+  method: "Read the changed probe, body-cap, model-id and load-setting sentences against self_hosted_probe.py (_MAX_BODY, _clean_id, _short_ascii), studio_control.py, endpoints.py (the one asyncio.timeout is in the background refresh; probe_now has none) and load_settings.py (reported_load_settings). Not read: the rest of either note."
+  details: "Length caps (2026-11-28): the probe keeps its 2 MiB body cap (dated), keeps model ids to 2,600 bytes, and no listed text, argument list or JSON depth has a length bound."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/drop-length-caps"
+  at: "2026-11-28T23:26:38.109251Z"
+  kind: reread
+  status: pass
+  method: "Searched each body for 64 KiB, sign-in size, 100 characters, 200 characters, 32,768, load setting, llama_extra_args, default effort, catalog_reasoning, quantization and 2,600 against user_cli_models.py, gateway_routes.py, jobs.py, schemas.py (StudioLoadRequest) and cli_listing.py after the length checks were removed; no note states a removed bound (the matches are history lines or unrelated). Not read: the rest of each note."
+  details: "Length caps (2026-11-28): no text changes."
+- note: "okf/research/local-model-server-facts.md"
+  by: "claude/drop-length-caps"
+  at: "2026-11-28T23:26:38.109251Z"
+  kind: reread
+  status: pass
+  method: "Searched each body for 64 KiB, sign-in size, 100 characters, 200 characters, 32,768, load setting, llama_extra_args, default effort, catalog_reasoning, quantization and 2,600 against user_cli_models.py, gateway_routes.py, jobs.py, schemas.py (StudioLoadRequest) and cli_listing.py after the length checks were removed; no note states a removed bound (the matches are history lines or unrelated). Not read: the rest of each note."
+  details: "Length caps (2026-11-28): no text changes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/drop-length-caps"
+  at: "2026-11-28T23:26:38.109251Z"
+  kind: reread
+  status: pass
+  method: "Searched each body for 64 KiB, sign-in size, 100 characters, 200 characters, 32,768, load setting, llama_extra_args, default effort, catalog_reasoning, quantization and 2,600 against user_cli_models.py, gateway_routes.py, jobs.py, schemas.py (StudioLoadRequest) and cli_listing.py after the length checks were removed; no note states a removed bound (the matches are history lines or unrelated). Not read: the rest of each note."
+  details: "Length caps (2026-11-28): no text changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/drop-length-caps"
+  at: "2026-11-28T23:26:38.109251Z"
+  kind: reread
+  status: pass
+  method: "Searched each body for 64 KiB, sign-in size, 100 characters, 200 characters, 32,768, load setting, llama_extra_args, default effort, catalog_reasoning, quantization and 2,600 against user_cli_models.py, gateway_routes.py, jobs.py, schemas.py (StudioLoadRequest) and cli_listing.py after the length checks were removed; no note states a removed bound (the matches are history lines or unrelated). Not read: the rest of each note."
+  details: "Length caps (2026-11-28): no text changes."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/drop-length-caps"
+  at: "2026-11-28T23:26:38.109251Z"
+  kind: reread
+  status: pass
+  method: "Searched each body for 64 KiB, sign-in size, 100 characters, 200 characters, 32,768, load setting, llama_extra_args, default effort, catalog_reasoning, quantization and 2,600 against user_cli_models.py, gateway_routes.py, jobs.py, schemas.py (StudioLoadRequest) and cli_listing.py after the length checks were removed; no note states a removed bound (the matches are history lines or unrelated). Not read: the rest of each note."
+  details: "Length caps (2026-11-28): no text changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/drop-length-caps"
+  at: "2026-11-28T23:26:38.109251Z"
+  kind: reread
+  status: pass
+  method: "Searched each body for 64 KiB, sign-in size, 100 characters, 200 characters, 32,768, load setting, llama_extra_args, default effort, catalog_reasoning, quantization and 2,600 against user_cli_models.py, gateway_routes.py, jobs.py, schemas.py (StudioLoadRequest) and cli_listing.py after the length checks were removed; no note states a removed bound (the matches are history lines or unrelated). Not read: the rest of each note."
+  details: "Length caps (2026-11-28): no text changes."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/drop-length-caps"
+  at: "2026-11-28T23:26:38.109251Z"
+  kind: reread
+  status: pass
+  method: "Searched each body for 64 KiB, sign-in size, 100 characters, 200 characters, 32,768, load setting, llama_extra_args, default effort, catalog_reasoning, quantization and 2,600 against user_cli_models.py, gateway_routes.py, jobs.py, schemas.py (StudioLoadRequest) and cli_listing.py after the length checks were removed; no note states a removed bound (the matches are history lines or unrelated). Not read: the rest of each note."
+  details: "Length caps (2026-11-28): no text changes."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/drop-length-caps"
+  at: "2026-11-28T23:26:38.109251Z"
+  kind: reread
+  status: pass
+  method: "Searched each body for 64 KiB, sign-in size, 100 characters, 200 characters, 32,768, load setting, llama_extra_args, default effort, catalog_reasoning, quantization and 2,600 against user_cli_models.py, gateway_routes.py, jobs.py, schemas.py (StudioLoadRequest) and cli_listing.py after the length checks were removed; no note states a removed bound (the matches are history lines or unrelated). Not read: the rest of each note."
+  details: "Length caps (2026-11-28): no text changes."
+- note: "okf/architectures/muse-code-harness.md"
+  by: "claude/drop-length-caps"
+  at: "2026-11-28T23:26:38.109251Z"
+  kind: reread
+  status: pass
+  method: "Searched each body for 64 KiB, sign-in size, 100 characters, 200 characters, 32,768, load setting, llama_extra_args, default effort, catalog_reasoning, quantization and 2,600 against user_cli_models.py, gateway_routes.py, jobs.py, schemas.py (StudioLoadRequest) and cli_listing.py after the length checks were removed; no note states a removed bound (the matches are history lines or unrelated). Not read: the rest of each note."
+  details: "Length caps (2026-11-28): no text changes."

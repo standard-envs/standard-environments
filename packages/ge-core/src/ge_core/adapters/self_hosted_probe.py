@@ -13,7 +13,7 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 
 from ge_core.models.load_settings import LoadSettingValues, reported_load_settings
-from ge_core.models.self_hosted import ServerKind
+from ge_core.models.self_hosted import MODEL_ID_MAX_BYTES, ServerKind
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 
 __all__ = [
@@ -31,6 +31,8 @@ __all__ = [
     "probe_endpoint",
 ]
 
+#: Headless review (2026-11-28): with no bound, a user-run server streaming forever or
+#: a gzip bomb fills the API process's memory in probe_now.
 _MAX_BODY = 2 * 1024 * 1024
 #: Each probe read's bound, and the whole bound of a snapshot read as quick.
 PROBE_TIMEOUT_SECONDS = 10.0
@@ -203,7 +205,7 @@ def _model_ids_unique(models: list[ProbedModel]) -> tuple[ProbedModel, ...]:
 def _clean_id(value: object) -> str | None:
     if not isinstance(value, str) or not value or not value.isascii():
         return None
-    return value if len(value) <= 500 else None
+    return value if len(value) <= MODEL_ID_MAX_BYTES else None  # ASCII: bytes = chars
 
 
 def _positive_int(value: object, *, maximum: int) -> int | None:
@@ -216,11 +218,7 @@ def _short_ascii(value: object, *, lower: bool = False) -> str | None:
     if not isinstance(value, str) or not value.isascii():
         return None
     value = value.strip()
-    if (
-        not value
-        or len(value) > 100
-        or any(ord(character) < 32 or ord(character) == 127 for character in value)
-    ):
+    if not value or any(ord(char) < 32 or ord(char) == 127 for char in value):
         return None
     return value.lower() if lower else value
 

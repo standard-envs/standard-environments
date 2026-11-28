@@ -15,8 +15,13 @@ from uuid import UUID
 
 from ge_core.models.model_shapes import is_self_hosted_alias
 
+#: Postgres btree rows hold 2704 bytes; a 3,000-byte id failed pk_endpoint_models
+#: (measured 2026-11-28). The row adds 32, so 2,600 leaves room.
+MODEL_ID_MAX_BYTES = 2600
+
 __all__ = [
     "DEFAULT_LOCAL_PORTS",
+    "MODEL_ID_MAX_BYTES",
     "EndpointAccess",
     "EndpointStatus",
     "PortRange",

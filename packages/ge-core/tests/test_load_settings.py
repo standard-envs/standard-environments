@@ -12,7 +12,6 @@ import pytest
 from ge_core.models import load_settings
 from ge_core.models.load_settings import (
     LOAD_SETTINGS,
-    MAX_ARGUMENT_CHARACTERS,
     LoadSetting,
     configuration_settings,
     describe_load_setting,
@@ -128,11 +127,16 @@ def test_a_load_that_set_nothing_reports_only_the_two_modes() -> None:
     }
 
 
-def test_an_argument_list_over_the_bound_is_an_unusable_report() -> None:
-    """A list over the character bound makes the whole report unusable."""
+def test_a_report_past_the_old_length_bounds_is_kept_whole() -> None:
+    """No undated cap (Code rule 12): 33,000 argument characters and 101-character
+    text values, one past each old bound, parse as reported."""
     body = _status("v1_status_loaded_extra_args.json")
-    body["requested_llama_extra_args"] = ["--x", "a" * MAX_ARGUMENT_CHARACTERS]
-    assert reported_load_settings(body) is None
+    body["requested_llama_extra_args"] = ["--x", "a" * 33_000]
+    body["cache_type_kv"] = "k" * 101
+    settings = reported_load_settings(body)
+    assert settings is not None
+    assert settings["llama_extra_args"] == ("--x", "a" * 33_000)
+    assert settings["cache_type_kv"] == "k" * 101
 
 
 @pytest.mark.parametrize("token", ["--x\x00", "a\nb", "\x1b[0m"])

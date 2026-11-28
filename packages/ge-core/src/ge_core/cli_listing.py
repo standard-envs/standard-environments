@@ -68,7 +68,8 @@ __all__ = [
 ]
 
 TIMEOUT_SECONDS = 30.0
-#: A sign-in file the CLI leaves past this size is not read back as a rotation.
+#: Headless review (2026-11-28): the agent under test can grow auth.json in its home;
+#: an unbounded read fills the runner's memory, so one past this is not read back.
 MAX_SIGNIN_BYTES = 64 * 1024
 _TAB_LINE = re.compile(r"^([^\t]+)\t(.+)$")
 

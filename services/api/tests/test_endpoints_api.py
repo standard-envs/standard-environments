@@ -4203,6 +4203,41 @@ async def test_seventeen_stated_effort_levels_are_saved_whole(
     assert models[QWEN]["reasoning_efforts"] == levels
 
 
+async def test_a_probe_past_the_old_length_bounds_is_saved_whole(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
+) -> None:
+    """No undated cap (Code rule 12): a 2,600-character id and 101-character status
+    text, each past an old bound, go from the probe through the insert whole."""
+    from ge_api.db.tables import EndpointModel
+    from ge_core.models.self_hosted import MODEL_ID_MAX_BYTES
+
+    headers = as_user(users["contributor"])
+    endpoint_id = await _studio_endpoint(client, api_app, headers)
+    long_id = "m" * MODEL_ID_MAX_BYTES
+    models = json.loads(json.dumps(RECORDED_STUDIO_MODELS))
+    models["data"].append({"id": long_id, "object": "model", "display_name": "d" * 101})
+    api_app.state.endpoint_transport = _studio_server(models, "v1_status_loaded.json")
+    status = _recorded_status("v1_status_loaded.json")
+    status.update(
+        reasoning_style="r" * 101,
+        reasoning_effort_levels=["l" * 101],
+        cache_type_kv="k" * 101,
+        requested_llama_extra_args=["--x", "a" * 33_000],
+        llama_cpp_installed_tag="b" * 101,
+    )
+    api_app.state.endpoint_transport.routes[("GET", "/v1/status")] = (200, status)
+
+    saved = await _refresh_models(client, endpoint_id, headers)
+
+    assert saved[long_id]["display_name"] == "d" * 101
+    assert saved[QWEN]["reasoning_efforts"] == ["l" * 101]
+    row = await session.get(EndpointModel, (UUID(endpoint_id), QWEN))
+    assert row is not None
+    assert row.reasoning_style == "r" * 101
+    assert row.load_settings["cache_type_kv"] == "k" * 101
+    assert row.load_settings["llama_extra_args"] == ("--x", "a" * 33_000)
+
+
 async def test_changed_effort_levels_void_judge_certification(
     client: httpx.AsyncClient, users: dict[str, str], api_app, session
 ) -> None:

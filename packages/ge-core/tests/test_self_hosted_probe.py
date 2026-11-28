@@ -31,6 +31,7 @@ from ge_core.adapters.self_hosted_probe import (
     probe_endpoint,
 )
 from ge_core.models.self_hosted import (
+    MODEL_ID_MAX_BYTES,
     ServerKind,
     address_is_public,
     validate_public_base_url,
@@ -467,6 +468,44 @@ def test_model_lists_are_truncated_at_five_hundred_and_twelve(count: int) -> Non
     )
     assert len(ollama) == len(openai) == min(count, 512)
     assert [model.model_id for model in ollama] == sorted(ids)[: min(count, 512)]
+
+
+def test_a_model_id_is_kept_up_to_its_key_size_and_a_longer_one_is_skipped() -> None:
+    """Past the old 500 an id lists; one byte past the key bound skips its row."""
+    kept = "k" * MODEL_ID_MAX_BYTES
+    body = json.dumps(
+        {"data": [{"id": kept}, {"id": "k" * (MODEL_ID_MAX_BYTES + 1)}, {"id": "ok"}]}
+    ).encode()
+
+    assert [model.model_id for model in parse_openai_models(body)] == [kept, "ok"]
+
+
+def test_short_text_facts_past_the_old_hundred_characters_are_kept() -> None:
+    """No undated cap (Code rule 12): 101-character text from the server is kept."""
+    long = "t" * 101
+    lmstudio = {
+        "models": [
+            {"type": "llm", "key": "m", "display_name": long, "loaded_instances": []}
+        ]
+    }
+    status = {
+        "llama_cpp_installed_tag": long,
+        "is_gguf": True,
+        "model_identifier": "m",
+        "reasoning_style": long,
+        "reasoning_effort_levels": [long, "low"],
+    }
+
+    shown = self_hosted_probe.parse_lmstudio(json.dumps(lmstudio).encode())
+    enriched = self_hosted_probe._enrich_unsloth_status(
+        parse_openai_models(json.dumps({"data": [{"id": "m"}]}).encode()),
+        json.dumps(status).encode(),
+    )
+
+    assert shown[0].display_name == long
+    assert enriched[0].reasoning_style == long
+    assert enriched[0].efforts == (long, "low")
+    assert enriched[0].server_build == long
 
 
 # -- URL policy ----------------------------------------------------------------

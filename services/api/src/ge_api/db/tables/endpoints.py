@@ -15,14 +15,19 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from ge_api.db.base import Base, Timestamp, created_at, pg_enum
 from ge_api.db.load_setting_columns import read_load_settings, write_load_settings
 from ge_api.db.sampling_columns import read_sampling, write_sampling
-from ge_core.models.load_settings import MAX_ARGUMENT_CHARACTERS, LoadSettingValues
+from ge_core.models.load_settings import LoadSettingValues
 from ge_core.models.model_shapes import SELF_HOSTED_ALIAS_PATTERN
 from ge_core.models.sampling import (
     SamplingValues,
     effective_sampling,
     reasoning_choices,
 )
-from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
+from ge_core.models.self_hosted import (
+    MODEL_ID_MAX_BYTES,
+    EndpointAccess,
+    EndpointStatus,
+    ServerKind,
+)
 
 if TYPE_CHECKING:
     from ge_core.adapters.studio_control import StudioStatus
@@ -158,7 +163,8 @@ class EndpointModel(Base):
     __tablename__ = "endpoint_models"
     __table_args__ = (
         sa.CheckConstraint(
-            "length(model_id) BETWEEN 1 AND 500", name="model_id_bounded"
+            f"octet_length(model_id) BETWEEN 1 AND {MODEL_ID_MAX_BYTES}",
+            name="model_id_bounded",
         ),
         sa.CheckConstraint(
             f"gateway_alias ~ '{SELF_HOSTED_ALIAS_PATTERN}'",
@@ -170,18 +176,16 @@ class EndpointModel(Base):
             name="legacy_gateway_alias_shape",
         ),
         sa.CheckConstraint(
-            "default_reasoning_effort IS NULL OR "
-            "length(default_reasoning_effort) BETWEEN 1 AND 100",
-            name="default_reasoning_effort_bounded",
+            "default_reasoning_effort IS NULL OR length(default_reasoning_effort) > 0",
+            name="default_reasoning_effort_not_empty",
         ),
         sa.CheckConstraint(
-            "reasoning_style IS NULL OR length(reasoning_style) BETWEEN 1 AND 100",
-            name="reasoning_style_bounded",
+            "reasoning_style IS NULL OR length(reasoning_style) > 0",
+            name="reasoning_style_not_empty",
         ),
         sa.CheckConstraint(
-            "sampling_reasoning IS NULL OR "
-            "length(sampling_reasoning) BETWEEN 1 AND 100",
-            name="sampling_reasoning_bounded",
+            "sampling_reasoning IS NULL OR length(sampling_reasoning) > 0",
+            name="sampling_reasoning_not_empty",
         ),
         sa.CheckConstraint(
             "context_length IS NULL OR context_length > 0",
@@ -203,21 +207,14 @@ class EndpointModel(Base):
             name="parallel_slots_positive",
         ),
         sa.CheckConstraint(
-            "declared_quantization IS NULL OR "
-            "length(declared_quantization) BETWEEN 1 AND 100",
-            name="declared_quantization_bounded",
+            "declared_quantization IS NULL OR length(declared_quantization) > 0",
+            name="declared_quantization_not_empty",
         ),
         sa.CheckConstraint(
-            "(load_cache_type_kv IS NULL OR "
-            "length(load_cache_type_kv) BETWEEN 1 AND 100) AND "
-            "(load_speculative_type IS NULL OR "
-            "length(load_speculative_type) BETWEEN 1 AND 100) AND "
-            "(load_gpu_memory_mode IS NULL OR "
-            "length(load_gpu_memory_mode) BETWEEN 1 AND 100) AND "
-            "(load_llama_extra_args IS NULL OR "
-            "length(array_to_string(load_llama_extra_args, '')) <= "
-            f"{MAX_ARGUMENT_CHARACTERS})",
-            name="load_settings_bounded",
+            "(load_cache_type_kv IS NULL OR length(load_cache_type_kv) > 0) AND "
+            "(load_speculative_type IS NULL OR length(load_speculative_type) > 0) AND "
+            "(load_gpu_memory_mode IS NULL OR length(load_gpu_memory_mode) > 0)",
+            name="load_settings_not_empty",
         ),
     )
 
