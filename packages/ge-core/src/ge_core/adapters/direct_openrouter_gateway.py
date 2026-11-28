@@ -69,9 +69,6 @@ _DROP_FLOOR = 5
 _DROP_SHARE = 10
 _FRESH = timedelta(seconds=MODEL_LIST_REFRESH_SECONDS)
 _STALE = timedelta(seconds=1800)
-#: Above OpenRouter's real catalog size (low thousands as of 2026, ticket 169).
-#: A breach fails the whole response closed rather than silently truncating.
-_CATALOG_SAFETY_CEILING = 8192
 
 
 @dataclass(frozen=True)
@@ -223,7 +220,7 @@ class _ProviderModel(_Tolerant):
 class _ProviderResponse(_Tolerant):
     """The envelope only: each row is validated alone, so one bad row costs itself."""
 
-    data: Annotated[list[dict[str, object]], Field(max_length=_CATALOG_SAFETY_CEILING)]
+    data: list[dict[str, object]]
 
 
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:

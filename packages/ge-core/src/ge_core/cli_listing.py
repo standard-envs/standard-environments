@@ -23,7 +23,6 @@ from uuid import UUID
 import httpx
 
 from ge_core.adapters.provider_http_catalogs import (
-    _SAFETY_CEILING,
     http_catalog_adapter,
     normalize_context_windows,
 )
@@ -69,7 +68,6 @@ __all__ = [
 ]
 
 TIMEOUT_SECONDS = 30.0
-MAX_OUTPUT_BYTES = 4 * 1024 * 1024
 #: A sign-in file the CLI leaves past this size is not read back as a rotation.
 MAX_SIGNIN_BYTES = 64 * 1024
 _TAB_LINE = re.compile(r"^([^\t]+)\t(.+)$")
@@ -435,8 +433,6 @@ def parse_codex_models_json(
                 default_effort=str(default) if default in efforts else None,
             )
         )
-        if len(models) > _SAFETY_CEILING:
-            raise OverflowError("codex debug models exceeded the catalog ceiling")
     return tuple(models)
 
 
@@ -461,8 +457,6 @@ def parse_tab_separated(
         slug, display_name = match.groups()
         if slug in seen:
             raise ValueError("the listing repeated a slug")
-        if len(seen) >= _SAFETY_CEILING:
-            raise OverflowError("the listing exceeded the catalog ceiling")
         seen.add(slug)
         if not provider.admits_model(slug):
             continue
@@ -510,10 +504,6 @@ def parse_cursor_models(
         slug, display_name = match.groups()
         if slug in seen:
             raise ValueError("the listing repeated a slug")
-        # Review (2026-11-17), shown invalid: this is the existing shared
-        # catalog ceiling, the same check parse_tab_separated already applies.
-        if len(seen) >= _SAFETY_CEILING:
-            raise OverflowError("the listing exceeded the catalog ceiling")
         seen.add(slug)
         if not provider.admits_model(slug):
             continue
@@ -550,10 +540,6 @@ def baked_binary(row: ListingRow) -> Path | None:
 # -- the run ----------------------------------------------------------------
 
 
-class _TooLarge(RuntimeError):
-    """A stream past its byte cap."""
-
-
 @dataclass(frozen=True, slots=True)
 class _Exit:
     """A finished bounded run: exit status and the capped stdout and stderr."""
@@ -570,15 +556,11 @@ def _kill_group(proc: asyncio.subprocess.Process) -> None:
         os.killpg(proc.pid, signal.SIGKILL)
 
 
-async def _read_bounded(stream: asyncio.StreamReader, cap: int) -> bytes:
-    """All of `stream`, refusing more than `cap` bytes."""
+async def _read_all(stream: asyncio.StreamReader) -> bytes:
+    """All of `stream`, to EOF."""
     chunks: list[bytes] = []
-    size = 0
-    while chunk := await stream.read(min(64 * 1024, cap - size + 1)):
+    while chunk := await stream.read(64 * 1024):
         chunks.append(chunk)
-        size += len(chunk)
-        if size > cap:
-            raise _TooLarge("CLI output exceeded the size limit")
     return b"".join(chunks)
 
 
@@ -594,7 +576,6 @@ async def _run(
     env: Mapping[str, str],
     cwd: Path,
     timeout: float,
-    cap: int,
 ) -> _Exit:
     """Run `argv` in its own session; on any exit path the whole group is killed
     and reaped before this returns or raises."""
@@ -609,8 +590,8 @@ async def _run(
     )
     assert proc.stdout is not None and proc.stderr is not None
     reads = (
-        asyncio.create_task(_read_bounded(proc.stdout, cap)),
-        asyncio.create_task(_read_bounded(proc.stderr, cap)),
+        asyncio.create_task(_read_all(proc.stdout)),
+        asyncio.create_task(_read_all(proc.stderr)),
     )
     try:
         async with asyncio.timeout(timeout):
@@ -621,7 +602,7 @@ async def _run(
         for task in reads:
             task.cancel()
         await asyncio.gather(*reads, return_exceptions=True)
-        # A capped reader leaves its pipe paused; drain both so the exit is seen
+        # A cancelled reader leaves its pipe paused; drain both so the exit is seen
         drains = [
             asyncio.create_task(_drain(stream)) for stream in (proc.stdout, proc.stderr)
         ]
@@ -734,13 +715,10 @@ async def _version(
     env: dict[str, str],
     home: Path,
     timeout: float,
-    cap: int,
 ) -> str | None:
     """What `binary --version` reports less the row's prefix, the key a listing is
     stored under; None when the probe exits non-zero or prints nothing."""
-    version = await _run(
-        (str(binary), "--version"), env=env, cwd=home, timeout=timeout, cap=cap
-    )
+    version = await _run((str(binary), "--version"), env=env, cwd=home, timeout=timeout)
     if version.returncode != 0:
         return None
     text = version.stdout.decode(errors="replace").strip()
@@ -763,9 +741,8 @@ async def baked_version(
             env=child_env(row, home),
             home=home,
             timeout=TIMEOUT_SECONDS,
-            cap=MAX_OUTPUT_BYTES,
         )
-    except (TimeoutError, _TooLarge, OSError):
+    except (TimeoutError, OSError):
         return None
     finally:
         shutil.rmtree(home, ignore_errors=True)
@@ -780,7 +757,6 @@ async def list_with_cli(
     kind: CredentialKind,
     home_root: Path,
     timeout_seconds: float | None = None,
-    max_output_bytes: int = MAX_OUTPUT_BYTES,
 ) -> ListingResult:
     """List with `binary` in a fresh private home under `home_root`, seeded with
     the sign-in; the home is removed whatever happens. Failures are reasons."""
@@ -828,19 +804,15 @@ async def list_with_cli(
                 env=env,
                 home=home,
                 timeout=version_timeout,
-                cap=max_output_bytes,
             )
             listed = await _run(
                 (str(binary), *row.argv),
                 env=env,
                 cwd=home,
                 timeout=timeout,
-                cap=max_output_bytes,
             )
         except TimeoutError:
             return failed(CatalogUnavailableReason.PROVIDER_TIMEOUT)
-        except _TooLarge:
-            return failed(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
         except OSError:
             return failed(CatalogUnavailableReason.PROVIDER_UNAVAILABLE)
         exit_status = listed.returncode
@@ -862,8 +834,6 @@ async def list_with_cli(
         assert row.output is not None
         try:
             models = _PARSERS[row.output](listed.stdout, provider)
-        except OverflowError:
-            return failed(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
         except (ValueError, UnicodeDecodeError, KeyError, RecursionError):
             return failed(CatalogUnavailableReason.INVALID_RESPONSE)
         if (

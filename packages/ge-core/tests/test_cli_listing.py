@@ -26,6 +26,7 @@ from ge_core.cli_listing import (
     model_from_json,
     model_to_json,
     parse_codex_models_json,
+    parse_cursor_models,
     parse_tab_separated,
     pinned_signin,
 )
@@ -233,13 +234,19 @@ async def test_a_run_past_the_timeout_kills_its_process_group(tmp_path) -> None:
     assert await pid_dead(int(pidfile.read_text()))
 
 
-async def test_output_past_the_cap_is_response_too_large(tmp_path) -> None:
-    """Output past the cap is response too large."""
-    binary = _fake_cli(tmp_path, "agy", "head -c 5000 /dev/zero", "1.2.14")
+async def test_a_listing_past_the_old_byte_cap_and_model_ceiling_lists_whole(
+    tmp_path,
+) -> None:
+    """No undated cap (Code rule 12): 80,000 models and about 5 MB of output, past the
+    old 4 MiB read cap and 4,096-model ceiling, all list."""
+    line = "gemini-3.%d-flash-high\\tGemini %d with a long display name\\n"
+    listing = f"awk 'BEGIN {{ for (n = 0; n < 80000; n++) printf \"{line}\", n, n }}'"
+    binary = _fake_cli(tmp_path, "agy", listing, "1.2.14")
 
-    result = await _list(AGY, binary, tmp_path, secret="tok", max_output_bytes=1024)
+    result = await _list(AGY, binary, tmp_path, secret="tok")
 
-    assert result.reason is CatalogUnavailableReason.RESPONSE_TOO_LARGE
+    assert result.reason is None
+    assert len(result.models) == 80000
 
 
 def _codex_listing(*, rotate: str | None, cache: bool = True) -> str:
@@ -553,22 +560,6 @@ async def test_an_unusable_home_root_is_provider_unavailable(tmp_path) -> None:
     assert result.reason is CatalogUnavailableReason.PROVIDER_UNAVAILABLE
 
 
-async def test_an_oversized_listing_is_reaped_without_waiting_out_the_pipes(
-    tmp_path,
-) -> None:
-    """PR 625 review: cancelling the capped readers left a paused pipe, so `wait()`
-    sat out its 5 s timeout on every oversized listing; the pipes are drained now."""
-    import time
-
-    binary = _fake_cli(tmp_path, "agy", "yes", "1.2.14")
-
-    started = time.monotonic()
-    result = await _list(AGY, binary, tmp_path, secret="token")
-
-    assert result.reason is CatalogUnavailableReason.RESPONSE_TOO_LARGE
-    assert time.monotonic() - started < 4
-
-
 async def test_malformed_codex_output_without_a_cache_is_an_invalid_response(
     tmp_path,
 ) -> None:
@@ -710,26 +701,33 @@ def test_a_malformed_agy_line_is_refused() -> None:
         )
 
 
-def test_an_agy_listing_past_the_catalog_ceiling_is_refused(monkeypatch) -> None:
-    """A relayed catalog no account has; ported from the retired agy catalog."""
-    monkeypatch.setattr(cli_listing, "_SAFETY_CEILING", 2)
-    body = b"".join(f"gemini-3.{n}-flash-high\tG{n}\n".encode() for n in range(3))
+def test_an_agy_listing_past_the_old_ceiling_lists_whole() -> None:
+    """No undated cap (Code rule 12): 4,097 agy lines all list."""
+    body = b"".join(f"gemini-3.{n}-flash-high\tG{n}\n".encode() for n in range(4097))
 
-    with pytest.raises(OverflowError):
-        parse_tab_separated(body, MODEL_PROVIDERS["agy"])
+    models = parse_tab_separated(body, MODEL_PROVIDERS["agy"])
+
+    assert len(models) == 4097
 
 
-async def test_a_listing_past_the_ceiling_reads_response_too_large(
-    tmp_path, monkeypatch
-) -> None:
-    """A CLI that prints past the ceiling reads `response_too_large`."""
-    monkeypatch.setattr(cli_listing, "_SAFETY_CEILING", 2)
-    lines = "\\n".join(f"gemini-3.{n}-flash-high\\tG{n}" for n in range(3))
-    binary = _fake_cli(tmp_path, "agy", f"printf '{lines}\\n'", "1.2.14")
+def test_a_cursor_listing_past_the_old_ceiling_lists_whole() -> None:
+    """No undated cap (Code rule 12): 4,097 cursor lines all list."""
+    body = b"".join(f"composer-{n} - Composer {n}\n".encode() for n in range(4097))
 
-    result = await _list(AGY, binary, tmp_path, secret="tok")
+    models = parse_cursor_models(body, MODEL_PROVIDERS["cursor"])
 
-    assert result.reason is CatalogUnavailableReason.RESPONSE_TOO_LARGE
+    assert len(models) == 4097
+
+
+def test_a_codex_listing_past_the_old_ceiling_lists_whole() -> None:
+    """No undated cap (Code rule 12): 4,097 listed codex models all list."""
+    body = json.dumps(
+        {"models": [{"slug": f"gpt-5.{n}", "visibility": "list"} for n in range(4097)]}
+    ).encode()
+
+    models = parse_codex_models_json(body, MODEL_PROVIDERS["codex"])
+
+    assert len(models) == 4097
 
 
 async def test_a_missing_binary_reads_provider_unavailable(tmp_path) -> None:

@@ -399,22 +399,15 @@ async def test_a_catalog_past_the_old_512_cutoff_is_retained_and_discoverable() 
     assert "vendor/model-0599" in by_id
 
 
-async def test_a_ceiling_breach_fails_the_whole_catalog_closed_not_partial() -> None:
-    """More rows than the documented safety ceiling: an explicit failure, never
-    a silently truncated catalog (ticket 169, acceptance test 7)."""
-    from pydantic import ValidationError
+async def test_a_catalog_past_the_old_8192_ceiling_lists_whole() -> None:
+    """No undated cap (Code rule 12): 8,193 rows, one past the old safety ceiling,
+    all list."""
+    rows = [_minimal_row(f"vendor/model-{i:05d}") for i in range(8193)]
+    catalog = await _list_models(json.dumps({"data": rows}).encode())
 
-    from ge_core.adapters.direct_openrouter_gateway import (
-        _CATALOG_SAFETY_CEILING,
-        _ProviderResponse,
-    )
-
-    rows = [
-        _minimal_row(f"vendor/model-{i}") for i in range(_CATALOG_SAFETY_CEILING + 1)
-    ]
-
-    with pytest.raises(ValidationError):
-        _ProviderResponse.model_validate({"data": rows})
+    assert catalog.freshness is _gateway_module().CatalogFreshness.FRESH
+    assert catalog.provider_total == 8193
+    assert len(catalog.models) == 8193
 
 
 @pytest.mark.parametrize(
@@ -591,15 +584,12 @@ async def test_structural_bounds_still_trip_on_ignored_extras(mutate) -> None:
     assert catalog.models == ()
 
 
-def test_provider_response_item_cap_is_retained() -> None:
-    from ge_core.adapters.direct_openrouter_gateway import (
-        _CATALOG_SAFETY_CEILING,
-        _ProviderResponse,
-    )
+def test_provider_response_states_no_item_cap() -> None:
+    from ge_core.adapters.direct_openrouter_gateway import _ProviderResponse
 
     schema = _ProviderResponse.model_json_schema()
 
-    assert schema["properties"]["data"]["maxItems"] == _CATALOG_SAFETY_CEILING
+    assert "maxItems" not in schema["properties"]["data"]
 
 
 _PRECISION_FIXTURE = Path(__file__).with_name("openrouter_catalog_precision.json")

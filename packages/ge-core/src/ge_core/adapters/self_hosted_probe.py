@@ -35,7 +35,6 @@ _MAX_BODY = 2 * 1024 * 1024
 #: Each probe read's bound, and the whole bound of a snapshot read as quick.
 PROBE_TIMEOUT_SECONDS = 10.0
 _TIMEOUT = PROBE_TIMEOUT_SECONDS
-_MAX_MODELS = 512
 _PG_INTEGER_MAX = 2_147_483_647
 _JSON_SAFE_INTEGER_MAX = 9_007_199_254_740_991
 _GGUF_QUANTIZATION = re.compile(
@@ -195,7 +194,7 @@ def _model_ids_unique(models: list[ProbedModel]) -> tuple[ProbedModel, ...]:
     if len(ids) != len(set(ids)):
         raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
     models.sort(key=lambda model: model.model_id)
-    return tuple(models[:_MAX_MODELS])
+    return tuple(models)
 
 
 def _clean_id(value: object) -> str | None:
@@ -413,13 +412,10 @@ def _flag(value: object) -> bool | None:
     return value if isinstance(value, bool) else None
 
 
-_MAX_EFFORTS = 16
-
-
 def _efforts(value: object) -> tuple[str, ...] | None:
     if not isinstance(value, list):
         return None
-    levels = (_short_ascii(item, lower=True) for item in value[:_MAX_EFFORTS])
+    levels = (_short_ascii(item, lower=True) for item in value)
     return tuple(dict.fromkeys(level for level in levels if level))
 
 

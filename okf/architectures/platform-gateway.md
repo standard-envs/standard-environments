@@ -297,7 +297,8 @@ through the `infra/litellm/sync_cheaperinference.py` shim) validates the provide
 catalog, upserts text chat models, and retires only stale rows tagged
 `ge_platform_provider=cheaperinference`. CheaperInference's sync and listing no
 longer refuse a catalog for its size: the 2 MiB, 200-model and 8192-row limits went
-on 2026-10-31. The job has no success after 2026-09-22. Its logs, kept 30 days, show
+on 2026-10-31, and the 4096-model ceiling and 20-page bound on every other provider
+catalog went on 2026-11-28. The job has no success after 2026-09-22. Its logs, kept 30 days, show
 the pinned image failing on prices past 18 fractional digits until 2026-10-24, because
 that image predates `bound_price` (0977a72d8), then on the 2 MiB cap. A parser fix
 reaches this job only when `catalog_sync_image` moves. Both sync CLIs allow each gateway call
