@@ -1960,7 +1960,7 @@ def _run_dataset_curate(args: argparse.Namespace) -> int:
     automates and a paragraph somebody re-reads.
 
     Synchronous on purpose: this reads a filesystem and writes a filesystem.
-    Wrapping it in `_offload` would buy nothing and hide the fact that a run
+    Wrapping it in `run_blocking_to_completion` would buy nothing and hide that a run
     over the real corpus holds one core busy for hours.
     """
     start_pass("dataset_curate", args.path.resolve().name)

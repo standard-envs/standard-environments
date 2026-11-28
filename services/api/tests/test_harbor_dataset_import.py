@@ -1151,7 +1151,7 @@ def forbid_imports(modules: set[str]) -> Iterator[None]:
     """Fail if anything imports a source or converter dependency.
 
     Patched onto `builtins.__import__` rather than onto a module attribute so
-    it also catches imports made from the worker threads `_offload` runs the
+    it also catches imports from the threads `run_blocking_to_completion` runs the
     blocking phases on -- which is where a lazily-imported adapter would
     actually surface.
     """
