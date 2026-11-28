@@ -1003,7 +1003,7 @@ export function heldRound<Round>(rounds: readonly Round[], held: Round | null, i
 }
 
 /** `heldRound` over this panel's own hold, preserving its last live index while held. */
-export function useHeldRound<Round>(rounds: readonly Round[], identity: (round: Round) => string) {
+function useHeldRound<Round>(rounds: readonly Round[], identity: (round: Round) => string) {
   const [held, setHeld] = useState<{ round: Round; index: number } | null>(null);
   const matched = held === null ? null : heldRound(rounds, held.round, identity);
   if (held !== null && matched !== null && matched.index >= 0 && matched.index !== held.index) {
@@ -1181,6 +1181,7 @@ export function RowRoundProgress({
 }) {
   const [position, setPosition] = useState({ key: "", offset: 0 });
   const { held, hold } = useHeldRound(rounds, (round) => round.key);
+  const pagedWhileHeld = useRef(false);
   const roundsKey = rounds.map((round) => round.key).join("|");
   const heldGone = held !== null && held.index < 0;
   let offset = 0;
@@ -1212,10 +1213,13 @@ export function RowRoundProgress({
           convertible={convertible}
           onBusyChange={(busy) => {
             if (busy) {
+              pagedWhileHeld.current = false;
               hold(round, offset);
               return;
             }
-            if (heldGone && held) {
+            const paged = pagedWhileHeld.current;
+            pagedWhileHeld.current = false;
+            if (!paged && heldGone && held) {
               setPosition({ key: roundsKey, offset: Math.min(held.vacated, Math.max(0, rounds.length - 1)) });
             }
             hold(null);
@@ -1232,6 +1236,7 @@ export function RowRoundProgress({
         total={rounds.length}
         heldGone={heldGone}
         onOffsetChange={(next) => {
+          pagedWhileHeld.current = true;
           hold(null);
           setPosition({ key: roundsKey, offset: next });
         }}

@@ -309,6 +309,8 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
     : null;
   // Keep the latest live offset on heldCopy when a wake moves the held round so
   // Next and Cancel after a later completion still land on the offset it vacated.
+  // Review finding (sync heldCopy in useEffect) shown invalid: render-time adjustment matches
+  // lines 319-322 and commits once without painting a stale offset, avoiding an extra commit.
   if (
     page
     && held
