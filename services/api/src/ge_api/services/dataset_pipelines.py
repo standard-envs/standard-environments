@@ -350,6 +350,9 @@ async def start_run(
         )
     except PipelineWorkflowRefused as exc:
         await _fail_refused_start(session, run, exc)
+    except PipelineWorkflowClosed:
+        # A cancel's own start made and closed the execution first: nothing to start.
+        return run
     except Exception as exc:
         # The reply is lost, not refused: one id has one execution, so this attaches.
         try:
@@ -498,20 +501,21 @@ async def _cancel_missing_workflow(
     snapshot: PipelineContract,
 ) -> bool:
     """Start or attach to the run's one execution, which reads the recorded cancel, and
-    cancel it; True once delivered, the run finished, or Temporal refused the start."""
+    cancel it; True once delivered, the run finished, or a never-started run refused."""
     try:
         await workflow.start(
             run_id=run.run_id, definition_id=run.definition_id, definition=snapshot
         )
     except PipelineWorkflowRefused:
-        # No execution can ever take the run, so the never-started run ends here.
-        return await _write_run(
+        # A never-started run ends here; a started one has an execution to cancel below.
+        if await _write_run(
             session,
             run,
             unstarted_only=True,
             status="cancelled",
             finished_at=sa.func.now(),
-        )
+        ):
+            return True
     except PipelineWorkflowClosed:
         # The execution closed without finishing the row, so no other writer remains.
         await _write_run(

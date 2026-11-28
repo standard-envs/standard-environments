@@ -291,6 +291,25 @@ async def test_a_lost_reply_whose_execution_already_closed_is_accepted(
     )
 
 
+async def test_a_first_start_that_finds_the_execution_closed_is_accepted(
+    session, users
+) -> None:
+    """A cancel's own start made and closed the run's execution before this start: the
+    start is accepted at once, with no second start and no 503."""
+    definition_id = await _admitted_definition_id(session)
+    client = ScriptedClient(starts=[_closed(), _lost()])
+
+    returned = await start_run(
+        session, client, definition_id=definition_id, requested_by=users["admin"]
+    )
+
+    assert client.calls == ["start"]
+    assert (returned.run_id, returned.error_code) == (
+        (await _only_run(session)).run_id,
+        None,
+    )
+
+
 async def test_a_mismatched_workflow_whose_cancel_fails_still_fails_the_run(
     session, users
 ) -> None:
@@ -590,6 +609,36 @@ async def test_a_queued_run_reads_no_cancel_before_one_is_requested(
     activities = _worker_activities(session, monkeypatch)
 
     assert await activities.stop_before_prepare(_workflow_input(run_id)) is False
+
+
+async def test_a_refused_cancel_start_on_a_started_run_still_sends_the_cancel(
+    session, users
+) -> None:
+    """The worker started the run before the cancel's start was refused: an execution
+    took the run, so the cancel goes to it and the run stays open."""
+    run_id = await _orphaned_queued_run(session, users)
+
+    async def worker_starts(started: UUID) -> None:
+        """The worker picks up the execution and starts the run."""
+        await _worker_starts(session, started)
+
+    client = ScriptedClient(
+        starts=[PipelineWorkflowRefused("permission denied")],
+        cancels=[_missing(), None],
+        on_start=worker_starts,
+    )
+
+    returned = await request_cancel(session, client, run_id=run_id)
+
+    assert client.calls == ["cancel", "start", "cancel"]
+    run = await _only_run(session)
+    assert returned.run_id == run.run_id
+    assert (run.status, run.stage, run.error_code, run.finished_at) == (
+        "cancel_requested",
+        "prepare",
+        None,
+        None,
+    )
 
 
 async def test_a_worker_start_landing_during_the_cancels_start_gets_the_cancel(

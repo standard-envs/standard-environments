@@ -1336,9 +1336,9 @@ class DatasetActivities:
 
     @activity.defn(name="dataset_mark_cancelled")
     async def mark_cancelled(self, request: DatasetCancellationInput) -> None:
+        """Finish the run cancelled and clear a dispatch failure the cancel overtook."""
         # Ticket 124 owns envelope reclamation. Cancellation retains evidence
         # and only finalizes the durable run projection.
-        # The cancel reached the run, so an earlier dispatch failure no longer holds.
         await self._update(
             request.run_id,
             stage="complete",

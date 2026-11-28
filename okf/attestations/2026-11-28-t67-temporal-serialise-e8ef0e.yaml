@@ -45,3 +45,10 @@
   status: pass
   method: "Re-read _cancel_missing_workflow in services/api/src/ge_api/services/dataset_pipelines.py: a start failing other than refused or closed now falls through to the cancel; checked the cancel bullet against it."
   details: "A failed cancel-path start still sends the cancel, since the start may have landed with its reply lost; that cancel reaches the execution even on a worker without the row check."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t67-temporal-serialise"
+  at: "2026-11-28T16:37:53.630432Z"
+  kind: reread
+  status: pass
+  method: "Re-read start_run's first-start except chain and _cancel_missing_workflow's refused branch in services/api/src/ge_api/services/dataset_pipelines.py against the two edited sentences."
+  details: "A first-start PipelineWorkflowClosed is accepted at once; a refused cancel-path start on a run the worker already started still sends the cancel."

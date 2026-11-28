@@ -129,6 +129,9 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
         except WorkflowAlreadyStartedError as exc:
             raise PipelineWorkflowClosed(workflow_id) from exc
         except RPCError as exc:
+            # Shown-invalid finding: the SDK's retry of an accepted start attaches
+            # (USE_EXISTING); a refusal there needs authz or the namespace to change
+            # between attempts, and the failed row still stops that execution.
             if exc.status in _REFUSED_START:
                 raise PipelineWorkflowRefused(str(exc)) from exc
             raise
