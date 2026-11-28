@@ -1,0 +1,93 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent9/old-analyses-reachable"
+  at: "2026-11-28T15:01:18.507793Z"
+  kind: reread
+  status: pass
+  method: "Read the updated GET /analyses?dataset_id= and ?custom_benchmark_id= paragraph against routers/analyses.py (list_target_analyses, _require_benchmark_read, _parse_cursor) and services/analyses.py (_benchmark_analyses_filter, list_analyses); 6/6 tests in test_benchmark_analyses_list_api.py pass; rest of note not re-read."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "agent9/old-analyses-reachable"
+  at: "2026-11-28T15:01:19.482852Z"
+  kind: reread
+  status: pass
+  method: "Read the updated All analyses of this benchmark and AnalysisView targetOf paragraphs against web/src/components/benchmark-analyze.tsx, web/src/data/analyses-client.ts, and web/src/app/(app)/benchmarks/analyses/[analysisId]/analysis-view.tsx; 218/218 affected Vitest tests pass; rest of note not re-read."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent9/old-analyses-reachable"
+  at: "2026-11-28T15:01:20.529278Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, services/analyses.py, or benchmark-analyze.tsx changed; searched this note for GET /analyses, list_analyses, custom_benchmark_id, All analyses of this benchmark, and targetOf; none of its claims were affected. Not otherwise re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/old-analyses-reachable"
+  at: "2026-11-28T15:01:21.727039Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, services/analyses.py, or benchmark-analyze.tsx changed; searched this note for GET /analyses, list_analyses, custom_benchmark_id, All analyses of this benchmark, and targetOf; none of its claims were affected. Not otherwise re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "agent9/old-analyses-reachable"
+  at: "2026-11-28T15:01:22.841912Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, services/analyses.py, or benchmark-analyze.tsx changed; searched this note for GET /analyses, list_analyses, custom_benchmark_id, All analyses of this benchmark, and targetOf; none of its claims were affected. Not otherwise re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent9/old-analyses-reachable"
+  at: "2026-11-28T15:01:23.932693Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, services/analyses.py, or benchmark-analyze.tsx changed; searched this note for GET /analyses, list_analyses, custom_benchmark_id, All analyses of this benchmark, and targetOf; none of its claims were affected. Not otherwise re-read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent9/old-analyses-reachable"
+  at: "2026-11-28T15:01:24.922720Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, services/analyses.py, or benchmark-analyze.tsx changed; searched this note for GET /analyses, list_analyses, custom_benchmark_id, All analyses of this benchmark, and targetOf; none of its claims were affected. Not otherwise re-read."
+- note: "okf/schemas/agent-roster.md"
+  by: "agent9/old-analyses-reachable"
+  at: "2026-11-28T15:01:25.892733Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, services/analyses.py, or benchmark-analyze.tsx changed; searched this note for GET /analyses, list_analyses, custom_benchmark_id, All analyses of this benchmark, and targetOf; none of its claims were affected. Not otherwise re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9/old-analyses-reachable"
+  at: "2026-11-28T15:01:26.825761Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, services/analyses.py, or benchmark-analyze.tsx changed; searched this note for GET /analyses, list_analyses, custom_benchmark_id, All analyses of this benchmark, and targetOf; none of its claims were affected. Not otherwise re-read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent9/old-analyses-reachable"
+  at: "2026-11-28T15:01:27.764872Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, services/analyses.py, or benchmark-analyze.tsx changed; searched this note for GET /analyses, list_analyses, custom_benchmark_id, All analyses of this benchmark, and targetOf; none of its claims were affected. Not otherwise re-read."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "agent9/old-analyses-reachable"
+  at: "2026-11-28T15:02:14.313580Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-outcome-classification.md, ge-analyze-implementation.md, or docs_seed/analyze.json changed; searched this note for GET /analyses, list_analyses, All analyses of this benchmark, and targetOf; none of its claims were affected. Not otherwise re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent9/old-analyses-reachable"
+  at: "2026-11-28T15:02:15.282786Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-outcome-classification.md, ge-analyze-implementation.md, or docs_seed/analyze.json changed; searched this note for GET /analyses, list_analyses, All analyses of this benchmark, and targetOf; none of its claims were affected. Not otherwise re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent9/old-analyses-reachable"
+  at: "2026-11-28T15:02:16.254506Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-outcome-classification.md, ge-analyze-implementation.md, or docs_seed/analyze.json changed; searched this note for GET /analyses, list_analyses, All analyses of this benchmark, and targetOf; none of its claims were affected. Not otherwise re-read."
+- note: "okf/architectures/live-events.md"
+  by: "agent9/old-analyses-reachable"
+  at: "2026-11-28T17:46:00Z"
+  kind: reread
+  status: pass
+  method: "Read the LIVE_KINDS subject table (lines 483-504) against live_changes.LIVE_KINDS, REST_READS, _rest_readable_benchmarks, benchmark_analysis_owners, notify_benchmark_analyses, its four callers (analyses.store_analysis, plugin_runs.launch_analysis, plugin_results, analysis_deletion), and benchmark-analyze.tsx useLiveSubjects. Did not re-read the rest of the note."
+  details: "Added the benchmark_analyses subject row documenting Python-side pg_notify delivery (no DB trigger/migration), REST benchmark-read authorization, and that the wake carries no report data while refetch filters through analysis_facts."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent9/old-analyses-reachable"
+  at: "2026-11-28T17:48:30Z"
+  kind: reread
+  status: pass
+  dependency_only: true
+  method: "Searched okf/architectures/in-app-docs.md for live-events, LIVE_KINDS, benchmark_analyses, and analysis:; the note depends on okf/architectures/live-events.md only for docs/docs_drafts subjects, which did not change. The rest of the note was not re-read."
+  details: "Dependency-only attestation after adding benchmark_analyses to okf/architectures/live-events.md."

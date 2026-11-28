@@ -6,6 +6,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from dataclasses import replace
+from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -60,7 +61,9 @@ from ge_api.services.analyses import (
 )
 from ge_api.services.analysis_deletion import delete_analysis, preview_analysis_deletion
 from ge_api.services.bundle_stream import UploadRefused
+from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.dataset_leaderboard import contributor_label
+from ge_api.services.dataset_reads import publication_exists
 from ge_api.services.plugin_runs import (
     PluginRunRefused,
     cancel_plugin_run,
@@ -101,6 +104,62 @@ _GZIP_BODY = {
 RoundQuery = Annotated[UUID | None, Query(description="A completed round")]
 GroupQuery = Annotated[UUID | None, Query(description="A run group")]
 JobQuery = Annotated[list[UUID] | None, Query(alias="job_id", description="Jobs")]
+DatasetQuery = Annotated[UUID | None, Query(description="A published dataset")]
+CustomBenchmarkQuery = Annotated[UUID | None, Query(description="A custom benchmark")]
+CursorQuery = Annotated[
+    str | None,
+    Query(description="Cursor '<created_at>|<analysis_id>' from a previous page"),
+]
+
+
+def _parse_cursor(raw: str | None) -> tuple[datetime, UUID] | None:
+    """Parse an opaque '<iso-timestamp>|<uuid>' keyset cursor, or raise 422."""
+    if raw is None:
+        return None
+    stamp, sep, raw_id = raw.partition("|")
+    if not sep:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="cursor must be '<created_at>|<analysis_id>'",
+        )
+    try:
+        created_at = datetime.fromisoformat(stamp)
+        analysis_id = UUID(raw_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="cursor must be '<created_at>|<analysis_id>'",
+        ) from exc
+    if created_at.tzinfo is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="cursor timestamp must include a timezone offset",
+        )
+    return created_at, analysis_id
+
+
+async def _require_benchmark_read(
+    session: DbSession,
+    principal: Principal,
+    *,
+    dataset_id: UUID | None,
+    custom_benchmark_id: UUID | None,
+) -> None:
+    """Enforce the benchmark's own read gate before any report lookup."""
+    if dataset_id is not None:
+        if not await publication_exists(session, dataset_id):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"no dataset {dataset_id}",
+            )
+        return
+    assert custom_benchmark_id is not None
+    try:
+        await load_owned(session, principal, custom_benchmark_id, edit=False)
+    except CustomBenchmarkNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
 
 
 class _UploadTooLarge(ValueError):
@@ -275,11 +334,18 @@ async def readable_analyses(
     only: AnalysisStatus | None = None,
     *,
     comparisons: bool = False,
+    before: tuple[datetime, UUID] | None = None,
 ) -> list[AnalysisRead]:
     """The target's newest analyses the caller may read, of status *only* if given."""
     await _target(session, spec, principal, shared_read=True)
     listed = await list_analyses(
-        session, spec, principal, limit=limit, only=only, comparisons=comparisons
+        session,
+        spec,
+        principal,
+        limit=limit,
+        only=only,
+        comparisons=comparisons,
+        before=before,
     )
     facts = await analysis_facts(session, [row for row, _ in listed], principal)
     return [
@@ -333,7 +399,7 @@ async def publish_analysis(
 @router.get(
     "",
     response_model=list[AnalysisRead],
-    summary="A target's published analyses, newest first",
+    summary="A target's or benchmark's published analyses, newest first",
 )
 async def list_target_analyses(
     principal: CurrentUser,
@@ -341,17 +407,62 @@ async def list_target_analyses(
     round_id: RoundQuery = None,
     group_id: GroupQuery = None,
     job_ids: JobQuery = None,
+    dataset_id: DatasetQuery = None,
+    custom_benchmark_id: CustomBenchmarkQuery = None,
     # Security review (PR 973), shown invalid: no cap without a measured need.
     # Each row is a launched or uploaded analysis; list_analyses reads pages of 50.
     # The Analyze tab lists and deletes them all.
     limit: Annotated[int | None, Query(ge=1)] = None,
+    cursor: CursorQuery = None,
     comparisons: bool = False,
 ) -> list[AnalysisRead]:
-    """One target's analyses the caller may read, newest first (the newest *limit* when
-    given); for jobs, every analysis that read any of them."""
+    """One target's or benchmark's analyses the caller may read, newest first."""
+    before = _parse_cursor(cursor)
+    # `list_analyses` stays one filter-only reader so benchmark history and target
+    # lookups share the same `analysis_facts` authorization and cursor pagination.
+    if dataset_id is not None or custom_benchmark_id is not None:
+        if (
+            (dataset_id is not None and custom_benchmark_id is not None)
+            or round_id is not None
+            or group_id is not None
+            or bool(job_ids)
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=(
+                    "name one of round_id, group_id, job_id, "
+                    "dataset_id or custom_benchmark_id"
+                ),
+            )
+        if comparisons:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="comparisons is only supported for round_id, group_id or job_id",
+            )
+        await _require_benchmark_read(
+            session,
+            principal,
+            dataset_id=dataset_id,
+            custom_benchmark_id=custom_benchmark_id,
+        )
+        listed = await list_analyses(
+            session,
+            None,
+            principal,
+            limit=limit,
+            dataset_id=dataset_id,
+            custom_benchmark_id=custom_benchmark_id,
+            before=before,
+        )
+        facts = await analysis_facts(session, [row for row, _ in listed], principal)
+        return [
+            analysis_read(row, name, facts)
+            for row, name in listed
+            if row.analysis_id in facts.readable
+        ]
     spec = _spec(round_id, group_id, job_ids, max_jobs=None)
     return await readable_analyses(
-        session, spec, principal, limit, comparisons=comparisons
+        session, spec, principal, limit, comparisons=comparisons, before=before
     )
 
 

@@ -2112,7 +2112,15 @@ report. The check reads trial and job rows, not run files, and runs
 before dispatch, so it covers uploads and launches on both plugin lanes (`cloud-run`,
 `gcpbatch`) and reports over runs from every trial lane alike. `GET
 /analyses?group_id=` or `?job_id=` lists them newest first; a job lists every jobs analysis
-that read it. The detail read names the run group's dataset or custom benchmark. Every
+that read it. `GET /analyses?dataset_id=` or `?custom_benchmark_id=` lists every readable
+`round` (dataset only), `run_group` and `jobs` analysis belonging to that benchmark newest
+first (matching runs via `RunGroup`, rounds via `CompletedRound`, and jobs including regrades
+via `run_group_membership.credited_membership`), excluding comparisons, refinements and events;
+it checks the benchmark's own read gate first (`publication_exists` for a dataset,
+`load_owned(..., edit=False)` for a custom benchmark, returning 404 to strangers rather than
+`[]`), accepts an optional `cursor=<created_at>|<analysis_id>` keyset cursor with no `total`,
+and filters every 50-row batch through `analysis_facts` so unreadable rows between readable
+ones are skipped while filling the requested `limit`. The detail read names the run group's dataset or custom benchmark. Every
 `/analyses` read sits behind the private cache boundary (`Cache-Control: private`), since one
 URL answers each user differently, and a page of analyses costs the same few queries
 however many rows it holds. The web

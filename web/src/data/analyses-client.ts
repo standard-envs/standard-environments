@@ -9,6 +9,7 @@ import {
   type ManifestEntry,
   type TaskFile,
 } from "./dataset-client";
+import { sourceField, type BenchmarkSource } from "./run-groups-client";
 
 /** What an analysis reads: a round, a run group, chosen jobs, saved reports or one event. */
 export const analysisTargetKindSchema = z.enum(["round", "run_group", "jobs", "comparison", "refinement", "event"]);
@@ -175,6 +176,18 @@ export function analysesKey(userId: string | undefined, target: AnalysisTarget) 
   return ["analyses", userId, "target", target] as const;
 }
 
+/** Cache key for one benchmark's full analysis history, sharing the `analyses` prefix for invalidation. */
+export function benchmarkAnalysesKey(userId: string | undefined, source: BenchmarkSource) {
+  return ["analyses", userId, "benchmark", source.kind, source.id] as const;
+}
+
+// Review (Gitar, PR 2954), shown invalid: FastAPI/Pydantic serializes `created_at` at full
+// microsecond precision (e.g. `2026-10-19T17:14:52.318661Z`), so no precision is truncated.
+/** Keyset cursor from the last item of a previous benchmark analyses page. */
+export function analysisCursor(entry: Pick<Analysis, "createdAt" | "analysisId">): string {
+  return `${entry.createdAt}|${entry.analysisId}`;
+}
+
 /** Whether *entry* analyzed *target* itself: a jobs list also holds analyses of larger
  *  job sets, and of other trial sets within these jobs. */
 export function analyzedTarget(entry: Analysis, target: AnalysisTarget): boolean {
@@ -247,6 +260,21 @@ export async function fetchAnalyses(
 ): Promise<Analysis[]> {
   const query = targetQuery(target);
   if (comparisons) query.set("comparisons", "true");
+  const wire = z.array(analysisWireSchema).parse(
+    await datasetJson(`/analyses?${query}`, signal),
+  );
+  return wire.map(analysisFromWire);
+}
+
+/** One page of round, run-group and jobs analyses belonging to *source*, newest first. */
+export async function fetchBenchmarkAnalyses(
+  source: BenchmarkSource,
+  options: { readonly limit?: number; readonly cursor?: string } = {},
+  signal?: AbortSignal,
+): Promise<Analysis[]> {
+  const query = new URLSearchParams(sourceField(source));
+  if (options.limit !== undefined) query.set("limit", String(options.limit));
+  if (options.cursor) query.set("cursor", options.cursor);
   const wire = z.array(analysisWireSchema).parse(
     await datasetJson(`/analyses?${query}`, signal),
   );

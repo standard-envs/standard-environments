@@ -3,12 +3,14 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   AnalysisActionError,
   AnalysisLaunchError,
+  analysisCursor,
   analyzedTarget,
   cancelAnalysis,
   deleteAnalysis,
   fetchAnalyses,
   fetchAnalysis,
   fetchAnalysisLaunchOptions,
+  fetchBenchmarkAnalyses,
   launchAnalysis,
   previewAnalysisDeletion,
   targetQuery,
@@ -71,6 +73,24 @@ it("reads a run's token counts, and none for an upload", async () => {
     { input: 1200, cachedInput: 800, output: 90 },
     null,
   ]);
+});
+
+it("lists benchmark analyses with dataset_id or custom_benchmark_id, limit and cursor", async () => {
+  const id = "0f6c8a32-2b41-4c55-9d7e-3a1f2e4b5c6d";
+  const first = wire({ target_kind: "jobs", round_id: null, round_revision: null, current_revision: null });
+  const fetch = vi.fn().mockImplementation(
+    async () => new Response(JSON.stringify([first]), { status: 200 }),
+  );
+  vi.stubGlobal("fetch", fetch);
+
+  const page = await fetchBenchmarkAnalyses({ kind: "custom", id }, { limit: 51 });
+  const cursor = analysisCursor(page[0]);
+  await fetchBenchmarkAnalyses({ kind: "dataset", id }, { limit: 51, cursor });
+
+  expect(fetch.mock.calls[0][0]).toBe(`/api/ge/analyses?custom_benchmark_id=${id}&limit=51`);
+  expect(fetch.mock.calls[1][0]).toBe(
+    `/api/ge/analyses?dataset_id=${id}&limit=51&cursor=${encodeURIComponent(cursor)}`,
+  );
 });
 
 it("names a jobs target once per job, and a launch posts the target alone", async () => {
