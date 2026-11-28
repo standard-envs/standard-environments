@@ -1,11 +1,6 @@
 """Disable JIT on the run_list_ask_* trigger functions.
 
-The 30 `run_list_ask_*` functions are AFTER INSERT/UPDATE/DELETE ... FOR EACH
-STATEMENT triggers. The read-only production EXPLAIN of the largest one
-(`run_list_ask_tasks`) measured a 125-250 ms JIT cost per statement (planning +
-execution, on minus off); a 10,000-task publish issues about ten statements per
-large table, so the function-level setting removes that per-statement cost
-without changing the database or cluster `jit` setting.
+The 30 functions are FOR EACH STATEMENT triggers; the production EXPLAIN measured 125-250 ms of JIT per statement.
 """
 
 from collections.abc import Sequence

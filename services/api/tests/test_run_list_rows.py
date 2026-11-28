@@ -2106,7 +2106,7 @@ async def test_the_joined_text_never_narrows_the_per_field_match(
 
 
 async def test_run_list_ask_functions_disable_jit(session):
-    """The function-level setting is what removes the measured per-statement JIT cost."""
+    """Every run_list_ask_* function carries the function-level jit=off setting."""
     rows = (
         await session.execute(
             sa.text(
