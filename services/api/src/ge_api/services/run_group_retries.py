@@ -1184,10 +1184,10 @@ async def _grades_newest_members(
     in the group's benchmark, whoever may run it; false if the name left it."""
     if group.custom_benchmark_id is None or not versions:
         return False  # a Library dataset has no benchmark to be newest in
-    # Review note: no reader filter. A newer member the reader cannot see only makes
-    # this false and is never named, like an older graded version or a removed task.
-    # A filtered read would claim "newest" untruly. Production, 2026-11-28 18:49Z: 0 of
-    # 370 custom-benchmark groups had a member their submitter could not see.
+    # Review note: no reader filter. A newer member the reader cannot see, a revoked
+    # share included, only makes this false and names nothing; a filtered read would
+    # claim "newest" untruly. Production, 2026-11-28 19:43Z: of 370 custom groups none
+    # had a submitter without benchmark read or an unseen member; no task share rows.
     rows = await session.execute(
         sa.select(Task.org, Task.name, sa.func.max(Task.version))
         .join(
