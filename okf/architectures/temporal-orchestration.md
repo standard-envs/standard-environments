@@ -231,8 +231,9 @@ looks at the execution once per `wake` signal with no timer of its own (`plugin-
 patch marker; the 30 s pause of older histories was deleted): the execution's `/Jobs.RunJob` audit entry on `ge-run-events`, the reconcile's
 execution listing, a status change on its `analyses` row or an access-changing write's
 `look_at` mark wakes it. Analysis deletion signals each deleted workflow after commit; its
-next activity read sees no row and ends the execution. If that signal fails, the five-minute
-`local-recovery` reconcile recovers it. It then retries finish with its secret intact until
+next activity read sees no row and ends the execution. If that signal fails, the next
+`local-recovery` reconcile (every `reconcile_interval_seconds`, never under 60 s, and every
+300 s when that is 0) recovers it. It then retries finish with its secret intact until
 hand-back and filing succeed, before deleting the secret
 (`okf/architectures/run-submission.md`). Staging
 heartbeats across both database transactions and its recording of inputs, with a one-minute

@@ -886,6 +886,10 @@ async def test_a_queued_run_a_revoke_skipped_is_refused_at_launch(
         return ProbeResult(ProbeVerdict.REJECTED, "401 authentication_error")
 
     monkeypatch.setattr(credentials_module, "probe_credential", reject)
+    wakes: list[None] = []
+    monkeypatch.setattr(
+        credentials_module, "wake_dispatcher", lambda: wakes.append(None)
+    )
     analysis_id = await _seed(sessions, store)
     async with sessions() as holder, holder.begin():
         held = await holder.get(Analysis, analysis_id, with_for_update=True)
@@ -902,6 +906,7 @@ async def test_a_queued_run_a_revoke_skipped_is_refused_at_launch(
         credential = await session.get(UserCredential, analysis.credential_id)
         assert analysis.status == AnalysisStatus.QUEUED
         assert credential.revoked_at is not None
+    assert len(wakes) == 1
     jobs, secrets = FakeJobs(), FakeSecrets()
     activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
 

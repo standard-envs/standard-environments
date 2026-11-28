@@ -1066,24 +1066,36 @@ worker stores it as the row's `due_at`. When the handle names none, a running ro
 lane whose `wait_reason` is `runner_image` gets `due_at` at `runner_image_started_at` plus
 `RUNNER_PREPARATION_DEADLINE` (45 minutes), or keeps an earlier future one
 (`service._preparation_due`), so a look fails the preparation even when nothing else wakes
-the row. Once that time has passed none is written, and a row waiting for a VM slot gets
-none. `RunHandle.placement_held` marks a phase holding no live Batch job, waiting for
-capacity or a runner image, including a zone hop that still carries
-its ended job's name until the next job exists; no event can wake such a phase, so the
-five-minute `local-recovery` reconcile retries one oldest held row per run group through
-`held_heads`. Until 2026-11-27 the 10 s batch status sweep did that. Capacity freed outside
-this system now reaches a held head within 300 s, and a sibling's release still wakes it at once.
+the row. One look judges that deadline once, against the time it began
+(`service._deadline_now`): a look that straddles it still writes it as `due_at`, and the
+next look fails the preparation. A look that has waited on a runner build, or on the registry
+read after one, judges by the clock instead, so a spent deadline fails the preparation in
+that look. A look that begins after the deadline writes none, and a row waiting for a VM slot gets none. A due time
+that passes during a look, before `_arm_poll` checks it, asks for a dispatcher pass, so the
+next look follows at once. One that passes after that check, or was already past when the
+look began (a spent budget while a Batch cancel is pending), asks for no pass; the next pass
+picks it up, at latest on the 30 s `dispatcher-wake` row.
+`RunHandle.placement_held` marks a phase holding no live Batch job, waiting for capacity or
+a runner image, including a zone hop that still carries its ended job's name until the next
+job exists; no event can wake such a phase, so each `local-recovery` reconcile pass
+retries one oldest held row per run group through `held_heads`. The 10 s batch status sweep
+did that until its schedule was removed. Capacity freed outside this system now reaches a
+held head within 300 s by default. A held sibling that places (`_arm_poll`) or ends (`finish`:
+cancelled, failed or out of hold time) still wakes it at once (`_wake_next_held`). The ended
+row's group is read from its execution, so a retry that has already taken its slot does not
+stop the wake.
 `PhaseRecord.events_seen` counts the status events `_merge_view` has read.
 `batch_views(external_refs)` reads the job each running handle names, by name and
 concurrently. `batch_look(external_ref, views)` then reports a job whose view shows events
 or a state its handle has not seen, or no job at all. The remote-lane reconcile wakes that
 job's row every `reconcile_interval_seconds` (300 s; `temporal-orchestration.md`,
-Schedules). The 10 s batch-status sweep schedule was removed on 2026-11-27; it did not run
-the Batch look. Production made 41,607 `GetJob` calls in the 24 h to 01:10Z that day from
-the remote-lane reconcile's running-row look. Batch publishes only state changes, so a status event that leaves the state
-unchanged (`QUOTA_CHECK`, or `RESOURCE_POOL_EXHAUSTED` on a lane without reserve-first) is
-found at the next reconcile pass: passes start every 300 s, a pass still running delays the
-next one, and `wake_due` then wakes the row. Such an event logs no
+Schedules). Until 2026-11-27 the batch status sweep also ran this look every 10 s, one
+`GetJob` per running row, and production made 41,607 `GetJob` calls in the 24 h to 01:10Z
+that day. The sweep's 10 s schedule is now removed too. Batch publishes only state changes,
+so a status event that leaves the state unchanged (`QUOTA_CHECK`, or
+`RESOURCE_POOL_EXHAUSTED` on a lane without reserve-first) is now found at the next
+reconcile pass instead of within 10 s: passes start every 300 s by default, a pass still running
+delays the next one, and `wake_due` then wakes the row. Such an event logs no
 `batch event missed`, since it sent no message to lose (`BatchLook.moved`). A stack with no
 `batch_events_subscription` (a laptop; the setting is production-only) finds every Batch
 change at the reconcile, live state moves included. In the 30 days to that date, none of

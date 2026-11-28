@@ -4703,7 +4703,8 @@ workflow is woken: the execution's `/Jobs.RunJob` audit entry on the `ge-run-eve
 listing of the job's executions (every `reconcile_interval_seconds`), a status change on the analysis row or an
 access-changing write's `look_at` mark. Deleting an analysis signals its exact workflow after
 commit; the next activity read sees the missing row and stops the execution. If the signal fails,
-the five-minute `local-recovery` reconcile finds the open workflow with no analysis row and signals it.
+the next `local-recovery` reconcile (every `reconcile_interval_seconds`, never under 60 s, and
+every 300 s when that is 0) finds the open workflow with no analysis row and signals it.
 The 10 s batch status sweep was removed on 2026-11-27. It cancels it
 once the analysis is no longer queued (cancelled, or already filed by another execution), then publishes credential rotations and files the
 result before revoking a gateway-routed run's key and deleting the secret. Retryable finish errors retain the per-run secret;

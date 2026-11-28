@@ -40,6 +40,7 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
+from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -869,12 +870,21 @@ def _held_image_group_of(job: JobSubmission) -> str:
     )
 
 
+#: The running look's start, so one look judges a preparation deadline once.
+_LOOK_BEGAN: ContextVar[datetime | None] = ContextVar("look_began", default=None)
+
+
+def _deadline_now() -> datetime:
+    """The time a preparation deadline is judged at: the look's start, else now."""
+    return _LOOK_BEGAN.get() or datetime.now(UTC)
+
+
 def _preparation_due(job: JobSubmission) -> datetime | None:
     """When a running row's runner-image wait expires, or an earlier time it already
-    waits for; None for a VM slot wait or a spent deadline, so no past time wakes it."""
+    waits for; None for a VM slot wait or a deadline spent when the look began."""
     if job.wait_reason != "runner_image" or job.runner_image_started_at is None:
         return None
-    now = datetime.now(UTC)
+    now = _deadline_now()
     expiry = job.runner_image_started_at + RUNNER_PREPARATION_DEADLINE
     if now >= expiry:
         return None
@@ -3206,10 +3216,7 @@ class JobService:
         """Preserve proof and its deadline while the selected pool is absent."""
         if job.runner_image_started_at is None:
             job.runner_image_started_at = datetime.now(UTC)
-        if (
-            datetime.now(UTC)
-            >= job.runner_image_started_at + RUNNER_PREPARATION_DEADLINE
-        ):
+        if _deadline_now() >= job.runner_image_started_at + RUNNER_PREPARATION_DEADLINE:
             raise RunnerPreparationFailed(
                 "selected runner policy unavailable for 45 minutes"
             )
@@ -3367,7 +3374,7 @@ class JobService:
         if job.runner_image_started_at is None:
             job.runner_image_started_at = datetime.now(UTC)
         deadline = job.runner_image_started_at + RUNNER_PREPARATION_DEADLINE
-        if datetime.now(UTC) >= deadline:
+        if _deadline_now() >= deadline:
             # Review (CodeRabbit, PR 1150): no credential allowlist is needed; the
             # registry reasons that reach here name exception types and HTTP statuses,
             # never token values (registry.py `_bearer`/`_head`), and shape_scrub
@@ -3436,6 +3443,8 @@ class JobService:
                 isinstance(exc.cause, TemporalTimeoutError)
                 and exc.cause.type is TimeoutType.START_TO_CLOSE
             ):
+                # Review note: not `_deadline_now()` here or below; after a build wait
+                # the raise records the failure in this look, so no wake is lost.
                 if datetime.now(UTC) >= deadline:
                     raise RunnerPreparationFailed(
                         "runner image preparation exceeded 45 minutes: "
@@ -7350,9 +7359,13 @@ class JobService:
         """One status look at a launched runtime; True while it is still running.
         With *arm*, records its next deadline and capacity hold, rows to wake go to
         *woken*, and a finished run is left to `job_terminalize`."""
-        running, handle = await self._poll_once(job_id, run_id, finish=not arm)
-        if running and arm:
-            await self._arm_poll(job_id, run_id, handle, woken)
+        began = _LOOK_BEGAN.set(datetime.now(UTC))
+        try:
+            running, handle = await self._poll_once(job_id, run_id, finish=not arm)
+            if running and arm:
+                await self._arm_poll(job_id, run_id, handle, woken)
+        finally:
+            _LOOK_BEGAN.reset(began)
         return running
 
     async def _arm_poll(
@@ -7376,21 +7389,30 @@ class JobService:
                 await session.commit()
                 return
             row.due_at = handle.next_look_at or _preparation_due(row)
+            # Review note: not `due_at <= now`, a busy loop while a Batch cancel pends.
+            # A due time passing after this check waits for the 30 s `dispatcher-wake`.
+            if row.due_at and _deadline_now() <= row.due_at <= datetime.now(UTC):
+                wake_dispatcher_on_commit(session.sync_session)
             released = row.placement_held_at is not None and not handle.placement_held
             if handle.placement_held:
                 row.placement_held_at = row.placement_held_at or datetime.now(UTC)
             else:
                 row.placement_held_at = None
             await session.flush()
-            if released and (head := await self._next_held(session, job_id)):
-                await session.execute(
-                    sa.update(JobSubmission)
-                    .where(JobSubmission.job_id == head)
-                    .values(look_at=sa.func.now())
-                )
-                if woken is not None:
-                    woken.append(head)
+            head = await self._wake_next_held(session, job_id) if released else None
+            if head and woken is not None:
+                woken.append(head)
             await session.commit()
+
+    async def _wake_next_held(self, session: AsyncSession, job_id: UUID) -> UUID | None:
+        """Mark the next held row of *job_id*'s run group for a look, and name it."""
+        if head := await self._next_held(session, job_id):
+            await session.execute(
+                sa.update(JobSubmission)
+                .where(JobSubmission.job_id == head)
+                .values(look_at=sa.func.now())
+            )
+        return head
 
     def _held_rows(self, group: sa.ColumnElement[UUID]) -> sa.Select[tuple[UUID]]:
         """This deployment's running rows that hold no provider job, with *group*."""
@@ -7419,25 +7441,17 @@ class JobService:
         return sa.func.coalesce(RunGroupAttemptSlot.group_id, JobSubmission.job_id)
 
     async def _next_held(self, session: AsyncSession, job_id: UUID) -> UUID | None:
-        """The oldest held row in *job_id*'s run group, other than itself."""
+        """The oldest held row of the run group *job_id* ran in, other than itself."""
         group = self._held_group()
+        # The execution, not the slot's current one: a retry may have taken the slot.
         key = await session.scalar(
-            sa.select(group)
-            .select_from(JobSubmission)
-            .outerjoin(
-                RunGroupAttemptCurrentExecution,
-                RunGroupAttemptCurrentExecution.job_id == JobSubmission.job_id,
-            )
-            .outerjoin(
-                RunGroupAttemptSlot,
-                RunGroupAttemptSlot.slot_id == RunGroupAttemptCurrentExecution.slot_id,
-            )
-            .where(JobSubmission.job_id == job_id)
+            sa.select(RunGroupAttemptExecution.group_id)
+            .where(RunGroupAttemptExecution.job_id == job_id)
             .limit(1)
         )
         return await session.scalar(
             self._held_rows(group)
-            .where(group == key, JobSubmission.job_id != job_id)
+            .where(group == (key or job_id), JobSubmission.job_id != job_id)
             .order_by(JobSubmission.placement_held_at, JobSubmission.submitted_at)
             .limit(1)
         )
@@ -7840,6 +7854,10 @@ class JobService:
             # Before the copies below, so a long trace walk never holds a live key.
             await self._revoke_judge_route(session, job_id)
             await self._ask_for_job_routes(session, row)
+            if row.placement_held_at is not None and await self._wake_next_held(
+                session, job_id
+            ):
+                wake_dispatcher_on_commit(session.sync_session)
             await session.commit()
             # A regrade that ended any way may release the slot it held, which the
             # scheduler decides for it; every agent run also carries `replace`.

@@ -617,6 +617,7 @@ async def test_finish_survives_review_selection_failure(monkeypatch, caplog):
         workflow_run_id="finished-run",
         status=RunStatus.SUCCEEDED,
         retry_of_trial_id=None,
+        placement_held_at=None,
     )
 
     @asynccontextmanager

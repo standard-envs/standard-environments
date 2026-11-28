@@ -582,7 +582,7 @@ class JobSubmission(Base):
     #: The owning workflow's own next due time (a backoff or retry); only it writes it.
     due_at: Mapped[datetime | None] = mapped_column(Timestamp)
     #: Running but holding no provider job: since when it waits for capacity. The
-    #: oldest such row of each run group is the one the batch sweep retries.
+    #: reconcile retries a group's oldest; one that places or ends wakes the next.
     placement_held_at: Mapped[datetime | None] = mapped_column(Timestamp)
     #: Queued and waiting on a registry, Temporal or worker policy: since when. The
     #: oldest row per identity and exact digest (or unpinned group) is retried.

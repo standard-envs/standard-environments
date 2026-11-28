@@ -6,6 +6,7 @@ from __future__ import annotations
 import itertools
 import logging
 import re
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,18 +16,27 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from harbor_fixtures import job_result
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from temporalio.exceptions import ApplicationError
+from test_job_submission import CollectCountingRunner, make_service
 from test_look_at import _Client
 from test_run_group_concurrency import _seed_capped_group
 
-from ge_api.db.tables import Analysis, JobSubmission, RunGroupJob
+from ge_api.db.tables import (
+    Analysis,
+    JobSubmission,
+    RunGroupAttemptCurrentExecution,
+    RunGroupAttemptExecution,
+    RunGroupJob,
+)
 from ge_api.services import pass_timing
 from ge_core.adapters.gcp_batch_runner import ReconcileReport
 from ge_core.config import TemporalSettings
 from ge_core.gcp_batch.handle import BatchPhase, GcpBatchHandle
 from ge_core.gcp_batch.testing import Harness, batch_settings
 from ge_core.ports.runner import RunHandle, RunStatus
+from ge_worker import service as service_module
 from ge_worker.activities import JobActivities, job_workflow_id
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
@@ -138,6 +148,105 @@ async def test_a_head_that_places_wakes_the_next_held_row_of_its_group(
     assert (await _row(session, held.alone.job_id)).look_at is None
     heads = await _service(session).held_heads()
     assert sorted(heads) == sorted([held.second.job_id, held.alone.job_id])
+
+
+@pytest.fixture
+async def ending(
+    session: AsyncSession, users: dict[str, str], bundle_storage: Any, tmp_path: Path
+) -> SimpleNamespace:
+    """A group's two held rows over the whole service, for the older one to end."""
+    runner = CollectCountingRunner(job_result([]))
+    service = make_service(
+        session, runner, data_dir=tmp_path / "data", storage=bundle_storage
+    )
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    _group, (older, newer, _) = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=3, count=3
+    )
+    now = datetime.now(UTC)
+    harness = Harness(tmp_path)
+    for job, minutes in ((older, 5), (newer, 2)):
+        _running(job, now - timedelta(minutes=minutes))
+        job.deployment = service.deployment
+        handle = await harness.launch(harness.spec(job.job_id))
+        job.external_ref = handle.external_ref
+    await session.commit()
+    # The look_at trigger marked the seed writes; every row starts unmarked.
+    await session.execute(sa.update(JobSubmission).values(look_at=None))
+    await session.commit()
+    return SimpleNamespace(service=service, runner=runner, older=older, newer=newer)
+
+
+async def _end(session: AsyncSession, case: SimpleNamespace, how: str) -> None:
+    """End the older row by the workflow's own steps, up to its `finish`."""
+    job_id = case.older.job_id
+    if how == "cancelled":
+        case.older.cancel_requested_at = datetime.now(UTC)
+        await session.commit()
+        await case.service.cancel(job_id, RUN)
+    else:
+        case.runner.status_value = RunStatus.FAILED
+        await case.service.poll_once(job_id, RUN, arm=True, woken=[])
+    await case.service.terminalize(job_id, RUN)
+
+
+@pytest.mark.parametrize("held", [True, False], ids=["held", "placed"])
+@pytest.mark.parametrize("how", ["cancelled", "failed"])
+async def test_a_held_row_that_ends_wakes_the_next_held_row_of_its_group(
+    session: AsyncSession,
+    ending: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    how: str,
+    held: bool,
+) -> None:
+    """A held row's cancel or failure wakes the next held row; a placed row's not."""
+    if not held:
+        ending.older.placement_held_at = None
+        await session.commit()
+    await _end(session, ending, how)
+    wakes: list[object] = []
+    monkeypatch.setattr(service_module, "wake_dispatcher_on_commit", wakes.append)
+    await ending.service.finish(ending.older.job_id, RUN)
+    assert (await _row(session, ending.older.job_id)).status.value == how
+    assert ((await _row(session, ending.newer.job_id)).look_at is not None) is held
+    assert bool(wakes) is held
+
+
+async def test_a_retry_that_takes_the_slot_first_leaves_the_next_held_row_its_wake(
+    session: AsyncSession, ending: SimpleNamespace
+) -> None:
+    """The next held row wakes though a retry took the slot before `finish`."""
+    await _end(session, ending, "failed")
+    execution = (
+        await session.scalars(
+            sa.select(RunGroupAttemptExecution).where(
+                RunGroupAttemptExecution.job_id == ending.older.job_id
+            )
+        )
+    ).one()
+    retry = _ungrouped()
+    session.add(retry)
+    await session.flush()
+    session.add(
+        RunGroupAttemptExecution(
+            slot_id=execution.slot_id,
+            attempt_number=1,
+            group_id=execution.group_id,
+            task_id=execution.task_id,
+            job_id=retry.job_id,
+            predecessor_attempt_number=0,
+            predecessor_job_id=ending.older.job_id,
+        )
+    )
+    await session.flush()
+    await session.execute(
+        sa.update(RunGroupAttemptCurrentExecution)
+        .where(RunGroupAttemptCurrentExecution.slot_id == execution.slot_id)
+        .values(attempt_number=1, job_id=retry.job_id)
+    )
+    await session.commit()
+    await ending.service.finish(ending.older.job_id, RUN)
+    assert (await _row(session, ending.newer.job_id)).look_at is not None
 
 
 async def test_a_held_row_keeps_its_hold_time_and_records_its_ceiling(
