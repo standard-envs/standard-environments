@@ -231,3 +231,32 @@ it("keeps a controller's visible detail on screen during a plain live refetch", 
   expect(screen.getByText("acme/fix-login")).toBeVisible();
   expect(screen.getByRole("button", { name: "Pause group" })).toBeVisible();
 });
+
+it("drops stale detail for a non-controller when the Zero list row flips to withheld with no refetch", async () => {
+  installFakeEventSource();
+  let currentRows = [zeroSummary({ submitted_by: "someone-else" })];
+  vi.spyOn(zeroReads, "useZeroRunGroupList").mockImplementation(() => currentRows);
+  const fetch = vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
+      return Promise.resolve(json(groupWire({ dataset_id: null, custom_benchmark_id: SOURCE.id, submitted_by: "someone-else" })));
+    }
+    return Promise.resolve(json({}));
+  });
+  vi.stubGlobal("fetch", fetch);
+  const { Wrapper } = liveWrapper();
+  const rendered = render(<Wrapper><RunGroupsTable devUserId={VIEWER} source={SOURCE} initialGroupId={GROUP_ID} /></Wrapper>);
+  expect(await screen.findByText("acme/fix-login")).toBeVisible();
+  const detailCallsBeforeFlip = fetch.mock.calls.filter(([input]) => String(input) === apiUrl(`/run-groups/${GROUP_ID}`)).length;
+  expect(detailCallsBeforeFlip).toBe(1);
+
+  currentRows = [zeroSummary({ submitted_by: "someone-else", trial_data_visible: false })];
+  await act(async () => {
+    rendered.rerender(<Wrapper><RunGroupsTable devUserId={VIEWER} source={SOURCE} initialGroupId={GROUP_ID} /></Wrapper>);
+  });
+
+  expect(screen.queryByText("acme/fix-login")).toBeNull();
+  expect(screen.queryByText("4 of 24 attempts complete")).toBeNull();
+  expect(screen.getByLabelText("Run group details withheld")).toBeInTheDocument();
+  expect(fetch.mock.calls.filter(([input]) => String(input) === apiUrl(`/run-groups/${GROUP_ID}`))).toHaveLength(1);
+});
