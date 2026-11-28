@@ -95,7 +95,7 @@ GE development uses a dedicated Cloud SQL PostgreSQL 18 instance named
 `ge-dev-pg`. LiteLLM keeps a different instance. Terraform core is pinned at exactly 1.16.4 (`required_version`), installed from `mise.lock`; `make` and `mise run` use that binary, never PATH's. Future production gets a
 third, new regional instance; no database is renamed or promoted across these
 trust and lifecycle boundaries.
-An Alembic migration installs `pg_stat_statements` in `query_stats` only when it is absent and `pg_settings` exposes it in `shared_preload_libraries`; an existing installation stays in its schema, and the migration grants no read access.
+An Alembic migration installs `pg_stat_statements` in `query_stats` only when it is absent and `pg_stat_statements.track` is visible; an existing installation stays in its schema, and the migration grants no read access.
 
 The database carries compact control-plane state. Task archives, run outputs,
 and other large immutable artifacts remain in CAS/GCS. The measured local GE

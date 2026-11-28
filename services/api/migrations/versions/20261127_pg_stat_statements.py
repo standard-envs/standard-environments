@@ -26,16 +26,12 @@ def upgrade() -> None:
                     RAISE NOTICE 'pg_stat_statements already exists in schema %',
                         installed_schema;
                 END IF;
-            ELSIF EXISTS (
-                SELECT 1
-                FROM pg_settings s,
-                     unnest(string_to_array(s.setting, ',')) AS libraries(name)
-                WHERE s.name = 'shared_preload_libraries'
-                  AND btrim(libraries.name, ' "') = 'pg_stat_statements'
-            ) THEN
+            ELSIF current_setting('pg_stat_statements.track', true) IS NOT NULL THEN
                 CREATE SCHEMA IF NOT EXISTS query_stats;
                 CREATE EXTENSION IF NOT EXISTS pg_stat_statements
                     WITH SCHEMA query_stats;
+            ELSE
+                RAISE NOTICE 'pg_stat_statements library is not loaded; skipping';
             END IF;
         END
         $$

@@ -244,10 +244,10 @@ def test_schema_matches_models(migrated_database: str) -> None:
     command.check(_alembic_config(migrated_database))
 
 
-def test_statement_statistics_migration_without_visible_preload(
+def test_statement_statistics_migration_without_loaded_library(
     migrated_database: str,
 ) -> None:
-    """An unpreloaded local server upgrades and downgrades without the extension."""
+    """A server without the library upgrades and downgrades without the extension."""
     config = _alembic_config(migrated_database)
     engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
 
@@ -268,13 +268,10 @@ def test_statement_statistics_migration_without_visible_preload(
     try:
         with engine.connect() as connection:
             setting = connection.scalar(
-                sa.text(
-                    "SELECT setting FROM pg_settings "
-                    "WHERE name = 'shared_preload_libraries'"
-                )
+                sa.text("SELECT current_setting('pg_stat_statements.track', true)")
             )
-        if setting and "pg_stat_statements" in setting:
-            pytest.skip("this test exercises a server without a visible preload")
+        if setting is not None:
+            pytest.skip("this test exercises a server without the library setting")
         assert state() == (False, False, "a42c9d3b761e")
         with engine.begin() as connection:
             connection.execute(sa.text("CREATE SCHEMA query_stats"))
@@ -283,6 +280,62 @@ def test_statement_statistics_migration_without_visible_preload(
         assert state() == (False, False, "8a4841b9ac79")
         command.upgrade(config, "head")
         assert state() == (False, False, "a42c9d3b761e")
+    finally:
+        try:
+            command.upgrade(config, "head")
+        finally:
+            engine.dispose()
+
+
+def test_statement_statistics_gate_uses_library_setting(
+    migrated_database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A visible library setting reaches the extension install under local ge."""
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    try:
+        with engine.connect() as connection:
+            if (
+                connection.scalar(
+                    sa.text("SELECT current_setting('pg_stat_statements.track', true)")
+                )
+                is not None
+            ):
+                pytest.skip("this test requires the library setting to be absent")
+            if (
+                connection.scalar(
+                    sa.text(
+                        "SELECT setting FROM pg_settings "
+                        "WHERE name = 'shared_preload_libraries'"
+                    )
+                )
+                is not None
+            ):
+                pytest.skip("this test requires the preload setting to be hidden")
+        command.downgrade(config, "8a4841b9ac79")
+        with monkeypatch.context() as environment:
+            environment.setenv("PGOPTIONS", "-c pg_stat_statements.track=top")
+            probe = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+            try:
+                with probe.connect() as connection:
+                    assert (
+                        connection.scalar(
+                            sa.text(
+                                "SELECT current_setting('pg_stat_statements.track', true)"
+                            )
+                        )
+                        == "top"
+                    )
+            finally:
+                probe.dispose()
+            with pytest.raises(
+                sa.exc.DBAPIError, match="permission denied to create extension"
+            ):
+                command.upgrade(config, "head")
+        with engine.connect() as connection:
+            assert connection.scalar(
+                sa.text("SELECT version_num FROM alembic_version")
+            ) == ("8a4841b9ac79")
     finally:
         try:
             command.upgrade(config, "head")
