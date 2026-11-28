@@ -2,6 +2,8 @@
 down from every shared run granted."""
 
 import json
+import re
+from collections.abc import Iterator
 from datetime import UTC, datetime
 
 import pytest
@@ -23,8 +25,12 @@ from ge_api.db.tables import (
     Trial,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+from ge_api.services import run_list_rows as stored
 from ge_api.services.benchmark_access import shared_group, shared_job
+from ge_api.services.run_list_reads import read_runs
+from ge_api.services.runs import RunFilters
 from ge_api.services.task_access import visible_to
+from ge_api.testing import statement_log, worker_sessions
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
@@ -266,3 +272,32 @@ async def test_one_job_is_checked_without_walking_every_shared_run(session, user
     # Each walk's rows: retry 2, its retry 3, regrade 2, the changed version 1, the
     # job under it 2, the legacy pair 2 and 1, the unshared run's retry 2.
     assert 0 < await _walked(session, count.where(readable)) <= 15
+
+
+def _execution_lookups(statement: str) -> Iterator[str]:
+    """Each subquery of *statement* that looks a job up among slot executions."""
+    opening = r"\(SELECT 1\s+FROM run_group_attempt_executions\b"
+    for match in re.finditer(opening, statement):
+        depth = 0
+        for end in range(match.start(), len(statement)):
+            depth += {"(": 1, ")": -1}.get(statement[end], 0)
+            if not depth:
+                yield statement[match.start() : end + 1]
+                break
+
+
+async def test_a_list_read_looks_up_slot_executions_without_reading_tasks(
+    session, users
+):
+    """The walk carries the version rule, so no execution lookup in a reader's run
+    list repeats the task visibility rule."""
+    await _lineage(session)
+    await stored.record_built_shape(session)
+    await session.commit()
+    await stored.drain_run_asks(worker_sessions(session))
+    with statement_log(session) as statements:
+        await read_runs(session, READER, RunFilters(), limit=50, offset=0)
+    assert any("FROM run_list_rows" in text for text in statements)
+    lookups = [found for text in statements for found in _execution_lookups(text)]
+    assert lookups
+    assert not [found for found in lookups if re.search(r"\bFROM tasks\b", found)]

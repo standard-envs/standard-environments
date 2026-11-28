@@ -82,3 +82,17 @@
   status: pass
   method: "Round 4 (2026-11-28): wrote the paragraph on which reader gets a cross-version job's task id from slot_version_readable (benchmark_access.py), the children query in _run_group_reads, list_run_group_attempt_execution_history, withhold_trial_derived_data and _group_list_audience, against the cases in test_run_group_summaries.py. The rest of the note was not re-read."
   details: "A child's current_job_task_id and a lineage job_task_id are null for a reader who cannot view that version; a stored row checks its group's list audience; a withheld row drops the child's id and keeps current_job_id."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/worktree-regrade-latest-version"
+  at: "2026-11-28T11:43:01.039447Z"
+  kind: reread
+  status: pass
+  method: "Round 6 (2026-11-28): reread the one changed paragraph of each note against benchmark_access._in_shared_run, shared_job and slot_version_readable, the writers of run_group_attempt_executions (services/run_groups.py, services/run_group_retries.py, migrations 154 and 155) and test_benchmark_sharing_group_version_pins.py. The rest of both notes was not re-read."
+  details: "_in_shared_run counts a slot's job only on the slot's own version and no longer renders the task visibility rule; a job on another version is shared through shared_job's lineage walk, which asks for read access to that version."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/worktree-regrade-latest-version"
+  at: "2026-11-28T11:43:01.039447Z"
+  kind: reread
+  status: pass
+  method: "Round 6 (2026-11-28): reread the one changed paragraph of each note against benchmark_access._in_shared_run, shared_job and slot_version_readable, the writers of run_group_attempt_executions (services/run_groups.py, services/run_group_retries.py, migrations 154 and 155) and test_benchmark_sharing_group_version_pins.py. The rest of both notes was not re-read."
+  details: "_in_shared_run counts a slot's job only on the slot's own version and no longer renders the task visibility rule; a job on another version is shared through shared_job's lineage walk, which asks for read access to that version."

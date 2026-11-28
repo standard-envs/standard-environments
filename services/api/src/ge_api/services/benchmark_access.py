@@ -246,17 +246,24 @@ def slot_version_readable(
     return sa.or_(job_task_id.is_not_distinct_from(slot_task_id), viewable)
 
 
-def _in_shared_run(
-    principal: Principal | None, shared: Any, job_id: Any
-) -> sa.ColumnElement[bool]:
-    """Whether a run in `shared` launched this job or holds it as a replacement; on
-    a version other than its slot's, the principal must also see that version."""
+#: A job's version for `_in_shared_run`, aliased once: a join to a per-call ORM alias
+#: added 128 MB to the peak of one `test_run_list_pages.py` test (2026-11-28).
+_JOB_VERSION = sa.table(
+    JobSubmission.__tablename__,
+    sa.column("job_id", JobSubmission.job_id.type),
+    sa.column("task_id", JobSubmission.task_id.type),
+).alias("job_version")
+
+
+def _in_shared_run(shared: Any, job_id: Any) -> sa.ColumnElement[bool]:
+    """Whether a run in `shared` launched this job or holds it as a replacement on
+    its slot's own version."""
     member, execution = aliased(RunGroupJob), aliased(RunGroupAttemptExecution)
-    ran = aliased(JobSubmission)
     readable = sa.select(shared.c.group_id)
-    # Review finding (no benchmark context here) shown invalid: `shared_job`'s walk
-    # passes it in `readable_task`, and every regrade onto another version names the
-    # job or trial it came from, so the walk reaches that slot's own run.
+    # Review finding (no benchmark context here) shown invalid: only a slot's own
+    # version counts, with no `visible_to`. A regrade onto another version names its
+    # source job or trial, and `shared_job`'s walk takes that step only if
+    # `readable_task`, which holds the benchmark context, sees the newer version.
     return sa.or_(
         sa.select(1)
         .where(member.job_id == job_id, member.group_id.in_(readable))
@@ -264,13 +271,13 @@ def _in_shared_run(
         .exists(),
         sa.select(1)
         .select_from(execution)
-        .join(ran, ran.job_id == execution.job_id)
+        .join(_JOB_VERSION, _JOB_VERSION.c.job_id == execution.job_id)
         .where(
             execution.job_id == job_id,
             execution.group_id.in_(readable),
-            slot_version_readable(principal, ran.task_id, execution.task_id),
+            _JOB_VERSION.c.task_id == execution.task_id,
         )
-        .correlate_except(execution, ran)
+        .correlate_except(execution, _JOB_VERSION)
         .exists(),
     )
 
@@ -351,13 +358,13 @@ def shared_job(
             ),
             sa.select(1)
             .select_from(chain)
-            .where(_in_shared_run(principal, shared, chain.c.job_id))
+            .where(_in_shared_run(shared, chain.c.job_id))
             .exists(),
         )
         .correlate_except(start)
         .exists()
     )
-    return sa.or_(_in_shared_run(principal, shared, job_id), descends)
+    return sa.or_(_in_shared_run(shared, job_id), descends)
 
 
 async def may_read_shared_group(

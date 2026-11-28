@@ -3750,8 +3750,9 @@ execution with no `job_task_id`. The runs table opens a job that names no task f
 list, found by job id, because a task page refuses another task's job.
 
 A job on a task other than its slot's names it only to a reader who can view that version, on
-Docker, GKE and GCP Batch alike (`benchmark_access.slot_version_readable`, the rule
-`shared_job` walks with, 2026-11-28). The group's REST detail checks the reader for a child's
+Docker, GKE and GCP Batch alike (`benchmark_access.slot_version_readable`; the
+shared-job check reaches such a job only through the lineage walk of `shared_job`,
+2026-11-28). The group's REST detail checks the reader for a child's
 `current_job_task_id`, and the execution lineage for its `job_task_id`. A stored row is read
 with no principal, so it checks the group's list audience (`_group_list_audience`): an
 operator for a dataset group, the benchmark's own audience for a custom one. An owner-only
