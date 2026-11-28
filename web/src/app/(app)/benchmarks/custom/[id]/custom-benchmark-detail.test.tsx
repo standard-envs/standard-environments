@@ -2560,7 +2560,7 @@ it("hides refused benchmark detail while members are still refreshing", /** A me
   try {
     await act(/** Keep the member refresh in flight through the notice. */ async () => { void client.refetchQueries(memberQuery); });
     expect(client.isFetching(memberQuery)).toBe(1);
-    detail.mockRejectedValue(new customBenchmarksApi.CustomBenchmarkRequestError("Benchmark access refused", 403));
+    detail.mockRejectedValue(new customBenchmarksApi.CustomBenchmarkRequestError("Benchmark not found", 404));
     await act(/** Deliver the recipient's own share removal notice. */ async () => {
       emitChange([`comparison_definition:${BENCHMARK_ID}:${recipient}`]);
     });
@@ -2569,7 +2569,7 @@ it("hides refused benchmark detail while members are still refreshing", /** A me
       table: screen.queryByRole("table", table) !== null,
       tasksTab: screen.queryByRole("tab", tasksTab) !== null,
     }, "REFUSAL_HIDES_CONTENT_WHILE_MEMBERS_PENDING").toEqual({ table: false, tasksTab: false }));
-    expect(screen.getByRole("alert")).toHaveTextContent("Benchmark access refused");
+    expect(screen.getByRole("alert")).toHaveTextContent("Benchmark not found");
     expect(client.isFetching(memberQuery)).toBe(1);
   } finally {
     await act(/** Release the held response after the immediate refusal check. */ async () => heldMembers.resolve(memberPage));
