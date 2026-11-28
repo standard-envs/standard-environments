@@ -76,24 +76,33 @@ class VerifyingReader(io.RawIOBase):
     def readinto(self, target: bytearray | memoryview) -> int:  # type: ignore[override]
         """Fill *target* from the next fetched chunk; 0 means verified end of stream."""
         if not self._buffer:
-            if self._offset >= self._size:
-                self._finish()
-                return 0
-            end = min(self._offset + self._chunk, self._size)
-            data = self._fetch(self._offset, end - 1)
-            if not data:
-                raise CorruptObject(f"object ended early for {self._digest}")
-            self._offset += len(data)
-            if self._offset > self._size:
-                raise CorruptObject(
-                    f"object is larger than recorded for {self._digest}"
-                )
-            self._hasher.update(data)
-            self._buffer = data
+            self._buffer = self._fetch_next()
         count = min(len(target), len(self._buffer))
         target[:count] = self._buffer[:count]
         self._buffer = self._buffer[count:]
         return count
+
+    def verify_next_chunk(self) -> bool:
+        """Hash and discard one range. False means the object verified at EOF."""
+        if self.closed:
+            raise ValueError("I/O operation on closed file")
+        self._buffer = b""
+        return bool(self._fetch_next())
+
+    def _fetch_next(self) -> bytes:
+        """Hash the next range and return it, or verify at the end."""
+        if self._offset >= self._size:
+            self._finish()
+            return b""
+        end = min(self._offset + self._chunk, self._size)
+        data = self._fetch(self._offset, end - 1)
+        if not data:
+            raise CorruptObject(f"object ended early for {self._digest}")
+        self._offset += len(data)
+        if self._offset > self._size:
+            raise CorruptObject(f"object is larger than recorded for {self._digest}")
+        self._hasher.update(data)
+        return data
 
     def _finish(self) -> None:
         """Verify the whole stream once, at its end."""

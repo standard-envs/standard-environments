@@ -139,6 +139,7 @@ class _VersionedStorage(_MeasuredStorage):
     generation_namespace = "gcs://isolated-fixture/sha256"
 
     def __init__(self, root: Path) -> None:
+        """Track media opens and explicit replacements in one CAS directory."""
         super().__init__(root)
         self.generations: dict[str, int] = {}
         self.generation_reads: list[tuple[str, int]] = []
@@ -146,6 +147,7 @@ class _VersionedStorage(_MeasuredStorage):
     async def object_generations(
         self, expected_sizes: Mapping[str, int]
     ) -> dict[str, int] | None:
+        """Return the live generation of each existing, correctly sized object."""
         try:
             for digest, size in expected_sizes.items():
                 if await self.stat(digest) != size:
@@ -157,6 +159,7 @@ class _VersionedStorage(_MeasuredStorage):
     def open_generation_reader(
         self, digest: str, *, expected_size: int, generation: int
     ) -> BinaryIO:
+        """Record and open the requested generation."""
         assert generation == self.generations.get(digest, 1)
         self.generation_reads.append((digest, expected_size))
         return self.open_reader(digest, expected_size=expected_size)
@@ -319,6 +322,7 @@ async def test_sparse_publication_reuses_only_proven_live_generations(
     scope = session_scope_for(session)
 
     async def publish(*, replay: bool = False) -> ImportReport:
+        """Run the real import with the stored predecessor decision."""
         if replay:
             await session.refresh(run)
         wrapper = PredecessorCheckingPublisher(
@@ -361,9 +365,12 @@ async def test_concurrent_generation_proofs_insert_one_empty_object_row(
     barrier = asyncio.Barrier(2)
 
     class ConcurrentStorage(_VersionedStorage):
+        """Synchronize cold readers just before they can insert proofs."""
+
         async def object_generations(
             self, expected_sizes: Mapping[str, int]
         ) -> dict[str, int] | None:
+            """Wait at the live recheck until both attempts have read the object."""
             if self.generation_reads:
                 # Neither check can insert until both have observed a cache miss.
                 await barrier.wait()

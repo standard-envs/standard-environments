@@ -979,6 +979,7 @@ class GcsStorage:
         blob = self._bucket.blob(_key_for(digest))
 
         def fetch(start: int, end: int) -> bytes:
+            """Make one conditional request and propagate transport errors."""
             try:
                 return blob.download_as_bytes(
                     start=start,
@@ -1238,7 +1239,7 @@ class GcsStorage:
     async def object_generations(
         self, expected_sizes: Mapping[str, int]
     ) -> dict[str, int] | None:
-        """Check live metadata in exact-key batches without downloading objects."""
+        """Check live metadata once per exact-key batch without downloading objects."""
         generations: dict[str, int] = {}
         for group in batched(expected_sizes, _GCS_BATCH_SIZE):
             async with self._operations:

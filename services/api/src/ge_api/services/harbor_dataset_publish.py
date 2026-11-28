@@ -1141,6 +1141,7 @@ class PostgresDatasetPublisher:
         end_pass()
 
     async def _check_sparse_objects(self, validated: ValidatedDatasetImport) -> bool:
+        """Check inventory presence and size, then verify every carried digest."""
         sizes = {
             record.digest: record.size_bytes for record in validated.manifest.objects
         }

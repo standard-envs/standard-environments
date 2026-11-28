@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Mapping
+from contextlib import ExitStack
 from functools import partial
 from itertools import batched
 from typing import TYPE_CHECKING, BinaryIO
@@ -13,19 +15,27 @@ from sqlalchemy.dialects.postgresql import insert
 from ge_api.db.tables.canonical_datasets import DatasetCasGenerationProof
 from ge_api.services.harbor_dataset_import import _offload
 from ge_core.ports.storage import GenerationVerifiedStorage
-from ge_core.storage_stream import STREAM_CHUNK_BYTES
+from ge_core.storage_stream import STREAM_CHUNK_BYTES, VerifyingReader
 
 if TYPE_CHECKING:
     from ge_api.services.harbor_dataset_publish import SessionScope
 
 # Below the asyncpg bind-count limit for the two-column IN predicate and inserts.
 _PROOF_BATCH_SIZE = 1_000
+_VERIFY_CONCURRENCY = 16
 
 
 async def verify_reader(open_reader: Callable[[], BinaryIO]) -> None:
     """Drain a verified stream without buffering the payload or abandoning a range."""
-    with await _offload(open_reader) as reader:
-        while await _offload(lambda: reader.read(STREAM_CHUNK_BYTES)):
+    with ExitStack() as opened:
+        # Register close in the worker so cancellation cannot drop the reader.
+        reader = await _offload(lambda: opened.enter_context(open_reader()))
+        next_chunk: Callable[[], bool | bytes]
+        if isinstance(reader, VerifyingReader):
+            next_chunk = reader.verify_next_chunk
+        else:
+            next_chunk = partial(reader.read, STREAM_CHUNK_BYTES)
+        while await _offload(next_chunk):
             pass
 
 
@@ -60,15 +70,24 @@ async def verify_carried_generations(
     if not missing:
         return True
 
-    for digest, generation in missing:
-        await verify_reader(
-            partial(
-                storage.open_generation_reader,
-                digest,
-                expected_size=expected_sizes[digest],
-                generation=generation,
-            )
-        )
+    for batch in batched(missing, _VERIFY_CONCURRENCY):
+        try:
+            async with asyncio.TaskGroup() as group:
+                for digest, generation in batch:
+                    group.create_task(
+                        verify_reader(
+                            partial(
+                                storage.open_generation_reader,
+                                digest,
+                                expected_size=expected_sizes[digest],
+                                generation=generation,
+                            )
+                        )
+                    )
+        except ExceptionGroup as errors:
+            # TaskGroup has cancelled and joined siblings. Keep the failure's type
+            # so the publisher can distinguish corruption from a provider failure.
+            raise errors.exceptions[0] from errors
 
     # The first metadata batch may be old by the end of a cold stream. Check
     # live generations again, including for empty objects that require no GET.
