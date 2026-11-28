@@ -18,6 +18,7 @@ from test_campaigns_custom_api import (
     _start,
     _use_latest,
 )
+from test_group_void_rerun import _api_trial
 from test_round_completion_api import OTHER
 from test_run_group_summaries import _asked, _launched, _set_state
 
@@ -25,6 +26,7 @@ from ge_api.db.tables import (
     CampaignTask,
     CanonicalDatasetTask,
     CustomBenchmarkTask,
+    Job,
     JobSubmission,
     RunGroup,
     RunGroupAttemptCurrentExecution,
@@ -135,6 +137,44 @@ async def test_a_campaign_group_with_nothing_failed_stores_an_empty_list(
     started = await _start(client, benchmark_id, run)
 
     assert (await _summary(session, UUID(started["group_id"]))).get(FIELD) == []
+
+
+async def test_a_withheld_campaign_group_stores_no_newer_version_ids(
+    client, session, users, fake_catalogs, tmp_path
+) -> None:
+    """Private campaign trial outcomes do not leave newer task ids in the shared row."""
+    _started, group_id, _run, task_ids, pushed = await _failed_with_a_fix(
+        client, session, fake_catalogs, tmp_path
+    )
+    assert (await _summary(session, group_id))[FIELD] == [str(pushed)]
+    task = await session.get(Task, task_ids[0])
+    job = await session.scalar(
+        sa.select(JobSubmission)
+        .join(
+            RunGroupAttemptExecution,
+            RunGroupAttemptExecution.job_id == JobSubmission.job_id,
+        )
+        .where(
+            RunGroupAttemptExecution.group_id == group_id,
+            RunGroupAttemptExecution.task_id == task_ids[0],
+        )
+    )
+    assert task is not None and job is not None
+    session.add(
+        Job(
+            job_id=job.job_id,
+            n_total_trials=1,
+            n_completed_trials=1,
+            harbor_payload={},
+        )
+    )
+    trial = _api_trial(job.job_id, task, 1, void=False)
+    trial.owner_only = True
+    session.add(trial)
+    await session.flush()
+    stored = await _summary(session, group_id)
+
+    assert FIELD not in stored
 
 
 async def test_a_group_whose_first_slot_fails_later_gets_its_list(

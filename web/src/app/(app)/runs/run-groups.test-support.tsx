@@ -23,6 +23,7 @@ export function groupWire(overrides: Readonly<Record<string, unknown>> = {}) {
     submitted_by: "dev-contributor",
     created_at: "2026-08-31T15:00:00Z",
     environment: "gcpbatch",
+    trial_data_visible: true,
     root_error: null,
     targets: [
       { harness: "grok-build", model_name: "openrouter/acme/model" },

@@ -42,6 +42,7 @@ from ge_core.ports.runner import RunStatus
 
 VERSIONS = ("0.156.1", "0.155.0", "0.154.0")
 OTHER = "dev-reviewer"
+ADMIN = "dev-admin"
 
 
 def _principal() -> Principal:
@@ -640,6 +641,28 @@ async def test_a_group_nobody_else_reads_keeps_its_verdicts(
     )
 
     assert read.status_code == 404
+
+
+async def test_a_reader_of_both_groups_sees_no_verdict_over_a_trial_hidden_from_them(
+    client, session, users, fake_catalogs
+) -> None:
+    """A verdict is computed from both arms' trials; one hidden trial withholds it."""
+    _, (base, edit) = await _launched(client, session, fake_catalogs)
+    await _land_arm(session, base, [0.2, 0.3, 0.1])
+    trials = await _land_arm(session, edit, [0.7, 0.8, 0.75])
+    group = await _group_of(session, base[0])
+    route = f"/run-groups/{group.group_id}/verdicts"
+    shown = await client.get(route, headers=as_user(ADMIN))
+    assert shown.status_code == 200, shown.text
+    assert shown.json() != []
+
+    trials[0].owner_only = True
+    await session.commit()
+
+    read = await client.get(route, headers=as_user(ADMIN))
+
+    assert read.status_code == 200, read.text
+    assert read.json() == []
 
 
 async def test_an_issue_shows_the_verdict_measured_on_it(

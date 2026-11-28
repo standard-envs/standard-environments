@@ -208,6 +208,7 @@ class RunGroupSummary(Base):
     )
     summary: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     detail: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    trial_data_visible: Mapped[bool | None] = mapped_column(sa.Boolean)
     #: Moves only when the numbers do, so a pass that changes nothing writes nothing.
     digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     #: The read model this row was written for; worker start refills any other.

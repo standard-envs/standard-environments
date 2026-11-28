@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import ComparisonOrigin, ComparisonVerdict, RunGroup
 from ge_api.schemas import ComparisonVerdictRead
 from ge_api.services.metric_registry import VERDICT_MEASURES
+from ge_api.services.run_group_visibility import group_trial_data_readable_to
 from ge_api.services.run_groups import RunGroupNotFound, evidence_readable_group_ids
 from ge_core.ports.identity import Principal
 
@@ -42,11 +43,14 @@ def _read(row: ComparisonVerdict) -> ComparisonVerdictRead:
 async def _readable(
     session: AsyncSession, principal: Principal, rows: Sequence[ComparisonVerdict]
 ) -> set[tuple[UUID, UUID]]:
-    """The (group, baseline) pairs of *rows* this reader reads both sides of."""
+    """The (group, baseline) pairs of *rows* whose two groups and every contributing
+    trial this reader may open, since a verdict is computed from those trials."""
     pairs = {(row.group_id, row.baseline_group_id) for row in rows}
     wanted = {group for pair in pairs for group in pair}
     groups = await session.scalars(
-        sa.select(RunGroup).where(RunGroup.group_id.in_(wanted))
+        sa.select(RunGroup).where(
+            RunGroup.group_id.in_(wanted), group_trial_data_readable_to(principal)
+        )
     )
     read = await evidence_readable_group_ids(session, list(groups), principal)
     return {pair for pair in pairs if set(pair) <= read}

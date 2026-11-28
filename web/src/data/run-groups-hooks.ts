@@ -97,8 +97,9 @@ function useReadWhenStockoutsLapse(
 }
 
 /** Whether a group still has tasks queued or running: the one rule every run-group view follows. */
-export function groupActive(group: { readonly progress: { readonly queuedCount: number; readonly runningCount: number } }) {
-  return group.progress.queuedCount > 0 || group.progress.runningCount > 0;
+export function groupActive(group: { readonly trialDataVisible?: boolean; readonly progress: { readonly queuedCount: number | null; readonly runningCount: number | null } }) {
+  return group.trialDataVisible !== false
+    && ((group.progress.queuedCount ?? 0) > 0 || (group.progress.runningCount ?? 0) > 0);
 }
 
 /** Share the benchmark's current run page without adding a second live owner. */

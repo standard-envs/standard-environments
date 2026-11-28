@@ -27,12 +27,17 @@ from ge_api.services.run_group_retries import (
     settled_failed_or_void_tasks,
 )
 from ge_api.services.run_group_settlement import unsettled
+from ge_api.services.run_group_visibility import (
+    group_list_filters,
+    group_trial_data_readable_to,
+    trial_data_visible_to_group_list,
+    withhold_trial_derived_data,
+)
 from ge_api.services.run_groups import (
     RunGroupNotFound,
     _run_group_reads,
     canonical_run_group_digest,
     evidence_readable_group_ids,
-    group_list_filters,
     stockout_read,
 )
 from ge_core.gcp_batch.placement import STOCKOUT_TTL_SECONDS
@@ -50,7 +55,7 @@ SPACING_SECONDS = 5
 DETAIL_FIELDS = frozenset({"children", "harbor_aggregates"})
 #: Bump when what `_run_group_reads`, `_parts` or `_collapsed_facts` computes changes
 #: with no change to the read model, so worker start refills every stored row.
-CALCULATION_VERSION = 4
+CALCULATION_VERSION = 5
 #: The summary key a campaign group's newer task versions are stored under.
 NEWER_VERSIONS = "newer_version_task_ids"
 
@@ -95,15 +100,19 @@ def _collapsed_facts(read: RunGroupRead) -> dict[str, bool]:
         "has_nonterminal_child": any(
             child.status in (RunStatus.PENDING, RunStatus.RUNNING)
             for child in read.children
+        )
+        and read.trial_data_visible,
+        "has_analyzable_slots": read.trial_data_visible
+        and (
+            retried
+            or (read.attempts.complete_count or 0) > 0
+            or (progress.cancelled_count or 0) == 0
+            or (progress.succeeded_count or 0)
+            + (progress.failed_count or 0)
+            + (progress.queued_count or 0)
+            + (progress.running_count or 0)
+            > 0
         ),
-        "has_analyzable_slots": retried
-        or read.attempts.complete_count > 0
-        or progress.cancelled_count == 0
-        or progress.succeeded_count
-        + progress.failed_count
-        + progress.queued_count
-        + progress.running_count
-        > 0,
     }
 
 
@@ -142,15 +151,27 @@ async def _newer_versions(session: AsyncSession, group: RunGroup) -> list[UUID] 
 
 
 async def store_run_group(
-    session: AsyncSession, group: RunGroup, read: RunGroupRead
+    session: AsyncSession,
+    group: RunGroup,
+    read: RunGroupRead,
+    *,
+    shared_trial_data_visible: bool | None = None,
 ) -> None:
     """Write *read* when it differs from the stored row; a pass that changes nothing
     writes nothing, so `computed_at` moves only when the numbers do."""
+    if shared_trial_data_visible is None:
+        shared_trial_data_visible = await trial_data_visible_to_group_list(
+            session, group
+        )
+    if shared_trial_data_visible:
+        read = read.model_copy(update={"trial_data_visible": True})
+    else:
+        read = withhold_trial_derived_data(read)
     summary, detail = _parts(read)
     # Review finding shown invalid (the list's error stops the row): its refusals read
     # as [], so only a database error raises, which ends this pass's own reads too, and
     # cancel, pause and resume commit before `store_answer`; Rerun never calls it.
-    newer = await _newer_versions(session, group)
+    newer = await _newer_versions(session, group) if read.trial_data_visible else None
     if newer is not None:
         summary[NEWER_VERSIONS] = [str(task_id) for task_id in newer]
     source = [
@@ -174,6 +195,7 @@ async def store_run_group(
     row.created_at = group.created_at
     row.summary = summary
     row.detail = detail
+    row.trial_data_visible = read.trial_data_visible
     row.digest = digest
     row.shape = SHAPE
     row.computed_at = sa.func.now()
@@ -210,7 +232,9 @@ async def refresh_group(session: AsyncSession, group_id: UUID) -> bool:
     group = await session.get(RunGroup, group_id, populate_existing=True)
     if group is not None:
         [read] = await _run_group_reads(session, (group,))
-        await store_run_group(session, group, read)
+        await store_run_group(
+            session, group, read, shared_trial_data_visible=read.trial_data_visible
+        )
         if (
             group.paused_at is not None
             and await unsettled(session, [group_id])
@@ -292,7 +316,7 @@ def _stored_read(
     summary = dict(stored.summary)
     stockout = summary.pop("stockout", None)
     try:
-        return RunGroupRead.model_validate(
+        read = RunGroupRead.model_validate(
             {
                 **summary,
                 **stored.detail,
@@ -308,6 +332,7 @@ def _stored_read(
                 ),
             }
         )
+        return read if read.trial_data_visible else withhold_trial_derived_data(read)
     except (KeyError, TypeError, ValidationError):
         logger.warning("run_group_live_read group=%s reason=schema", group_id)
         return None
@@ -321,20 +346,48 @@ def _joined(*extra: Any) -> sa.Select[Any]:
 
 
 async def _reads(
-    session: AsyncSession, rows: Sequence[sa.Row[Any]]
+    session: AsyncSession,
+    rows: Sequence[sa.Row[Any]],
+    *,
+    principal: Principal | None = None,
+    shared_projection: bool = False,
 ) -> list[RunGroupRead]:
     """Each row's stored read, in order; a group with no usable row is calculated."""
     reads: dict[UUID, RunGroupRead] = {}
     missing: list[RunGroup] = []
+    owner_missing: list[RunGroup] = []
     for row in rows:
         group, stored, now = row[0], row[1], row[2]
         read = _stored_read(group.group_id, stored, now)
-        if read is None:
+        owner = principal is not None and group.submitted_by == principal.user_id
+        can_read_trials = principal is not None and row[3]
+        if read is None or (owner and not read.trial_data_visible):
+            (owner_missing if owner else missing).append(group)
+        # Review finding (partial per-reader sums leak) shown invalid: this recomputes
+        # the whole group, and `_run_group_reads` masks every field if one contributor
+        # is unreadable; per-viewer Zero projections remain a T83 follow-up.
+        elif not shared_projection and can_read_trials and not read.trial_data_visible:
             missing.append(group)
         else:
+            if (
+                principal is not None
+                and not owner
+                and read.trial_data_visible
+                and not row[3]
+            ):
+                read = withhold_trial_derived_data(read)
             reads[group.group_id] = read
-    for read in await _run_group_reads(session, tuple(missing)):
+    for read in await _run_group_reads(
+        session, tuple(owner_missing), principal=principal
+    ):
         reads[read.group_id] = read
+    missing_principal = None if shared_projection else principal
+    for read in await _run_group_reads(
+        session, tuple(missing), principal=missing_principal
+    ):
+        reads[read.group_id] = (
+            read if read.trial_data_visible else withhold_trial_derived_data(read)
+        )
     return [reads[row[0].group_id] for row in rows]
 
 
@@ -344,7 +397,7 @@ async def read_stored_run_group(
     """Read a group's stored row for anyone who may read the group."""
     rows = (
         await session.execute(
-            _joined()
+            _joined(group_trial_data_readable_to(principal))
             .where(RunGroup.group_id == group_id)
             .execution_options(populate_existing=True)
         )
@@ -353,7 +406,7 @@ async def read_stored_run_group(
         session, (rows[0][0],), principal
     ):
         raise RunGroupNotFound(f"no run group {group_id}")
-    return (await _reads(session, rows))[0]
+    return (await _reads(session, rows, principal=principal))[0]
 
 
 async def list_run_groups(
@@ -370,7 +423,7 @@ async def list_run_groups(
     filters = group_list_filters(principal, dataset_id, custom_benchmark_id)
     rows = (
         await session.execute(
-            _joined(sa.func.count().over())
+            _joined(group_trial_data_readable_to(principal), sa.func.count().over())
             .where(*filters)
             .order_by(RunGroup.created_at.desc(), RunGroup.group_id.desc())
             .limit(limit)
@@ -379,7 +432,10 @@ async def list_run_groups(
         )
     ).all()
     if rows:
-        return await _reads(session, rows), rows[0][3]
+        return (
+            await _reads(session, rows, principal=principal, shared_projection=True),
+            rows[0][4],
+        )
     # A page past the end returns no row to carry the total.
     total = await session.scalar(
         sa.select(sa.func.count()).select_from(RunGroup).where(*filters)

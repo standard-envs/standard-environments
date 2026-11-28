@@ -21,6 +21,7 @@ import {
   rerunRunGroup,
   retryRunGroupFailures,
   sourceHref,
+  storedNewerVersions,
   submitComparison,
   submitRunGroup,
   type RunGroup,
@@ -283,6 +284,7 @@ it("reads one benchmark run-group page through the principal boundary", async ()
             submitted_by: "dev-contributor",
             created_at: "2026-08-31T15:00:00Z",
             environment: "gcpbatch",
+            trial_data_visible: true,
             targets: [{ harness: "grok-build", model_name: "openrouter/acme/model" }],
             children: [{ task_id: TASK_ID, task_name: "org/historical-task", task_version: 4, draft_revision_sequence: 3, job_id: JOB_ID, status: "running" }],
             progress: {
@@ -684,6 +686,7 @@ function groupWire(extra: Record<string, unknown> = {}) {
       submitted_by: "dev-contributor",
       created_at: "2026-09-23T12:00:00Z",
       environment: "docker",
+      trial_data_visible: true,
       targets: [
         { harness: "codex", model_name: "openai/gpt-6", harness_version: "0.155.0" },
       ],
@@ -1123,7 +1126,7 @@ it("offers a group for analysis unless every slot was cancelled and no attempt e
   const attempts = (complete: number): RunGroup["attempts"] => ({ completeCount: complete, scoredCount: complete, voidCount: 0, unscoredCount: 0, failedCount: 0, noAnswerCount: 0, refusalCount: 0, totalCount: 4 });
   /** A child as the API writes it: `currentJobId` is null when a task has several current executions. */
   const child = (jobId: string, currentJobId: string | null): RunGroupChild => ({ taskId: "t", jobId, currentJobId, status: "cancelled" });
-  const group = (p: RunGroupProgress, a: RunGroup["attempts"], children: RunGroupChild[]) => ({ progress: p, attempts: a, children });
+  const group = (p: RunGroupProgress, a: RunGroup["attempts"], children: RunGroupChild[]) => ({ progress: p, attempts: a, children, trialDataVisible: true });
   expect(hasAnalyzableSlots(group(progress(0, 2), attempts(0), [child("a", "a"), child("b", "b")]))).toBe(false);
   // Several targets per task, all cancelled before they ran: the null current job is not a retry.
   expect(hasAnalyzableSlots(group(progress(0, 2), attempts(0), [child("a", null), child("b", null)]))).toBe(false);
@@ -1140,7 +1143,7 @@ function storedSummary(stockout: unknown = null) {
   const summary: Record<string, unknown> = { ...groupWire({ stockout: null }) };
   delete summary.children;
   delete summary.harbor_aggregates;
-  return { ...summary, stockout, has_nonterminal_child: true, has_analyzable_slots: false };
+  return { ...summary, trial_data_visible: true, stockout, has_nonterminal_child: true, has_analyzable_slots: false };
 }
 
 it("reads a stored row as the list item REST returns, with its collapsed facts and no children", () => {
@@ -1167,6 +1170,140 @@ it("gives REST the read when a stored row will not parse", () => {
   expect(fromStoredSummary({ group_id: GROUP_ID }, 0)).toBeNull();
 });
 
+it("fails closed on stored trial values without the shared privacy marker", () => {
+  const summary: Record<string, unknown> = {
+    ...storedSummary(),
+    attempts: {
+      complete_count: 1,
+      scored_count: 1,
+      void_count: 0,
+      unscored_count: 0,
+      failed_count: 0,
+      no_answer_count: 0,
+      refusal_count: 0,
+      total_count: 1,
+    },
+    cost_usd: 1.25,
+    root_error: "private failure",
+    root_error_trial_id: TASK_ID,
+    newer_version_task_ids: [TASK_ID],
+  };
+  delete summary.trial_data_visible;
+
+  const stored = fromStoredSummary(summary, 0);
+
+  expect(stored?.trialDataVisible).toBe(false);
+  expect(stored?.attempts).toEqual({
+    completeCount: null,
+    scoredCount: null,
+    voidCount: null,
+    unscoredCount: null,
+    failedCount: null,
+    noAnswerCount: null,
+    refusalCount: null,
+    totalCount: 1,
+  });
+  expect(stored?.costUsd).toBeNull();
+  expect(stored?.rootError).toBeNull();
+  expect(stored?.rootErrorTrialId).toBeNull();
+  expect(stored?.summaryFacts?.hasAnalyzableSlots).toBe(false);
+  expect(storedNewerVersions(summary)).toEqual([]);
+});
+
+it("withholds trial values from an explicitly unsafe Zero row", () => {
+  const stored = fromStoredSummary({
+    ...storedSummary(),
+    trial_data_visible: false,
+    has_nonterminal_child: true,
+    attempts: {
+      complete_count: 1,
+      scored_count: 1,
+      void_count: 0,
+      unscored_count: 0,
+      total_count: 1,
+    },
+    cost_usd: 1.25,
+    newer_version_task_ids: [TASK_ID],
+  }, 0);
+
+  expect(stored?.trialDataVisible).toBe(false);
+  expect(stored?.attempts.scoredCount).toBeNull();
+  expect(stored?.costUsd).toBeNull();
+  expect(stored?.summaryFacts?.hasNonterminalChild).toBe(false);
+  expect(storedNewerVersions({
+    trial_data_visible: false,
+    newer_version_task_ids: [TASK_ID],
+  })).toEqual([]);
+});
+
+it("withholds child status, progress and elapsed time with trial data", () => {
+  const group = fromWire(groupWireSchema.parse(groupWire({
+    trial_data_visible: false,
+    children: [{
+      task_id: TASK_ID,
+      job_id: JOB_ID,
+      current_job_id: JOB_ID,
+      status: "running",
+      stage: "running",
+      phase: "agent",
+    }],
+    progress: {
+      queued_count: 2,
+      running_count: 1,
+      terminal_count: 1,
+      succeeded_count: 1,
+      failed_count: 0,
+      cancelled_count: 0,
+    },
+    elapsed_seconds: 3600,
+  })));
+
+  expect(group.children[0]).toMatchObject({ status: null, stage: null, phase: null });
+  expect(Object.values(group.progress).every((count) => count === null)).toBe(true);
+  expect(group.elapsedSeconds).toBeNull();
+});
+
+it("does not offer Analyze from a withheld REST group", () => {
+  const group = fromWire(groupWireSchema.parse(groupWire({
+    trial_data_visible: false,
+    children: [{
+      task_id: TASK_ID,
+      job_id: JOB_ID,
+      current_job_id: "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+      status: "succeeded",
+    }],
+    attempts: {
+      complete_count: 1,
+      scored_count: 1,
+      void_count: 0,
+      unscored_count: 0,
+      total_count: 1,
+    },
+  })));
+
+  expect(hasAnalyzableSlots(group)).toBe(false);
+});
+
+it("does not offer Analyze when a withheld stored row carries stale facts", () => {
+  const group = fromWire(groupWireSchema.parse(groupWire({
+    trial_data_visible: false,
+    children: [],
+    progress: {
+      queued_count: 0,
+      running_count: 0,
+      terminal_count: 0,
+      succeeded_count: 0,
+      failed_count: 0,
+      cancelled_count: 0,
+    },
+  })));
+
+  expect(hasAnalyzableSlots({
+    ...group,
+    summaryFacts: { hasNonterminalChild: true, hasAnalyzableSlots: true },
+  })).toBe(false);
+});
+
 it("reads the failed execution's trial id only as the UUID the API declares", () => {
   /** Parse one failed group whose `root_error_trial_id` is *id*. */
   const read = (id: unknown) =>
@@ -1175,4 +1312,41 @@ it("reads the failed execution's trial id only as the UUID the API declares", ()
   expect(read(TASK_ID).data?.root_error_trial_id).toBe(TASK_ID);
   expect(read(null).data?.root_error_trial_id).toBeNull();
   expect(read("../files/archive").success).toBe(false);
+});
+
+it("fails closed on a markerless REST group response", () => {
+  const wire: Record<string, unknown> = groupWire({
+    root_error: "private failure",
+    root_error_trial_id: TASK_ID,
+    children: [
+      {
+        task_id: TASK_ID,
+        task_name: "acme/private-task",
+        job_id: JOB_ID,
+        current_job_id: JOB_ID,
+        status: "failed",
+        error: "private child error",
+        outcomes: { scored: 1, void: 0, unscored: 0, failed: 0 },
+        void_trials: [
+          {
+            trial_id: TASK_ID,
+            exception_type: "private trial",
+            outcome: "void",
+          },
+        ],
+      },
+    ],
+  });
+  delete wire.trial_data_visible;
+
+  const group = fromWire(groupWireSchema.parse(wire));
+
+  expect(group.trialDataVisible).toBe(false);
+  expect(group.rootError).toBeNull();
+  expect(group.rootErrorTrialId).toBeNull();
+  expect(group.children[0]).toMatchObject({
+    error: null,
+    outcomes: null,
+    voidTrials: [],
+  });
 });

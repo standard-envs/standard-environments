@@ -148,20 +148,35 @@ def unapproved_group(group: Any = RunGroup) -> sa.ColumnElement[bool]:
     )
 
 
-def shared_group(principal: Principal, group: Any = RunGroup) -> sa.ColumnElement[bool]:
-    """Share committed evaluations without exposing private draft revisions."""
+def shared_group(
+    principal: Principal | None,
+    group: Any = RunGroup,
+    *,
+    benchmark_id: Any | None = None,
+) -> sa.ColumnElement[bool]:
+    """Share committed evaluations; a benchmark context stands for its read share."""
+    if benchmark_id is None:
+        benchmark_read = (
+            benchmark_grant(principal, CustomBenchmark.benchmark_id)
+            if principal is not None
+            else sa.false()
+        )
+    else:
+        benchmark_read = sa.and_(
+            CustomBenchmark.benchmark_id == benchmark_id,
+            ~public_benchmark(),
+        )
     return sa.and_(
         ~private_group(group),
         sa.select(1)
         .where(
             CustomBenchmark.benchmark_id == group.custom_benchmark_id,
             sa.or_(
-                CustomBenchmark.owner_id == principal.user_id,
+                CustomBenchmark.owner_id == principal.user_id
+                if principal is not None
+                else sa.false(),
                 sa.and_(
-                    sa.or_(
-                        benchmark_grant(principal, CustomBenchmark.benchmark_id),
-                        public_benchmark(),
-                    ),
+                    sa.or_(benchmark_read, public_benchmark()),
                     ~unapproved_group(group),
                 ),
             ),
@@ -226,15 +241,24 @@ def _in_shared_run(shared: Any, job_id: Any) -> sa.ColumnElement[bool]:
     )
 
 
-def shared_job(principal: Principal, job_id: Any) -> sa.ColumnElement[bool]:
-    """Share pinned retries; a changed task version requires independent read access."""
+def shared_job(
+    principal: Principal | None,
+    job_id: Any,
+    *,
+    benchmark_id: Any | None = None,
+) -> sa.ColumnElement[bool]:
+    """Share pinned retries; a benchmark context supplies its read grant."""
     # Read from the job outward: its own run, then its parents only when it names one.
     # Measured 2026-11-13: walking down from every shared run cost each read 130 ms.
     # Review (pre-push, the walk now runs per row and may slow bulk reads) checked on
     # production 2026-11-13: only a job naming a parent starts a walk (456 of 14,531),
     # and bulk reads got faster (count over every job 292 to 70 ms, every trial 164 to
     # 98 ms); `test_shared_job_walk_up.py` holds the walk to those jobs.
-    shared = sa.select(RunGroup.group_id).where(shared_group(principal)).cte()
+    shared = (
+        sa.select(RunGroup.group_id)
+        .where(shared_group(principal, benchmark_id=benchmark_id))
+        .cte()
+    )
     start, first = aliased(JobSubmission), aliased(JobSubmission)
     chain = (
         sa.select(
@@ -260,7 +284,10 @@ def shared_job(principal: Principal, job_id: Any) -> sa.ColumnElement[bool]:
     )
     readable_task = (
         sa.select(1)
-        .where(Task.task_id == chain.c.task_id, visible_to(principal))
+        .where(
+            Task.task_id == chain.c.task_id,
+            visible_to(principal, benchmark_id=benchmark_id),
+        )
         .correlate(chain)
         .exists()
     )

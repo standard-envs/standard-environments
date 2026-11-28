@@ -1004,7 +1004,14 @@ def test_web_build_forwards_only_declared_public_build_arguments(
         build_environment=environment,
     )
     assert "NEXT_PUBLIC_GE_ZERO_URL=https://zero.example.test" in command
-    assert not any("private-" in argument for argument in command)
+    # Review finding (bare "private-" check weakened) shown invalid: these are the only
+    # private values the environment seeds, and the bare prefix also matched the --file
+    # and context paths of a checkout under `.worktrees/private-*`.
+    assert not any(
+        secret in argument
+        for secret in ("private-api-secret", "private-admin-secret")
+        for argument in command
+    )
     disabled = mod.build_command(
         mod.IMAGES["web"],
         "r/web:test",

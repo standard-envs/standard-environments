@@ -3712,6 +3712,39 @@ production's worst zone reaches 154 groups, and 3 have open work. `run_group_tas
 asks too: a draft runs in its base task's slot, so deleting the draft removes that row while
 the group stays, and the stored child drops its draft revision label.
 
+Before storing a shared row, `store_run_group` checks every source trial and every successful,
+unpurged external replacement regrade with one query against the least-privileged audience
+context. Owner-only groups need no check because only their submitter reads them. Dataset
+groups use an identity-free operator context; public custom benchmarks use a contributor
+with no grants; private custom benchmarks use only that benchmark's read-share context.
+Each context still excludes owner-only trial evidence and private skill-job evidence. A
+private benchmark share reaches only its current members and shared run lineage. If any
+trial is unreadable in that context, the one shared row sets
+`trial_data_visible: false` and drops all trial-derived values from `summary` and `detail`:
+outcomes and counts, trial errors and ids, usage, costs, retained metrics, Harbor aggregates,
+leaderboard-unrecorded reasons and newer task-version ids. The Zero grant stays at the group
+list level; the row itself is safe for every reader. Non-owner list reads always use this
+shared projection, even when a reader's own grants could open more. The Runs list reads
+this one shared Zero row, including for the submitting owner. The owner sees full values
+on the group page and its expansion; direct REST detail reads for other readers apply trial
+visibility per reader; for a benchmark-share reader that check runs in the statement that looks
+up its grant.
+An expanded row loads execution lineage only when its resolved REST
+group read says trial data is visible. The shared stored row stays universal for non-owner
+list readers.
+A group whose job has no trial row yet gets the same check at the job level. The job must be
+unpurged, must not be owner-only or a private skill job, and must be on a public task or in a
+shared run. One job that fails withholds the group, as an unreadable trial would. A withheld
+row lists no jobs and fetches no comparison verdicts. `GET /run-groups/{id}/verdicts` returns
+only the pairs whose two groups and every contributing trial the reader may open. An expanded replica row
+whose REST re-read fails drops the earlier read and shows the error, so an old visibility
+marker no longer keeps lineage on screen.
+`CALCULATION_VERSION` 5 refills the existing rows; a stored row without the marker fails
+closed in the web reader while the worker recalculates it. Direct task-share, benchmark-share
+and account-role changes do not ask for a new row; task visibility, task state, benchmark
+visibility, membership and fork changes still do. This applies to Docker, GKE and GCP Batch
+groups.
+
 A campaign group on a custom benchmark also stores, in `summary`, the newer task versions
 its submitter's retry state would name (`newer_version_task_ids`, 2026-11-14,
 `CALCULATION_VERSION` 4), as an empty list until a slot settles failed or void. Both writers

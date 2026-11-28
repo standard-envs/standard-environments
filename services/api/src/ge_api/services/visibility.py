@@ -95,7 +95,9 @@ def run_group_evidence_allowed(
     return sa.or_(group.owner_only.is_(False), group.submitted_by == principal.user_id)
 
 
-def trial_evidence_allowed(principal: Principal) -> sa.ColumnElement[bool]:
+def trial_evidence_allowed(
+    principal: Principal | None,
+) -> sa.ColumnElement[bool]:
     """Persisted trial privacy survives removal of its job or refinement history."""
     foreign_job = (
         sa.exists()
@@ -103,7 +105,12 @@ def trial_evidence_allowed(principal: Principal) -> sa.ColumnElement[bool]:
         .correlate(Trial)
     )
     return sa.and_(
-        sa.or_(Trial.owner_only.is_(False), Trial.submitted_by == principal.user_id),
+        sa.or_(
+            Trial.owner_only.is_(False),
+            Trial.submitted_by == principal.user_id
+            if principal is not None
+            else sa.false(),
+        ),
         ~foreign_job,
     )
 
@@ -113,16 +120,23 @@ def _own_or_public(principal: Principal) -> tuple[sa.ColumnElement[bool], ...]:
     return Trial.submitted_by == principal.user_id, public_task_trial_clause()
 
 
-def trial_readable_to(principal: Principal) -> sa.ColumnElement[bool]:
-    """Authorize retained trial access independently of whether its job was purged."""
+def trial_readable_to(
+    principal: Principal | None, *, benchmark_id: Any | None = None
+) -> sa.ColumnElement[bool]:
+    """Authorize a caller or synthetic benchmark audience for retained trial access."""
     allowed = trial_evidence_allowed(principal)
-    if principal.is_admin:
+    if principal is not None and principal.is_admin:
         return allowed
+    if principal is None and benchmark_id is None:
+        return sa.and_(allowed, public_task_trial_clause())
+    shared = shared_job(principal, Trial.job_id, benchmark_id=benchmark_id)
+    if principal is None:
+        return sa.and_(allowed, sa.or_(public_task_trial_clause(), shared))
     return sa.and_(
         allowed,
         sa.or_(
             *_own_or_public(principal),
-            shared_job(principal, Trial.job_id),
+            shared,
             grades_own_run(principal),
         ),
     )
@@ -151,11 +165,18 @@ def _unpurged() -> sa.ColumnElement[bool]:
     ).correlate(Trial)
 
 
-def trial_visible_to(principal: Principal) -> sa.ColumnElement[bool]:
-    """Return readable trials whose jobs remain in the caller's run projections."""
-    if principal.is_admin:
-        return trial_readable_to(principal)
-    return sa.and_(_unpurged(), trial_readable_to(principal))
+def trial_visible_to(
+    principal: Principal | None, *, benchmark_id: Any | None = None
+) -> sa.ColumnElement[bool]:
+    """Return visible trials for a caller or the row's least-privileged audience."""
+    if principal is not None and principal.is_admin:
+        return trial_readable_to(principal, benchmark_id=benchmark_id)
+    if principal is None and benchmark_id is None:
+        return trial_readable_to(None)
+    return sa.and_(
+        _unpurged(),
+        trial_readable_to(principal, benchmark_id=benchmark_id),
+    )
 
 
 def trial_plainly_visible_to(principal: Principal) -> sa.ColumnElement[bool]:

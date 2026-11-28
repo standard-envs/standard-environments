@@ -122,36 +122,36 @@ const childWireSchema = z.object({
   draft_revision_sequence: z.number().int().positive().nullable().optional().default(null),
   job_id: z.string().uuid(),
   current_job_id: z.string().uuid().nullable().optional().default(null),
-  status: runStatusSchema,
+  status: runStatusSchema.nullable(),
   error: z.string().nullable().default(null),
   stage: sandboxStageSchema.nullable().optional().default(null),
   phase: z.enum(["agent", "grader"]).nullable().optional().default(null),
   // Optional so an API one release behind still parses.
-  outcomes: outcomeCountsWireSchema.optional().default(NO_OUTCOMES),
+  outcomes: outcomeCountsWireSchema.nullable().optional().default(NO_OUTCOMES),
   void_trials: z.array(voidTrialWireSchema).optional().default([]),
 });
 
 const progressWireSchema = z.object({
-  queued_count: z.number().int().nonnegative(),
-  running_count: z.number().int().nonnegative(),
-  terminal_count: z.number().int().nonnegative(),
-  succeeded_count: z.number().int().nonnegative(),
-  failed_count: z.number().int().nonnegative(),
-  cancelled_count: z.number().int().nonnegative(),
-  placing_count: z.number().int().nonnegative().default(0),
-  acquiring_capacity_count: z.number().int().nonnegative().default(0),
-  booting_count: z.number().int().nonnegative().default(0),
-  grading_count: z.number().int().nonnegative().default(0),
+  queued_count: z.number().int().nonnegative().nullable(),
+  running_count: z.number().int().nonnegative().nullable(),
+  terminal_count: z.number().int().nonnegative().nullable(),
+  succeeded_count: z.number().int().nonnegative().nullable(),
+  failed_count: z.number().int().nonnegative().nullable(),
+  cancelled_count: z.number().int().nonnegative().nullable(),
+  placing_count: z.number().int().nonnegative().nullable().default(0),
+  acquiring_capacity_count: z.number().int().nonnegative().nullable().default(0),
+  booting_count: z.number().int().nonnegative().nullable().default(0),
+  grading_count: z.number().int().nonnegative().nullable().default(0),
   // 428: the same partition, split by which VM (agent or grader) is in that
   // stage, counted per current execution; a running grader is grader_running_count.
-  agent_placing_count: z.number().int().nonnegative().default(0),
-  agent_acquiring_capacity_count: z.number().int().nonnegative().default(0),
-  agent_booting_count: z.number().int().nonnegative().default(0),
-  agent_running_count: z.number().int().nonnegative().default(0),
-  grader_placing_count: z.number().int().nonnegative().default(0),
-  grader_acquiring_capacity_count: z.number().int().nonnegative().default(0),
-  grader_booting_count: z.number().int().nonnegative().default(0),
-  grader_running_count: z.number().int().nonnegative().default(0),
+  agent_placing_count: z.number().int().nonnegative().nullable().default(0),
+  agent_acquiring_capacity_count: z.number().int().nonnegative().nullable().default(0),
+  agent_booting_count: z.number().int().nonnegative().nullable().default(0),
+  agent_running_count: z.number().int().nonnegative().nullable().default(0),
+  grader_placing_count: z.number().int().nonnegative().nullable().default(0),
+  grader_acquiring_capacity_count: z.number().int().nonnegative().nullable().default(0),
+  grader_booting_count: z.number().int().nonnegative().nullable().default(0),
+  grader_running_count: z.number().int().nonnegative().nullable().default(0),
 });
 
 export const groupWireSchema = z.object({
@@ -174,6 +174,7 @@ export const groupWireSchema = z.object({
   cancel_requested_at: z.string().datetime({ offset: true }).nullable().optional().default(null),
   paused_at: z.string().datetime({ offset: true }).nullable().optional().default(null),
   environment: z.string(),
+  trial_data_visible: z.boolean().optional().default(false),
   root_error: z.string().nullable().default(null),
   root_error_trial_id: z.string().uuid().nullable().optional().default(null),
   max_concurrency: z.number().int().positive().nullable().optional().default(null),
@@ -192,13 +193,13 @@ export const groupWireSchema = z.object({
   children: z.array(childWireSchema),
   progress: progressWireSchema,
   attempts: z.object({
-    complete_count: z.number().int().nonnegative(),
-    scored_count: z.number().int().nonnegative(),
-    void_count: z.number().int().nonnegative(),
-    unscored_count: z.number().int().nonnegative(),
-    failed_count: z.number().int().nonnegative().optional().default(0),
-    no_answer_count: z.number().int().nonnegative().optional().default(0),
-    refusal_count: z.number().int().nonnegative().optional().default(0),
+    complete_count: z.number().int().nonnegative().nullable(),
+    scored_count: z.number().int().nonnegative().nullable(),
+    void_count: z.number().int().nonnegative().nullable(),
+    unscored_count: z.number().int().nonnegative().nullable(),
+    failed_count: z.number().int().nonnegative().nullable().optional().default(0),
+    no_answer_count: z.number().int().nonnegative().nullable().optional().default(0),
+    refusal_count: z.number().int().nonnegative().nullable().optional().default(0),
     total_count: z.number().int().nonnegative(),
   }),
   leaderboard_unrecorded: z.array(unrecordedReasonCountWireSchema).default([]),
@@ -359,40 +360,40 @@ export interface RunGroupChild {
   readonly jobId: string;
   /** The one current execution behind `status`; null when several are current. */
   readonly currentJobId: string | null;
-  readonly status: RunStatus;
+  readonly status: RunStatus | null;
   /** What a running child is doing right now; null when not running. */
   readonly stage?: SandboxStage | null;
   /** Which VM `stage` describes; null when `stage` is null. */
   readonly phase?: SandboxPhase | null;
   readonly error?: string | null;
   /** The task's trials by outcome, net of reruns. */
-  readonly outcomes?: TrialOutcomeCounts;
+  readonly outcomes?: TrialOutcomeCounts | null;
   /** The task's void trials not yet rerun. */
   readonly voidTrials?: readonly VoidTrial[];
 }
 
 export interface RunGroupProgress {
-  readonly queuedCount: number;
-  readonly runningCount: number;
+  readonly queuedCount: number | null;
+  readonly runningCount: number | null;
   /** Partition of runningCount by sandbox stage; the rest are running agents. */
-  readonly placingCount: number;
-  readonly acquiringCapacityCount: number;
-  readonly bootingCount: number;
-  readonly gradingCount: number;
+  readonly placingCount: number | null;
+  readonly acquiringCapacityCount: number | null;
+  readonly bootingCount: number | null;
+  readonly gradingCount: number | null;
   /** 428: stage counts per current execution, split by which VM is in that
    *  stage; one task can report both its agent and its grader. */
-  readonly agentPlacingCount: number;
-  readonly agentAcquiringCapacityCount: number;
-  readonly agentBootingCount: number;
-  readonly agentRunningCount: number;
-  readonly graderPlacingCount: number;
-  readonly graderAcquiringCapacityCount: number;
-  readonly graderBootingCount: number;
-  readonly graderRunningCount: number;
-  readonly terminalCount: number;
-  readonly succeededCount: number;
-  readonly failedCount: number;
-  readonly cancelledCount: number;
+  readonly agentPlacingCount: number | null;
+  readonly agentAcquiringCapacityCount: number | null;
+  readonly agentBootingCount: number | null;
+  readonly agentRunningCount: number | null;
+  readonly graderPlacingCount: number | null;
+  readonly graderAcquiringCapacityCount: number | null;
+  readonly graderBootingCount: number | null;
+  readonly graderRunningCount: number | null;
+  readonly terminalCount: number | null;
+  readonly succeededCount: number | null;
+  readonly failedCount: number | null;
+  readonly cancelledCount: number | null;
 }
 
 /** Where a run group's tasks come from: a canonical publication or a custom benchmark. */
@@ -471,6 +472,8 @@ export interface RunGroup {
   /** Set while paused: queued trials and retries wait until a resume. */
   readonly pausedAt?: string | null;
   readonly environment: string;
+  /** False when the read withholds values the viewer cannot derive from every trial. */
+  readonly trialDataVisible: boolean;
   readonly rootError?: string | null;
   // Review (2026-11-19), shown invalid: a leading issue number is this file's
   // doc-comment idiom (`/** 458: …` below), which Code rule 1 says to match.
@@ -494,16 +497,16 @@ export interface RunGroup {
   readonly children: readonly RunGroupChild[];
   readonly progress: RunGroupProgress;
   readonly attempts: {
-    readonly completeCount: number;
-    readonly scoredCount: number;
-    readonly voidCount: number;
-    readonly unscoredCount: number;
+    readonly completeCount: number | null;
+    readonly scoredCount: number | null;
+    readonly voidCount: number | null;
+    readonly unscoredCount: number | null;
     /** Attempts that failed before scoring (166); distinct from void. */
-    readonly failedCount: number;
+    readonly failedCount: number | null;
     /** Scored zeros the verifier never judged: no agent output (166). */
-    readonly noAnswerCount: number;
+    readonly noAnswerCount: number | null;
     /** Scored attempts whose model refused the task. */
-    readonly refusalCount: number;
+    readonly refusalCount: number | null;
     readonly totalCount: number;
   };
   /** Scored trials no leaderboard can record, by reason, most trials first. */
@@ -542,14 +545,15 @@ export interface RunGroup {
 }
 
 /** False only when every slot was cancelled, no retained trial completed and no slot was retried. */
-export function hasAnalyzableSlots(group: Pick<RunGroup, "progress" | "attempts" | "children" | "summaryFacts">): boolean {
+export function hasAnalyzableSlots(group: Pick<RunGroup, "progress" | "attempts" | "children" | "summaryFacts" | "trialDataVisible">): boolean {
+  if (!group.trialDataVisible) return false;
   if (group.summaryFacts) return group.summaryFacts.hasAnalyzableSlots;
   const p = group.progress;
   // `progress` folds each task's current executions into one status (cancelled outranks succeeded),
   // so completed trials and retried slots, whose earlier attempts stay in the lineage, are read separately.
   const retried = group.children.some((child) => child.currentJobId !== null && child.currentJobId !== child.jobId);
-  return retried || group.attempts.completeCount > 0 || p.cancelledCount === 0
-    || p.succeededCount + p.failedCount + p.queuedCount + p.runningCount > 0;
+  return retried || (group.attempts.completeCount ?? 0) > 0 || (p.cancelledCount ?? 0) === 0
+    || (p.succeededCount ?? 0) + (p.failedCount ?? 0) + (p.queuedCount ?? 0) + (p.runningCount ?? 0) > 0;
 }
 
 export interface RunGroupPage {
@@ -730,9 +734,67 @@ export interface SubmitRunGroupInput {
   };
 }
 
+/** Remove trial-derived values before a list or old REST response reaches the UI. */
+function withholdTrialData(group: RunGroup): RunGroup {
+  return {
+    ...group,
+    trialDataVisible: false,
+    rootError: null,
+    rootErrorTrialId: null,
+    children: group.children.map((child) => ({
+      ...child,
+      status: null,
+      stage: null,
+      phase: null,
+      error: null,
+      outcomes: null,
+      voidTrials: [],
+    })),
+    attempts: {
+      ...group.attempts,
+      completeCount: null,
+      scoredCount: null,
+      voidCount: null,
+      unscoredCount: null,
+      failedCount: null,
+      noAnswerCount: null,
+      refusalCount: null,
+    },
+    progress: {
+      ...group.progress,
+      queuedCount: null,
+      runningCount: null,
+      placingCount: null,
+      acquiringCapacityCount: null,
+      bootingCount: null,
+      gradingCount: null,
+      agentPlacingCount: null,
+      agentAcquiringCapacityCount: null,
+      agentBootingCount: null,
+      agentRunningCount: null,
+      graderPlacingCount: null,
+      graderAcquiringCapacityCount: null,
+      graderBootingCount: null,
+      graderRunningCount: null,
+      terminalCount: null,
+      succeededCount: null,
+      failedCount: null,
+      cancelledCount: null,
+    },
+    elapsedSeconds: null,
+    leaderboardUnrecorded: [],
+    retainedMetrics: null,
+    costUsd: null,
+    harborAggregates: [],
+    ...(group.summaryFacts
+      ? { summaryFacts: { hasNonterminalChild: false, hasAnalyzableSlots: false } }
+      : {}),
+  };
+}
+
 /** Map a run group's wire fields to its UI representation. */
 export function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
-  return {
+  const group: RunGroup = {
     groupId: wire.group_id,
     datasetId: wire.dataset_id,
     customBenchmarkId: wire.custom_benchmark_id,
@@ -751,6 +813,7 @@ export function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
     cancelRequestedAt: wire.cancel_requested_at,
     pausedAt: wire.paused_at,
     environment: wire.environment,
+    trialDataVisible: wire.trial_data_visible,
     rootError: wire.root_error,
     rootErrorTrialId: wire.root_error_trial_id,
     maxConcurrency: wire.max_concurrency,
@@ -838,6 +901,9 @@ export function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
         }
       : null,
   };
+  // Review finding (restore details from a marker-less response) shown invalid: an old
+  // server may return private trial data, so keep REST parsing fail-closed.
+  return group.trialDataVisible ? group : withholdTrialData(group);
 }
 
 const storedSummarySchema = z.object({
@@ -876,12 +942,17 @@ function agedStockout(stockout: NonNullable<z.infer<typeof storedSummarySchema>[
 }
 
 /** The part of a stored campaign group row the campaign page reads. */
-const storedNewerSchema = z.object({ newer_version_task_ids: newerVersionTaskIdsWireSchema });
+const storedNewerSchema = z.object({
+  trial_data_visible: z.boolean().optional().default(false),
+  newer_version_task_ids: newerVersionTaskIdsWireSchema,
+});
 
 /** The newer task versions a stored group row names; none when it stores none. */
 export function storedNewerVersions(summary: unknown): readonly string[] {
   const stored = storedNewerSchema.safeParse(summary);
-  return stored.success ? stored.data.newer_version_task_ids : [];
+  return stored.success && stored.data.trial_data_visible
+    ? stored.data.newer_version_task_ids
+    : [];
 }
 
 /** A group from its stored Zero row as of *now* (ms): no children, the stockout aged as REST
@@ -897,9 +968,13 @@ export function fromStoredSummary(summary: unknown, now: number): RunGroup | nul
     stockout: stockout && agedStockout(stockout, now),
   });
   if (!wire.success) return null;
+  const group = fromWire(wire.data);
   return {
-    ...fromWire(wire.data),
-    summaryFacts: { hasNonterminalChild: has_nonterminal_child, hasAnalyzableSlots: has_analyzable_slots },
+    ...group,
+    summaryFacts: {
+      hasNonterminalChild: group.trialDataVisible && has_nonterminal_child,
+      hasAnalyzableSlots: group.trialDataVisible && has_analyzable_slots,
+    },
   };
 }
 

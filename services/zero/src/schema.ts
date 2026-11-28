@@ -80,6 +80,7 @@ const improvementIssues = table('improvementIssues').from('improvement_issues').
 const runGroupSummaries = table('runGroupSummaries').from('run_group_summaries').columns({
   groupId: string().from('group_id'), datasetId: string().from('dataset_id').optional(),
   customBenchmarkId: string().from('custom_benchmark_id').optional(), createdAt: number().from('created_at'),
+  trialDataVisible: boolean().from('trial_data_visible').optional(),
   summary: json(),
 }).primaryKey('groupId');
 // Named columns only: the owner part, the search text, the digest, the shape and `live_check` stay behind REST.
@@ -112,7 +113,7 @@ const runListRelations = relationships(runList, /** A run's keys: the `runListKe
 export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, taskDisplay, trialDisplay, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analysisFiles, analyzeBoardParts, campaigns, campaignTasks, improvementIssues, runGroupSummaries, runList, runListKeys, runListParts, publicBenchmarkParts],
   relationships: [trialDisplayRelations, runListRelations]});
 export type Schema = typeof schema;
-export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; listedGroups?: string[]; ownGroups?: string[]; allowedIssues?: string[]; allowedLeaderboardPages?: string[]; allowedEvidence?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedBoards?: string[]; allowedCampaigns?: string[];
+export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; listedGroups?: string[]; ownGroups?: string[]; withheldGroupLists?: string[]; allowedIssues?: string[]; allowedLeaderboardPages?: string[]; allowedEvidence?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedBoards?: string[]; allowedCampaigns?: string[];
   runKeys?: string[]; runExtras?: string[]; runPreferenceSources?: string[]; runBenchmarkFilters?: string[]; runWithheld?: string[]; runFloors?: RunFloor[]};
 /** A run its replica row may serve only once computed at or after `at` (epoch ms), the pass that narrowed it. */
 export type RunFloor = {id: string; at: number};

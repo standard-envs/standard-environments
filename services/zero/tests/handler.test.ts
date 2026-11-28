@@ -41,6 +41,16 @@ function requireScalar(ast: QueryAST, column: string, op: string, value: unknown
   `${ast.table} must constrain ${column} ${op} ${JSON.stringify(value)}`);
 }
 
+/** Require a hidden trial group to pass the row guard only after the stored projection is scrubbed. */
+function requireTrialVisibilityGate(ast: QueryAST, id: string): void {
+  const gate = conjuncts(ast.where).find(condition => condition.type === 'or');
+  assert.ok(gate?.conditions, `${ast.table} must gate trial-restricted groups`);
+  assert.ok(gate.conditions.some(condition => isDeepStrictEqual(condition,
+    {type: 'simple', op: 'NOT IN', left: {type: 'column', name: 'group_id'}, right: {type: 'literal', value: [id]}})));
+  assert.ok(gate.conditions.some(condition => isDeepStrictEqual(condition,
+    {type: 'simple', op: '=', left: {type: 'column', name: 'trial_data_visible'}, right: {type: 'literal', value: false}})));
+}
+
 /** Require a conjunctive EXISTS joined through the exact resource or epoch key. */
 function requireExists(ast: QueryAST, table: string, parent: string[], child: string[]): QueryAST {
   const predicate = conjuncts(ast.where).find(condition => condition.type === 'correlatedSubquery'
@@ -475,6 +485,21 @@ test('an own list forwards `own` and syncs only the endpoint\'s own grant, never
   assert.equal(ast.table, 'run_group_summaries');
   requireScalar(ast, 'custom_benchmark_id', '=', customBenchmarkId);
   requireAuthorization(ast, 'group_id', 'own_run_group_list', [taskId]);
+});
+
+test('trial-restricted source rows require a scrubbed summary in either list', async () => {
+  const datasetId = '00000000-0000-4000-8000-0000000000ac';
+  const customBenchmarkId = '00000000-0000-4000-8000-0000000000ad';
+  for (const [name, args, grant] of [
+    ['runGroups.forSource', {datasetId}, 'run_group_list'],
+    ['runGroups.ownForSource', {customBenchmarkId}, 'own_run_group_list'],
+  ] as const) {
+    const response = await handleRequest(request(name, args), 'https://api.example.test',
+      authorize([{kind: grant, id: taskId}, {kind: 'run_group_withheld', id: taskId}]));
+    const ast: QueryAST = (await response.json()).queries[0].ast;
+    assert.equal(ast.table, 'run_group_summaries');
+    requireTrialVisibilityGate(ast, taskId);
+  }
 });
 
 test('a dataset page is the one row the endpoint allowed, named by its dataset and group', async () => {

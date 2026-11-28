@@ -3003,9 +3003,9 @@ async def test_a_comparison_reads_its_groups_in_one_batch(
     batches: list[int] = []
     real_reads = run_groups_service._run_group_reads
 
-    async def counted(session, groups):
+    async def counted(session, groups, **kwargs):
         batches.append(len(groups))
-        return await real_reads(session, groups)
+        return await real_reads(session, groups, **kwargs)
 
     monkeypatch.setattr(run_groups_service, "_run_group_reads", counted)
 

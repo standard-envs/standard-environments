@@ -119,6 +119,7 @@ from ge_api.services.run_group_settlement import (
     _retained_retryable_clause,
     awaiting_automatic_retry,
 )
+from ge_api.services.run_group_visibility import trial_data_visible_to_group_list
 from ge_api.services.run_groups import (
     RunGroupForbidden,
     RunGroupNotFound,
@@ -1293,6 +1294,13 @@ async def list_run_group_attempt_execution_history(
         or await may_read_shared_group(session, group, principal)
     ):
         raise RunGroupNotFound(f"no run group {group_id}")
+    if (
+        group.submitted_by != principal.user_id
+        and not await trial_data_visible_to_group_list(
+            session, group, principal=principal
+        )
+    ):
+        return (), 0, None
 
     total = int(
         await session.scalar(

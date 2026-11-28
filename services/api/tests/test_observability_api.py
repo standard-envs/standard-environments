@@ -10,11 +10,13 @@ import pytest
 import sqlalchemy as sa
 from httpx import Response
 from run_groups_api_support import USER, _benchmark, _request
+from test_run_group_summaries import _group_with_external_private_regrade
 from test_trial_artifacts_api import RUNNER, STRANGER, _run, _task
 
 from ge_api.db.tables import JobSubmission, TrialMetricProjection
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services.trace_metrics import EXTRACTOR_VERSION, source_revision
-from ge_api.testing import as_user
+from ge_api.testing import as_user, drain_group_asks
 from ge_core.models.task import TaskVisibility
 
 
@@ -52,6 +54,40 @@ async def test_indexed_snapshot_contains_lineage_and_task_names(client, session,
     assert refused.status_code == 404
     _assert_private_cache_boundary(result)
     _assert_private_cache_boundary(refused)
+
+
+async def test_withheld_group_snapshot_keeps_submitters_own_trials(
+    client, session, users
+):
+    """A shared-list refusal does not hide the submitter's own snapshot evidence."""
+    group, _parent, _fork, access_member = await _group_with_external_private_regrade(
+        session, seed="owner-withheld-snapshot"
+    )
+    await session.delete(access_member)
+    session.add(
+        CustomBenchmarkShare(
+            benchmark_id=group.custom_benchmark_id,
+            user_id=STRANGER,
+            granted_by=USER,
+            can_edit=False,
+        )
+    )
+    await session.flush()
+    await drain_group_asks(session)
+
+    owner_snapshot = await client.get(
+        f"/observability/run_group/{group.group_id}", headers=as_user(USER)
+    )
+    assert owner_snapshot.status_code == 200, owner_snapshot.text
+    assert owner_snapshot.json()["lineage"]
+    assert owner_snapshot.json()["trials"]
+
+    non_owner_snapshot = await client.get(
+        f"/observability/run_group/{group.group_id}", headers=as_user(STRANGER)
+    )
+    assert non_owner_snapshot.status_code == 200, non_owner_snapshot.text
+    assert non_owner_snapshot.json()["lineage"] == []
+    assert non_owner_snapshot.json()["trials"] == {}
 
 
 async def test_indexed_snapshot_keeps_jobs_and_tasks_after_first_lineage_page(

@@ -213,7 +213,7 @@ const DISPLAY_ROW: Row<Schema["tables"]["trialDisplay"]> = {
 const FILE_ROW: Row<Schema["tables"]["analysisFiles"]> = { analysisId: "a1", path: "a.md", digest: `sha256:${"a".repeat(64)}`, sizeBytes: 12, narrative: false };
 
 /** A run group's summary row with every column the replica publishes, typed from its schema. */
-const GROUP_ROW: Row<Schema["tables"]["runGroupSummaries"]> = { groupId: "g1", datasetId: null, customBenchmarkId: "b1", createdAt: 1, summary: {} };
+const GROUP_ROW: Row<Schema["tables"]["runGroupSummaries"]> = { groupId: "g1", datasetId: null, customBenchmarkId: "b1", createdAt: 1, trialDataVisible: false, summary: {} };
 
 /** Each kind of Zero read that times a page's first rows, with the rows its replica delivers. */
 const FIRST_ROWS: Record<string, [ComponentType, unknown]> = {
