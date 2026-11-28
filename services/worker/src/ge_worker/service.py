@@ -869,6 +869,20 @@ def _held_image_group_of(job: JobSubmission) -> str:
     )
 
 
+def _preparation_due(job: JobSubmission) -> datetime | None:
+    """When a running row's runner-image wait expires, or an earlier time it already
+    waits for; None for a VM slot wait or a spent deadline, so no past time wakes it."""
+    if job.wait_reason != "runner_image" or job.runner_image_started_at is None:
+        return None
+    now = datetime.now(UTC)
+    expiry = job.runner_image_started_at + RUNNER_PREPARATION_DEADLINE
+    if now >= expiry:
+        return None
+    if job.due_at is not None and now < job.due_at:
+        return min(job.due_at, expiry)
+    return expiry
+
+
 class JobService:
     """Owns the lifecycle of every job this worker is responsible for."""
 
@@ -7361,7 +7375,7 @@ class JobService:
                 )
                 await session.commit()
                 return
-            row.due_at = handle.next_look_at
+            row.due_at = handle.next_look_at or _preparation_due(row)
             released = row.placement_held_at is not None and not handle.placement_held
             if handle.placement_held:
                 row.placement_held_at = row.placement_held_at or datetime.now(UTC)
@@ -7429,8 +7443,8 @@ class JobService:
         )
 
     async def held_heads(self) -> list[UUID]:
-        """The oldest held row of each run group: the one row per group the remote
-        reconcile retries, since a zone's capacity returning sends no event."""
+        """The oldest held row of each run group: the one row per group local recovery
+        retries, since a zone's capacity returning sends no event."""
         group = self._held_group()
         async with self._sessionmaker() as session:
             return list(

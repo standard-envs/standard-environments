@@ -572,12 +572,16 @@ rule 11). A row holding work of two kinds names both until a later PR splits it.
 removes one shortens the list.
 `JobActivities.housekeeping` writes one INFO line per run, `housekeeping row=<method> ms=<n>
 result=<value>` (`result=error:<ExceptionType>` when the sweep raises, and the error still
-reaches the workflow), so a row's cost can be read from the log. Since 2026-11-17 the three
-rows that cost the most while trials run keep that prefix and add fields after `result=`:
+reaches the workflow), so a row's cost can be read from the log. Since 2026-11-17 the rows
+listed below keep that prefix and add fields after `result=`:
 first the counts that scale the row, then each step's milliseconds. `timed_row` and
 `ROW_FIELDS` in `pass_timing.py` write them from the same kind of tally the rebuild pass
 keeps, and every other row's line is unchanged.
 
+- `recover_local` (the `local-recovery` row): `held` (the oldest held row of each run group),
+  `deleted` (deleted-row workflows woken) and `woken` (workflows signalled), then
+  `revoked_ms`, `exited_ms` (post-reap local exits when the worker serves `host`),
+  `deleted_ms`, `held_ms` and `wake_ms`.
 - `sweep_batch_status`: legacy fields for an already-open history: `held` (the oldest held
   row of each run group) and `woken` (workflows signalled), then `revoked_ms`, `exited_ms`,
   `deleted_ms`, `held_ms` and `wake_ms`. New runs do not start this row. Until 2026-11-27
@@ -602,10 +606,7 @@ keeps, and every other row's line is unchanged.
   `lane_reconcile_ms` (each lane's own `reconcile`, which for GCP Batch still lists every
   managed job), `batch_rows_ms`, `batch_list_ms` (reading the running rows' jobs by name,
   concurrently; the step kept the name it had as one list call), `batch_marks_ms`,
-  `cloud_run_ms`, `refinements_ms`, `exited_ms` (post-reap local exits when the worker
-  serves `host`), `deleted` (deleted-row workflows woken), `held` (oldest held head per run
-  group), `woken` (workflows signalled, including held-preparation wakes), `deleted_ms`,
-  `held_ms` and `wake_ms`. Since 2026-11-19 each lane's two reads commit before its
+  `cloud_run_ms` and `refinements_ms`. Since 2026-11-19 each lane's two reads commit before its
   `reconcile` runs, so no database connection idles in an open transaction during its
   provider calls.
 
@@ -616,13 +617,14 @@ reconcile tick starts no row whose last run is still going (`_start_row` returns
 `WorkflowAlreadyStartedError`) and queues nothing, so a row that runs longer than its period
 runs less often than its period says.
 
-`schedules.housekeeping(settings)` lists the rows: remote-lane reconcile uses
-`max(reconcile_interval_seconds, 60)` seconds when positive, or the 300-second default when the
-value is 0. A value of 0 disables provider scans but keeps the shared row's local-exit,
-deleted-workflow and held-head recovery. Since 2026-10-30 the reconcile also wakes rows whose
-Batch job changed with no event received, logging `batch event missed`
+`schedules.housekeeping(settings)` lists the rows: `local-recovery` and
+`remote-lane-reconcile` run every `max(reconcile_interval_seconds, 60)` seconds when the value
+is positive; `local-recovery` runs every 300 seconds when it is 0. At 0 no
+`remote-lane-reconcile` row is listed, so no provider scan runs, while local-exit,
+deleted-workflow and held-head recovery go on. Since 2026-10-30 the remote-lane reconcile also
+wakes rows whose Batch job changed with no event received, logging `batch event missed`
 for the `ge/missed_events` metric when a job's state moved and its latest status event (its creation when it has none) is over `EVENT_DELIVERY_SECONDS` (120 s) old on
-a stack reading that subscription), image-build progress recovery, campaign reconcile (`campaign-reconcile`, every
+a stack reading that subscription. The other rows are image-build progress recovery, campaign reconcile (`campaign-reconcile`, every
 five minutes, the only timer campaigns use: repairs tiles a drain missed or whose retry
 decision wrote no job, frees claims a crash left, deletes abandoned starts, recounts every open
 campaign in one statement and publishes the complete ones), orphan

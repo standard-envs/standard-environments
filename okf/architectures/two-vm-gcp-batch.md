@@ -1062,12 +1062,19 @@ and the terminal state, but no RUNNING message, and nothing while a job waits on
 the handle carries what the worker cannot learn from a message: `RunHandle.next_look_at`
 (`GcpBatchRunner._next_look`) is the earliest of the quota-hold ceiling or placement budget
 and the SCHEDULED placement timeout, None once RUNNING or held for preparation, and the
-worker stores it as the row's `due_at`. `RunHandle.placement_held` marks a phase holding no
-live Batch job, waiting for capacity or a runner image, including a zone hop that still carries
+worker stores it as the row's `due_at`. When the handle names none, a running row of any
+lane whose `wait_reason` is `runner_image` gets `due_at` at `runner_image_started_at` plus
+`RUNNER_PREPARATION_DEADLINE` (45 minutes), or keeps an earlier future one
+(`service._preparation_due`), so a look fails the preparation even when nothing else wakes
+the row. Once that time has passed none is written, and a row waiting for a VM slot gets
+none. `RunHandle.placement_held` marks a phase holding no live Batch job, waiting for
+capacity or a runner image, including a zone hop that still carries
 its ended job's name until the next job exists; no event can wake such a phase, so the
-five-minute remote-lane reconcile retries one oldest held row per run group through
-`held_heads`. `PhaseRecord.events_seen` counts the status events `_merge_view` has
-read. `batch_views(external_refs)` reads the job each running handle names, by name and
+five-minute `local-recovery` reconcile retries one oldest held row per run group through
+`held_heads`. Until 2026-11-27 the 10 s batch status sweep did that. Capacity freed outside
+this system now reaches a held head within 300 s, and a sibling's release still wakes it at once.
+`PhaseRecord.events_seen` counts the status events `_merge_view` has read.
+`batch_views(external_refs)` reads the job each running handle names, by name and
 concurrently. `batch_look(external_ref, views)` then reports a job whose view shows events
 or a state its handle has not seen, or no job at all. The remote-lane reconcile wakes that
 job's row every `reconcile_interval_seconds` (300 s; `temporal-orchestration.md`,
