@@ -15,7 +15,12 @@ from ge_api.schemas import RunGroupRead
 from ge_api.services.benchmark_access import shared_group, shared_job
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.trial_policy import authoritative_trial, complete_grade
-from ge_api.services.visibility import trial_visible_to
+from ge_api.services.visibility import (
+    job_evidence_allowed,
+    trial_evidence_allowed,
+    trial_readable_to,
+    trial_visible_to,
+)
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
@@ -256,15 +261,19 @@ async def trial_data_visible_to_group_list(
     return not bool(await session.scalar(sa.select(sa.or_(hidden, hidden_job))))
 
 
-def group_trial_data_readable_to(
-    principal: Principal, group: Any = RunGroup
+def _group_inputs_readable(
+    principal: Principal,
+    group: Any,
+    trial_readable: sa.ColumnElement[bool],
+    job_readable: sa.ColumnElement[bool],
 ) -> sa.ColumnElement[bool]:
-    """Whether *principal* can open each trial behind this group's stored values."""
+    """The group's submitter, or a reader both predicates admit for every trial and
+    trial-less job behind the group's stored values."""
     hidden_trials, hidden_jobs = _hidden_group_arms(
         _contributing_trials(group=group).subquery(),
         _trialless_jobs(group=group),
-        trial_visible_to(principal),
-        _job_visible(principal),
+        trial_readable,
+        job_readable,
     )
     return sa.or_(
         group.submitted_by == principal.user_id,
@@ -272,6 +281,15 @@ def group_trial_data_readable_to(
             ~hidden_trials.correlate(group).exists(),
             ~hidden_jobs.correlate(group).exists(),
         ),
+    )
+
+
+def group_trial_data_readable_to(
+    principal: Principal, group: Any = RunGroup
+) -> sa.ColumnElement[bool]:
+    """Whether *principal* can open each trial behind this group's stored values."""
+    return _group_inputs_readable(
+        principal, group, trial_visible_to(principal), _job_visible(principal)
     )
 
 
@@ -319,6 +337,32 @@ def group_list_trial_data_query(
     )
 
 
+def group_trial_evidence_readable_to(
+    principal: Principal, group: Any = RunGroup
+) -> sa.ColumnElement[bool]:
+    """`group_trial_data_readable_to` without its purge filter, for a report published
+    over the group: a private input hides it, a later purge does not."""
+    return _group_inputs_readable(
+        principal, group, trial_readable_to(principal), job_visible_to(principal)
+    )
+
+
+async def group_holds_private_evidence(session: AsyncSession, group_id: UUID) -> bool:
+    """Whether a trial or trial-less job behind the group is private evidence, which
+    stamps a report published over it owner-only."""
+    hidden_trials, hidden_jobs = _hidden_group_arms(
+        _contributing_trials(group_ids=[group_id]).subquery(),
+        _trialless_jobs(group_ids=[group_id]),
+        trial_evidence_allowed(None),
+        job_evidence_allowed(None),
+    )
+    return bool(
+        await session.scalar(
+            sa.select(sa.or_(hidden_trials.exists(), hidden_jobs.exists()))
+        )
+    )
+
+
 def shared_analysis(principal: Principal) -> sa.ColumnElement[bool]:
     """A report is shared through its group while the reader can open the group's
     trials, or when every execution job it names is shared with them."""
@@ -329,7 +373,7 @@ def shared_analysis(principal: Principal) -> sa.ColumnElement[bool]:
         .where(
             RunGroup.group_id == Analysis.group_id,
             shared_group(principal),
-            group_trial_data_readable_to(principal),
+            group_trial_evidence_readable_to(principal),
         )
         .correlate_except(RunGroup)
         .exists()

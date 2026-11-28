@@ -39,7 +39,12 @@ from ge_api.services.bundle_stream import (
     UploadRefused,
     store_streamed_bundle,
 )
-from ge_api.services.run_group_visibility import shared_analysis
+from ge_api.services.run_group_visibility import (
+    group_holds_private_evidence,
+    group_trial_data_readable_to,
+    group_trial_evidence_readable_to,
+    shared_analysis,
+)
 from ge_api.services.run_groups import can_read_run_group
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import viewer_owns
@@ -189,20 +194,90 @@ def target_spec(
     )
 
 
-def target_owner_only(
+async def _rounds_reading_hidden(
+    session: AsyncSession, round_ids: Iterable[UUID], readable: sa.ColumnElement[bool]
+) -> set[UUID]:
+    """The rounds among *round_ids* holding a member trial that *readable* refuses."""
+    wanted = set(round_ids)
+    if not wanted:
+        return set()
+    member = sa.exists().where(
+        Trial.trial_id == sa.any_(CompletedRound.member_trial_ids),
+        readable.is_not(True),
+    )
+    return set(
+        await session.scalars(
+            sa.select(CompletedRound.round_id).where(
+                CompletedRound.round_id.in_(wanted), member
+            )
+        )
+    )
+
+
+async def _readable_groups(
+    session: AsyncSession, group_ids: Iterable[UUID], readable: sa.ColumnElement[bool]
+) -> set[UUID]:
+    """The groups among *group_ids* that *readable*, a run-group predicate, admits."""
+    wanted = set(group_ids)
+    if not wanted:
+        return set()
+    return set(
+        await session.scalars(
+            sa.select(RunGroup.group_id).where(RunGroup.group_id.in_(wanted), readable)
+        )
+    )
+
+
+async def _hidden_trials(
+    session: AsyncSession, job_ids: Iterable[UUID], readable: sa.ColumnElement[bool]
+) -> dict[UUID, UUID]:
+    """Each trial of *job_ids* that *readable* does not admit, mapped to its job."""
+    wanted = set(job_ids)
+    if not wanted:
+        return {}
+    rows = await session.execute(
+        sa.select(Trial.trial_id, Trial.job_id).where(
+            Trial.job_id.in_(wanted), readable.is_not(True)
+        )
+    )
+    return {trial_id: job_id for trial_id, job_id in rows.all()}
+
+
+def _hidden_job(
+    job_ids: Sequence[UUID], trial_ids: Sequence[UUID], hidden: Mapping[UUID, UUID]
+) -> UUID | None:
+    """The job of the first hidden trial a report over *job_ids* reads: among its
+    *trial_ids* when it names some, else among every trial of those jobs."""
+    if trial_ids:
+        return next((hidden[t] for t in trial_ids if t in hidden), None)
+    holding = set(hidden.values())
+    return next((j for j in job_ids if j in holding), None)
+
+
+async def target_owner_only(
+    session: AsyncSession,
     target: CompletedRound | RunGroup | list[JobSubmission] | list[Analysis],
+    trial_ids: Sequence[UUID] = (),
 ) -> bool:
-    """Propagate private execution provenance into retained derived reports."""
-    from ge_api.services.visibility import private_job
+    """Propagate private execution provenance into retained derived reports: a report
+    over any private trial or job its target reads is its writer's alone."""
+    from ge_api.services.visibility import private_job, trial_evidence_allowed
 
     if isinstance(target, RunGroup):
-        return bool(target.owner_only)
-    if isinstance(target, list):
-        return any(
-            private_job(row) if isinstance(row, JobSubmission) else row.owner_only
-            for row in target
+        return bool(target.owner_only) or await group_holds_private_evidence(
+            session, target.group_id
         )
-    return False
+    private = trial_evidence_allowed(None)
+    if isinstance(target, CompletedRound):
+        return bool(await _rounds_reading_hidden(session, [target.round_id], private))
+    if any(
+        private_job(row) if isinstance(row, JobSubmission) else row.owner_only
+        for row in target
+    ):
+        return True
+    jobs = [row.job_id for row in target if isinstance(row, JobSubmission)]
+    hidden = await _hidden_trials(session, jobs, private)
+    return _hidden_job(jobs, trial_ids, hidden) is not None
 
 
 async def resolve_target(
@@ -213,8 +288,10 @@ async def resolve_target(
     finished_only: bool = False,
     shared_read: bool = False,
 ) -> CompletedRound | RunGroup | list[JobSubmission] | list[Analysis]:
-    """The target's rows, or `AnalysisTargetMissing` for one the caller cannot read; an
-    upload passes *finished_only*, so its jobs must be finished runs."""
+    """The target's rows, or `AnalysisTargetMissing` if the caller cannot read it or,
+    unless *shared_read*, a trial it reads; *finished_only* keeps finished runs."""
+    from ge_api.services.visibility import trial_readable_to
+
     if spec.kind is AnalysisTarget.REFINEMENT:
         from ge_api.services.skill_refinement import authorized_refinement
 
@@ -241,7 +318,12 @@ async def resolve_target(
         return sources
     if spec.kind is AnalysisTarget.ROUND:
         round_row = await session.get(CompletedRound, spec.round_id)
-        if round_row is None:
+        if round_row is None or (
+            not shared_read
+            and await _rounds_reading_hidden(
+                session, [round_row.round_id], trial_readable_to(principal)
+            )
+        ):
             raise AnalysisTargetMissing(f"no round {spec.round_id}")
         return round_row
     if spec.kind is AnalysisTarget.RUN_GROUP:
@@ -249,6 +331,11 @@ async def resolve_target(
         if group is None or not (
             can_read_run_group(group, principal)
             or (shared_read and await may_read_shared_group(session, group, principal))
+        ):
+            raise AnalysisTargetMissing(f"no run group {spec.group_id}")
+        # A writer reads the group as its page does: a purged group has nothing to read.
+        if not shared_read and not await _readable_groups(
+            session, [group.group_id], group_trial_data_readable_to(principal)
         ):
             raise AnalysisTargetMissing(f"no run group {spec.group_id}")
         return group
@@ -283,6 +370,13 @@ async def resolve_target(
     if missing is not None:
         raise AnalysisTargetMissing(f"no job {missing}")
     await _check_trials(session, spec)
+    if not shared_read:
+        hidden = await _hidden_trials(
+            session, spec.job_ids, trial_readable_to(principal)
+        )
+        refused = _hidden_job(spec.job_ids, spec.trial_ids, hidden)
+        if refused is not None:
+            raise AnalysisTargetMissing(f"no job {refused}")
     return [found[job_id] for job_id in spec.job_ids]
 
 
@@ -406,7 +500,7 @@ async def store_analysis(
     except AnalysisTargetMissing as exc:
         raise AnalysisRefused(f"{exc} is gone") from exc
     row = Analysis(
-        owner_only=target_owner_only(target),
+        owner_only=await target_owner_only(session, target, spec.trial_ids),
         target_kind=spec.kind,
         group_id=spec.group_id,
         manifest_digest=streamed.manifest.digest,
@@ -594,6 +688,42 @@ async def analysis_facts(
             )
         )
 
+    from ge_api.services.visibility import trial_readable_to
+
+    # A report hides from a reader who cannot open an input it read; a purge hides none.
+    group_reports = [r for r in rows if r.target_kind == AnalysisTarget.RUN_GROUP]
+    round_reports = [r for r in rows if r.target_kind == AnalysisTarget.ROUND]
+    job_reports = [r for r in rows if r.target_kind == AnalysisTarget.JOBS]
+    readable_groups = await _readable_groups(
+        session,
+        {r.group_id for r in group_reports if r.group_id is not None},
+        group_trial_evidence_readable_to(principal),
+    )
+    hidden_rounds = await _rounds_reading_hidden(
+        session,
+        {r.round_id for r in round_reports if r.round_id is not None},
+        trial_readable_to(principal),
+    )
+    hidden_trials = await _hidden_trials(
+        session,
+        {job for r in job_reports for job in job_ids.get(r.analysis_id, [])},
+        trial_readable_to(principal),
+    )
+    hidden_inputs = (
+        {r.analysis_id for r in group_reports if r.group_id not in readable_groups}
+        | {r.analysis_id for r in round_reports if r.round_id in hidden_rounds}
+        | {
+            r.analysis_id
+            for r in job_reports
+            if _hidden_job(
+                job_ids.get(r.analysis_id, []),
+                trial_ids.get(r.analysis_id, []),
+                hidden_trials,
+            )
+            is not None
+        }
+    )
+
     comparison_ids = [
         row.analysis_id for row in rows if row.target_kind == AnalysisTarget.COMPARISON
     ]
@@ -692,6 +822,8 @@ async def analysis_facts(
     def readable(row: Analysis) -> bool:
         """Whether the caller may read *row*: `viewer_owns` over every job it names."""
         if row.owner_only and row.submitted_by != principal.user_id:
+            return False
+        if row.analysis_id in hidden_inputs:
             return False
         if private_jobs.intersection(job_ids.get(row.analysis_id, [])):
             return False

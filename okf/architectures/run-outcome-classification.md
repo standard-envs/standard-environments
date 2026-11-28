@@ -2081,7 +2081,23 @@ target, and launch marks its inputs private.
 A run-group or jobs
 analysis is readable, listable and publishable only by the run group's or every job's
 submitter or an admin. Anyone else gets the same 404 an unknown target gives, including
-for one job of a selection that is not theirs, and nothing is recorded. `GET
+for one job of a selection that is not theirs, and nothing is recorded.
+A report is also refused and hidden over a trial its writer or reader cannot open
+(admin-report-private-trial, 2026-11-28). A write, an upload or a launch (`resolve_target`
+without `shared_read`) gets that same 404 when its target reads such a trial. A run group is
+checked with the group page's own check, `group_trial_data_readable_to`, so a non-admin is also
+refused a group whose runs were purged. A round's `member_trial_ids` and a jobs target's trials
+(only its `trial_ids` when it names some) are checked with `trial_readable_to`. `target_owner_only`
+stamps the report `owner_only` when any of those inputs is private evidence
+(`trial_evidence_allowed(None)`, and `group_holds_private_evidence` for a group's trial-less
+jobs). No path clears the stamp, so a later regrade, replacement or purge never reopens it.
+Every read checks the inputs again for its reader (`analysis_facts`, one statement for each
+target kind on the page). A run group uses `group_trial_evidence_readable_to`, the page check
+without its purge filter, which keeps the group submitter's exemption; a round's members and a
+jobs report's trials use `trial_readable_to`. Admins get no exemption. A purge alone hides no
+report. The check reads trial and job rows, not run files, and runs
+before dispatch, so it covers uploads and launches on both plugin lanes (`cloud-run`,
+`gcpbatch`) and reports over runs from every trial lane alike. `GET
 /analyses?group_id=` or `?job_id=` lists them newest first; a job lists every jobs analysis
 that read it. The detail read names the run group's dataset or custom benchmark. Every
 `/analyses` read sits behind the private cache boundary (`Cache-Control: private`), since one
