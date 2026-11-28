@@ -3798,8 +3798,14 @@ hides and a purge alone does not; the group branch of `shared_analysis` and `ana
 REST detail and lineage apply the requesting reader's access; for a benchmark-share reader that check runs in the statement that looks
 up its grant. An expanded row loads lineage when its resolved group read allows trial access.
 It offers Pause, Resume, Cancel and Run again when that read lets the controller see the group's trial data.
-The REST retry-state read returns 404 when the controller cannot open every contributor.
-Group detail remains readable with trial evidence withheld.
+The REST retry-state read checks each contributor and returns 404 for unreadable evidence.
+A purge does not hide retry state or lineage from the group's submitter
+(`submitter_evidence_readable_for_retry` in `services/api/src/ge_api/services/run_group_visibility.py`,
+applying `trial_readable_to` and `job_visible_to` without a purge filter so foreign private
+regrades still hide from the submitter); admins bypass purge via `trial_visible_to` and
+`_job_visible`, while other readers (including benchmark recipients on lineage) stay on
+`trial_data_visible_to_group_list`. Group detail keeps the purge rule and withholds the
+trial evidence.
 A group whose job has no trial row yet gets the same check at the job level. The job must be
 unpurged, must not be owner-only or a private skill job, and must be on a public task or in a
 shared run. One job that fails withholds the group, as an unreadable trial would. A withheld

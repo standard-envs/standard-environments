@@ -235,6 +235,36 @@ def _matches_trial_ids(trial_ids: set[UUID]) -> sa.ColumnElement[bool]:
     return Trial.trial_id == sa.any_(ids)
 
 
+async def _inputs_admit_reader(
+    session: AsyncSession,
+    group: RunGroup,
+    trial_readable: sa.ColumnElement[bool],
+    job_readable: sa.ColumnElement[bool],
+    *,
+    trial_ids: set[UUID] | None = None,
+) -> bool:
+    """Whether every contributing trial (or *trial_ids*) and trial-less job satisfies
+    both predicates."""
+    if trial_ids is not None:
+        hidden = sa.exists().where(
+            _matches_trial_ids(trial_ids), trial_readable.is_not(True)
+        )
+    else:
+        contributing = _contributing_trials(group_ids=[group.group_id]).subquery()
+        hidden = (
+            sa.select(1)
+            .select_from(contributing)
+            .join(Trial, Trial.trial_id == contributing.c.trial_id)
+            .where(trial_readable.is_not(True))
+            .exists()
+        )
+    hidden_job = _hidden_jobs(
+        _trialless_jobs(group_ids=[group.group_id]),
+        job_readable,
+    ).exists()
+    return not bool(await session.scalar(sa.select(sa.or_(hidden, hidden_job))))
+
+
 async def trial_data_visible_to_group_list(
     session: AsyncSession,
     group: RunGroup,
@@ -248,23 +278,32 @@ async def trial_data_visible_to_group_list(
     audience, benchmark_id = (
         (principal, None) if principal is not None else _group_list_audience(group)
     )
-    readable = trial_visible_to(audience, benchmark_id=benchmark_id)
-    if trial_ids is not None:
-        hidden = sa.exists().where(_matches_trial_ids(trial_ids), readable.is_not(True))
-    else:
-        contributing = _contributing_trials(group_ids=[group.group_id]).subquery()
-        hidden = (
-            sa.select(1)
-            .select_from(contributing)
-            .join(Trial, Trial.trial_id == contributing.c.trial_id)
-            .where(readable.is_not(True))
-            .exists()
-        )
-    hidden_job = _hidden_jobs(
-        _trialless_jobs(group_ids=[group.group_id]),
+    return await _inputs_admit_reader(
+        session,
+        group,
+        trial_visible_to(audience, benchmark_id=benchmark_id),
         _job_visible(audience, benchmark_id=benchmark_id),
-    ).exists()
-    return not bool(await session.scalar(sa.select(sa.or_(hidden, hidden_job))))
+        trial_ids=trial_ids,
+    )
+
+
+async def submitter_evidence_readable_for_retry(
+    session: AsyncSession,
+    group: RunGroup,
+    principal: Principal,
+) -> bool:
+    """Controller evidence check for a group's submitter without purge withholding;
+    non-submitters stay on `trial_data_visible_to_group_list`."""
+    if group.submitted_by != principal.user_id:
+        return await trial_data_visible_to_group_list(
+            session, group, principal=principal
+        )
+    return await _inputs_admit_reader(
+        session,
+        group,
+        trial_readable_to(principal),
+        job_visible_to(principal),
+    )
 
 
 def _group_inputs_readable(

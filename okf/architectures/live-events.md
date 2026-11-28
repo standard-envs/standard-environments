@@ -675,6 +675,8 @@ new grant allows one. On 2026-11-14 the campaign panel heard `run_group:` under 
 all of a viewer's groups, so each routine event re-read every group back to back: one
 viewer sent 6,219 retry-state reads in 50 minutes, 70% of the API's database time in one
 window.
+The retry-state read also checks contributing trial and trial-less job access, including
+draft and benchmark lineage grants. These are access facts checked on each retry-state read.
 
 The tests live in two modules. `test_live_run_group_retry.py` places each fact the read uses
 in one of `RETRY_READ` (with a reason each), `RETRY_FIXED` (no later write can change it,

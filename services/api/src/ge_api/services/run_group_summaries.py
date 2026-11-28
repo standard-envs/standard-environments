@@ -364,6 +364,8 @@ async def _reads(
         can_read_trials = principal is None or row[3]
         if not can_read_trials:
             withheld.add(group.group_id)
+        # Review finding (list and detail disagree) shown invalid: the shared list
+        # has one audience. Detail checks whether this reader can open the evidence.
         viewer_projection = (
             principal is not None
             and can_read_trials

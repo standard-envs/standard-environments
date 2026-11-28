@@ -124,3 +124,29 @@
   status: pass
   method: "Reread the Runs withholding section against the retry-state endpoint and its service. Compared readable and withheld groups before and after the guard in the isolated database. No deployed behavior was exercised."
   details: "Documented the retry-state 404 when contributing evidence is unreadable. The group detail still redacts its evidence."
+- note: "okf/architectures/run-submission.md"
+  by: "agent7/eq/private-trials-withheld-behavior"
+  at: "2026-11-28T13:10:38.211564Z"
+  kind: reread
+  status: pass
+  method: "Read run-submission.md lines 3728-3742 and updated the retry-state and lineage purge paragraph against _inputs_admit_reader and submitter_evidence_readable_for_retry in run_group_visibility.py and run_group_retries.py."
+  details: "Documented that purge does not hide retry-state or lineage from the group's submitter while non-submitters and foreign private regrades stay restricted."
+- note: "okf/architectures/live-events.md"
+  by: "agent7/eq/private-trials-withheld-behavior"
+  at: "2026-11-28T13:10:39.190877Z"
+  kind: reread
+  status: pass
+  method: "Read live-events.md lines 660-680 against RETRY_ACCESS updates in test_live_run_group_retry.py."
+  details: "Added draft, lineage, task, and trial access table inputs checked by retry-state reads without adding polling or timers."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent7/eq/private-trials-withheld-behavior"
+  at: "2026-11-28T13:10:40.177323Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency check: runs.json guide wording and live-events dependency only."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent7/eq/private-trials-withheld-behavior"
+  at: "2026-11-28T13:10:40.177323Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency check: runs.json guide wording and live-events dependency only."

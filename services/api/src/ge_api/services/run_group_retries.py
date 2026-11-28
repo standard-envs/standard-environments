@@ -124,7 +124,7 @@ from ge_api.services.run_group_settlement import (
     _slot_trial,
     awaiting_automatic_retry,
 )
-from ge_api.services.run_group_visibility import trial_data_visible_to_group_list
+from ge_api.services.run_group_visibility import submitter_evidence_readable_for_retry
 from ge_api.services.run_groups import (
     RunGroupForbidden,
     RunGroupNotFound,
@@ -1396,7 +1396,9 @@ async def list_run_group_attempt_execution_history(
         or await may_read_shared_group(session, group, principal)
     ):
         raise RunGroupNotFound(f"no run group {group_id}")
-    if not await trial_data_visible_to_group_list(session, group, principal=principal):
+    # Lineage answers the submitter (even across purged executions) and stays empty
+    # for other readers or when foreign private evidence is unreadable.
+    if not await submitter_evidence_readable_for_retry(session, group, principal):
         return (), None, None
 
     total = int(
@@ -1779,7 +1781,7 @@ async def read_run_group_operator_retry_state(
         ),
     )
     # Check after computing the state so a newly committed private regrade withholds it.
-    if not await trial_data_visible_to_group_list(session, group, principal=principal):
+    if not await submitter_evidence_readable_for_retry(session, group, principal):
         raise RunGroupNotFound(f"no run group {group_id}")
     return state
 
