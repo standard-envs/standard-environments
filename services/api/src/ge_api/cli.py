@@ -1954,14 +1954,8 @@ _CURATE_DIGEST_MISMATCH = 5
 def _run_dataset_curate(args: argparse.Namespace) -> int:
     """Curate a strict Harbor tree into an envelope and print what it cost.
 
-    Every number goes out as its own `key=value` line. The publication
-    acceptance compares a manifest digest and a dedup ratio against a previous
-    run, and a `grep`-able line is the difference between a check somebody
-    automates and a paragraph somebody re-reads.
-
-    Synchronous on purpose: this reads a filesystem and writes a filesystem.
-    Wrapping it in `run_blocking_to_completion` would buy nothing and hide that a run
-    over the real corpus holds one core busy for hours.
+    Prints one `key=value` line per number, for publication acceptance to compare.
+    Synchronous on purpose: file work only, holding one core for hours on a real corpus.
     """
     start_pass("dataset_curate", args.path.resolve().name)
     try:

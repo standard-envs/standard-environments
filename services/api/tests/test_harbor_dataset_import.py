@@ -1150,10 +1150,8 @@ FORBIDDEN_IMPORT_FRAGMENTS = ("ge_adapter", "source_adapter", "converter", "temp
 def forbid_imports(modules: set[str]) -> Iterator[None]:
     """Fail if anything imports a source or converter dependency.
 
-    Patched onto `builtins.__import__` rather than onto a module attribute so
-    it also catches imports from the threads `run_blocking_to_completion` runs the
-    blocking phases on -- which is where a lazily-imported adapter would
-    actually surface.
+    Patching `builtins.__import__` also catches a lazy import on the threads
+    `run_blocking_to_completion` runs the blocking phases on.
     """
     real_import = builtins.__import__
 
