@@ -27,6 +27,7 @@ async function readStage(client: string, stage: unknown) {
     target_count: 1,
     n_attempts: 1,
     planned_trial_count: 1,
+    trial_data_visible: true,
     submitted_by: "dev-contributor",
     created_at: "2026-10-01T12:00:00Z",
     environment: "gcpbatch",

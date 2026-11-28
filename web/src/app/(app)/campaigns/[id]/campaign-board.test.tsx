@@ -169,7 +169,7 @@ function community(groupIds: readonly string[]): Campaign {
 function synced(moved: Record<string, readonly string[]>): void {
   zero.groups = Object.entries(moved).map(([groupId, ids]) => ({
     groupId,
-    summary: { group_id: groupId, newer_version_task_ids: [...ids] },
+    summary: { group_id: groupId, trial_data_visible: true, newer_version_task_ids: [...ids] },
   }));
 }
 
