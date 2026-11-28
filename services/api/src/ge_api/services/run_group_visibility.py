@@ -52,6 +52,10 @@ def _group_list_audience(group: RunGroup) -> tuple[Principal | None, UUID | None
     """Return the identity-free operator or benchmark-share audience for one group."""
     if group.dataset_id is not None:
         return Principal(user_id="", role=Role.ADMIN), None
+    # Review finding (published benchmark judged by the anonymous policy) shown invalid:
+    # `shared_group` with a benchmark context still admits a published benchmark through
+    # `public_benchmark()`, so this audience passes the same `shared_job` grant a
+    # signed-in reader's check does for a private member task's trials.
     return None, group.custom_benchmark_id
 
 
@@ -286,6 +290,10 @@ def withhold_trial_derived_data(read: RunGroupRead) -> RunGroupRead:
             "trial_data_visible": False,
             "root_error": None,
             "root_error_trial_id": None,
+            # Review finding (withheld children keep task and job ids) shown
+            # invalid: the ids name what the group ran, not its trials' scores;
+            # Analyze groups rows by child task ids, `campaigns.py` reads a child's
+            # `job_id`, and `get_job` checks the reader's own access (`_readable_job`).
             "children": [
                 child.model_copy(
                     update={
