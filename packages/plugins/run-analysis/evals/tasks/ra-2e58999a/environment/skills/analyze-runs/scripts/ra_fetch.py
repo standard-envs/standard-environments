@@ -144,6 +144,9 @@ class RecordedApi:
             shutil.copyfile(source, dest)
 
 
+type FetchApi = Api | RecordedApi
+
+
 def credentials() -> tuple[str, str]:
     """The platform URL and the API key read from the file RUN_ANALYSIS_API_KEY_FILE names."""
     base, key_file = os.environ.get("RUN_ANALYSIS_API_URL"), os.environ.get("RUN_ANALYSIS_API_KEY_FILE")
@@ -159,7 +162,7 @@ def credentials() -> tuple[str, str]:
     return base, key
 
 
-def list_groups(api: Api, benchmark: str) -> list[dict[str, Any]]:
+def list_groups(api: FetchApi, benchmark: str) -> list[dict[str, Any]]:
     """Every run group of a benchmark, whichever kind of benchmark the id names."""
     for kind in ("dataset_id", "custom_benchmark_id"):
         groups: list[dict[str, Any]] = []
@@ -173,17 +176,13 @@ def list_groups(api: Api, benchmark: str) -> list[dict[str, Any]]:
     return []
 
 
-def resolve_groups(api: Api, given: list[str], benchmark: str | None) -> list[dict[str, Any]]:
+def resolve_groups(api: FetchApi, given: list[str], benchmark: str | None) -> list[dict[str, Any]]:
     """Read each run group named by a full id or by the start of one, oldest first."""
     listed: list[dict[str, Any]] | None = None
     groups: dict[str, dict[str, Any]] = {}
     for name in given:
         if UUID_RE.fullmatch(name):
-            name = uid(name, "run group")
-            try:
-                group = api.json(f"/run-groups/{name}")
-            except NotFound:
-                raise Fatal(f"run group {name} was not found or is not readable with this key") from None
+            group_id = uid(name, "run group")
         else:
             if benchmark is None:
                 raise Fatal(f"{name} is a short id: pass --benchmark so it can be looked up")
@@ -194,6 +193,14 @@ def resolve_groups(api: Api, given: list[str], benchmark: str | None) -> list[di
             if len(matches) > 1:
                 raise Fatal(f"{name} matches several run groups: " + ", ".join(g["group_id"] for g in matches))
             group = matches[0]
+            group_id = group["group_id"]
+            if group.get("trial_data_visible") is not False:
+                groups[group_id] = group
+                continue
+        try:
+            group = api.json(f"/run-groups/{group_id}")
+        except NotFound:
+            raise Fatal(f"run group {group_id} was not found or is not readable with this key") from None
         groups[group["group_id"]] = group
     benchmarks = {(g["dataset_id"] or g["custom_benchmark_id"]) for g in groups.values()}
     if len(benchmarks) > 1:
@@ -201,12 +208,14 @@ def resolve_groups(api: Api, given: list[str], benchmark: str | None) -> list[di
     return sorted(groups.values(), key=lambda g: g["created_at"])
 
 
-def lineage(api: Api, group_id: str) -> list[dict[str, Any]]:
-    """Every attempt row of a run group, following the cursor."""
+def lineage(api: FetchApi, group_id: str) -> list[dict[str, Any]]:
+    """Read every lineage page or refuse a group whose trial data is withheld."""
     rows: list[dict[str, Any]] = []
     cursor = None
     while True:
         page = api.json(f"/run-groups/{group_id}/lineage", limit=200, **({"cursor": cursor} if cursor else {}))
+        if page.get("trial_data_visible") is False:
+            raise Fatal(f"run group {group_id} has withheld trial data for this reader")
         rows += page["items"]
         cursor = page.get("next_cursor")
         if not cursor:
@@ -233,7 +242,7 @@ def outcome_of(trial: dict[str, Any] | None, job_status: str | None = None) -> s
 
 
 def job_executions(
-    api: Api,
+    api: FetchApi,
     job: dict[str, Any],
     bar: float | None,
     *,
@@ -242,13 +251,11 @@ def job_executions(
     target: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """One record per trial of a job that ran; a job with no trial ran only if it ended as failed."""
-    trials: list[dict[str, Any] | None] = [
-        api.json(f"/trials/{uid(trial_id, 'trial')}") for trial_id in job["trial_ids"]
-    ]
+    trials: list[dict[str, Any]] = [api.json(f"/trials/{uid(trial_id, 'trial')}") for trial_id in job["trial_ids"]]
     if not trials and job["status"] != "failed":
         return []
     executions = []
-    for trial in trials or [None]:
+    for trial in trials or (None,):
         facts = {**job, **(trial or {})}
         promoted = {**(target or {}), "agent_version": (target or {}).get("harness_version")}
         configuration = {
@@ -257,7 +264,9 @@ def job_executions(
             **{k: v for k, v in (trial or {}).items() if v is not None},
         }
         outcome = outcome_of(trial, job["status"])
-        execution_id = job["job_id"] if len(trials) <= 1 else trial["trial_id"]
+        trial_id = trial["trial_id"] if trial is not None else None
+        reward = trial.get("reward") if trial is not None else None
+        execution_id = job["job_id"] if len(trials) <= 1 else trial_id
         executions.append(
             {
                 "execution_id": execution_id,
@@ -270,12 +279,12 @@ def job_executions(
                 "sample_ordinal": (row or {}).get("sample_ordinal", 0),
                 "attempt_number": (row or {}).get("attempt_number", 0),
                 "job_id": job["job_id"],
-                "trial_id": trial and trial["trial_id"],
+                "trial_id": trial_id,
                 "started_at": facts.get("started_at"),
                 "finished_at": facts.get("finished_at"),
                 "outcome": outcome,
-                "reward": trial and trial.get("reward"),
-                "passed": passed(outcome, trial and trial.get("reward"), bar),
+                "reward": reward,
+                "passed": passed(outcome, reward, bar),
                 "platform_signal": "; ".join(f"{name}={facts[name]}" for name in SIGNAL_FIELDS if facts.get(name)),
                 "error_excerpt": (job.get("last_error") or "")[:400],
                 "tokens_in": facts.get("n_input_tokens"),
@@ -333,11 +342,13 @@ def task_record(task: dict[str, Any]) -> dict[str, Any]:
 ROUND_FIELDS = ("round_id", "dataset_id", "config_digest", "round_number", "revision", "membership_digest")
 
 
-def build_index(api: Api, groups: list[dict[str, Any]], job_ids: list[str], bar: float | None) -> dict[str, Any]:
+def build_index(api: FetchApi, groups: list[dict[str, Any]], job_ids: list[str], bar: float | None) -> dict[str, Any]:
     """Read lineage, jobs, trials and tasks into the index every later script works from."""
     executions: list[dict[str, Any]] = []
     task_ids: list[str] = []
     for group in groups:
+        if group.get("trial_data_visible") is False:
+            raise Fatal(f"run group {group['group_id']} has withheld trial data for this reader")
         rows = lineage(api, group["group_id"])
         shared = Counter(row["job_id"] for row in rows)
         read: set[str] = set()
@@ -397,7 +408,7 @@ def build_index(api: Api, groups: list[dict[str, Any]], job_ids: list[str], bar:
     }
 
 
-def build_round_index(api: Api, round_id: str, bar: float | None) -> dict[str, Any]:
+def build_round_index(api: FetchApi, round_id: str, bar: float | None) -> dict[str, Any]:
     """Index one completed leaderboard round: each member trial, read through its job."""
     found = api.json(f"/rounds/{uid(round_id, 'round')}")
     executions: list[dict[str, Any]] = []
@@ -441,7 +452,7 @@ def given_to_agent(path: str, not_given: list[str]) -> bool:
     return True
 
 
-def task_problem(api: Api, task_id: str, not_given: list[str]) -> str | None:
+def task_problem(api: FetchApi, task_id: str, not_given: list[str]) -> str | None:
     """A digest of the files a task gives the agent, which tasks graded differently share; None when
     the tree is not served (unreadable, or stored before layered bundles), so the task stands alone."""
     entries: list[dict[str, Any]] = []
@@ -465,7 +476,7 @@ def task_problem(api: Api, task_id: str, not_given: list[str]) -> str | None:
     return "sha256:" + hashlib.sha256("".join(f"{path}\t{digest}\n" for path, digest in given).encode()).hexdigest()
 
 
-def file_tasks(api: Api, executions: list[dict[str, Any]], task_ids: list[str]) -> dict[str, Any]:
+def file_tasks(api: FetchApi, executions: list[dict[str, Any]], task_ids: list[str]) -> dict[str, Any]:
     """Read each task once with the problem it belongs to, give each a unique folder slug, and place
     every execution's files under it."""
     not_given = load_config("task-files.toml")["not_given"]
@@ -499,7 +510,7 @@ def file_tasks(api: Api, executions: list[dict[str, Any]], task_ids: list[str]) 
 
 
 def list_files(
-    api: Api, trial_id: str, *, phase: str | None = None
+    api: FetchApi, trial_id: str, *, phase: str | None = None
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
     """Every file row of a trial's run folder, walking it by directory when the one-call listing is cut,
     and how many files an in-app run's listing left out because they record nothing."""
@@ -537,7 +548,7 @@ def omit_reason(
 
 
 def fetch_trial(
-    api: Api,
+    api: FetchApi,
     trial_id: str,
     dest: Path,
     archive_suffixes: tuple[str, ...],
