@@ -76,7 +76,7 @@ authoring itself refuses to build.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import datetime
@@ -1122,24 +1122,9 @@ class PostgresDatasetPublisher:
         of the configured storage rather than of our own receipts on purpose --
         the question is what is retrievable now, not what we believe we sent.
         """
-        digests = iter(record.digest for record in validated.manifest.objects)
-        try:
-            async with asyncio.TaskGroup() as group:
-                # Review note: both stores reject a bound under 1 when opened, and the
-                # port says at least 1, so this never starts zero workers.
-                for _ in range(self._storage.upload_concurrency):
-                    group.create_task(self._require_present(digests))
-        except BaseExceptionGroup as group_error:
-            # Unwrapped as in `upload`: `publish` catches `PublicationRefused`,
-            # which an exception group would walk past.
-            raise _first_publication_error(group_error) from group_error
-
-    async def _require_present(self, digests: Iterator[str]) -> None:
-        """Check digests from the shared iterator until it is empty or one is absent."""
-        for digest in digests:
-            if not await self._storage.exists(digest):
-                raise PublicationRefused("publication_conflict", kind="storage")
-            file_done()
+        digests = [record.digest for record in validated.manifest.objects]
+        if not await self._storage.all_exist(digests):
+            raise PublicationRefused("publication_conflict", kind="storage")
 
     async def _publish_locked(
         self,

@@ -346,3 +346,14 @@ async def test_layered_materialisation_streams_blobs_instead_of_reading_them_who
     await store.materialise_dir(stored.digest, target)
 
     assert (target / "world/shared.bin").read_bytes() == b"world payload" * 500
+
+
+async def test_all_exist_checks_every_local_object(storage: LocalFileStorage) -> None:
+    """An empty set succeeds and a late missing digest fails."""
+    first = await storage.put_bytes(b"first")
+    last = await storage.put_bytes(b"last")
+
+    assert await storage.all_exist([])
+    assert await storage.all_exist([first.digest, last.digest])
+    await storage.delete(last.digest)
+    assert not await storage.all_exist([first.digest, last.digest])

@@ -31,7 +31,7 @@ import tarfile
 import tempfile
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import suppress
 from datetime import timedelta
 from pathlib import Path
@@ -650,6 +650,12 @@ class LocalFileStorage:
 
     async def exists(self, digest: str) -> bool:
         return await asyncio.to_thread(self._path_for(digest).exists)
+
+    async def all_exist(self, digests: Sequence[str]) -> bool:
+        """Check the whole declared set in one filesystem work item."""
+        return await asyncio.to_thread(
+            lambda: all(self._path_for(digest).is_file() for digest in digests)
+        )
 
     def _stat_sync(self, digest: str) -> int:
         path = self._path_for(digest)
