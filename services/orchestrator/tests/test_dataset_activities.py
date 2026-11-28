@@ -3251,3 +3251,79 @@ async def test_publish_records_upload_time_and_keeps_it_on_duplicate_and_replay(
         {"publication_dataset_id": dataset_id},
         {"stage": "replay", "replay_verified": True},
     ]
+
+
+@pytest.mark.parametrize(
+    ("activity_name", "replay"), [("publish", False), ("replay", True)]
+)
+async def test_publish_and_replay_pass_predecessor_publisher_to_importer(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    activity_name: str,
+    replay: bool,
+) -> None:
+    """Keep run-scoped predecessor checks wired through both activities."""
+    from unittest.mock import AsyncMock, Mock
+
+    from ge_orchestrator import dataset_activities as activity_module
+    from ge_orchestrator.dataset_predecessor import PredecessorCheckingPublisher
+
+    settings = ApiSettings(dataset_import_snapshot_parent=tmp_path / "snapshots")
+    storage = object()
+    dataset_id = uuid4()
+    run = SimpleNamespace(
+        manifest_digest=_digest(b"manifest"),
+        requested_by="admin",
+        publication_dataset_id=dataset_id if replay else None,
+    )
+    context = SimpleNamespace(
+        envelope_root=tmp_path,
+        definition=SimpleNamespace(task_count=1),
+        run=run,
+    )
+    activities = DatasetActivities(settings=settings)
+    monkeypatch.setattr(activities, "_context", AsyncMock(return_value=context))
+    monkeypatch.setattr(activities, "_update", AsyncMock())
+    monkeypatch.setattr(activities, "_load_admission_report", AsyncMock())
+    monkeypatch.setattr(activities, "_require_retained_report", AsyncMock())
+
+    requested_settings: list[object] = []
+
+    @asynccontextmanager
+    async def session_scope(received_settings: object):
+        """Return the requesting admin and record which settings selected the store."""
+        requested_settings.append(received_settings)
+        user = SimpleNamespace(user_id="admin", role=Role.ADMIN, display_name="Admin")
+        yield SimpleNamespace(get=AsyncMock(return_value=user))
+
+    publisher = Mock()
+    import_dataset = AsyncMock(
+        return_value=SimpleNamespace(
+            status="duplicate" if replay else "accepted",
+            manifest_digest=run.manifest_digest,
+        )
+    )
+    importer = Mock(return_value=SimpleNamespace(import_harbor_dataset=import_dataset))
+    monkeypatch.setattr(activity_module, "session_scope", session_scope)
+    monkeypatch.setattr(activity_module, "build_object_storage", lambda _: storage)
+    monkeypatch.setattr(activity_module, "PostgresDatasetPublisher", publisher)
+    monkeypatch.setattr(activity_module, "HarborDatasetImporter", importer)
+    monkeypatch.setattr(
+        activity_module,
+        "read_import_attempts",
+        AsyncMock(return_value=[SimpleNamespace(dataset_id=dataset_id)]),
+    )
+
+    request = _workflow_input(run_id="run-id", definition_id="definition-id")
+    await getattr(activities, activity_name)(request)
+
+    wrapped = importer.call_args.kwargs["publisher"]
+    assert isinstance(wrapped, PredecessorCheckingPublisher)
+    assert wrapped.publisher is publisher.return_value
+    assert wrapped.run is run
+    assert wrapped.storage is storage
+    assert wrapped.replay is replay
+    requested_settings.clear()
+    async with wrapped.sessions():
+        pass
+    assert requested_settings == [settings]
