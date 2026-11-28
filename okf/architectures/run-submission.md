@@ -4809,7 +4809,10 @@ no second copy in the job's memory-backed `/work`, and nothing is refused. A nam
 masking changed, or one already taken, gets the file's index so no two collide. A file that
 fails to upload is logged and never fails the run.
 Admins read them back in Settings → Plugins: `GET /settings/plugins/{name}/runs` lists a
-plugin's runs newest first, `GET /settings/plugins/runs/{id}/files` lists everything under
+plugin's runs newest first (default `limit=50`, optional keyset `cursor=<created_at>|<analysis_id>`
+with no `total`; 422 on malformed or naive cursor, skipping unreadable runs across `max(limit, 50)`-row batches so
+pages do not shrink; the page requests `limit=51` and shows a `Load more` button for older runs),
+`GET /settings/plugins/runs/{id}/files` lists everything under
 `plugin-runs/<id>/` and `GET /settings/plugins/runs/{id}/files/{path}` streams one file as
 an attachment, never read whole. `GET /settings/plugins/runs/{id}/archive` streams the whole
 folder as `plugin-run-<id>.zip`, written as it is sent and copying each file 1 MiB at a time,
@@ -4819,7 +4822,8 @@ Each also checks the run's report with `analysis_facts`, for every target kind: 
 one that read a trial the admin cannot open) is left out of the list, and its files and
 archive return 404, because they hold what the report read.
 A conversational plugin has no runs, so the same panel lists its conversations instead
-(`GET /settings/plugins/{name}/conversations`, admin-only), each with the traces its checkpoints kept.
+(`GET /settings/plugins/{name}/conversations`, admin-only, accepting the same optional
+`cursor=<created_at>|<session_id>` pagination with `Load more`), each with the traces its checkpoints kept.
 Before keeping either, it matches the run's own credential values literally (an API key
 whole, each token and key of a sign-in, a refreshed one included), since an opaque refresh
 token fits no credential shape. An error tail holding one is replaced by a fixed message,

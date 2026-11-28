@@ -2220,3 +2220,288 @@ async def test_an_own_pick_on_the_platform_key_is_refused_at_the_save(
 
     assert saved.status_code == 422, saved.text
     assert saved.json()["detail"] == plugin_runs.NO_OWN_CREDENTIAL
+
+
+async def test_plugin_runs_cursor_pages_skips_unreadable_and_keeps_constant_queries(
+    client, session, users
+) -> None:
+    """GET /settings/plugins/{name}/runs pages by cursor, skips unreadable runs,
+    rejects malformed cursors, and runs constant queries from 1 to 30 runs."""
+    from ge_api.analysis_targets import AnalysisTarget
+    from ge_api.db.tables.task_qa import TaskQaSession
+
+    t0 = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
+    group = await _custom_run_group(session, OWNER)
+    digest = "sha256:" + "a" * 64
+    tree = dict(manifest_digest=digest, file_count=1, unpacked_bytes=10)
+    r1 = Analysis(
+        target_kind=AnalysisTarget.RUN_GROUP,
+        group_id=group.group_id,
+        producer="alert-triage@0.2.0",
+        agent="codex",
+        model="openai/gpt-6",
+        status=AnalysisStatus.READY,
+        submitted_by=ADMIN,
+        created_at=t0,
+        **tree,
+    )
+    hidden = Analysis(
+        target_kind=AnalysisTarget.RUN_GROUP,
+        group_id=group.group_id,
+        producer="alert-triage@0.2.0",
+        agent="codex",
+        model="openai/gpt-6",
+        status=AnalysisStatus.READY,
+        submitted_by=OWNER,
+        owner_only=True,
+        created_at=t0 + timedelta(minutes=1),
+        **tree,
+    )
+    r2 = Analysis(
+        target_kind=AnalysisTarget.RUN_GROUP,
+        group_id=group.group_id,
+        producer="alert-triage@0.2.0",
+        agent="codex",
+        model="openai/gpt-6",
+        status=AnalysisStatus.READY,
+        submitted_by=ADMIN,
+        created_at=t0 + timedelta(minutes=2),
+        **tree,
+    )
+    r3 = Analysis(
+        target_kind=AnalysisTarget.RUN_GROUP,
+        group_id=group.group_id,
+        producer="alert-triage@0.2.0",
+        agent="codex",
+        model="openai/gpt-6",
+        status=AnalysisStatus.READY,
+        submitted_by=ADMIN,
+        created_at=t0 + timedelta(minutes=3),
+        **tree,
+    )
+    session.add_all([r1, hidden, r2, r3])
+    await session.commit()
+
+    page1 = await client.get(
+        "/settings/plugins/alert-triage/runs?limit=2", headers=as_user(ADMIN)
+    )
+    assert page1.status_code == 200, page1.text
+    rows1 = page1.json()
+    assert [row["analysis_id"] for row in rows1] == [
+        str(r3.analysis_id),
+        str(r2.analysis_id),
+    ]
+    cursor = f"{rows1[-1]['created_at']}|{rows1[-1]['analysis_id']}"
+    page2 = await client.get(
+        f"/settings/plugins/alert-triage/runs?limit=2&cursor={cursor}",
+        headers=as_user(ADMIN),
+    )
+    assert page2.status_code == 200, page2.text
+    assert [row["analysis_id"] for row in page2.json()] == [str(r1.analysis_id)]
+
+    for bad in (
+        "not-a-cursor",
+        "2026-11-20T12:00:00|" + str(r1.analysis_id),
+        "0001-01-01T00:00:00%2B01:00|" + str(r1.analysis_id),
+    ):
+        refused = await client.get(
+            f"/settings/plugins/alert-triage/runs?cursor={bad}",
+            headers=as_user(ADMIN),
+        )
+        assert refused.status_code == 422, (bad, refused.status_code, refused.text)
+
+    # Parity on conversations: cursor paging and 422 on bad cursor.
+    sessions = [
+        TaskQaSession(
+            owner_id=OWNER,
+            plugin="benchmark-builder",
+            plugin_version="0.1.0",
+            model="openai/gpt-6",
+            created_at=t0 + timedelta(minutes=i),
+        )
+        for i in range(3)
+    ]
+    session.add_all(sessions)
+    await session.commit()
+
+    c1 = await client.get(
+        "/settings/plugins/benchmark-builder/conversations?limit=2",
+        headers=as_user(ADMIN),
+    )
+    assert c1.status_code == 200, c1.text
+    c_rows = c1.json()
+    assert [row["session_id"] for row in c_rows] == [
+        str(sessions[2].session_id),
+        str(sessions[1].session_id),
+    ]
+    c_cursor = f"{c_rows[-1]['created_at']}|{c_rows[-1]['session_id']}"
+    c2 = await client.get(
+        f"/settings/plugins/benchmark-builder/conversations?limit=2&cursor={c_cursor}",
+        headers=as_user(ADMIN),
+    )
+    assert c2.status_code == 200, c2.text
+    assert [row["session_id"] for row in c2.json()] == [str(sessions[0].session_id)]
+
+    bad_c = await client.get(
+        "/settings/plugins/benchmark-builder/conversations?cursor=bad",
+        headers=as_user(ADMIN),
+    )
+    assert bad_c.status_code == 422
+
+    # Constant query count from 1 to 30 plugin runs.
+    session.add(
+        Analysis(
+            target_kind=AnalysisTarget.RUN_GROUP,
+            group_id=group.group_id,
+            producer="run-analysis@0.19.0",
+            agent="codex",
+            model="openai/gpt-6",
+            status=AnalysisStatus.READY,
+            submitted_by=ADMIN,
+            created_at=t0,
+            **tree,
+        )
+    )
+    await session.commit()
+    warm = await client.get(
+        "/settings/plugins/run-analysis/runs?limit=51", headers=as_user(ADMIN)
+    )
+    assert warm.status_code == 200, warm.text
+
+    connection = await session.connection()
+    statements: list[str] = []
+
+    def capture(_conn, _cursor, statement, _parameters, _context, _many):
+        """Count SQL SELECT statements issued by GET /settings/plugins/{name}/runs."""
+        if statement.lstrip().lower().startswith("select"):
+            statements.append(statement)
+
+    sa.event.listen(connection.sync_connection, "before_cursor_execute", capture)
+    try:
+        await session.commit()
+        session.expunge_all()
+        statements.clear()
+        res_1 = await client.get(
+            "/settings/plugins/run-analysis/runs?limit=51", headers=as_user(ADMIN)
+        )
+        assert len(res_1.json()) == 1
+        count_1 = len(statements)
+
+        session.add_all(
+            [
+                Analysis(
+                    target_kind=AnalysisTarget.RUN_GROUP,
+                    group_id=group.group_id,
+                    producer="run-analysis@0.19.0",
+                    agent="codex",
+                    model="openai/gpt-6",
+                    status=AnalysisStatus.READY,
+                    submitted_by=ADMIN,
+                    created_at=t0 + timedelta(minutes=i),
+                    **tree,
+                )
+                for i in range(1, 30)
+            ]
+        )
+        await session.commit()
+        session.expunge_all()
+        statements.clear()
+        res_30 = await client.get(
+            "/settings/plugins/run-analysis/runs?limit=51", headers=as_user(ADMIN)
+        )
+        assert len(res_30.json()) == 30
+        count_30 = len(statements)
+    finally:
+        sa.event.remove(connection.sync_connection, "before_cursor_execute", capture)
+
+    print(f"plugin_runs_statements: 1_run={count_1}, 30_runs={count_30}")
+    assert count_30 == count_1, f"1 run={count_1}, 30 runs={count_30}"
+
+
+async def test_plugin_runs_and_conversations_cursor_breaks_tied_timestamps_by_id(
+    client, session, users
+) -> None:
+    """Rows sharing one created_at across a page boundary return in strict descending
+    (created_at, id) order with no gaps or duplicates."""
+    from ge_api.analysis_targets import AnalysisTarget
+    from ge_api.db.tables.task_qa import TaskQaSession
+
+    tied = datetime(2026, 11, 21, 9, 0, tzinfo=UTC)
+    group = await _custom_run_group(session, OWNER)
+    digest = "sha256:" + "b" * 64
+    run_ids = sorted([uuid4(), uuid4(), uuid4()])
+    session.add_all(
+        [
+            Analysis(
+                analysis_id=run_id,
+                target_kind=AnalysisTarget.RUN_GROUP,
+                group_id=group.group_id,
+                producer="alert-triage@0.2.0",
+                agent="codex",
+                model="openai/gpt-6",
+                status=AnalysisStatus.READY,
+                submitted_by=ADMIN,
+                manifest_digest=digest,
+                file_count=1,
+                unpacked_bytes=10,
+                created_at=tied,
+            )
+            for run_id in run_ids
+        ]
+    )
+    conv_ids = sorted([uuid4(), uuid4(), uuid4()])
+    session.add_all(
+        [
+            TaskQaSession(
+                session_id=conv_id,
+                owner_id=OWNER,
+                plugin="benchmark-builder",
+                plugin_version="0.1.0",
+                model="openai/gpt-6",
+                created_at=tied,
+            )
+            for conv_id in conv_ids
+        ]
+    )
+    await session.commit()
+
+    page1 = await client.get(
+        "/settings/plugins/alert-triage/runs?limit=2", headers=as_user(ADMIN)
+    )
+    assert page1.status_code == 200, page1.text
+    rows1 = page1.json()
+    assert [row["analysis_id"] for row in rows1] == [
+        str(run_ids[2]),
+        str(run_ids[1]),
+    ]
+    cursor = f"{rows1[-1]['created_at']}|{rows1[-1]['analysis_id']}"
+    page2 = await client.get(
+        f"/settings/plugins/alert-triage/runs?limit=2&cursor={cursor}",
+        headers=as_user(ADMIN),
+    )
+    assert page2.status_code == 200, page2.text
+    rows2 = page2.json()
+    assert [row["analysis_id"] for row in rows2] == [str(run_ids[0])]
+    combined_runs = [row["analysis_id"] for row in rows1 + rows2]
+    assert combined_runs == [str(run_ids[2]), str(run_ids[1]), str(run_ids[0])]
+
+    c1 = await client.get(
+        "/settings/plugins/benchmark-builder/conversations?limit=2",
+        headers=as_user(ADMIN),
+    )
+    assert c1.status_code == 200, c1.text
+    c_rows1 = c1.json()
+    assert [row["session_id"] for row in c_rows1] == [
+        str(conv_ids[2]),
+        str(conv_ids[1]),
+    ]
+    c_cursor = f"{c_rows1[-1]['created_at']}|{c_rows1[-1]['session_id']}"
+    c2 = await client.get(
+        f"/settings/plugins/benchmark-builder/conversations?limit=2&cursor={c_cursor}",
+        headers=as_user(ADMIN),
+    )
+    assert c2.status_code == 200, c2.text
+    c_rows2 = c2.json()
+    assert [row["session_id"] for row in c_rows2] == [str(conv_ids[0])]
+    combined_convs = [row["session_id"] for row in c_rows1 + c_rows2]
+    assert combined_convs == [str(conv_ids[2]), str(conv_ids[1]), str(conv_ids[0])]

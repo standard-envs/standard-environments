@@ -1,0 +1,91 @@
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/eq-plugin-runs-pagination"
+  at: "2026-11-28T16:23:54.052872Z"
+  kind: reread
+  status: pass
+  method: "Read lines 4808-4825 against services/api/src/ge_api/routers/settings.py (list_plugin_runs, list_plugin_conversations) and web/src/app/(app)/settings/plugins.tsx."
+  details: "Updated Settings -> Plugins runs and conversations section for optional keyset cursor pagination (50/page, Load more, no total, 422 on malformed/naive cursor)."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9/eq-plugin-runs-pagination"
+  at: "2026-11-28T16:23:55.372818Z"
+  kind: reread
+  status: pass
+  method: "Read lines 369-380 against services/api/src/ge_api/routers/settings.py (list_plugin_conversations) and web/src/app/(app)/settings/plugins.tsx."
+  details: "Updated Settings -> Plugins conversations listing paragraph for optional keyset cursor pagination (50/page, Load more)."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/eq-plugin-runs-pagination"
+  at: "2026-11-28T16:23:56.675760Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for conversations, Recent runs, /runs, limit=50; unrelated sections were not re-read."
+  details: "Dependency only: cursor pagination added to GET /settings/plugins/{name}/runs and /conversations; no claim in this note changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent9/eq-plugin-runs-pagination"
+  at: "2026-11-28T16:23:57.974253Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for conversations, Recent runs, /runs, limit=50; unrelated sections were not re-read."
+  details: "Dependency only: cursor pagination added to GET /settings/plugins/{name}/runs and /conversations; no claim in this note changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent9/eq-plugin-runs-pagination"
+  at: "2026-11-28T16:23:59.229909Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for conversations, Recent runs, /runs, limit=50; unrelated sections were not re-read."
+  details: "Dependency only: cursor pagination added to GET /settings/plugins/{name}/runs and /conversations; no claim in this note changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent9/eq-plugin-runs-pagination"
+  at: "2026-11-28T16:24:00.432078Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for conversations, Recent runs, /runs, limit=50; unrelated sections were not re-read."
+  details: "Dependency only: cursor pagination added to GET /settings/plugins/{name}/runs and /conversations; no claim in this note changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent9/eq-plugin-runs-pagination"
+  at: "2026-11-28T16:24:01.648003Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for conversations, Recent runs, /runs, limit=50; unrelated sections were not re-read."
+  details: "Dependency only: cursor pagination added to GET /settings/plugins/{name}/runs and /conversations; no claim in this note changed."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agent9/eq-plugin-runs-pagination"
+  at: "2026-11-28T16:24:02.911491Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for conversations, Recent runs, /runs, limit=50; unrelated sections were not re-read."
+  details: "Dependency only: cursor pagination added to GET /settings/plugins/{name}/runs and /conversations; no claim in this note changed."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "agent9/eq-plugin-runs-pagination"
+  at: "2026-11-28T16:24:04.166903Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for conversations, Recent runs, /runs, limit=50; unrelated sections were not re-read."
+  details: "Dependency only: cursor pagination added to GET /settings/plugins/{name}/runs and /conversations; no claim in this note changed."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent9/eq-plugin-runs-pagination"
+  at: "2026-11-28T16:24:05.457169Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for conversations, Recent runs, /runs, limit=50; unrelated sections were not re-read."
+  details: "Dependency only: cursor pagination added to GET /settings/plugins/{name}/runs and /conversations; no claim in this note changed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agent9/eq-plugin-runs-pagination"
+  at: "2026-11-28T16:25:34.576297Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for conversations, Recent runs, /runs, limit=50; unrelated sections were not re-read."
+  details: "Dependency only: cursor pagination added to GET /settings/plugins/{name}/conversations; no claim in this note changed."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "agent9/eq-plugin-runs-pagination"
+  at: "2026-11-28T16:25:35.908184Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for conversations, Recent runs, /runs, limit=50; unrelated sections were not re-read."
+  details: "Dependency only: cursor pagination added to GET /settings/plugins/{name}/conversations; no claim in this note changed."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/eq-plugin-runs-pagination"
+  at: "2026-11-28T18:09:53.637937Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 4808-4823 against routers/settings.py (_parse_plugin_cursor, list_plugin_runs, list_plugin_conversations) after correcting batch-size wording to max(limit, 50) and adding UTC cursor overflow validation. Did not re-read the rest of the note."
+  details: "Corrected batch-size wording from 50-row batches to max(limit, 50)-row batches."

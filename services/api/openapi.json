@@ -55147,6 +55147,24 @@
               "title": "Limit",
               "type": "integer"
             }
+          },
+          {
+            "description": "Cursor '<created_at>|<session_id>' from a previous page",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Cursor '<created_at>|<session_id>' from a previous page",
+              "title": "Cursor"
+            }
           }
         ],
         "responses": {
@@ -55265,6 +55283,24 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Cursor '<created_at>|<analysis_id>' from a previous page",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Cursor '<created_at>|<analysis_id>' from a previous page",
+              "title": "Cursor"
             }
           }
         ],
