@@ -6,7 +6,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { CustomBenchmarkRequestError, fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
 import { fetchAnalyzeBoard, fetchAnalyzeBoardStatus } from "@/data/analyze-board";
-import { fetchAnalysis, fetchAnalysisFile } from "@/data/analyses-client";
+import { fetchAnalyses, fetchAnalysis, fetchAnalysisFile } from "@/data/analyses-client";
 import { buildExport } from "@/data/analysis-export";
 import { configurationKey } from "@/data/observability";
 import { PRESETS } from "@/lib/identity-store";
@@ -626,6 +626,50 @@ it.each(["settled", "building"] as const)("retains the selected report file thro
   expect(within(nav).getByRole("button", { name: "Summary" })).toHaveAttribute("aria-current", "page");
 });
 
+it("retains the selected report file when a Model setup reorders the same evidence", /** The same jobs and trials in another order still name the same report. */ async () => {
+  const original = modelPage();
+  const [early, late] = original.items;
+  const first = late.evidence[0]!;
+  const second = { ...early.evidence[0]!, configuration_id: first.configuration_id,
+    task_id: "08888888-8888-4888-8888-888888888888", task_name: "code-review-team/ge-d03-llm-judge" };
+  const evidence = [first, second];
+  const jobIds = evidence.map((item) => item.job_id), trialIds = evidence.map((item) => item.trial_id);
+  const tasks = evidence.map(/** Name the two saved task families. */ (item) => ({
+    task_id: item.task_id, task_name: item.task_name, org: "code-review-team", versions: [item.task_version],
+  }));
+  const setup = settings();
+  let summary = {
+    ...setup, task_count: 2, task_ids: tasks.map(/** Keep the initial task order. */ (task) => task.task_id), tasks,
+    groups: [{ ...setup.groups[0]!, group_id: late.model_group_id, name: late.model_group_name }],
+  };
+  let page = { ...original, total: 1, items: [{ ...late, task_count: 2, covered_tasks: 2, completed_rounds: 1, evidence }] };
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(/** Serve both versions of the saved task order. */ async (path) => {
+    if (path.endsWith("/model-groups/default")) return { audience: "custom", settings_ids: { custom: SETUP } };
+    if (path.includes("/model-groups/summary")) return summary;
+    if (/\/leaderboard\/model-groups\?/.test(path)) return page;
+    return groupsResponse(path);
+  });
+  const analyses = vi.mocked(fetchAnalyses);
+  const read = analyses.getMockImplementation()!;
+  analyses.mockImplementation(/** The persisted jobs report is unchanged when the request reorders jobs. */ async (target, ...args) => {
+    const entries = await read({ kind: "run_group", groupId: first.group_id }, ...args);
+    return target.kind === "jobs" ? entries.map(/** Serve the report's original evidence IDs. */ (entry) => ({
+      ...entry, targetKind: "jobs", jobIds, trialIds,
+    })) : entries;
+  });
+  onTestFinished(/** Restore the shared analysis reader. */ () => { analyses.mockImplementation(read); });
+  const href = await openModelReportFile();
+
+  summary = { ...summary, version: "v2", task_ids: summary.task_ids.slice().reverse(), tasks: tasks.slice().reverse() };
+  page = { ...page, revision: "sha256:reordered-evidence", items: [{ ...page.items[0]!, evidence: evidence.slice().reverse() }] };
+  await act(/** A settings save published the same task families in a different order. */ async () => emitChange([RECIPIENT_DEFINITION]));
+  await waitFor(() => expect(analyses).toHaveBeenCalledWith(expect.objectContaining({ kind: "jobs", jobIds: jobIds.slice().reverse() }), expect.anything()));
+  expect(await screen.findByRole("link", { name: "Open complete SE Analyze report" })).toHaveAttribute("href", href);
+  expect(screen.getByRole("button", { name: /Report files/ }).getAttribute("aria-expanded"), "ANALYZE_MODEL_REPORT_FILES_REORDERED_EVIDENCE").toBe("true");
+  const nav = screen.getByRole("navigation", { name: "Analysis files" });
+  expect(within(nav).getByRole("button", { name: "Summary" })).toHaveAttribute("aria-current", "page");
+});
+
 it("resets the report file panel when the viewed Model row's evidence changes", /** Same report id alone cannot retain files for a changed evidence scope. */ async () => {
   const { original, rename } = modelRowsResponses();
   await openModelReportFile();
@@ -657,6 +701,35 @@ it("dismisses an open Model report when its group is removed from the settled pa
   await act(/** A later save restores the same group id. */ async () => emitChange([RECIPIENT_DEFINITION]));
   await waitFor(() => expect(shownModelRow("Late window")).not.toBeNull());
   expect(screen.queryByRole("heading", { name: "Late window" }), "ANALYZE_MODEL_ROWS_REMOVED_REPORT").toBeNull();
+});
+
+it("keeps a Model report closed when the only group is removed and restored", /** An empty saved setup ends the old report selection. */ async () => {
+  const original = modelPage();
+  const only = original.items[1]!;
+  const setup = settings();
+  const groups = [{ ...setup.groups[0]!, group_id: only.model_group_id, name: only.model_group_name }];
+  let summary = { ...setup, groups };
+  let page = { ...original, items: [only], total: 1 };
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(/** Serve the current saved setup and its stored page. */ async (path) => {
+    if (path.endsWith("/model-groups/default")) return { audience: "custom", settings_ids: { custom: SETUP } };
+    if (path.includes("/model-groups/summary")) return summary;
+    if (/\/leaderboard\/model-groups\?/.test(path)) return page;
+    return groupsResponse(path);
+  });
+  await openLiveModelRows("custom", RECIPIENT_DEFINITION);
+  await openLateModelReport();
+
+  summary = { ...summary, version: "empty", groups: [] };
+  await act(/** The last group was removed from the saved setup. */ async () => emitChange([RECIPIENT_DEFINITION]));
+  expect(await screen.findByText(/No model groups are saved for this benchmark yet/)).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Late window" })).not.toBeInTheDocument();
+
+  summary = { ...summary, version: "restored", groups };
+  page = { ...page, revision: "sha256:restored-model" };
+  await act(/** The settings API saved the group again with its previous id. */ async () => emitChange([RECIPIENT_DEFINITION]));
+  await waitFor(() => expect(shownModelRow("Late window")).toBeInTheDocument());
+  expect(screen.queryByRole("heading", { name: "Late window" }), "ANALYZE_MODEL_LAST_GROUP_RESTORED_REPORT").not.toBeInTheDocument();
+  await openLateModelReport();
 });
 
 it.each([

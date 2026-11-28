@@ -354,7 +354,9 @@ function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations, p
   const [savedFiles, setSavedFiles] = useState<{ key: string; state: AnalysisFilePanelState } | null>(null);
   const modelRow = retainModelFiles ? chosen[0] : undefined;
   const readyReport = modelRow ? reports[0]?.data?.ready : undefined;
-  const filesKey = modelRow && readyReport ? hashKey([modelRow.id, modelRow.target, modelRow.trialIds, readyReport.analysisId]) : null;
+  const target = modelRow?.target;
+  const fileTarget = target?.kind === "jobs" ? { ...target, jobIds: target.jobIds.slice().sort() } : target;
+  const filesKey = modelRow && readyReport ? hashKey([modelRow.id, fileTarget, modelRow.trialIds?.slice().sort(), readyReport.analysisId]) : null;
   // A Building page can hide the viewer before it learns which report is current.
   if (filesKey && savedFiles && savedFiles.key !== filesKey) setSavedFiles(null);
   const filePanel = filesKey ? {
@@ -580,7 +582,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // and a source change, edited group or Refresh starts over so dropped rows are not kept.
   const [refreshes, setRefreshes] = useState(0);
   const comparisonKey = JSON.stringify([identity.userId, group.live.freshAfter, group.effectiveGroupId, group.partitionId, group.revision, group.selectedGroup, modelRows ? modelPage.data?.revision ?? null : null, refreshes]);
-  const viewKey = modelRows ? JSON.stringify(["models", identity.userId, ownerKind, source.id, grouping.audience, settingsId]) : comparisonKey;
+  const modelViewKey = JSON.stringify(["models", identity.userId, ownerKind, source.id, grouping.audience, modelSummary.data?.settings_id ?? null]);
+  const viewKey = modelRows ? modelViewKey : comparisonKey;
   // Review finding (PR 1260, live pages keep one pagesKey) does not apply: pages accumulate only
   // past one 50-row page, and production's largest group holds 20 run groups (2026-10-26).
   const pagesKey = JSON.stringify([comparisonKey, rowsPage?.computed_at ?? null]);
@@ -644,8 +647,12 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // Custom GE Analyze shows only the row whose View analysis was clicked; the selection stays Metrics' and Task QA's.
   const chosen = analyzeRows ? flat.filter((c) => c.id === viewedId).map(withOwner)
     : available.sort((a, b) => a.id === baseline ? -1 : b.id === baseline ? 1 : 0);
-  // A Building response can hold no rows. A settled page can confirm the viewed row was removed.
-  if (analyzeRows && modelRows && viewedId && chosen.length === 0 && modelPage.isSuccess && !modelPage.isFetching && !modelPage.data.building) {
+  const noSavedModelGroups = modelView && viewed?.key === modelViewKey && modelSummary.isSuccess
+    && !modelSummary.isFetching && modelSummary.data.groups.length === 0;
+  // A Building page can be empty, so dismissal needs a settled page or an empty saved setup.
+  const removedModelRow = modelRows && viewedId && chosen.length === 0 && modelPage.isSuccess
+    && !modelPage.isFetching && !modelPage.data.building;
+  if (analyzeRows && (noSavedModelGroups || removedModelRow)) {
     setViewed(null);
   }
   useEffect(() => {
@@ -864,7 +871,12 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
       : <p>{custom ? "No graded attempts in this group yet." : "No fully completed, graded runs available to compare yet."}</p> : null}
     {unresolvedSelection ? <p role="status">Load the remaining pages to resolve selected rows before updating the Task QA selection.</p> : null}
 
-    {custom && !boardWorkspace ? <ModelRowSelector groups={modelRows} viewing={viewedId} onView={(id) => setViewed({ id, key: viewKey })} onLaunched={/** Load the launched history before recomputing row reports. */ async () => { await client.invalidateQueries({ queryKey: ["analyses", identity.userId, "target"] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }} picks={Object.fromEntries(flat.map((c) => [c.id, pickedFor(picked, c.id)]))} onPick={(id, analysisId) => { setViewed({ id, key: viewKey }); pick(id, analysisId); }} launchable={new Set((analyzeRows ? flat.filter((c) => c.children !== undefined).map(withOwner) : available).filter((c) => c.launchable).map((c) => c.id))} rows={list.data ?? []} filter={filter} />
+    {custom && !boardWorkspace ? <ModelRowSelector groups={modelRows} viewing={viewedId}
+      onView={/** Open this row's report in the current setup. */ (id) => setViewed({ id, key: viewKey })}
+      onLaunched={/** Load the launched history before recomputing row reports. */ async () => { await client.invalidateQueries({ queryKey: ["analyses", identity.userId, "target"] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }}
+      picks={Object.fromEntries(flat.map((c) => [c.id, pickedFor(picked, c.id)]))}
+      onPick={/** Open the selected analysis in this row's report. */ (id, analysisId) => { setViewed({ id, key: viewKey }); pick(id, analysisId); }}
+      launchable={new Set((analyzeRows ? flat.filter((c) => c.children !== undefined).map(withOwner) : available).filter((c) => c.launchable).map((c) => c.id))} rows={list.data ?? []} filter={filter} />
       : null}
     {/* Review finding (PR 1175, pager left active on the board) does not apply: it shows only past one
         50-row page, and production's largest group holds 20 run groups (2026-10-26). */}
