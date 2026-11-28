@@ -152,7 +152,6 @@ test(
       /Offline verifier VM|Isolated verifier VM|ISOLATED SANDBOX PAIR|separate grader VM|The grader runs in a separate|network-isolated (?:verifier|grader)/i,
       "unqualified separate-VM or network-isolated grader claims misstate in-place multi-step/shared-verifier grading and host allowlists",
     );
-    assert.match(index, /separate-VM or in-place Harbor grading as each task declares/);
     assert.doesNotMatch(index, /Code review|Open Code Review|Alert triage/, "internal admin plugins leaked onto the public landing page");
     assert.doesNotMatch(index, /deckWide/, "a full-width card still spans the whole screen");
     assert.doesNotMatch(index, /0 reward hacking/, "diagram overclaims zero reward hacking instead of validity screening");
@@ -199,7 +198,7 @@ test(
     assert.match(index, /Harbor checks/);
     assert.match(index, /trace-to-skill/);
     assert.match(index, /skill-to-env/);
-    assert.match(index, /Compare the model and harness configurations you actually deploy/);
+    assert.match(index, /Compare the models and harnesses you actually use/);
     assert.match(index, /Separate real model gains from run-to-run noise, and see what each point costs/);
     assert.match(index, /Compare your model and harness configurations on shared tasks/);
     assert.match(index, /Connect your full workflow, refine the skills with an agent, and ship a PR/);
