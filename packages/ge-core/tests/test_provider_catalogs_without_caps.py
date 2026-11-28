@@ -1,9 +1,5 @@
-"""The provider HTTP catalogs list every model a provider returns (2026-11-28).
-
-No undated cap (Code rule 12): a list longer than the old 4,096-entry ceiling or
-the old 20-page bound still lists, and a server that repeats a cursor is refused
-for the repeat, not for a count.
-"""
+"""Provider HTTP catalogs list past the old 4,096-entry and 20-page caps (Code rule 12);
+a repeated cursor, not a count, stops a looping server."""
 
 from __future__ import annotations
 

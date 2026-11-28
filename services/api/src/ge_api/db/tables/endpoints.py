@@ -170,10 +170,6 @@ class EndpointModel(Base):
             name="legacy_gateway_alias_shape",
         ),
         sa.CheckConstraint(
-            "reasoning_efforts IS NULL OR cardinality(reasoning_efforts) <= 16",
-            name="reasoning_efforts_bounded",
-        ),
-        sa.CheckConstraint(
             "default_reasoning_effort IS NULL OR "
             "length(default_reasoning_effort) BETWEEN 1 AND 100",
             name="default_reasoning_effort_bounded",

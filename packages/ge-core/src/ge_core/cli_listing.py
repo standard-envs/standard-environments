@@ -542,7 +542,7 @@ def baked_binary(row: ListingRow) -> Path | None:
 
 @dataclass(frozen=True, slots=True)
 class _Exit:
-    """A finished bounded run: exit status and the capped stdout and stderr."""
+    """A finished run: exit status, stdout and stderr."""
 
     returncode: int
     stdout: bytes

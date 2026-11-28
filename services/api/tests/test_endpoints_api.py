@@ -4173,6 +4173,26 @@ async def test_the_self_hosted_catalog_emits_derived_efforts(
     assert (await qwen_entry()).efforts == ("low", "medium", "high", "xhigh")
 
 
+async def test_seventeen_stated_effort_levels_are_saved_whole(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """No undated cap (Code rule 12): a server stating 17 levels, one past the old
+    sixteen, saves all of them."""
+    headers = as_user(users["contributor"])
+    endpoint_id = await _studio_endpoint(client, api_app, headers)
+    api_app.state.endpoint_transport = _studio_server(
+        RECORDED_STUDIO_MODELS, "v1_status_loaded.json"
+    )
+    levels = [f"level-{index}" for index in range(17)]
+    status = _recorded_status("v1_status_loaded.json")
+    status["reasoning_effort_levels"] = levels
+    api_app.state.endpoint_transport.routes[("GET", "/v1/status")] = (200, status)
+
+    models = await _refresh_models(client, endpoint_id, headers)
+
+    assert models[QWEN]["reasoning_efforts"] == levels
+
+
 async def test_changed_effort_levels_void_judge_certification(
     client: httpx.AsyncClient, users: dict[str, str], api_app, session
 ) -> None:

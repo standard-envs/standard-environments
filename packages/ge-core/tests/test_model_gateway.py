@@ -585,6 +585,7 @@ async def test_structural_bounds_still_trip_on_ignored_extras(mutate) -> None:
 
 
 def test_provider_response_states_no_item_cap() -> None:
+    """The envelope schema carries no `maxItems` for the row list."""
     from ge_core.adapters.direct_openrouter_gateway import _ProviderResponse
 
     schema = _ProviderResponse.model_json_schema()
