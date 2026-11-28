@@ -336,6 +336,52 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent("3/4 tasks complete · 1 remaining");
   });
 
+  it("offers the new first incomplete round on Next when live scoring completes a held round", /** Advancing past a completed held round at index 0 must not skip the round that shifted into index 0. */ async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+      kind: "ready", missingTaskCount: 2, regrades: [],
+      requests: [{ idempotency_key: "complete-round:row-next", selection: { mode: "subset", task_ids: [TASK, "t2"] } }],
+    });
+    const round1 = row({ covered_tasks: 2 });
+    const round2 = row({ completed_rounds: 1, covered_tasks: 4, next_round_covered_tasks: 1 });
+    const round3 = row({ completed_rounds: 2, covered_tasks: 8, next_round_covered_tasks: 0 });
+    const { rerender } = mount(incompleteRowRounds([round1, round2, round3], (_row, roundNumber) => standard(roundNumber)));
+    await user.click(screen.getByRole("button", { name: "Complete this round (2 tasks)" }));
+    await screen.findByRole("group", { name: "Confirm round completion" });
+
+    // Round 1 completes, leaving round 2 at index 0 and round 3 at index 1.
+    const completed1 = row({ completed_rounds: 1, covered_tasks: 4, next_round_covered_tasks: 1 });
+    rerender(incompleteRowRounds([completed1, round3], (_row, roundNumber) => standard(roundNumber)));
+    await user.click(screen.getByRole("button", { name: "Next incomplete round" }));
+
+    const round = screen.getByRole("region", { name: "Incomplete benchmark round" });
+    expect(round).toHaveTextContent("1/4 tasks complete · 3 remaining");
+    expect(within(round).queryByRole("group", { name: "Confirm round completion" })).not.toBeInTheDocument();
+  });
+
+  it("releases a completed held round onto its vacated index when Cancel runs", /** Releasing a held round that completed at index 1 must show the round now at index 1 instead of resetting to 0. */ async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+      kind: "ready", missingTaskCount: 2, regrades: [],
+      requests: [{ idempotency_key: "complete-round:row-vacated", selection: { mode: "subset", task_ids: [TASK, "t2"] } }],
+    });
+    const round1 = row({ covered_tasks: 3 });
+    const round2 = row({ completed_rounds: 1, covered_tasks: 4, next_round_covered_tasks: 2 });
+    const round3 = row({ completed_rounds: 2, covered_tasks: 8, next_round_covered_tasks: 1 });
+    const { rerender } = mount(incompleteRowRounds([round1, round2, round3], (_row, roundNumber) => standard(roundNumber)));
+    await user.click(screen.getByRole("button", { name: "Next incomplete round" }));
+    expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent("2/4 tasks complete · 2 remaining");
+    await user.click(screen.getByRole("button", { name: "Complete this round (2 tasks)" }));
+    await screen.findByRole("group", { name: "Confirm round completion" });
+
+    // Round 2 at index 1 completes, leaving round 1 at index 0 and round 3 at index 1.
+    const completed2 = row({ completed_rounds: 2, covered_tasks: 8, next_round_covered_tasks: 1 });
+    rerender(incompleteRowRounds([round1, completed2], (_row, roundNumber) => standard(roundNumber)));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent("1/4 tasks complete · 3 remaining");
+  });
+
   it("releases a held round when the viewer pages to another round", /** Paging away from an open confirm shows the picked round with no confirm. */ async () => {
     const user = userEvent.setup();
     vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({

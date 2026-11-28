@@ -631,6 +631,9 @@ export function useDatasetLeaderboard(
   const progressKey = [...progressPage, query.heldRound ?? null];
   const progress = useBenchmarkQuery<datasetApi.DatasetLeaderboardPage | null>({
     queryKey: progressKey,
+    // Review finding (defer unheld read in test) shown invalid: `benchmarks-index.test.tsx`'s
+    // Cancel test uses an `async` mock that yields while React renders `Cancel`, so removing
+    // `!leaderboard.progressPlaceholder` already fails line 1076 (`1 failed | 63 skipped`).
     // Holding or releasing a round keeps the page shown until its own read answers.
     placeholderData: (previous, previousQuery) =>
       JSON.stringify(previousQuery?.queryKey.slice(0, -1)) === JSON.stringify(progressPage) ? previous : undefined,

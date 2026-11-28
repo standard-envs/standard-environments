@@ -74,8 +74,12 @@ from ge_api.services.completed_rounds import (
 )
 from ge_api.services.dataset_leaderboard import (
     DatasetLeaderboard,
+    _held_round_digests,
     contributor_label,
     dataset_leaderboard,
+    dataset_rounds,
+    progress_configuration,
+    visible_to,
 )
 from ge_api.services.effective_effort import observed_efforts
 from ge_api.services.evaluation_config import (
@@ -1262,6 +1266,9 @@ async def test_incomplete_round_prefers_the_earliest_reachable_coverage_tie(
     assert next_body["nearest_incomplete_round"]["round_number"] == 2
 
 
+# Review finding (file length) shown invalid: length alone is not a defect here;
+# these cases cover `GET /datasets/{id}/leaderboard` incomplete-round selection beside
+# lines 1180-1263 and share its local fixtures (`two_publications`, `_run`, `_score`).
 async def test_a_held_round_is_read_by_its_key_wherever_it_now_sits(
     client, session, two_publications
 ) -> None:
@@ -1465,6 +1472,148 @@ async def test_a_long_config_digest_reads_the_leaderboard_with_no_round_held(
     )
     assert response.status_code == 200, response.text
     assert response.json() == unheld.json()
+
+
+async def test_held_round_lookup_does_not_repeat_the_trial_numbering_scan(
+    session, two_publications
+) -> None:
+    """A held-key leaderboard read evaluates `numbered_stored_trials` once, not once for
+    the digest lookup and again for the page."""
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    assert all(task is not None for task in tasks)
+    job = await _run(session, tasks[0], status=RunStatus.SUCCEEDED)
+    await _score(session, job, tasks[0], seed="single-scan-1", config_version="1.0.0")
+    await drain_score_queue(session)
+    reader = Principal(user_id=READER, role=Role.CONTRIBUTOR)
+    first = await dataset_leaderboard(
+        session,
+        reader,
+        two_publications["alpha"],
+        limit=20,
+        offset=0,
+        incomplete_offset=0,
+        missing_limit=20,
+        missing_offset=0,
+    )
+    assert first.nearest_incomplete_round is not None
+    held = first.nearest_incomplete_round.round_key
+
+    with statement_log(session) as statements:
+        page = await dataset_leaderboard(
+            session,
+            reader,
+            two_publications["alpha"],
+            limit=20,
+            offset=0,
+            incomplete_offset=0,
+            missing_limit=20,
+            missing_offset=0,
+            held_round=held,
+        )
+
+    assert page.nearest_incomplete_round is not None
+    assert page.nearest_incomplete_round.round_key == held
+    assert sum("numbered_stored_trials" in sql for sql in statements) == 1
+
+
+async def test_held_round_digests_matches_eligible_despite_filtered_or_ranked_trials(
+    session, two_publications
+) -> None:
+    """The direct digest lookup returns the exact digest set `eligible` gives, even when
+    `community_scope` holds failed, purged or version-ranked-out trials."""
+    dataset_id = two_publications["alpha"]
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == dataset_id)
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    task0_v1 = await session.get(Task, memberships[0].task_id)
+    task1 = await session.get(Task, memberships[1].task_id)
+    assert task0_v1 is not None and task1 is not None
+    task0_v2 = Task(
+        org=task0_v1.org,
+        name=task0_v1.name,
+        version=2,
+        digest=_digest("a0-v2"),
+        archive_digest=_digest("a0-v2-archive"),
+        contributor_id=CURATOR,
+        title="Task a0 v2",
+        domain="office",
+        state=task0_v1.state,
+        provenance=TaskProvenance.BENCHMARK_REFERENCE,
+        visibility=task0_v1.visibility,
+    )
+    session.add(task0_v2)
+    await session.flush()
+    memberships[0].task_id = task0_v2.task_id
+    memberships[0].task_digest = task0_v2.digest
+    # Config 1.0.0: two rounds on v1 plus one on v2 (cuts v1's round 1).
+    for idx in range(2):
+        job = await _run(session, task0_v1, status=RunStatus.SUCCEEDED)
+        await _score(
+            session, job, task0_v1, seed=f"p-1-v1-{idx}", config_version="1.0.0"
+        )
+    job = await _run(session, task0_v2, status=RunStatus.SUCCEEDED)
+    t_load = await _score(session, job, task0_v2, seed="p-1-v2", config_version="1.0.0")
+    assert t_load.evaluation_config is not None
+    t_load.evaluation_config = {
+        **t_load.evaluation_config,
+        "model_load_settings": {"cache_type_kv": "q8_0"},
+    }
+    # Config 2.0.0: one eligible trial (round 1) plus one ineligible failed trial.
+    j_ok = await _run(session, task0_v1, status=RunStatus.SUCCEEDED)
+    await _score(session, j_ok, task0_v1, seed="p-2-ok", config_version="2.0.0")
+    j_fail = await _run(session, task1, status=RunStatus.FAILED)
+    await _score(session, j_fail, task1, seed="p-2-fail", config_version="2.0.0")
+    # Config 3.0.0: failed trial only; config 4.0.0: purged run only (both excluded).
+    j_only_fail = await _run(session, task1, status=RunStatus.FAILED)
+    await _score(session, j_only_fail, task1, seed="p-3-fail", config_version="3.0.0")
+    j_purged = await _run(session, task1, status=RunStatus.SUCCEEDED)
+    j_purged.purged_at = datetime(2026, 9, 8, tzinfo=UTC)
+    await _score(session, j_purged, task1, seed="p-4-purged", config_version="4.0.0")
+    await session.flush()
+    await drain_score_queue(session)
+
+    reader = Principal(user_id=READER, role=Role.CONTRIBUTOR)
+    eligible = dataset_rounds(dataset_id, visible_to(reader)).eligible
+    rows = (
+        await session.execute(
+            sa.select(
+                eligible.c.config,
+                eligible.c.config_digest,
+                eligible.c.round_pool,
+                eligible.c.round_number,
+            ).distinct()
+        )
+    ).all()
+    by_published: dict[tuple[str, str, int], set[str]] = {}
+    for config, digest, pool, round_number in rows:
+        pub = progress_configuration(config, digest, [], [], levels=()).digest
+        by_published.setdefault((pub, pool, round_number), set()).add(digest)
+    assert by_published  # Sanity: at least one eligible round exists.
+    for (pub, pool, round_number), expected in by_published.items():
+        key = DatasetRoundKey(
+            config_digest=pub, round_pool=pool, round_number=round_number
+        )
+        assert set(await _held_round_digests(session, dataset_id, key)) == expected
+    # Filtered-out configs and round numbers past the last eligible trial return empty.
+    for extra_round in (1, 2):
+        for cfg in ("3.0.0", "4.0.0"):
+            key = DatasetRoundKey(
+                config_digest=_digest(f"evaluation-{cfg}"),
+                round_pool="community",
+                round_number=extra_round,
+            )
+            assert await _held_round_digests(session, dataset_id, key) == []
 
 
 async def test_leaderboard_preserves_import_provenance_after_regrade(
