@@ -220,11 +220,14 @@ the commit (see "Marks and the rebuild"). The writers:
   through the compiled-statement cache, about 2.9 MB per builder after it returned:
   1,000 holders peaked at 3,010 MB and left 2,925 MB in `engine._compiled_cache`
   (clearing it returned the process to 31 MB), against 65 MB peak and 56 MB retained for
-  the per-builder form at the same 1,000 holders, 115 s against 349 s. One builder's
+  the per-builder form at the same 1,000 holders, 115 s against 349 s. Both forms were
+  run twice on this Mac against local PostgreSQL 18, one lane, a freshly seeded family
+  each run and a warm page cache, with tracemalloc for Python memory and `ru_maxrss` for
+  residency; the two runs agreed within 2 MB and 4 s. The suite's target was the lane's
+  1,536 MB, and it now peaks at 735 MB in 62 s against 3,692 MB in 134 s. One builder's
   arm binds 42 parameters either way, so no statement is refused for its bind count and
-  the halves-on-refusal path `_answered` carried is gone; a driver error leaves from its
-  own builder's send, and the change still projects on the same connection and
-  transaction. Production asks about one builder per family (read on 2026-11-28: 15
+  the halves-on-refusal path is gone; a driver error leaves from its own builder's send,
+  and the change still projects on the same connection and transaction. Production asks about one builder per family (read on 2026-11-28: 15
   benchmarks, 12 saved groups, 2 dataset groups), so this is a headroom change, not a
   launch fix.
   The pause-only /rounds check still issues reads per eligible idle benchmark

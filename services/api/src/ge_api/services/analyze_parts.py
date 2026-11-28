@@ -422,8 +422,8 @@ class CountedBy:
             tuple[str | None, frozenset[tuple[str, str]] | None], CountedBy
         ],
     ) -> None:
-        """Answer a change's unread keys in one account read and one statement per
-        builder (`_answered`)."""
+        """Answer a change's unread keys: one account read, then one statement per
+        builder, its keys bound as arrays."""
         view = next(iter(missing.values()))
         cache = view._cache
         # A change's views share its jobs, so one bind serves every key.
@@ -485,16 +485,9 @@ class CountedBy:
                 on = sa.and_(ran.c.org == keyed.c.org, ran.c.name == keyed.c.name)
                 arms.append(sa.select(keyed.c.i).distinct().join_from(keyed, ran, on))
             if arms:
-                answered |= await _answered(session, arms)
+                rows = await session.scalars(sa.union_all(*arms))
+                answered |= set(rows.all())
         cache.counts.update({key: i in answered for i, key in enumerate(keys)})
-
-
-async def _answered(
-    session: AsyncSession, arms: list[sa.Select[tuple[int]]]
-) -> set[int]:
-    """The key indexes one builder's *arms* answer, in one statement; its keys bind as
-    arrays, so their count never meets asyncpg's parameter limit."""
-    return set((await session.scalars(sa.union_all(*arms))).all())
 
 
 def _counted_families(counted: sa.ColumnElement[bool]) -> sa.Subquery:
