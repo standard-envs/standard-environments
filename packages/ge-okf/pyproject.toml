@@ -26,6 +26,7 @@ packages = ["src/ge_okf"]
 
 [dependency-groups]
 dev = [
+    # Workspace member resolved from the workspace, so no version to pin (same as the six other manifests).
     "ge-core",
     "pytest==9.1.1",
     "pytest-asyncio==1.4.0",
