@@ -443,6 +443,8 @@ async def request_cancel(
         await session.refresh(run)
         if run.status in _TERMINAL_RUN_STATUSES:
             return run
+        # End the transaction the refresh opened, so no connection waits on Temporal.
+        await session.commit()
         if await _no_workflow(workflow, workflow_id) and await _write_run(
             session,
             run,

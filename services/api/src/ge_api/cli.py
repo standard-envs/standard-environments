@@ -2107,6 +2107,8 @@ async def _run_dataset_pipeline_list(args: argparse.Namespace) -> int:
 
 
 async def _run_dataset_pipeline_start(args: argparse.Namespace) -> int:
+    """Start a dataset pipeline run and print its ids; exit codes below.
+    0 started, 2 refused, 3 not found, 4 blocked, 5 dispatch failed."""
     principal = await _pipeline_operator(args.as_user)
     if principal is None:
         return 2

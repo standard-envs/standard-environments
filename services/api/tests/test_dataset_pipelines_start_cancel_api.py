@@ -472,3 +472,51 @@ async def test_a_run_the_worker_starts_before_the_failed_write_is_accepted(
     )
     assert returned.finished_at is None
     assert client.asked == [f"dataset-publish-{returned.run_id}"]
+
+
+class TransactionProbeClient(LostStartReplyClient):
+    """Fails both calls, and records whether a transaction is open at each check."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        """Hold the session whose transaction state is recorded."""
+        super().__init__(exists=False)
+        self.session = session
+        self.open_at_check: list[bool] = []
+
+    async def cancel(self, *, workflow_id: str) -> None:
+        """Fail the cancel, so each path asks the existence check."""
+        raise RuntimeError(f"cancel of {workflow_id} unavailable")
+
+    async def workflow_exists(self, *, workflow_id: str) -> bool:
+        """Record whether a transaction is open, then answer no workflow."""
+        del workflow_id
+        self.open_at_check.append(self.session.in_transaction())
+        return False
+
+
+async def test_no_transaction_is_open_while_a_start_checks_for_its_workflow(
+    session, users
+) -> None:
+    """The start's existence check runs with no database transaction open."""
+    definition_id = await _admitted_definition_id(session)
+    client = TransactionProbeClient(session)
+
+    with pytest.raises(PipelineWorkflowDispatchFailed):
+        await start_run(
+            session, client, definition_id=definition_id, requested_by=users["admin"]
+        )
+
+    assert client.open_at_check == [False]
+
+
+async def test_no_transaction_is_open_while_a_cancel_checks_for_its_workflow(
+    session, users
+) -> None:
+    """The cancel's existence check runs with no database transaction open."""
+    run_id = await _orphaned_queued_run(session, users)
+    client = TransactionProbeClient(session)
+
+    returned = await request_cancel(session, client, run_id=run_id)
+
+    assert returned.status == "cancelled"
+    assert client.open_at_check == [False]
