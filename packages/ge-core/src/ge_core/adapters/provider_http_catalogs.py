@@ -585,6 +585,9 @@ class MuseModelsCatalog(_HttpCatalog):
                 raise _Failure(CatalogUnavailableReason.CREDENTIAL_UNUSABLE)
             bearer = key
         headers = {"Authorization": f"Bearer {bearer}", "x-client-id": self._CLIENT_ID}
+        # Review finding shown invalid: no byte bound here (Code rule 12, no incident).
+        # The URL is Meta's fixed endpoint, not user input, and all seven HTTP catalogs
+        # read through the same unbounded `_get`.
         document = _parse_catalog(
             await self._get(self.ENDPOINT, headers=headers), bearer
         )
