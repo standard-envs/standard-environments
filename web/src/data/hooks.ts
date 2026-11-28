@@ -597,6 +597,15 @@ export function useDataset(datasetId: string, devUserId: string) {
   });
 }
 
+/** Only the first load keeps the client default of two tries, and every read after the first outcome tries once.
+ *  It reads the query's own success and error counts, so a re-read queued before the next render obeys too. */
+function firstLoadRetries(client: QueryClient, queryKey: readonly unknown[], failures: number, error: Error): boolean {
+  const state = client.getQueryState(queryKey);
+  if (state && state.dataUpdateCount + state.errorUpdateCount > 0) return false;
+  const { retry = 3 } = client.defaultQueryOptions({ queryKey });
+  return typeof retry === "function" ? retry(failures, error) : retry === true || (retry !== false && failures < retry);
+}
+
 /** Keep completed snapshots visible while independently loading, paging, and retrying round progress. */
 export function useDatasetLeaderboard(
   datasetId: string,
@@ -605,6 +614,7 @@ export function useDatasetLeaderboard(
   query: datasetApi.DatasetLeaderboardQuery = {},
   allCompleted = false,
 ) {
+  const queryClient = useQueryClient();
   const leaderboardKey = [...queryKeys.dataset(datasetId, devUserId), "leaderboard"];
   const completedKey = [...leaderboardKey, allCompleted ? "snapshot" : query];
   // A score held mid-run builds no header, so it can lag until the run's end, another dataset event or a reload.
@@ -632,6 +642,7 @@ export function useDatasetLeaderboard(
     },
     enabled: enabled && allCompleted && !!completed.data,
     refetchOnWindowFocus: false,
+    retry: (failures, error) => firstLoadRetries(queryClient, progressKey, failures, error),
   });
   // Both sections re-read on the dataset's wake and, while either says scores are updating, on the drain, which can complete a round.
   // One subscription on their shared key: one per section would make the cache wrapper clear storage and notify other tabs twice.

@@ -698,7 +698,7 @@ async function apiJson(path: string): Promise<unknown> {
     method: "GET",
   });
   const payload: unknown = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(jobErrorDetail(payload, response.status));
+  if (!response.ok) throw new ApiRequestError(jobErrorDetail(payload, response.status), response.status);
   return payload;
 }
 
@@ -1060,7 +1060,7 @@ export async function fetchJudgeCatalog(
     signal,
   });
   const payload: unknown = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(jobErrorDetail(payload, response.status));
+  if (!response.ok) throw new ApiRequestError(jobErrorDetail(payload, response.status), response.status);
   return judgeCatalogWireSchema.parse(payload).sources.map((source) => ({
     id: source.id,
     state: source.state,

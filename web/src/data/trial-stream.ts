@@ -8,6 +8,7 @@ import type {
   VerifierArtifacts,
 } from "@/contracts/atif";
 import {
+  ApiRequestError,
   credentialFromWire,
   credentialWireSchema,
   requestErrorDetail,
@@ -18,6 +19,7 @@ import { z } from "zod";
 import { API_BASE_URL } from "@/lib/api-base";
 import { unrecordedReasonWireSchema } from "@/lib/leaderboard-unrecorded";
 import { mergeRewardDetails, rewardDetailsFromCriteria } from "@/lib/verifier";
+import { retryableStatus } from "@/lib/stream-backoff";
 import { readTaskGradingType } from "@/lib/task-toml";
 import { fetchTaskFile } from "@/data/dataset-client";
 
@@ -84,7 +86,7 @@ export async function fetchTrialAnalysis(
   );
   if (response.status === 404) return null;
   if (!response.ok)
-    throw new Error(`Analysis read failed (${response.status}).`);
+    throw new ApiRequestError(`Analysis read failed (${response.status}).`, response.status);
   return mapTrialAnalysis(trialAnalysisSchema.parse(await response.json()));
 }
 
@@ -184,11 +186,12 @@ export async function fetchTrialAnalysisReadiness(
   );
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new Error(
+    throw new ApiRequestError(
       refusalMessage(
         payload,
         `Analysis readiness failed (${response.status}).`,
       ),
+      response.status,
     );
   }
   const wire = analysisReadinessSchema.parse(payload);
@@ -244,7 +247,7 @@ export async function fetchTrialAnalysisHistory(
     { cache: "no-store" },
   );
   if (!response.ok)
-    throw new Error(`Analysis history failed (${response.status}).`);
+    throw new ApiRequestError(`Analysis history failed (${response.status}).`, response.status);
   const page = z
     .object({ items: z.array(trialAnalysisSchema), total: z.number() })
     .parse(await response.json());
@@ -269,7 +272,7 @@ export async function fetchTrialAnalysisAttempt(
     { cache: "no-store" },
   );
   if (!response.ok)
-    throw new Error(`Analysis read failed (${response.status}).`);
+    throw new ApiRequestError(`Analysis read failed (${response.status}).`, response.status);
   return mapTrialAnalysis(trialAnalysisSchema.parse(await response.json()));
 }
 
@@ -282,7 +285,7 @@ export async function fetchTrialAnalysisReport(
     cache: "no-store",
   });
   if (!response.ok)
-    throw new Error(`Analysis report failed (${response.status}).`);
+    throw new ApiRequestError(`Analysis report failed (${response.status}).`, response.status);
   return response.text();
 }
 
@@ -527,11 +530,10 @@ export async function streamTrial(
     throw new TrialStreamError("Trial stream request failed", null, true);
   }
   if (!response.ok) {
-    const retryable = response.status === 408 || response.status === 429 || response.status >= 500;
     throw new TrialStreamError(
       `Trial stream request failed with HTTP ${response.status}`,
       response.status,
-      retryable,
+      retryableStatus(response.status),
     );
   }
   const contentType = response.headers.get("content-type")?.split(";", 1)[0]?.trim();
@@ -775,7 +777,7 @@ async function traceJson(path: string, signal?: AbortSignal): Promise<unknown> {
   });
   if (response.status === 404) return null;
   if (!response.ok) {
-    throw new Error(`Trial traces request failed with HTTP ${response.status}`);
+    throw new ApiRequestError(`Trial traces request failed with HTTP ${response.status}`, response.status);
   }
   return (await response.json()) as unknown;
 }
@@ -867,7 +869,7 @@ export async function fetchTrialTraceDownload(
     method: "GET", signal,
   });
   if (!response.ok) {
-    throw new Error(`Artifact download failed with HTTP ${response.status}`);
+    throw new ApiRequestError(`Artifact download failed with HTTP ${response.status}`, response.status);
   }
   return { filename: traceDownloadName(trialId, name), blob: await response.blob() };
 }

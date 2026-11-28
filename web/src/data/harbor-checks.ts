@@ -5,7 +5,7 @@ import { z } from "zod";
 import { API_BASE_URL } from "@/lib/api-base";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 
-import { requestErrorDetail } from "./client";
+import { ApiRequestError, requestErrorDetail } from "./client";
 import { queryKeys } from "./hooks";
 
 /** What a card belongs to: a task version, or a draft at the revision its presser saw. */
@@ -112,7 +112,7 @@ export async function fetchHarborChecks(subject: HarborChecksSubject, signal?: A
   const url = subject.kind === "draft" ? `${path(subject)}?revision_id=${encodeURIComponent(subject.revisionId)}` : path(subject);
   const response = await fetch(url, { signal });
   const payload: unknown = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(requestErrorDetail(payload, response.status, "Harbor checks"));
+  if (!response.ok) throw new ApiRequestError(requestErrorDetail(payload, response.status, "Harbor checks"), response.status);
   return fromWire(payload);
 }
 

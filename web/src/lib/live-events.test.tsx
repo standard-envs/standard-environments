@@ -4,6 +4,8 @@ import { Activity, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiRequestError } from "@/data/client";
+import { DatasetRequestError } from "@/data/dataset-client";
+import { TrialStreamError } from "@/data/trial-stream";
 
 import { LiveEvents, LiveEventsProvider, readUntil, useBuildingWake, useLiveSubjects } from "./live-events";
 import * as liveEvents from "./live-events";
@@ -18,14 +20,19 @@ const settled = () => new Promise<void>((resolve) => setTimeout(resolve));
 /** The options of every live re-read: a running read is never restarted. */
 const reread = { cancelRefetch: false };
 
+/** The one call a retry makes: that query alone, refetched if still mounted. */
+const retried = (queryKey: QueryKey) => [{ queryKey, exact: true, type: "active" }, reread];
+
 describe("LiveEvents", () => {
   let client: QueryClient;
   let invalidate: ReturnType<typeof vi.spyOn>;
+  let refetch: ReturnType<typeof vi.spyOn>;
   let unmount: (() => void)[];
   beforeEach(() => {
     installFakeEventSource();
     client = new QueryClient();
     invalidate = vi.spyOn(client, "invalidateQueries").mockResolvedValue();
+    refetch = vi.spyOn(client, "refetchQueries").mockResolvedValue();
     unmount = [];
   });
   afterEach(() => {
@@ -108,14 +115,35 @@ describe("LiveEvents", () => {
     await client.prefetchQuery({ queryKey: ["job", "e"], queryFn: () => Promise.resolve(1) });
     await client.fetchQuery({ queryKey: ["job", "e"], queryFn: fails(new ApiRequestError("down", 502)), retry: false }).catch(() => undefined);
     expect(client.getQueryState(["job", "e"])).toMatchObject({ status: "error", data: 1 });
+    // A refusal is final whichever client class carries its status.
+    await client.prefetchQuery({ queryKey: ["job", "f"], queryFn: fails(new DatasetRequestError("forbidden", 403)), retry: false });
     const live = new LiveEvents(client, "/live");
-    for (const id of ["a", "b", "c", "d", "e"]) {
+    for (const id of ["a", "b", "c", "d", "e", "f"]) {
       mounted(["job", id]);
       live.add([`job:${id}`], ["job", id]);
     }
     await tick();
     FakeSource.instances[0].emit("heartbeat");
-    expect(invalidate.mock.calls).toEqual([[{ queryKey: ["job", "a"] }, reread], [{ queryKey: ["job", "d"] }, reread], [{ queryKey: ["job", "e"] }, reread]]);
+    expect(refetch.mock.calls, "RED-WITNESS a refusal from any client is final")
+      .toEqual(["a", "d", "e"].map((id) => retried(["job", id])));
+    expect(invalidate).not.toHaveBeenCalled();
+  });
+
+  it("re-reads a timeout, a rate limit and a failure with no status, whichever client threw", async () => {
+    const errors = [new ApiRequestError("stalled", 408), new ApiRequestError("slow down", 429),
+      new DatasetRequestError("slow down", 429), new TrialStreamError("offline", null, true)];
+    const live = new LiveEvents(client, "/live");
+    for (const [index, error] of errors.entries()) {
+      const queryKey = ["job", String(index)];
+      await client.prefetchQuery({ queryKey, queryFn: () => Promise.reject(error), retry: false });
+      mounted(queryKey);
+      live.add([`job:${index}`], queryKey);
+    }
+    await tick();
+    FakeSource.instances[0].emit("heartbeat");
+    expect(refetch.mock.calls, "RED-WITNESS 408 and 429 are asked again")
+      .toEqual(errors.map((_, index) => retried(["job", String(index)])));
+    expect(invalidate).not.toHaveBeenCalled();
   });
 
   it("ignores a failed read nobody mounts, which a re-read would not refetch", async () => {
@@ -128,6 +156,7 @@ describe("LiveEvents", () => {
     await tick();
     FakeSource.instances[0].emit("heartbeat");
     expect(invalidate).not.toHaveBeenCalled();
+    expect(refetch).not.toHaveBeenCalled();
   });
 
   it("retries a read that failed before the tab hid as soon as it is shown, not on a hidden heartbeat", async () => {
@@ -139,8 +168,51 @@ describe("LiveEvents", () => {
     live.setHidden(true);
     FakeSource.instances[0].emit("heartbeat");
     expect(invalidate).not.toHaveBeenCalled();
+    expect(refetch).not.toHaveBeenCalled();
+    live.setHidden(false);
+    expect(refetch.mock.calls).toEqual([retried(["job", "a"])]);
+    expect(invalidate).not.toHaveBeenCalled();
+  });
+
+  it("leaves a failed read under a changed key to that key's re-read when the tab is shown", async () => {
+    await client.prefetchQuery({ queryKey: ["job", "a"], queryFn: () => Promise.reject(new ApiRequestError("down", 503)), retry: false });
+    mounted(["job", "a"]);
+    const live = new LiveEvents(client, "/live");
+    // A second subscriber of the same key hears nothing while the tab is hidden.
+    live.add(["job:a"], ["job", "a"]);
+    live.add(["job:b"], ["job", "a"]);
+    await tick();
+    live.setHidden(true);
+    FakeSource.instances[0].changed(["job:a"]);
     live.setHidden(false);
     expect(invalidate.mock.calls).toEqual([[{ queryKey: ["job", "a"] }, reread]]);
+    expect(refetch).not.toHaveBeenCalled();
+  });
+
+  it.each(["heartbeat", "tab shown"])("asks a failed read alone on a %s, never the refused read beside it", async (wake) => {
+    invalidate.mockRestore();
+    refetch.mockRestore();
+    const refusedRead = vi.fn(() => Promise.reject(new ApiRequestError("forbidden", 403)));
+    const failingRead = vi.fn(() => Promise.reject(new ApiRequestError("down", 503)));
+    for (const [id, queryFn] of [["refused", refusedRead], ["failing", failingRead]] as const) {
+      const observer = new QueryObserver(client, { queryKey: ["job", id], queryFn, retry: false });
+      unmount.push(observer.subscribe(() => undefined));
+    }
+    const live = new LiveEvents(client, "/live");
+    live.add(["job:a"], ["job"]);
+    await tick();
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+
+    if (wake === "heartbeat") FakeSource.instances[0].emit("heartbeat");
+    else {
+      live.setHidden(true);
+      live.setHidden(false);
+    }
+    await settled();
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+
+    expect([refusedRead.mock.calls.length, failingRead.mock.calls.length], "RED-WITNESS only the failed read is asked again")
+      .toEqual([1, 2]);
   });
 
   it("holds a missed change for a subscription added while the tab is hidden until it is shown", async () => {

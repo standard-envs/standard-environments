@@ -61,10 +61,11 @@ function Leaderboard({ enabled = true }: { enabled?: boolean }) {
   return null;
 }
 
-/** Mount the hook under the app's cache wrapper and live stream, with the app's query defaults. */
-function mount(enabled = true) {
+/** Mount the hook under the app's cache wrapper and live stream, with the app's query defaults
+ *  except `retry`, which a test passes when it counts attempts. */
+function mount(enabled = true, retries: { retry?: number; retryDelay?: number } = {}) {
   const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: Infinity, staleTime: 30_000, refetchOnWindowFocus: false } },
+    defaultOptions: { queries: { retry: false, gcTime: Infinity, staleTime: 30_000, refetchOnWindowFocus: false, ...retries } },
   });
   const rendered = render(
     <LiveQueryProvider client={client}>
@@ -121,6 +122,68 @@ it("reads both sections again when the dataset's rounds header is built", async 
   expect(completed).toHaveBeenCalledTimes(2);
   expect(progress).toHaveBeenCalledTimes(2);
   expect(cacheClear, "RED-WITNESS one cache pass per event").toHaveBeenCalledTimes(1);
+});
+
+it("sends the completed re-read after one failed progress refresh, without waiting for a second attempt", async () => {
+  const { completed, progress } = reads();
+  // The app's one retry, delayed past the test, so a second attempt would hold the next re-read.
+  const { client } = mount(true, { retry: 1, retryDelay: 60_000 });
+  await waitFor(() => expect(progress).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+
+  let fail!: (error: Error) => void;
+  progress.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+  await act(async () => { emitChange(["leaderboard:dataset-1"]); });
+  await waitFor(() => expect(progress).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(completed).toHaveBeenCalledTimes(2));
+  // A second event lands while that progress read is still in flight.
+  await act(async () => { emitChange(["leaderboard:dataset-1"]); });
+  expect(completed).toHaveBeenCalledTimes(2);
+  await act(async () => { fail(new Error("progress failed")); });
+
+  await waitFor(() => expect(completed, "RED-WITNESS completed re-read held behind a progress retry").toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(progress).toHaveBeenCalledTimes(3));
+});
+
+it("still tries the progress section twice on a first load", async () => {
+  const { progress } = reads();
+  progress.mockRejectedValueOnce(new Error("progress failed"));
+  const { client } = mount(true, { retry: 1, retryDelay: 0 });
+
+  await waitFor(() => expect(progress).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  expect(progress).toHaveBeenCalledTimes(2);
+});
+
+it("asks the progress section once on a re-read after a failed first load", async () => {
+  const { progress } = reads();
+  progress.mockRejectedValue(new Error("progress failed"));
+  const { client } = mount(true, { retry: 1, retryDelay: 0 });
+  await waitFor(() => expect(progress).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+
+  await act(async () => { emitChange(["leaderboard:dataset-1"]); });
+  await waitFor(() => expect(progress.mock.calls.length).toBeGreaterThan(2));
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+
+  expect(progress, "RED-WITNESS a re-read after a failed first load tries once").toHaveBeenCalledTimes(3);
+});
+
+it("asks once on a re-read queued behind the first load, before the page renders its answer", async () => {
+  const { progress } = reads();
+  let answer!: (value: typeof page) => void;
+  progress.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+  progress.mockRejectedValue(new Error("progress failed"));
+  const { client } = mount(true, { retry: 1, retryDelay: 0 });
+  await waitFor(() => expect(progress).toHaveBeenCalledTimes(1));
+
+  await act(async () => { emitChange(["leaderboard:dataset-1"]); });
+  expect(progress).toHaveBeenCalledTimes(1);
+  await act(async () => { answer(page); });
+  await waitFor(() => expect(progress.mock.calls.length).toBeGreaterThan(1));
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+
+  expect(progress, "RED-WITNESS a queued re-read tries once").toHaveBeenCalledTimes(2);
 });
 
 it("hears no rounds header while the hook is disabled", async () => {
