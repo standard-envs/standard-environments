@@ -899,14 +899,11 @@ it("disables Load more while a background refetch of recent runs is in flight", 
   const page1: pluginsApi.PluginRun[] = Array.from({ length: 51 }, (_, index) => ({
     analysisId: `22222222-2222-4222-8222-${String(index + 1).padStart(12, "0")}`,
     targetKind: "event",
-    targetId: null,
     status: "ready",
     producer: "run-analysis@0.19.0",
-    agent: "codex",
     model: "gpt-6",
     error: null,
-    createdAt: `2026-11-${String(28 - Math.floor(index / 2)).padStart(2, "0")}T${String(23 - (index % 2)).padStart(2, "0")}:00:00Z`,
-    files: [],
+    createdAt: new Date(Date.UTC(2026, 10, 28, 23 - index)).toISOString(),
   }));
   vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([UNSET]);
   vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);

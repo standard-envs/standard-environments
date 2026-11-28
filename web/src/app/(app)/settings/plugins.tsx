@@ -737,7 +737,7 @@ function RunFiles({ row, owners }: { row: KeptRow; owners: ReturnType<typeof use
     <li data-plugin-run-row data-analysis-id={row.id} className="min-w-0 rounded border border-border px-2 py-1.5 text-[12px]">
       <button type="button" data-run-summary className="min-w-0 flex w-full flex-wrap items-baseline gap-2 text-left" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className="font-mono text-[11px] text-faint">{formatViewerDate(row.createdAt)}</span>
-        <span>{typeof row.what === "string" ? row.what : <PersonName person={owners.data?.get(row.what.userId)} settled={owners.isSuccess} />}</span>
+        <span>{typeof row.what === "string" ? row.what : <PersonName person={owners.data?.get(row.what.userId)} settled={owners.isSuccess || Boolean(owners.data?.has(row.what.userId))} />}</span>
         <span className="min-w-0 break-all font-mono text-[11px] text-muted">{row.detail}</span>
         <span className={cn("ml-auto font-mono text-[11px]", RUN_STATUS_TONE[row.status] ?? "text-muted")}>{row.status}</span>
       </button>
