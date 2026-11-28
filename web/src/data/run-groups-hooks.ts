@@ -220,12 +220,16 @@ export function useStoredNewerVersions(
     };
   }, [active, rows, wanted]);
   const combine = useCallback(
+    /** Map withheld group IDs to newer versions, dropping stale data on error. */
     (results: readonly UseQueryResult<RunGroupOperatorRetryState>[]) =>
       new Map(
-        withheldIds.map((groupId, index) => [
-          groupId,
-          results[index]?.data?.newerVersionTaskIds ?? [],
-        ] as const),
+        withheldIds.map((groupId, index) => {
+          const result = results[index];
+          return [
+            groupId,
+            result && !result.isError ? (result.data?.newerVersionTaskIds ?? []) : [],
+          ] as const;
+        }),
       ),
     [withheldIds],
   );

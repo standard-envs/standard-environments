@@ -1432,6 +1432,31 @@ describe("joining", () => {
     expect(view.result.current).toBe(first);
   });
 
+  it("drops the owner banner when a live retry-state reread errors on a withheld row", async () => {
+    installFakeEventSource();
+    const read = vi
+      .spyOn(runGroupsApi, "fetchRunGroupRetryState")
+      .mockResolvedValueOnce(retryState(["t2"]))
+      .mockRejectedValueOnce(new Error("not found"));
+    zero.tiles = [tile(0), OPEN_TILE];
+    zero.groups = [{ groupId: "g1", summary: { group_id: "g1", trial_data_visible: false } }];
+    vi.spyOn(campaignsApi, "fetchCampaign").mockResolvedValue(community(["g1"]));
+    vi.spyOn(campaignsApi, "fetchCampaignComparison").mockResolvedValue({ rows: [], outsideTrials: 0 });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    render(
+      <LiveQueryProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </LiveQueryProvider>,
+    );
+
+    expect(await screen.findByText("1 of your failed tasks has a newer version.")).toBeInTheDocument();
+
+    emitChange(["run_group_retry:g1"]);
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText(/of your failed tasks/)).not.toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: "Use latest version" })).not.toBeInTheDocument();
+  });
+
   it("waits for every give-back and rereads the board when one is refused", async () => {
     let finish: (value: never) => void = () => undefined;
     vi.spyOn(runGroupsApi, "cancelRunGroup")
