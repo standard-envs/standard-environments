@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "75f64c52890d"
-down_revision: str | Sequence[str] | None = "c17a6f4b92de"
+down_revision: str | Sequence[str] | None = "b4d81f3c6e27"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
