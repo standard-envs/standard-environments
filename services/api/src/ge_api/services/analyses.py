@@ -247,6 +247,10 @@ async def _hidden_trials(
     return {trial_id: job_id for trial_id, job_id in rows.all()}
 
 
+# Review finding (cover narrowed selections) shown invalid: a narrowed jobs report
+# reads every trial of its jobs, because staging copies each job's root result.json,
+# job.log and harbor.log beside the named trials (`test_plugin_inputs.py`,
+# `test_a_job_is_given_the_recorded_evidence_alone`), so it hides over any of them.
 def _hidden_job(job_ids: Sequence[UUID], hidden: Mapping[UUID, UUID]) -> UUID | None:
     """The first of *job_ids* holding a hidden trial, whatever trials a report over
     them names: every trial of one job shares that job's privacy."""
