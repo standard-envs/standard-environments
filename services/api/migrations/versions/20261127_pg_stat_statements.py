@@ -26,6 +26,9 @@ def upgrade() -> None:
                     RAISE NOTICE 'pg_stat_statements already exists in schema %',
                         installed_schema;
                 END IF;
+            -- Review finding (hosted probe) shown invalid: _PG_init registers
+            -- pg_stat_statements.max (PGC_POSTMASTER) without GUC_SUPERUSER_ONLY, so
+            -- non-superusers see it whenever the library is preloaded.
             ELSIF EXISTS (
                 SELECT 1 FROM pg_settings
                 WHERE name = 'pg_stat_statements.max'

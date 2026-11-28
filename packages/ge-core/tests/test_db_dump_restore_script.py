@@ -9,7 +9,8 @@ import socket
 import subprocess
 import tempfile
 from argparse import Namespace
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -62,7 +63,11 @@ def test_a_dump_restores_into_a_new_ge_test_database(
     untrusted_idx = next(
         i for i, call in enumerate(calls) if "pg_available_extension_versions" in call
     )
-    list_idx = next(i for i, call in enumerate(calls) if "pg_restore --list " in call)
+    list_idx = next(
+        i
+        for i, call in enumerate(calls)
+        if call == "pg_restore --list" or call.startswith("pg_restore --list ")
+    )
     create_idx = next(
         i for i, call in enumerate(calls) if "create database ge_test_drill" in call
     )
@@ -108,9 +113,14 @@ esac
 """
     fake_restore = """#!/bin/sh
 for last; do :; done
+if [ -f "$last" ]; then
+  payload="$(cat "$last")"
+else
+  payload="$(cat)"
+fi
 case "$*" in
-  *"--list"*) printf 'list:%s\\n' "$(cat "$last")" >>"$ARCHIVE_LOG" ;;
-  *) printf 'restore:%s\\n' "$(cat "$last")" >>"$ARCHIVE_LOG" ;;
+  *"--list"*) printf 'list:%s\\n' "$payload" >>"$ARCHIVE_LOG" ;;
+  *) printf 'restore:%s\\n' "$payload" >>"$ARCHIVE_LOG" ;;
 esac
 """
     (bin_dir / "psql").write_text(fake_psql)
@@ -128,6 +138,71 @@ esac
     assert (tmp_path / "archives").read_text().splitlines() == [
         "list:GEN1-ARCHIVE",
         "restore:GEN1-ARCHIVE",
+    ]
+
+
+def test_restore_pins_archive_without_copying_across_filesystems(
+    tmp_path: Path,
+) -> None:
+    """Pinning across filesystems never copies the archive into ~/.cache."""
+    gen1 = tmp_path / "gen1"
+    gen2 = tmp_path / "gen2"
+    gen1.mkdir()
+    gen2.mkdir()
+    (gen1 / "ge.dump").write_text("GEN1-EXTERNAL")
+    (gen2 / "ge.dump").write_text("GEN2-EXTERNAL")
+    current = tmp_path / "current"
+    current.symlink_to(gen1)
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    # Simulate an external backup volume where hard-linking into ~/.cache fails (EXDEV).
+    (bin_dir / "ln").write_text("#!/bin/sh\nexit 1\n")
+    (bin_dir / "ln").chmod(0o755)
+    (bin_dir / "cp").write_text(
+        '#!/bin/sh\necho "restore.sh must not copy dump" >&2\nexit 99\n'
+    )
+    (bin_dir / "cp").chmod(0o755)
+    fake_psql = f"""#!/bin/sh
+case "$*" in
+  *"create database"*)
+    python3 -c '
+import os, sys
+os.symlink(sys.argv[1], sys.argv[2])
+os.replace(sys.argv[2], sys.argv[3])
+' "{gen2}" "{tmp_path / "current.new"}" "{current}"
+    rm -rf "{gen1}"
+    ;;
+  *alembic_version*)
+    echo 183b1c2d3e4f
+    ;;
+esac
+"""
+    fake_restore = """#!/bin/sh
+payload="$(cat)"
+case "$*" in
+  *"--list"*) printf 'list:%s\\n' "$payload" >>"$ARCHIVE_LOG" ;;
+  *) printf 'restore:%s\\n' "$payload" >>"$ARCHIVE_LOG" ;;
+esac
+"""
+    (bin_dir / "psql").write_text(fake_psql)
+    (bin_dir / "psql").chmod(0o755)
+    (bin_dir / "pg_restore").write_text(fake_restore)
+    (bin_dir / "pg_restore").chmod(0o755)
+
+    env = {
+        **os.environ,
+        "HOME": str(fake_home),
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "ARCHIVE_LOG": str(tmp_path / "archives"),
+    }
+    done = _restore(env, str(current / "ge.dump"), "ge_test_external")
+    assert done.returncode == 0, done.stderr
+    assert (tmp_path / "archives").read_text().splitlines() == [
+        "list:GEN1-EXTERNAL",
+        "restore:GEN1-EXTERNAL",
     ]
 
 
@@ -163,17 +238,125 @@ def test_only_a_local_server_is_restored_into(
     assert not (tmp_path / "calls").exists()
 
 
+@dataclass(frozen=True)
+class ExtensionArchive:
+    """Connection details and dump path for the temporary extension cluster."""
+
+    dump: Path
+    port: int
+    stem: str
+    password: str
+
+
+def _pick_port() -> int:
+    """Return an ephemeral loopback port currently free to bind."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+
+
+def _port_in_use(log_path: Path) -> bool:
+    """True when PostgreSQL failed startup because the chosen port was busy."""
+    if not log_path.exists():
+        return False
+    text = log_path.read_text(errors="replace").lower()
+    return "address already in use" in text or "could not bind" in text
+
+
+def _start_cluster(
+    data: Path,
+    root: Path,
+    extra_options: str = "",
+    pick_port: Callable[[], int] = _pick_port,
+    max_attempts: int = 5,
+) -> int:
+    """Start a temporary PostgreSQL cluster, retrying if a chosen port is busy."""
+    log_path = root / "server.log"
+    for attempt in range(max_attempts):
+        port = pick_port()
+        log_path.unlink(missing_ok=True)
+        opts = f"-h 127.0.0.1 -p {port} -k {root}"
+        if extra_options:
+            opts = f"{opts} {extra_options}"
+        result = subprocess.run(
+            ["pg_ctl", "-D", str(data), "-l", str(log_path), "-w", "start", "-o", opts],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode == 0:
+            return port
+        if attempt + 1 < max_attempts and _port_in_use(log_path):
+            continue
+        detail = (
+            log_path.read_text(errors="replace") if log_path.exists() else result.stderr
+        )
+        raise subprocess.CalledProcessError(
+            result.returncode, result.args, output=result.stdout, stderr=detail
+        )
+    raise AssertionError("unreachable")
+
+
+def test_start_cluster_retries_when_selected_port_is_taken() -> None:
+    """Cluster startup retries with a fresh port when the first chosen port is busy."""
+    if not all(shutil.which(tool) for tool in ("initdb", "pg_ctl")):
+        pytest.skip("needs PostgreSQL server tools")
+    cache = Path.home() / ".cache" / "ge-db-restore-tests"
+    cache.mkdir(parents=True, exist_ok=True)
+    with (
+        tempfile.TemporaryDirectory(prefix="port-retry-", dir=cache) as folder,
+        socket.socket() as blocker,
+    ):
+        blocker.bind(("127.0.0.1", 0))
+        blocker.listen(1)
+        busy_port = int(blocker.getsockname()[1])
+        root = Path(folder)
+        data = root / "data"
+        pwfile = root / "pw"
+        pwfile.write_text(secrets.token_urlsafe(12))
+        pwfile.chmod(0o600)
+        subprocess.run(
+            [
+                "initdb",
+                "-D",
+                str(data),
+                "-U",
+                "postgres",
+                "-A",
+                "scram-sha-256",
+                f"--pwfile={pwfile}",
+            ],
+            check=True,
+            capture_output=True,
+        )
+        first = True
+
+        def pick() -> int:
+            """Return the held busy port first, then fresh ephemeral ports."""
+            nonlocal first
+            if first:
+                first = False
+                return busy_port
+            return _pick_port()
+
+        port = _start_cluster(data, root, pick_port=pick)
+        try:
+            assert port != busy_port
+        finally:
+            subprocess.run(
+                ["pg_ctl", "-D", str(data), "-w", "stop", "-m", "fast"],
+                check=True,
+                capture_output=True,
+            )
+
+
 @pytest.fixture
-def extension_archive(tmp_path: Path) -> Iterator[tuple[Path, int, str, str]]:
+def extension_archive(tmp_path: Path) -> Iterator[ExtensionArchive]:
     """Build a real archive as the restricted dump user on a passworded cluster."""
     tools = ("initdb", "pg_ctl", "pg_dump", "pg_restore", "psql")
     if not all(shutil.which(tool) for tool in tools):
         pytest.skip("needs PostgreSQL server and client tools")
     cache = Path.home() / ".cache" / "ge-db-restore-tests"
     cache.mkdir(parents=True, exist_ok=True)
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
     base = urlsplit(os.environ.get("GE_API_TEST_DATABASE_URL", "")).path.lstrip("/")
     base = base if base.startswith("ge_test_") else "ge_test_restore"
     stem = f"{base[:35]}_{uuid4().hex[:8]}"
@@ -183,6 +366,19 @@ def extension_archive(tmp_path: Path) -> Iterator[tuple[Path, int, str, str]]:
     with tempfile.TemporaryDirectory(prefix="cluster-", dir=cache) as folder:
         root = Path(folder)
         data = root / "data"
+        ext_root = root / "ext"
+        ext_dir = ext_root / "extension"
+        ext_dir.mkdir(parents=True)
+        (ext_dir / "ge_nonsu.control").write_text(
+            "comment = 'non-superuser untrusted test extension'\n"
+            "default_version = '1.0'\n"
+            "superuser = false\n"
+            "trusted = false\n"
+        )
+        (ext_dir / "ge_nonsu--1.0.sql").write_text(
+            "CREATE FUNCTION ge_nonsu_one() RETURNS integer "
+            "LANGUAGE sql AS 'SELECT 1';\n"
+        )
         pwfile = root / "pw"
         pwfile.write_text(password)
         pwfile.chmod(0o600)
@@ -200,21 +396,13 @@ def extension_archive(tmp_path: Path) -> Iterator[tuple[Path, int, str, str]]:
             check=True,
             capture_output=True,
         )
-        subprocess.run(
-            [
-                "pg_ctl",
-                "-D",
-                str(data),
-                "-l",
-                str(root / "server.log"),
-                "-w",
-                "start",
-                "-o",
-                f"-h 127.0.0.1 -p {port} -k {root} "
-                "-c shared_preload_libraries=pg_stat_statements",
-            ],
-            check=True,
-            capture_output=True,
+        port = _start_cluster(
+            data,
+            root,
+            extra_options=(
+                "-c shared_preload_libraries=pg_stat_statements "
+                f"-c 'extension_control_path={ext_root}:$system'"
+            ),
         )
         try:
             admin = f"postgresql://postgres:{password}@127.0.0.1:{port}"
@@ -248,6 +436,8 @@ def extension_archive(tmp_path: Path) -> Iterator[tuple[Path, int, str, str]]:
                     "COMMENT ON EXTENSION pg_stat_statements IS 'statistics'",
                     "-c",
                     "CREATE EXTENSION pg_trgm",
+                    "-c",
+                    "CREATE EXTENSION ge_nonsu",
                     "-c",
                     "CREATE TABLE sample (value text); "
                     "ALTER TABLE sample OWNER TO ge; "
@@ -293,7 +483,7 @@ def extension_archive(tmp_path: Path) -> Iterator[tuple[Path, int, str, str]]:
                 check=True,
                 capture_output=True,
             )
-            yield dump, port, stem, password
+            yield ExtensionArchive(dump=dump, port=port, stem=stem, password=password)
         finally:
             subprocess.run(
                 ["pg_ctl", "-D", str(data), "-w", "stop", "-m", "fast"],
@@ -304,21 +494,27 @@ def extension_archive(tmp_path: Path) -> Iterator[tuple[Path, int, str, str]]:
 
 @pytest.mark.parametrize("user,has_statistics", [("ge", False), ("postgres", True)])
 def test_restore_preserves_usable_extensions(
-    extension_archive: tuple[Path, int, str, str], user: str, has_statistics: bool
+    extension_archive: ExtensionArchive, user: str, has_statistics: bool
 ) -> None:
-    """Keep trusted extensions and skip untrusted ones only for a non-superuser."""
-    dump, port, stem, password = extension_archive
+    """Keep trusted and non-superuser extensions; skip superuser-only for ge."""
     listing = subprocess.run(
-        ["pg_restore", "--list", str(dump)], capture_output=True, text=True, check=True
+        ["pg_restore", "--list", str(extension_archive.dump)],
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout
     assert " SCHEMA - query_stats " in listing
     assert " EXTENSION - pg_stat_statements " in listing
     assert " COMMENT - EXTENSION pg_stat_statements " in listing
     assert " EXTENSION - pg_trgm " in listing
-    name = f"{stem}_{user}"
-    server = f"postgresql://{user}:{password}@127.0.0.1:{port}"
+    assert " EXTENSION - ge_nonsu " in listing
+    name = f"{extension_archive.stem}_{user}"
+    server = (
+        f"postgresql://{user}:{extension_archive.password}"
+        f"@127.0.0.1:{extension_archive.port}"
+    )
     env = {**os.environ, "GE_DB_DUMP_RESTORE_SERVER": server}
-    result = _restore(env, str(dump), name)
+    result = _restore(env, str(extension_archive.dump), name)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "test_revision"
     check = subprocess.run(
@@ -332,6 +528,7 @@ def test_restore_preserves_usable_extensions(
             "SELECT EXISTS (SELECT 1 FROM pg_extension "
             "WHERE extname = 'pg_stat_statements'), "
             "EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm'), "
+            "EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'ge_nonsu'), "
             "to_regclass('public.sample_trgm') IS NOT NULL, "
             "(SELECT count(*) = 1 FROM sample)",
         ],
@@ -339,16 +536,18 @@ def test_restore_preserves_usable_extensions(
         text=True,
         check=True,
     )
-    assert check.stdout.strip() == f"{'t' if has_statistics else 'f'}|t|t|t"
+    assert check.stdout.strip() == f"{'t' if has_statistics else 'f'}|t|t|t|t"
 
 
 def test_statement_statistics_install_and_downgrade(
-    extension_archive: tuple[Path, int, str, str],
+    extension_archive: ExtensionArchive,
 ) -> None:
     """A loaded library installs into its schema and preserves unrelated objects."""
-    _, port, stem, password = extension_archive
-    name = f"{stem}_migration"
-    server = f"postgresql://postgres:{password}@127.0.0.1:{port}"
+    name = f"{extension_archive.stem}_migration"
+    server = (
+        f"postgresql://postgres:{extension_archive.password}"
+        f"@127.0.0.1:{extension_archive.port}"
+    )
     subprocess.run(
         [
             "psql",
@@ -361,8 +560,14 @@ def test_statement_statistics_install_and_downgrade(
         check=True,
         capture_output=True,
     )
-    url = f"postgresql+psycopg://postgres:{password}@127.0.0.1:{port}/{name}"
-    ge_url = f"postgresql+psycopg://ge:{password}@127.0.0.1:{port}/{name}"
+    url = (
+        f"postgresql+psycopg://postgres:{extension_archive.password}"
+        f"@127.0.0.1:{extension_archive.port}/{name}"
+    )
+    ge_url = (
+        f"postgresql+psycopg://ge:{extension_archive.password}"
+        f"@127.0.0.1:{extension_archive.port}/{name}"
+    )
     api = ROOT / "services/api"
     config = Config(str(api / "alembic.ini"))
     config.set_main_option("script_location", str(api / "migrations"))

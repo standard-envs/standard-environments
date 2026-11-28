@@ -19,18 +19,19 @@ fi
 
 mkdir -p "${HOME}/.cache/ge-db-restore"
 work="$(mktemp -d "${HOME}/.cache/ge-db-restore/toc.XXXXXX")"
-trap 'rm -rf "${work}"' EXIT
-# Pin one archive so a backup rotation swapping `current` cannot split TOC and data.
-archive="${work}/archive.dump"
-ln -L "${dump}" "${archive}" 2>/dev/null || cp -L "${dump}" "${archive}"
+trap 'exec 3<&- 2>/dev/null || true; rm -rf "${work}"' EXIT
+# Pin one open descriptor so rotation cannot split TOC and data without copying the dump.
+exec 3<"${dump}"
 # The archive installs the destination's default version; superuser/trust control CREATE.
 psql "${server}/postgres" -XAt -v ON_ERROR_STOP=1 -c "
   SELECT v.name FROM pg_available_extension_versions v
   JOIN pg_available_extensions e ON e.name = v.name AND e.default_version = v.version
   JOIN pg_roles r ON r.rolname = current_user
   WHERE NOT r.rolsuper AND v.superuser AND NOT v.trusted
-" >"${work}/untrusted"
-pg_restore --list "${archive}" >"${work}/all"
+" 3<&- >"${work}/untrusted"
+pg_restore --list <&3 >"${work}/all"
+# Review finding (TOC field offset) shown invalid: active pg_restore --list rows omit
+# leading `;` (e.g. `2; 3079 16400 EXTENSION - name`), so type is $4 and name is $6/$7.
 awk '
   FILENAME == ARGV[1] { untrusted[$0] = 1; next }
   $4 == "EXTENSION" && $5 == "-" && ($6 in untrusted) { next }
@@ -38,7 +39,9 @@ awk '
   { print }
 ' "${work}/untrusted" "${work}/all" >"${work}/selected"
 
-psql "${server}/postgres" -v ON_ERROR_STOP=1 -qc "create database ${name}"
+psql "${server}/postgres" -v ON_ERROR_STOP=1 -qc "create database ${name}" 3<&-
+python3 -c 'import os; os.lseek(3, 0, 0)'
 pg_restore --dbname="${server}/${name}" --no-owner --no-acl --exit-on-error \
-  --use-list="${work}/selected" "${archive}"
+  --use-list="${work}/selected" <&3
+exec 3<&-
 psql "${server}/${name}" -Atc 'select version_num from alembic_version'
