@@ -167,7 +167,7 @@ async def test_publication_wins_preserves_reused_digest_grade(
         publication = asyncio.create_task(run.publisher.publish(run.validated))
         tasks = [publication]
         try:
-            await asyncio.wait_for(entered.wait(), 5)
+            await asyncio.wait_for(entered.wait(), HANG_GUARD_S)
             removal = asyncio.create_task(
                 deletion.delete_owned_runs(
                     deleting,
@@ -180,7 +180,8 @@ async def test_publication_wins_preserves_reused_digest_grade(
             tasks.append(removal)
             serialized = await blocked_by(run, waiter, holder)
             release.set()
-            assert (await asyncio.wait_for(publication, 5)).status == "accepted"
+            published = await asyncio.wait_for(publication, HANG_GUARD_S)
+            assert published.status == "accepted"
             with pytest.raises(ValueError, match="changed"):
                 await asyncio.wait_for(removal, HANG_GUARD_S)
             assert serialized, "deletion bypassed the task publication mutex"
@@ -195,7 +196,7 @@ async def test_deletion_wins_publication_excludes_purged_score(
 ):
     """Publication waits on confirmed cleanup and cannot revive its purged grade."""
     run = publication_run
-    entered, release = asyncio.Event(), asyncio.Event()
+    entered, release, reached = asyncio.Event(), asyncio.Event(), asyncio.Event()
     holder, waiter = None, None
     original = publishing._lock_publication_identities
 
@@ -211,6 +212,7 @@ async def test_deletion_wins_publication_excludes_purged_score(
         """Capture the publisher connection before it waits on the identity lock."""
         nonlocal waiter
         waiter = await session.scalar(sa.text("SELECT pg_backend_pid()"))
+        reached.set()
         return await original(session, *args)
 
     monkeypatch.setattr(deletion, "_purge_bucket", gated_cleanup)
@@ -226,16 +228,13 @@ async def test_deletion_wins_publication_excludes_purged_score(
             await asyncio.wait_for(entered.wait(), HANG_GUARD_S)
             publication = asyncio.create_task(run.publisher.publish(run.validated))
             tasks.append(publication)
-            for _ in range(100):
-                if waiter is not None:
-                    break
-                await asyncio.sleep(0.01)
-            assert waiter is not None
+            await asyncio.wait_for(reached.wait(), HANG_GUARD_S)
             serialized = await blocked_by(run, waiter, holder)
             release.set()
             removed = await asyncio.wait_for(removal, HANG_GUARD_S)
             assert removed["deleted_job_ids"] == [run.job_id]
-            assert (await asyncio.wait_for(publication, 5)).status == "accepted"
+            published = await asyncio.wait_for(publication, HANG_GUARD_S)
+            assert published.status == "accepted"
             assert serialized, "publication bypassed the confirmed deletion mutex"
         finally:
             release.set()
