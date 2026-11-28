@@ -468,7 +468,7 @@ async function openLiveModelRows(kind: "custom" | "dataset", subject: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
   mount(kind, client, undefined, true);
   if (kind === "custom") await userEvent.setup().click(await screen.findByRole("tab", { name: "SE Analyze" }));
-  await waitFor(() => expect(streamSubjects()).toContain(subject));
+  await waitFor(/** Wait for the reader's live subscription. */ () => expect(streamSubjects()).toContain(subject));
   await act(/** Acknowledge the stream before delivering any future frame. */ async () => markReady());
   return client;
 }
@@ -491,7 +491,7 @@ async function openLateModelReport() {
 it("replaces a settled Analyze row on a saved definition for the same setup", /** A cross-tab rename must replace the visible row without a refresh or remount. */ async () => {
   const { reads, rename } = modelRowsResponses();
   await openLiveModelRows("custom", RECIPIENT_DEFINITION);
-  await waitFor(() => expect(shownModelRow("Early window")).toBeInTheDocument());
+  await waitFor(/** Wait for the original Model page. */ () => expect(shownModelRow("Early window")).toBeInTheDocument());
   expect(shownModelRow("Late window")).toBeInTheDocument();
   const before = { summary: reads.summary, pages: reads.pages.length };
   rename();
@@ -506,8 +506,8 @@ it("replaces a settled Analyze row on a saved definition for the same setup", /*
   }
 
   await act(/** Deliver the same-setup definition notice. */ async () => emitChange([RECIPIENT_DEFINITION]));
-  await waitFor(() => expect(reads.summary).toBe(before.summary + 1));
-  await waitFor(() => expect(shownModelRow("Early window"), "ANALYZE_MODEL_ROWS_DEFINITION").toBeNull());
+  await waitFor(/** Wait for the summary after the definition notice. */ () => expect(reads.summary).toBe(before.summary + 1));
+  await waitFor(/** Confirm the settled page replaced the old row. */ () => expect(shownModelRow("Early window"), "ANALYZE_MODEL_ROWS_DEFINITION").toBeNull());
   expect(shownModelRow(RENAMED_MODEL)).toBeInTheDocument();
   expect(shownModelRow("Late window")).toBeInTheDocument();
   expect(reads.pages).toHaveLength(before.pages + 1);
@@ -516,13 +516,13 @@ it("replaces a settled Analyze row on a saved definition for the same setup", /*
 it("shows rebuilt Analyze rows when completion precedes the Building response", /** A completion frame must survive a pending page read. */ async () => {
   const { reads, original, rename } = modelRowsResponses();
   await openLiveModelRows("custom", RECIPIENT_DEFINITION);
-  await waitFor(() => expect(shownModelRow("Early window")).toBeInTheDocument());
+  await waitFor(/** Wait for the stored page before holding a reread. */ () => expect(shownModelRow("Early window")).toBeInTheDocument());
   const before = reads.pages.length;
   const pending = Promise.withResolvers<object>();
   rename(/** Hold the first post-save response, which already saw the mark. */ () => pending.promise);
   try {
     await act(/** Start the definition read. */ async () => emitChange([RECIPIENT_DEFINITION]));
-    await waitFor(() => expect(reads.pages).toHaveLength(before + 1));
+    await waitFor(/** Wait for the pending definition read to start. */ () => expect(reads.pages).toHaveLength(before + 1));
     expect(shownModelRow("Early window")).toBeInTheDocument();
     rename();
     await act(/** Deliver the worker's completion before the first response resolves. */ async () => emitChange([`leaderboard:${FIRST}`]));
@@ -531,7 +531,7 @@ it("shows rebuilt Analyze rows when completion precedes the Building response", 
       ...original, items: [], total: 0, revision: "", building: true,
     }));
   }
-  await waitFor(() => expect(shownModelRow(RENAMED_MODEL), "ANALYZE_MODEL_ROWS_REBUILT").not.toBeNull());
+  await waitFor(/** Check the completion reached the visible row. */ () => expect(shownModelRow(RENAMED_MODEL), "ANALYZE_MODEL_ROWS_REBUILT").not.toBeNull());
   expect(shownModelRow("Early window")).toBeNull();
   expect(reads.pages).toHaveLength(before + 2);
 });
@@ -539,7 +539,7 @@ it("shows rebuilt Analyze rows when completion precedes the Building response", 
 it("waits for a change after a Model rows refusal", /** An HTTP refusal stays visible until a new build can change the answer. */ async () => {
   const { reads, rename } = modelRowsResponses();
   await openLiveModelRows("custom", RECIPIENT_DEFINITION);
-  await waitFor(() => expect(shownModelRow("Early window")).toBeInTheDocument());
+  await waitFor(/** Wait for the page before introducing a refusal. */ () => expect(shownModelRow("Early window")).toBeInTheDocument());
   const before = reads.pages.length;
   const unavailable = "The saved Model groups include tasks this benchmark no longer has.";
   rename(/** Answer the same 409 on any read of the unavailable setup. */ () => {
@@ -557,7 +557,7 @@ it("waits for a change after a Model rows refusal", /** An HTTP refusal stays vi
 
   rename();
   await act(/** A later completed build can make the same setup readable. */ async () => emitChange([completion]));
-  await waitFor(() => expect(shownModelRow(RENAMED_MODEL)).toBeInTheDocument());
+  await waitFor(/** Wait for the rebuilt page to replace the refusal. */ () => expect(shownModelRow(RENAMED_MODEL)).toBeInTheDocument());
   expect(screen.queryByText(unavailable)).not.toBeInTheDocument();
   expect(reads.pages).toHaveLength(before + 2);
 });
@@ -569,7 +569,7 @@ it("keeps the viewed Model row report open when another group is renamed", /** T
 
   rename();
   await act(/** Another tab saves a rename to the other row in the same setup. */ async () => emitChange([RECIPIENT_DEFINITION]));
-  await waitFor(() => expect(shownModelRow(RENAMED_MODEL)).toBeInTheDocument());
+  await waitFor(/** Wait for the sibling's new name. */ () => expect(shownModelRow(RENAMED_MODEL)).toBeInTheDocument());
   expect(screen.queryByRole("heading", { name: "Late window" }), "ANALYZE_MODEL_ROWS_REPORT_RETAINED").not.toBeNull();
   expect(await screen.findByRole("link", { name: "Open complete SE Analyze report" })).toHaveAttribute("href", reportHref);
 });
@@ -619,7 +619,7 @@ it.each(["settled", "building"] as const)("retains the selected report file thro
   }
   rename();
   await act(/** Deliver the final page for the rename. */ async () => emitChange([phase === "building" ? `leaderboard:${FIRST}` : RECIPIENT_DEFINITION]));
-  await waitFor(() => expect(shownModelRow(RENAMED_MODEL)).toBeInTheDocument());
+  await waitFor(/** Wait for the completed rename. */ () => expect(shownModelRow(RENAMED_MODEL)).toBeInTheDocument());
   expect(await screen.findByRole("link", { name: "Open complete SE Analyze report" })).toHaveAttribute("href", href);
   expect(screen.getByRole("button", { name: /Report files/ }).getAttribute("aria-expanded"), "ANALYZE_MODEL_REPORT_FILES_RETAINED").toBe("true");
   const nav = screen.getByRole("navigation", { name: "Analysis files" });
@@ -650,7 +650,7 @@ it("retains the selected report file when a Model setup reorders the same eviden
   const second = { ...early.evidence[0]!, configuration_id: first.configuration_id,
     task_id: "08888888-8888-4888-8888-888888888888", task_name: "code-review-team/ge-d03-llm-judge" };
   const evidence = [first, second];
-  const jobIds = evidence.map((item) => item.job_id), trialIds = evidence.map((item) => item.trial_id);
+  const jobIds = evidence.map(/** Capture the original jobs. */ (item) => item.job_id), trialIds = evidence.map(/** Capture the original trials. */ (item) => item.trial_id);
   let summary = reportRowSummary({ ...late, evidence });
   let page = { ...original, total: 1, items: [{ ...late, task_count: 2, covered_tasks: 2, completed_rounds: 1, evidence }] };
   vi.mocked(fetchCustomBenchmarkJson).mockImplementation(/** Serve both versions of the saved task order. */ async (path) => {
@@ -673,7 +673,7 @@ it("retains the selected report file when a Model setup reorders the same eviden
   summary = { ...summary, version: "v2", task_ids: summary.task_ids.slice().reverse() };
   page = { ...page, revision: "sha256:reordered-evidence", items: [{ ...page.items[0]!, evidence: evidence.slice().reverse() }] };
   await act(/** A settings save published the same task families in a different order. */ async () => emitChange([RECIPIENT_DEFINITION]));
-  await waitFor(() => expect(analyses).toHaveBeenCalledWith(expect.objectContaining({ kind: "jobs", jobIds: jobIds.slice().reverse() }), expect.anything()));
+  await waitFor(/** Wait for the report read with the reordered jobs. */ () => expect(analyses).toHaveBeenCalledWith(expect.objectContaining({ kind: "jobs", jobIds: jobIds.slice().reverse() }), expect.anything()));
   expect(await screen.findByRole("link", { name: "Open complete SE Analyze report" })).toHaveAttribute("href", href);
   expect(screen.getByRole("button", { name: /Report files/ }).getAttribute("aria-expanded"), "ANALYZE_MODEL_REPORT_FILES_REORDERED_EVIDENCE").toBe("true");
   const nav = screen.getByRole("navigation", { name: "Analysis files" });
@@ -691,7 +691,7 @@ it("resets the report file panel when the viewed Model row's evidence changes", 
     ],
   }));
   await act(/** Deliver the changed evidence page for this setup. */ async () => emitChange([RECIPIENT_DEFINITION]));
-  await waitFor(() => expect(shownModelRow(RENAMED_MODEL)).toBeInTheDocument());
+  await waitFor(/** Wait for the refreshed page to show the sibling's new name. */ () => expect(shownModelRow(RENAMED_MODEL)).toBeInTheDocument());
   await screen.findByRole("link", { name: "Open complete SE Analyze report" });
   expect(screen.getByRole("button", { name: /Report files/ })).toHaveAttribute("aria-expanded", "false");
 });
@@ -703,13 +703,13 @@ it("dismisses an open Model report when its group is removed from the settled pa
 
   removeLate();
   await act(/** Another editor deletes the viewed group. */ async () => emitChange([RECIPIENT_DEFINITION]));
-  await waitFor(() => expect(shownModelRow("Late window")).toBeNull());
+  await waitFor(/** Wait for the removed group to leave the page. */ () => expect(shownModelRow("Late window")).toBeNull());
   expect(shownModelRow("Early window")).toBeInTheDocument();
   expect(screen.queryByRole("heading", { name: "Late window" })).not.toBeInTheDocument();
 
   rename();
   await act(/** A later save restores the same group id. */ async () => emitChange([RECIPIENT_DEFINITION]));
-  await waitFor(() => expect(shownModelRow("Late window")).not.toBeNull());
+  await waitFor(/** Wait for the restored group's row. */ () => expect(shownModelRow("Late window")).not.toBeNull());
   expect(screen.queryByRole("heading", { name: "Late window" }), "ANALYZE_MODEL_ROWS_REMOVED_REPORT").toBeNull();
 });
 
@@ -736,7 +736,7 @@ it("keeps a Model report closed when the only group is removed and restored", /*
   summary = { ...setup, version: "restored" };
   page = { ...page, revision: "sha256:restored-model" };
   await act(/** The settings API saved the group again with its previous id. */ async () => emitChange([RECIPIENT_DEFINITION]));
-  await waitFor(() => expect(shownModelRow("Late window")).toBeInTheDocument());
+  await waitFor(/** Wait for the restored group before checking its report. */ () => expect(shownModelRow("Late window")).toBeInTheDocument());
   expect(screen.queryByRole("heading", { name: "Late window" }), "ANALYZE_MODEL_LAST_GROUP_RESTORED_REPORT").not.toBeInTheDocument();
   await openLateModelReport();
 });
@@ -747,14 +747,14 @@ it.each([
 ] as const)("follows the %s dataset definition for Metrics rows", /** The rows use the same audience subject as their summary. */ async (audience, subject, unrelated) => {
   const { reads, rename } = modelRowsResponses(audience);
   const client = await openLiveModelRows("dataset", subject);
-  await waitFor(() => expect(reads.pages.length).toBeGreaterThan(0));
-  await waitFor(() => expect(client.isFetching()).toBe(0));
+  await waitFor(/** Wait for the first dataset Model page request. */ () => expect(reads.pages.length).toBeGreaterThan(0));
+  await waitFor(/** Let the initial reads finish. */ () => expect(client.isFetching()).toBe(0));
   const before = reads.pages.length;
   rename();
   await act(/** Ignore the other audience's frame. */ async () => emitChange([unrelated]));
   expect(reads.pages).toHaveLength(before);
   await act(/** Deliver the dataset setup's definition. */ async () => emitChange([subject]));
-  await waitFor(() => expect(reads.pages).toHaveLength(before + 1));
+  await waitFor(/** Wait for the matching audience's reread. */ () => expect(reads.pages).toHaveLength(before + 1));
   expect(reads.pages.at(-1)).toContain(`kind=${audience}`);
 });
 
