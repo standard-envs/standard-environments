@@ -781,13 +781,13 @@ async def test_a_cohort_lists_no_group_whose_trials_its_reader_cannot_open(
     assert theirs in {member["group_id"] for member in owner.json()["members"]}
 
 
-@pytest.mark.parametrize("before_lookup", [False, True])
+@pytest.mark.parametrize("landing", ["before_first", "after_first", "after_second"])
 @pytest.mark.parametrize("batched", [False, True])
 async def test_a_hidden_regrade_beside_the_grant_lookup_never_reaches_the_reader(
-    session, users, monkeypatch, batched, before_lookup
+    session, users, monkeypatch, batched, landing
 ) -> None:
-    """A hidden regrade committed just before the grant lookup withholds the read, and
-    one committed just after it is absent, because the outcomes are read first."""
+    """A hidden regrade committed before either grant lookup withholds the read, and
+    one committed after the second is absent, because the values come between them."""
     from ge_api.services import run_groups
 
     group, task, _source_job, source, _voids = await _group_with_local_source(session)
@@ -805,6 +805,7 @@ async def test_a_hidden_regrade_beside_the_grant_lookup_never_reaches_the_reader
     assert before.trial_data_visible is True
     lookup = run_groups._evidence_readable_groups
     landed = []
+    calls = []
 
     async def regrade():
         """Commit an owner-only regrade of the source, which the reader cannot open."""
@@ -813,11 +814,12 @@ async def test_a_hidden_regrade_beside_the_grant_lookup_never_reaches_the_reader
         landed.append(trial)
 
     async def lookup_with_regrade(*args, **kwargs):
-        """Run the real grant lookup with the regrade landing just before or after."""
-        if before_lookup:
+        """Run the real grant lookup with the regrade landing at the *landing* point."""
+        calls.append(None)
+        if landing == "before_first" and len(calls) == 1:
             await regrade()
         readable = await lookup(*args, **kwargs)
-        if not before_lookup:
+        if (landing, len(calls)) in {("after_first", 1), ("after_second", 2)}:
             await regrade()
         return readable
 
@@ -826,20 +828,104 @@ async def test_a_hidden_regrade_beside_the_grant_lookup_never_reaches_the_reader
     monkeypatch.setattr(run_groups, "_evidence_readable_groups", lookup)
 
     [hidden] = landed
+    assert len(calls) == 2
     assert (await read()).trial_data_visible is False
     assert str(hidden.trial_id) not in str(during.model_dump(mode="json"))
-    if before_lookup:
+    if landing == "after_second":
+        assert during == before
+    else:
         assert during.trial_data_visible is False
         assert during.attempts.scored_count is None
-    else:
-        assert during == before
+
+
+@pytest.mark.parametrize("path", ["single", "batched", "shared"])
+async def test_a_hidden_regrade_replaced_during_the_calculation_still_withholds(
+    session, users, monkeypatch, path
+) -> None:
+    """The values use a hidden regrade that a readable one replaces before the second
+    lookup; the first lookup saw the hidden one, so the read is withheld."""
+    from ge_api.services import run_groups
+
+    group, task, _source_job, source, _voids = await _group_with_local_source(session)
+    hidden_job, hidden = await _add_local_regrade(
+        session, task, source, owner_only=True
+    )
+    await session.commit()
+    reader = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
+
+    async def read():
+        """The read by *path*: single, batched, or the shared summary's calculation."""
+        if path == "batched":
+            [result] = await read_run_groups(session, [group.group_id], reader)
+            return result
+        if path == "shared":
+            [result] = await _run_group_reads(session, (group,))
+            return result
+        return await read_run_group(session, group.group_id, reader)
+
+    assert (await read()).trial_data_visible is False
+    calculate = run_groups._calculated_reads
+
+    async def calculate_then_replace(*args, **kwargs):
+        """Calculate with the hidden regrade current, then commit a readable one."""
+        reads = await calculate(*args, **kwargs)
+        await _add_local_regrade(
+            session,
+            task,
+            source,
+            owner_only=False,
+            submitted_at=hidden_job.submitted_at + timedelta(seconds=2),
+        )
+        await session.commit()
+        return reads
+
+    monkeypatch.setattr(run_groups, "_calculated_reads", calculate_then_replace)
+    during = await read()
+    monkeypatch.setattr(run_groups, "_calculated_reads", calculate)
+
+    assert (await read()).trial_data_visible is True
+    assert during.trial_data_visible is False
+    assert during.attempts.scored_count is None
+    assert str(hidden.trial_id) not in str(during.model_dump(mode="json"))
+
+
+async def test_a_reader_without_a_grant_is_refused_before_any_value_is_calculated(
+    session, users, monkeypatch
+) -> None:
+    """An ungranted reader's single or batched read gets the 404 before any values are
+    calculated, even when the batch also names a group it can read."""
+    from ge_api.services import run_groups
+
+    readable, *_ = await _group_with_local_source(session)
+    benchmark, tasks = await _custom_benchmark(session, count=1)
+    private = await _custom_group(session, benchmark, tasks, submitted_by=USER)
+    await _shared_job(session, private, tasks[0], rewards=(0.99,), voids=0)
+    await session.flush()
+    stranger = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
+    calculated: list[UUID] = []
+    calculate = run_groups._calculated_reads
+
+    async def recorded(session, groups):
+        """Record each group whose values are calculated, then calculate them."""
+        calculated.extend(group.group_id for group in groups)
+        return await calculate(session, groups)
+
+    monkeypatch.setattr(run_groups, "_calculated_reads", recorded)
+    with pytest.raises(RunGroupNotFound):
+        await read_run_group(session, private.group_id, stranger)
+    with pytest.raises(RunGroupNotFound):
+        await read_run_groups(session, [readable.group_id, private.group_id], stranger)
+    assert calculated == []
+    read = await read_run_group(session, readable.group_id, stranger)
+    assert read.group_id == readable.group_id
+    assert calculated == [readable.group_id]
 
 
 async def test_an_ungranted_reader_gets_the_missing_groups_404(
     session, users, caplog
 ) -> None:
-    """Reading outcomes before the grant lookup changes nothing an ungranted reader
-    sees: the same error text as for an id that names no group, and no log line."""
+    """An ungranted reader gets the same error text as for an id that names no group,
+    and no log line."""
     benchmark, tasks = await _custom_benchmark(session, count=1)
     group = await _custom_group(session, benchmark, tasks, submitted_by=USER)
     await _shared_job(session, group, tasks[0], rewards=(0.99,), voids=0)

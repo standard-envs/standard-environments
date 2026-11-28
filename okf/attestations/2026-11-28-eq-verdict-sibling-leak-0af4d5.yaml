@@ -124,3 +124,10 @@
   status: unknown
   method: "Dependency-only: named because zero-display-sync.md changed. Searched it with rg -i for run_group_withheld, withheld, withhold, CALCULATION_VERSION, sync/authorize, trial_data_visible, ownForSource, forSource and queries.ts and found no match; the note body was not read."
   details: "No change: this research note describes none of the group grants, list filters or summary shape the edit changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-verdict-sibling-leak"
+  at: "2026-11-28T09:14:13.774646Z"
+  kind: reread
+  status: pass
+  method: "Read the stored run-group rows paragraph's grant-lookup sentences against run_groups._granted_reads, _joint_answer, _refuse_ungranted, _run_group_reads and _with_trial_access/_trial_data_visibility, and against test_benchmark_sharing_batch_reads.py (2 lookups per read) and the two new test_run_group_visibility.py tests; the rest of the note was not re-read."
+  details: "Detail reads now look up grants before and after the values (404 at either, the first before any calculation, False at either withholds); the shared-summary and recalculated list reads check trial access before and after too; the residual named is a trial committed after the first lookup and removed before the second."
