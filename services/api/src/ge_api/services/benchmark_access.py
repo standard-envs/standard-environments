@@ -384,6 +384,36 @@ async def may_read_shared_group(
     )
 
 
+def shared_analysis(principal: Principal) -> sa.ColumnElement[bool]:
+    """A report is shared only through its group or all of its named execution jobs."""
+    from ge_api.db.tables import Analysis, AnalysisJob
+
+    group = (
+        sa.select(1)
+        .where(RunGroup.group_id == Analysis.group_id, shared_group(principal))
+        .correlate_except(RunGroup)
+        .exists()
+    )
+    named = (
+        sa.select(1)
+        .where(AnalysisJob.analysis_id == Analysis.analysis_id)
+        .correlate_except(AnalysisJob)
+        .exists()
+    )
+    foreign = (
+        sa.select(1)
+        .where(
+            AnalysisJob.analysis_id == Analysis.analysis_id,
+            ~shared_job(principal, AnalysisJob.job_id),
+        )
+        .correlate_except(AnalysisJob)
+        .exists()
+    )
+    return sa.and_(
+        Analysis.owner_only.is_(False), sa.or_(group, sa.and_(named, ~foreign))
+    )
+
+
 async def may_save_private_task(
     session: AsyncSession, task: Task, principal: Principal
 ) -> bool:

@@ -369,6 +369,13 @@ async def _reads(
         elif not shared_projection and can_read_trials and not read.trial_data_visible:
             missing.append(group)
         else:
+            if (
+                principal is not None
+                and not owner
+                and read.trial_data_visible
+                and not row[3]
+            ):
+                read = withhold_trial_derived_data(read)
             reads[group.group_id] = read
     for read in await _run_group_reads(
         session, tuple(owner_missing), principal=principal
@@ -381,18 +388,7 @@ async def _reads(
         reads[read.group_id] = (
             read if read.trial_data_visible else withhold_trial_derived_data(read)
         )
-    # Stored and recalculated non-owner reads get one mask: either may answer for the
-    # shared audience, which can open trials this reader cannot (`row[3]`).
-    return [
-        withhold_trial_derived_data(read)
-        if principal is not None
-        and row[0].submitted_by != principal.user_id
-        and read.trial_data_visible
-        and not row[3]
-        else read
-        for row in rows
-        for read in (reads[row[0].group_id],)
-    ]
+    return [reads[row[0].group_id] for row in rows]
 
 
 async def read_stored_run_group(

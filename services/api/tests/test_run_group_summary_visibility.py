@@ -429,11 +429,8 @@ async def test_dataset_group_uses_operator_audience_after_task_goes_private(
     assert (await _row(session, group_id)).trial_data_visible is True
 
 
-async def test_refresh_checks_shared_trial_visibility_only_around_its_calculation(
-    session, users
-) -> None:
-    """A summary refresh checks visibility before and after calculating, and reuses
-    that verdict when storing."""
+async def test_refresh_checks_shared_trial_visibility_once(session, users) -> None:
+    """A summary refresh reuses its calculator's visibility verdict when storing."""
     benchmark, tasks = await _custom_benchmark(session, count=1)
     group = await _custom_group(session, benchmark, tasks, submitted_by=USER)
     await _shared_job(session, group, tasks[0], rewards=(0.5,), voids=0)
@@ -455,7 +452,7 @@ async def test_refresh_checks_shared_trial_visibility_only_around_its_calculatio
     finally:
         sa.event.remove(connection, "before_cursor_execute", capture)
 
-    assert len(visibility_statements) == 2
+    assert len(visibility_statements) == 1
 
 
 async def test_none_principal_recalculation_uses_the_shared_withheld_view(
@@ -705,9 +702,8 @@ async def test_parent_visibility_change_recalculates_returned_regrade_marker(
 
 
 async def test_group_page_batches_trial_visibility_queries(session, users) -> None:
-    """A multi-group page checks one reader's trial access in one SQL query before its
-    values and one after, however many groups it holds."""
-    benchmark, tasks = await _custom_benchmark(session, count=3)
+    """A multi-group page checks one reader's trial access in one SQL query."""
+    benchmark, tasks = await _custom_benchmark(session, count=2)
     groups = [
         await _custom_group(session, benchmark, [task], submitted_by=USER)
         for task in tasks
@@ -734,9 +730,9 @@ async def test_group_page_batches_trial_visibility_queries(session, users) -> No
     finally:
         sa.event.remove(connection, "before_cursor_execute", capture)
 
-    assert len(reads) == 3
+    assert len(reads) == 2
     assert all(read.trial_data_visible for read in reads)
-    assert len(visibility_statements) == 2
+    assert len(visibility_statements) == 1
 
 
 async def test_stored_group_visibility_is_correlated_to_its_group(

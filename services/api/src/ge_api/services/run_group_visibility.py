@@ -12,10 +12,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import JobSubmission, RunGroup, RunGroupAttemptExecution, Trial
 from ge_api.schemas import RunGroupRead
-from ge_api.services.benchmark_access import shared_group, shared_job
+from ge_api.services.benchmark_access import shared_group
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.trial_policy import authoritative_trial, complete_grade
-from ge_api.services.visibility import trial_readable_to, trial_visible_to
+from ge_api.services.visibility import trial_visible_to
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
@@ -256,19 +256,15 @@ async def trial_data_visible_to_group_list(
     return not bool(await session.scalar(sa.select(sa.or_(hidden, hidden_job))))
 
 
-def _group_inputs_readable(
-    principal: Principal,
-    group: Any,
-    trial_readable: sa.ColumnElement[bool],
-    job_readable: sa.ColumnElement[bool],
+def group_trial_data_readable_to(
+    principal: Principal, group: Any = RunGroup
 ) -> sa.ColumnElement[bool]:
-    """The group's submitter, or a reader both predicates admit for every trial and
-    trial-less job behind the group's stored values."""
+    """Whether *principal* can open each trial behind this group's stored values."""
     hidden_trials, hidden_jobs = _hidden_group_arms(
         _contributing_trials(group=group).subquery(),
         _trialless_jobs(group=group),
-        trial_readable,
-        job_readable,
+        trial_visible_to(principal),
+        _job_visible(principal),
     )
     return sa.or_(
         group.submitted_by == principal.user_id,
@@ -276,64 +272,6 @@ def _group_inputs_readable(
             ~hidden_trials.correlate(group).exists(),
             ~hidden_jobs.correlate(group).exists(),
         ),
-    )
-
-
-def group_trial_data_readable_to(
-    principal: Principal, group: Any = RunGroup
-) -> sa.ColumnElement[bool]:
-    """Whether *principal* can open each trial behind this group's stored values."""
-    return _group_inputs_readable(
-        principal, group, trial_visible_to(principal), _job_visible(principal)
-    )
-
-
-def group_trial_evidence_readable_to(
-    principal: Principal, group: Any = RunGroup
-) -> sa.ColumnElement[bool]:
-    """`group_trial_data_readable_to` without its purge filter, for a report published
-    over the group: a private input hides it, a later purge does not."""
-    return _group_inputs_readable(
-        principal, group, trial_readable_to(principal), job_visible_to(principal)
-    )
-
-
-def shared_analysis(principal: Principal) -> sa.ColumnElement[bool]:
-    """A report is shared through its group while the reader can open the group's
-    trials, or when every execution job it names is shared with them."""
-    from ge_api.db.tables import Analysis, AnalysisJob
-
-    group = (
-        sa.select(1)
-        .where(
-            RunGroup.group_id == Analysis.group_id,
-            shared_group(principal),
-            # Review finding (a purge should hide a shared report) shown invalid: a
-            # purge deletes stored files and decides nobody's access, so one rule holds
-            # for the writer and every reader: each trial the report read passes
-            # `trial_readable_to`, which a private input fails and a purge does not.
-            group_trial_evidence_readable_to(principal),
-        )
-        .correlate_except(RunGroup)
-        .exists()
-    )
-    named = (
-        sa.select(1)
-        .where(AnalysisJob.analysis_id == Analysis.analysis_id)
-        .correlate_except(AnalysisJob)
-        .exists()
-    )
-    foreign = (
-        sa.select(1)
-        .where(
-            AnalysisJob.analysis_id == Analysis.analysis_id,
-            ~shared_job(principal, AnalysisJob.job_id),
-        )
-        .correlate_except(AnalysisJob)
-        .exists()
-    )
-    return sa.and_(
-        Analysis.owner_only.is_(False), sa.or_(group, sa.and_(named, ~foreign))
     )
 
 

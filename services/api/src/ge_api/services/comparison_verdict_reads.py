@@ -1,5 +1,4 @@
-"""What a reader sees of measured verdicts: only a comparison measure whose every run
-group they read, since each row's Holm-adjusted p carries its siblings'."""
+"""What a reader sees of measured verdicts: only rows whose two run groups they read."""
 
 from __future__ import annotations
 
@@ -43,22 +42,18 @@ def _read(row: ComparisonVerdict) -> ComparisonVerdictRead:
 
 async def _readable(
     session: AsyncSession, principal: Principal, rows: Sequence[ComparisonVerdict]
-) -> set[tuple[UUID, str]]:
-    """The (comparison, measure) families of *rows* whose every group and contributing
-    trial this reader may open, since Holm adjusts each row's p by its siblings'."""
-    wanted = {group for row in rows for group in (row.group_id, row.baseline_group_id)}
+) -> set[tuple[UUID, UUID]]:
+    """The (group, baseline) pairs of *rows* whose two groups and every contributing
+    trial this reader may open, since a verdict is computed from those trials."""
+    pairs = {(row.group_id, row.baseline_group_id) for row in rows}
+    wanted = {group for pair in pairs for group in pair}
     groups = await session.scalars(
         sa.select(RunGroup).where(
             RunGroup.group_id.in_(wanted), group_trial_data_readable_to(principal)
         )
     )
     read = await evidence_readable_group_ids(session, list(groups), principal)
-    hidden = {
-        (row.comparison_id, row.measure)
-        for row in rows
-        if not {row.group_id, row.baseline_group_id} <= read
-    }
-    return {(row.comparison_id, row.measure) for row in rows} - hidden
+    return {pair for pair in pairs if set(pair) <= read}
 
 
 async def group_verdicts(
@@ -82,7 +77,11 @@ async def group_verdicts(
     )
     readable = await _readable(session, principal, rows)
     return sorted(
-        (_read(row) for row in rows if (row.comparison_id, row.measure) in readable),
+        (
+            _read(row)
+            for row in rows
+            if (row.group_id, row.baseline_group_id) in readable
+        ),
         key=lambda found: (
             found.group_id,
             _ORDER.get(found.measure, len(_ORDER)),
@@ -112,7 +111,7 @@ async def _by_origin(
     return [
         (origin, row)
         for origin, row in found
-        if (row.comparison_id, row.measure) in readable
+        if (row.group_id, row.baseline_group_id) in readable
     ]
 
 

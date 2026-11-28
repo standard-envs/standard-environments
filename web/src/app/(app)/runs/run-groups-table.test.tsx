@@ -86,7 +86,6 @@ it("counts scored refusals beside no answers", async () => {
   expect(screen.getByText("2 refusal")).toBeInTheDocument();
 });
 
-/** A withheld group's panel shows the missing-value marker in place of its attempt counts. */
 it("uses the missing-value marker when trial results are withheld", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageOf([groupWire({
     trial_data_visible: false,
@@ -102,7 +101,6 @@ it("uses the missing-value marker when trial results are withheld", async () => 
   expect(screen.queryByText("1 no answer")).toBeNull();
 });
 
-/** Expanding a withheld list row asks for no execution lineage and draws none. */
 it("does not fetch or render lineage for a withheld list row", async () => {
   const fetchMock = vi.fn().mockResolvedValue(
     pageResponse(groupWire({ trial_data_visible: false })),
@@ -120,7 +118,6 @@ it("does not fetch or render lineage for a withheld list row", async () => {
   ).toBe(false);
 });
 
-/** A withheld group's running child shows no status, stage, progress or elapsed time. */
 it("does not show child status, progress or elapsed time for a withheld group", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageResponse(groupWire({
     trial_data_visible: false,
@@ -157,7 +154,6 @@ it("does not show child status, progress or elapsed time for a withheld group", 
   expect(screen.queryByText(/elapsed/)).toBeNull();
 });
 
-/** A withheld group in a comparison never requests that comparison's verdicts. */
 it("does not fetch or show a withheld group's comparison verdicts", async () => {
   const fetchMock = vi.fn().mockResolvedValue(pageResponse(groupWire({
     trial_data_visible: false,
@@ -171,7 +167,6 @@ it("does not fetch or show a withheld group's comparison verdicts", async () => 
   expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/verdicts"))).toBe(false);
 });
 
-/** A withheld group's expansion lists no child task names, task links or run links. */
 it("does not link a withheld group's children to their tasks or runs", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageResponse(groupWire({
     trial_data_visible: false,
@@ -196,7 +191,6 @@ it("does not link a withheld group's children to their tasks or runs", async () 
   expect(document.querySelector('a[href^="/tasks/138920ac"]')).toBeNull();
 });
 
-/** A fresh visible REST read overrides a Zero row still marked withheld, so lineage loads. */
 it("uses the fresh group visibility marker when Zero's list row is stale", async () => {
   const summary: Record<string, unknown> = {
     ...groupWire({ trial_data_visible: false }),
@@ -236,7 +230,6 @@ it("uses the fresh group visibility marker when Zero's list row is stale", async
   expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/lineage?"))).toBe(true);
 });
 
-/** Lineage shown after a visible read goes away when a later detail read fails. */
 it("stops showing lineage once the fresh group read fails, whatever it said before", async () => {
   const summary: Record<string, unknown> = {
     ...groupWire({ trial_data_visible: false }),
@@ -275,7 +268,6 @@ it("stops showing lineage once the fresh group read fails, whatever it said befo
   expect(screen.getByLabelText("Run group details withheld")).toBeInTheDocument();
 });
 
-/** A fresh REST read that withholds the group overrides a Zero row marked visible. */
 it("does not render or fetch lineage when the fresh group read is withheld", async () => {
   const summary: Record<string, unknown> = {
     ...groupWire({ trial_data_visible: true }),

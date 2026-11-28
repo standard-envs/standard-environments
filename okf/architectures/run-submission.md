@@ -3796,13 +3796,7 @@ leaderboard-unrecorded reasons, newer task-version ids, and the stockout and quo
 badges, which exist only once the group's work is placed and would show that the work is
 running and how large its placement wave is. The Zero grant stays at the group
 list level; the row itself is safe for every reader. Non-owner list reads always use this
-shared projection, even when a reader's own grants could open more. A reader who cannot open
-every contributing trial (`group_trial_data_readable_to`) gets the row withheld from REST
-either way: read from its stored row, or recalculated because that row was missing or of an
-older shape. `group_trial_evidence_readable_to` is the same check without its purge filter,
-built from the same pieces (`_group_inputs_readable` over `_hidden_group_arms`). It decides who
-reads a report published over the group, which a private input hides and a purge alone does
-not; the group branch of `shared_analysis` uses it (2026-11-28). The Runs list reads
+shared projection, even when a reader's own grants could open more. The Runs list reads
 this one shared Zero row, including for the submitting owner. The owner sees full values
 on the group page and its expansion; direct REST detail reads for other readers apply trial
 visibility per reader; for a benchmark-share reader that check runs in the statement that looks
@@ -3813,14 +3807,8 @@ list readers.
 A group whose job has no trial row yet gets the same check at the job level. The job must be
 unpurged, must not be owner-only or a private skill job, and must be on a public task or in a
 shared run. One job that fails withholds the group, as an unreadable trial would. A withheld
-row lists no jobs and fetches no comparison verdicts. `GET /run-groups/{id}/verdicts` returns a
-comparison's rows on one measure only when the reader may open every group in that comparison and
-every contributing trial, since each row's Holm-adjusted p carries its siblings'; one unreadable
-sibling withholds the whole measure ([measured verdicts](../strategy/ge-analyze-implementation.md)).
-`GET /run-groups/{id}/cohort` lists a member only when the reader can open every contributing
-trial, since membership shows that the group finished and was fully graded; a withheld anchor
-answers 409, as an ungraded one does; the group's own submitter still finds it in the cohort.
-An expanded replica row
+row lists no jobs and fetches no comparison verdicts. `GET /run-groups/{id}/verdicts` returns
+only the pairs whose two groups and every contributing trial the reader may open. An expanded replica row
 whose REST re-read fails drops the earlier read and shows the error, so an old visibility
 marker no longer keeps lineage on screen.
 `CALCULATION_VERSION` 6 refills the existing rows, so a withheld row stored before the badges

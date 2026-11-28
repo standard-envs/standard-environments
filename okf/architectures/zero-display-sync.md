@@ -285,14 +285,8 @@ custom benchmarks use the identity-free benchmark context `(None, custom_benchma
 the visibility predicates evaluate that benchmark's visibility and read-share grants. Each check excludes owner-only trial evidence and private skill-job
 evidence. Otherwise `run_group_summaries` stores `trial_data_visible: false` and removes
 trial outcomes, errors, ids, usage, costs, retained metrics, Harbor aggregates, leaderboard
-reasons and newer task-version ids from both `summary` and `detail`. `/sync/authorize`
-grants no `run_group_withheld` since 2026-11-28: the per-viewer trial query behind it
-(`group_list_trial_data_query`) was removed during that day's slow `/sync/authorize`
-incident, so `readable_group_lists` (`sync_reads.py`) reads only `group_list_visibility`
-and a group list shows the stored row as written. Both Zero group lists (`forSource` and
-`ownForSource` in `services/zero/src/queries.ts`) still drop a row named in
-`ctx.withheldGroupLists` unless it is marked `trialDataVisible: false`; that list is now
-always empty. To keep a source list complete while any withheld summary
+reasons and newer task-version ids from both `summary` and `detail`. The `/sync/authorize`
+group grants do not change. To keep a source list complete while any withheld summary
 is still unscrubbed or a new group lacks a summary row, `run_groups` publishes `(group_id,
 dataset_id, custom_benchmark_id)` and `runGroups.idsForSource` returns every `ctx.listedGroups`
 id for the source (one extra id-only subscription per open list, sharing the same

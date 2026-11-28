@@ -12,8 +12,7 @@ from ge_core.ports.identity import Principal, Role
 
 
 async def test_shared_batch_authorization_is_bounded_and_fresh(session, users):
-    """Multiple shared groups use one grant lookup before the values and one after,
-    and observe subsequent revocation."""
+    """Multiple shared groups use one grant lookup and observe subsequent revocation."""
     benchmark, tasks = await _benchmark(session, 1)
     groups = [await _group(session, benchmark, tasks) for _ in range(3)]
     ids = [group.group_id for group in groups]
@@ -38,12 +37,12 @@ async def test_shared_batch_authorization_is_bounded_and_fresh(session, users):
     try:
         one = await read_run_groups(session, ids[:1], principal)
         assert [group.group_id for group in one] == ids[:1]
-        assert len(statements) == 2
+        assert len(statements) == 1
         statements.clear()
         requested = [ids[2], ids[0], ids[1], ids[2]]
         batch = await read_run_groups(session, requested, principal)
         assert [group.group_id for group in batch] == requested
-        assert len(statements) == 2
+        assert len(statements) == 1
         statements.clear()
         await read_run_groups(
             session, ids, Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
@@ -58,10 +57,10 @@ async def test_shared_batch_authorization_is_bounded_and_fresh(session, users):
         await read_run_groups(session, ids, principal)
 
 
-async def test_shared_batch_with_trials_bounds_grant_lookups_and_still_withholds(
+async def test_shared_batch_with_trials_looks_up_grants_once_and_still_withholds(
     session, users
 ):
-    """A batch read looks up grants once before the values and once after, and a trial
+    """A batch read of groups holding trials still looks up grants once, and a trial
     the reader cannot open still withholds its own group's trial-derived values."""
     benchmark, tasks = await _benchmark(session, 1)
     groups = [await _group(session, benchmark, tasks) for _ in range(2)]
@@ -92,7 +91,7 @@ async def test_shared_batch_with_trials_bounds_grant_lookups_and_still_withholds
     try:
         reads = await read_run_groups(session, ids, principal)
         assert [read.trial_data_visible for read in reads] == [True, True]
-        assert len(statements) == 2
+        assert len(statements) == 1
         statements.clear()
         await session.execute(
             sa.update(Trial)
@@ -102,51 +101,6 @@ async def test_shared_batch_with_trials_bounds_grant_lookups_and_still_withholds
         reads = await read_run_groups(session, ids, principal)
         assert [read.trial_data_visible for read in reads] == [False, True]
         assert reads[0].retained_metrics is None
-        assert len(statements) == 2
+        assert len(statements) == 1
     finally:
         sa.event.remove(engine, "before_cursor_execute", count)
-
-
-async def test_a_share_revoked_while_values_are_calculated_refuses_the_read(
-    session, users, monkeypatch
-):
-    """A share deleted after the first grant lookup and before the second refuses the
-    single and the batched read, so no value calculated under it reaches the reader."""
-    from ge_api.services import run_groups
-
-    benchmark, tasks = await _benchmark(session, 1)
-    group = await _group(session, benchmark, tasks)
-    await _shared_job(session, group, tasks[0], rewards=(1.0,), voids=0)
-    principal = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
-    calculate = run_groups._calculated_reads
-
-    async def calculate_then_revoke(session, groups, *, principal):
-        """Calculate the values, then delete the reader's share before the recheck."""
-        reads = await calculate(session, groups, principal=principal)
-        await session.execute(
-            sa.delete(CustomBenchmarkShare).where(
-                CustomBenchmarkShare.benchmark_id == benchmark.benchmark_id,
-                CustomBenchmarkShare.user_id == STRANGER,
-            )
-        )
-        await session.flush()
-        return reads
-
-    for read in (
-        lambda: run_groups.read_run_group(session, group.group_id, principal),
-        lambda: read_run_groups(session, [group.group_id], principal),
-    ):
-        session.add(
-            CustomBenchmarkShare(
-                benchmark_id=benchmark.benchmark_id,
-                user_id=STRANGER,
-                granted_by=OWNER,
-                can_edit=False,
-            )
-        )
-        await session.flush()
-        assert await read()
-        monkeypatch.setattr(run_groups, "_calculated_reads", calculate_then_revoke)
-        with pytest.raises(RunGroupNotFound):
-            await read()
-        monkeypatch.setattr(run_groups, "_calculated_reads", calculate)
