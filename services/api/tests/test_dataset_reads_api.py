@@ -1383,6 +1383,7 @@ async def _run_held_race_read(
     dataset: UUID,
     *,
     offset: int,
+    before_covered: int,
     race: tuple[Task, str],
 ) -> tuple[DatasetRoundKey, DatasetLeaderboard]:
     """Read *offset* while scoring *race* right before the page statement."""
@@ -1409,6 +1410,7 @@ async def _run_held_race_read(
 
     before = await read_page(offset)
     assert before.nearest_incomplete_round is not None
+    assert before.nearest_incomplete_round.covered_task_count == before_covered
     held = before.nearest_incomplete_round.round_key
     execute = AsyncSession.execute
     raced = False
@@ -1457,6 +1459,7 @@ async def test_a_held_round_moved_between_its_lookup_and_page_read_is_still_that
         monkeypatch,
         dataset,
         offset=1,
+        before_covered=1,
         race=(tasks[1], "2.0.0"),
     )
     # Both rounds now cover two tasks, and round 2.0.0's later finish puts it first.
@@ -1480,6 +1483,7 @@ async def test_held_round_completed_between_lookup_and_page_falls_back_to_offset
         monkeypatch,
         dataset,
         offset=0,
+        before_covered=2,
         race=(tasks[2], "1.0.0"),
     )
     assert after.incomplete_round_total == 1
