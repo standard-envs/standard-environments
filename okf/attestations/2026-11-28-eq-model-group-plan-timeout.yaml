@@ -1,0 +1,21 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent9/model-group-plan-timeout"
+  at: "2026-11-28T17:14:00Z"
+  kind: reread
+  status: pass
+  method: "Read the Complete this round paragraph (lines 1784-1820) against round_completion._model_gap_page, round_completion.model_group_round_gap, and routers/leaderboard_model_groups.py (_round_gap_read, _completion_read). Did not re-read the rest of the note."
+  details: "Updated the model-group round-gap and completion sentence to state that model_group_round_gap reads the setup's stored model page via _model_gap_page/_stored_model_page with task_keys from setup_families while settled and readable, falling back to live otherwise."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent9/model-group-plan-timeout"
+  at: "2026-11-28T17:14:00Z"
+  kind: reread
+  status: pass
+  method: "Read the Round completion paragraph (lines 1013-1044) against round_completion._model_gap_page, round_completion._gap_page, and leaderboard_model_groups._stored_model_page/setup_families. Did not re-read the rest of the note."
+  details: "Updated the closing sentence to document model-group round gap, completion, and campaign conversion reading the stored model page whole while settled and readable; only dataset Standard completion reads still build live."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/model-group-plan-timeout"
+  at: "2026-11-28T17:14:00Z"
+  kind: reread
+  status: pass
+  method: "Read the Converting a round bullet (line 62) against round_completion.convertible_round and round_completion.model_group_round_gap. Did not re-read the rest of the note."
+  details: "Updated the converting-a-round sentence so both Standard rows and model groups are documented as reading their stored page while settled."

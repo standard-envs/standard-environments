@@ -38,6 +38,7 @@ from ge_api.db.tables.run_groups import (
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptSlot,
 )
+from ge_api.leaderboard_model_schemas import LeaderboardModelPage
 from ge_api.schemas import (
     RUN_GROUP_SUBSET_LIMIT,
     BenchmarkLeaderboardPage,
@@ -94,9 +95,12 @@ from ge_api.services.jobs import (
 )
 from ge_api.services.leaderboard_groups import saved_groups
 from ge_api.services.leaderboard_model_groups import (
+    ModelGroupContext,
     ModelGroupOwner,
+    _stored_model_page,
     model_group_context,
     model_group_page,
+    setup_families,
 )
 from ge_api.services.regrade import (
     latest_task_versions,
@@ -981,6 +985,35 @@ async def private_round_gap(
     )
 
 
+async def _model_gap_page(
+    session: AsyncSession, context: ModelGroupContext
+) -> LeaderboardModelPage:
+    """The model-group page `_row_gap` reads, whole: the stored one while it is built
+    and settled for this reader, else the live build."""
+    # Mirror `_gap_page`: a marked, building, stale, unbuilt or viewer-refused setup
+    # pays one stored read before the live build; a settled one skips the build.
+    task_keys = list(setup_families(context).values())
+    stored = await _stored_model_page(
+        session, context, task_keys, limit=ALL_ROWS, offset=0, sort=()
+    )
+    key_set = set(task_keys)
+    if (
+        stored is not None
+        and not (stored.building or stored.scores_updating or stored.scores_stale)
+        and all(
+            e.task_key in key_set
+            for row in stored.items
+            for e in row.evidence
+            if e.task_key
+        )
+    ):
+        rows: list[BenchmarkLeaderboardRow] = list(stored.items)
+        return stored.with_scored(rows, task_keys)
+    return await model_group_page(
+        session, context, limit=1, include_usage=False, use_prepared=False
+    )
+
+
 async def model_group_round_gap(
     session: AsyncSession,
     owner: ModelGroupOwner,
@@ -998,9 +1031,7 @@ async def model_group_round_gap(
         raise RoundCompletionRefused(
             "this model group was removed; refresh the leaderboard"
         )
-    page = await model_group_page(
-        session, context, limit=1, include_usage=False, use_prepared=False
-    )
+    page = await _model_gap_page(session, context)
     return await _row_gap(
         session,
         page,
