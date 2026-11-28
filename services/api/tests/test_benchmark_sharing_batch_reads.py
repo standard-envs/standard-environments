@@ -120,9 +120,9 @@ async def test_a_share_revoked_while_values_are_calculated_refuses_the_read(
     principal = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
     calculate = run_groups._calculated_reads
 
-    async def calculate_then_revoke(session, groups):
+    async def calculate_then_revoke(session, groups, *, principal):
         """Calculate the values, then delete the reader's share before the recheck."""
-        reads = await calculate(session, groups)
+        reads = await calculate(session, groups, principal=principal)
         await session.execute(
             sa.delete(CustomBenchmarkShare).where(
                 CustomBenchmarkShare.benchmark_id == benchmark.benchmark_id,

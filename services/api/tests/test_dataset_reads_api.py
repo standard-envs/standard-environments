@@ -3155,13 +3155,15 @@ async def test_a_default_revision_is_the_one_before_the_upload_streamed(
     import ge_api.services.analyses as analyses_service
 
     stored = await _stored_round(session, two_publications["alpha"])
+    # The upload rolls this shared session back, which expires `stored`.
+    round_id = stored.round_id
     original = analyses_service.store_streamed_bundle
 
     async def bump_then_store(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
         """Store the body after the registry moved the round to revision 2."""
         await session.execute(
             sa.update(CompletedRound)
-            .where(CompletedRound.round_id == stored.round_id)
+            .where(CompletedRound.round_id == round_id)
             .values(revision=2, membership_digest="sha256:" + "b" * 64)
         )
         await session.commit()
