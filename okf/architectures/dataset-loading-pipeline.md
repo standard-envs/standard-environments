@@ -322,9 +322,9 @@ A start whose Temporal reply fails asks Temporal once whether `dataset-publish-<
 
 - A workflow that exists is an accepted start. `start_run` writes nothing, logs one warning with the run id and the start error, and returns the queued run. The API route answers as for any accepted start, with no 503. Lanes affected: API and CLI.
 - No workflow is a final failure: the run becomes `failed` with `workflow_dispatch_failed` and `finished_at` set. The API answers 503 `workflow_dispatch_failed`; the CLI prints the cause on stderr and exits 5. A worker stage or status write that lands later is refused by `run_write_rule`, because the run is finished. A write of facts alone is not refused.
-- When the existence check fails, the run stays unfinished with `error_code: dispatch_unknown`, and the caller gets the same 503 or exit 5. The unknown mark is written only on a run that has no `finished_at` and no `error_code`, so a run the worker already finished keeps its own result. The worker's first `running` write clears `dispatch_unknown` and no other code.
-- Cancelling a run that carries `dispatch_unknown` asks `workflow_exists` once. When Temporal answers that no workflow exists, the cancel finishes the run as `cancelled`. Any other answer, including a failed check, keeps the cancel's own `cancellation_dispatch_failed` path.
-- Reconciling the remaining `dispatch_unknown` runs is a follow-up. Until then such a run stays `queued` if nothing cancels it.
+- When the existence check fails, the run stays `queued` with no `error_code` and the caller gets the 503 or exit 5. That is the row an API crash after commit leaves. A run whose `started_at` is already set (the worker started it) is returned as accepted, with no 503 and no write.
+- Cancelling a run whose Temporal cancel fails asks `workflow_exists`. When Temporal reports no workflow and the run was never started (`started_at` null, stage `queued`, not finished), the cancel finishes it as `cancelled`; those conditions are in the SQL of that write. Any other answer, including a failed check, leaves the run `cancel_requested` with `cancellation_dispatch_failed`, as before.
+- No run is marked as an unknown start. A queued run that no cancel finishes stays queued until a reconcile follow-up for unstarted queued runs ships.
 
 After deploying a new calibration approval, refresh the selected bundle's
 catalog receipt digest and synchronize it. For DRA this is intentionally scoped

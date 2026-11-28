@@ -1078,11 +1078,11 @@ async def test_a_start_whose_workflow_exists_is_accepted(
     assert str(run.run_id) in caplog.text
 
 
-async def test_a_start_whose_existence_check_fails_is_dispatch_unknown(
+async def test_a_start_whose_existence_check_fails_leaves_a_queued_run_with_no_code(
     session, users
 ) -> None:
-    """When Temporal cannot answer either, the run stays unfinished and carries
-    `dispatch_unknown` for the reconcile follow-up."""
+    """When Temporal cannot answer either, the run stays queued with no code: the row
+    an API crash after commit leaves, which a cancel can still finish."""
     definition_id = await _admitted_definition_id(session)
     unreachable = LostStartReplyClient(exists=RuntimeError("temporal unreachable"))
 
@@ -1099,9 +1099,50 @@ async def test_a_start_whose_existence_check_fails_is_dispatch_unknown(
     assert (run.status, run.stage, run.error_code, run.finished_at) == (
         "queued",
         "queued",
-        "dispatch_unknown",
+        None,
         None,
     )
+
+
+async def test_a_started_run_is_accepted_and_gains_no_code_when_the_check_fails(
+    session, users
+) -> None:
+    """A worker that started the run before the existence check fails has proven the
+    start landed: the run is returned as accepted, with no 503 and no write."""
+    definition_id = await _admitted_definition_id(session)
+
+    class StartedThenUnreachableClient(LostStartReplyClient):
+        """Starts the run as the worker's prepare does, then loses the reply."""
+
+        async def start(
+            self,
+            *,
+            run_id: UUID,
+            definition_id: UUID,
+            definition: PipelineContract,
+        ) -> str:
+            """Let the worker start the run, then lose the reply."""
+            del definition_id, definition
+            await session.execute(
+                sa.update(DatasetPipelineRun)
+                .where(DatasetPipelineRun.run_id == run_id)
+                .values(status="running", stage="prepare", started_at=sa.func.now())
+                .execution_options(synchronize_session=False)
+            )
+            await session.commit()
+            raise RuntimeError("start reply lost")
+
+    returned = await start_run(
+        session,
+        StartedThenUnreachableClient(exists=RuntimeError("temporal unreachable")),
+        definition_id=definition_id,
+        requested_by=users["admin"],
+    )
+
+    assert returned.status == "running"
+    run = await session.scalar(sa.select(DatasetPipelineRun))
+    assert run is not None
+    assert (run.status, run.error_code) == ("running", None)
 
 
 async def test_a_finished_run_keeps_its_own_failure_when_the_check_fails(
@@ -1157,8 +1198,30 @@ class MissingWorkflowClient(LostStartReplyClient):
         raise RuntimeError(f"workflow {workflow_id} not found")
 
 
-async def _unknown_start_run(session: AsyncSession, users) -> UUID:
-    """Start a run whose reply and existence check both fail; return its id."""
+class OutageThenMissingClient(LostStartReplyClient):
+    """Refuses cancels; the first existence check fails and the next finds nothing."""
+
+    def __init__(self) -> None:
+        """Start with no existence check answered yet."""
+        super().__init__(exists=False)
+        self.checks = 0
+
+    async def cancel(self, *, workflow_id: str) -> None:
+        """Fail the cancel as a Temporal outage would."""
+        raise RuntimeError(f"cancel of {workflow_id} unavailable")
+
+    async def workflow_exists(self, *, workflow_id: str) -> bool:
+        """Fail the first check, then find no workflow."""
+        del workflow_id
+        self.checks += 1
+        if self.checks == 1:
+            raise RuntimeError("temporal unreachable")
+        return False
+
+
+async def _orphaned_queued_run(session: AsyncSession, users) -> UUID:
+    """Start a run whose reply and existence check both fail, as an API crash after
+    commit leaves it; return its id."""
     definition_id = await _admitted_definition_id(session)
     with pytest.raises(PipelineWorkflowDispatchFailed):
         await start_run(
@@ -1169,16 +1232,16 @@ async def _unknown_start_run(session: AsyncSession, users) -> UUID:
         )
     run = await session.scalar(sa.select(DatasetPipelineRun))
     assert run is not None
-    assert run.error_code == "dispatch_unknown"
+    assert run.status == "queued"
     return run.run_id
 
 
-async def test_cancelling_an_unknown_start_with_no_workflow_ends_it_cancelled(
+async def test_cancelling_an_orphaned_queued_run_ends_it_cancelled(
     session, users
 ) -> None:
     """Temporal has no workflow for the lost start, so cancelling finishes the run as
     cancelled instead of asking for a retry that can never succeed."""
-    run_id = await _unknown_start_run(session, users)
+    run_id = await _orphaned_queued_run(session, users)
 
     returned = await request_cancel(
         session, MissingWorkflowClient(exists=False), run_id=run_id
@@ -1188,12 +1251,12 @@ async def test_cancelling_an_unknown_start_with_no_workflow_ends_it_cancelled(
     assert returned.finished_at is not None
 
 
-async def test_a_worker_write_after_a_cancelled_unknown_start_is_refused(
+async def test_a_worker_write_after_a_cancelled_orphan_is_refused(
     session, users
 ) -> None:
     """Once the cancel finishes the run, the worker's first stage write is refused and
     the row stays as the cancel left it."""
-    run_id = await _unknown_start_run(session, users)
+    run_id = await _orphaned_queued_run(session, users)
     await request_cancel(session, MissingWorkflowClient(exists=False), run_id=run_id)
     run = await session.scalar(sa.select(DatasetPipelineRun))
     assert run is not None
@@ -1215,11 +1278,11 @@ async def test_a_worker_write_after_a_cancelled_unknown_start_is_refused(
     assert (run.status, run.stage, run.error_code, run.finished_at) == before
 
 
-async def test_cancelling_an_unknown_start_whose_check_fails_keeps_the_failure(
+async def test_cancelling_an_orphan_whose_check_fails_keeps_the_failure(
     session, users
 ) -> None:
     """When the existence check fails too, cancel keeps its dispatch-failure result."""
-    run_id = await _unknown_start_run(session, users)
+    run_id = await _orphaned_queued_run(session, users)
 
     with pytest.raises(PipelineCancellationDispatchFailed):
         await request_cancel(
@@ -1234,3 +1297,50 @@ async def test_cancelling_an_unknown_start_whose_check_fails_keeps_the_failure(
         "cancel_requested",
         "cancellation_dispatch_failed",
     )
+
+
+async def test_a_cancel_retry_after_a_transient_failure_still_ends_the_orphan_cancelled(
+    session, users
+) -> None:
+    """A cancel that fails while Temporal is down keeps the run cancel_requested; the
+    retry asks Temporal again and finishes the never-started run as cancelled."""
+    run_id = await _orphaned_queued_run(session, users)
+    client = OutageThenMissingClient()
+
+    with pytest.raises(PipelineCancellationDispatchFailed):
+        await request_cancel(session, client, run_id=run_id)
+    run = await session.scalar(sa.select(DatasetPipelineRun))
+    assert run is not None
+    assert (run.status, run.error_code) == (
+        "cancel_requested",
+        "cancellation_dispatch_failed",
+    )
+
+    returned = await request_cancel(session, client, run_id=run_id)
+
+    assert (returned.status, returned.error_code) == ("cancelled", None)
+    assert client.checks == 2
+
+
+async def test_cancelling_a_started_run_whose_workflow_is_missing_does_not_finish_it(
+    session, users
+) -> None:
+    """A run the worker has started is never finished as cancelled, even when Temporal
+    reports no workflow; the cancel failure surfaces as it does for any run."""
+    run_id = await _orphaned_queued_run(session, users)
+    await session.execute(
+        sa.update(DatasetPipelineRun)
+        .where(DatasetPipelineRun.run_id == run_id)
+        .values(status="running", stage="prepare", started_at=sa.func.now())
+        .execution_options(synchronize_session=False)
+    )
+    await session.commit()
+
+    with pytest.raises(PipelineCancellationDispatchFailed):
+        await request_cancel(
+            session, MissingWorkflowClient(exists=False), run_id=run_id
+        )
+
+    run = await session.scalar(sa.select(DatasetPipelineRun))
+    assert run is not None
+    assert (run.status, run.finished_at) == ("cancel_requested", None)

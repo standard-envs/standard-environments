@@ -275,7 +275,7 @@ async def start_run(
     force_add: bool = False,
 ) -> DatasetPipelineRun:
     """Insert a queued run and start its workflow. A lost start reply resolves by one
-    existence check: accepted, failed for good, or left `dispatch_unknown`."""
+    existence check: accepted, failed for good, or left queued with no code."""
     definition = await session.get(DatasetPipelineDefinition, definition_id)
     if definition is None or not definition.active:
         raise PipelineNotFound(definition_id)
@@ -339,15 +339,17 @@ async def start_run(
         try:
             exists = await workflow.workflow_exists(workflow_id=workflow_id)
         except Exception:
+            # No answer: the row stays as written, queued and never started, the same
+            # row an API crash after commit leaves. Only the worker's own start write
+            # (started_at) proves the start landed, so that case is accepted.
+            await session.refresh(run)
             logger.warning(
                 "dataset run %s: existence check failed after a start error",
                 run.run_id,
                 exc_info=True,
             )
-            # Unknown, so the run stays unfinished for the reconcile follow-up.
-            await _write_run(
-                session, run, unfinished_only=True, error_code="dispatch_unknown"
-            )
+            if run.started_at is not None:
+                return run
             raise PipelineWorkflowDispatchFailed(str(exc)) from exc
         if exists:
             logger.warning(
@@ -373,22 +375,23 @@ async def _write_run(
     session: AsyncSession,
     run: DatasetPipelineRun,
     *,
-    unfinished_only: bool = False,
+    unstarted_only: bool = False,
     **values: object,
 ) -> bool:
     """One UPDATE under `run_write_rule`, then reload and commit, so no transaction
-    stays open; False when the run finished first and the rule refused the write."""
+    stays open; False when the rule refused the write."""
     statement = sa.update(DatasetPipelineRun).where(
         DatasetPipelineRun.run_id == run.run_id
     )
     rule = run_write_rule(values)
-    if unfinished_only:
-        # A fact that must not replace a finished run's result or an existing code.
-        unfinished = sa.and_(
+    if unstarted_only:
+        # Only a run the worker never started, still queued and unfinished, takes this.
+        unstarted = sa.and_(
+            DatasetPipelineRun.started_at.is_(None),
+            DatasetPipelineRun.stage == "queued",
             DatasetPipelineRun.finished_at.is_(None),
-            DatasetPipelineRun.error_code.is_(None),
         )
-        rule = unfinished if rule is None else sa.and_(rule, unfinished)
+        rule = unstarted if rule is None else sa.and_(rule, unstarted)
     if rule is not None:
         statement = statement.where(rule)
     result = await session.execute(
@@ -412,8 +415,6 @@ async def request_cancel(
         raise PipelineRunNotFound(run_id)
     if run.status in _TERMINAL_RUN_STATUSES:
         raise PipelineRunTerminal(run.status)
-    unknown_start = run.error_code == "dispatch_unknown"
-
     # Intent precedes the fallible network dispatch. A process crash therefore
     # leaves an observable, retryable state rather than losing the request.
     if not await _write_run(
@@ -430,11 +431,14 @@ async def request_cancel(
         await session.refresh(run)
         if run.status in _TERMINAL_RUN_STATUSES:
             return run
-        if unknown_start and await _no_workflow(workflow, workflow_id):
-            # Nothing was ever started for this run, so cancelling it finishes it.
-            await _write_run(
-                session, run, status="cancelled", finished_at=sa.func.now()
-            )
+        if await _no_workflow(workflow, workflow_id) and await _write_run(
+            session,
+            run,
+            unstarted_only=True,
+            status="cancelled",
+            finished_at=sa.func.now(),
+        ):
+            # Temporal has no workflow and the worker never started the run.
             return run
         if not await _write_run(
             session,

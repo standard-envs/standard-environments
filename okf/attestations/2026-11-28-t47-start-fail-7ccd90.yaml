@@ -30,3 +30,10 @@
   status: pass
   method: "Re-read the start-failure paragraph against start_run's except branch, _write_run's unfinished_only rule and request_cancel's dispatch_unknown branch with _no_workflow (services/api/src/ge_api/services/dataset_pipelines.py), the CLI handler's exit 5 (services/api/src/ge_api/cli.py) and _update's running write (services/orchestrator/src/ge_orchestrator/dataset_activities.py). The new tests in the four test files were run and pass."
   details: "Adds: the unknown mark only on an unfinished row with no code; the first running write clears dispatch_unknown; cancel with no workflow ends a dispatch_unknown run as cancelled; the CLI exits 5 with the cause on stderr."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t47-start-fail"
+  at: "2026-11-28T11:46:15.275539Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start and cancel branches of services/api/src/ge_api/services/dataset_pipelines.py (start_run except, _write_run unstarted_only, request_cancel) and checked each bullet of the start-failure section against them."
+  details: "Ruling 7: no dispatch_unknown mark; a failed check leaves a queued run with no code (503); a started run is accepted; cancel finishes a never-started run as cancelled only through the unstarted_only SQL check."
