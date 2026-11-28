@@ -109,6 +109,26 @@ async def test_the_scoped_trials_are_read_once_not_once_per_trial(
     """No scan of `scoped_trials` runs more than once: a rescan per trial makes the
     rounds read grow with the square of the scope's trials."""
     lineages = await _lineages(session)
+    task = await session.get(Task, lineages.plain.task_id)
+    assert task is not None
+    # Seed enough eligible runs and collect statistics so the planner weighs the
+    # populated tables instead of nested-looping on zero-row/5-row stats.
+    for index in range(40):
+        job = await _run(session, task, status=RunStatus.SUCCEEDED)
+        await _score(
+            session,
+            job,
+            task,
+            seed=f"scale-{index}",
+            config_version=f"2.{index}.0",
+        )
+    await drain_score_queue(session)
+    await session.execute(
+        sa.text(
+            "ANALYZE job_submissions, trials, trial_outcomes, "
+            "tasks, canonical_dataset_tasks, canonical_dataset_publications"
+        )
+    )
     eligible = eligible_round_trials(community_scope(lineages.dataset))
 
     plan = await _analyzed(session, sa.select(eligible))

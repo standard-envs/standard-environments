@@ -248,6 +248,15 @@ async def test_one_job_is_checked_without_walking_every_shared_run(session, user
     for _ in range(40):
         await _trial(session, group, task)
     await session.flush()
+    # Match production's populated-table planner statistics even when prior
+    # suite activity leaves tables empty-analyzed.
+    await session.execute(
+        sa.text(
+            "ANALYZE job_submissions, trials, run_groups, run_group_jobs, "
+            "run_group_attempt_executions, tasks, task_shares, "
+            "custom_benchmarks, custom_benchmark_shares"
+        )
+    )
     readable = shared_job(READER, JobSubmission.job_id)
     count = sa.select(sa.func.count()).select_from(JobSubmission)
     one = count.where(JobSubmission.job_id == jobs["retry of retry"].job_id, readable)
