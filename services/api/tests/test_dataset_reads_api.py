@@ -1382,13 +1382,12 @@ async def _run_held_race_read(
     monkeypatch,
     dataset: UUID,
     *,
-    incomplete_offset: int,
-    held_offset: int,
-    race_task: Task,
-    race_version: str,
+    offset: int,
+    race: tuple[Task, str],
 ) -> tuple[DatasetRoundKey, DatasetLeaderboard]:
-    """Read *held_offset* while scoring *race_task* before the page statement."""
+    """Read *offset* while scoring *race* right before the page statement."""
     reader = Principal(user_id=READER, role=Role.CONTRIBUTOR)
+    race_task, race_version = race
 
     async def read_page(
         read_offset: int,
@@ -1408,7 +1407,7 @@ async def _run_held_race_read(
                 held_round=held_round,
             )
 
-    before = await read_page(held_offset)
+    before = await read_page(offset)
     assert before.nearest_incomplete_round is not None
     held = before.nearest_incomplete_round.round_key
     execute = AsyncSession.execute
@@ -1439,7 +1438,7 @@ async def _run_held_race_read(
         return await execute(self, statement, *args, **kwargs)
 
     monkeypatch.setattr(AsyncSession, "execute", score_before_the_page_read)
-    after = await read_page(incomplete_offset, held)
+    after = await read_page(offset, held)
     assert raced
     return held, after
 
@@ -1457,10 +1456,8 @@ async def test_a_held_round_moved_between_its_lookup_and_page_read_is_still_that
         factory,
         monkeypatch,
         dataset,
-        incomplete_offset=1,
-        held_offset=1,
-        race_task=tasks[1],
-        race_version="2.0.0",
+        offset=1,
+        race=(tasks[1], "2.0.0"),
     )
     # Both rounds now cover two tasks, and round 2.0.0's later finish puts it first.
     assert after.nearest_incomplete_round is not None
@@ -1482,10 +1479,8 @@ async def test_held_round_completed_between_lookup_and_page_falls_back_to_offset
         factory,
         monkeypatch,
         dataset,
-        incomplete_offset=0,
-        held_offset=0,
-        race_task=tasks[2],
-        race_version="1.0.0",
+        offset=0,
+        race=(tasks[2], "1.0.0"),
     )
     assert after.incomplete_round_total == 1
     assert after.incomplete_round_offset == 0
