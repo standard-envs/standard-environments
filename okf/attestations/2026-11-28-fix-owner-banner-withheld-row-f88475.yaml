@@ -1,0 +1,37 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent7/fix/owner-banner-withheld-row"
+  at: "2026-11-28T12:48:53.818102Z"
+  kind: reread
+  status: pass
+  method: "Read the Use latest version campaign board read paragraph (lines 185-198) and updated line 196 against isStoredRowWithheld, useStoredNewerVersions, CampaignJoin, and test_purging_failed_campaign_job_withholds_stored_list_keeps_retry."
+  details: "Updated the withheld-row fallback behavior for the campaign board Use latest version banner."
+- note: "okf/architectures/live-events.md"
+  by: "agent7/fix/owner-banner-withheld-row"
+  at: "2026-11-28T12:48:54.946727Z"
+  kind: reread
+  status: pass
+  method: "Searched okf/architectures/live-events.md and okf/architectures/run-submission.md for run_group_retry, withheld runs, Use latest version, and useStoredNewerVersions; confirmed no changes to live subject or retry-state contracts."
+- note: "okf/architectures/run-submission.md"
+  by: "agent7/fix/owner-banner-withheld-row"
+  at: "2026-11-28T12:48:54.946727Z"
+  kind: reread
+  status: pass
+  method: "Searched okf/architectures/live-events.md and okf/architectures/run-submission.md for run_group_retry, withheld runs, Use latest version, and useStoredNewerVersions; confirmed no changes to live subject or retry-state contracts."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent7/fix/owner-banner-withheld-row"
+  at: "2026-11-28T12:48:56.071233Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency check: campaigns.json edit is user-facing copy only; run-groups-client.ts helper isStoredRowWithheld does not touch Task QA or WorkOS auth."
+- note: "okf/architectures/task-qa.md"
+  by: "agent7/fix/owner-banner-withheld-row"
+  at: "2026-11-28T12:48:56.071233Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency check: campaigns.json edit is user-facing copy only; run-groups-client.ts helper isStoredRowWithheld does not touch Task QA or WorkOS auth."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent7/fix/owner-banner-withheld-row"
+  at: "2026-11-28T12:48:56.071233Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency check: campaigns.json edit is user-facing copy only; run-groups-client.ts helper isStoredRowWithheld does not touch Task QA or WorkOS auth."

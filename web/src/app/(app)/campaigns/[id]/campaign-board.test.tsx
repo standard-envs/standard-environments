@@ -9,6 +9,7 @@ import * as campaignsApi from "@/data/campaigns-client";
 import type { Campaign, CampaignComparisonRow, CampaignTask } from "@/data/campaigns-client";
 import { campaignKeys } from "@/data/campaigns-hooks";
 import * as runGroupsApi from "@/data/run-groups-client";
+import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
 import * as identityStore from "@/lib/identity-store";
 import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
@@ -248,7 +249,10 @@ beforeEach(() => {
   groupLists.mockClear();
   plainLists.mockClear();
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe("campaign standings", () => {
   it("reads third of nine and a difference for the tenth row (AE4)", async () => {
@@ -1354,6 +1358,56 @@ describe("joining", () => {
     await screen.findByRole("button", { name: "Give them back" });
     expect(groupLists).not.toHaveBeenCalledWith(expect.anything(), true);
     expect(read).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Use latest version" })).not.toBeInTheDocument();
+  });
+
+  it("reads retry state and wakes on live events for an owner's withheld group", async () => {
+    installFakeEventSource();
+    let moved: string[] = [];
+    const read = vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockImplementation(() =>
+      Promise.resolve(retryState(moved)),
+    );
+    zero.tiles = [tile(0), OPEN_TILE];
+    zero.groups = [{ groupId: "g1", summary: { group_id: "g1", trial_data_visible: false } }];
+    vi.spyOn(campaignsApi, "fetchCampaign").mockResolvedValue(community(["g1"]));
+    vi.spyOn(campaignsApi, "fetchCampaignComparison").mockResolvedValue({ rows: [], outsideTrials: 0 });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    render(
+      <LiveQueryProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </LiveQueryProvider>,
+    );
+
+    await waitFor(() => expect(read.mock.calls.map(([groupId]) => groupId)).toEqual(["g1"]));
+    expect(streamSubjects()).toContain("run_group_retry:g1");
+    expect(screen.queryByRole("button", { name: "Use latest version" })).not.toBeInTheDocument();
+
+    moved = ["t2"];
+    emitChange(["run_group_retry:g1"]);
+    expect(await screen.findByText("1 of your failed tasks has a newer version.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Use latest version" })).toBeEnabled();
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("makes zero retry-state REST calls when the owner's synced group row is visible", async () => {
+    const read = vi.spyOn(runGroupsApi, "fetchRunGroupRetryState");
+    zero.groups = [
+      { groupId: "g1", summary: { group_id: "g1", trial_data_visible: true, newer_version_task_ids: ["t2"] } },
+    ];
+    renderBoard(community(["g1"]), [tile(0), OPEN_TILE]);
+
+    expect(await screen.findByText("1 of your failed tasks has a newer version.")).toBeInTheDocument();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("shows no banner and makes zero retry-state calls for a non-owner reading a withheld group", async () => {
+    const read = vi.spyOn(runGroupsApi, "fetchRunGroupRetryState");
+    zero.groups = [{ groupId: "theirs", summary: { group_id: "theirs", trial_data_visible: false } }];
+    renderBoard(community([]), [tile(0), OPEN_TILE]);
+
+    await screen.findByRole("region", { name: "Task grid" });
+    expect(read).not.toHaveBeenCalled();
+    expect(screen.queryByText(/of your failed tasks/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Use latest version" })).not.toBeInTheDocument();
   });
 
