@@ -1238,6 +1238,7 @@ it("withholds trial values from an explicitly unsafe Zero row", () => {
   })).toEqual([]);
 });
 
+/** A withheld group carries neither the stockout nor the quota pacing badge. */
 it("withholds the stockout and quota pacing badges with trial data", () => {
   const stockout = { machine_type: "n2-standard-4", region: "us-central1", ttl_seconds: 600,
     marks: [{ zone: "us-central1-a", observed_at: "2026-11-06T15:05:00Z" }] };
