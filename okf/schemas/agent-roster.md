@@ -73,7 +73,7 @@ The shared vocabulary in `ge_core.models.agent_roster` includes:
 
 - `AgentAvailability`: `available` or `unavailable`.
 - `ModelCatalogState`: `runtime_default`, `credential_derived`,
-  `gateway_proven`, or `unknown`. No catalog carries a `prefix` field: it named
+  `gateway_proven`, or `unknown`. No catalog carries a `prefix` field. It named
   the harbor prefix for muse-code's free-text model and was removed on
   2026-11-28, when muse-code's catalog became a stored list like the other CLI
   rows'.

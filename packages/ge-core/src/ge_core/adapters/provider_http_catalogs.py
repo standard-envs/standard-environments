@@ -568,8 +568,9 @@ class MuseModelsCatalog(_HttpCatalog):
     async def _fetch(
         self, secret: str, kind: CredentialKind
     ) -> tuple[CatalogModel, ...]:
-        """List with the key: a sign-in's `providers.meta.api_key`, since this endpoint
-        refuses its `access_token` (401, 2026-11-28), or an API key as it is."""
+        """List with a Meta key as the bearer. An API key is sent as it is. A sign-in
+        sends its `providers.meta.api_key`, because this endpoint answers 401 to the
+        sign-in's `access_token` (2026-11-28)."""
         bearer = secret
         if kind is CredentialKind.OAUTH_SUBSCRIPTION:
             try:
@@ -578,7 +579,8 @@ class MuseModelsCatalog(_HttpCatalog):
                 raise _Failure(CatalogUnavailableReason.CREDENTIAL_UNUSABLE) from None
             key = entry.get("api_key")
             # `muse login` mints this key and fails without one ("mint returned an
-            # empty api key"); Save keeps a file lacking it, which lists no models.
+            # empty api key"). Credentials Save still accepts a file without it, and
+            # that file lists no models.
             if not isinstance(key, str) or not key:
                 raise _Failure(CatalogUnavailableReason.CREDENTIAL_UNUSABLE)
             bearer = key
@@ -629,7 +631,7 @@ class MuseModelsCatalog(_HttpCatalog):
 
 
 def _muse_picker_shows(meta: Mapping[str, Any]) -> bool:
-    """The `muse` picker's test: shown, calls tools, and writes text."""
+    """Whether the `muse` picker shows a model: not hidden, calls tools, writes text."""
     modalities = meta.get("modalities")
     output = modalities.get("output") if isinstance(modalities, dict) else None
     return (

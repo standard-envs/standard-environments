@@ -609,7 +609,7 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                     CredentialKind.OAUTH_SUBSCRIPTION,
                     CredentialKind.API_KEY,
                 ),
-                #: Both list from `GET /muse-code/models` (`MuseModelsCatalog`); a
+                #: Both kinds list from `GET /muse-code/models` (`MuseModelsCatalog`); a
                 #: sign-in sends its `providers.meta.api_key`, not its access token.
                 catalog_credential_kinds=(
                     CredentialKind.OAUTH_SUBSCRIPTION,

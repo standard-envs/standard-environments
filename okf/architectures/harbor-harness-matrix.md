@@ -925,8 +925,8 @@ and removes it once the CLI ends, so the verifier cannot read it (harbor-patches
 [harbor-fork-chain.md](harbor-fork-chain.md)). Since 2026-11-28 the model list is the
 one `muse` itself reads, `GET https://api.meta.ai/muse-code/models` (`MuseModelsCatalog`,
 listing kind `models_api` like grok-build's, one unversioned list per user and credential
-kind). A key is sent as the bearer; a sign-in sends its `providers.meta.api_key`, because
-that endpoint answers 401 to the sign-in's `access_token`, and a sign-in with no
+kind). A key is sent as the bearer. A sign-in sends its `providers.meta.api_key`, because
+that endpoint answers 401 to the sign-in's `access_token`. A sign-in with no
 `api_key` lists as `credential_unusable` without a request. Each request carries
 `x-client-id: tbh:exec`, as `muse exec` does. The body lists every Meta model with its
 `metadata["muse-code"]`; the row keeps the ones the CLI's picker shows (not hidden,
@@ -936,8 +936,9 @@ muse-spark-1.3 and muse-spark-1.2 on 2026-11-28 (fixture
 that `MUSE_CODE_EFFORT_VALUES` holds (Meta's `max` is dropped), its default effort is
 `options.reasoningEffort`, and its context length is `limit.context`. The agent card
 lists the stored models under `meta/` like any listed harness, with no model until the
-sweep stores a list; admission takes only a `meta/<slug>` the launching credential's
-stored list holds (`_listed_for_admission`). Until 2026-11-28 the model was free text
+sweep stores a list. Admission refuses a `meta/<slug>` the launching credential's
+stored list does not hold (`_listed_for_admission`). A launch that names no model runs
+the CLI's default, as it does on every harness. Until 2026-11-28 the model was free text
 admitted by shape (`CatalogSource.SHAPE_ADMITTED`, a `prefix` on the roster's catalog and
 a text field on the card); that source, the `prefix` field and the text field are
 removed. The launch options are `reasoning_effort` and `max_model_steps`; since

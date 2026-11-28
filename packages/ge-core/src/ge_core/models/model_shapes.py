@@ -109,8 +109,9 @@ AGY_EFFORT_BASE_PATTERN = r"^(gemini|gpt-oss)-"
 #: (``gemini-3.1-pro``).
 GOOGLE_MODEL_ID_PATTERN = r"^[a-z0-9][a-z0-9.-]{0,64}$"
 
-#: The shape of a Muse Code model id, checked as well as list membership: a lowercase
-#: slug the CLI takes as one argv element, with no length cap (rule 12).
+#: The shape a Muse Code model id must have, on top of being in the stored list: a
+#: lowercase slug the CLI takes as one argv element. It has no length cap (Code
+#: rule 12).
 MUSE_MODEL_ID_PATTERN = r"^[a-z0-9][a-z0-9._:-]*$"
 CHEAPERINFERENCE_MODEL_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,182}$"
 
@@ -257,7 +258,7 @@ def is_google_model_id(value: str) -> bool:
 
 
 def is_muse_model_id(value: str) -> bool:
-    """A Muse Code model id of admissible shape; list membership is checked apart."""
+    """A Muse Code model id of admissible shape; the list check is separate."""
     return bool(_MUSE_MODEL_ID.fullmatch(value)) and "sk-" not in value
 
 

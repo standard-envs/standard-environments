@@ -3975,7 +3975,7 @@ class AgentModelCatalogRead(BaseModel):
     #: The CLI release that stored list was taken at, which may predate the pick.
     listed_release: str | None = None
     # Review finding shown invalid: dropping `prefix` breaks no client. Only the web
-    # read it, and it changes in the same deploy; an older bundle typed it optional and
+    # read it, and it changes in the same deploy. An older bundle typed it optional and
     # hides the free-text card when it is absent, so Muse's listed models still render.
 
 

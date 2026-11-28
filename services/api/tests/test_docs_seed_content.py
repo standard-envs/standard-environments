@@ -740,7 +740,7 @@ def test_review_guide_says_the_placeholder_is_hidden():
 
 
 def test_guides_describe_muse_code_s_stored_model_list():
-    """Run setup says Muse Code lists muse's own models and admits only listed ones;
+    """Run setup says Muse Code lists muse's own models and refuses unlisted ones;
     the Credentials guide says a sign-in lists with the api_key its file holds."""
     run_setup = _inline(_block("run-setup", "run-setup-agent-p")["content"])
     assert "Muse Code lists the models muse itself offers" in run_setup

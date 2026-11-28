@@ -121,7 +121,7 @@ async def test_muse_api_key_is_sent_as_its_own_bearer() -> None:
 
 
 async def test_muse_sign_in_without_an_api_key_cannot_list() -> None:
-    """The access token is refused there, so no request is made without the key."""
+    """The models endpoint refuses the access token, so no key means no request."""
     result, seen = await _muse_list(
         _muse_sign_in(api_key=None),
         CredentialKind.OAUTH_SUBSCRIPTION,
@@ -162,7 +162,7 @@ async def test_muse_skips_an_entry_whose_metadata_is_not_an_object() -> None:
 
 
 async def test_muse_lists_a_long_catalog_without_a_size_cap() -> None:
-    """No undated cap (Code rule 12): 4,097 hidden entries still list the four."""
+    """No undated cap (Code rule 12): 4,097 extra hidden entries still list four."""
     body = json.loads(MUSE_MODELS_BODY)
     body["data"].extend({"id": f"muse-hidden-{n}"} for n in range(4097))
     result, _ = await _muse_list(
