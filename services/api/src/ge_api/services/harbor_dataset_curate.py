@@ -116,6 +116,7 @@ from ge_core.layer_manifest import (
     encode_layer_manifest,
     tree_resources,
 )
+from ge_core.publish_progress import file_done, task_done
 
 __all__ = [
     "MANIFEST_NAME",
@@ -597,6 +598,7 @@ class _ObjectStore:
             self.cache_hits += 1
             self.cache_hit_bytes += size
         self._materialise(digest, mode, target, display)
+        file_done()
         return LayerEntry(path=relative, digest=digest, size=size, mode=mode)
 
     def discard(self, tree: Path) -> None:
@@ -1374,6 +1376,7 @@ def _curate_task(
         )
     except ValidationError as exc:
         raise CurationRefused("task_record_invalid", f"{bundle_path}: {exc}") from exc
+    task_done()
     return record, tuple(entries)
 
 
@@ -1468,6 +1471,7 @@ def curate_dataset(
                     )
                 except _Unconvertible as exc:
                     failures.append(_record_failure(store, root, member, exc))
+                    task_done()
                     continue
                 tasks.append(record)
                 entries[record.bundle_path] = layer

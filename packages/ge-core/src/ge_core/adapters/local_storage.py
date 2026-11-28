@@ -55,6 +55,7 @@ from ge_core.ports.storage import (
     StoredObject,
     enforce_materialisation_logical_size,
 )
+from ge_core.publish_progress import file_done
 from ge_core.storage_stream import (
     DEFAULT_UPLOAD_CONCURRENCY,
     STREAM_CHUNK_BYTES,
@@ -495,6 +496,7 @@ class LocalFileStorage:
                     link=layered.links.get(rel),
                 )
             )
+            file_done()
 
         manifest = encode_layer_manifest(entries)
         stored_manifest = self._put_bytes_sync(manifest, CONTENT_TYPE)

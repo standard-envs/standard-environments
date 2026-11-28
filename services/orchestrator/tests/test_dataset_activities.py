@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import subprocess
 from contextlib import asynccontextmanager
@@ -1848,6 +1849,68 @@ def test_atomic_curation_projects_metadata_and_rejects_unvalidated_task_bytes(
         _curate_atomically(context, report)
 
     assert not final_root.exists()
+
+
+def test_curation_logs_its_pass_up_to_every_source_file_and_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Real curation counts each file read and each task, converted or not."""
+    caplog.set_level(logging.INFO, logger="ge_core.publish_progress")
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+    report = validate_dataset_admission(catalog_root, definition, mode="full")
+    context = SimpleNamespace(
+        source_root=catalog_root / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        envelope_root=tmp_path / "envelopes" / "run-id",
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(source_published_at=None),
+    )
+
+    # This catalog's receipt states a stand-in tree digest, which is not under test.
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities._curated_task_tree_digests",
+        lambda envelope: {tree.identity: tree.digest for tree in report.task_trees},
+    )
+
+    _curate_atomically(context, report)
+
+    tasks_root = context.source_root / "tasks"
+    task_dirs = [path for path in tasks_root.iterdir() if path.is_dir()]
+    files = sum(path.is_file() for task in task_dirs for path in task.rglob("*"))
+    name = f"dataset={definition.catalog_dataset_id} stage=dataset_curate"
+    total = len(task_dirs)
+    assert [message.removesuffix(" elapsed_s=0") for message in caplog.messages] == [
+        f"publish_progress {name} state=started files=0 tasks=0/{total}",
+        f"publish_progress {name} state=done files={files} tasks={total}/{total}",
+    ]
+
+
+def test_a_refused_curation_leaves_its_pass_stopped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A curator that raises does not leave a pass running."""
+    caplog.set_level(logging.INFO, logger="ge_core.publish_progress")
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+    report = validate_dataset_admission(catalog_root, definition, mode="full")
+    context = SimpleNamespace(
+        source_root=catalog_root / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        envelope_root=tmp_path / "envelopes" / "run-id",
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(source_published_at=None),
+    )
+
+    def refuse(source_root, out_root, **kwargs):
+        raise CurationRefused("resource_limit", "tasks")
+
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", refuse)
+
+    with pytest.raises(CurationRefused):
+        _curate_atomically(context, report)
+
+    assert "stage=dataset_curate state=stopped" in caplog.messages[-1]
 
 
 def test_approved_source_published_at_rejects_datetime_spelling(tmp_path: Path) -> None:

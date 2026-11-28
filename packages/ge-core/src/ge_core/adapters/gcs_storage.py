@@ -58,6 +58,7 @@ from ge_core.ports.storage import (
     StoredObject,
     enforce_materialisation_logical_size,
 )
+from ge_core.publish_progress import file_done
 from ge_core.storage_stream import (
     DEFAULT_UPLOAD_CONCURRENCY,
     SMALL_OBJECT_BYTES,
@@ -768,6 +769,7 @@ class GcsStorage:
                 else REGULAR_MODE
             )
             entry = LayerEntry(path=relative, digest=digest, size=size, mode=mode)
+            file_done()
             return entry, size if created else 0
 
     async def put_dir_layered(
