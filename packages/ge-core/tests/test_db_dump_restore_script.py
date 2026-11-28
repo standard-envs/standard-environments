@@ -411,13 +411,16 @@ def test_start_cluster_does_not_retry_non_collision_bind_error() -> None:
                 raise AssertionError("retried after non-collision bind failure")
             return _pick_port()
 
-        with pytest.raises(subprocess.CalledProcessError):
+        with pytest.raises(subprocess.CalledProcessError) as exc_info:
             _start_cluster(
                 data,
                 root,
                 extra_options="-c listen_addresses=192.0.2.1",
                 pick_port=pick,
             )
+        stderr = (exc_info.value.stderr or "").lower()
+        assert "could not bind" in stderr
+        assert "address already in use" not in stderr
         assert calls == 1
 
 
