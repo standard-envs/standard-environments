@@ -774,16 +774,21 @@ class DatasetActivities:
             code = "admission_receipt:digest_mismatch"
             raise ApplicationError(code, type=code, non_retryable=True)
 
-    @activity.defn(name="dataset_cancel_requested")
-    async def cancel_requested(self, request: DatasetWorkflowInput) -> bool:
-        """Whether the run's row holds a cancel, read before its first stage runs."""
+    @activity.defn(name="dataset_stop_before_prepare")
+    async def stop_before_prepare(self, request: DatasetWorkflowInput) -> bool:
+        """Whether the run must not begin: its row holds a cancel or is finished, read
+        before its first stage runs."""
         async with session_scope(self._settings) as session:
-            status = await session.scalar(
-                sa.select(DatasetPipelineRun.status).where(
-                    DatasetPipelineRun.run_id == UUID(request.run_id)
+            row = (
+                await session.execute(
+                    sa.select(
+                        DatasetPipelineRun.status, DatasetPipelineRun.finished_at
+                    ).where(DatasetPipelineRun.run_id == UUID(request.run_id))
                 )
-            )
-        return status == "cancel_requested"
+            ).one_or_none()
+        return row is not None and (
+            row.status == "cancel_requested" or row.finished_at is not None
+        )
 
     @activity.defn(name="dataset_prepare")
     @_pulsed
@@ -1333,11 +1338,14 @@ class DatasetActivities:
     async def mark_cancelled(self, request: DatasetCancellationInput) -> None:
         # Ticket 124 owns envelope reclamation. Cancellation retains evidence
         # and only finalizes the durable run projection.
+        # The cancel reached the run, so an earlier dispatch failure no longer holds.
         await self._update(
             request.run_id,
             stage="complete",
             status="cancelled",
             finished_at=datetime.now(UTC),
+            error_code=None,
+            error_detail=None,
         )
 
     @activity.defn(name="dataset_catalog_sync")
@@ -1363,7 +1371,7 @@ class DatasetActivities:
     def all(self) -> list[Callable[..., object]]:
         return [
             self.catalog_sync,
-            self.cancel_requested,
+            self.stop_before_prepare,
             self.prepare,
             self.convert,
             self.curate,

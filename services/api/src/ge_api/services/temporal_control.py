@@ -20,6 +20,7 @@ from ge_api.services.dataset_catalog import (
 )
 from ge_api.services.dataset_images import CONNECTIVITY_ERRORS, ImagePublishError
 from ge_api.services.dataset_pipelines import (
+    PipelineWorkflowClosed,
     PipelineWorkflowDispatchFailed,
     PipelineWorkflowMissing,
     PipelineWorkflowRefused,
@@ -106,8 +107,8 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
         definition_id: UUID,
         definition: DatasetPipelineDefinition,
     ) -> str:
-        """Start the run's one execution or attach to it; a closed one counts as started
-        and is never rerun, and a refused start raises `PipelineWorkflowRefused`."""
+        """Start the run's one execution or attach to it; a closed one is never rerun
+        (`PipelineWorkflowClosed`), and a refusal raises `PipelineWorkflowRefused`."""
         workflow_id = f"dataset-publish-{run_id}"
         client = await self._client()
         try:
@@ -125,8 +126,8 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
                 id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
                 id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
             )
-        except WorkflowAlreadyStartedError:
-            pass
+        except WorkflowAlreadyStartedError as exc:
+            raise PipelineWorkflowClosed(workflow_id) from exc
         except RPCError as exc:
             if exc.status in _REFUSED_START:
                 raise PipelineWorkflowRefused(str(exc)) from exc

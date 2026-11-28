@@ -299,11 +299,6 @@ class RecordingWorkflowClient:
     async def cancel(self, *, workflow_id: str) -> None:
         raise AssertionError(f"unexpected cancellation of {workflow_id}")
 
-    async def workflow_exists(self, *, workflow_id: str) -> bool:
-        """Report no workflow, so a start that errors was never accepted."""
-        del workflow_id
-        return False
-
 
 async def test_start_run_dispatches_exact_admitted_definition_snapshot(
     session, users

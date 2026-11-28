@@ -12,6 +12,7 @@ from temporalio.service import RPCError, RPCStatusCode
 
 from ge_api import temporal_client
 from ge_api.services.dataset_pipelines import (
+    PipelineWorkflowClosed,
     PipelineWorkflowMissing,
     PipelineWorkflowRefused,
 )
@@ -486,9 +487,9 @@ async def test_the_round_registry_is_one_workflow_per_deployment() -> None:
 
 
 class _RefusingStartClient:
-    """A Temporal client whose every start raises the given RPC error."""
+    """A Temporal client whose every start raises the given error."""
 
-    def __init__(self, error: RPCError) -> None:
+    def __init__(self, error: Exception) -> None:
         """Hold the error each start raises."""
         self.error = error
 
@@ -514,6 +515,23 @@ async def test_a_start_temporal_refuses_for_good_is_a_refusal(status) -> None:
     )
 
     with pytest.raises(PipelineWorkflowRefused):
+        await control.start(
+            run_id=uuid4(), definition_id=uuid4(), definition=_definition()
+        )
+
+
+async def test_a_start_after_the_execution_closed_says_it_closed() -> None:
+    """Under REJECT_DUPLICATE a closed execution's id refuses a start: that is the run's
+    one execution having run, reported as closed rather than as a refusal."""
+    from temporalio.exceptions import WorkflowAlreadyStartedError
+
+    error = WorkflowAlreadyStartedError("dataset-publish-x", "DatasetPublishWorkflow")
+    control = TemporalDatasetWorkflowClient(
+        TemporalSettings(),
+        client=_RefusingStartClient(error),  # type: ignore[arg-type]
+    )
+
+    with pytest.raises(PipelineWorkflowClosed):
         await control.start(
             run_id=uuid4(), definition_id=uuid4(), definition=_definition()
         )

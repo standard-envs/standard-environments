@@ -15,6 +15,7 @@ from ge_api.db.tables import DatasetPipelineDefinition, DatasetPipelineRun
 from ge_api.db.tables.dataset_pipelines import run_write_rule
 from ge_api.services.dataset_pipelines import (
     PipelineCancellationDispatchFailed,
+    PipelineWorkflowClosed,
     PipelineWorkflowDispatchFailed,
     PipelineWorkflowMissing,
     PipelineWorkflowRefused,
@@ -99,6 +100,11 @@ def _lost() -> RuntimeError:
 def _missing() -> PipelineWorkflowMissing:
     """Temporal's answer to a cancel when it holds no execution under the id."""
     return PipelineWorkflowMissing("dataset-publish-x")
+
+
+def _closed() -> PipelineWorkflowClosed:
+    """Temporal's answer to a start when the id's one execution has already closed."""
+    return PipelineWorkflowClosed("dataset-publish-x")
 
 
 async def _admitted_definition_id(session: AsyncSession) -> UUID:
@@ -215,10 +221,11 @@ async def test_a_lost_start_reply_is_resolved_by_the_same_start_attaching(
     assert str(run.run_id) in caplog.text
 
 
-async def test_a_lost_reply_whose_second_start_is_refused_fails_the_run(
+async def test_a_lost_reply_whose_second_start_is_refused_leaves_the_run_queued(
     session, users
 ) -> None:
-    """When the second start is refused, no execution exists: the run is failed."""
+    """A refused second start says nothing of the first, which may have landed: the run
+    stays queued with no code, as when Temporal cannot answer."""
     definition_id = await _admitted_definition_id(session)
     client = ScriptedClient(
         starts=[_lost(), PipelineWorkflowRefused("permission denied")]
@@ -230,8 +237,87 @@ async def test_a_lost_reply_whose_second_start_is_refused_fails_the_run(
         )
 
     run = await _only_run(session)
+    assert (run.status, run.error_code, run.finished_at) == ("queued", None, None)
+
+
+async def test_a_run_the_worker_started_before_a_refused_second_start_is_accepted(
+    session, users
+) -> None:
+    """The first start landed and the worker started the run, so a refused second start
+    is no failure: the run is returned as accepted, with no code."""
+    definition_id = await _admitted_definition_id(session)
+    starts: list[UUID] = []
+
+    async def worker_starts_on_second(run_id: UUID) -> None:
+        """Start the run as the worker would, while the second start is in flight."""
+        starts.append(run_id)
+        if len(starts) == 2:
+            await _worker_starts(session, run_id)
+
+    client = ScriptedClient(
+        starts=[_lost(), PipelineWorkflowRefused("permission denied")],
+        on_start=worker_starts_on_second,
+    )
+
+    returned = await start_run(
+        session, client, definition_id=definition_id, requested_by=users["admin"]
+    )
+
+    assert (returned.status, returned.error_code, returned.finished_at) == (
+        "running",
+        None,
+        None,
+    )
+
+
+async def test_a_lost_reply_whose_execution_already_closed_is_accepted(
+    session, users
+) -> None:
+    """The second start finds the run's one execution closed: the start landed and ran,
+    so the run is accepted with no 503 and no write."""
+    definition_id = await _admitted_definition_id(session)
+
+    returned = await start_run(
+        session,
+        ScriptedClient(starts=[_lost(), _closed()]),
+        definition_id=definition_id,
+        requested_by=users["admin"],
+    )
+
+    assert (returned.status, returned.error_code, returned.finished_at) == (
+        "queued",
+        None,
+        None,
+    )
+
+
+async def test_a_mismatched_workflow_whose_cancel_fails_still_fails_the_run(
+    session, users
+) -> None:
+    """The run is failed before the stray workflow is cancelled, so a failing cancel
+    cannot leave it queued."""
+    definition_id = await _admitted_definition_id(session)
+
+    class StrayStart(ScriptedClient):
+        """Starts a workflow under another id, then cannot cancel it."""
+
+        async def start(
+            self, *, run_id: UUID, definition_id: UUID, definition: PipelineContract
+        ) -> str:
+            """Answer with a workflow id that is not the run's."""
+            del run_id, definition_id, definition
+            return "unexpected-workflow"
+
+    with pytest.raises(RuntimeError, match="reply lost"):
+        await start_run(
+            session,
+            StrayStart(cancels=[_lost()]),
+            definition_id=definition_id,
+            requested_by=users["admin"],
+        )
+
+    run = await _only_run(session)
     assert (run.status, run.error_code) == ("failed", "workflow_dispatch_failed")
-    assert run.finished_at is not None
 
 
 async def test_a_start_whose_second_start_fails_leaves_a_queued_run_with_no_code(
@@ -395,7 +481,7 @@ async def test_cancelling_a_run_with_no_execution_starts_one_that_cancels_itself
 
     async def execution_begins(started: UUID) -> None:
         """Run the execution's first step: the cancel check, then the finaliser."""
-        seen.append(await activities.cancel_requested(_workflow_input(started)))
+        seen.append(await activities.stop_before_prepare(_workflow_input(started)))
         if seen[-1]:
             await activities.mark_cancelled(
                 DatasetCancellationInput(run_id=str(started))
@@ -415,6 +501,87 @@ async def test_cancelling_a_run_with_no_execution_starts_one_that_cancels_itself
     assert run.finished_at is not None
 
 
+async def test_a_finished_run_stops_an_execution_that_lands_late(
+    session, users, monkeypatch
+) -> None:
+    """A run already finished, here by a refused start, stops any execution that lands
+    afterwards before its first stage, and the finaliser leaves its result."""
+    definition_id = await _admitted_definition_id(session)
+    with pytest.raises(PipelineWorkflowDispatchFailed):
+        await start_run(
+            session,
+            ScriptedClient(starts=[PipelineWorkflowRefused("permission denied")]),
+            definition_id=definition_id,
+            requested_by=users["admin"],
+        )
+    run = await _only_run(session)
+    activities = _worker_activities(session, monkeypatch)
+
+    assert await activities.stop_before_prepare(_workflow_input(run.run_id)) is True
+    await activities.mark_cancelled(DatasetCancellationInput(run_id=str(run.run_id)))
+    run = await _only_run(session)
+    assert (run.status, run.error_code) == ("failed", "workflow_dispatch_failed")
+
+
+async def test_the_finaliser_clears_a_cancel_dispatch_failure(
+    session, users, monkeypatch
+) -> None:
+    """Once the execution finishes the run cancelled, the cancel reached it, so the
+    earlier dispatch failure no longer shows on the run."""
+    run_id = await _orphaned_queued_run(session, users)
+    with pytest.raises(PipelineCancellationDispatchFailed):
+        await request_cancel(session, ScriptedClient(cancels=[_lost()]), run_id=run_id)
+    activities = _worker_activities(session, monkeypatch)
+
+    await activities.mark_cancelled(DatasetCancellationInput(run_id=str(run_id)))
+
+    run = await _only_run(session)
+    assert (run.status, run.error_code, run.error_detail) == ("cancelled", None, None)
+
+
+async def test_a_cancel_of_a_run_whose_execution_closed_unfinished_finishes_it(
+    session, users
+) -> None:
+    """The run's one execution closed without finishing the row, so none ever will: the
+    cancel finishes the started run cancelled."""
+    run_id = await _orphaned_queued_run(session, users)
+    await _worker_starts(session, run_id)
+    client = ScriptedClient(starts=[_closed()], cancels=[_missing()])
+
+    returned = await request_cancel(session, client, run_id=run_id)
+
+    assert client.calls == ["cancel", "start"]
+    assert (returned.status, returned.stage, returned.error_code) == (
+        "cancelled",
+        "complete",
+        None,
+    )
+    assert returned.finished_at is not None
+
+
+async def test_a_cancel_outage_reads_no_definition(session, users, monkeypatch) -> None:
+    """Only a missing execution needs the definition, so an outage never reads it and
+    still records the dispatch failure."""
+    run_id = await _orphaned_queued_run(session, users)
+
+    def unreadable(definition: object) -> None:
+        """Stand in for a stored definition that no longer validates."""
+        raise ValueError("definition no longer validates")
+
+    monkeypatch.setattr(
+        "ge_api.services.dataset_pipelines._definition_contract", unreadable
+    )
+
+    with pytest.raises(PipelineCancellationDispatchFailed):
+        await request_cancel(session, ScriptedClient(cancels=[_lost()]), run_id=run_id)
+
+    run = await _only_run(session)
+    assert (run.status, run.error_code) == (
+        "cancel_requested",
+        "cancellation_dispatch_failed",
+    )
+
+
 async def test_a_queued_run_reads_no_cancel_before_one_is_requested(
     session, users, monkeypatch
 ) -> None:
@@ -422,7 +589,7 @@ async def test_a_queued_run_reads_no_cancel_before_one_is_requested(
     run_id = await _orphaned_queued_run(session, users)
     activities = _worker_activities(session, monkeypatch)
 
-    assert await activities.cancel_requested(_workflow_input(run_id)) is False
+    assert await activities.stop_before_prepare(_workflow_input(run_id)) is False
 
 
 async def test_a_worker_start_landing_during_the_cancels_start_gets_the_cancel(

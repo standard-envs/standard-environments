@@ -56,8 +56,8 @@ class DatasetWorkflowClient(Protocol):
         definition_id: UUID,
         definition: PipelineContract,
     ) -> str:
-        """Start the run's workflow or attach to the one execution its id has, in any
-        status; raises `PipelineWorkflowRefused` when Temporal will not take it."""
+        """Start the run's workflow or attach to its running execution; raises
+        `PipelineWorkflowClosed` once it closed, `PipelineWorkflowRefused` if refused."""
 
     async def cancel(self, *, workflow_id: str) -> None:
         """Ask Temporal to cancel; raises `PipelineWorkflowMissing` when it holds no
@@ -90,6 +90,10 @@ class PipelineCancellationDispatchFailed(RuntimeError):
 
 class PipelineWorkflowRefused(RuntimeError):
     """Temporal refused a start for good: it has no execution and none can land."""
+
+
+class PipelineWorkflowClosed(LookupError):
+    """The run id's one execution has already closed, so a start runs nothing."""
 
 
 class PipelineWorkflowMissing(LookupError):
@@ -354,11 +358,11 @@ async def start_run(
                 definition_id=definition.definition_id,
                 definition=definition_snapshot,
             )
-        except PipelineWorkflowRefused as refused:
-            await _fail_refused_start(session, run, refused)
+        except PipelineWorkflowClosed:
+            pass
         except Exception:
-            # No answer: the row stays queued and unstarted, as after an API crash.
-            # Only the worker's start write (started_at) proves the start landed.
+            # No answer, or a refusal that says nothing of the first start: the row
+            # stays queued; only the worker's start write (started_at) proves a landing.
             await session.refresh(run)
             logger.warning(
                 "dataset run %s: the second start failed after a start error",
@@ -375,8 +379,7 @@ async def start_run(
         )
         return run
     if started_workflow_id != workflow_id:
-        # Nothing started under the run's own id: cancel the stray and fail the run.
-        await workflow.cancel(workflow_id=started_workflow_id)
+        # Nothing started under the run's own id: fail the run, then cancel the stray.
         await _write_run(
             session,
             run,
@@ -385,6 +388,7 @@ async def start_run(
             error_code="workflow_dispatch_failed",
             finished_at=sa.func.now(),
         )
+        await workflow.cancel(workflow_id=started_workflow_id)
         raise RuntimeError("workflow identity mismatch")
     return run
 
@@ -464,16 +468,14 @@ async def request_cancel(
         await session.refresh(run)
         if run.status in _TERMINAL_RUN_STATUSES:
             return run
-        definition = await session.get(DatasetPipelineDefinition, run.definition_id)
-        snapshot = None if definition is None else _definition_contract(definition)
+        snapshot = None
+        if isinstance(exc, PipelineWorkflowMissing):
+            definition = await session.get(DatasetPipelineDefinition, run.definition_id)
+            snapshot = None if definition is None else _definition_contract(definition)
         # End the transaction the reads opened, so no connection waits on Temporal.
         await session.commit()
-        if (
-            isinstance(exc, PipelineWorkflowMissing)
-            and snapshot is not None
-            and await _cancel_missing_workflow(
-                session, workflow, run, workflow_id, snapshot
-            )
+        if snapshot is not None and await _cancel_missing_workflow(
+            session, workflow, run, workflow_id, snapshot
         ):
             return run
         if not await _write_run(
@@ -510,6 +512,16 @@ async def _cancel_missing_workflow(
             status="cancelled",
             finished_at=sa.func.now(),
         )
+    except PipelineWorkflowClosed:
+        # The execution closed without finishing the row, so no other writer remains.
+        await _write_run(
+            session,
+            run,
+            status="cancelled",
+            stage="complete",
+            finished_at=sa.func.now(),
+        )
+        return run.status in _TERMINAL_RUN_STATUSES
     except Exception:
         return False
     try:
@@ -528,6 +540,7 @@ __all__ = [
     "PipelineBlocked",
     "PipelineNotFound",
     "PipelineRunNotFound",
+    "PipelineWorkflowClosed",
     "PipelineRunTerminal",
     "PipelineWorkflowDispatchFailed",
     "PipelineWorkflowMissing",

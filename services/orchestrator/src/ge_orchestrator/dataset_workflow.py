@@ -169,10 +169,16 @@ class DatasetPublishWorkflow:
     @workflow.run
     async def run(self, request: DatasetWorkflowInput) -> DatasetWorkflowResult:
         try:
-            if workflow.patched("dataset-cancel-before-prepare") and await _activity(
-                "dataset_cancel_requested", request, bool
+            if workflow.patched(
+                "dataset-stop-before-prepare"
+            ) and await workflow.execute_activity(
+                "dataset_stop_before_prepare",
+                request,
+                start_to_close_timeout=_FINALIZER_TIMEOUT,
+                retry_policy=_RETRY_POLICY,
+                result_type=bool,
             ):
-                # The cancel was on the row before this execution began: no stage runs.
+                # A cancel or a finish reached the row before this execution: no stage.
                 await _finalize_cancel(request)
                 raise CancelledError("cancel_requested")
             inventory_total = await _activity("dataset_prepare", request, int)

@@ -24,3 +24,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because its resource list names temporal_control.py. Searched for temporal, cancel, idempotency and the TB5 row; the diff adds Temporal's id reuse and conflict policies to the existing start and maps NOT_FOUND on cancel, with no new authority, credential or boundary. Not re-read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t67-temporal-serialise"
+  at: "2026-11-28T15:15:25.545868Z"
+  kind: reread
+  status: pass
+  method: "Re-read start_run (second start: closed accepted, refused or unanswered leaves the run queued), request_cancel (definition read only for PipelineWorkflowMissing), _cancel_missing_workflow (refused and closed branches) in dataset_pipelines.py, TemporalDatasetWorkflowClient.start (WorkflowAlreadyStartedError to PipelineWorkflowClosed), stop_before_prepare and mark_cancelled in dataset_activities.py and the patched check with _FINALIZER_TIMEOUT in dataset_workflow.py; the closed-execution cancel behaviour was probed on a local temporal dev server (Server 1.31.2)."
+  details: "Review fixes: only a first-start refusal is final; a closed execution is accepted on start and finished by cancel; the check also stops finished rows, has the 30 s finaliser timeout and is named dataset_stop_before_prepare; mark_cancelled clears the dispatch error; the release window and the closed-execution cancel gap are stated."
