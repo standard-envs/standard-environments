@@ -115,3 +115,66 @@
   status: pass
   method: "Read the Edit-to-View and retained-version clauses against PromptEditor and the prompt file key factory. Each open file invalidates its exact query on the detail reset, including the bound retained draft and revision."
   details: "The read-only editor rereads saved text after the downgrade."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-28T01:11:36.547829Z"
+  kind: reread
+  status: pass
+  method: "Read the comparison-definition recipient subject and Sharing passages against the member writers in custom_benchmarks.py, the separate detail and members subscriptions in CustomBenchmarkDetailView, and LiveEvents query gating. The mounted View case checks the API-shaped member removal on the same recipient notice."
+  details: "Member-list reads follow membership notices independently of the permission-bearing detail."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-28T01:11:36.547829Z"
+  kind: reread
+  status: pass
+  method: "Read the comparison-definition recipient subject and Sharing passages against the member writers in custom_benchmarks.py, the separate detail and members subscriptions in CustomBenchmarkDetailView, and LiveEvents query gating. The mounted View case checks the API-shaped member removal on the same recipient notice."
+  details: "Member-list reads follow membership notices independently of the permission-bearing detail."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-28T01:11:37.717035Z"
+  kind: reread
+  status: pass
+  method: "Read the retained reimport recovery passage against BenchmarkPromptsWorkspace, PromptRebaseRecovery, the exact prompts listing key, and the View branches in _workspace and _listing_workspace. The mounted witness opens a retained revision before re-reading the committed listing on downgrade."
+  details: "A confirmed downgrade withdraws recovery state and refreshes the exact listing once."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-28T01:13:32.458998Z"
+  kind: reread
+  status: pass
+  method: "Read Initial guides and the repo-update contract against the Evaluations seed paragraph and its seed assertion. The existing paragraph describes the membership, archive and Retry behavior without changing its block structure, targets or import contract."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-28T01:13:33.565475Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Evaluations, benchmark and seed guide references. The added guide copy changes neither in-app routing nor the seed publication and rendering rules. This dependent note was not reread in full."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-28T01:13:34.810913Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the Task QA notes for retained instructions, prompt workspace access and comparison arms. The change affects the mounted Prompts tab after the detail grant changes. It changes neither Task QA prompt discovery nor persisted comparisons. These dependent notes were not reread in full."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-28T01:13:34.810913Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the Task QA notes for retained instructions, prompt workspace access and comparison arms. The change affects the mounted Prompts tab after the detail grant changes. It changes neither Task QA prompt discovery nor persisted comparisons. These dependent notes were not reread in full."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-28T01:13:35.968615Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the dependent notes for membership changes, archive, grants and comparison definitions. The new read refreshes the recipient task table with existing REST rows. It changes neither score or board marking nor benchmark construction or the RandomBench task selection. These dependent notes were not reread in full."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-28T01:13:35.968615Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the dependent notes for membership changes, archive, grants and comparison definitions. The new read refreshes the recipient task table with existing REST rows. It changes neither score or board marking nor benchmark construction or the RandomBench task selection. These dependent notes were not reread in full."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-28T01:13:35.968615Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the dependent notes for membership changes, archive, grants and comparison definitions. The new read refreshes the recipient task table with existing REST rows. It changes neither score or board marking nor benchmark construction or the RandomBench task selection. These dependent notes were not reread in full."

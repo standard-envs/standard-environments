@@ -520,8 +520,10 @@ recipient-scoped wake even before the first Model group exists. Reordering alone
 none. Share deletion and Edit-to-View downgrade name only the old recipient in the
 transaction that changes the grant. An open custom benchmark detail follows its
 viewer's recipient subject on every tab for View and Edit access. It rereads that
-account's exact benchmark detail key. The stream delivers no definition or access
-data. REST applies the current access and refuses a viewer whose access ended.
+account's exact benchmark detail key and refreshes its member list when the list is
+active. These reads run independently so a member read cannot delay access checks.
+The stream delivers no definition or access data. REST applies the current access
+and refuses a viewer whose access ended.
 If the same recipient moves from Edit to View, the detail closes edit forms and
 restores saved content across its tabs. A reread that keeps Edit preserves drafts.
 An archived detail can mask Edit without changing the grant, so it does not trigger

@@ -4,6 +4,7 @@ import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
 import { openWithRetainedFailure } from "@/test/retained-failure";
 import { createPromptWorkspaceTestFixture, SKILL, twoTasks } from "@/components/prompts-workspace.test-support";
+import { DRAFT, REVISION, TASK } from "@/data/prompt-workspaces.test-support";
 import { focusManager, QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -2182,6 +2183,8 @@ it("opens the Leaderboard deep link for a benchmark owner", async () => {
   expect(screen.getByRole("tab", { name: "Leaderboard" })).toHaveAttribute("aria-selected", "true");
 });
 
+// Review finding (file size) shown invalid: no repository rule sets a test file size
+// limit, and the Code rules forbid inventing one.
 it.each([false, true])("keeps drafts only while the refreshed share allows editing (canEdit=%s)", /** Retain local edits through an Edit reread and discard them when the reader moves to View. */ async (canEdit) => {
   serve([member(1), member(2)]);
   const editable = customBenchmark({ ownerId: "another-account", taskCount: 2, canEdit: true, canShare: false });
@@ -2217,6 +2220,28 @@ it.each([false, true])("keeps drafts only while the refreshed share allows editi
     expect.soft(screen.queryByText(warning)).toHaveAttribute("role", "status");
     expect(screen.queryByRole("button", { name: "Save order" })).not.toBeInTheDocument();
   }
+});
+
+it("removes a dropped task after a membership notice for a View recipient", /** The saved member rows follow the recipient's notice even when View is unchanged. */ async () => {
+  const kept = { ...member(2), ordinal: 0 };
+  serve([member(1), member(2)]);
+  const granted = customBenchmark({ ownerId: "another-account", taskCount: 2, canEdit: false, canShare: false, canLaunch: false });
+  const detail = vi.mocked(customBenchmarksApi.fetchCustomBenchmark).mockResolvedValue(granted);
+  const { client } = renderDetail("tasks");
+  await screen.findByRole("link", { name: /task-1-fork/ });
+  expect(rowNames()).toEqual(["task-1-fork", "task-2-fork"]);
+  await waitFor(/** Settle the original member and detail reads. */ () => expect(client.isFetching()).toBe(0));
+  detail.mockResolvedValue({ ...granted, name: "Benchmark after member removal", taskCount: 1 });
+  vi.mocked(customBenchmarksApi.fetchCustomBenchmarkMembers).mockResolvedValue({ items: [kept], total: 1, limit: 500, offset: 0 });
+
+  await act(/** Deliver the membership notice sent to the existing View recipient. */ async () => {
+    emitChange([`comparison_definition:${BENCHMARK_ID}:${identityStore.PRESETS.contributor.userId}`]);
+  });
+
+  expect(await screen.findByRole("heading", { name: "Benchmark after member removal" })).toBeVisible();
+  await waitFor(/** The removed private member must leave the open table. */ () =>
+    expect(rowNames(), "MEMBER_NOTICE_DROPS_REMOVED_TASK").toEqual(["task-2-fork"]));
+  expect(screen.queryByText(/Your access changed to View/)).not.toBeInTheDocument();
 });
 
 it("adopts saved members when an order response arrives after downgrade", /** A late save must not replace the clean baseline set by the grant reset. */ async () => {
@@ -2555,6 +2580,57 @@ it("withdraws prompt editing while keeping the published prompt readable", /** O
   await waitFor(/** Read the saved version from the other tab through the still-open editor. */ () =>
     expect(screen.getByRole("textbox", editor), "DOWNGRADE_REFRESHES_SAVED_PROMPT").toHaveValue(savedInOtherTab));
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("shows committed prompts after Edit-to-View withdraws recovery", /** A retained draft cannot keep the View recipient behind the old recovery screen. */ async () => {
+  serve([member(1)]);
+  const prompts = createPromptWorkspaceTestFixture();
+  prompts.reset();
+  const committed = { ...twoTasks(false), benchmark_id: BENCHMARK_ID };
+  const folder = committed.tasks[0].folder;
+  const retainedPath = `${folder}/steps/previous/instruction.md`;
+  const retainedText = "Retained instruction from the previous import";
+  prompts.state.listing = { ...committed, rebase_conflict: {
+    message: "Retained instruction edits block this reimport", import_id: null,
+    instructions: [{ path: retainedPath, folder, task_id: TASK, draft_id: DRAFT, revision_id: REVISION,
+      size: retainedText.length, edited: true, changed_upstream: true, digest: `sha256:${"c".repeat(64)}` }],
+  } };
+  prompts.remember([SKILL], BENCHMARK_ID);
+  const editable = customBenchmark({ ownerId: "another-account", taskCount: 1, hasPrompts: true, canEdit: true, canShare: false });
+  const detail = vi.mocked(customBenchmarksApi.fetchCustomBenchmark).mockResolvedValue(editable);
+  let hasEdit = true;
+  const fetchPrompt = vi.mocked(fetch).getMockImplementation()!;
+  vi.stubGlobal("fetch", vi.fn(/** Retained reads require Edit and the exact previous draft identity. */ async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!String(input).endsWith(`/prompts/files/${retainedPath}`)) return fetchPrompt(input, init);
+    const headers = new Headers(init?.headers);
+    return hasEdit && headers.get("X-Prompt-Draft-Id") === DRAFT && headers.get("X-Prompt-Revision-Id") === REVISION
+      ? new Response(retainedText)
+      : Response.json({ detail: "Retained instruction changed; reload before continuing" }, { status: 409 });
+  }));
+  const { client } = renderDetail("prompts");
+  const recovery = { name: "Prompt rebase recovery" };
+  await userEvent.click(await screen.findByRole("button", { name: `Open ${retainedPath}` }));
+  const editor = await screen.findByRole("textbox", { name: `Edit ${retainedPath}` });
+  await waitFor(/** Open the exact retained text before asking the user to edit it. */ () => expect(editor).toHaveValue(retainedText));
+  fireEvent.change(editor, { target: { value: "Unsaved retained changes" } });
+  expect(within(screen.getByRole("region", recovery)).getByText("unsaved")).toBeVisible();
+  expect(screen.queryByRole("checkbox", { name: SKILL })).not.toBeInTheDocument();
+  await waitFor(/** Settle the first listing and file reads before the grant changes. */ () => expect(client.isFetching()).toBe(0));
+
+  hasEdit = false;
+  prompts.state.listing = committed;
+  detail.mockResolvedValue({ ...editable, canEdit: false });
+  await act(/** Notify the actual recipient while Prompts stays mounted. */ async () => {
+    emitChange([`comparison_definition:${BENCHMARK_ID}:${identityStore.PRESETS.contributor.userId}`]);
+  });
+
+  expect(await screen.findByText(/Your access changed to View/)).toBeVisible();
+  await waitFor(/** The committed tree reappears even though recovery had a dirty buffer. */ () =>
+    expect(screen.queryByRole("checkbox", { name: SKILL }), "DOWNGRADE_SHOWS_COMMITTED_PROMPT_TREE").toBeVisible());
+  expect(screen.queryByRole("region", recovery)).not.toBeInTheDocument();
+  const committedEditor = await screen.findByRole("textbox", { name: `Edit ${SKILL}` });
+  expect(committedEditor).toHaveAttribute("readonly");
+  await waitFor(/** The normal editor exposes the committed text, without the retained revision. */ () => expect(committedEditor).toHaveValue(prompts.state.fileText));
 });
 
 it("refreshes the Standard page on focus for a published non-owner", /** Public viewers outside the explicit grant audience keep a focus read. */ async () => {

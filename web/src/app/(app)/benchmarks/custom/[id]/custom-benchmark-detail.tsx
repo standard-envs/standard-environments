@@ -58,7 +58,7 @@ import { useChatAccess } from "@/data/chat-access";
 import { accessFailure } from "@/lib/benchmark-cache/provider";
 import { CustomBenchmarkEditReset } from "@/lib/custom-benchmark-edit-reset";
 import { useIdentity } from "@/lib/identity";
-import { afterCurrentQueryReads, liveSubject, oneAtATime, useLiveEvents } from "@/lib/live-events";
+import { afterCurrentQueryReads, liveSubject, oneAtATime, useLiveEvents, useLiveSubjects } from "@/lib/live-events";
 import { useMarkContent, ViewShown } from "@/lib/page-reads";
 import { CUSTOM_BENCHMARK_VIEWS } from "@/lib/benchmark-views";
 import { type BenchmarkView as View, replaceUrl, useUrlParam, useUrlView } from "@/lib/url-view";
@@ -267,6 +267,9 @@ function CustomBenchmarkDetailView({
   // Review finding shown invalid: the ready read covers changes before the stream listens.
   // A viewer may receive a grant after the detail opens, so the page follows its own subject.
   const followsGrant = !!data && !owned && !capabilities.isAdmin;
+  // Membership can change without a grant change; reread it independently of access.
+  useLiveSubjects([followsGrant && liveSubject.comparisonDefinition(benchmarkId, identity.userId)],
+    customBenchmarkKeys.members(identity.userId, benchmarkId));
   // Review finding shown invalid: the benchmark API makes archive permanent,
   // so a masked grant cannot return its mounted draft to active editing.
   // Archived detail masks Edit even when the underlying share did not change.

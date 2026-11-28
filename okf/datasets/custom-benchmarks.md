@@ -283,11 +283,13 @@ tasks retain their own provenance and licensing.
 An open benchmark detail updates when the owner removes its viewer's share or reduces
 it to View. The page hides the benchmark content and actions if access ends. A viewer
 with public read access can keep reading under their current permissions.
+The same notice refreshes the open saved member list when membership changes.
 A confirmed refusal clears any open field draft or archive confirmation. If a Retry
 later restores access, the page opens the saved detail.
 When Edit becomes View, a warning explains that unsaved benchmark edits were
 discarded. The member table restores saved order, field and comparison forms close,
-and open prompt files show their saved text in read-only mode.
+and open prompt files show their saved text in read-only mode. If the Prompts tab is
+recovering a retained instruction, it closes recovery and loads the committed prompt tree.
 Archiving masks edit access without changing the share and does not trigger this
 draft reset or its warning. Open field and Standard comparison forms keep their drafts
 visible and disable Save from the archived detail.

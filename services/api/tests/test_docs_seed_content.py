@@ -179,6 +179,15 @@ def _inline(content: list) -> str:
     return "".join(i.get("text") or _inline(i.get("content", [])) for i in content)
 
 
+def test_tasks_guide_explains_shared_benchmark_drafts_after_archive_and_refusal():
+    """The Shared with me guide names both draft outcomes and the Retry action."""
+    text = _inline(_block("tasks", "tasks-my-benchmarks-p")["content"])
+    assert "Standard settings stay visible and saving is disabled" in text
+    assert "Retry opens the saved benchmark after access returns" in text
+    assert "start a new draft or reopen the archive confirmation" in text
+    assert "task list also updates when tasks are added, removed, or replaced" in text
+
+
 def _table(slug: str, block_id: str) -> dict[str, str]:
     """A seeded table's body rows: each first cell to the rest of its row."""
     rows = _block(slug, block_id)["content"]["rows"][1:]

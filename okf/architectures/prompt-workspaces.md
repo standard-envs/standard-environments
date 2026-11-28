@@ -370,6 +370,9 @@ and view autosave pause while recovery is active. Current editor buffers stay mo
 but hidden. A dirty recovery editor blocks its list Discard; failed explicit editor
 Discard keeps its text. Background removal preserves unsaved old text read-only until
 local Discard clears it; that action does not delete current task content.
+If the benchmark detail confirms an Edit-to-View downgrade, the workspace closes
+recovery and clears its local recovery draft. It waits for any earlier listing read,
+then refreshes the exact viewer's listing once to show the committed prompt tree.
 The last retained discard refreshes the current task projection and migrates remaining
 declared edits. Server migration and publication remain blocked until review completes.
 Recovery GET, PUT and DELETE send both `X-Prompt-Draft-Id` and
