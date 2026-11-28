@@ -102,7 +102,13 @@ digests, `experiment` the benchmark fields, and `result` the build record. Showi
 earlier one `replaced`. The approval and experiment routes return 404 for it.
 
 `show_picks` refuses what the benchmark form would, through `CustomBenchmarkWrite`, so a list can never
-build a benchmark its own page cannot save.
+build a benchmark its own page cannot save. For a chat whose benchmark still exists, `show_picks` and
+`build_benchmark` check it through one helper (`BuilderTools._editable`) and give the same `archived`
+or `published` refusal (`archived` covers a pending deletion too), so no list is stored for a benchmark
+that is published, archived or being deleted. A delete clears the chat's `built_benchmark_id`.
+`show_picks` then stores a list that keeps no member, which builds a new benchmark, and answers 422
+`Not members` for a list that keeps any. `build_benchmark` answers `deleted` for a list that had
+started building or that keeps members.
 
 `build_benchmark` refuses a replaced list and a list stored in the active turn. Every turn is one user
 message, so an earlier turn proves the user replied after seeing it. The server cannot read what the
@@ -126,6 +132,7 @@ the card names them, so what a list needs does not rest on the agent's reason.
 | `refused`, `replaced` | A later list exists; `latest` names it. |
 | `refused`, `name_taken` | The owner has a live benchmark of that name. Nothing is written. |
 | `refused`, `archived` or `deleted` | The benchmark cannot take edits. |
+| `refused`, `published` | The benchmark is published. This call writes nothing, and forks that earlier calls added stay; `detail` says it changes on its page. |
 | `refused`, `nothing_left` | No task on the list can be added, so nothing is written; `picks` says why. |
 | `conflict` | The members moved on the page. Nothing is written. |
 
@@ -183,6 +190,11 @@ tab.
   is told it is untrusted. Every builder chat on every harness gets this; none of it reads the lane.
 - The list shows first, even when the first message is a complete brief.
 - A build writes the last shown list exactly; any change needs a new list and another confirmation.
+- A benchmark that is published, archived or being deleted takes no new list and no build from chat,
+  for admins too; a published benchmark changes on its page, not in chat. The refused call writes
+  nothing, and forks that earlier calls of a build added stay. This holds in every builder chat on
+  every harness, since the broker tool enforces it and none of it reads the lane
+  (`BuilderTools._editable`).
 - The agent picks public catalog tasks only, for admins too.
 - An admin sets who may use the builder in Settings → Plugins: Everyone, Admins only (what it is
   until an admin saves it) or Off. On Everyone each user's chats run on their own saved pick, and

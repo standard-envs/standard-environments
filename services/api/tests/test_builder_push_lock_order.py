@@ -1,4 +1,5 @@
-"""A builder write and a version push of one parent take its identity in one order."""
+"""A builder write and a version push of one parent take its identity in one order,
+and a published benchmark's chat build is refused."""
 
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ from ge_api.db.tables import (
     CustomBenchmark,
     CustomBenchmarkTask,
     Task,
+    User,
 )
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession
 from ge_api.services import benchmark_builder_tools, forks, plugin_runs
@@ -112,10 +114,10 @@ async def _say(http, session_id: str, text: str) -> None:
 
 
 async def _builder_chat(
-    http, api_app, factory, monkeypatch, parent, benchmark_id, more=()
+    http, api_app, factory, monkeypatch, parent, benchmark_id, more=(), keep=()
 ):
-    """The owner's builder chat on that benchmark (None: a new one), a list of the
-    parent and *more* shown, then confirmed; runtime path, headers, turn and list id."""
+    """The owner's builder chat on that benchmark (None: a new one), a list of picks
+    (*parent*, *more*) and kept members (*keep*) confirmed; path, headers and ids."""
     _with_gateway(api_app, monkeypatch)
 
     async def admit(*args, **kwargs):
@@ -159,7 +161,9 @@ async def _builder_chat(
                 "picks": [
                     {"task_id": str(task.task_id), "reason": "fits"}
                     for task in (parent, *more)
+                    if task is not None
                 ],
+                "keep": [str(task_id) for task_id in keep],
             },
         },
         headers=headers,
@@ -745,3 +749,110 @@ async def test_a_build_whose_fork_name_a_page_fork_took_says_build_again(
     assert "build again" in built.json()["detail"], built.text
     assert after == before, "the build forked under a name it never locked"
     assert members == [parent.task_id]
+
+
+async def _board(factory, benchmark_id: UUID):
+    """The benchmark's members and publication, and how many tasks exist, as a
+    session of its own reads them."""
+    async with factory() as check:
+        members = await check.scalars(
+            sa.select(CustomBenchmarkTask.task_id)
+            .where(CustomBenchmarkTask.benchmark_id == benchmark_id)
+            .order_by(CustomBenchmarkTask.ordinal)
+        )
+        row = await check.get(CustomBenchmark, benchmark_id)
+        tasks = await check.scalar(sa.select(sa.func.count()).select_from(Task))
+        return list(members), row.visibility, row.published_at, tasks
+
+
+async def _chat_and_list(factory, list_id: str):
+    """The chat's benchmark and the list's status and result, as a session of its
+    own reads them."""
+    async with factory() as check:
+        listing = await check.get(TaskQaProposal, UUID(list_id))
+        chat = await check.get(TaskQaSession, listing.session_id)
+        return chat.built_benchmark_id, listing.status, listing.result
+
+
+@pytest.mark.parametrize(
+    ("role", "picks", "keeps", "built_first"),
+    [
+        (Role.ADMIN, 2, False, 0),
+        (Role.ADMIN, 2, False, 1),
+        (Role.CONTRIBUTOR, 1, False, 0),
+        (Role.CONTRIBUTOR, 0, True, 0),
+    ],
+    ids=["admin-two-chunks", "admin-between-chunks", "owner-adding", "owner-keeping"],
+)
+async def test_a_chat_build_on_a_published_benchmark_is_refused_before_any_write(
+    api_app,
+    isolated_engine,
+    bundle_storage,
+    tmp_path,
+    monkeypatch,
+    role,
+    picks,
+    keeps,
+    built_first,
+):
+    """A build call on a benchmark published since its list was shown, even between
+    two chunks, writes nothing and answers that the benchmark changes on its page."""
+    # One pick per call, so two picks take two calls.
+    monkeypatch.setattr(benchmark_builder_tools, "FORK_BATCH_LIMIT", 1)
+    factory = await _committed(api_app, isolated_engine, monkeypatch)
+    transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as http:
+        parent, benchmark_id, _ = await _parent_in_benchmark(
+            factory, bundle_storage, tmp_path
+        )
+        added, _, _ = await _parent_in_benchmark(factory, bundle_storage, tmp_path)
+        async with factory() as seed:
+            await seed.execute(
+                sa.update(User).where(User.user_id == OWNER).values(role=role)
+            )
+            await seed.commit()
+        picked = [parent, added][:picks]
+        path, headers, turn_id, list_id = await _builder_chat(
+            http,
+            api_app,
+            factory,
+            monkeypatch,
+            picked[0] if picked else None,
+            benchmark_id,
+            picked[1:],
+            keep=(parent.task_id,) if keeps else (),
+        )
+        build = {
+            "turn_id": turn_id,
+            "name": "build_benchmark",
+            "arguments": {"list_id": list_id},
+        }
+        for _ in range(built_first):
+            built = await http.post(path + "/tools", json=build, headers=headers)
+            if built.json().get("status") != "building" or not built.json()["added"]:
+                raise SetupStop(f"the first chunk added no fork: {built.text}")
+        chat_before = await _chat_and_list(factory, list_id)
+        published = await http.post(
+            f"/custom-benchmarks/{benchmark_id}/publish", headers=as_user(ADMIN)
+        )
+        if published.status_code != 200:
+            raise SetupStop(f"publish refused: {published.text}")
+        before = await _board(factory, benchmark_id)
+        for _ in range(2):
+            built = await http.post(path + "/tools", json=build, headers=headers)
+            if built.status_code != 200 or built.json()["status"] != "building":
+                break
+    after = await _board(factory, benchmark_id)
+    chat_after = await _chat_and_list(factory, list_id)
+    assert after == before, f"the last call answered {built.status_code} {built.text}"
+    assert chat_after == chat_before
+    assert (built.status_code, built.json()) == (
+        200,
+        {
+            "status": "refused",
+            "reason": "published",
+            "detail": "A published benchmark changes on its page, not in chat.",
+        },
+    )
