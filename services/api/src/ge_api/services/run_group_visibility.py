@@ -18,6 +18,7 @@ from ge_api.services.trial_policy import authoritative_trial, complete_grade
 from ge_api.services.visibility import (
     job_evidence_allowed,
     trial_evidence_allowed,
+    trial_plainly_visible_to,
     trial_readable_to,
     trial_visible_to,
 )
@@ -360,10 +361,16 @@ def group_list_trial_data_query(
         .cte("group_list_candidates")
     )
     all_candidates = sa.select(candidates.c.group_id)
+    # CASE runs in order, so only trials the plain check leaves build the shared-run
+    # lineage (per trial, it held Zero's authorize for minutes, 2026-11-28).
+    readable = sa.case(
+        (trial_plainly_visible_to(principal), sa.true()),
+        else_=trial_visible_to(principal),
+    )
     hidden_trials, hidden_jobs = _hidden_group_arms(
         _contributing_trials(candidate_ids=all_candidates).subquery(),
         _trialless_jobs(candidate_ids=all_candidates),
-        trial_visible_to(principal),
+        readable,
         _job_visible(principal),
     )
     hidden_groups = sa.union(hidden_trials, hidden_jobs).cte("hidden_groups")

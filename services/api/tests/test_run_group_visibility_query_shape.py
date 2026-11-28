@@ -688,6 +688,12 @@ async def test_readable_group_lists_fails_closed_on_null_or_missing_access(
             "trial_visible_to",
             lambda _principal, *, benchmark_id=None: sa.cast(sa.null(), sa.Boolean),
         )
+        # A NULL plain check falls through to the full one, which answers NULL too.
+        mp.setattr(
+            run_group_visibility,
+            "trial_plainly_visible_to",
+            lambda _principal: sa.cast(sa.null(), sa.Boolean),
+        )
         with_null_trial = await readable_group_lists(session, reader, selections)
         assert (
             SyncResource(kind="run_group_withheld", id=group.group_id)

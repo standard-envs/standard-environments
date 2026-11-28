@@ -292,7 +292,11 @@ set-based CTE query `group_list_trial_data_query` in `run_group_visibility.py` (
 `_hidden_group_arms`, `_contributing_trials`, `_trialless_jobs`, `trial_visible_to` and
 `_job_visible` with `group_trial_data_readable_to`, failing closed on NULL or missing
 access answers; measured 2026-11-28 on local Postgres 18 at 10,000 groups: 1,818 ms to
-511 ms warm median), and both Zero group lists (`forSource` and
+511 ms warm median). Its trial arm reads `CASE WHEN trial_plainly_visible_to THEN true
+ELSE trial_visible_to END`, so only trials the plain check leaves build the shared-run
+lineage; without it the lineage ran per contributing trial and a contributor's authorize
+on RandomBench (219 groups, about 8,700 trials) took 150 to 290 s on dev, pinning its CPU
+for every page (2026-11-28; 384 ms with it). Both Zero group lists (`forSource` and
 `ownForSource` in `services/zero/src/queries.ts`) keep such a group's row only while it is
 marked `trialDataVisible: false`. To keep a source list complete while any withheld summary
 is still unscrubbed or a new group lacks a summary row, `run_groups` publishes `(group_id,
