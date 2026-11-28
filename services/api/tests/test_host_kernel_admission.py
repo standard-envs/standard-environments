@@ -31,6 +31,7 @@ memory_mb = 4096
 
 
 def _settings(*, kernel_612: bool) -> Settings:
+    """Return Batch settings optionally configured with a `6.12` boot image."""
     settings = Settings()
     settings.gcpbatch.machine_type = "n2-standard-4"
     if kernel_612:
@@ -154,3 +155,40 @@ async def test_single_and_group_admission_enforce_host_kernel_min(
         item = resolved[0]
         group_kwargs = item[1] if isinstance(item, tuple) else item.environment_kwargs
         assert group_kwargs.get("host_kernel_min") == expected
+
+
+async def test_omitted_sandbox_enforces_kernel_min_and_group_allows_mixed_floors(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Omitted sandbox enforces `host_kernel_min` and mixed run groups agree."""
+    from ge_api.services.run_group_lanes import lane_for
+    from ge_core.config import RunnerEnvironment
+
+    _mock_admission(
+        monkeypatch, tmp_path, BASE_TOML + '\n[metadata.ge]\nhost_kernel_min = "6.12"\n'
+    )
+    single_task = SimpleNamespace(task_id=None, archive_digest="sha256:a", org="org")
+    unmet = _settings(kernel_612=False)
+    unmet.runner.environment = RunnerEnvironment.GCPBATCH
+    with pytest.raises(JobSubmissionRefused, match="host_kernel_min"):
+        await resolve_sandbox(
+            None,
+            settings=unmet,
+            storage=object(),
+            task=single_task,
+            session=AsyncMock(),
+        )
+
+    met = _settings(kernel_612=True)
+    met.runner.environment = RunnerEnvironment.GCPBATCH
+    env, omitted_kwargs = await resolve_sandbox(
+        None,
+        settings=met,
+        storage=object(),
+        task=single_task,
+        session=AsyncMock(),
+    )
+    assert env == "gcpbatch"
+    assert omitted_kwargs == {"host_kernel_min": "6.12"}
+    assert "host_kernel_min" in lane_for("gcpbatch").per_task_kwargs

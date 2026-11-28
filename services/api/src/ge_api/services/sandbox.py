@@ -513,6 +513,25 @@ async def _resolve_sandbox(
         # A request that names no sandbox runs on the configured runner; when
         # that runner is Docker it freezes exactly like an explicit selection.
         environment = settings.runner.environment.value
+        if environment == RunnerEnvironment.GCPBATCH.value and task.archive_digest:
+            async with admission_view(storage, task.archive_digest) as root:
+                default_toml = root / "task.toml"
+                if default_toml.is_file():
+                    reasons, toml_kwargs = await asyncio.to_thread(
+                        _gcpbatch_toml_admission, default_toml
+                    )
+                    kernel_min = toml_kwargs.get("host_kernel_min")
+                    if reason := settings.gcpbatch.host_kernel_reason(kernel_min):
+                        reasons.append(reason)
+                    if reasons:
+                        raise JobSubmissionRefused(
+                            "gcpbatch refused at submit: " + "; ".join(reasons)
+                        )
+                    return environment, (
+                        {"host_kernel_min": kernel_min}
+                        if kernel_min is not None
+                        else {}
+                    )
         if environment != RunnerEnvironment.DOCKER.value:
             return environment, {}
         return environment, await _docker_or_hold(

@@ -532,6 +532,7 @@ class GcpBatchSettings(BaseModel):
     #: Dataset org -> baked boot image family with that dataset's images
     #: (`scripts/bake_batch_boot_image.py`). Unlisted datasets use `boot_image`.
     dataset_boot_images: dict[str, str] = {}
+    #: Boot images by minimum host kernel (`"MAJOR.MINOR"` -> image self-link).
     kernel_boot_images: dict[str, str] = {}
     #: Per-VM pd-balanced boot disk unless the launch names `disk_gb` (415);
     #: Google's stock Batch image is 30 GB, apex worlds ask 20 GB more.
@@ -627,6 +628,7 @@ class GcpBatchSettings(BaseModel):
     @field_validator("kernel_boot_images")
     @classmethod
     def _validate_kernel_boot_images(cls, value: dict[str, str]) -> dict[str, str]:
+        """Validate and canonicalize `kernel_boot_images` version keys."""
         return {
             f"{major}.{minor}": img
             for k, img in value.items()
@@ -634,6 +636,7 @@ class GcpBatchSettings(BaseModel):
         }
 
     def _kernel_boot_image(self, host_kernel_min: str) -> str | None:
+        """Pick the lowest configured boot image satisfying *host_kernel_min*."""
         required = parse_kernel_version(host_kernel_min)
         candidates = sorted(
             (parse_kernel_version(k), img) for k, img in self.kernel_boot_images.items()
@@ -656,6 +659,7 @@ class GcpBatchSettings(BaseModel):
     def boot_image_for(
         self, dataset: str | None, *, host_kernel_min: str | None = None
     ) -> str:
+        """Return the Batch boot image for *dataset* or *host_kernel_min* floor."""
         if host_kernel_min is not None:
             if (image := self._kernel_boot_image(host_kernel_min)) is None:
                 raise InvalidHostKernelMin(

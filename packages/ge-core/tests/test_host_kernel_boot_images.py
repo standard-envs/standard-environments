@@ -41,7 +41,17 @@ def test_parse_kernel_version_and_declared_task() -> None:
 
 @pytest.mark.parametrize(
     "bad_value",
-    ['"6"', '"6.12.1"', '"6.12+bpo"', '""', '"0.0"', '"linux-6.12"', "6.12", "true"],
+    [
+        '"6"',
+        '"6.12.1"',
+        '"6.12+bpo"',
+        '""',
+        '"0.0"',
+        '"linux-6.12"',
+        f'"{"5" * 5000}.0"',
+        "6.12",
+        "true",
+    ],
 )
 def test_invalid_host_kernel_min_raises(bad_value: str) -> None:
     """Malformed `[metadata.ge] host_kernel_min` is rejected rather than ignored."""

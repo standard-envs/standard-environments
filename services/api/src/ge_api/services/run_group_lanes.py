@@ -195,7 +195,9 @@ EXECUTION_LANES: tuple[ExecutionLane, ...] = (
         sizes_boot_disk=True,
         # Each task's own task.toml decides whether its one phase grades in place
         # and which GPUs its VMs take; every child boots its own VMs.
-        per_task_kwargs=frozenset({"images", "resources", "gpus", GRADED_IN_PLACE}),
+        per_task_kwargs=frozenset(
+            {"images", "resources", "gpus", GRADED_IN_PLACE, "host_kernel_min"}
+        ),
     ),
 )
 

@@ -78,7 +78,9 @@ def parse_kernel_version(raw: object) -> tuple[int, int]:
             f"invalid [metadata.ge] host_kernel_min {raw!r}: expected 'MAJOR.MINOR'"
         )
     parts = raw.split(".")
-    if len(parts) != 2 or not all(p.isascii() and p.isdigit() for p in parts):
+    if len(parts) != 2 or not all(
+        p.isascii() and p.isdigit() and len(p) <= 4 for p in parts
+    ):
         raise InvalidHostKernelMin(
             f"invalid [metadata.ge] host_kernel_min {raw!r}: expected 'MAJOR.MINOR'"
         )

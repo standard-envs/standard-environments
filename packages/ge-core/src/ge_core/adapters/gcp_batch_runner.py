@@ -3103,17 +3103,9 @@ class GcpBatchRunner:
             gpu=frozenset(gpu_shapes),
             boot_disk_gb=int(kwargs.get("disk_gb") or s.boot_disk_gb),
         )
-        try:
-            admitted_kernel = parse_host_kernel_min(kwargs.get("host_kernel_min"))
-        except InvalidHostKernelMin as exc:
-            raise GcpBatchRefused(str(exc)) from exc
-        host_kernel_min = derived.host_kernel_min
-        if admitted_kernel is not None and (
-            host_kernel_min is None
-            or parse_kernel_version(admitted_kernel)
-            > parse_kernel_version(host_kernel_min)
-        ):
-            host_kernel_min = admitted_kernel
+        host_kernel_min = _max_kernel_min(
+            derived.host_kernel_min, kwargs.get("host_kernel_min")
+        )
         if reason := s.host_kernel_reason(host_kernel_min):
             raise GcpBatchRefused(reason)
         return _SubmitShape(
@@ -3183,16 +3175,8 @@ class GcpBatchRunner:
                 logger.warning("task %s unreadable; default VM shape kept", digest)
                 read = False
                 continue
-            if (
-                task is not None
-                and task.host_kernel_min is not None
-                and (
-                    host_kernel_min is None
-                    or parse_kernel_version(task.host_kernel_min)
-                    > parse_kernel_version(host_kernel_min)
-                )
-            ):
-                host_kernel_min = task.host_kernel_min
+            if task is not None:
+                host_kernel_min = _max_kernel_min(host_kernel_min, task.host_kernel_min)
             if task is not None:
                 declared = DeclaredTask(
                     cpus=max(declared.cpus, task.cpus),
@@ -4767,6 +4751,19 @@ class _SubmitShape:
     need: LaunchNeed
     #: Whether `need` read every task file and image size, so it can be kept.
     need_read: bool = True
+
+
+def _max_kernel_min(first: str | None, second: object) -> str | None:
+    """Return the higher valid `MAJOR.MINOR` floor between *first* and *second*."""
+    try:
+        parsed = parse_host_kernel_min(second)
+    except InvalidHostKernelMin as exc:
+        raise GcpBatchRefused(str(exc)) from exc
+    if parsed is None:
+        return first
+    if first is None or parse_kernel_version(parsed) > parse_kernel_version(first):
+        return parsed
+    return first
 
 
 @dataclass(frozen=True)
