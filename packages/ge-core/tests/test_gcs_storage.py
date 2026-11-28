@@ -14,6 +14,7 @@ from email import policy
 from email.parser import BytesParser
 from http import HTTPStatus
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
@@ -40,7 +41,7 @@ from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.config import Settings, StorageBackend
 from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE
 from ge_core.layer_manifest import LayerEntry
-from ge_core.storage_stream import CorruptObject
+from ge_core.storage_stream import CorruptObject, drain
 
 BUCKET = "ticket-119-cas"
 PROJECT = "ticket-119-project"
@@ -1700,12 +1701,15 @@ async def test_blocking_calls_see_the_callers_context_variables() -> None:
 class PresenceBatchTransport(requests.Session):
     """Answer the real SDK's multipart wire requests without a cloud bucket."""
 
-    def __init__(self, *, statuses=None, omit=None, sizes=None) -> None:
+    def __init__(
+        self, *, statuses=None, omit=None, sizes=None, generations=None
+    ) -> None:
         """Use per-key statuses, optional size fields and an optional missing reply."""
         super().__init__()
         self.statuses = statuses or {}
         self.omit = omit
         self.sizes = sizes
+        self.generations = generations
         self.batches: list[list[str]] = []
 
     def send(self, request, **kwargs):
@@ -1727,6 +1731,8 @@ class PresenceBatchTransport(requests.Session):
             assert method == "GET"
             url = urlsplit(target)
             fields = "name" if self.sizes is None else "name,size"
+            if self.generations is not None:
+                fields = "name,size,generation"
             query = parse_qs(url.query)
             assert query["fields"] == [fields]
             assert "alt" not in query
@@ -1739,6 +1745,12 @@ class PresenceBatchTransport(requests.Session):
             payload = {"name": key} if status == 200 else {"error": {"message": key}}
             if status == 200 and self.sizes is not None and key in self.sizes:
                 payload["size"] = self.sizes[key]
+            if (
+                status == 200
+                and self.generations is not None
+                and key in self.generations
+            ):
+                payload["generation"] = self.generations[key]
             parts.extend(
                 (
                     "--presence-boundary",
@@ -1771,6 +1783,50 @@ def _presence_store(transport: PresenceBatchTransport):
 def _presence_digests() -> list[str]:
     """Generate more digests than one provider request can carry."""
     return [digest_of(str(index).encode()) for index in range(102)]
+
+
+async def test_object_generations_checks_exact_live_metadata() -> None:
+    """Return valid generations for the expected keys and sizes without a media read."""
+    digests = _presence_digests()
+    sizes = dict.fromkeys(digests, 8)
+    keys = [key_for(digest) for digest in digests]
+    generations = dict.fromkeys(keys, "42")
+    transport = PresenceBatchTransport(
+        sizes=dict.fromkeys(keys, "8"), generations=generations
+    )
+    adapter = _presence_store(transport)
+    assert await adapter.object_generations(sizes) == dict.fromkeys(digests, 42)
+    assert transport.batches == [keys[:100], keys[100:]]
+    generations[keys[-1]] = "0"
+    with pytest.raises(OSError, match="generation"):
+        await adapter.object_generations(sizes)
+
+
+def test_generation_reader_refuses_precondition_failure_without_retry() -> None:
+    """A replacement in the middle of a verified read cannot yield a proof."""
+    payload = b"abcdef"
+    adapter = _presence_store(PresenceBatchTransport())
+    with (
+        patch(
+            "google.cloud.storage.Blob.download_as_bytes",
+            side_effect=[b"abc", _precondition()],
+        ) as download,
+        pytest.raises(CorruptObject, match="generation"),
+    ):
+        drain(
+            adapter.open_generation_reader(
+                digest_of(payload),
+                expected_size=len(payload),
+                generation=42,
+                chunk_bytes=3,
+            )
+        )
+    assert download.call_count == 2
+    assert all(
+        call.kwargs["if_generation_match"] == 42 for call in download.call_args_list
+    )
+    assert all(call.kwargs["raw_download"] for call in download.call_args_list)
+    assert all(call.kwargs["retry"] is None for call in download.call_args_list)
 
 
 @pytest.mark.parametrize("missing", [False, True])

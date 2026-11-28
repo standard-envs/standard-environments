@@ -56,6 +56,8 @@ async def publish_sparse(
 ) -> ImportReport:
     """Validate authenticated task layers and stage each new digest once."""
     assert reuse.predecessor is not None
+    if manifest.apps:
+        raise _Refusal("sparse_apps_unsupported", kind="app")
     objects = {obj.digest: obj for obj in manifest.objects}
     base = {obj.digest: (obj.size_bytes, obj.kind) for obj in reuse.predecessor.objects}
     matching = {
@@ -172,10 +174,10 @@ async def publish_sparse(
             raw,
             digest,
             tuple(tasks),
-            # The registered resolver limits sparse reuse to app-free targets and bases.
             (),
             tuple(staged.values()),
             sparse=True,
+            carried_digests=frozenset(carried),
         )
     )
 

@@ -567,7 +567,7 @@ not evidence that the threat is controlled.
   trial identity.
 - Empty output, connection errors, missing judge evidence, invalid digests, and
   unreadable artifacts cannot become `scored`, `succeeded`, or a green lineage.
-- Sparse dataset publication binds carried objects to verified inventories and authenticated current references. Reads verify carried CAS bytes and exact size. The publisher checks presence and stored size for the complete target before a relational write and on sparse replay. A same-size change to an unopened carried object can escape this check. A full GCS duplicate put compares provider MD5 with the authored bytes or verifies a read when MD5 is unavailable. The checksum follow-up would record a checksum from verified bytes at publication and compare it with current provider metadata. Predecessor reuse stays off in deployments.
+- Sparse dataset publication binds carried objects to verified inventories and authenticated current references. It checks the presence and size of the complete inventory, then establishes SHA-256 integrity for every carried digest, including bodies semantic validation never opens. A GCS proof is keyed by CAS namespace, digest and immutable live generation, with verified size. Only a complete conditional read can establish the proof. A generation change while streaming refuses publication. Local storage is read and verified each time. This check trusts GCS immutability within a generation and the Postgres principals that can write proof rows. Predecessor reuse remains off in deployments.
 - Agent-produced artifacts cross into a fresh grader only through the declared,
   bounded, digest-verified allowlist.
 - Repository-declared preference artifacts remain untrusted retained evidence. The

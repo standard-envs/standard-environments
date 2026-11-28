@@ -1,0 +1,18 @@
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/agent4"
+  at: "2026-11-28T18:24:59.890368Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the generated-task validation and sharing passages. The threat-model change applies to registered sparse dataset publication. The rest of the note was outside this check."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/agent4"
+  at: "2026-11-28T18:25:01.539460Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the note for the dataset worker, queues and storage limits. The proof lookup and cold CAS reads run outside the publication locks and do not change trial capacity. The rest of the note was outside this check."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-11-28T18:25:02.836882Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked run submission CAS usage against the optional generation-aware storage port. Run submission continues to use the existing storage port. The rest of the note was outside this check."

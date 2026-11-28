@@ -454,6 +454,7 @@ class ValidatedDatasetImport:
     components: tuple[ValidatedComponentSnapshot, ...]
     objects: tuple[ValidatedObjectSnapshot, ...]
     sparse: bool = False
+    carried_digests: frozenset[str] = frozenset()
 
 
 class DatasetPublisher(Protocol):
