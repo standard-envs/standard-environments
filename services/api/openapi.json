@@ -600,17 +600,6 @@
             ],
             "title": "Observed At"
           },
-          "prefix": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Prefix"
-          },
           "provider_total": {
             "default": 0,
             "title": "Provider Total",

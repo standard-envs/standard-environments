@@ -199,8 +199,8 @@ that identity from model discovery through every compatible harness; Harbor
 receives only the job-scoped LiteLLM key.
 
 The API `model_catalogs.py` service supplies both agent and judge catalogs. It
-selects runnable credentials by provider. The five CLI rows (`codex`,
-`claude-code`, `agy`, `grok`, `cursor`; `CatalogSource.USER_LISTED`) are never listed in the API: it
+selects runnable credentials by provider. The six CLI rows (`codex`,
+`claude-code`, `agy`, `grok`, `cursor`, `muse`; `CatalogSource.USER_LISTED`) are never listed in the API: it
 reads the caller's stored list for the picked sign-in (`user_listed_catalog`). After provider I/O, it rechecks
 API-key credential health and removes catalog models if the credential was revoked.
 A caller that serves a row from elsewhere passes it in `exclude`, and that row is
@@ -267,7 +267,7 @@ consumer's start pass queued is stored; since 2026-11-17 no read queues one. Whe
 entry failed it reads that reason, or `listing` while the group has a request queued.
 A sign-in in the group's `unusable` reads `credential_unusable`, or `listing` while
 the group is queued, and the group's other sign-ins read its list. `claude-code`,
-`grok-build`, `cursor-cli` and the five direct API-key rows (`openai`, `anthropic`,
+`grok-build`, `cursor-cli`, `muse-code` (since 2026-11-28) and the five direct API-key rows (`openai`, `anthropic`,
 `google`, `deepseek`, `cheaperinference`; `openrouter` uses the shared `platform_catalogs`
 row) keep one unversioned (`*`) list per group, and registering or replacing a
 gateway-only key (`cheaperinference`, `deepseek`) stores its validated catalog at `*`
@@ -911,8 +911,9 @@ Not covered yet: an `XAI_API_KEY` credential kind, a grok judge, and a mid-run r
 muse-code runs on a Meta API key or, since 2026-11-21, a `muse login` sign-in, through
 the `muse` provider row (`meta/` model prefix, credential provider `meta`, kinds
 `oauth_subscription` and `api_key`, run surface only). The row's `access_mode` stays
-`api_key`: its catalog is shape-admitted, so the catalog branches that read the mode
-skip it, and `_is_own_key_row` needs a row with no harness. The roster offers both
+`api_key`: `build_model_catalog_service` skips a `USER_LISTED` row before it reads the
+mode, `credential_scope` holds the row's preferred runnable credential of either kind,
+and `_is_own_key_row` needs a row with no harness. The roster offers both
 kinds by reading them off this row: `_credential_kinds` in `harbor_roster.py` takes
 every harness's kinds from its provider row, and a harness with no row gets an API key
 only. A key reaches the run as
@@ -921,18 +922,32 @@ only. A key reaches the run as
 `MUSE_CODE_BASE_URL`, so the CLI reaches its native endpoint (no base-URL override).
 Harbor seeds the file only without a key (harbor-patches#106), just before the CLI runs,
 and removes it once the CLI ends, so the verifier cannot read it (harbor-patches#107,
-[harbor-fork-chain.md](harbor-fork-chain.md)). The model is free text, admitted by shape
-(`is_muse_model_id`), with no catalog to list. The agent card shows the provider prefix
-and a text field: a typed name is sent once as `meta/<slug>`, an empty field omits the
-model so Muse runs its own default, and the page shows a refusal from admission
-without checking the shape itself. Run setup, the benchmark launcher and
-Settings plugins share that card. Target selection and the launch refusal in
-Run setup both call `nativeCatalogOffers`, so a name one accepts the other
-accepts. Run again replays the stored group and has no model field. The launch
-options are `reasoning_effort` and
-`max_model_steps`. The gateway route stays blocked: no retained smoke run proves
-`MUSE_CODE_BASE_URL`, and shape-admitted rows are kept off the OpenRouter gateway
-catalog path.
+[harbor-fork-chain.md](harbor-fork-chain.md)). Since 2026-11-28 the model list is the
+one `muse` itself reads, `GET https://api.meta.ai/muse-code/models` (`MuseModelsCatalog`,
+listing kind `models_api` like grok-build's). Each credential keeps its own unversioned
+list (`per_credential`), because Meta grants models per account, and admission checks the
+launching credential's list. A key is sent as the bearer. A sign-in sends its `providers.meta.api_key`, because
+that endpoint answers 401 to the sign-in's `access_token`. A sign-in with no
+`api_key` lists as `credential_unusable` without a request. Each request carries
+`x-client-id: tbh:exec`, as `muse exec` does. The body lists every Meta model with its
+`metadata["muse-code"]`; the row keeps the ones the CLI's picker shows (not hidden,
+tool-calling, text output, not a `-contributor` twin): muse-ember-1.0, muse-wonder-1.0,
+muse-spark-1.3 and muse-spark-1.2 on 2026-11-28 (fixture
+`meta-muse-code-models-2026-11-28.json`). A model's efforts are its listed `variants`
+that `MUSE_CODE_EFFORT_VALUES` holds (Meta's `max` is dropped: the CLI takes it, but
+Harbor's `MuseCodeOptions.reasoning_effort` refuses it), its default effort is
+`options.reasoningEffort`, and its context length is `limit.context`. The agent card
+lists the stored models under `meta/` like any listed harness, with no model until the
+sweep stores a list. Admission refuses a `meta/<slug>` the launching credential's
+stored list does not hold (`_listed_for_admission`). A launch that names no model runs
+the CLI's default, as it does on every harness. Until 2026-11-28 the model was free text
+admitted by shape (`CatalogSource.SHAPE_ADMITTED`, a `prefix` on the roster's catalog and
+a text field on the card); that source, the `prefix` field and the text field are
+removed. The launch options are `reasoning_effort` and `max_model_steps`; since
+2026-11-28 the row binds `reasoning_effort → efforts` (`effort_agent_kwarg`), as codex's
+and grok-build's do, so a launch takes only an effort the picked model lists (`ultra`,
+a CLI level no listed model has, is refused). The gateway route stays blocked: no retained
+smoke run proves `MUSE_CODE_BASE_URL` (`gateway_blocker` in `provider_support.py`).
 
 Muse Code's installer is not pinned: Harbor pipes `https://dev.meta.ai/install.sh`
 into `bash`, Meta's installer takes no version, and Harbor refuses a version pin for the

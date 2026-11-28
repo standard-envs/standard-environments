@@ -328,25 +328,6 @@ def _deferred_catalog(definition: NativeAgentDefinition) -> AgentModelCatalogRea
     return AgentModelCatalogRead(state=definition.model_catalog_state, choices=[])
 
 
-def _with_shape_prefix(
-    catalog: AgentModelCatalogRead,
-    catalogs: ModelCatalogService,
-    harness: str,
-    credential: UserCredential | None,
-) -> AgentModelCatalogRead:
-    """Attach the shape-admitted prefix when this credential is that row's."""
-    row = catalogs.provider_for_harness(harness)
-    if (
-        row is None
-        or row.catalog_source is not CatalogSource.SHAPE_ADMITTED
-        or credential is None
-        or credential.provider is not row.credential_provider
-        or not row.harbor_model_prefix
-    ):
-        return catalog
-    return catalog.model_copy(update={"prefix": row.harbor_model_prefix})
-
-
 def _unread_catalogs(
     catalogs: ModelCatalogService, *, only: str | None, include_models: bool
 ) -> frozenset[str]:
@@ -438,12 +419,7 @@ async def _native_catalog_for(
         return AgentModelCatalogRead(
             state=ModelCatalogState.CREDENTIAL_DERIVED, choices=list(static.choices)
         )
-    return _with_shape_prefix(
-        AgentModelCatalogRead(state=definition.model_catalog_state, choices=[]),
-        catalogs,
-        definition.name,
-        selected,
-    )
+    return AgentModelCatalogRead(state=definition.model_catalog_state, choices=[])
 
 
 def _compaction_facts(harness: str) -> dict[str, Any]:
@@ -650,14 +626,7 @@ async def list_agent_roster(
                 # Review finding shown invalid: as on main, a choice is offered from its
                 # pre-await check, and a revocation during the read only blanks its list
                 # (selected_account_catalog); a deferred choice has no list to blank.
-                choice_catalogs.append(
-                    _with_shape_prefix(
-                        _deferred_catalog(definition),
-                        catalogs,
-                        definition.name,
-                        credential,
-                    )
-                )
+                choice_catalogs.append(_deferred_catalog(definition))
                 continue
             if (
                 openrouter_path
@@ -991,12 +960,7 @@ async def list_agent_roster(
 
         if not include_models:
             # The verdict above is final; the lists behind it load on pick.
-            model_catalog = _with_shape_prefix(
-                _deferred_catalog(definition),
-                catalogs,
-                definition.name,
-                runnable_selected,
-            )
+            model_catalog = _deferred_catalog(definition)
             gateway_models, self_hosted_models, model_routes = None, None, []
         rows.append(
             AgentRosterRead(

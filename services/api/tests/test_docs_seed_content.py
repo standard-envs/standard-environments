@@ -755,15 +755,21 @@ def test_review_guide_says_the_placeholder_is_hidden():
     assert "refused for every identity" in text
 
 
-def test_run_setup_describes_the_free_text_model_field():
-    """The run-setup guide names the free-text field and its empty default."""
-    text = _inline(_block("run-setup", "run-setup-agent-p")["content"])
-    assert "text field beside the provider's prefix" in text
-    assert "empty field runs the harness's own default model" in text
-    assert "Run setup, the benchmark launcher and Settings plugins" in text
-    assert "saved Meta credential" in text
-    assert "starts with a lowercase letter or digit" in text
-    assert "refuses a name containing sk-" in text
+def test_guides_describe_muse_code_s_stored_model_list():
+    """Run setup says Muse Code lists muse's own models and refuses unlisted ones;
+    the Credentials guide says a sign-in lists with the api_key its file holds."""
+    run_setup = _inline(_block("run-setup", "run-setup-agent-p")["content"])
+    assert "Muse Code lists the models muse itself offers" in run_setup
+    assert "without Meta's -contributor copies" in run_setup
+    assert "refuses a meta/ model the launching credential's list does not" in run_setup
+    assert "text field" not in run_setup
+    credentials = _inline(
+        _block("settings-credentials", "settings-credentials-add-a-credential-p-2")[
+            "content"
+        ]
+    )
+    assert "listed with the file's providers.meta.api_key" in credentials
+    assert "a file without one still saves but lists no models" in credentials
 
 
 def test_run_setup_explains_comparisons_without_live_releases():

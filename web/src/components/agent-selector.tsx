@@ -31,8 +31,6 @@ import {
   agentForCredential,
   credentialChoicesCap,
   firstSelectableNativeModel,
-  freeTextModelId,
-  freeTextSlug,
   byokRouteLabel,
   isByokRoute,
   nativeListIsFresh,
@@ -2067,49 +2065,6 @@ export function AgentSelector({
                         <SelfHostedOptions agent={agent} endpoints={endpoints} sourceKey={selfHostedOnly} />
                       )}
                     </select>
-                    <LaunchOptionControls
-                      agent={agent}
-                      target={target}
-                      onChange={(next) =>
-                        onTargetsChange(
-                          targets.map((item, itemIndex) =>
-                            itemIndex === index ? next : item,
-                          ),
-                        )
-                      }
-                    />
-                  </>
-                ) : showNativeRows &&
-                  agent.modelCatalog.prefix &&
-                  agent.modelCatalog.choices.length === 0 ? (
-                  <>
-                    <label htmlFor={`target-${index}-model`} className="sr-only">
-                      {target.harness} model
-                    </label>
-                    <span className="flex min-w-0 items-center gap-1">
-                      <span className="font-mono text-xs text-muted">
-                        {agent.modelCatalog.prefix}/
-                      </span>
-                      <input
-                        id={`target-${index}-model`}
-                        aria-label={`${target.harness} model`}
-                        className="h-7 min-w-0 max-w-[330px] flex-1 rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-text"
-                        value={freeTextSlug(agent.modelCatalog.prefix, target.providerModelId)}
-                        // Review finding shown invalid: the id comes from `freeTextModelId`, which has
-                        // a docstring; this inline arrow matches the file's other handlers.
-                        onChange={(event) => {
-                          const providerModelId = freeTextModelId(
-                            agent.modelCatalog.prefix ?? "",
-                            event.target.value,
-                          );
-                          onTargetsChange(
-                            targets.map((item, itemIndex) =>
-                              itemIndex === index ? { ...item, providerModelId } : item,
-                            ),
-                          );
-                        }}
-                      />
-                    </span>
                     <LaunchOptionControls
                       agent={agent}
                       target={target}

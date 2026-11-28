@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0012: Users' CLI Model Lists Are Listed on the Main VM and Stored"
-description: "codex, claude-code, agy and cursor model lists come from each user's own sign-in and are stored per user; the main VM lists for Cloud SQL, and an isolated development database uses its own worker."
+description: "codex, claude-code, agy, cursor, grok and muse model lists come from each user's own sign-in and are stored per user; the main VM lists for Cloud SQL, and an isolated development database uses its own worker."
 resource: "packages/ge-core/src/ge_core/cli_listing.py"
 tags:
   - adr
@@ -239,8 +239,10 @@ keeps no state on its host and Harbor already installs the picked release per tr
    with no list of its own reads the group's newest list, named by its release;
    Harbor installs the picked release in the trial container. A `models_api` row
    lists each group through its provider's HTTP catalog instead of a CLI: claude-code
-   through Anthropic's models API and grok-build through the Grok chat proxy's
-   `/v1/models`, including `context_windows`. Five direct API-key rows (`openai`,
+   through Anthropic's models API, grok-build through the Grok chat proxy's
+   `/v1/models`, including `context_windows`, and muse-code (since 2026-11-28) through
+   Meta's `/muse-code/models`, with a sign-in's `providers.meta.api_key` as the bearer,
+   each list stored at `*`. Five direct API-key rows (`openai`,
    `anthropic`, `google`, `deepseek`, `cheaperinference`) list under their catalog id
    at version `*`, retaining optional price, modality, parameter and provider fields.
    OpenRouter uses its shared `platform_catalogs` row, not a per-user row.
