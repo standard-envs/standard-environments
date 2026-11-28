@@ -99,8 +99,9 @@ The Tasks and Custom benchmarks guides name the persistent Update fork action. T
 describes the current-fork preview and the Custom benchmarks guide locates the row menu action.
 Both guides explain how to retry a failed Prompts listing after an Edit-to-View downgrade.
 The Admin settings guide's Dataset imports paragraph says a run keeps the result it finishes with and that
-cancelling a finished import is refused, and that a failed start may still be running, showing failed or running
-until it finishes (`dataset-loading-pipeline.md`).
+cancelling a finished import is refused, that a start which reported an error may still run (shown queued, then
+running) and a cancel stops it even before it starts, and that a refused start shows failed and never runs
+(`dataset-loading-pipeline.md`).
 `test_docs_seed.py` holds the import and update tests. `test_docs_seed_content.py` holds the checks of what
 the guides say and runs without the database. It checks the Round row, that the roles table has one row for each
 `Role`, every row of the readers table and the words of its rule (the audience rows widest first, the reverse of

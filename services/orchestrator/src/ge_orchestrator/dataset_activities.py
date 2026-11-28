@@ -774,6 +774,17 @@ class DatasetActivities:
             code = "admission_receipt:digest_mismatch"
             raise ApplicationError(code, type=code, non_retryable=True)
 
+    @activity.defn(name="dataset_cancel_requested")
+    async def cancel_requested(self, request: DatasetWorkflowInput) -> bool:
+        """Whether the run's row holds a cancel, read before its first stage runs."""
+        async with session_scope(self._settings) as session:
+            status = await session.scalar(
+                sa.select(DatasetPipelineRun.status).where(
+                    DatasetPipelineRun.run_id == UUID(request.run_id)
+                )
+            )
+        return status == "cancel_requested"
+
     @activity.defn(name="dataset_prepare")
     @_pulsed
     async def prepare(self, request: DatasetWorkflowInput) -> int:
@@ -1352,6 +1363,7 @@ class DatasetActivities:
     def all(self) -> list[Callable[..., object]]:
         return [
             self.catalog_sync,
+            self.cancel_requested,
             self.prepare,
             self.convert,
             self.curate,
