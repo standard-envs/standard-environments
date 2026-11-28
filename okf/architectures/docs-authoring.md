@@ -213,7 +213,7 @@ links the CLI guide's Set up before its first one, because `se` is not published
 where it comes from; `test_docs_seed_content.py` checks this for every guide (a block before the first command that links
 `/docs/cli` and says Set up), so a new one that runs `se` needs the link. The CLI guide's Set up says those bare `se`
 commands are `uv run se` from the checkout, or `se` once its `.venv` is activated (issue #1658).
-The Admin settings guide's Dataset imports section describes operator-enabled predecessor reuse and the presence check required before publication.
+The Admin settings guide's Dataset imports section says when a registered import reuses an earlier release, which imports are validated in full, the checks made before publication and the codes a refusal carries.
 
 The API keys guide's Call models section (`settings-api-keys-call-models`) gives the gateway
 address, header, model and level, one `curl` per protocol and each refusal. Its examples name
