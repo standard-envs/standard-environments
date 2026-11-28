@@ -1,0 +1,7 @@
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/fix-t51-web-gate"
+  at: "2026-11-28T09:49:43.607658Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for vitest, jsdom, server-only and worker: the only worker hits name worker checkouts and mise run worker, and the test passages name tests, not the vitest config. The note was not re-read."
+  details: "Dependency-only (web test workers, 2026-11-28): web/vitest.config.mts limits vitest to 16 workers; no WorkOS setup step changes."
