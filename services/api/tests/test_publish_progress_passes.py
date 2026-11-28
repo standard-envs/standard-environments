@@ -179,6 +179,27 @@ async def test_a_dry_run_ends_after_the_snapshot_pass(
     ]
 
 
+async def test_a_replay_logs_the_import_passes_and_uploads_nothing(
+    canonical_app_fixture: CanonicalFixture,
+    publisher_factory: PublisherFactory,
+    ended: Callable[[], list[tuple[str, ...]]],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An identical second publication logs no upload or declared-object pass."""
+    publisher = publisher_factory(valid_storage())
+    assert (await _import(canonical_app_fixture, publisher)).status == "accepted"
+    caplog.clear()
+
+    report = await _import(canonical_app_fixture, publisher)
+
+    assert report.status == "duplicate"
+    assert [(stage, state) for stage, state, *_ in ended()] == [
+        ("import_object_check", "done"),
+        ("import_snapshot", "done"),
+        ("import_object_copy", "done"),
+    ]
+
+
 class _RaisingSink(logging.Handler):
     """A log handler that raises on every line holding `marker`."""
 

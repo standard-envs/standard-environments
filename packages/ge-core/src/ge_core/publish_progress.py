@@ -89,6 +89,7 @@ def label_run(run_id: str) -> None:
     _run.set(run_id)
 
 
+# `stage` stays a `str` because the pass tests assert the name each call site logs.
 def start_pass(
     stage: str, dataset: str, *, files: int | None = None, tasks: int | None = None
 ) -> None:
