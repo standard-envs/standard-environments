@@ -323,8 +323,8 @@ async def _save_comparisons(session, benchmark, definitions: list[dict]) -> None
 
 
 async def _save_through_route(client, benchmark, definitions: list[dict]) -> None:
-    """Replace the benchmark's saved groups through the editor's save route, so each
-    row is stored the way the save writes it."""
+    """Replace the benchmark's saved groups through the leaderboard groups save route,
+    so each row is stored the way the save writes it."""
     url = f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/groups"
     settings = await client.get(url, headers=as_user(OWNER))
     assert settings.status_code == 200, settings.text
@@ -339,7 +339,7 @@ async def _save_through_route(client, benchmark, definitions: list[dict]) -> Non
 async def _remove_member(
     client, benchmark_id: UUID, member_ids: list[UUID], removed_id: UUID
 ) -> None:
-    """Drop one member through the owner's member-order route, as an owner does."""
+    """Drop one member through the owner's member-order route."""
     response = await client.put(
         f"/custom-benchmarks/{benchmark_id}/tasks",
         headers=as_user(OWNER),
@@ -410,11 +410,13 @@ async def test_a_filtered_stored_read_ignores_another_groups_score_state(
     benchmark_id = benchmark.benchmark_id
     first_id, second_id = first.group_id, second.group_id
     queued_org, queued_name = tasks[0].org, tasks[0].name
-    # Plain ids, read before the expire below, so the removal never lazy-loads a task.
+    # Plain ids, read before session.expire_all() below, so the removal never
+    # lazy-loads a task.
     member_ids = [task.task_id for task in tasks]
     removed_id = tasks[0].task_id
     page = SimpleNamespace(benchmark_id=benchmark_id)
-    # A reader right after the save sees the loud group's mark before a rebuild.
+    # A reader right after the save sees the loud group's board marked as
+    # updating before a rebuild.
     session.info["score_projector"] = False  # the harness's drain is no part of a read
     early = await _rounds(client, page, group_id=str(first_id))
     assert early.status_code == 200, early.text
@@ -429,8 +431,8 @@ async def test_a_filtered_stored_read_ignores_another_groups_score_state(
     await _remove_member(client, benchmark_id, member_ids, removed_id)
     await rebuild_benchmark(worker_sessions(session), benchmark_id)
     session.expire_all()
-    # The built row sits at the loud group's partition id, a digest of its group id, not
-    # at ""; the removal leaves one blank row, so the lookup reads every partition.
+    # The built row sits at the loud group's partition id, a digest of its group id,
+    # not at "". The removal leaves one blank row, so the lookup reads every partition.
     after = await _group_rows(session, benchmark_id, loud_id)
     assert [list(row.run_group_ids) for row in after] == [[]]
     assert [row.partition_id for row in after] == [""]
