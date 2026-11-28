@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
@@ -13,13 +14,14 @@ from test_custom_benchmark_rounds_api import ADMIN, STRANGER, _slot_revision
 from test_custom_benchmark_rounds_api import _benchmark as _custom_benchmark
 from test_custom_benchmark_rounds_api import _group as _custom_group
 from test_group_void_rerun import _shared_job, _slots
-from test_plugin_inputs import RUN_ANALYSIS, _reads
-from test_trial_artifacts_api import _task
+from test_plugin_inputs import RUN_ANALYSIS, _reads, _responses
+from test_trial_artifacts_api import _task, _write_output_archive
 
 from ge_api import plugin_inputs
 from ge_api.analysis_targets import AnalysisTarget
 from ge_api.db.tables import (
     DraftRevisionRun,
+    JobProviderPhase,
     JobSubmission,
     RunGroupJob,
     RunGroupSummary,
@@ -33,6 +35,7 @@ from ge_api.services.benchmark_access import shared_group
 from ge_api.services.run_group_visibility import _hidden_trial_ids
 from ge_api.services.visibility import trial_visible_to
 from ge_api.testing import as_user, drain_group_asks
+from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
@@ -285,3 +288,157 @@ async def test_shared_group_rejects_non_admin_principal_with_benchmark_id() -> N
             Principal(user_id=STRANGER, role=Role.CONTRIBUTOR),
             benchmark_id=uuid4(),
         )
+
+
+@pytest.mark.parametrize(
+    "returned_fork", [False, True], ids=["direct", "returned-fork"]
+)
+async def test_trialless_newer_version_regrade_visibility_change_asks_worker(
+    session, users, returned_fork: bool
+) -> None:
+    """Trial-less newer-version regrade wakes asks on its version change."""
+    _, group, v1_task = await _public_benchmark(session)
+    v2_task = await _task(
+        session,
+        name=f"{v1_task.name}-v2",
+        visibility=TaskVisibility.BENCHMARK,
+    )
+    changed_task = v2_task
+    if returned_fork:
+        changed_task = await _task(
+            session, name="returned-parent-v2", visibility=TaskVisibility.BENCHMARK
+        )
+        session.add(
+            TaskRunReturn(
+                fork_task_id=v2_task.task_id,
+                fork_digest=v2_task.digest,
+                parent_task_id=changed_task.task_id,
+                parent_org=changed_task.org,
+                parent_name=changed_task.name,
+                parent_version=changed_task.version,
+            )
+        )
+    job = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        submitted_by=USER,
+        task_id=v2_task.task_id,
+        status=RunStatus.RUNNING,
+        harbor_job_config={},
+    )
+    session.add(job)
+    await session.flush()
+    session.add(
+        RunGroupJob(group_id=group.group_id, task_id=v1_task.task_id, job_id=job.job_id)
+    )
+    await _slots(session, group, v1_task, job, 1)
+    await drain_group_asks(session)
+    asks = (
+        sa.select(sa.func.count())
+        .select_from(RunGroupSummaryAsk)
+        .where(RunGroupSummaryAsk.group_id == group.group_id)
+    )
+    assert await session.scalar(asks) == 0
+    changed_task.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+    assert await session.scalar(asks) == 1
+
+
+async def test_analyze_records_owner_group_after_purge_and_excludes_purged_job(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """Owner's purged failed job allows Analyze and leaves no files or entries."""
+    benchmark, (kept_task, purged_task) = await _custom_benchmark(session, count=2)
+    benchmark.visibility = "public"
+    benchmark.published_at = datetime.now(UTC)
+    benchmark.published_by = ADMIN
+    for task in (kept_task, purged_task):
+        task.visibility = TaskVisibility.BENCHMARK
+    group = await _custom_group(
+        session, benchmark, [kept_task, purged_task], submitted_by=USER, attempts=1
+    )
+    kept_job, (kept_trial,), _, _ = await _shared_job(
+        session, group, kept_task, rewards=(1.0,), voids=0
+    )
+    purged_job, (purged_trial,), _, _ = await _shared_job(
+        session, group, purged_task, rewards=(0.0,), voids=0
+    )
+    purged_job.status = RunStatus.FAILED
+    purged_job.purged_at = datetime.now(UTC)
+    lane_bucket = LocalFileStorage(tmp_path / "lane-bucket")
+    for label, job, trial in (
+        ("kept", kept_job, kept_trial),
+        ("purged", purged_job, purged_trial),
+    ):
+        tree_root = tmp_path / label / "grader" / "jobs" / str(job.job_id)
+        _write_output_archive(tree_root / trial.trial_name)
+        (tree_root / trial.trial_name / "result.json").write_text('{"score": 1}')
+        shipped = await lane_bucket.put_dir_layered(tree_root.parent.parent)
+        job.environment = "gcpbatch"
+        job.output_dir = str(tree_root)
+        trial.trial_dir_path = str(tree_root / trial.trial_name)
+        session.add(
+            JobProviderPhase(
+                job_id=job.job_id,
+                phase="grader",
+                provider="gcpbatch",
+                external_job_name=f"ge-grader-{label}",
+                output_digest=shipped.digest,
+            )
+        )
+    await session.commit()
+
+    async def lane_outputs(job, phase: str):
+        """Serve each job's shipped archive from the temporary local bucket."""
+        return lane_bucket
+
+    api_app.state.lane_output_storage = lane_outputs
+    reads = _reads(api_app, lane_outputs)
+    viewer = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+    target = AnalysisTargetSpec(kind=AnalysisTarget.RUN_GROUP, group_id=group.group_id)
+    responses: dict = {}
+    entries = await plugin_inputs.record_inputs(
+        session, reads, viewer, target, RUN_ANALYSIS, seen=responses
+    )
+    recorded = await _responses(reads.services.storage, entries)
+    assert f"/run-groups/{group.group_id}" in recorded
+    lineage_items = recorded[f"/run-groups/{group.group_id}/lineage"]["items"]
+    assert [row["job_id"] for row in lineage_items] == [str(kept_job.job_id)]
+    assert f"/jobs/{kept_job.job_id}" in recorded
+    assert f"/jobs/{purged_job.job_id}" not in recorded
+    assert f"/trials/{kept_trial.trial_id}" in recorded
+    assert f"/trials/{purged_trial.trial_id}" not in recorded
+    assert any(e.path.startswith(f"files/{kept_trial.trial_id}/") for e in entries)
+    assert not any(
+        e.path.startswith(f"files/{purged_trial.trial_id}/") for e in entries
+    )
+
+
+async def test_analyze_refuses_owner_group_holding_foreign_private_trial(
+    session, users, api_app, monkeypatch
+) -> None:
+    """Owner Analyze still refuses a group holding another user's private trial."""
+    _, group, task = await _public_benchmark(session, attempts=1)
+    _, (trial,), _, _ = await _shared_job(session, group, task, rewards=(0.8,), voids=0)
+    trial.owner_only = True
+    trial.submitted_by = users["lab"]
+    await session.flush()
+
+    async def no_lane_outputs(job, phase: str):
+        """Refusal fires before any job artifacts are staged."""
+        return None
+
+    reads = _reads(api_app, no_lane_outputs)
+    publish = AsyncMock(wraps=reads.services.storage.put_bytes)
+    monkeypatch.setattr(reads.services.storage, "put_bytes", publish)
+    owner = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+    target = AnalysisTargetSpec(kind=AnalysisTarget.RUN_GROUP, group_id=group.group_id)
+    responses: dict = {}
+
+    with pytest.raises(ValueError, match="has withheld trial data"):
+        await plugin_inputs.record_inputs(
+            session, reads, owner, target, RUN_ANALYSIS, seen=responses
+        )
+
+    assert responses == {}
+    publish.assert_not_awaited()

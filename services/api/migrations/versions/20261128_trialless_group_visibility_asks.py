@@ -40,13 +40,17 @@ WHERE returned.parent_task_id = task_key
 _HAS_NO_TRIAL = "NOT EXISTS (SELECT 1 FROM trials t WHERE t.job_id = e.job_id)"
 _TRIALLESS_GROUPS = f"""
 SELECT e.group_id FROM run_group_attempt_executions e
-WHERE e.task_id IN (
-    SELECT task_key
-    UNION
-    SELECT returned.fork_task_id FROM task_run_returns returned
-    WHERE returned.parent_task_id = task_key
-)
-AND {_HAS_NO_TRIAL}
+JOIN job_submissions j ON j.job_id = e.job_id
+WHERE {_HAS_NO_TRIAL}
+  AND (
+    e.task_id = task_key
+    OR j.task_id = task_key
+    OR EXISTS (
+        SELECT 1 FROM task_run_returns returned
+        WHERE returned.parent_task_id = task_key
+          AND (returned.fork_task_id = e.task_id OR returned.fork_task_id = j.task_id)
+    )
+  )
 """
 
 

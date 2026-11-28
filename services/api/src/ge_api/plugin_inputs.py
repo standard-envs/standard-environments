@@ -30,6 +30,7 @@ from ge_api.db.tables import (
     AnalysisSource,
     AnalysisTrial,
     JobSubmission,
+    RunGroup,
     User,
 )
 
@@ -55,6 +56,7 @@ from ge_api.services.cli_evidence_storage import build_private_evidence_storage
 from ge_api.services.human_review_results import trial_preferences
 from ge_api.services.improvement_issues import issue_context
 from ge_api.services.job_logs import lane_output_storage_for, live_relay_store_for
+from ge_api.services.run_group_visibility import submitter_evidence_readable_for_retry
 from ge_api.services.run_outputs import LaneOutputStorage, LiveRelayStore
 from ge_api.services.trial_artifacts import (
     AGENT_PHASE,
@@ -259,7 +261,11 @@ class _Recorder:
         )
         if group is None:
             return []
-        if not group["trial_data_visible"]:
+        group_row = await s.get(RunGroup, group_id)
+        if not group["trial_data_visible"] and (
+            group_row is None
+            or not await submitter_evidence_readable_for_retry(s, group_row, p)
+        ):
             raise ValueError(
                 f"run group {group_id} has withheld trial data for this reader"
             )
@@ -279,9 +285,23 @@ class _Recorder:
             cursor = page.get("next_cursor")
             if not cursor:
                 break
+        purged_job_ids: set[str] = set()
+        if candidate_job_ids := {UUID(str(row["job_id"])) for row in items}:
+            purged_job_ids = {
+                str(job_id)
+                for job_id in await s.scalars(
+                    sa.select(JobSubmission.job_id).where(
+                        JobSubmission.job_id.in_(candidate_job_ids),
+                        JobSubmission.purged_at.is_not(None),
+                    )
+                )
+            }
+        if purged_job_ids:
+            items = [row for row in items if str(row["job_id"]) not in purged_job_ids]
         self.responses[f"/run-groups/{group_id}/lineage"] = {
             **page,
             "items": items,
+            "total": len(items) if purged_job_ids else page["total"],
             "next_cursor": None,
         }
         return [str(row["job_id"]) for row in items]

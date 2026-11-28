@@ -194,6 +194,11 @@ async def _hidden_job_group_ids(
     if not group_ids:
         return set()
     jobs = _trialless_jobs(group_ids=group_ids)
+    if (
+        await session.scalar(sa.select(sa.literal(1)).select_from(jobs).limit(1))
+        is None
+    ):
+        return set()
     return set(
         await session.scalars(_hidden_jobs(jobs, _job_visible(principal)).distinct())
     )

@@ -128,10 +128,10 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
       queryFn: ({ signal }: { signal: AbortSignal }) => fetchRunGroup(groupId, signal),
     })),
   });
-  // A followed group re-reads on its own changes until it settles.
+  // A followed group re-reads on its own changes until it visibly settles.
   useLiveSubjects(offPage.filter((_, index) => {
     const group = followed[index]?.data;
-    return group === undefined || groupActive(group);
+    return group === undefined || !group.trialDataVisible || groupActive(group);
   }).map((groupId) => liveSubject.runGroup(groupId)), ["run-group", devUserId]);
   const refresh = useCallback(() => {
     const filters: QueryFilters[] = [
@@ -148,7 +148,10 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
   useEffect(() => {
     const items = groups.data?.items;
     if (!items) return;
-    const active = new Set(items.filter(groupActive).map((group) => group.groupId));
+    const active = new Set(items.filter(
+      /** Keep withheld rows followed until their settled result becomes visible. */
+      (group) => !group.trialDataVisible || groupActive(group),
+    ).map(/** Keep the listed group ID across refreshes. */ (group) => group.groupId));
     const inactive = new Set(items.filter(
       /** A withheld result cannot tell whether the group settled. */
       (group) => group.trialDataVisible && !groupActive(group),

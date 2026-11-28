@@ -54,10 +54,14 @@ The unit of analysis is one problem by one configuration: a problem is the tasks
 
 ## An in-app run
 
-Run-group fetch checks the lineage visibility marker on every page, both in the standalone
-REST read and when replaying staged inputs. A withheld page stops the analysis before it
-writes an index. The recorder stops staging if the group detail or any lineage page
-is withheld, so earlier pages from that target never enter the staged inputs.
+Run-group fetch (`_lineage_checked`) verifies the lineage visibility marker on every page, both in the standalone
+REST read and when replaying staged inputs (trusting explicit `lineage.trial_data_visible: true` over
+a submitter-purged group's `trial_data_visible: false`, while still refusing legacy recordings lacking
+the lineage marker). A withheld page stops the analysis before it writes an index. The recorder
+(`_Recorder.group`) authorizes withheld groups via `submitter_evidence_readable_for_retry` so a
+submitter's purged failed job does not block Analyze (while foreign private trials still refuse),
+leaves purged jobs out of the recorded lineage and staged jobs/trials/files, and stops staging if
+any lineage page is withheld so earlier pages never enter staged inputs.
 
 1. **Launch.** `POST /analyses/launch` (`plugin_runs.launch_plugin_run`) applies the admin's launch setting, resolves the target as the caller (refused with the target's 404 when it reads a trial the caller cannot open, and the row stamped `owner_only` by `target_owner_only` when an input is private evidence, as the run-group and jobs analysis paragraph under "Community benchmark leaderboard" in `okf/architectures/run-outcome-classification.md` describes; 2026-11-28), checks the credential and model the launch runs on (see Whose credential a run uses), and inserts a queued `analyses` row with the pick copied onto it. No job, trial or lane is created. The caller's run on the same target still queued is returned instead: an advisory lock per plugin, caller and target serializes two launches, and `_active_launch` row-locks only the run it returns, reading it again under that lock (one that has left the match is passed over), so a probe's rejection can cancel the caller's other queued runs at once.
 2. **Workflow.** The control worker's dispatcher starts `PluginRunWorkflow` (`plugin-run/<analysis_id>`) for rows its own deployment launched. Its waits hold no timer: the job's end reaches `ge-run-events`, sets `analyses.look_at`, and a `wake` signal moves the workflow (PR #1300). The worker's one batched reconcile (`mark_cloud_run_looks`, every `reconcile_interval_seconds`, 300 s by default) sets the look for a run whose end event was missed or whose execution vanished.

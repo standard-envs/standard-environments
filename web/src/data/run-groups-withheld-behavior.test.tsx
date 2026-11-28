@@ -14,8 +14,64 @@ import { useRunGroups } from "./run-groups-hooks";
 import { apiUrl } from "./test-support";
 
 const VIEWER = "dev-contributor";
+const OTHER = "someone-else";
 const SOURCE = { kind: "custom", id: "5d0c1e2f-0000-4000-8000-00000000c0de" } as const;
 const SUBJECT = `run_group:${GROUP_ID}`;
+
+/** One lineage page fixture matching `RunGroupLineagePage`. */
+function lineagePage(overrides: Readonly<Record<string, unknown>> = {}) {
+  return {
+    items: [
+      {
+        slot_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+        task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+        task_ordinal: 0,
+        target_ordinal: 0,
+        sample_ordinal: 0,
+        attempt_number: 1,
+        job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+        job_task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+        predecessor_job_id: null,
+        status: "failed",
+        reason_code: "provider_error",
+        failure_reason: null,
+        operator_retry_reason: "provider_error",
+        next_attempt_at: null,
+        automatic_retry_decision: null,
+        automatic_retry_state: null,
+        automatic_retry_error: null,
+        automatic_retry_evaluated_at: null,
+        is_current: true,
+        job_outcomes: { scored: 0, void: 0, unscored: 0 },
+        void_trials: [],
+        job_slot_count: 1,
+      },
+    ],
+    total: 1,
+    limit: 50,
+    next_cursor: null,
+    trial_data_visible: true,
+    ...overrides,
+  };
+}
+
+/** One retry-state fixture matching `RunGroupOperatorRetryState`. */
+function retryStateWire(overrides: Readonly<Record<string, unknown>> = {}) {
+  return {
+    can_run_again: false,
+    active_count: 0,
+    pending_count: 0,
+    retryable_count: 0,
+    unavailable_count: 0,
+    recoverable_count: 0,
+    retryable_estimated_usd: "0.00",
+    regradable_count: 0,
+    regrade_skipped_details: {},
+    void_rerun_count: 0,
+    newer_version_task_ids: [],
+    ...overrides,
+  };
+}
 
 /** One Zero summary row for *overrides*, carrying collapsed summary facts like the replica. */
 function zeroSummary(overrides: Readonly<Record<string, unknown>> = {}) {
@@ -47,11 +103,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("refreshes benchmark queries only after a temporarily withheld group visibly settles", async () => {
+it("refreshes benchmark queries only after a foreign withheld group visibly settles via its run_group subject", async () => {
   vi.useFakeTimers();
   installFakeEventSource();
-  vi.spyOn(zeroReads, "useZeroRunGroupList").mockReturnValue([withheldSummary()]);
-  const active = groupWire({ dataset_id: null, custom_benchmark_id: SOURCE.id });
+  // REST mode (`useZeroRunGroupList` pending/unavailable): foreign groups stay subscribed on `run_group:<id>`.
+  vi.spyOn(zeroReads, "useZeroRunGroupList").mockReturnValue(undefined);
+  const active = groupWire({
+    dataset_id: null,
+    custom_benchmark_id: SOURCE.id,
+    submitted_by: OTHER,
+  });
   let group = active;
   const fetch = vi.fn(() => Promise.resolve(pageOf([group])));
   vi.stubGlobal("fetch", fetch);
@@ -75,12 +136,14 @@ it("refreshes benchmark queries only after a temporarily withheld group visibly 
   });
   await act(async () => { emitChange([SUBJECT]); await vi.advanceTimersByTimeAsync(1); });
   expect(fetch).toHaveBeenCalledTimes(2);
+  // Stays subscribed to run_group:<id> even after flipping to withheld on page 1.
+  expect(streamSubjects()).toContain(SUBJECT);
   expect(keys.every((key) => !client.getQueryState(key)?.isInvalidated)).toBe(true);
 
   group = { ...active, children: [],
     progress: { ...active.progress, queued_count: 0, running_count: 0, terminal_count: 3, succeeded_count: 3 },
   };
-  await act(async () => { emitChange([`user_runs:${VIEWER}`]); await vi.advanceTimersByTimeAsync(1); });
+  await act(async () => { emitChange([SUBJECT]); await vi.advanceTimersByTimeAsync(1); });
   expect(fetch).toHaveBeenCalledTimes(3);
   await act(async () => { await vi.advanceTimersByTimeAsync(10); });
   expect(keys.map((key) => client.getQueryState(key)?.isInvalidated)).toEqual([true, true, true]);
@@ -232,14 +295,20 @@ it("keeps a controller's visible detail on screen during a plain live refetch", 
   expect(screen.getByRole("button", { name: "Pause group" })).toBeVisible();
 });
 
-it("drops stale detail for a non-controller when the Zero list row flips to withheld with no refetch", async () => {
+it("Finding 7 (1 & 4): drops cached pre-flip detail and starts a fresh fetch even with no live change event", async () => {
   installFakeEventSource();
-  let currentRows = [zeroSummary({ submitted_by: "someone-else" })];
+  let currentRows = [zeroSummary({ submitted_by: OTHER })];
   vi.spyOn(zeroReads, "useZeroRunGroupList").mockImplementation(() => currentRows);
+  let resolveSecondFetch: ((r: Response) => void) | undefined;
+  let fetchCount = 0;
   const fetch = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
     if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
-      return Promise.resolve(json(groupWire({ dataset_id: null, custom_benchmark_id: SOURCE.id, submitted_by: "someone-else" })));
+      fetchCount += 1;
+      if (fetchCount === 1) {
+        return Promise.resolve(json(groupWire({ dataset_id: null, custom_benchmark_id: SOURCE.id, submitted_by: OTHER })));
+      }
+      return new Promise<Response>((resolve) => { resolveSecondFetch = resolve; });
     }
     return Promise.resolve(json({}));
   });
@@ -247,16 +316,225 @@ it("drops stale detail for a non-controller when the Zero list row flips to with
   const { Wrapper } = liveWrapper();
   const rendered = render(<Wrapper><RunGroupsTable devUserId={VIEWER} source={SOURCE} initialGroupId={GROUP_ID} /></Wrapper>);
   expect(await screen.findByText("acme/fix-login")).toBeVisible();
-  const detailCallsBeforeFlip = fetch.mock.calls.filter(([input]) => String(input) === apiUrl(`/run-groups/${GROUP_ID}`)).length;
-  expect(detailCallsBeforeFlip).toBe(1);
+  expect(fetch.mock.calls.filter(([input]) => String(input) === apiUrl(`/run-groups/${GROUP_ID}`))).toHaveLength(1);
 
-  currentRows = [zeroSummary({ submitted_by: "someone-else", trial_data_visible: false })];
+  currentRows = [zeroSummary({ submitted_by: OTHER, trial_data_visible: false })];
   await act(async () => {
     rendered.rerender(<Wrapper><RunGroupsTable devUserId={VIEWER} source={SOURCE} initialGroupId={GROUP_ID} /></Wrapper>);
   });
 
+  // Cached pre-flip detail disappears immediately and a fresh fetch starts with no SSE event.
   expect(screen.queryByText("acme/fix-login")).toBeNull();
   expect(screen.queryByText("4 of 24 attempts complete")).toBeNull();
   expect(screen.getByLabelText("Run group details withheld")).toBeInTheDocument();
-  expect(fetch.mock.calls.filter(([input]) => String(input) === apiUrl(`/run-groups/${GROUP_ID}`))).toHaveLength(1);
+  await waitFor(() => expect(fetch.mock.calls.filter(([input]) => String(input) === apiUrl(`/run-groups/${GROUP_ID}`))).toHaveLength(2));
+  expect(resolveSecondFetch).toBeTypeOf("function");
+});
+
+it("Finding 7 (2): private-trial owner reader sees detail once post-flip fetch returns visible", async () => {
+  installFakeEventSource();
+  let currentRows = [zeroSummary({ submitted_by: OTHER })];
+  vi.spyOn(zeroReads, "useZeroRunGroupList").mockImplementation(() => currentRows);
+  let call = 0;
+  const fetch = vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
+      call += 1;
+      if (call === 1) {
+        return Promise.resolve(json(groupWire({
+          dataset_id: null, custom_benchmark_id: SOURCE.id, submitted_by: OTHER,
+        })));
+      }
+      return Promise.resolve(json(groupWire({
+        dataset_id: null,
+        custom_benchmark_id: SOURCE.id,
+        submitted_by: OTHER,
+        children: [{
+          task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+          task_name: "acme/owner-private-trial",
+          job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+          current_job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+          status: "succeeded",
+          error: null,
+        }],
+      })));
+    }
+    if (url.includes("/lineage?")) return Promise.resolve(json(lineagePage()));
+    return Promise.resolve(json({}));
+  });
+  vi.stubGlobal("fetch", fetch);
+  const { Wrapper } = liveWrapper();
+  const rendered = render(<Wrapper><RunGroupsTable devUserId={VIEWER} source={SOURCE} initialGroupId={GROUP_ID} /></Wrapper>);
+  expect(await screen.findByText("acme/fix-login")).toBeVisible();
+
+  currentRows = [zeroSummary({ submitted_by: OTHER, trial_data_visible: false })];
+  await act(async () => {
+    rendered.rerender(<Wrapper><RunGroupsTable devUserId={VIEWER} source={SOURCE} initialGroupId={GROUP_ID} /></Wrapper>);
+  });
+
+  expect(await screen.findByText("acme/owner-private-trial")).toBeVisible();
+  expect(await screen.findByText("execution lineage")).toBeVisible();
+});
+
+it("Finding 7 (3): refused non-controller reader sees nothing when post-flip fetch is withheld, and ignores late pre-flip response", async () => {
+  installFakeEventSource();
+  let currentRows = [zeroSummary({ submitted_by: OTHER })];
+  vi.spyOn(zeroReads, "useZeroRunGroupList").mockImplementation(() => currentRows);
+  let resolvePreFlip: ((r: Response) => void) | undefined;
+  let call = 0;
+  const fetch = vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
+      call += 1;
+      if (call === 1) {
+        return new Promise<Response>((resolve) => { resolvePreFlip = resolve; });
+      }
+      return Promise.resolve(json(groupWire({
+        dataset_id: null,
+        custom_benchmark_id: SOURCE.id,
+        submitted_by: OTHER,
+        trial_data_visible: false,
+        children: [],
+        progress: { queued_count: null, running_count: null, terminal_count: null, succeeded_count: null, failed_count: null, cancelled_count: null },
+        attempts: { complete_count: null, scored_count: null, void_count: null, unscored_count: null, total_count: 24 },
+      })));
+    }
+    return Promise.resolve(json({}));
+  });
+  vi.stubGlobal("fetch", fetch);
+  const { Wrapper } = liveWrapper();
+  const rendered = render(<Wrapper><RunGroupsTable devUserId={VIEWER} source={SOURCE} initialGroupId={GROUP_ID} /></Wrapper>);
+  await waitFor(() => expect(call).toBe(1));
+
+  // Flip to withheld BEFORE pre-flip request resolves, then let pre-flip settle late.
+  currentRows = [zeroSummary({ submitted_by: OTHER, trial_data_visible: false })];
+  await act(async () => {
+    rendered.rerender(<Wrapper><RunGroupsTable devUserId={VIEWER} source={SOURCE} initialGroupId={GROUP_ID} /></Wrapper>);
+  });
+  await waitFor(() => expect(call).toBe(2));
+  await act(async () => {
+    resolvePreFlip?.(json(groupWire({ dataset_id: null, custom_benchmark_id: SOURCE.id, submitted_by: OTHER })));
+    await Promise.resolve();
+  });
+
+  expect(screen.queryByText("acme/fix-login")).toBeNull();
+  expect(screen.getByLabelText("Run group details withheld")).toBeInTheDocument();
+  expect(fetch.mock.calls.filter(([input]) => String(input).includes("/retry-state") || String(input).includes("/lineage"))).toHaveLength(0);
+});
+
+it("Findings 1 & 9: owner with purged failed job and queued job sees Pause, Cancel, loading and error states", async () => {
+  let resolveDetail: ((r: Response) => void) | undefined;
+  let failDetail = false;
+  const fetch = vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/run-groups?")) {
+      return Promise.resolve(pageOf([groupWire({
+        trial_data_visible: false,
+        children: [],
+        progress: { queued_count: null, running_count: null, terminal_count: null, succeeded_count: null, failed_count: null, cancelled_count: null },
+        attempts: { complete_count: null, scored_count: null, void_count: null, unscored_count: null, total_count: 2 },
+      })]));
+    }
+    if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
+      if (failDetail) return Promise.resolve(new Response(JSON.stringify({ detail: "detail down" }), { status: 503 }));
+      return new Promise<Response>((resolve) => { resolveDetail = resolve; });
+    }
+    if (url.endsWith("/retry-state")) return Promise.resolve(json(retryStateWire({ active_count: 1 })));
+    if (url.includes("/lineage?")) return Promise.resolve(json(lineagePage()));
+    return Promise.resolve(json({}));
+  });
+  vi.stubGlobal("fetch", fetch);
+  renderTable();
+  const details = (await screen.findByText(GROUP_ID.slice(0, 8))).closest("details")!;
+  details.open = true;
+  fireEvent(details, new Event("toggle"));
+
+  // Finding 9: REST-listed withheld controller shows loading while detail pends.
+  expect(await screen.findByText("Loading the group's jobs…")).toBeVisible();
+  // Finding 1: Pause and Cancel appear from mayControl + active_count even while trial_data_visible is false.
+  expect(await screen.findByRole("button", { name: "Pause group" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Cancel group" })).toBeVisible();
+  // Finding 3: lineage and Analyze show when /lineage returns trial_data_visible: true.
+  expect(await screen.findByText("execution lineage")).toBeVisible();
+
+  await act(async () => {
+    resolveDetail?.(json(groupWire({
+      trial_data_visible: false,
+      children: [],
+      progress: { queued_count: null, running_count: null, terminal_count: null, succeeded_count: null, failed_count: null, cancelled_count: null },
+    })));
+    await Promise.resolve();
+  });
+  expect(screen.getByRole("button", { name: "Pause group" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Cancel group" })).toBeVisible();
+
+  // Finding 9 error state: REST-listed controller shows detail error alert on 503.
+  failDetail = true;
+  cleanup();
+  renderTable();
+  const details2 = (await screen.findByText(GROUP_ID.slice(0, 8))).closest("details")!;
+  details2.open = true;
+  fireEvent(details2, new Event("toggle"));
+  expect(await screen.findByText(/detail down|HTTP 503/)).toBeVisible();
+});
+
+it("Finding 3 & 6: controller with withheld detail enables retry-state/lineage, renders refusal as nothing, shows real errors, and keeps run_group live", async () => {
+  installFakeEventSource();
+  vi.spyOn(zeroReads, "useZeroRunGroupList").mockReturnValue([withheldSummary()]);
+  let lineageStatus = 200;
+  let retryStatus = 200;
+  const lineageVisible = false;
+  const fetch = vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/run-groups?")) {
+      return Promise.resolve(pageOf([groupWire({
+        dataset_id: null,
+        custom_benchmark_id: SOURCE.id,
+        trial_data_visible: false,
+        children: [],
+        progress: { queued_count: null, running_count: null, terminal_count: null, succeeded_count: null, failed_count: null, cancelled_count: null },
+      })]));
+    }
+    if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
+      return Promise.resolve(json(groupWire({
+        dataset_id: null,
+        custom_benchmark_id: SOURCE.id,
+        trial_data_visible: false,
+        children: [],
+      })));
+    }
+    if (url.endsWith("/retry-state")) {
+      if (retryStatus !== 200) {
+        return Promise.resolve(new Response(JSON.stringify({ detail: "retry boom" }), { status: retryStatus, headers: { "content-type": "application/json" } }));
+      }
+      return Promise.resolve(json(retryStateWire({ retryable_count: 1, retryable_estimated_usd: "0.25" })));
+    }
+    if (url.includes("/lineage?")) {
+      if (lineageStatus !== 200) {
+        return Promise.resolve(new Response(JSON.stringify({ detail: "lineage boom" }), { status: lineageStatus, headers: { "content-type": "application/json" } }));
+      }
+      return Promise.resolve(json(lineagePage({ items: lineageVisible ? lineagePage().items : [], total: lineageVisible ? 1 : 0, trial_data_visible: lineageVisible })));
+    }
+    return Promise.resolve(json({}));
+  });
+  vi.stubGlobal("fetch", fetch);
+  const { Wrapper } = liveWrapper();
+  render(<Wrapper><RunGroupsTable devUserId={VIEWER} source={SOURCE} initialGroupId={GROUP_ID} /></Wrapper>);
+
+  // Finding 6: withheld REST row stays subscribed on run_group:<id>.
+  await waitFor(() => expect(streamSubjects()).toContain(SUBJECT));
+  // Retry actions still render from retry-state even though group is withheld.
+  expect(await screen.findByRole("button", { name: "Retry failed" })).toBeVisible();
+  // Documented refusal (trial_data_visible: false on /lineage) renders nothing for execution lineage.
+  await waitFor(() => expect(fetch.mock.calls.some(([u]) => String(u).includes("/lineage?"))).toBe(true));
+  expect(screen.queryByText("execution lineage")).toBeNull();
+  expect(screen.queryByText("No retained execution lineage.")).toBeNull();
+
+  // Unexpected HTTP 500 errors on /lineage and /retry-state display rather than being swallowed.
+  lineageStatus = 500;
+  retryStatus = 500;
+  cleanup();
+  render(<Wrapper><RunGroupsTable devUserId={VIEWER} source={SOURCE} initialGroupId={GROUP_ID} /></Wrapper>);
+  expect(await screen.findByText(/Run-group lineage request failed with HTTP 500/)).toBeVisible();
+  expect(await screen.findByText(/Run-group retry state request failed with HTTP 500/)).toBeVisible();
 });

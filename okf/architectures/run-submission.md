@@ -3796,16 +3796,28 @@ is the same check without its purge filter, built from the same pieces (`_group_
 `_hidden_group_arms`). It decides who reads a report published over the group, which a private input
 hides and a purge alone does not; the group branch of `shared_analysis` and `analysis_facts` use it (2026-11-28).
 REST detail and lineage apply the requesting reader's access; for a benchmark-share reader that check runs in the statement that looks
-up its grant. An expanded row loads lineage when its resolved group read allows trial access.
-It offers Pause, Resume, Cancel and Run again when that read lets the controller see the group's trial data.
+up its grant. An expanded controller row (`mayControl`) always loads `/retry-state` and `/lineage`
+regardless of `trialDataVisible`, offers Pause, Resume, Cancel, Run again and paused/cancelling
+notices from controller authority and the group's own control state (`pausedAt`, `cancelRequestedAt`,
+`activeCount`, `pendingCount`), renders execution lineage whenever `lineage.data.trialDataVisible`
+is `true`, hides lineage cleanly on the documented refusal (`trial_data_visible: false`), and
+displays unexpected errors on both reads (treating only 404 on `/retry-state` as refusal).
+REST-listed withheld controller rows also show detail loading and error state (`needsDetail`).
+Non-controller rows that mount or flip to withheld (`!mayControl && !listed.trialDataVisible`, even
+with no SSE event) synchronously cancel/remove cached or in-flight pre-flip detail (`cancelQueries`
++ `removeQueries`) and start one fresh detail read so a private-trial owner sees authorized detail
+while a refused reader sees nothing.
+In REST fallback (`useRunGroups` and `useMembersRefreshOnSettle`), every row on the page keeps its
+`run_group:<id>` live subscription regardless of `trialDataVisible` until the group visibly settles.
 The REST retry-state read checks each contributor and returns 404 for unreadable evidence.
-A purge does not hide retry state or lineage from the group's submitter
+A purge does not hide retry state, execution history or Analyze launches from the group's submitter
 (`submitter_evidence_readable_for_retry` in `services/api/src/ge_api/services/run_group_visibility.py`,
 applying `trial_readable_to` and `job_visible_to` without a purge filter so foreign private
 regrades still hide from the submitter); admins bypass purge via `trial_visible_to` and
 `_job_visible`, while other readers (including benchmark recipients on lineage) stay on
 `trial_data_visible_to_group_list`. Group detail keeps the purge rule and withholds the
-trial evidence.
+trial evidence; `_hidden_job_group_ids` short-circuits before joining `custom_benchmark_shares` when
+the batch holds no trial-less jobs.
 A group whose job has no trial row yet gets the same check at the job level. The job must be
 unpurged, must not be owner-only or a private skill job, and must be on a public task or in a
 shared run. One job that fails withholds the group, as an unreadable trial would. A withheld
@@ -3827,8 +3839,9 @@ closed in the web reader while the worker recalculates it. Direct task-share, be
 and account-role changes do not ask for a new row; task visibility, task state, benchmark
 visibility, membership and fork changes still do. This applies to Docker, GKE and GCP Batch
 groups.
-Migration `75f64c52890d` extends the existing task-driven summary asks to jobs before their
-first trial arrives, including returned forks whose parent changes. It also asks once for
+Migration `75f64c52890d` (`down_revision = b4d81f3c6e27`) extends the existing task-driven summary asks to jobs before their
+first trial arrives (matching both `run_group_attempt_executions.task_id` and `job_submissions.task_id`
+for newer-version regrades), including returned forks whose parent changes. It also asks once for
 existing summaries that include a trial-less execution.
 
 A campaign group on a custom benchmark also stores, in `summary`, the newer task versions

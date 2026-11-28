@@ -208,18 +208,27 @@ def resolve_groups(api: FetchApi, given: list[str], benchmark: str | None) -> li
     return sorted(groups.values(), key=lambda g: g["created_at"])
 
 
-def lineage(api: FetchApi, group_id: str) -> list[dict[str, Any]]:
-    """Read every lineage page or refuse a group whose trial data is withheld."""
+def _lineage_checked(api: FetchApi, group_id: str) -> tuple[list[dict[str, Any]], bool]:
+    """Read every lineage page or refuse a withheld group; also say whether all pages carried visible=True."""
     rows: list[dict[str, Any]] = []
     cursor = None
+    all_marked_visible = True
     while True:
         page = api.json(f"/run-groups/{group_id}/lineage", limit=200, **({"cursor": cursor} if cursor else {}))
-        if page.get("trial_data_visible") is False:
+        visible = page.get("trial_data_visible")
+        if visible is False:
             raise Fatal(f"run group {group_id} has withheld trial data for this reader")
+        if visible is not True:
+            all_marked_visible = False
         rows += page["items"]
         cursor = page.get("next_cursor")
         if not cursor:
-            return rows
+            return rows, all_marked_visible
+
+
+def lineage(api: FetchApi, group_id: str) -> list[dict[str, Any]]:
+    """Read every lineage page or refuse a group whose trial data is withheld."""
+    return _lineage_checked(api, group_id)[0]
 
 
 def outcome_of(trial: dict[str, Any] | None, job_status: str | None = None) -> str:
@@ -347,9 +356,9 @@ def build_index(api: FetchApi, groups: list[dict[str, Any]], job_ids: list[str],
     executions: list[dict[str, Any]] = []
     task_ids: list[str] = []
     for group in groups:
-        if group.get("trial_data_visible") is False:
+        rows, lineage_visible = _lineage_checked(api, group["group_id"])
+        if group.get("trial_data_visible") is False and not lineage_visible:
             raise Fatal(f"run group {group['group_id']} has withheld trial data for this reader")
-        rows = lineage(api, group["group_id"])
         shared = Counter(row["job_id"] for row in rows)
         read: set[str] = set()
         for row in rows:

@@ -53,3 +53,22 @@ def test_legacy_recording_refuses_withholding_from_the_group_detail(tmp_path, ou
     error = capsys.readouterr().err
     assert EARLY in error and "withheld trial data" in error
     assert not (out / "run.json").exists()
+
+
+def test_submitter_purged_recording_runs_when_lineage_admits_reader(tmp_path, out, api):
+    """A submitter purge marks group detail false while lineage stays readable."""
+    route = f"/run-groups/{EARLY}"
+    first_lineage = request_key(f"{route}/lineage", {"limit": "200"})
+    (tmp_path / "responses.json").write_text(
+        json.dumps(
+            {
+                **{k: v for k, v in api.world.items() if k != first_lineage},
+                route: {**api.world[route], "trial_data_visible": False},
+                f"{route}/lineage": {**api.world[first_lineage], "trial_data_visible": True},
+            }
+        ),
+        encoding="utf-8",
+    )
+    argv = ["--group", EARLY, "--recorded", str(tmp_path), "--out", str(out)]
+    assert ra_fetch.main(argv) == 0
+    assert (out / "run.json").exists()

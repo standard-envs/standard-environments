@@ -40,11 +40,11 @@ export function useRunGroups(
   const viaRest = rows !== ZERO_PENDING && (stored === undefined || needsControllerRead === true);
   const groups = useQuery({ ...query, enabled: viaRest });
   const rest = viaRest ? groups.data?.items ?? [] : [];
-  // The viewer's own groups start and change under `user_runs`; a listed group that is
-  // still working changes under its own subject, whoever launched it.
+  // The viewer's own groups start and change under `user_runs`; every listed row keeps
+  // its `run_group` subscription while on the page regardless of visibility.
   useLiveSubjects(viaRest ? [
     liveSubject.userRuns(devUserId),
-    ...rest.filter(groupActive).map((group) => liveSubject.runGroup(group.groupId)),
+    ...rest.map((group) => liveSubject.runGroup(group.groupId)),
   ] : [], query.queryKey);
   useReadWhenStockoutsLapse(rest, groups.dataUpdatedAt, query.queryKey);
   if (stored !== undefined && (!viaRest || groups.data === undefined)) {
@@ -117,8 +117,12 @@ export function runGroupsQuery(devUserId: string, source: BenchmarkSource, page:
   };
 }
 
-/** One run group, re-read whenever it changes. */
-export function useRunGroup(devUserId: string, groupId?: string) {
+/** One run group, re-read whenever it changes while `enabled`. */
+export function useRunGroup(
+  devUserId: string,
+  groupId?: string,
+  { enabled = true }: { readonly enabled?: boolean } = {},
+) {
   const queryKey = ["run-group", devUserId, groupId];
   useLiveSubjects([liveSubject.runGroup(groupId)], queryKey);
   const group = useQuery({
@@ -127,7 +131,7 @@ export function useRunGroup(devUserId: string, groupId?: string) {
       if (!groupId) throw new Error("run group ID is required");
       return fetchRunGroup(groupId, signal);
     },
-    enabled: Boolean(groupId),
+    enabled: Boolean(groupId) && enabled,
   });
   useReadWhenStockoutsLapse(group.data ? [group.data] : [], group.dataUpdatedAt, queryKey);
   return group;
