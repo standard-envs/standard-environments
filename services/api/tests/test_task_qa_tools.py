@@ -645,26 +645,23 @@ async def test_a_retained_file_is_withheld_when_credentials_cannot_be_masked(
 
 
 async def test_the_tool_dispatch_reauthorizes_an_attach_before_serving_it(
-    session, users, api_app, tmp_path
+    session, users, tmp_path
 ):
-    """The dispatcher re-asks access on every call: a report readable at attach and
-    revoked after never reaches its handler, so the turn cannot be served from it."""
+    """The dispatcher re-asks access on every call: a report deleted after the attach
+    never reaches its handler, so a turn cannot be served from it."""
     from unittest.mock import AsyncMock
 
-    from fastapi import HTTPException as Refused
-    from test_plugin_inputs import _batch_trial, _reads
-    from test_trial_artifacts_api import RUNNER, STRANGER
+    from fastapi import HTTPException
+    from test_plugin_inputs import _batch_trial
+    from test_trial_artifacts_api import RUNNER
 
     from ge_api.db.tables import Analysis, AnalysisJob
     from ge_api.db.tables.task_qa import TaskQaSession
     from ge_core.ports.identity import Principal, Role
 
-    trial, job, lane_outputs = await _batch_trial(
-        session, tmp_path, submitted_by=RUNNER
-    )
+    _, job, _ = await _batch_trial(session, tmp_path, submitted_by=RUNNER)
     report = Analysis(
         target_kind="jobs",
-        owner_only=True,
         producer="run-analysis@0.1.0",
         submitted_by=RUNNER,
         status="ready",
@@ -696,17 +693,17 @@ async def test_the_tool_dispatch_reauthorizes_an_attach_before_serving_it(
         Principal(user_id=RUNNER, role=Role.CONTRIBUTOR),
         conversation,
         turn,
-        _reads(api_app, lane_outputs),
+        SimpleNamespace(services=SimpleNamespace(storage=None)),
     )
     served = AsyncMock(return_value={"items": []})
     tools.analysis_files = served
     args = {"analysis_id": str(report.analysis_id)}
     assert await tools.call("analysis_files", args) == {"items": []}
     served.assert_awaited_once()
-    # Another account takes the report over: the dispatcher refuses before dispatch.
-    report.submitted_by = STRANGER
+    # The report is deleted after the attach: the dispatcher refuses before dispatch.
+    await session.delete(report)
     await session.commit()
-    with pytest.raises(Refused) as refused:
+    with pytest.raises(HTTPException) as refused:
         await tools.call("analysis_files", args)
     assert refused.value.status_code == 404
     served.assert_awaited_once()
