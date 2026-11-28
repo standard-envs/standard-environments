@@ -934,6 +934,7 @@ class HarborDatasetImporter:
         *,
         dry_run: bool = False,
     ) -> ImportReport:
+        """Validate the pinned manifest and publish it, unless this is a dry run."""
         if not self._principal.is_admin:
             raise PermissionError("dataset import requires an admin principal")
         digest = ""

@@ -1847,6 +1847,28 @@ async def test_object_generations_propagates_a_failed_batch_with_an_absence(
     assert transport.batches == [[missing, failed]]
 
 
+def test_generation_reader_verifies_a_good_object_pinned_on_every_range() -> None:
+    """A complete read verifies, one generation-pinned raw attempt per range."""
+    payload = b"abcdefgh"
+    adapter = _presence_store(PresenceBatchTransport())
+    with patch(
+        "google.cloud.storage.Blob.download_as_bytes",
+        side_effect=[b"abc", b"def", b"gh"],
+    ) as download:
+        drain(
+            adapter.open_generation_reader(
+                digest_of(payload),
+                expected_size=len(payload),
+                generation=42,
+                chunk_bytes=3,
+            )
+        )
+    calls = [call.kwargs for call in download.call_args_list]
+    assert [(call["start"], call["end"]) for call in calls] == [(0, 2), (3, 5), (6, 7)]
+    assert [call["if_generation_match"] for call in calls] == [42, 42, 42]
+    assert all(call["raw_download"] and call["retry"] is None for call in calls)
+
+
 def test_generation_reader_refuses_precondition_failure_without_retry() -> None:
     """A replacement in the middle of a verified read cannot yield a proof."""
     payload = b"abcdef"

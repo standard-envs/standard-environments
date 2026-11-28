@@ -54,6 +54,11 @@ class GenerationVerifiedStorage(Protocol):
         """Identity of the CAS bucket and key namespace."""
         ...
 
+    @property
+    def upload_concurrency(self) -> int:
+        """How many objects a caller may have in flight at once, at least 1."""
+        ...
+
     async def object_generations(
         self, expected_sizes: Mapping[str, int]
     ) -> dict[str, int] | None:

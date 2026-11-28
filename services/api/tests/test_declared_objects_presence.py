@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -90,12 +91,14 @@ async def test_absent_digest_refuses_a_publication(
     assert refused.value.kind == "storage"
 
 
+@pytest.mark.parametrize("in_place", [False, True], ids=["replaced", "rewritten"])
 async def test_same_size_local_replacement_after_verification_refuses(
     canonical_import: ValidatedDatasetImport,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    in_place: bool,
 ) -> None:
-    """The final sparse gate detects replacement after the carried body verifies."""
+    """The final sparse gate detects new bytes after the carried body verifies."""
     storage = LocalFileStorage(tmp_path / "cas")
     stored = await storage.put_bytes(b"good")
     record = canonical_import.manifest.objects[0].model_copy(
@@ -116,12 +119,18 @@ async def test_same_size_local_replacement_after_verification_refuses(
     path = storage._path_for(stored.digest)
     replacement = path.with_suffix(".replacement")
     replacement.write_bytes(b"evil")
+    # An old write time, so an in-place rewrite moves it on any clock granularity.
+    path.chmod(0o644)
+    os.utime(path, ns=(1_000_000_000, 1_000_000_000))
     verify_reader = harbor_dataset_publish.verify_reader
 
     async def replace_after_verifying(open_reader):
-        """Swap in another inode at the original digest and size."""
+        """Put other bytes of the same size at the digest, by swap or rewrite."""
         await verify_reader(open_reader)
-        replacement.replace(path)
+        if in_place:
+            path.write_bytes(b"evil")
+        else:
+            replacement.replace(path)
 
     monkeypatch.setattr(
         harbor_dataset_publish, "verify_reader", replace_after_verifying
