@@ -251,3 +251,37 @@ it("filters out an extra summary row absent from the completed id view", /** Ver
   expect(fetchSpy).not.toHaveBeenCalled();
   view.unmount();
 });
+
+it("switches from REST fallback to Zero once a missing summary row arrives", /** Verify live recovery when a missing summary row later arrives on forSource. */ async () => {
+  const restMissing = { ...restGroup(MISSING, true), environment: "gke" };
+  const restPage: api.RunGroupPage = {
+    items: [restMissing, restGroup(SAFE, true)],
+    total: 2,
+    limit: 50,
+    offset: 0,
+  };
+  const fetchSpy = vi.spyOn(api, "fetchRunGroups").mockResolvedValue(restPage);
+  const view = renderHook(/** Mount the run groups hook under test. */ () => useRunGroups("viewer", SOURCE, { limit: 50, offset: 0 }), { wrapper: wrapper() });
+
+  await waitFor(/** Wait for both views to open. */ () => expect(sync.views).toHaveLength(2));
+  act(/** Deliver a complete id list whose MISSING summary is absent so REST answers. */ () => {
+    deliver("runGroups.forSource", [{ groupId: SAFE, summary: storedSummary(SAFE, true) }], "complete");
+    deliver("runGroups.idsForSource", [{ groupId: MISSING }, { groupId: SAFE }], "complete");
+  });
+
+  await waitFor(/** Confirm REST fallback served the initial list. */ () => expect(fetchSpy).toHaveBeenCalledTimes(1));
+  await waitFor(/** Confirm the rendered row comes from REST. */ () => expect(view.result.current.data?.items.find(/** Match MISSING. */ (g) => g.groupId === MISSING)?.environment).toBe("gke"));
+
+  // MISSING's summary row later arrives while idsForSource stays complete: hook switches to Zero without re-reading REST.
+  act(/** Deliver MISSING's summary row on forSource. */ () => {
+    deliver("runGroups.forSource", [
+      { groupId: MISSING, summary: storedSummary(MISSING, true) },
+      { groupId: SAFE, summary: storedSummary(SAFE, true) },
+    ], "complete");
+  });
+
+  await waitFor(/** Confirm the rendered row switched to Zero's summary. */ () => expect(view.result.current.data?.items.find(/** Match MISSING. */ (g) => g.groupId === MISSING)?.environment).toBe("docker"));
+  expect(view.result.current.data?.items.map(/** Extract group ids. */ (g) => g.groupId)).toEqual([MISSING, SAFE]);
+  expect(fetchSpy).toHaveBeenCalledTimes(1);
+  view.unmount();
+});
