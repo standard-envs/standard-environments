@@ -43,10 +43,7 @@ from ge_api.services.dataset_groups import readable_group
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.improvement_issues import readable_issue_ids
 from ge_api.services.leaderboard_model_groups import allowed_setup_page_ids
-from ge_api.services.run_group_visibility import (
-    group_list_visibility,
-    group_trial_data_readable_to,
-)
+from ge_api.services.run_group_visibility import group_list_trial_data_query
 from ge_api.services.run_groups import evidence_readable_group_ids
 from ge_api.services.run_visibility import (
     job_visible_to,
@@ -378,26 +375,13 @@ async def readable_group_lists(
     """Each asked source's run groups the viewer may list, by the REST list's rule, in
     one read; an `own` selection grants the viewer's own as `own_run_group_list`."""
     asked = {(s.dataset_id or s.custom_benchmark_id, s.own) for s in lists}
-    sources = {source for source, _own in asked}
+    sources = {source for source, _own in asked if source is not None}
     if not sources:
         return []
-    rows = await session.execute(
-        sa.select(
-            RunGroup.group_id,
-            sa.func.coalesce(RunGroup.dataset_id, RunGroup.custom_benchmark_id),
-            RunGroup.submitted_by == principal.user_id,
-            group_trial_data_readable_to(principal),
-        ).where(
-            sa.or_(
-                RunGroup.dataset_id.in_(sources),
-                RunGroup.custom_benchmark_id.in_(sources),
-            ),
-            *group_list_visibility(principal),
-        )
-    )
+    rows = await session.execute(group_list_trial_data_query(principal, sources))
     allowed: list[SyncResource] = []
     for group_id, source, mine, trial_data_readable in rows:
-        if not trial_data_readable:
+        if trial_data_readable is not True:
             allowed.append(SyncResource(kind="run_group_withheld", id=group_id))
         if (source, False) in asked:
             allowed.append(SyncResource(kind="run_group_list", id=group_id))

@@ -3766,7 +3766,12 @@ lineage checks in a column of its own statement.
 
 Before storing a shared row, `store_run_group` checks every source trial and every successful,
 unpurged external replacement regrade with one query against the least-privileged audience
-context. Owner-only groups need no check because only their submitter reads them. Dataset
+context (`_hidden_shared_group_ids` in `run_group_visibility.py` groups non-`owner_only` rows
+by distinct `(audience, benchmark_id)` with `group_id = ANY(uuid[])` over `_hidden_group_arms`,
+keeping bind parameters constant in `N` instead of hitting asyncpg's 32,767 limit above ~565
+groups; measured 2026-11-28 on local Postgres 18: N=100 2,125 ms to 12.4 ms, N=1,000 CRASH to
+63.3 ms, N=10,000 CRASH to 318.7 ms warm median, failing closed on NULL or missing access).
+Owner-only groups need no check because only their submitter reads them. Dataset
 groups use an identity-free operator context; public custom benchmarks use a contributor
 with no grants; private custom benchmarks use only that benchmark's read-share context.
 Each context still excludes owner-only trial evidence and private skill-job evidence. In the

@@ -152,6 +152,8 @@ def _task_access(
     """Combine existing task access with the required benchmark grant level."""
     # Generated imports commit their private task and origin in one transaction.
     # Other sessions cannot read the intermediate row; triggers guard publication.
+    if principal is not None and benchmark_id is not None:
+        raise ValueError("benchmark_id is valid only for an identity-free audience")
     if principal is None:
         if benchmark_id is None:
             return Task.visibility == TaskVisibility.BENCHMARK
@@ -193,8 +195,6 @@ def _task_access(
         shared_task(principal, edit=benchmark_edit),
         public_member(),
     ]
-    if benchmark_id is not None:
-        readable.append(_scoped_benchmark_member(benchmark_id, Task.task_id))
     # Reading only: a returned run's page links here, but the fork stays unrunnable.
     readable.append(sa.false() if benchmark_edit else returned_fork())
     return sa.or_(*readable)

@@ -1,0 +1,78 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent9 (Gemini 4 Neon)"
+  at: "2026-11-28T09:31:36.555268Z"
+  kind: reread
+  status: pass
+  method: "Updated and verified the Run group trial data paragraph of zero-display-sync.md, store_run_group visibility paragraph of run-submission.md, and Grants/task_access sentence of custom-benchmarks.md against run_group_visibility.py, sync_reads.py, task_access.py, and the 2026-11-28 local Postgres 18 benchmarks; the rest of each note was not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9 (Gemini 4 Neon)"
+  at: "2026-11-28T09:31:36.555268Z"
+  kind: reread
+  status: pass
+  method: "Updated and verified the Run group trial data paragraph of zero-display-sync.md, store_run_group visibility paragraph of run-submission.md, and Grants/task_access sentence of custom-benchmarks.md against run_group_visibility.py, sync_reads.py, task_access.py, and the 2026-11-28 local Postgres 18 benchmarks; the rest of each note was not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent9 (Gemini 4 Neon)"
+  at: "2026-11-28T09:31:36.555268Z"
+  kind: reread
+  status: pass
+  method: "Updated and verified the Run group trial data paragraph of zero-display-sync.md, store_run_group visibility paragraph of run-submission.md, and Grants/task_access sentence of custom-benchmarks.md against run_group_visibility.py, sync_reads.py, task_access.py, and the 2026-11-28 local Postgres 18 benchmarks; the rest of each note was not re-read."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "agent9 (Gemini 4 Neon)"
+  at: "2026-11-28T09:31:37.645217Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run_group_visibility.py, sync_reads.py, task_access.py, zero-display-sync.md, run-submission.md, or custom-benchmarks.md changed. Searched all ten notes for _hidden_shared_group_ids, readable_group_lists, group_list_trial_data_query, and task_access._task_access: no conflicting statements found. The notes were not otherwise re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9 (Gemini 4 Neon)"
+  at: "2026-11-28T09:31:37.645217Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run_group_visibility.py, sync_reads.py, task_access.py, zero-display-sync.md, run-submission.md, or custom-benchmarks.md changed. Searched all ten notes for _hidden_shared_group_ids, readable_group_lists, group_list_trial_data_query, and task_access._task_access: no conflicting statements found. The notes were not otherwise re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent9 (Gemini 4 Neon)"
+  at: "2026-11-28T09:31:37.645217Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run_group_visibility.py, sync_reads.py, task_access.py, zero-display-sync.md, run-submission.md, or custom-benchmarks.md changed. Searched all ten notes for _hidden_shared_group_ids, readable_group_lists, group_list_trial_data_query, and task_access._task_access: no conflicting statements found. The notes were not otherwise re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9 (Gemini 4 Neon)"
+  at: "2026-11-28T09:31:37.645217Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run_group_visibility.py, sync_reads.py, task_access.py, zero-display-sync.md, run-submission.md, or custom-benchmarks.md changed. Searched all ten notes for _hidden_shared_group_ids, readable_group_lists, group_list_trial_data_query, and task_access._task_access: no conflicting statements found. The notes were not otherwise re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent9 (Gemini 4 Neon)"
+  at: "2026-11-28T09:31:37.645217Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run_group_visibility.py, sync_reads.py, task_access.py, zero-display-sync.md, run-submission.md, or custom-benchmarks.md changed. Searched all ten notes for _hidden_shared_group_ids, readable_group_lists, group_list_trial_data_query, and task_access._task_access: no conflicting statements found. The notes were not otherwise re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent9 (Gemini 4 Neon)"
+  at: "2026-11-28T09:31:37.645217Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run_group_visibility.py, sync_reads.py, task_access.py, zero-display-sync.md, run-submission.md, or custom-benchmarks.md changed. Searched all ten notes for _hidden_shared_group_ids, readable_group_lists, group_list_trial_data_query, and task_access._task_access: no conflicting statements found. The notes were not otherwise re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent9 (Gemini 4 Neon)"
+  at: "2026-11-28T09:31:37.645217Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run_group_visibility.py, sync_reads.py, task_access.py, zero-display-sync.md, run-submission.md, or custom-benchmarks.md changed. Searched all ten notes for _hidden_shared_group_ids, readable_group_lists, group_list_trial_data_query, and task_access._task_access: no conflicting statements found. The notes were not otherwise re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent9 (Gemini 4 Neon)"
+  at: "2026-11-28T09:31:37.645217Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run_group_visibility.py, sync_reads.py, task_access.py, zero-display-sync.md, run-submission.md, or custom-benchmarks.md changed. Searched all ten notes for _hidden_shared_group_ids, readable_group_lists, group_list_trial_data_query, and task_access._task_access: no conflicting statements found. The notes were not otherwise re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agent9 (Gemini 4 Neon)"
+  at: "2026-11-28T09:31:37.645217Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run_group_visibility.py, sync_reads.py, task_access.py, zero-display-sync.md, run-submission.md, or custom-benchmarks.md changed. Searched all ten notes for _hidden_shared_group_ids, readable_group_lists, group_list_trial_data_query, and task_access._task_access: no conflicting statements found. The notes were not otherwise re-read."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "agent9 (Gemini 4 Neon)"
+  at: "2026-11-28T09:31:37.645217Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run_group_visibility.py, sync_reads.py, task_access.py, zero-display-sync.md, run-submission.md, or custom-benchmarks.md changed. Searched all ten notes for _hidden_shared_group_ids, readable_group_lists, group_list_trial_data_query, and task_access._task_access: no conflicting statements found. The notes were not otherwise re-read."
