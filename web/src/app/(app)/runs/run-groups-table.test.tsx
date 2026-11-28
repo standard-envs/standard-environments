@@ -1172,9 +1172,9 @@ it("opens a durable group target and links every compact child to its task and r
   );
 });
 
-it("links a slot's regrade on a newer version under the task its job ran", async () => {
+// A job whose version was deleted names no task, so no task page opens it.
+it.each(["938920ac-ccea-4887-b7f7-d8e53cd0d2f3", null])("links a slot's regrade by the task its job ran: %s", async (jobTask) => {
   const slotTask = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
-  const newer = "938920ac-ccea-4887-b7f7-d8e53cd0d2f3";
   const regrade = "7990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
   const wire = groupWire({
     children: [
@@ -1182,7 +1182,7 @@ it("links a slot's regrade on a newer version under the task its job ran", async
         task_id: slotTask,
         job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
         current_job_id: regrade,
-        current_job_task_id: newer,
+        current_job_task_id: jobTask,
         status: "running",
         error: null,
       },
@@ -1196,7 +1196,7 @@ it("links a slot's regrade on a newer version under the task its job ran", async
     sample_ordinal: 0,
     attempt_number: 1,
     job_id: regrade,
-    job_task_id: newer,
+    job_task_id: jobTask,
     predecessor_job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
     status: "running",
     reason_code: null,
@@ -1231,7 +1231,7 @@ it("links a slot's regrade on a newer version under the task its job ran", async
     expect(screen.getAllByRole("link", { name: "job 7990fc52" })).toHaveLength(2),
   );
   for (const link of screen.getAllByRole("link", { name: "job 7990fc52" })) {
-    expect(link).toHaveAttribute("href", `/tasks/${newer}?job=${regrade}`);
+    expect(link).toHaveAttribute("href", jobTask === null ? `/runs?q=${regrade}` : `/tasks/${jobTask}?job=${regrade}`);
   }
 });
 

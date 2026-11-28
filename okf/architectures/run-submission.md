@@ -3740,7 +3740,8 @@ the group stays, and the stored child drops its draft revision label. Since migr
 `b4d81f3c6e27` (2026-11-27) a `job_submissions` update asks when `task_id` moves too: a stored
 child names the task its current job ran (`current_job_task_id`, a newer version after a
 slot's Regrade), and deleting that version clears it on the job; lineage then reads that
-execution with no `job_task_id`, and the runs table links it under the slot's task.
+execution with no `job_task_id`. The runs table opens a job that names no task from the Runs
+list, found by job id, because a task page refuses another task's job.
 
 Before storing a shared row, `store_run_group` checks every source trial and every successful,
 unpurged external replacement regrade with one query against the least-privileged audience

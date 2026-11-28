@@ -83,6 +83,14 @@ const GROUP_COLUMNS = ["Status", "Tasks", "Target", "Rounds", "Progress", "Owner
 /** A trial count with its noun, e.g. "1 trial" or "2 trials". */
 const trialCount = (n: number): string => `${n} ${n === 1 ? "trial" : "trials"}`;
 
+/** A job's page under the task it ran (the slot's where none is sent); a job whose
+ * version was deleted names no task, so the Runs list finds it by id. */
+function jobHref(jobId: string, jobTaskId: string | null | undefined, slotTaskId: string): string {
+  return jobTaskId === null
+    ? `/runs?q=${encodeURIComponent(jobId)}`
+    : `/tasks/${jobTaskId ?? slotTaskId}?job=${encodeURIComponent(jobId)}`;
+}
+
 /** A benchmark's run groups, one page at a time; ticking groups (or select-all) opens Add a judge for them. */
 export function RunGroupsTable({
   devUserId,
@@ -1093,7 +1101,7 @@ function GroupRow({
                     </RowLink>
                   ) : (
                     <RowLink
-                      href={`/tasks/${child.currentJobTaskId ?? child.taskId}?job=${encodeURIComponent(child.currentJobId)}`}
+                      href={jobHref(child.currentJobId, child.currentJobTaskId, child.taskId)}
                       className="hover:underline"
                     >
                       job {child.currentJobId.slice(0, 8)}
@@ -1158,7 +1166,7 @@ function GroupRow({
                             · target {execution.targetOrdinal + 1} · round {execution.sampleOrdinal + 1}
                           </span>
                           <RowLink
-                            href={`/tasks/${execution.jobTaskId ?? execution.taskId}?job=${encodeURIComponent(execution.jobId)}`}
+                            href={jobHref(execution.jobId, execution.jobTaskId, execution.taskId)}
                             className="hover:underline"
                           >
                             job {execution.jobId.slice(0, 8)}

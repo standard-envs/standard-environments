@@ -122,7 +122,8 @@ const childWireSchema = z.object({
   draft_revision_sequence: z.number().int().positive().nullable().optional().default(null),
   job_id: z.string().uuid(),
   current_job_id: z.string().uuid().nullable().optional().default(null),
-  current_job_task_id: z.string().uuid().nullable().optional().default(null),
+  // No default: absent (an API one release behind) is not a job that names no task.
+  current_job_task_id: z.string().uuid().nullable().optional(),
   status: runStatusSchema.nullable(),
   error: z.string().nullable().default(null),
   stage: sandboxStageSchema.nullable().optional().default(null),
@@ -362,7 +363,8 @@ export interface RunGroupChild {
   readonly jobId: string;
   /** The one current execution behind `status`; null when several are current. */
   readonly currentJobId: string | null;
-  /** The task `currentJobId` ran, which a regrade on a newer version moves. */
+  /** The task `currentJobId` ran, which a regrade on a newer version moves; null
+   * once that version is deleted. */
   readonly currentJobTaskId?: string | null;
   readonly status: RunStatus | null;
   /** What a running child is doing right now; null when not running. */
@@ -615,9 +617,9 @@ export interface RunGroupAttemptExecution {
   readonly sampleOrdinal: number;
   readonly attemptNumber: number;
   readonly jobId: string;
-  /** The task `jobId` ran (a newer-version regrade's differs from `taskId`), or
-   * the slot's own once that version is deleted. */
-  readonly jobTaskId?: string;
+  /** The task `jobId` ran (a newer-version regrade's differs from `taskId`); null
+   * once that version is deleted. */
+  readonly jobTaskId?: string | null;
   readonly predecessorJobId: string | null;
   readonly status: RunStatus;
   readonly reasonCode: RunGroupRetryReason | null;
@@ -842,7 +844,7 @@ export function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
       draftRevisionSequence: child.draft_revision_sequence,
       jobId: child.job_id,
       currentJobId: child.current_job_id ?? null,
-      currentJobTaskId: child.current_job_task_id ?? null,
+      currentJobTaskId: child.current_job_task_id,
       status: child.status,
       stage: child.stage ?? null,
       phase: child.phase ?? null,
@@ -1122,7 +1124,7 @@ export async function fetchRunGroupLineage(
       sampleOrdinal: item.sample_ordinal,
       attemptNumber: item.attempt_number,
       jobId: item.job_id,
-      jobTaskId: item.job_task_id ?? item.task_id,
+      jobTaskId: item.job_task_id,
       predecessorJobId: item.predecessor_job_id,
       status: item.status,
       reasonCode: item.reason_code,

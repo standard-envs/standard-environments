@@ -101,7 +101,7 @@ it("reads one retained run-group lineage page", async () => {
     sampleOrdinal: 2,
     attemptNumber: 1,
     jobId: replacementJobId,
-    jobTaskId: TASK_ID,
+    jobTaskId: null,
     predecessorJobId: JOB_ID,
     status: "pending",
     reasonCode: "rate_limit",
