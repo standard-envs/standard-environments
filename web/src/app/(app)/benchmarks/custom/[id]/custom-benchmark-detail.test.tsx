@@ -2724,6 +2724,37 @@ it.each(["settled", "pending", "failed"] as const)("shows committed prompts afte
   await waitFor(/** The normal editor exposes the committed text, without the retained revision. */ () => expect(committedEditor).toHaveValue(prompts.state.fileText));
 });
 
+it("keeps the first Prompts listing retry after Edit-to-View", /** A downgrade before opening Prompts has no cached conflict. */ async () => {
+  serve([member(1)]);
+  const prompts = createPromptWorkspaceTestFixture();
+  prompts.reset();
+  prompts.state.listing = { ...twoTasks(false), benchmark_id: BENCHMARK_ID };
+  let listingReads = 0;
+  const fetchPrompt = vi.mocked(fetch).getMockImplementation()!;
+  vi.stubGlobal("fetch", vi.fn(/** Fail the first listing read, then serve the committed listing. */ async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith("/prompts") && (init?.method ?? "GET") === "GET") {
+      listingReads += 1;
+      if (listingReads === 1) return Response.json({ detail: "Prompt listing unavailable" }, { status: 503 });
+    }
+    return fetchPrompt(input, init);
+  }));
+  const editable = customBenchmark({ ownerId: "another-account", taskCount: 1, hasPrompts: true, canEdit: true, canShare: false });
+  const detail = vi.mocked(customBenchmarksApi.fetchCustomBenchmark).mockResolvedValue(editable);
+  const { client } = renderDetail("tasks");
+  await screen.findByRole("tab", { name: "Prompts" });
+  const recipient = identityStore.PRESETS.contributor.userId;
+  client.setQueryDefaults(promptWorkspaceKeys.listing(recipient, BENCHMARK_ID), { retry: 1, retryDelay: 0 });
+
+  detail.mockResolvedValue({ ...editable, canEdit: false });
+  await act(/** Downgrade the grant before the first Prompts visit. */ async () => emitChange([`comparison_definition:${BENCHMARK_ID}:${recipient}`]));
+  expect(await screen.findByText(/Your access changed to View/)).toBeVisible();
+  expect(listingReads).toBe(0);
+  await userEvent.click(screen.getByRole("tab", { name: "Prompts" }));
+
+  expect(await screen.findByRole("checkbox", { name: SKILL })).toBeVisible();
+  expect(listingReads).toBe(2);
+});
+
 it("refreshes the Standard page on focus for a published non-owner", /** Public viewers outside the explicit grant audience keep a focus read. */ async () => {
   serve([member(1)]);
   vi.mocked(customBenchmarksApi.fetchCustomBenchmark).mockResolvedValue(
