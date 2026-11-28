@@ -716,7 +716,7 @@ it("offers Everyone for a chat plugin, names each conversation's owner and downl
   const select = await screen.findByLabelText("Who can launch it");
   expect(within(select).getAllByRole("option").map((option) => option.textContent)).toEqual(["Everyone", "Admins only", "Off"]);
   const panel = await screen.findByRole("region", { name: "Recent conversations" });
-  expect(listed).toHaveBeenCalledWith("benchmark-builder", expect.anything());
+  expect(listed).toHaveBeenCalledWith("benchmark-builder", { limit: 51, cursor: undefined }, expect.anything());
   expect(pluginsApi.fetchPluginRuns).not.toHaveBeenCalled();
 
   await user.click(await within(panel).findByRole("button", { name: /Dev Contributor.*claude-sonnet-5-5.*idle/ }));
@@ -792,6 +792,106 @@ it("keeps recent runs in a four-row scroll viewport when a run is expanded", asy
   expect(await within(viewport).findByRole("button", { name: "result.json" })).toBeInTheDocument();
   expect(viewport).toHaveStyle({ maxHeight: "176px" });
   expect(within(viewport).getAllByRole("button", { name: /run group.*gpt-6\.1-sol.*ready/ })).toHaveLength(6);
+});
+
+it("pages recent plugin runs with Load more using cursor and alerts on page-two failure", async () => {
+  const user = userEvent.setup();
+  const page1 = Array.from({ length: 51 }, (_, index) => ({
+    analysisId: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+    targetKind: "jobs" as const,
+    status: "ready" as const,
+    producer: "alert-triage@0.1.0",
+    model: "openai/gpt-6",
+    error: null,
+    createdAt: new Date(Date.UTC(2026, 10, 28, 12, 0, 59 - index)).toISOString(),
+  }));
+  const older = {
+    analysisId: "99999999-9999-4999-8999-999999999999",
+    targetKind: "jobs" as const,
+    status: "ready" as const,
+    producer: "alert-triage@0.1.0",
+    model: "openai/gpt-6",
+    error: null,
+    createdAt: "2026-10-01T00:00:00Z",
+  };
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([UNSET]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  const runs = vi
+    .spyOn(pluginsApi, "fetchPluginRuns")
+    .mockResolvedValueOnce(page1)
+    .mockRejectedValueOnce(new Error("page two unavailable"))
+    .mockResolvedValueOnce([older]);
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  const panel = await screen.findByRole("region", { name: "Recent runs" });
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(50);
+
+  await user.click(within(panel).getByRole("button", { name: "Load more" }));
+  expect(await within(panel).findByRole("alert")).toHaveTextContent("Could not read the runs.");
+
+  await user.click(within(panel).getByRole("button", { name: "Load more" }));
+  await waitFor(() => expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(51));
+  expect(runs).toHaveBeenNthCalledWith(
+    2,
+    "run-analysis",
+    { limit: 51, cursor: `${page1[49].createdAt}|${page1[49].analysisId}` },
+    expect.anything(),
+  );
+  expect(within(panel).queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+});
+
+it("pages recent plugin conversations with Load more using cursor", async () => {
+  const user = userEvent.setup();
+  const builder: pluginsApi.PluginSettings = { ...UNSET, plugin: "benchmark-builder", title: "Benchmark builder", conversational: true, launch: "admins" };
+  const page1 = Array.from({ length: 51 }, (_, index) => ({
+    sessionId: `11111111-1111-4111-8111-${String(index + 1).padStart(12, "0")}`,
+    ownerId: "dev-admin",
+    status: "idle",
+    agent: "codex",
+    model: "gpt-6",
+    error: null,
+    createdAt: new Date(Date.UTC(2026, 10, 28, 12, 0, 59 - index)).toISOString(),
+    files: [],
+  }));
+  const older = {
+    sessionId: "88888888-8888-4888-8888-888888888888",
+    ownerId: "dev-admin",
+    status: "idle",
+    agent: "codex",
+    model: "gpt-6",
+    error: null,
+    createdAt: "2026-10-01T00:00:00Z",
+    files: [],
+  };
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([builder]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  const convs = vi
+    .spyOn(pluginsApi, "fetchPluginConversations")
+    .mockResolvedValueOnce(page1)
+    .mockResolvedValueOnce([older]);
+  nav.go("/settings?section=plugins&plugin=benchmark-builder");
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(50);
+
+  await user.click(within(panel).getByRole("button", { name: "Load more" }));
+  await waitFor(() => expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(51));
+  expect(convs).toHaveBeenNthCalledWith(
+    2,
+    "benchmark-builder",
+    { limit: 51, cursor: `${page1[49].createdAt}|${page1[49].sessionId}` },
+    expect.anything(),
+  );
+  expect(within(panel).queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
 });
 
 it("gives a non-admin the same card, on their own pick, with no switch and no recent runs", async () => {

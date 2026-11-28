@@ -452,6 +452,8 @@
     {"file":"src/data/leaderboard-model-groups.ts","text":"\"/settings\""},
     {"file":"src/data/orgs-client.ts","text":"`${API_BASE_URL}/orgs${path}`"},
     {"file":"src/data/people-client.ts","text":"`${API_BASE_URL}/admin/people${path}`"},
+    {"file":"src/data/plugin-settings-client.ts","text":"`${API_BASE_URL}/settings/plugins/${encodeURIComponent(plugin)}/conversations${pageQuery(options)}`"},
+    {"file":"src/data/plugin-settings-client.ts","text":"`${API_BASE_URL}/settings/plugins/${encodeURIComponent(plugin)}/runs${pageQuery(options)}`"},
     {"file":"src/data/plugin-settings-client.ts","text":"`${API_BASE_URL}/settings/plugins/conversations/${encodeURIComponent(sessionId)}`"},
     {"file":"src/data/plugin-sources-client.ts","text":"`${API_BASE_URL}/plugin-events/${encodeURIComponent(plugin)}/sources${rest}`"},
     {"file":"src/data/profile-client.ts","text":"`${API_BASE_URL}/settings/profile${path}`"},

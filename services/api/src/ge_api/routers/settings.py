@@ -25,7 +25,7 @@ import io
 import logging
 import zipfile
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from functools import partial
 from pathlib import PurePosixPath
@@ -1383,6 +1383,32 @@ async def _plugin_run(
     return row
 
 
+def _parse_plugin_cursor(raw: str | None) -> tuple[datetime, UUID] | None:
+    """Parse '<iso-timestamp>|<uuid>' keyset cursor for plugin lists, or raise 422."""
+    if raw is None:
+        return None
+    stamp, sep, raw_id = raw.partition("|")
+    if not sep:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="cursor must be '<created_at>|<id>'",
+        )
+    try:
+        created_at = datetime.fromisoformat(stamp)
+        row_id = UUID(raw_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="cursor must be '<created_at>|<id>'",
+        ) from exc
+    if created_at.tzinfo is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="cursor timestamp must include a timezone offset",
+        )
+    return created_at, row_id
+
+
 @router.get(
     "/plugins/{name}/runs",
     response_model=list[PluginRunRead],
@@ -1393,8 +1419,13 @@ async def list_plugin_runs(
     session: DbSession,
     name: str,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    cursor: Annotated[
+        str | None,
+        Query(description="Cursor '<created_at>|<analysis_id>' from a previous page"),
+    ] = None,
 ) -> list[PluginRunRead]:
     """Admins list only the runs whose report they may read (`analysis_facts`)."""
+    before = _parse_plugin_cursor(cursor)
     base_query = sa.select(Analysis).where(
         Analysis.producer.startswith(f"{name}@", autoescape=True),
         Analysis.agent.is_not(None),
@@ -1406,7 +1437,11 @@ async def list_plugin_runs(
             Analysis.submitted_by == principal.user_id,
         ),
     )
-    query = base_query
+    query = (
+        base_query.where(sa.tuple_(Analysis.created_at, Analysis.analysis_id) < before)
+        if before is not None
+        else base_query
+    )
     page_size = max(limit, 50)
     result: list[PluginRunRead] = []
     while len(result) < limit:
@@ -1630,15 +1665,24 @@ async def list_plugin_conversations(
     session: DbSession,
     name: str,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    cursor: Annotated[
+        str | None,
+        Query(description="Cursor '<created_at>|<session_id>' from a previous page"),
+    ] = None,
 ) -> list[PluginConversationRead]:
     """Admins only: every user's conversations with *name*, newest first, each with
     the masked native logs and ATIF files it kept; the row itself carries no message."""
+    before = _parse_plugin_cursor(cursor)
     conversational_plugin(name)
+    query = sa.select(TaskQaSession).where(TaskQaSession.plugin == name)
+    if before is not None:
+        query = query.where(
+            sa.tuple_(TaskQaSession.created_at, TaskQaSession.session_id) < before
+        )
     rows = await session.scalars(
-        sa.select(TaskQaSession)
-        .where(TaskQaSession.plugin == name)
-        .order_by(TaskQaSession.created_at.desc(), TaskQaSession.session_id.desc())
-        .limit(limit)
+        query.order_by(
+            TaskQaSession.created_at.desc(), TaskQaSession.session_id.desc()
+        ).limit(limit)
     )
     return [
         PluginConversationRead(
