@@ -1,7 +1,7 @@
 - note: "okf/architectures/skill2env-authoring.md"
   by: "gemini/walk-up-plan-stats"
-  at: "2026-11-28T10:48:31.047346Z"
-  kind: reread
-  status: pass
-  method: "code-read"
-  details: "Verified test_migrations.py autovacuum restoration and assertion leave retired Skill2Env boundaries unchanged."
+  at: "2026-11-28T11:00:13.250280Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/skill2env-authoring.md covers and body for test_migrations.py and autovacuum; only test_migrations.py line 265 (covers) matched and no production src/ files changed, so retired Skill2Env claims were not re-verified against src."
+  details: "test_migrations.py restores autovacuum_enabled=false via testing._disable_autovacuum and asserts rebuilt public tables keep it off."
