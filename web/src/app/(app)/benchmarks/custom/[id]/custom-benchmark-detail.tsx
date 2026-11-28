@@ -8,7 +8,7 @@ import { TASK_QA_PLUGIN } from "@/components/task-qa/types";
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 
 import {
   BenchmarkDeleteConfirm,
@@ -56,8 +56,9 @@ import { usePersonNames } from "@/data/person-names-hooks";
 import { customBenchmarkSource } from "@/data/run-groups-client";
 import { useChatAccess } from "@/data/chat-access";
 import { accessFailure } from "@/lib/benchmark-cache/provider";
+import { CustomBenchmarkEditReset } from "@/lib/custom-benchmark-edit-reset";
 import { useIdentity } from "@/lib/identity";
-import { afterCurrentQueryReads, liveSubject, oneAtATime, useLiveEvents } from "@/lib/live-events";
+import { afterCurrentQueryReads, liveSubject, oneAtATime, useLiveEvents, useLiveSubjects } from "@/lib/live-events";
 import { useMarkContent, ViewShown } from "@/lib/page-reads";
 import { CUSTOM_BENCHMARK_VIEWS } from "@/lib/benchmark-views";
 import { type BenchmarkView as View, replaceUrl, useUrlParam, useUrlView } from "@/lib/url-view";
@@ -252,8 +253,7 @@ function CustomBenchmarkDetailView({
   const list = (listed: boolean) =>
     adminChange(() => setBenchmarkListed(benchmarkId, listed), listed ? "Listing failed" : "Unlisting failed");
 
-  // A re-read keeps the data on screen, so hidden tabs keep unsaved work; only an access failure (401, 403, 404) drops it.
-  // Any other failed re-read keeps the page with Retry, since a blip must not discard unsaved work.
+  // Ordinary reads and transient failures retain drafts; a confirmed refusal clears them.
   const refused = accessFailure(benchmark.error);
   const data = refused ? undefined : benchmark.data;
   // A failed members reread keeps the cached rows beside its notice (below), so the table is on screen and the page marks.
@@ -264,13 +264,39 @@ function CustomBenchmarkDetailView({
   const published = data?.visibility === "public";
   const owned = data?.ownerId === identity.userId;
   const liveEvents = useLiveEvents();
-  const followsGrant = comparisonEnabled && !owned && !capabilities.isAdmin && data?.canEdit === true;
-  useEffect(/** Refresh the permission-bearing detail after a recipient-specific comparison change. */ () => {
+  // Review finding shown invalid: the ready read covers changes before the stream listens.
+  // A viewer may receive a grant after the detail opens, so the page follows its own subject.
+  const followsGrant = !!data && !owned && !capabilities.isAdmin;
+  // Membership can change without a grant change; reread it independently of access.
+  useLiveSubjects([followsGrant && liveSubject.comparisonDefinition(benchmarkId, identity.userId)],
+    customBenchmarkKeys.members(identity.userId, benchmarkId));
+  // Review finding shown invalid: the benchmark API makes archive permanent,
+  // so a masked grant cannot return its mounted draft to active editing.
+  // Archived detail masks Edit even when the underlying share did not change.
+  const canEditShare = followsGrant && !archived ? data.canEdit : undefined;
+  const [grant, setGrant] = useState<{userId: string; canEdit?: boolean; reset: number; downgraded: boolean; refused: boolean}>({
+    userId: identity.userId, reset: 0, downgraded: false, refused: false,
+  });
+  // Review finding shown invalid: AppShell unmounts the route during account
+  // scope changes; AccountScopedShell removes it on a cross-tab account change.
+  const sameViewer = grant.userId === identity.userId;
+  if (!sameViewer || refused !== grant.refused || (data && !benchmark.error && grant.canEdit !== canEditShare)) {
+    const downgraded = sameViewer && grant.canEdit === true && canEditShare === false;
+    setGrant({
+      userId: identity.userId, canEdit: canEditShare, reset: grant.reset + Number(downgraded), downgraded, refused,
+    });
+    if (downgraded || refused) {
+      setEditing(null);
+      setConfirmArchive(false);
+      setOrderDirty(false);
+    }
+  }
+  useEffect(/** Refresh the shared permission-bearing detail on the recipient's own notice. */ () => {
     const subject = liveSubject.comparisonDefinition(benchmarkId, identity.userId);
     if (!liveEvents || !subject || !followsGrant) return;
     const detail = { queryKey: customBenchmarkKeys.detail(identity.userId, benchmarkId), exact: true, type: "active" } as const;
     return liveEvents.add([subject], oneAtATime(/** Keep an earlier detail response from masking the grant change. */ (covered) =>
-      afterCurrentQueryReads(queryClient, detail, /** Read the exact detail used by the active comparison controls. */ async () => {
+      afterCurrentQueryReads(queryClient, detail, /** Read the exact detail used by every tab's permission checks. */ async () => {
         covered();
         await queryClient.refetchQueries(detail, { cancelRefetch: false });
       })));
@@ -295,6 +321,7 @@ function CustomBenchmarkDetailView({
 
   return (
     <ZeroLeaderboardPageProvider input={comparisonInput} value={liveComparison} enabled={comparisonEnabled}>
+    <CustomBenchmarkEditReset.Provider value={grant.reset}>
     <div className={view === "qa" ? "flex h-full min-h-0 flex-col min-w-0 overflow-clip [&>.workspace-header]:shrink-0" : "h-full overflow-y-auto"}>
       <WorkspaceHeader
         compact={view === "qa"}
@@ -412,6 +439,11 @@ function CustomBenchmarkDetailView({
           {benchmark.error ? (
             <LoadError error={benchmark.error} onRetry={() => void benchmark.refetch()} />
           ) : null}
+          {sameViewer && grant.downgraded ? (
+            <p role="status" className="border-b border-border-soft bg-warn-dim px-4 py-2 font-mono text-[11.5px] text-warn">
+              Your access changed to View. Any unsaved benchmark edits were discarded.
+            </p>
+          ) : null}
           {editable && owned && behind.error ? (
             <LoadError error={behind.error} onRetry={() => void behind.refetch()} />
           ) : null}
@@ -456,6 +488,7 @@ function CustomBenchmarkDetailView({
                 onCancel={() => setEditing(null)}
                 submitLabel={busy ? "Saving…" : "Save"}
                 busy={busy}
+                readOnly={!editable}
               />
             </section>
           ) : (
@@ -617,6 +650,7 @@ function CustomBenchmarkDetailView({
         </>
       )}
     </div>
+    </CustomBenchmarkEditReset.Provider>
     </ZeroLeaderboardPageProvider>
   );
 }
@@ -714,8 +748,20 @@ function MemberTable({
   // unless they hold members and none is left. An order emptied on purpose is kept.
   const savedKey = saved.join();
   const [seenKey, setSeenKey] = useState(savedKey);
-  // A launch captured this order and selection, so new members wait until it settles.
-  if (seenKey !== savedKey && !launching) {
+  const [announcement, setAnnouncement] = useState("");
+  const editReset = useContext(CustomBenchmarkEditReset);
+  const [seenEditReset, setSeenEditReset] = useState(editReset);
+  if (seenEditReset !== editReset) {
+    setSeenEditReset(editReset);
+    setSeenKey(savedKey);
+    setOrder(saved);
+    setBase(saved);
+    setSelected(new Set([...selected].filter((id) => byId.has(id))));
+    setConfirmRemove(null);
+    setSaveError(undefined);
+    setAnnouncement("");
+  } else if (seenKey !== savedKey && !launching) {
+    // A launch captured this order and selection, so new members wait until it settles.
     setSeenKey(savedKey);
     if (!dirty || (order.length > 0 && !order.some((id) => byId.has(id)))) {
       setOrder(saved);
@@ -730,7 +776,6 @@ function MemberTable({
   const people = usePersonNames(visibleTaskIds.flatMap((id) => byId.get(id)?.task.org ?? []));
 
   // Every move (arrow, drag or menu) lands here: the page follows the row and the move is announced.
-  const [announcement, setAnnouncement] = useState("");
   /** Moves one member to `toIndex` in the local order; rows are keyed by task id, so focus stays. */
   function moveRow(id: string, toIndex: number) {
     const next = moveTo(order, id, toIndex);
@@ -771,7 +816,8 @@ function MemberTable({
     setSaveError(undefined);
     try {
       await setCustomBenchmarkOrder(benchmark.benchmarkId, order, base);
-      setBase(order);
+      setBase(/** Apply this save only while it still owns the local baseline. */ (current) =>
+        current === base ? order : current);
       await onSaved();
       setSaving(false);
     } catch (error) {

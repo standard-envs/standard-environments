@@ -517,6 +517,39 @@ it("keeps a failed draft and exposes retry and reload actions", /** Preserve uns
   expect(screen.getByRole("button", { name: "Reload model group settings" })).toBeInTheDocument();
 });
 
+it("leaves a closed Model group editor closed when its reload returns", /** A pending reload belongs to the editor that requested it. */ async () => {
+  modelUrl();
+  const pending = Promise.withResolvers<object>();
+  let reloadRequested = false;
+  let reloadStarted = false;
+  const { client } = mount(/** Refuse the save and hold the requested choices reload. */ (url, init) => {
+    if (init?.method === "PUT") return Response.json({ detail: "Settings changed; reload" }, { status: 409 });
+    if (!url.includes("/settings")) return page();
+    if (!reloadRequested) return settings();
+    reloadStarted = true;
+    return pending.promise;
+  });
+  await openEditor("Edit Reliable model");
+  fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Unsaved edit" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save model groups" }));
+  const reload = await screen.findByRole("button", { name: "Reload model group settings" });
+  await waitFor(/** Complete the opening requests before holding the reload. */ () => expect(client.isFetching()).toBe(0));
+  reloadRequested = true;
+  fireEvent.click(reload);
+  await waitFor(/** Make the close happen while the reload is outstanding. */ () => expect(reloadStarted).toBe(true));
+  fireEvent.click(screen.getByRole("button", { name: "Close editor" }));
+  const editor = { name: "Model group editor" };
+  expect(screen.queryByRole("region", editor)).not.toBeInTheDocument();
+
+  const version = "v2";
+  await act(/** Return the current choices to the closed editor's request. */ async () => pending.resolve(settings({ version })));
+  await waitFor(/** Wait for the reload to land in the cache. */ () => expect(
+    client.getQueryData([...modelGroupKey("custom", "owner", ID, "custom"), "settings"]),
+  ).toMatchObject({ version }));
+  expect(screen.queryByRole("region", editor), "CLOSED_MODEL_RELOAD_STAYS_CLOSED").not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Manage model groups/ })).toBeEnabled();
+});
+
 it.each([
   ["custom", "custom", "write"], ["custom", "custom", "refresh"],
   ["dataset", "custom", "write"], ["dataset", "custom", "refresh"],

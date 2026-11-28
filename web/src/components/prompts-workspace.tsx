@@ -2,7 +2,7 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useContext, useEffect, useRef, useState } from "react";
 
 import { BenchmarkRunLauncher, type PromptArms } from "@/app/(app)/runs/benchmark-run-launcher";
 import {
@@ -26,6 +26,8 @@ import {
 } from "@/data/prompt-workspaces-hooks";
 import { AnalysisRecommendations } from "@/components/analysis-recommendations";
 import { customBenchmarkSource, type RunGroup } from "@/data/run-groups-client";
+import { CustomBenchmarkEditReset } from "@/lib/custom-benchmark-edit-reset";
+import { afterCurrentQueryReads } from "@/lib/live-events";
 import { queryView, useMarkContent } from "@/lib/page-reads";
 import { cn } from "@/lib/utils";
 import { PromptEditor } from "./prompts-workspace-editor";
@@ -63,12 +65,29 @@ function BenchmarkPromptsWorkspace({
   readOnly = false,
   canPick = true,
 }: PromptsWorkspaceProps) {
+  const queryClient = useQueryClient();
   const listing = usePromptListing(devUserId, benchmarkId);
   // The cached listing stays beside a failure notice, so a view kept mounted behind `hidden` marks with one in the cache
   // (a new view's `refetchOnMount: "always"` clears the error before its first mark).
   useMarkContent(queryView(listing, { keepsData: true }) === "content");
   const conflict = listing.data?.rebaseConflict;
   const [recoveryDirty, setRecoveryDirty] = useState(false);
+  const editReset = useContext(CustomBenchmarkEditReset);
+  const [recoveryAccess, setRecoveryAccess] = useState({ editReset, withdrawn: readOnly && editReset > 0 });
+  if (recoveryAccess.editReset !== editReset) {
+    setRecoveryAccess({ editReset, withdrawn: readOnly });
+    setRecoveryDirty(false);
+  } else if (!readOnly && recoveryAccess.withdrawn) {
+    setRecoveryAccess({ editReset, withdrawn: false });
+  }
+  const lastListingReset = useRef(editReset);
+  useEffect(/** Reread the listing under the new grant after earlier reads settle. */ () => {
+    if (lastListingReset.current === editReset) return;
+    lastListingReset.current = editReset;
+    const exactListing = { queryKey: promptWorkspaceKeys.listing(devUserId, benchmarkId), exact: true };
+    void afterCurrentQueryReads(queryClient, exactListing, /** Read which prompts the viewer can now open. */ () =>
+      queryClient.invalidateQueries(exactListing, { cancelRefetch: false }));
+  }, [benchmarkId, devUserId, editReset, queryClient]);
   const recovering = Boolean(conflict) || recoveryDirty;
   // The caller's ticks, kept in the database per benchmark, so they come back on any
   // browser or port. Seeded from the first listing on screen (cached or fresh).
@@ -172,8 +191,8 @@ function BenchmarkPromptsWorkspace({
     <div>
       <AnalysisRecommendations />
       {failed}
-      <PromptRebaseRecovery benchmarkId={benchmarkId} devUserId={devUserId}
-        conflict={conflict ?? null} readOnly={readOnly} repository={`${data.fullName} at ${data.commit.slice(0, 7)}`} onDirtyChange={setRecoveryDirty} />
+      {!recoveryAccess.withdrawn ? <PromptRebaseRecovery benchmarkId={benchmarkId} devUserId={devUserId}
+        conflict={conflict ?? null} readOnly={readOnly} repository={`${data.fullName} at ${data.commit.slice(0, 7)}`} onDirtyChange={setRecoveryDirty} /> : null}
       {recovering ? null : (
       <div className={cn(PANEL, "flex flex-wrap items-center gap-3 text-muted")}>
         <span className="min-w-0 flex-1">

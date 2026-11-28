@@ -11,8 +11,10 @@ export const promptWorkspaceKeys = {
     [...customBenchmarkKeys.detail(devUserId, benchmarkId), "prompts"] as const,
   tree: (devUserId: string, benchmarkId: string) =>
     [...customBenchmarkKeys.detail(devUserId, benchmarkId), "prompts", "tree"] as const,
-  file: (devUserId: string, benchmarkId: string, path: string) =>
-    [...customBenchmarkKeys.detail(devUserId, benchmarkId), "prompts", "file", path] as const,
+  file: /** Use the retained draft and revision when reading that version of a file. */ (devUserId: string, benchmarkId: string, path: string, recovery?: PromptRecoveryVersion) => {
+    const key = [...customBenchmarkKeys.detail(devUserId, benchmarkId), "prompts", "file", path] as const;
+    return recovery ? [...key, "recovery", recovery.draftId, recovery.revisionId] as const : key;
+  },
 };
 
 /** The benchmark's declared prompts, each marked when the workspace edited it. */
@@ -29,9 +31,8 @@ export function usePromptListing(devUserId: string, benchmarkId: string) {
 
 /** One file's text as the workspace has it. */
 export function usePromptFile(devUserId: string, benchmarkId: string, path: string, recovery?: PromptRecoveryVersion) {
-  const key = promptWorkspaceKeys.file(devUserId, benchmarkId, path);
   return useQuery({
-    queryKey: recovery ? [...key, "recovery", recovery.draftId, recovery.revisionId] : key,
+    queryKey: promptWorkspaceKeys.file(devUserId, benchmarkId, path, recovery),
     queryFn: ({ signal }) => fetchPromptFile(benchmarkId, path, signal, recovery),
     // A save from another tab shows on return, so an unsaved draft is warned before Save.
     refetchOnWindowFocus: true,

@@ -295,6 +295,7 @@ export function CustomBenchmarkForm({
   onCancel,
   submitLabel,
   busy,
+  readOnly = false,
   error,
 }: {
   value: CustomBenchmarkFields;
@@ -303,17 +304,18 @@ export function CustomBenchmarkForm({
   onCancel?: () => void;
   submitLabel: string;
   busy?: boolean;
+  readOnly?: boolean;
   error?: string;
 }) {
   const registry = useTaxonomyRegistry();
-  /** Submits only when not busy and the fields satisfy the registry. */
+  /** Submit only with write access, when idle, and with valid fields. */
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!busy && benchmarkFieldsReady(value, registry.data)) onSubmit(value);
+    if (!readOnly && !busy && benchmarkFieldsReady(value, registry.data)) onSubmit(value);
   }
   return (
     <form className="grid gap-3" onSubmit={submit}>
-      <CustomBenchmarkFieldsEditor value={value} onChange={onChange} disabled={busy} />
+      <CustomBenchmarkFieldsEditor value={value} onChange={onChange} disabled={readOnly || busy} />
       {error ? (
         <p role="alert" className="font-mono text-[11.5px] text-danger">
           {error}
@@ -323,7 +325,7 @@ export function CustomBenchmarkForm({
         <Button
           type="submit"
           variant="primary"
-          disabled={busy || !benchmarkFieldsReady(value, registry.data)}
+          disabled={readOnly || busy || !benchmarkFieldsReady(value, registry.data)}
         >
           {submitLabel}
         </Button>

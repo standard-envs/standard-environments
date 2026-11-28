@@ -1,0 +1,187 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-27T22:27:44.493116Z"
+  kind: reread
+  status: pass
+  method: "Read comparison-definition delivery, recipient admission and browser reread behavior against the share-removal writer, exact subject gate and CustomBenchmarkDetailView. The current change is a client subscription using the existing event."
+  details: "An open detail follows its existing recipient-specific key on every shared tab and applies the REST result."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-27T22:27:45.807166Z"
+  kind: reread
+  status: pass
+  method: "Read the Sharing contract against current benchmark read access, capability projection and the detail page refusal branch, including the independently published read case. This attests the affected sharing behavior."
+  details: "The open benchmark detail refreshes when the viewer loses or has a reduction in grant rights."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-27T22:29:48.284754Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the guide note and authoring note for the Tasks and Custom benchmarks guides, shared detail, recipient and revocation. The guide edit only describes an existing grant change on the open detail; it introduces no content block type, guide routing or publication change. These notes were not reread in full."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-27T22:29:48.284754Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the guide note and authoring note for the Tasks and Custom benchmarks guides, shared detail, recipient and revocation. The guide edit only describes an existing grant change on the open detail; it introduces no content block type, guide routing or publication change. These notes were not reread in full."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-27T22:29:49.539269Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the board, builder and RandomBench notes for comparison definitions, recipient wakes, published or shared access, and revocation. The changed client effect rereads existing detail authority. It changes no stored comparison rows, score marks, benchmark creation contract or dataset publication rule. These notes were not reread in full."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-27T22:29:49.539269Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the board, builder and RandomBench notes for comparison definitions, recipient wakes, published or shared access, and revocation. The changed client effect rereads existing detail authority. It changes no stored comparison rows, score marks, benchmark creation contract or dataset publication rule. These notes were not reread in full."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-27T22:29:49.539269Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the board, builder and RandomBench notes for comparison definitions, recipient wakes, published or shared access, and revocation. The changed client effect rereads existing detail authority. It changes no stored comparison rows, score marks, benchmark creation contract or dataset publication rule. These notes were not reread in full."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-27T23:10:25.094193Z"
+  kind: reread
+  status: pass
+  method: "Read the recipient notice and current detail and draft reset against CustomBenchmarkDetailView, MemberTable, the Standard and Model editors, and PromptEditor. The matching Edit-to-View response advances the reset; an unchanged grant keeps drafts."
+  details: "The open detail restores saved content and closes editing on a confirmed downgrade."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-27T23:10:25.094193Z"
+  kind: reread
+  status: pass
+  method: "Read the recipient notice and current detail and draft reset against CustomBenchmarkDetailView, MemberTable, the Standard and Model editors, and PromptEditor. The matching Edit-to-View response advances the reset; an unchanged grant keeps drafts."
+  details: "The open detail restores saved content and closes editing on a confirmed downgrade."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-27T23:10:26.523447Z"
+  kind: reread
+  status: pass
+  method: "Read the open draft and retained recovery passages against PromptEditor and the detail-owned Edit-to-View transition. The reset clears browser text buffers while the saved file and recovery version remain readable."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-27T23:10:28.002424Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the Task QA and comparison notes for prompt view selection, proposal permissions, and repository comparisons. Those flows stay separate from a benchmark share and no QA behavior changes. These notes were not reread in full."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-27T23:10:28.002424Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the Task QA and comparison notes for prompt view selection, proposal permissions, and repository comparisons. Those flows stay separate from a benchmark share and no QA behavior changes. These notes were not reread in full."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-27T23:10:29.478422Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the stored leaderboard and detail-reconnect passages and traced the group bar draft reset. The change clears client edit forms while keeping the stored page, query key and reconnect contract. This note was not reread in full."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-27T23:39:38.432128Z"
+  kind: reread
+  status: pass
+  method: "Read the recipient notice and sharing passages against benchmark_access.edit_grant_applies and CustomBenchmarkDetailView. The archived response can mask an unchanged Edit grant and is excluded from the draft reset."
+  details: "An archive no longer appears as a share downgrade or discards the local drafts through that path."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-27T23:39:38.432128Z"
+  kind: reread
+  status: pass
+  method: "Read the recipient notice and sharing passages against benchmark_access.edit_grant_applies and CustomBenchmarkDetailView. The archived response can mask an unchanged Edit grant and is excluded from the draft reset."
+  details: "An archive no longer appears as a share downgrade or discards the local drafts through that path."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-28T00:39:39.696195Z"
+  kind: reread
+  status: pass
+  method: "Read the recipient notice and Sharing behavior against the accessFailure boundary, parent draft and confirmation states, and the field and Standard form save guards. A refused detail clears its parent drafts, a transient failure preserves them, and an archived detail preserves mounted drafts with saving disabled."
+  details: "Retry after regrant starts from saved detail, and archived forms stay readable without offering writes."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-28T00:39:39.696195Z"
+  kind: reread
+  status: pass
+  method: "Read the recipient notice and Sharing behavior against the accessFailure boundary, parent draft and confirmation states, and the field and Standard form save guards. A refused detail clears its parent drafts, a transient failure preserves them, and an archived detail preserves mounted drafts with saving disabled."
+  details: "Retry after regrant starts from saved detail, and archived forms stay readable without offering writes."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-28T00:39:40.979681Z"
+  kind: reread
+  status: pass
+  method: "Read the Edit-to-View and retained-version clauses against PromptEditor and the prompt file key factory. Each open file invalidates its exact query on the detail reset, including the bound retained draft and revision."
+  details: "The read-only editor rereads saved text after the downgrade."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-28T01:11:36.547829Z"
+  kind: reread
+  status: pass
+  method: "Read the comparison-definition recipient subject and Sharing passages against the member writers in custom_benchmarks.py, the separate detail and members subscriptions in CustomBenchmarkDetailView, and LiveEvents query gating. The mounted View case checks the API-shaped member removal on the same recipient notice."
+  details: "Member-list reads follow membership notices independently of the permission-bearing detail."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-28T01:11:36.547829Z"
+  kind: reread
+  status: pass
+  method: "Read the comparison-definition recipient subject and Sharing passages against the member writers in custom_benchmarks.py, the separate detail and members subscriptions in CustomBenchmarkDetailView, and LiveEvents query gating. The mounted View case checks the API-shaped member removal on the same recipient notice."
+  details: "Member-list reads follow membership notices independently of the permission-bearing detail."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-28T01:11:37.717035Z"
+  kind: reread
+  status: pass
+  method: "Read the retained reimport recovery passage against BenchmarkPromptsWorkspace, PromptRebaseRecovery, the exact prompts listing key, and the View branches in _workspace and _listing_workspace. The mounted witness opens a retained revision before re-reading the committed listing on downgrade."
+  details: "A confirmed downgrade withdraws recovery state and refreshes the exact listing once."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-28T01:13:32.458998Z"
+  kind: reread
+  status: pass
+  method: "Read Initial guides and the repo-update contract against the Evaluations seed paragraph and its seed assertion. The existing paragraph describes the membership, archive and Retry behavior without changing its block structure, targets or import contract."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-28T01:13:33.565475Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Evaluations, benchmark and seed guide references. The added guide copy changes neither in-app routing nor the seed publication and rendering rules. This dependent note was not reread in full."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-28T01:13:34.810913Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the Task QA notes for retained instructions, prompt workspace access and comparison arms. The change affects the mounted Prompts tab after the detail grant changes. It changes neither Task QA prompt discovery nor persisted comparisons. These dependent notes were not reread in full."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-28T01:13:34.810913Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the Task QA notes for retained instructions, prompt workspace access and comparison arms. The change affects the mounted Prompts tab after the detail grant changes. It changes neither Task QA prompt discovery nor persisted comparisons. These dependent notes were not reread in full."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-28T01:13:35.968615Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the dependent notes for membership changes, archive, grants and comparison definitions. The new read refreshes the recipient task table with existing REST rows. It changes neither score or board marking nor benchmark construction or the RandomBench task selection. These dependent notes were not reread in full."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-28T01:13:35.968615Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the dependent notes for membership changes, archive, grants and comparison definitions. The new read refreshes the recipient task table with existing REST rows. It changes neither score or board marking nor benchmark construction or the RandomBench task selection. These dependent notes were not reread in full."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-28T01:13:35.968615Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the dependent notes for membership changes, archive, grants and comparison definitions. The new read refreshes the recipient task table with existing REST rows. It changes neither score or board marking nor benchmark construction or the RandomBench task selection. These dependent notes were not reread in full."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-28T01:34:25.265530Z"
+  kind: reread
+  status: pass
+  method: "Read Initial guides against the Shared with me seed paragraph and the retained recovery contract already recorded in prompt-workspaces.md. The seed and its assertion describe the existing downgrade outcome in the same paragraph, with its block, route targets and import behavior preserved."
+  details: "The Evaluations guide names the return to the committed prompt tree when the viewer loses Edit during retained recovery."

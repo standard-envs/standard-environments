@@ -145,6 +145,9 @@ lock, so an untick here waits until an Apply that read the ticks commits. Succes
 Prompts saves refresh open Task QA conversations and refinement targets.
 Mounted editors reconcile refreshed saved ticks after local saves settle and keep
 unsaved text mounted independently of proposal permissions.
+A confirmed Edit-to-View change on the benchmark discards local text drafts and
+refreshes each open file's exact read, including its retained draft and revision when
+present. The saved text stays readable and server-saved drafts remain.
 Every ticked file, restored defaults and saved selections included, opens its editor
 and loads its text at once; reads run in parallel through the query cache, and
 restoring a selection writes no selection change. Recovery remains an explicit
@@ -367,6 +370,9 @@ and view autosave pause while recovery is active. Current editor buffers stay mo
 but hidden. A dirty recovery editor blocks its list Discard; failed explicit editor
 Discard keeps its text. Background removal preserves unsaved old text read-only until
 local Discard clears it; that action does not delete current task content.
+If the benchmark detail confirms an Edit-to-View downgrade, the workspace closes
+recovery and clears its local recovery draft. It waits for any earlier listing read,
+then refreshes the exact viewer's listing once to show the committed prompt tree.
 The last retained discard refreshes the current task projection and migrates remaining
 declared edits. Server migration and publication remain blocked until review completes.
 Recovery GET, PUT and DELETE send both `X-Prompt-Draft-Id` and

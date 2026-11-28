@@ -1,9 +1,10 @@
 "use client";
 
 import { partialMatchKey, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
+import { CustomBenchmarkEditReset } from "@/lib/custom-benchmark-edit-reset";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { leaderboardPageKey } from "@/lib/comparison-query-keys";
 import { groupChangedAt, pageReadResult, useRefreshComparisonMetadata, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
@@ -64,6 +65,17 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const [editorError, setEditorError] = useState<string>();
   const [confirmDelete, setConfirmDelete] = useState<string>();
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const editReset = useContext(CustomBenchmarkEditReset);
+  const [seenEditReset, setSeenEditReset] = useState(editReset);
+  if (seenEditReset !== editReset) {
+    setSeenEditReset(editReset);
+    setSettingsOpen(false);
+    setEditing(undefined);
+    setEditorSettings(undefined);
+    setEditorLoading(false);
+    setEditorError(undefined);
+    setConfirmDelete(undefined);
+  }
   const zeroPage = owner.zeroPage(benchmarkId, groupId, partitionId);
   const live = useZeroLeaderboardPage({ ...(zeroPage ?? { benchmarkId, groupId, partitionId }), revision, offset, sort }, enabled && zeroPage !== null);
   const needsFullPage = completeEvidence && !!live.page?.evidence_board_id;
@@ -92,9 +104,9 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const summaryRefusal = accessFailure(groupsQuery.error) ? groupsQuery.error : null;
   // Same key, read again: a new key starts pending, and the page read gated on it refetches each time it settles.
   useRefreshComparisonMetadata(enabled ? changedAt : 0, summaryKey);
-  useEffect(/** Ignore editor requests after leaving this view. */ () => {
-    return /** Invalidate pending editor responses on unmount. */ () => { editorSession.current += 1; };
-  }, []);
+  useLayoutEffect(/** Retire pending editor loads when the grant changes or this view closes. */ () => {
+    return /** Invalidate this editor session. */ () => { editorSession.current += 1; };
+  }, [editReset]);
   useEffect(/** Follow shared comparison links and browser history. */ () => {
     /** Restore comparison navigation from a shared link or browser history. */
     function restore() {
@@ -257,7 +269,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
       {/* The removed watch toggle was never in an in-app guide (analyze.json's only "watch" is "swatch"), so its removal changes no guide. */}
       {editorLoading && <p role="status">Loading editor choices…</p>}
       {editorError && <p role="alert">{editorError}</p>}
-      {editing && editorSettings && <LeaderboardGroupEditor key={`${editing.group_id}:${editorRevision}`} benchmarkId={benchmarkId} ownerKind={ownerKind} isAdmin={isAdmin} settings={editorSettings} initial={editing} onReload={/** Reload settings for the current editor session. */ () => void prepareEditor("reload", editing)} onClose={/** Close the editor and invalidate pending reloads. */ () => openEditor()} onSaved={/** Select the saved group and refresh its settings and scores. */ async (id) => {
+      {editing && editorSettings && <LeaderboardGroupEditor key={`${editing.group_id}:${editorRevision}`} benchmarkId={benchmarkId} ownerKind={ownerKind} isAdmin={isAdmin} canEdit={canEdit} settings={editorSettings} initial={editing} onReload={/** Reload settings for the current editor session. */ () => void prepareEditor("reload", editing)} onClose={/** Close the editor and invalidate pending reloads. */ () => openEditor()} onSaved={/** Select the saved group and refresh its settings and scores. */ async (id) => {
         openEditor();
         await afterGroupWrite();
         chooseComparison(id);
@@ -266,7 +278,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     {!owner.groupRequired && (!selectedGroup || selectedGroup.legacy) && <>
 
     <button disabled={!canEdit} onClick={/** Toggle the task settings editor. */ () => setSettingsOpen(!settingsOpen)} aria-expanded={settingsOpen}>Leaderboard settings</button>
-    {settingsOpen && <LeaderboardSettingsPanel benchmarkId={benchmarkId} devUserId={devUserId} onClose={/** Dismiss the editor without saving. */ () => setSettingsOpen(false)} onSaved={/** Discard stale reads and refresh the current leaderboard after saving. */ async () => {
+    {settingsOpen && <LeaderboardSettingsPanel benchmarkId={benchmarkId} devUserId={devUserId} canEdit={canEdit} onClose={/** Dismiss the editor without saving. */ () => setSettingsOpen(false)} onSaved={/** Discard stale reads and refresh the current leaderboard after saving. */ async () => {
       await queryClient.cancelQueries({ queryKey: ownerKey });
       setRevision(null); setOffset(0); setSettingsOpen(false);
       await queryClient.invalidateQueries({ queryKey: ownerKey });

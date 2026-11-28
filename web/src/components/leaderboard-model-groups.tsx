@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { CustomBenchmarkEditReset } from "@/lib/custom-benchmark-edit-reset";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
 import { useLeaderboardGrouping } from "@/lib/leaderboard-grouping";
@@ -128,7 +129,8 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   const selection = `${audience}:${sort.join(",")}`;
   const offset = position.key === selection ? position.offset : 0;
   const [editing, setEditing] = useState<{ groupId?: string; copyId?: string; create?: boolean; key: number; since: number; scope: string }>();
-  const editorScope = JSON.stringify([ownerKind, benchmarkId, audience]);
+  const editReset = useContext(CustomBenchmarkEditReset);
+  const editorScope = JSON.stringify([ownerKind, benchmarkId, audience, editReset]);
   if (editing && editing.scope !== editorScope) setEditing(undefined);
   // Memoized, so the React compiler can keep the snapshot callback below memoized.
   const ownerKey = useMemo(/** The owner's key prefix. */ () => modelGroupKey(ownerKind, devUserId, benchmarkId, audience), [ownerKind, devUserId, benchmarkId, audience]);
@@ -239,7 +241,8 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   /** Replace a draft only after reloading the current token and allowed-value choices. */
   async function reloadEditor() {
     const response = await settingsQuery.refetch();
-    if (response.data) setEditing({ ...editing, key: Date.now(), since: response.dataUpdatedAt, scope: editorScope });
+    if (response.data) setEditing(/** Apply the choices only to the draft that requested them. */ (current) =>
+      current && current === editing ? { ...current, key: Date.now(), since: response.dataUpdatedAt } : current);
   }
 
   /** Change audience without modifying Standard navigation or model-group sort. */
