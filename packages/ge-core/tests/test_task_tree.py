@@ -535,3 +535,32 @@ async def test_a_file_over_its_cap_is_left_out_when_asked_and_refused_otherwise(
         skip_over_cap=True,
     )
     assert sorted(tree.files) == ["tests/small.py"]
+
+
+async def test_verified_prefix_rejects_same_size_corruption_in_unread_suffix(
+    tmp_path: Path,
+) -> None:
+    """A taxonomy-sized read rejects changed bytes beyond its prefix."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.layer_manifest import LayerEntry
+    from ge_core.ports.storage import STREAM_CHUNK_BYTES
+    from ge_core.task_tree import LazyFiles, StoredTreeCorrupt
+    from ge_core.taxonomy_evidence import MAX_TAXONOMY_EVIDENCE_FILE_BYTES
+
+    prefix_size = MAX_TAXONOMY_EVIDENCE_FILE_BYTES + 1
+    payload = b"a" * (STREAM_CHUNK_BYTES + prefix_size)
+    storage = LocalFileStorage(tmp_path / "cas")
+    stored = await storage.put_bytes(payload)
+    entry = LayerEntry(path="README.md", digest=stored.digest, size=len(payload))
+    files = LazyFiles(
+        {entry.path: (storage, entry)},
+        max_read=len(payload),
+        budget=0,
+        verify_on_close=True,
+    )
+    readme = ManifestTree((entry,), files).root / entry.path
+    assert readme.read_verified_prefix(prefix_size) == payload[:prefix_size]
+
+    storage._path_for(stored.digest).write_bytes(payload[:-1] + b"x")
+    with pytest.raises(StoredTreeCorrupt):
+        readme.read_verified_prefix(prefix_size)

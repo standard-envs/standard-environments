@@ -28,11 +28,14 @@ from ge_api.services.harbor_dataset_curate import write_manifest, write_object
 from ge_api.services.harbor_dataset_import import (
     MANIFEST_NAME,
     DatasetPublisher,
+    DatasetReusePlan,
     HarborDatasetImporter,
+    HarborDatasetManifestV1,
     ImportLimits,
     ImportReport,
     LocalManifestReader,
     ManifestLocation,
+    verify_stored_manifest,
 )
 from ge_api.services.harbor_dataset_publish import PostgresDatasetPublisher
 from ge_core.adapters.local_storage import LocalFileStorage
@@ -382,3 +385,91 @@ async def test_dry_run_does_not_resolve_a_predecessor(tmp_path: Path) -> None:
     )
     assert report.status == "dry_run_valid"
     resolver.assert_not_called()
+
+
+async def test_enabled_reuse_without_predecessor_runs_full_object_validation(
+    session: AsyncSession,
+    users: dict[str, str],
+    publisher_factory: PublisherFactory,
+    tmp_path: Path,
+) -> None:
+    """An enabled first release persists full and validates its own envelope."""
+    target, _ = _version(tmp_path / "target", "1.0.0")
+    storage = _MeasuredStorage(tmp_path / "cas")
+    run = await _new_run(session, users["admin"], target.manifest_digest)
+    wrapper = PredecessorCheckingPublisher(
+        publisher_factory(storage),
+        session_scope_for(session),
+        storage,
+        ImportLimits(),
+        run,
+    )
+    reader = LocalManifestReader()
+
+    accepted = await _publish(target, wrapper, reader, sparse=True)
+    assert accepted.status == "accepted"
+    assert accepted.task_total == 2
+    await session.refresh(run)
+    assert (
+        run.reuse_base_decided,
+        run.reuse_base_dataset_id,
+        run.reuse_base_manifest_digest,
+    ) == (
+        True,
+        None,
+        None,
+    )
+
+    _object_path(target.root, digest_bytes(_CARRIED)).unlink()
+    refused = await _publish(target, wrapper, reader, sparse=True)
+    assert refused.status == "refused"
+    assert [item.code for item in refused.diagnostics] == ["manifest_schema_invalid"]
+
+
+@pytest.mark.parametrize("mismatch", ["size", "kind"])
+async def test_reuse_stages_a_matching_digest_with_different_inventory(
+    publisher_factory: PublisherFactory, tmp_path: Path, mismatch: str
+) -> None:
+    """A carried digest also needs matching metadata in the predecessor."""
+    base, _ = _version(tmp_path / "base", "1.0.0")
+    target, _ = _version(tmp_path / "target", "1.0.1")
+    storage = _MeasuredStorage(tmp_path / "cas")
+    publisher = publisher_factory(storage)
+    reader = LocalManifestReader()
+    assert (await _publish(base, publisher, reader)).status == "accepted"
+    storage.put_digests.clear()
+
+    digest = digest_bytes(_CARRIED)
+    document = json.loads((base.root / MANIFEST_NAME).read_bytes())
+    record = next(item for item in document["objects"] if item["digest"] == digest)
+    if mismatch == "size":
+        record["size_bytes"] += 1
+    else:
+        record["kind"] = "evidence"
+    changed_digest = write_manifest(base.root, document)
+    limits = ImportLimits()
+    predecessor = verify_stored_manifest(
+        (base.root / MANIFEST_NAME).read_bytes(), changed_digest, limits
+    )
+
+    async def prepare_reuse(
+        manifest: HarborDatasetManifestV1, expected_digest: str
+    ) -> DatasetReusePlan:
+        """Return the predecessor inventory at the existing resolver boundary."""
+        assert manifest.dataset.version == "1.0.1"
+        assert expected_digest == target.manifest_digest
+        return DatasetReusePlan(predecessor, storage, publisher)
+
+    importer = HarborDatasetImporter(
+        principal=admin_principal(),
+        reader=reader,
+        publisher=publisher,
+        limits=limits,
+        prepare_reuse=prepare_reuse,
+    )
+    result = await importer.import_harbor_dataset(
+        ManifestLocation(target.root), target.manifest_digest
+    )
+
+    assert result.status == "accepted"
+    assert storage.put_digests == [digest]

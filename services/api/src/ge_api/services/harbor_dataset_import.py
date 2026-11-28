@@ -454,6 +454,8 @@ class ValidatedObjectSnapshot:
 
 @dataclass(frozen=True, slots=True)
 class ValidatedDatasetImport:
+    """A verified manifest with full snapshots or sparse publication inputs."""
+
     manifest: HarborDatasetManifestV1
     manifest_bytes: bytes
     manifest_digest: str
@@ -511,6 +513,8 @@ class _JobCounters:
 
 @dataclass(frozen=True, slots=True)
 class _Snapshot[T: TaskPath]:
+    """A disk snapshot or manifest view with its verified entries and resources."""
+
     path: T
     entries: tuple[LayerEntry, ...]
     resources: TaskResources
@@ -933,6 +937,7 @@ class HarborDatasetImporter:
         ]
         | None = None,
     ) -> None:
+        """Configure validation and an optional resolver for registered reuse."""
         self._principal = principal
         self._reader = reader
         self._publisher = publisher
