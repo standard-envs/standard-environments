@@ -68,7 +68,8 @@ it("reads the submitter's authorized page and refreshes benchmark queries once w
   settled = true;
   await act(async () => { emitChange([SUBJECT]); await vi.advanceTimersByTimeAsync(1); });
   expect(fetch).toHaveBeenCalledTimes(2);
-  expect(keys.every((key) => client.getQueryState(key)?.isInvalidated)).toBe(true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+  expect(keys.map((key) => client.getQueryState(key)?.isInvalidated)).toEqual([true, true, true]);
 });
 
 it("keeps the shared reader on the withheld Zero page", async () => {
@@ -103,6 +104,9 @@ it("offers Pause and Cancel after authorized detail confirms a withheld list row
   details.open = true;
   fireEvent(details, new Event("toggle"));
   expect(screen.queryByRole("button", { name: "Run again" })).toBeNull();
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith(
+    apiUrl(`/run-groups/${GROUP_ID}`), expect.anything(),
+  ));
   await act(async () => { resolveDetail(json(groupWire())); });
   expect(await screen.findByRole("button", { name: "Pause group" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Cancel group" })).toBeVisible();

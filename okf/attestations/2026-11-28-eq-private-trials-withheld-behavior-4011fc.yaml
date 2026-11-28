@@ -103,3 +103,10 @@
   status: unknown
   method: "Dependency-only: Searched these notes for the run-group summary and withholding rule, trial-less execution, lineage visibility and settle hook. Did not read these dependency notes in full or recheck their runtime paths."
   details: "Indirect impact from the run-submission, custom-benchmarks and Zero notes, Runs guide text, or the trial visibility service."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent4/eq/private-trials-withheld-behavior"
+  at: "2026-11-28T05:56:31.933681Z"
+  kind: reread
+  status: pass
+  method: "Read the affected Zero list section against sourceRows, its source-scoped peer check in queries.ts and schema.ts, and the existing empty-result REST fallback in useZeroRows. No deployed behavior was measured."
+  details: "Documented Zero fallback when an authorized list includes a withheld row whose replica marker is NULL."
