@@ -11,7 +11,7 @@ import shutil
 import stat
 import tomllib
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Literal, cast
@@ -91,6 +91,7 @@ from ge_core.publish_progress import end_pass, label_run, record_run, start_pass
 from ge_core.task_taxonomy import parse_subscription_routes
 from ge_core.taxonomy_report import TaskTaxonomyResult
 
+from .dataset_predecessor import PredecessorCheckingPublisher
 from .dataset_workflow import (
     CatalogSyncResult,
     ClassificationResult,
@@ -119,10 +120,6 @@ from .taxonomy_classification import (
     write_progress_results,
     write_report,
 )
-
-#: Curated manifests run about 2 KiB per task; the default 32 MiB bound would
-#: refuse a dataset past ~16k tasks at publish, after classification was paid.
-_CURATED_MANIFEST_BYTES_PER_TASK = 32 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -1106,7 +1103,9 @@ class DatasetActivities:
         )
         return result
 
-    async def _publish_once(self, context: _Context, run_id: str) -> PublishResult:
+    async def _publish_once(
+        self, context: _Context, run_id: str, *, replay: bool = False
+    ) -> PublishResult:
         """Import the curated envelope and read the accepted publication receipt."""
         expected_digest = context.run.manifest_digest
         if expected_digest is None:
@@ -1185,14 +1184,15 @@ class DatasetActivities:
         importer = HarborDatasetImporter(
             principal=principal,
             reader=LocalManifestReader(),
-            publisher=publisher,
-            limits=replace(
-                default_limits,
-                max_manifest_bytes=max(
-                    default_limits.max_manifest_bytes,
-                    context.definition.task_count * _CURATED_MANIFEST_BYTES_PER_TASK,
-                ),
+            publisher=PredecessorCheckingPublisher(
+                publisher=publisher,
+                sessions=lambda: session_scope(self._settings),
+                storage=storage,
+                limits=default_limits,
+                run=context.run,
+                replay=replay,
             ),
+            limits=default_limits.for_curated_dataset(context.definition.task_count),
             snapshot_parent=snapshot_parent,
         )
         report = await importer.import_harbor_dataset(
@@ -1277,7 +1277,7 @@ class DatasetActivities:
     @_pulsed
     async def replay(self, request: DatasetWorkflowInput) -> None:
         context = await self._context(request)
-        replay = await self._publish_once(context, request.run_id)
+        replay = await self._publish_once(context, request.run_id, replay=True)
         if replay.status != "duplicate" or replay.dataset_id != str(
             context.run.publication_dataset_id
         ):

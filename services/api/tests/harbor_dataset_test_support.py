@@ -634,15 +634,7 @@ class WrongReceiptStorage(RecordingStorage):
 
 
 class ForgetfulStorage(RecordingStorage):
-    """Real CAS that reports one declared digest missing after the upload.
-
-    Stands in for the case the presence check exists for: a manifest naming an
-    object no snapshot covered, so nothing ever put it in CAS. Faked by lying
-    about `all_exist` rather than by mutating the fixture manifest, because a
-    manifest with an uncovered object is refused by M1 long before the
-    publisher sees it -- and the publisher's own fail-closed step is what is
-    under test.
-    """
+    """Real CAS that reports one required digest missing after upload."""
 
     def __init__(self, absent_digest: str) -> None:
         super().__init__(valid_storage())
@@ -927,7 +919,7 @@ class CapturingPublisher:
 
 
 async def validated_import(
-    fixture: CanonicalFixture, keep: Path
+    fixture: CanonicalFixture, keep: Path, *, limits: ImportLimits | None = None
 ) -> ValidatedDatasetImport:
     """Run the real importer over `fixture` and keep what it validated."""
     publisher = CapturingPublisher(keep)
@@ -935,7 +927,7 @@ async def validated_import(
         principal=admin_principal(),
         reader=LocalManifestReader(),
         publisher=publisher,
-        limits=ImportLimits(),
+        limits=limits or ImportLimits(),
     )
     report = await importer.import_harbor_dataset(
         ManifestLocation(root=fixture.root), fixture.manifest_digest

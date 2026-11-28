@@ -119,6 +119,13 @@ class DatasetPipelineRun(Base):
         ),
         digest_check("conversion_identity"),
         digest_check("manifest_digest"),
+        digest_check("reuse_base_manifest_digest"),
+        sa.CheckConstraint(
+            "(reuse_base_dataset_id IS NULL AND reuse_base_manifest_digest IS NULL) OR "
+            "(reuse_base_decided AND reuse_base_dataset_id IS NOT NULL "
+            "AND reuse_base_manifest_digest IS NOT NULL)",
+            name="reuse_base_complete",
+        ),
         digest_check("admission_report_digest"),
         digest_check("admission_report_body_digest"),
         digest_check("taxonomy_report_digest"),
@@ -179,6 +186,14 @@ class DatasetPipelineRun(Base):
         sa.Uuid,
         sa.ForeignKey("canonical_dataset_publications.dataset_id", ondelete="RESTRICT"),
     )
+    reuse_base_decided: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
+    )
+    reuse_base_dataset_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("canonical_dataset_publications.dataset_id", ondelete="RESTRICT"),
+    )
+    reuse_base_manifest_digest: Mapped[str | None] = mapped_column(sa.Text)
     task_total: Mapped[int | None] = mapped_column(sa.Integer)
     failure_total: Mapped[int | None] = mapped_column(sa.Integer)
     classification_total: Mapped[int | None] = mapped_column(sa.Integer)

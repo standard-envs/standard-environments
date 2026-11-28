@@ -593,8 +593,6 @@ class LocalFileStorage:
         if max_bytes < 1:
             raise ValueError("max_bytes must be positive")
         path = self._path_for(digest)
-        if not path.exists():
-            raise FileNotFoundError(f"no object for {digest}")
         with path.open("rb") as source:
             return source.read(max_bytes)
 

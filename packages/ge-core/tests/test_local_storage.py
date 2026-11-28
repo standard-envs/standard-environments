@@ -360,6 +360,40 @@ async def test_all_exist_checks_every_local_object(storage: LocalFileStorage) ->
     assert not await storage.all_exist([first.digest, last.digest])
 
 
+async def test_all_exist_rejects_a_directory_at_the_digest_path(
+    storage: LocalFileStorage,
+) -> None:
+    """A digest path must resolve to a regular file."""
+    digest = "sha256:" + "1" * 64
+    storage._path_for(digest).mkdir(parents=True)
+
+    assert not await storage.all_exist([digest])
+
+
+async def test_get_prefix_surfaces_local_io_errors(
+    storage: LocalFileStorage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An inaccessible object cannot look missing on an existence precheck."""
+    digest = "sha256:" + "1" * 64
+    target = storage._path_for(digest)
+    real_open = Path.open
+    real_exists = Path.exists
+
+    def fail_open(path: Path, *args, **kwargs):
+        """Fail only the digest file open."""
+        if path == target:
+            raise OSError(errno.EIO, "injected object read failure")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", fail_open)
+    monkeypatch.setattr(
+        Path, "exists", lambda path: path != target and real_exists(path)
+    )
+    with pytest.raises(OSError) as raised:
+        await storage.get_prefix(digest, 1024)
+    assert raised.value.errno == errno.EIO
+
+
 @pytest.mark.parametrize(
     ("error", "absent"),
     [
