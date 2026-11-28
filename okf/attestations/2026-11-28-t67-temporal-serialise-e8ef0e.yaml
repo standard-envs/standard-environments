@@ -1,0 +1,54 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t67-temporal-serialise"
+  at: "2026-11-28T15:00:24.762985Z"
+  kind: reread
+  status: pass
+  method: "Re-read start_run's start and second-start branches, _fail_refused_start, _write_run's unstarted_only rule, request_cancel and _cancel_missing_workflow (services/api/src/ge_api/services/dataset_pipelines.py), TemporalDatasetWorkflowClient.start/cancel (temporal_control.py), the dataset_cancel_requested activity and the patched check in dataset_workflow.py, and checked each start/cancel bullet and the new Stage 5 row against them."
+  details: "One execution per run id (REJECT_DUPLICATE + USE_EXISTING, within namespace retention); a lost reply sends the same start once more; refused starts fail or cancel the run; a cancel with no execution starts one that reads the recorded cancel and ends before prepare; a cancel clears a queued no-code run."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/t67-temporal-serialise"
+  at: "2026-11-28T15:00:26.073304Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Dataset imports paragraph of services/api/src/ge_api/docs_seed/settings-admin.json against the changed sentence of this note."
+  details: "The guide now says an import whose start errored shows queued then running, a cancel stops it even before it starts, and a refused start shows failed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/t67-temporal-serialise"
+  at: "2026-11-28T15:00:27.476697Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because dataset-loading-pipeline.md depends on it. Searched the body for DatasetPublishWorkflow, dataset-publish, id reuse, conflict policy, cancel and describe; it lists the workflows the dataset orchestrator runs and their queues, which this diff does not change. Not re-read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/t67-temporal-serialise"
+  at: "2026-11-28T15:00:28.598662Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because its resource list names temporal_control.py. Searched for temporal, cancel, idempotency and the TB5 row; the diff adds Temporal's id reuse and conflict policies to the existing start and maps NOT_FOUND on cancel, with no new authority, credential or boundary. Not re-read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t67-temporal-serialise"
+  at: "2026-11-28T15:15:25.545868Z"
+  kind: reread
+  status: pass
+  method: "Re-read start_run (second start: closed accepted, refused or unanswered leaves the run queued), request_cancel (definition read only for PipelineWorkflowMissing), _cancel_missing_workflow (refused and closed branches) in dataset_pipelines.py, TemporalDatasetWorkflowClient.start (WorkflowAlreadyStartedError to PipelineWorkflowClosed), stop_before_prepare and mark_cancelled in dataset_activities.py and the patched check with _FINALIZER_TIMEOUT in dataset_workflow.py; the closed-execution cancel behaviour was probed on a local temporal dev server (Server 1.31.2)."
+  details: "Review fixes: only a first-start refusal is final; a closed execution is accepted on start and finished by cancel; the check also stops finished rows, has the 30 s finaliser timeout and is named dataset_stop_before_prepare; mark_cancelled clears the dispatch error; the release window and the closed-execution cancel gap are stated."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/t67-temporal-serialise"
+  at: "2026-11-28T15:39:11.237925Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Beast's dataset worker release-deferral paragraph against infra/beast/release.sh (protected workflow types, ge-release-apply deferral) and the cancel path in services/api/src/ge_api/services/dataset_pipelines.py. The rest of the runbook was not re-read."
+  details: "Adds one sentence: during a deferred beast release, an execution a dataset-run cancel starts may begin prepare on the old worker, and the cancel still ends it cancelled."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t67-temporal-serialise"
+  at: "2026-11-28T15:49:30.302521Z"
+  kind: reread
+  status: pass
+  method: "Re-read _cancel_missing_workflow in services/api/src/ge_api/services/dataset_pipelines.py: a start failing other than refused or closed now falls through to the cancel; checked the cancel bullet against it."
+  details: "A failed cancel-path start still sends the cancel, since the start may have landed with its reply lost; that cancel reaches the execution even on a worker without the row check."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t67-temporal-serialise"
+  at: "2026-11-28T16:37:53.630432Z"
+  kind: reread
+  status: pass
+  method: "Re-read start_run's first-start except chain and _cancel_missing_workflow's refused branch in services/api/src/ge_api/services/dataset_pipelines.py against the two edited sentences."
+  details: "A first-start PipelineWorkflowClosed is accepted at once; a refused cancel-path start on a run the worker already started still sends the cancel."

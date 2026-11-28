@@ -12,6 +12,7 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import (
     ActivityError,
     ApplicationError,
+    CancelledError,
     WorkflowAlreadyStartedError,
     is_cancelled_exception,
 )
@@ -168,6 +169,19 @@ class DatasetPublishWorkflow:
     @workflow.run
     async def run(self, request: DatasetWorkflowInput) -> DatasetWorkflowResult:
         try:
+            if workflow.patched(
+                "dataset-stop-before-prepare"
+            ) and await workflow.execute_activity(
+                "dataset_stop_before_prepare",
+                request,
+                start_to_close_timeout=_FINALIZER_TIMEOUT,
+                retry_policy=_RETRY_POLICY,
+                result_type=bool,
+            ):
+                # A cancel or a finish reached the row first, so no stage runs.
+                # The CancelledError is temporalio's; the asyncio handler skips it.
+                await _finalize_cancel(request)
+                raise CancelledError("cancel_requested")
             inventory_total = await _activity("dataset_prepare", request, int)
             converted_total = await _activity("dataset_convert", request, int)
             curated = await _activity("dataset_curate", request, CurationResult)

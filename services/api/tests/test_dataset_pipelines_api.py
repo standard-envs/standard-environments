@@ -26,6 +26,7 @@ from ge_api.services.dataset_pipelines import (
     PipelineRunNotFound,
     PipelineRunTerminal,
     PipelineWorkflowDispatchFailed,
+    PipelineWorkflowRefused,
     SyncedCatalog,
     list_definitions,
     replace_catalog_snapshot,
@@ -297,11 +298,6 @@ class RecordingWorkflowClient:
 
     async def cancel(self, *, workflow_id: str) -> None:
         raise AssertionError(f"unexpected cancellation of {workflow_id}")
-
-    async def workflow_exists(self, *, workflow_id: str) -> bool:
-        """Report no workflow, so a start that errors was never accepted."""
-        del workflow_id
-        return False
 
 
 async def test_start_run_dispatches_exact_admitted_definition_snapshot(
@@ -633,11 +629,6 @@ async def test_dispatch_identity_mismatch_cancels_the_started_workflow(
         async def cancel(self, *, workflow_id: str) -> None:
             self.cancelled.append(workflow_id)
 
-        async def workflow_exists(self, *, workflow_id: str) -> bool:
-            """Report no workflow under the id the run was given."""
-            del workflow_id
-            return False
-
     workflow = MismatchedWorkflowClient()
     with pytest.raises(RuntimeError, match="workflow identity mismatch"):
         await start_run(
@@ -671,15 +662,10 @@ async def test_start_route_dispatch_failure_returns_stable_service_error(
             definition: PipelineContract,
         ) -> str:
             del run_id, definition_id, definition
-            raise RuntimeError("temporal unavailable")
+            raise PipelineWorkflowRefused("temporal refused the start")
 
         async def cancel(self, *, workflow_id: str) -> None:
             raise AssertionError(f"unexpected cancellation of {workflow_id}")
-
-        async def workflow_exists(self, *, workflow_id: str) -> bool:
-            """Report no workflow, so the refused start was never accepted."""
-            del workflow_id
-            return False
 
     api_app.state.dataset_workflow_client = FailingWorkflowClient()
     transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)

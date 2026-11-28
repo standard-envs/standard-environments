@@ -7,9 +7,15 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 from temporalio.service import RPCError, RPCStatusCode
 
 from ge_api import temporal_client
+from ge_api.services.dataset_pipelines import (
+    PipelineWorkflowClosed,
+    PipelineWorkflowMissing,
+    PipelineWorkflowRefused,
+)
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_core.config import TemporalSettings
 from ge_core.dataset_pipeline import DatasetPipelineDefinition
@@ -171,7 +177,12 @@ async def test_start_serializes_the_exact_host_path_free_definition() -> None:
                 "auto_publish_images": False,
                 "taxonomy_task_budget": definition.task_count,
             },
-            {"id": workflow_id, "task_queue": "dataset-tests"},
+            {
+                "id": workflow_id,
+                "task_queue": "dataset-tests",
+                "id_reuse_policy": WorkflowIDReusePolicy.REJECT_DUPLICATE,
+                "id_conflict_policy": WorkflowIDConflictPolicy.USE_EXISTING,
+            },
         )
     ]
     assert client.calls[0][1]["definition"] == {
@@ -475,74 +486,119 @@ async def test_the_round_registry_is_one_workflow_per_deployment() -> None:
     ]
 
 
-class _DescribeHandle:
-    """A workflow handle whose describe raises the configured error, or succeeds."""
+class _RefusingStartClient:
+    """A Temporal client whose every start raises the given error."""
 
-    def __init__(self, error: Exception | None) -> None:
-        """Hold the error the describe raises, if any."""
+    def __init__(self, error: Exception) -> None:
+        """Hold the error each start raises."""
         self.error = error
 
-    async def describe(self) -> object:
-        """Raise the configured error, or answer with a description."""
+    async def start_workflow(self, *args: object, **kwargs: object) -> None:
+        """Raise the configured error."""
+        del args, kwargs
+        raise self.error
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        RPCStatusCode.INVALID_ARGUMENT,
+        RPCStatusCode.NOT_FOUND,
+        RPCStatusCode.PERMISSION_DENIED,
+    ],
+)
+async def test_a_start_temporal_refuses_for_good_is_a_refusal(status) -> None:
+    """A start Temporal refused on its content, namespace or permission is a refusal."""
+    control = TemporalDatasetWorkflowClient(
+        TemporalSettings(),
+        client=_RefusingStartClient(RPCError("refused", status, b"")),  # type: ignore[arg-type]
+    )
+
+    with pytest.raises(PipelineWorkflowRefused):
+        await control.start(
+            run_id=uuid4(), definition_id=uuid4(), definition=_definition()
+        )
+
+
+async def test_a_start_after_the_execution_closed_says_it_closed() -> None:
+    """Under REJECT_DUPLICATE a closed execution's id refuses a start: that is the run's
+    one execution having run, reported as closed rather than as a refusal."""
+    from temporalio.exceptions import WorkflowAlreadyStartedError
+
+    error = WorkflowAlreadyStartedError("dataset-publish-x", "DatasetPublishWorkflow")
+    control = TemporalDatasetWorkflowClient(
+        TemporalSettings(),
+        client=_RefusingStartClient(error),  # type: ignore[arg-type]
+    )
+
+    with pytest.raises(PipelineWorkflowClosed):
+        await control.start(
+            run_id=uuid4(), definition_id=uuid4(), definition=_definition()
+        )
+
+
+async def test_an_unanswered_start_is_not_a_refusal() -> None:
+    """A start whose reply may be lost raises as itself, so the caller asks again."""
+    error = RPCError("unavailable", RPCStatusCode.UNAVAILABLE, b"")
+    control = TemporalDatasetWorkflowClient(
+        TemporalSettings(),
+        client=_RefusingStartClient(error),  # type: ignore[arg-type]
+    )
+
+    with pytest.raises(RPCError) as caught:
+        await control.start(
+            run_id=uuid4(), definition_id=uuid4(), definition=_definition()
+        )
+    assert not isinstance(caught.value, PipelineWorkflowRefused)
+
+
+class _CancelHandle:
+    """A workflow handle whose cancel raises the configured error, or succeeds."""
+
+    def __init__(self, error: Exception | None) -> None:
+        """Hold the error the cancel raises, if any."""
+        self.error = error
+
+    async def cancel(self) -> None:
+        """Raise the configured error, or accept the cancel."""
         if self.error is not None:
             raise self.error
-        return object()
 
 
-class _DescribeClient:
+class _CancelClient:
     """A Temporal client whose every workflow handle is the given one."""
 
-    def __init__(self, handle: _DescribeHandle) -> None:
+    def __init__(self, handle: _CancelHandle) -> None:
         """Hold the handle every lookup returns, and record the ids looked up."""
         self.handle = handle
         self.looked_up: list[str] = []
 
-    def get_workflow_handle(
-        self, workflow_id: str, **kwargs: object
-    ) -> _DescribeHandle:
+    def get_workflow_handle(self, workflow_id: str, **kwargs: object) -> _CancelHandle:
         """Record the workflow id asked for, and return the handle."""
         del kwargs
         self.looked_up.append(workflow_id)
         return self.handle
 
 
-def _control_describing(
-    monkeypatch: pytest.MonkeyPatch, error: Exception | None
-) -> tuple[TemporalDatasetWorkflowClient, _DescribeClient]:
-    """A dataset client whose connection answers describe with the given error."""
-    control = TemporalDatasetWorkflowClient(TemporalSettings())
-    client = _DescribeClient(_DescribeHandle(error))
-
-    async def connected() -> _DescribeClient:
-        """Return the fake connection."""
-        return client
-
-    monkeypatch.setattr(control, "_client", connected)
-    return control, client
-
-
-async def test_a_not_found_describe_means_no_workflow(monkeypatch) -> None:
-    """Only a NOT_FOUND answer means the workflow does not exist."""
+async def test_a_not_found_cancel_means_no_execution() -> None:
+    """A NOT_FOUND cancel answer means Temporal holds no execution under the id."""
     error = RPCError("not found", RPCStatusCode.NOT_FOUND, b"")
-    control, client = _control_describing(monkeypatch, error)
+    client = _CancelClient(_CancelHandle(error))
+    control = TemporalDatasetWorkflowClient(TemporalSettings(), client=client)  # type: ignore[arg-type]
 
-    assert await control.workflow_exists(workflow_id="dataset-publish-x") is False
+    with pytest.raises(PipelineWorkflowMissing):
+        await control.cancel(workflow_id="dataset-publish-x")
     assert client.looked_up == ["dataset-publish-x"]
 
 
-async def test_another_rpc_error_is_not_an_answer(monkeypatch) -> None:
-    """Any other RPC error raises, so an outage never reads as a missing workflow."""
+async def test_another_cancel_error_is_not_a_missing_execution() -> None:
+    """Any other RPC error raises as itself: an outage never reads as no execution."""
     error = RPCError("unavailable", RPCStatusCode.UNAVAILABLE, b"")
-    control, client = _control_describing(monkeypatch, error)
+    control = TemporalDatasetWorkflowClient(
+        TemporalSettings(),
+        client=_CancelClient(_CancelHandle(error)),  # type: ignore[arg-type]
+    )
 
-    with pytest.raises(RPCError):
-        await control.workflow_exists(workflow_id="dataset-publish-x")
-    assert client.looked_up == ["dataset-publish-x"]
-
-
-async def test_a_described_workflow_exists_in_any_status(monkeypatch) -> None:
-    """A describe that answers means the workflow exists, whatever its status."""
-    control, client = _control_describing(monkeypatch, None)
-
-    assert await control.workflow_exists(workflow_id="dataset-publish-x") is True
-    assert client.looked_up == ["dataset-publish-x"]
+    with pytest.raises(RPCError) as caught:
+        await control.cancel(workflow_id="dataset-publish-x")
+    assert not isinstance(caught.value, PipelineWorkflowMissing)

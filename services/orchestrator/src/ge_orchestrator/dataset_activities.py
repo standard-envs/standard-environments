@@ -774,6 +774,22 @@ class DatasetActivities:
             code = "admission_receipt:digest_mismatch"
             raise ApplicationError(code, type=code, non_retryable=True)
 
+    @activity.defn(name="dataset_stop_before_prepare")
+    async def stop_before_prepare(self, request: DatasetWorkflowInput) -> bool:
+        """Whether the run must not begin: its row holds a cancel or is finished, read
+        before its first stage runs."""
+        async with session_scope(self._settings) as session:
+            row = (
+                await session.execute(
+                    sa.select(
+                        DatasetPipelineRun.status, DatasetPipelineRun.finished_at
+                    ).where(DatasetPipelineRun.run_id == UUID(request.run_id))
+                )
+            ).one_or_none()
+        return row is not None and (
+            row.status == "cancel_requested" or row.finished_at is not None
+        )
+
     @activity.defn(name="dataset_prepare")
     @_pulsed
     async def prepare(self, request: DatasetWorkflowInput) -> int:
@@ -1320,6 +1336,7 @@ class DatasetActivities:
 
     @activity.defn(name="dataset_mark_cancelled")
     async def mark_cancelled(self, request: DatasetCancellationInput) -> None:
+        """Finish the run cancelled and clear a dispatch failure the cancel overtook."""
         # Ticket 124 owns envelope reclamation. Cancellation retains evidence
         # and only finalizes the durable run projection.
         await self._update(
@@ -1327,6 +1344,8 @@ class DatasetActivities:
             stage="complete",
             status="cancelled",
             finished_at=datetime.now(UTC),
+            error_code=None,
+            error_detail=None,
         )
 
     @activity.defn(name="dataset_catalog_sync")
@@ -1352,6 +1371,7 @@ class DatasetActivities:
     def all(self) -> list[Callable[..., object]]:
         return [
             self.catalog_sync,
+            self.stop_before_prepare,
             self.prepare,
             self.convert,
             self.curate,

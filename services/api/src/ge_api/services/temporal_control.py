@@ -20,7 +20,10 @@ from ge_api.services.dataset_catalog import (
 )
 from ge_api.services.dataset_images import CONNECTIVITY_ERRORS, ImagePublishError
 from ge_api.services.dataset_pipelines import (
+    PipelineWorkflowClosed,
     PipelineWorkflowDispatchFailed,
+    PipelineWorkflowMissing,
+    PipelineWorkflowRefused,
     SyncedCatalog,
 )
 from ge_api.temporal_client import RunnerPublicationClient
@@ -79,6 +82,14 @@ def _classified_cause(exc: BaseException) -> BaseException:
 
 #: One catalog sync at a time: a second click joins the running one.
 CATALOG_SYNC_WORKFLOW_ID = "dataset-catalog-sync"
+#: Answers to a start that Temporal gave on the request itself: it took nothing.
+_REFUSED_START = frozenset(
+    {
+        RPCStatusCode.INVALID_ARGUMENT,
+        RPCStatusCode.NOT_FOUND,
+        RPCStatusCode.PERMISSION_DENIED,
+    }
+)
 
 
 def images_workflow_id(dataset: str, *, force: bool = False) -> str:
@@ -96,20 +107,34 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
         definition_id: UUID,
         definition: DatasetPipelineDefinition,
     ) -> str:
+        """Start the run's one execution or attach to it; a closed one is never rerun
+        (`PipelineWorkflowClosed`), and a refusal raises `PipelineWorkflowRefused`."""
         workflow_id = f"dataset-publish-{run_id}"
         client = await self._client()
-        await client.start_workflow(
-            "DatasetPublishWorkflow",
-            {
-                "run_id": str(run_id),
-                "definition_id": str(definition_id),
-                "definition": definition.model_dump(mode="json"),
-                "auto_publish_images": self._settings.dataset_auto_publish_images,
-                "taxonomy_task_budget": definition.task_count,
-            },
-            id=workflow_id,
-            task_queue=self._settings.dataset_task_queue,
-        )
+        try:
+            await client.start_workflow(
+                "DatasetPublishWorkflow",
+                {
+                    "run_id": str(run_id),
+                    "definition_id": str(definition_id),
+                    "definition": definition.model_dump(mode="json"),
+                    "auto_publish_images": self._settings.dataset_auto_publish_images,
+                    "taxonomy_task_budget": definition.task_count,
+                },
+                id=workflow_id,
+                task_queue=self._settings.dataset_task_queue,
+                id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
+                id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+            )
+        except WorkflowAlreadyStartedError as exc:
+            raise PipelineWorkflowClosed(workflow_id) from exc
+        except RPCError as exc:
+            # Shown-invalid finding: the SDK's retry of an accepted start attaches
+            # (USE_EXISTING); a refusal there needs authz or the namespace to change
+            # between attempts, and the failed row still stops that execution.
+            if exc.status in _REFUSED_START:
+                raise PipelineWorkflowRefused(str(exc)) from exc
+            raise
         return workflow_id
 
     async def start_images(self, dataset: str, *, force: bool = False) -> StartedImages:
@@ -242,20 +267,14 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
         )
 
     async def cancel(self, *, workflow_id: str) -> None:
-        client = await self._client()
-        await client.get_workflow_handle(workflow_id).cancel()
-
-    async def workflow_exists(self, *, workflow_id: str) -> bool:
-        """One describe call: False only for a NOT_FOUND answer, any other error raises.
-        Any status counts as existing, since an accepted start is what matters here."""
+        """Ask Temporal to cancel; NOT_FOUND raises `PipelineWorkflowMissing`."""
         client = await self._client()
         try:
-            await client.get_workflow_handle(workflow_id).describe()
+            await client.get_workflow_handle(workflow_id).cancel()
         except RPCError as exc:
             if exc.status == RPCStatusCode.NOT_FOUND:
-                return False
+                raise PipelineWorkflowMissing(workflow_id) from exc
             raise
-        return True
 
     async def sync_catalog(self) -> SyncedCatalog:
         """The catalog is read where the dataset worker runs (beast), which also

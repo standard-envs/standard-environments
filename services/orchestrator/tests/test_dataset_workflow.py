@@ -18,6 +18,10 @@ from temporalio.service import RPCError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
+from ge_api.services.dataset_pipelines import (
+    PipelineWorkflowClosed,
+    PipelineWorkflowMissing,
+)
 from ge_api.services.harbor_dataset_import import ImportDiagnostic, ImportReport
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_core.config import TemporalSettings
@@ -71,6 +75,11 @@ class SuccessfulActivities:
     def __init__(self) -> None:
         self.calls: list[str] = []
         self.details: list[str | None] = []
+
+    @activity.defn(name="dataset_stop_before_prepare")
+    async def stop_before_prepare(self, request: DatasetWorkflowInput) -> bool:
+        """No cancel is on the row, so the stages run; kept out of `calls`."""
+        return False
 
     @activity.defn(name="dataset_prepare")
     async def prepare(self, request: DatasetWorkflowInput) -> int:
@@ -128,6 +137,7 @@ class SuccessfulActivities:
 
     def all(self) -> list[object]:
         return [
+            self.stop_before_prepare,
             self.prepare,
             self.convert,
             self.curate,
@@ -494,6 +504,152 @@ async def test_workflow_finalizes_projection_and_preserves_cancelled_outcome() -
     assert activities.calls == ["prepare", "mark_cancelled"]
 
 
+class CancelledOnTheRow(SuccessfulActivities):
+    """The row holds the cancel request_cancel wrote before it started this run."""
+
+    @activity.defn(name="dataset_stop_before_prepare")
+    async def stop_before_prepare(self, request: DatasetWorkflowInput) -> bool:
+        """Report the recorded cancel."""
+        return True
+
+
+async def test_a_run_cancelled_before_its_execution_began_runs_no_stage() -> None:
+    """An execution a cancel started finishes cancelled from the row, with no Temporal
+    cancel needed: no admission validation, classification or publish runs."""
+    activities = CancelledOnTheRow()
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"dataset-cancel-row-test-{uuid4()}"
+        control = TemporalDatasetWorkflowClient(
+            TemporalSettings(dataset_task_queue=queue), client=env.client
+        )
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[DatasetPublishWorkflow],
+            activities=activities.all(),
+        ):
+            workflow_id = await control.start(
+                run_id=uuid4(), definition_id=uuid4(), definition=_definition()
+            )
+            handle = env.client.get_workflow_handle(workflow_id)
+            with pytest.raises(WorkflowFailureError) as caught:
+                await handle.result()
+            history = await handle.fetch_history()
+
+    assert isinstance(caught.value.cause, CancelledError)
+    assert activities.calls == ["mark_cancelled"]
+    check = next(
+        event.activity_task_scheduled_event_attributes
+        for event in history.events
+        if event.event_type == EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED
+    )
+    assert check.activity_type.name == "dataset_stop_before_prepare"
+    assert check.start_to_close_timeout.ToTimedelta() == timedelta(seconds=30)
+
+
+class HeldFirstStep(SuccessfulActivities):
+    """Holds the execution's first activity open until the test has sent its cancel."""
+
+    def __init__(self) -> None:
+        """Start with both events clear: the step has not begun and is not released."""
+        super().__init__()
+        self.first_step = asyncio.Event()
+        self.release = asyncio.Event()
+
+    @activity.defn(name="dataset_stop_before_prepare")
+    async def stop_before_prepare(self, request: DatasetWorkflowInput) -> bool:
+        """Hold the check open, then report the recorded cancel."""
+        self.first_step.set()
+        await self.release.wait()
+        return True
+
+    @activity.defn(name="dataset_prepare")
+    async def prepare(self, request: DatasetWorkflowInput) -> int:
+        """Record the stage and hold it open, as admission validation would."""
+        self.calls.append("prepare")
+        self.first_step.set()
+        await self.release.wait()
+        return 4
+
+
+async def test_a_cancel_sent_straight_after_the_start_runs_no_stage() -> None:
+    """A Temporal cancel that lands while the execution takes its first step reaches
+    mark_cancelled before prepare, classification or publish can run."""
+    activities = HeldFirstStep()
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"dataset-cancel-race-test-{uuid4()}"
+        control = TemporalDatasetWorkflowClient(
+            TemporalSettings(dataset_task_queue=queue), client=env.client
+        )
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[DatasetPublishWorkflow],
+            activities=activities.all(),
+        ):
+            workflow_id = await control.start(
+                run_id=uuid4(), definition_id=uuid4(), definition=_definition()
+            )
+            await asyncio.wait_for(activities.first_step.wait(), timeout=5)
+            await control.cancel(workflow_id=workflow_id)
+            with pytest.raises(WorkflowFailureError) as caught:
+                await env.client.get_workflow_handle(workflow_id).result()
+            activities.release.set()
+
+    assert isinstance(caught.value.cause, CancelledError)
+    assert activities.calls == ["mark_cancelled"]
+
+
+async def test_one_run_id_gets_one_execution_however_often_it_is_started() -> None:
+    """A second start attaches to the running execution; once it closed, a start reruns
+    nothing and says so, and a cancel is accepted and runs nothing."""
+    activities = BlockingActivities()
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"dataset-one-execution-test-{uuid4()}"
+        control = TemporalDatasetWorkflowClient(
+            TemporalSettings(dataset_task_queue=queue), client=env.client
+        )
+        run_id = uuid4()
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[DatasetPublishWorkflow],
+            activities=activities.all(),
+        ):
+            workflow_id = await control.start(
+                run_id=run_id, definition_id=uuid4(), definition=_definition()
+            )
+            handle = env.client.get_workflow_handle(workflow_id)
+            first = (await handle.describe()).run_id
+            await asyncio.wait_for(activities.started.wait(), timeout=5)
+            again = await control.start(
+                run_id=run_id, definition_id=uuid4(), definition=_definition()
+            )
+            await control.cancel(workflow_id=workflow_id)
+            with pytest.raises(WorkflowFailureError):
+                await handle.result()
+            with pytest.raises(PipelineWorkflowClosed):
+                await control.start(
+                    run_id=run_id, definition_id=uuid4(), definition=_definition()
+                )
+            # A cancel of the closed execution is accepted and runs nothing.
+            await control.cancel(workflow_id=workflow_id)
+            last = (await env.client.get_workflow_handle(workflow_id).describe()).run_id
+
+    assert again == workflow_id
+    assert last == first
+    assert activities.calls == ["prepare", "mark_cancelled"]
+
+
+async def test_cancelling_an_id_with_no_execution_is_a_missing_workflow() -> None:
+    """A cancel of an id Temporal never started says so, so the API can start it."""
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        control = TemporalDatasetWorkflowClient(TemporalSettings(), client=env.client)
+
+        with pytest.raises(PipelineWorkflowMissing):
+            await control.cancel(workflow_id=f"dataset-publish-{uuid4()}")
+
+
 async def test_a_published_dataset_starts_its_image_publish_detached() -> None:
     """When auto image publish is opted in, the pipeline hands the images
     workflow its dataset the moment it lands (166)."""
@@ -547,7 +703,8 @@ def _started_attempts(history: WorkflowHistory) -> dict[str, Any]:
 
 
 async def test_long_stages_carry_a_heartbeat_timeout_and_short_ones_do_not() -> None:
-    """A dead worker's long stage retries after ten minutes; start-to-close is 24 h."""
+    """A dead worker's long stage retries after ten minutes; start-to-close is 24 h, and
+    30 s for the row check before prepare."""
     activities = SuccessfulActivities()
     async with await WorkflowEnvironment.start_time_skipping() as env:
         queue = f"dataset-options-test-{uuid4()}"
@@ -580,7 +737,11 @@ async def test_long_stages_carry_a_heartbeat_timeout_and_short_ones_do_not() -> 
         assert heartbeat == (
             timedelta(minutes=10) if name in PULSED_ACTIVITIES else timedelta(0)
         ), name
-        assert attributes.start_to_close_timeout.ToTimedelta() == timedelta(hours=24)
+        assert attributes.start_to_close_timeout.ToTimedelta() == (
+            timedelta(seconds=30)
+            if name == "dataset_stop_before_prepare"
+            else timedelta(hours=24)
+        ), name
 
 
 class DeadCurateWorker(SuccessfulActivities):
