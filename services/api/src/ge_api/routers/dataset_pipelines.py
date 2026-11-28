@@ -186,7 +186,10 @@ async def create_dataset_pipeline_run(
     except PipelineWorkflowDispatchFailed as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail={"code": "workflow_dispatch_failed"},
+            detail={
+                "code": "workflow_dispatch_failed",
+                "run_id": None if exc.run_id is None else str(exc.run_id),
+            },
         ) from exc
     return DatasetPipelineRunRead.model_validate(run)
 

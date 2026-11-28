@@ -1,0 +1,46 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t47-start-fail"
+  at: "2026-11-28T11:05:24.695909Z"
+  kind: reread
+  status: pass
+  method: "Re-read start_run's dispatch-failure branch (services/api/src/ge_api/services/dataset_pipelines.py), TemporalDatasetWorkflowClient.workflow_exists (temporal_control.py), run_write_rule and the route's 503 for PipelineWorkflowDispatchFailed; the start-failure paragraph was written from them and the new tests in test_dataset_pipelines_api.py."
+  details: "Adds the start-failure paragraph: a workflow that exists is an accepted start, none is a final failure, a failed existence check leaves dispatch_unknown."
+- note: "okf/architectures/live-events.md"
+  by: "claude/t47-start-fail"
+  at: "2026-11-28T11:05:26.380046Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because its resource list names dataset_pipelines.py, which this diff edits. Searched the body for dataset_pipeline, start, dispatch and run_write; it describes event paths for run stage writes, which this diff does not change. Not re-read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/t47-start-fail"
+  at: "2026-11-28T11:05:27.699845Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because its resource list names temporal_control.py, which this diff edits. Searched for temporal, describe and the threat rows naming the Temporal client; the one added call is a read-only describe on the existing client, with no new authority or boundary. Not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/t47-start-fail"
+  at: "2026-11-28T11:05:51.594913Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because dataset-loading-pipeline.md depends on it. Searched the body for cancel, describe, workflow_exists, TemporalDatasetWorkflowClient and dataset-publish: it describes job and runner workflows, and the one added client call is a read-only describe. Not re-read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t47-start-fail"
+  at: "2026-11-28T11:16:19.112156Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start-failure paragraph against start_run's except branch, _write_run's unfinished_only rule and request_cancel's dispatch_unknown branch with _no_workflow (services/api/src/ge_api/services/dataset_pipelines.py), the CLI handler's exit 5 (services/api/src/ge_api/cli.py) and _update's running write (services/orchestrator/src/ge_orchestrator/dataset_activities.py). The new tests in the four test files were run and pass."
+  details: "Adds: the unknown mark only on an unfinished row with no code; the first running write clears dispatch_unknown; cancel with no workflow ends a dispatch_unknown run as cancelled; the CLI exits 5 with the cause on stderr."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t47-start-fail"
+  at: "2026-11-28T11:46:15.275539Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start and cancel branches of services/api/src/ge_api/services/dataset_pipelines.py (start_run except, _write_run unstarted_only, request_cancel) and checked each bullet of the start-failure section against them."
+  details: "Ruling 7: no dispatch_unknown mark; a failed check leaves a queued run with no code (503); a started run is accepted; cancel finishes a never-started run as cancelled only through the unstarted_only SQL check."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t47-start-fail"
+  at: "2026-11-28T12:53:53.025034Z"
+  kind: reread
+  status: pass
+  method: "Re-read start_run's final failed write (unstarted-only guard and the refused branch), the 503 body in routers/dataset_pipelines.py and the CLI line in cli.py against this bullet."
+  details: "Ruling 8: a refused failed-for-good write is accepted only when the worker started and has not finished the run; the 503 body and the CLI line now carry the run id."

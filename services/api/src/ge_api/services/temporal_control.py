@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 from temporalio.client import WorkflowExecutionStatus, WorkflowFailureError
 from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 from temporalio.exceptions import ApplicationError, WorkflowAlreadyStartedError
-from temporalio.service import RPCError
+from temporalio.service import RPCError, RPCStatusCode
 
 from ge_api.services import dataset_queue
 from ge_api.services.dataset_catalog import (
@@ -244,6 +244,18 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
     async def cancel(self, *, workflow_id: str) -> None:
         client = await self._client()
         await client.get_workflow_handle(workflow_id).cancel()
+
+    async def workflow_exists(self, *, workflow_id: str) -> bool:
+        """One describe call: False only for a NOT_FOUND answer, any other error raises.
+        Any status counts as existing, since an accepted start is what matters here."""
+        client = await self._client()
+        try:
+            await client.get_workflow_handle(workflow_id).describe()
+        except RPCError as exc:
+            if exc.status == RPCStatusCode.NOT_FOUND:
+                return False
+            raise
+        return True
 
     async def sync_catalog(self) -> SyncedCatalog:
         """The catalog is read where the dataset worker runs (beast), which also

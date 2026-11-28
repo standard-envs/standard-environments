@@ -298,6 +298,11 @@ class RecordingWorkflowClient:
     async def cancel(self, *, workflow_id: str) -> None:
         raise AssertionError(f"unexpected cancellation of {workflow_id}")
 
+    async def workflow_exists(self, *, workflow_id: str) -> bool:
+        """Report no workflow, so a start that errors was never accepted."""
+        del workflow_id
+        return False
+
 
 async def test_start_run_dispatches_exact_admitted_definition_snapshot(
     session, users
@@ -628,6 +633,11 @@ async def test_dispatch_identity_mismatch_cancels_the_started_workflow(
         async def cancel(self, *, workflow_id: str) -> None:
             self.cancelled.append(workflow_id)
 
+        async def workflow_exists(self, *, workflow_id: str) -> bool:
+            """Report no workflow under the id the run was given."""
+            del workflow_id
+            return False
+
     workflow = MismatchedWorkflowClient()
     with pytest.raises(RuntimeError, match="workflow identity mismatch"):
         await start_run(
@@ -666,6 +676,11 @@ async def test_start_route_dispatch_failure_returns_stable_service_error(
         async def cancel(self, *, workflow_id: str) -> None:
             raise AssertionError(f"unexpected cancellation of {workflow_id}")
 
+        async def workflow_exists(self, *, workflow_id: str) -> bool:
+            """Report no workflow, so the refused start was never accepted."""
+            del workflow_id
+            return False
+
     api_app.state.dataset_workflow_client = FailingWorkflowClient()
     transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
     async with httpx.AsyncClient(
@@ -677,9 +692,12 @@ async def test_start_route_dispatch_failure_returns_stable_service_error(
         )
 
     assert response.status_code == 503
-    assert response.json()["detail"] == {"code": "workflow_dispatch_failed"}
     run = await session.scalar(sa.select(DatasetPipelineRun))
     assert run is not None
+    assert response.json()["detail"] == {
+        "code": "workflow_dispatch_failed",
+        "run_id": str(run.run_id),
+    }
     assert run.status == "failed"
     assert run.error_code == "workflow_dispatch_failed"
     with pytest.raises(PipelineRunTerminal):

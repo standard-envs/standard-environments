@@ -319,6 +319,14 @@ The API (`services/api`) reads the catalog from `ApiSettings.dataset_catalog_roo
 
 A definition with blockers stays registered but cannot start a run: `start_run` raises `PipelineBlocked` (HTTP 409 `pipeline_blocked` with the reason list). `force_add: true` on the run request bypasses only blockers whose codes start with `execution_evidence:`, and only when the receipt otherwise validates with the full task-tree set; every other blocker is hard. A calibrated oracle that does not exactly match a server-owned approval emits `oracle_calibration:approval_mismatch`, which is an authorization failure and cannot be forced. A definition's task count alone never blocks a run.
 
+A start whose Temporal reply fails asks Temporal once whether `dataset-publish-<run id>` exists (`workflow_exists`: one describe call on the client's connection; the Temporal SDK may retry that call internally, and this code does not). The API route `POST /dataset-pipelines/{id}/runs` and the CLI run start both go through `start_run`:
+
+- A workflow that exists is an accepted start. `start_run` writes nothing, logs one warning with the run id and the start error, and returns the queued run. The API route answers as for any accepted start, with no 503. Lanes affected: API and CLI.
+- No workflow is a final failure: the run becomes `failed` with `workflow_dispatch_failed` and `finished_at` set. The API answers 503 `workflow_dispatch_failed` with the run id in `detail.run_id`; the CLI prints `run_id=<id>` with the cause on stderr and exits 5. The failed write takes the unstarted-only guard. A refused write returns the run as accepted only when the worker started it and it is unfinished (one warning); a run that finished in the gap still raises, with its result kept. A worker write that lands after the failed write is refused by `run_write_rule`, because the run is finished. A write of facts alone is not refused.
+- When the existence check fails, the run stays `queued` with no `error_code` and the caller gets the 503 or exit 5. That is the row an API crash after commit leaves. A run whose `started_at` is already set (the worker started it) is returned as accepted, with no 503 and no write.
+- Cancelling a run whose Temporal cancel fails asks `workflow_exists`. When Temporal reports no workflow and the run was never started (`started_at` null, stage `queued`, not finished), the cancel finishes it as `cancelled`; those conditions are in the SQL of that write. Any other answer, including a failed check, leaves the run `cancel_requested` with `cancellation_dispatch_failed`, as before.
+- No run is marked as an unknown start. A queued run that no cancel finishes stays queued until a reconcile follow-up for unstarted queued runs ships.
+
 After deploying a new calibration approval, refresh the selected bundle's
 catalog receipt digest and synchronize it. For DRA this is intentionally scoped
 to one bundle:

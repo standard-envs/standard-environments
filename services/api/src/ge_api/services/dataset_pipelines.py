@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from pathlib import PurePosixPath
@@ -24,6 +25,7 @@ from ge_api.services.dataset_catalog import ParsedCatalogSnapshot, readiness_blo
 from ge_core.dataset_pipeline import DatasetPipelineDefinition as PipelineContract
 from ge_core.dataset_pipeline import SourceIdentity, conversion_identity
 
+logger = logging.getLogger(__name__)
 _GIT_COMMIT = re.compile(r"^[0-9a-f]{40}$")
 _TERMINAL_RUN_STATUSES = frozenset({"succeeded", "failed", "cancelled"})
 _RUNNABLE_READINESS = frozenset({"runnable", "benchmark-faithful"})
@@ -57,6 +59,10 @@ class DatasetWorkflowClient(Protocol):
 
     async def cancel(self, *, workflow_id: str) -> None: ...
 
+    async def workflow_exists(self, *, workflow_id: str) -> bool:
+        """Report whether a workflow with this id exists under any status.
+        Raises when Temporal cannot answer, so the caller keeps the run unfinished."""
+
 
 class PipelineNotFound(LookupError):
     pass
@@ -83,7 +89,12 @@ class PipelineCancellationDispatchFailed(RuntimeError):
 
 
 class PipelineWorkflowDispatchFailed(RuntimeError):
-    pass
+    """A workflow could not take a start or sync; `run_id` names the run it left."""
+
+    def __init__(self, message: str, *, run_id: UUID | None = None) -> None:
+        """Keep the message, and the run the failure left behind when it is a run's."""
+        super().__init__(message)
+        self.run_id = run_id
 
 
 def _definition_id(catalog_dataset_id: str, manifest_path: str) -> UUID:
@@ -268,8 +279,8 @@ async def start_run(
     requested_by: str,
     force_add: bool = False,
 ) -> DatasetPipelineRun:
-    """Insert a queued run for an admitted definition and start its workflow; a failed
-    start marks the run failed under `run_write_rule` and raises."""
+    """Insert a queued run and start its workflow. A lost start reply resolves by one
+    existence check: accepted, failed for good, or left queued with no code."""
     definition = await session.get(DatasetPipelineDefinition, definition_id)
     if definition is None or not definition.active:
         raise PipelineNotFound(definition_id)
@@ -329,24 +340,70 @@ async def start_run(
             await workflow.cancel(workflow_id=started_workflow_id)
             raise RuntimeError("workflow identity mismatch")
     except Exception as exc:
-        # Not final: Temporal may have accepted the start, and its worker may still
-        # take the run on to its own result.
-        await _write_run(
-            session, run, status="failed", error_code="workflow_dispatch_failed"
-        )
-        raise PipelineWorkflowDispatchFailed(str(exc)) from exc
+        # Temporal may have accepted the start before its reply failed; ask it once.
+        try:
+            exists = await workflow.workflow_exists(workflow_id=workflow_id)
+        except Exception:
+            # No answer: the row stays queued and unstarted, as after an API crash.
+            # Only the worker's start write (started_at) proves the start landed.
+            await session.refresh(run)
+            logger.warning(
+                "dataset run %s: existence check failed after a start error",
+                run.run_id,
+                exc_info=True,
+            )
+            if run.started_at is not None:
+                return run
+            raise PipelineWorkflowDispatchFailed(str(exc), run_id=run.run_id) from exc
+        if exists:
+            logger.warning(
+                "dataset run %s: start reply failed, workflow exists",
+                run.run_id,
+                exc_info=True,
+            )
+            return run
+        # Final: no workflow can take the run. A refused write means the worker
+        # started or finished it after the check; a started, unfinished run is accepted.
+        if not await _write_run(
+            session,
+            run,
+            unstarted_only=True,
+            status="failed",
+            error_code="workflow_dispatch_failed",
+            finished_at=sa.func.now(),
+        ):
+            await session.refresh(run)
+            if run.started_at is not None and run.finished_at is None:
+                logger.warning(
+                    "dataset run %s: the worker started the run after a failed check",
+                    run.run_id,
+                )
+                return run
+        raise PipelineWorkflowDispatchFailed(str(exc), run_id=run.run_id) from exc
     return run
 
 
 async def _write_run(
-    session: AsyncSession, run: DatasetPipelineRun, **values: object
+    session: AsyncSession,
+    run: DatasetPipelineRun,
+    *,
+    unstarted_only: bool = False,
+    **values: object,
 ) -> bool:
     """One UPDATE under `run_write_rule`, then reload and commit, so no transaction
-    stays open; False when the run finished first and the rule refused the write."""
+    stays open; False when the rule refused the write."""
     statement = sa.update(DatasetPipelineRun).where(
         DatasetPipelineRun.run_id == run.run_id
     )
     rule = run_write_rule(values)
+    if unstarted_only:
+        # Only a run the worker never started, still queued and unfinished, takes this.
+        unstarted = sa.and_(
+            DatasetPipelineRun.started_at.is_(None),
+            DatasetPipelineRun.stage == "queued",
+            DatasetPipelineRun.finished_at.is_(None),
+        )
+        rule = unstarted if rule is None else sa.and_(rule, unstarted)
     if rule is not None:
         statement = statement.where(rule)
     result = await session.execute(
@@ -370,7 +427,6 @@ async def request_cancel(
         raise PipelineRunNotFound(run_id)
     if run.status in _TERMINAL_RUN_STATUSES:
         raise PipelineRunTerminal(run.status)
-
     # Intent precedes the fallible network dispatch. A process crash therefore
     # leaves an observable, retryable state rather than losing the request.
     if not await _write_run(
@@ -385,7 +441,20 @@ async def request_cancel(
         # The worker may have won the race and completed while Temporal was
         # answering. Its terminal projection remains authoritative.
         await session.refresh(run)
-        if run.status in _TERMINAL_RUN_STATUSES or not await _write_run(
+        if run.status in _TERMINAL_RUN_STATUSES:
+            return run
+        # End the transaction the refresh opened, so no connection waits on Temporal.
+        await session.commit()
+        if await _no_workflow(workflow, workflow_id) and await _write_run(
+            session,
+            run,
+            unstarted_only=True,
+            status="cancelled",
+            finished_at=sa.func.now(),
+        ):
+            # Temporal has no workflow and the worker never started the run.
+            return run
+        if not await _write_run(
             session,
             run,
             status="cancel_requested",
@@ -395,6 +464,15 @@ async def request_cancel(
             return run
         raise PipelineCancellationDispatchFailed from exc
     return run
+
+
+async def _no_workflow(workflow: DatasetWorkflowClient, workflow_id: str) -> bool:
+    """True only when Temporal answers that no such workflow exists; any other
+    answer, including a failed check, is not a finding."""
+    try:
+        return not await workflow.workflow_exists(workflow_id=workflow_id)
+    except Exception:
+        return False
 
 
 __all__ = [

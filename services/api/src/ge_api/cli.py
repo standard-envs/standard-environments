@@ -176,6 +176,7 @@ from ge_api.services.dataset_license_refresh import (
 from ge_api.services.dataset_pipelines import (
     PipelineBlocked,
     PipelineNotFound,
+    PipelineWorkflowDispatchFailed,
     list_cli_run_followup_candidates,
     list_definitions,
     replace_catalog_snapshot,
@@ -2106,6 +2107,8 @@ async def _run_dataset_pipeline_list(args: argparse.Namespace) -> int:
 
 
 async def _run_dataset_pipeline_start(args: argparse.Namespace) -> int:
+    """Start a dataset pipeline run and print its ids; exit codes below.
+    0 started, 2 refused, 3 not found, 4 blocked, 5 dispatch failed."""
     principal = await _pipeline_operator(args.as_user)
     if principal is None:
         return 2
@@ -2128,6 +2131,12 @@ async def _run_dataset_pipeline_start(args: argparse.Namespace) -> int:
         except PipelineBlocked as exc:
             print(f"dataset pipeline blocked: {','.join(exc.reasons)}", file=sys.stderr)
             return 4
+        except PipelineWorkflowDispatchFailed as exc:
+            print(
+                f"dataset pipeline start dispatch failed: run_id={exc.run_id}: {exc}",
+                file=sys.stderr,
+            )
+            return 5
     print(f"run_id={run.run_id}")
     print(f"workflow_id={run.workflow_id}")
     return 0
