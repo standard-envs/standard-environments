@@ -591,10 +591,8 @@ async def _finish_closed_run(
 ) -> None:
     """Finish a run whose execution closed, which writes no more, as Temporal closed it;
     `run_write_rule` leaves a run finished meanwhile alone."""
-    # A terminated execution's in-flight publish can still commit after this frees the
-    # definition. One identity is safe (one locked transaction, duplicate gets the pin);
-    # older content committed after a newer version takes the higher task version and
-    # reads as latest. The publication fence is tracked in #2968.
+    # A terminated execution's publish can still commit after this frees the definition;
+    # older content committed after a newer version reads as latest until #2968's fence.
     if closed == "canceled":
         await _write_run(
             session,

@@ -236,6 +236,35 @@ async def test_a_re_drive_finding_its_execution_closed_names_the_run(
     assert active.value.run_id == run_id
 
 
+async def test_a_re_drive_closed_after_its_worker_finished_returns_the_run(
+    session, users
+) -> None:
+    """A run its worker finished while the re-drive asked Temporal is returned as it
+    finished, not named in a 409 it no longer holds."""
+    run_id = await _queued_run_with_no_code(session, users["admin"])
+
+    async def worker_finishes(started_run: UUID) -> None:
+        """The worker's finishing write lands while the start is in flight."""
+        await _finish_run(
+            session,
+            started_run,
+            status="succeeded",
+            stage="complete",
+            started_at=sa.func.now(),
+        )
+
+    run = await start_run(
+        session,
+        ScriptedClient(starts=[_closed()], on_start=worker_finishes),
+        definition_id=(await session.get(DatasetPipelineRun, run_id)).definition_id,
+        requested_by=users["admin"],
+    )
+
+    assert run.run_id == run_id
+    assert (run.status, run.stage) == ("succeeded", "complete")
+    assert run.finished_at is not None
+
+
 async def test_a_re_drive_answered_under_another_id_cancels_it_and_writes_nothing(
     session, users
 ) -> None:
@@ -445,6 +474,73 @@ async def test_a_start_racing_an_uncommitted_queued_run_re_drives_it(
         assert run.run_id == holder_run
         assert client.calls == ["start"]
         assert await _runs(racer) == {earlier.run_id, holder_run}
+
+
+async def test_a_run_finishing_between_the_conflict_and_its_read_is_named_once(
+    isolated_engine,
+) -> None:
+    """A start whose insert conflicts with a run that finishes before the conflict is
+    read names that run, and the next start inserts its own."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as setup:
+        await seed_dev_users(setup)
+        definition_id = await _admitted_definition_id(setup)
+        holder = await start_run(
+            setup,
+            ScriptedClient(starts=[None]),
+            definition_id=definition_id,
+            requested_by="dev-admin",
+        )
+        await _worker_starts(setup, holder.run_id)
+    finisher = sa.create_engine(
+        isolated_engine.url.set(drivername="postgresql+psycopg"),
+        poolclass=sa.pool.NullPool,
+    )
+    finished: list[UUID] = []
+
+    def finish_after_conflict(conn, cursor, statement, parameters, context, many):
+        """Commit the holder's finish once the racing insert has conflicted."""
+        del conn, parameters, context, many
+        conflicted = statement.startswith("INSERT INTO dataset_pipeline_runs")
+        if conflicted and cursor.rowcount == 0 and not finished:
+            with finisher.begin() as connection:
+                connection.execute(
+                    sa.text(
+                        "UPDATE dataset_pipeline_runs SET status = 'succeeded',"
+                        " stage = 'complete', finished_at = now() WHERE run_id = :run"
+                    ),
+                    {"run": holder.run_id},
+                )
+            finished.append(holder.run_id)
+
+    sa.event.listen(
+        isolated_engine.sync_engine, "after_cursor_execute", finish_after_conflict
+    )
+    try:
+        async with factory() as racer:
+            with pytest.raises(PipelineRunActive) as active:
+                await start_run(
+                    racer,
+                    ScriptedClient(),
+                    definition_id=definition_id,
+                    requested_by="dev-admin",
+                )
+            second = await start_run(
+                racer,
+                ScriptedClient(starts=[None]),
+                definition_id=definition_id,
+                requested_by="dev-admin",
+            )
+
+            assert finished == [holder.run_id]
+            assert active.value.run_id == holder.run_id
+            assert second.run_id != holder.run_id
+            assert await _runs(racer) == {holder.run_id, second.run_id}
+    finally:
+        sa.event.remove(
+            isolated_engine.sync_engine, "after_cursor_execute", finish_after_conflict
+        )
+        finisher.dispose()
 
 
 async def test_the_route_answers_409_with_the_unfinished_runs_id(
