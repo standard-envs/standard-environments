@@ -48,3 +48,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched these three notes for the member order and the ordinal UPDATE; custom-benchmarks.md depends on them and they were named only because it changed, so none was read"
+- note: "okf/architectures/live-events.md"
+  by: "deepseek/eq-member-reorder-wake"
+  at: "2026-11-28T01:07:59.338246Z"
+  kind: reread
+  status: pass
+  method: "re-read the same comparison_definition passage at 478-492 after review thread 68-CZM, and replaced the 'an order already in place sends none' clause with the gap case the UPDATE actually matches; no other row was read"
+  details: "a save that writes no ordinal sends none, but one closing a gap a task deletion left does"

@@ -620,11 +620,11 @@ async def test_first_fork_member_wakes_empty_model_setup(
             ], "APPEND_MEMBERSHIP_WAKE"
 
 
-@pytest.mark.parametrize("drop", [True, False], ids=["drop", "reorder"])
+@pytest.mark.parametrize("case", ["drop-first", "drop-last", "reorder"])
 async def test_member_order_wakes_on_a_drop_or_a_reorder(
-    isolated_engine, bundle_storage: ObjectStorage, tmp_path: Path, drop: bool
+    isolated_engine, bundle_storage: ObjectStorage, tmp_path: Path, case: str
 ):
-    """A real PUT removes or reorders members, and either one wakes the editor."""
+    """A real PUT removes or reorders members, and each one wakes the editor."""
     factory = async_sessionmaker(
         isolated_engine, expire_on_commit=False, autoflush=False
     )
@@ -648,7 +648,18 @@ async def test_member_order_wakes_on_a_drop_or_a_reorder(
         benchmark_id = await _create_membership_benchmark(client, tasks)
         path = f"/custom-benchmarks/{benchmark_id}/tasks"
         before = [str(task.task_id) for task in tasks]
-        asked = before[1:] if drop else before[::-1]
+        asked = {
+            "drop-first": before[1:],
+            # The survivor keeps ordinal 0, so the UPDATE writes no row and only the
+            # drop half of the guard can send the wake.
+            "drop-last": before[:-1],
+            "reorder": before[::-1],
+        }[case]
+        marker = {
+            "drop-first": "DROP_FIRST_MEMBERSHIP_WAKE",
+            "drop-last": "DROP_ONLY_MEMBERSHIP_WAKE",
+            "reorder": "REORDER_MEMBERSHIP_WAKE",
+        }[case]
         async with _heard(isolated_engine) as heard:
             saved = await client.put(
                 path,
@@ -674,7 +685,7 @@ async def test_member_order_wakes_on_a_drop_or_a_reorder(
             # Either change reaches the subject the model-groups editor subscribes on.
             assert await _membership_wakes(factory, heard) == [
                 _private_subject(benchmark_id, OWNER)
-            ], "DROP_MEMBERSHIP_WAKE" if drop else "REORDER_MEMBERSHIP_WAKE"
+            ], marker
 
         # An order that is already saved changes nothing, so the subject stays quiet.
         async with _heard(isolated_engine) as quiet:
