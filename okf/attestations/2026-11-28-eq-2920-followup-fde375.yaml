@@ -40,13 +40,6 @@
   status: unknown
   method: "Dependency-only: Searched each note for _cut_runs, skip locked, key_share, NO KEY UPDATE, KEY SHARE and wake_dispatcher: no hit in six notes; the six hits in run-submission.md are about run deletion, batch calls, judging, job purge and campaigns, not the revocation's run cut. The notes were not re-read."
   details: "Named only because credentials.py changed, by a two-line comment at the revocation's run select; no behavior changed."
-- note: "okf/architectures/run-submission.md"
-  by: "claude/agent2-2920-followup"
-  at: "2026-11-28T14:55:53.581113Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched each note for _cut_runs, skip locked, key_share, NO KEY UPDATE, KEY SHARE and wake_dispatcher: no hit in six notes; the six hits in run-submission.md are about run deletion, batch calls, judging, job purge and campaigns, not the revocation's run cut. The notes were not re-read."
-  details: "Named only because credentials.py changed, by a two-line comment at the revocation's run select; no behavior changed."
 - note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
   by: "claude/agent2-2920-followup"
   at: "2026-11-28T15:29:58.070693Z"
@@ -75,13 +68,6 @@
   status: unknown
   method: "Dependency-only: Searched each note for _next_held, _arm_poll, held_heads, held head, held row, held sibling, placement_held, job_finish, RUNNER_PREPARATION_DEADLINE, _preparation_due, _wait_for_selected_runner_policy, preparation deadline, runner_image_started_at, poll_once and 45 minutes, and read the hit passages that name a held run, a finish step or that deadline in temporal-orchestration, worker-loop, run-submission and live-events: none says which events wake the next held row, or at what instant a look judges the deadline. The rest of each note was not read."
   details: "Named because service.py changed (a held row that ends wakes the next held row; one look judges the preparation deadline at its start), jobs.py (a comment) or the phase-boundary test file (one new test)."
-- note: "okf/architectures/live-events.md"
-  by: "claude/agent2-2920-followup"
-  at: "2026-11-28T15:29:58.070693Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched each note for _next_held, _arm_poll, held_heads, held head, held row, held sibling, placement_held, job_finish, RUNNER_PREPARATION_DEADLINE, _preparation_due, _wait_for_selected_runner_policy, preparation deadline, runner_image_started_at, poll_once and 45 minutes, and read the hit passages that name a held run, a finish step or that deadline in temporal-orchestration, worker-loop, run-submission and live-events: none says which events wake the next held row, or at what instant a look judges the deadline. The rest of each note was not read."
-  details: "Named because service.py changed (a held row that ends wakes the next held row; one look judges the preparation deadline at its start), jobs.py (a comment) or the phase-boundary test file (one new test)."
 - note: "okf/architectures/platform-gateway.md"
   by: "claude/agent2-2920-followup"
   at: "2026-11-28T15:29:58.070693Z"
@@ -96,21 +82,7 @@
   status: unknown
   method: "Dependency-only: Searched each note for _next_held, _arm_poll, held_heads, held head, held row, held sibling, placement_held, job_finish, RUNNER_PREPARATION_DEADLINE, _preparation_due, _wait_for_selected_runner_policy, preparation deadline, runner_image_started_at, poll_once and 45 minutes, and read the hit passages that name a held run, a finish step or that deadline in temporal-orchestration, worker-loop, run-submission and live-events: none says which events wake the next held row, or at what instant a look judges the deadline. The rest of each note was not read."
   details: "Named because service.py changed (a held row that ends wakes the next held row; one look judges the preparation deadline at its start), jobs.py (a comment) or the phase-boundary test file (one new test)."
-- note: "okf/architectures/run-submission.md"
-  by: "claude/agent2-2920-followup"
-  at: "2026-11-28T15:29:58.070693Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched each note for _next_held, _arm_poll, held_heads, held head, held row, held sibling, placement_held, job_finish, RUNNER_PREPARATION_DEADLINE, _preparation_due, _wait_for_selected_runner_policy, preparation deadline, runner_image_started_at, poll_once and 45 minutes, and read the hit passages that name a held run, a finish step or that deadline in temporal-orchestration, worker-loop, run-submission and live-events: none says which events wake the next held row, or at what instant a look judges the deadline. The rest of each note was not read."
-  details: "Named because service.py changed (a held row that ends wakes the next held row; one look judges the preparation deadline at its start), jobs.py (a comment) or the phase-boundary test file (one new test)."
 - note: "okf/architectures/skill2env-authoring.md"
-  by: "claude/agent2-2920-followup"
-  at: "2026-11-28T15:29:58.070693Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched each note for _next_held, _arm_poll, held_heads, held head, held row, held sibling, placement_held, job_finish, RUNNER_PREPARATION_DEADLINE, _preparation_due, _wait_for_selected_runner_policy, preparation deadline, runner_image_started_at, poll_once and 45 minutes, and read the hit passages that name a held run, a finish step or that deadline in temporal-orchestration, worker-loop, run-submission and live-events: none says which events wake the next held row, or at what instant a look judges the deadline. The rest of each note was not read."
-  details: "Named because service.py changed (a held row that ends wakes the next held row; one look judges the preparation deadline at its start), jobs.py (a comment) or the phase-boundary test file (one new test)."
-- note: "okf/architectures/temporal-orchestration.md"
   by: "claude/agent2-2920-followup"
   at: "2026-11-28T15:29:58.070693Z"
   kind: dependency-only
