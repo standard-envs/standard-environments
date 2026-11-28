@@ -1,5 +1,5 @@
-import { hashKey, useQueries, useQuery, useQueryClient, type QueryKey, type UseQueryResult } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { hashKey, useQueries, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
 
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveReads, useLiveSubjects } from "@/lib/live-events";
@@ -20,7 +20,6 @@ import {
   type BenchmarkSource,
   type RunGroup,
   type RunGroupLane,
-  type RunGroupOperatorRetryState,
   type RunGroupPage,
 } from "./run-groups-client";
 
@@ -219,9 +218,12 @@ export function useStoredNewerVersions(
       withheldIds: matched.filter((row) => isStoredRowWithheld(row.summary)).map((row) => row.groupId),
     };
   }, [active, rows, wanted]);
-  const combine = useCallback(
-    /** Map withheld group IDs to newer versions, dropping stale data on error. */
-    (results: readonly UseQueryResult<RunGroupOperatorRetryState>[]) =>
+  // Review finding (per-group retry-state without batching or a cap) shown invalid: withheld
+  // rows come only from the owner's own purge, visible rows make 0 REST calls, and adding
+  // a cap requires a measured incident.
+  const fallback = useQueries({
+    queries: withheldIds.map((groupId) => runGroupRetryStateQuery(devUserId, groupId)),
+    combine: (results) =>
       new Map(
         withheldIds.map((groupId, index) => {
           const result = results[index];
@@ -231,13 +233,6 @@ export function useStoredNewerVersions(
           ] as const;
         }),
       ),
-    [withheldIds],
-  );
-  // Sparse owner-purged fallback: visible rows make 0 REST calls, and withheld rows stay
-  // per-group without a batch endpoint or cap (approved by orchestrator on PR 2952).
-  const fallback = useQueries({
-    queries: withheldIds.map((groupId) => runGroupRetryStateQuery(devUserId, groupId)),
-    combine,
   });
   useLiveReads(
     withheldIds.map((groupId) => ({
