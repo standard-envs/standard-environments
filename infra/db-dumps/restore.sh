@@ -17,6 +17,25 @@ if [[ ! "${name}" =~ ^ge_test_[a-z0-9_]+$ ]]; then
 fi
 [[ -f "${dump}" ]] || { echo "restore.sh: no dump at ${dump}" >&2; exit 2; }
 
+mkdir -p "${HOME}/.cache/ge-db-restore"
+work="$(mktemp -d "${HOME}/.cache/ge-db-restore/toc.XXXXXX")"
+trap 'rm -rf "${work}"' EXIT
+# The archive installs the destination's default version, whose trust controls CREATE.
+psql "${server}/postgres" -XAt -v ON_ERROR_STOP=1 -c "
+  SELECT v.name FROM pg_available_extension_versions v
+  JOIN pg_available_extensions e ON e.name = v.name AND e.default_version = v.version
+  JOIN pg_roles r ON r.rolname = current_user
+  WHERE NOT r.rolsuper AND NOT v.trusted
+" >"${work}/untrusted"
+pg_restore --list "${dump}" >"${work}/all"
+awk '
+  FILENAME == ARGV[1] { untrusted[$0] = 1; next }
+  $4 == "EXTENSION" && $5 == "-" && ($6 in untrusted) { next }
+  $4 == "COMMENT" && $5 == "-" && $6 == "EXTENSION" && ($7 in untrusted) { next }
+  { print }
+' "${work}/untrusted" "${work}/all" >"${work}/selected"
+
 psql "${server}/postgres" -v ON_ERROR_STOP=1 -qc "create database ${name}"
-pg_restore --dbname="${server}/${name}" --no-owner --no-acl --exit-on-error "${dump}"
+pg_restore --dbname="${server}/${name}" --no-owner --no-acl --exit-on-error \
+  --use-list="${work}/selected" "${dump}"
 psql "${server}/${name}" -Atc 'select version_num from alembic_version'

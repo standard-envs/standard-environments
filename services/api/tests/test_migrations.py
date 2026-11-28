@@ -272,13 +272,14 @@ def test_statement_statistics_migration_without_loaded_library(
             )
         if setting is not None:
             pytest.skip("this test exercises a server without the library setting")
+        command.downgrade(config, "a42c9d3b761e")
         assert state() == (False, False, "a42c9d3b761e")
         with engine.begin() as connection:
             connection.execute(sa.text("CREATE SCHEMA query_stats"))
         assert state() == (False, True, "a42c9d3b761e")
         command.downgrade(config, "8a4841b9ac79")
         assert state() == (False, False, "8a4841b9ac79")
-        command.upgrade(config, "head")
+        command.upgrade(config, "a42c9d3b761e")
         assert state() == (False, False, "a42c9d3b761e")
     finally:
         try:
@@ -332,7 +333,7 @@ def test_statement_statistics_gate_uses_library_setting(
             with pytest.raises(
                 sa.exc.DBAPIError, match="permission denied to create extension"
             ):
-                command.upgrade(config, "head")
+                command.upgrade(config, "a42c9d3b761e")
         with engine.connect() as connection:
             assert connection.scalar(
                 sa.text("SELECT version_num FROM alembic_version")
@@ -352,6 +353,7 @@ def test_statement_statistics_downgrade_preserves_other_schema_objects(
         config = _alembic_config(url)
         engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
         try:
+            command.downgrade(config, "a42c9d3b761e")
             with engine.begin() as connection:
                 connection.execute(sa.text("CREATE SCHEMA IF NOT EXISTS query_stats"))
                 connection.execute(

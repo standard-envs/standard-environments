@@ -33,3 +33,10 @@
   status: pass
   method: "Read the runbook against dump.sh schema exclusion and pg_dump options, grant_db_dump.sql, and the proposed extension migration; dump behavior for this extension has not been run."
   details: "Document how the migrator-owned query_stats extension is represented in a dump without adding grants; verify when the stopped backup is next run."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "codex/agent5-pg-stat-statements"
+  at: "2026-11-28T01:59:54.380831Z"
+  kind: reread
+  status: pass
+  method: "Read the restore section against restore.sh and grant_db_dump.sql; the new local restore witness has not run yet."
+  details: "Document selecting extension entries according to the restoring role and local default-version trust."

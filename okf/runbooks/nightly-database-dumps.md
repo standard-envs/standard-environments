@@ -216,6 +216,10 @@ It prints the restored database's Alembic head, which must equal `alembic_head` 
 `~/Backups/ge-db/current/ge.json`. Putting a restored copy back into production is a cutover, done
 with the [cutover runbook](cloud-sql-database-cutover.md)'s fences and verification.
 
+For a non-superuser restore, `restore.sh` leaves out extension entries and their comments when
+the local server marks their default version untrusted. Trusted extensions such as `pg_trgm`
+remain in the restore, including the indexes that use them.
+
 A dump holds no publications and none of Zero's state, so restoring one into production takes
 three more steps:
 
