@@ -944,7 +944,7 @@ class PostgresDatasetPublisher:
         self.publish_reached = False
 
     async def _require_run_unfinished(self, session: AsyncSession) -> None:
-        """Hold the run row through commit, refusing work after its run finished."""
+        """Lock the run row through commit and refuse when it has finished."""
         if self._run_id is None:
             return
         result = await session.execute(

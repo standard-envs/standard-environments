@@ -540,7 +540,7 @@ async def _write_cancel_run(
     unstarted_only: bool = False,
     **values: object,
 ) -> bool:
-    """Map a bounded row-lock wait to the cancel route's existing 503 error."""
+    """Set a 30-second cancel-write lock timeout and map expiry to the existing 503."""
     try:
         await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
         return await _write_run(session, run, unstarted_only=unstarted_only, **values)
@@ -610,8 +610,8 @@ async def _finish_closed_run(
 ) -> None:
     """Finish a run whose execution closed, which writes no more, as Temporal closed it;
     `run_write_rule` leaves a run finished meanwhile alone."""
-    # A late publish cannot commit after this finishes the row: its transaction
-    # takes FOR SHARE and refuses a run that has already finished.
+    # A late publish cannot commit after this finishes the run row.
+    # Its transaction takes FOR SHARE and refuses a finished run.
     if closed == "canceled":
         await _write_cancel_run(
             session,
