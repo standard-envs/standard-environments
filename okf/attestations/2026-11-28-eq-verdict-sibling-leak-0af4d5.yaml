@@ -54,3 +54,17 @@
   status: pass
   method: "Read the run-group analyses paragraph (POST /analyses?group_id=, recipient reads) against shared_analysis, analysis_facts.readable, readable_analyses, list_analyses, resolve_target for comparison sources, and sync_reads._analysis_grants; the rest of the note was not reread for this stamp."
   details: "A run group's report now reaches a benchmark recipient only while group_trial_data_readable_to holds, across list, detail, file, comparison-source and Zero reads."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/eq-verdict-sibling-leak"
+  at: "2026-11-28T07:16:46.956595Z"
+  kind: reread
+  status: pass
+  method: "Read the stored run-group summary paragraph (lines 280-300) against sync_reads.py lines 380-402 (run_group_withheld granted when group_trial_data_readable_to fails), services/zero/src/queries.ts sourceRows with forSource and ownForSource (lines 57-66, 244-250), and run_group_summaries.CALCULATION_VERSION (6); the rest of the note was not reread for this stamp."
+  details: "The paragraph now names the run_group_withheld grant and the Zero list filter that keeps such a group only while it is marked trialDataVisible false, and the refill shape is version 6."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-verdict-sibling-leak"
+  at: "2026-11-28T07:16:48.431415Z"
+  kind: reread
+  status: pass
+  method: "Read the stored run-group rows paragraph's last three sentences (Both reads calculate ...) against run_groups.read_run_group and read_run_groups (lines 1509-1565: _calculated_reads, then _evidence_readable_groups, then _with_trial_access) and test_a_hidden_regrade_beside_the_grant_lookup_never_reaches_the_reader in test_run_group_visibility.py; the rest of the note was not reread for this stamp."
+  details: "Both group reads calculate values before the grant lookup, so a hidden regrade committed between them withholds the read; the note names the reverse race left out and why."

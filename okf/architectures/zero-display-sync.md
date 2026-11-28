@@ -285,12 +285,15 @@ use a contributor with no grants; private custom benchmarks use only that benchm
 read-share context. Each check excludes owner-only trial evidence and private skill-job
 evidence. Otherwise `run_group_summaries` stores `trial_data_visible: false` and removes
 trial outcomes, errors, ids, usage, costs, retained metrics, Harbor aggregates, leaderboard
-reasons and newer task-version ids from both `summary` and `detail`. The `/sync/authorize`
-group grants do not change. This can withhold a universal row even if a current reader can
+reasons and newer task-version ids from both `summary` and `detail`. `/sync/authorize`
+also grants each listed group whose trials this reader cannot all open as
+`run_group_withheld` (`sync_reads.py`), and both Zero group lists (`forSource` and
+`ownForSource` in `services/zero/src/queries.ts`) keep such a group's row only while it is
+marked `trialDataVisible: false`. This can withhold a universal row even if a current reader can
 personally open every trial. The Runs list shows the table's empty-value marker; direct REST
 reads keep the submitting owner's full values, while other REST readers are checked against
 their own trial access. A row without the marker fails closed in the web reader, and the
-version 5 worker shape refills old rows. Task visibility, task state, benchmark visibility,
+version 6 worker shape refills old rows. Task visibility, task state, benchmark visibility,
 membership and fork changes still ask for a new row; direct task shares, benchmark shares,
 benchmark ownership and account roles do not. This applies to Docker, GKE and GCP Batch
 groups.

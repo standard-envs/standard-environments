@@ -46,7 +46,12 @@ from ge_api.services.run_group_visibility import (
     group_trial_data_readable_to,
     trial_data_visible_to_group_list,
 )
-from ge_api.services.run_groups import _run_group_reads
+from ge_api.services.run_groups import (
+    RunGroupNotFound,
+    _run_group_reads,
+    read_run_group,
+    read_run_groups,
+)
 from ge_api.services.visibility import trial_visible_to
 from ge_api.testing import as_user, drain_group_asks
 from ge_core.models.task import TaskVisibility
@@ -652,6 +657,7 @@ async def test_a_withheld_groups_analyses_stay_hidden_from_its_shared_reader(
     _job, trials, _voids, _slots = await _shared_job(
         session, group, tasks[0], rewards=(0.5,), voids=0
     )
+    await session.commit()
     published = await client.post(
         f"/analyses?group_id={group.group_id}&producer=run-analysis",
         content=_report(tmp_path / "r"),
@@ -666,7 +672,7 @@ async def test_a_withheld_groups_analyses_stay_hidden_from_its_shared_reader(
 
     trials[0].owner_only = True
     trials[0].submitted_by = STRANGER
-    await session.flush()
+    await session.commit()
 
     for path in (url, f"{url}/files/content?path=SUMMARY.md"):
         assert (await client.get(path, headers=reader)).status_code == 404
@@ -723,3 +729,79 @@ async def test_a_cohort_lists_no_group_whose_trials_its_reader_cannot_open(
     owner = await client.get(through_theirs, headers=as_user("dev-admin"))
     assert owner.status_code == 200, owner.text
     assert theirs in {member["group_id"] for member in owner.json()["members"]}
+
+
+@pytest.mark.parametrize("before_lookup", [False, True])
+@pytest.mark.parametrize("batched", [False, True])
+async def test_a_hidden_regrade_beside_the_grant_lookup_never_reaches_the_reader(
+    session, users, monkeypatch, batched, before_lookup
+) -> None:
+    """A hidden regrade committed just before the grant lookup withholds the read, and
+    one committed just after it is absent, because the outcomes are read first."""
+    from ge_api.services import run_groups
+
+    group, task, _source_job, source, _voids = await _group_with_local_source(session)
+    await session.commit()
+    reader = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
+
+    async def read():
+        """The reader's one read of the group, by the single or the batched path."""
+        if batched:
+            [result] = await read_run_groups(session, [group.group_id], reader)
+            return result
+        return await read_run_group(session, group.group_id, reader)
+
+    before = await read()
+    assert before.trial_data_visible is True
+    lookup = run_groups._evidence_readable_groups
+    landed = []
+
+    async def regrade():
+        """Commit an owner-only regrade of the source, which the reader cannot open."""
+        _job, trial = await _add_local_regrade(session, task, source, owner_only=True)
+        await session.commit()
+        landed.append(trial)
+
+    async def lookup_with_regrade(*args, **kwargs):
+        """Run the real grant lookup with the regrade landing just before or after."""
+        if before_lookup:
+            await regrade()
+        readable = await lookup(*args, **kwargs)
+        if not before_lookup:
+            await regrade()
+        return readable
+
+    monkeypatch.setattr(run_groups, "_evidence_readable_groups", lookup_with_regrade)
+    during = await read()
+    monkeypatch.setattr(run_groups, "_evidence_readable_groups", lookup)
+
+    [hidden] = landed
+    assert (await read()).trial_data_visible is False
+    assert str(hidden.trial_id) not in str(during.model_dump(mode="json"))
+    if before_lookup:
+        assert during.trial_data_visible is False
+        assert during.attempts.scored_count is None
+    else:
+        assert during == before
+
+
+async def test_an_ungranted_reader_gets_the_missing_groups_404(
+    session, users, caplog
+) -> None:
+    """Reading outcomes before the grant lookup changes nothing an ungranted reader
+    sees: the same error text as for an id that names no group, and no log line."""
+    benchmark, tasks = await _custom_benchmark(session, count=1)
+    group = await _custom_group(session, benchmark, tasks, submitted_by=USER)
+    await _shared_job(session, group, tasks[0], rewards=(0.99,), voids=0)
+    await session.flush()
+    stranger = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
+    missing = uuid4()
+
+    caplog.set_level("DEBUG", logger="ge_api")
+    for read in (read_run_group, read_run_groups):
+        for group_id in (group.group_id, missing):
+            asked = group_id if read is read_run_group else [group_id]
+            with pytest.raises(RunGroupNotFound) as raised:
+                await read(session, asked, stranger)
+            assert str(raised.value) == f"no run group {group_id}"
+    assert not [r for r in caplog.records if str(group.group_id) in r.getMessage()]
