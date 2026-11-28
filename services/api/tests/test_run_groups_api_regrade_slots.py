@@ -148,6 +148,7 @@ async def test_regrade_grades_the_newest_version_its_root_may_run_as_the_press_d
         ("older, no trial", False),
         ("owner may not run", False),
         ("left the benchmark", False),
+        ("rolled back", False),
     ],
 )
 async def test_retry_state_says_newest_only_when_every_counted_slot_gets_it(
@@ -162,7 +163,7 @@ async def test_retry_state_says_newest_only_when_every_counted_slot_gets_it(
     on_newest,
 ) -> None:
     """`regrade_on_newest`, the row's "on the newest version": false when a counted
-    slot grades an older version than its benchmark has, or its task left it."""
+    slot grades any version but its benchmark's newest, or its task left it."""
     key = f"regrade-says-{case.replace(',', '').replace(' ', '-')}"
     group_id, tasks, jobs = await _group(
         client,
@@ -194,6 +195,10 @@ async def test_retry_state_says_newest_only_when_every_counted_slot_gets_it(
                 CustomBenchmarkTask.task_id == first.task_id
             )
         )
+    elif case == "rolled back":
+        # Made current on an earlier import: the run's version is above the member's.
+        member = await _next_version(session, first, key)
+        first.version = member.version + 1
     await session.flush()
 
     state = await _state(client, group_id)

@@ -1180,7 +1180,7 @@ async def _withheld_regrades(
 async def _grades_newest_members(
     session: AsyncSession, group: RunGroup, versions: Sequence[Task | None]
 ) -> bool:
-    """Whether none of *versions* is older than the newest member of its `org/name`
+    """Whether each of *versions* is the same as the newest member of its `org/name`
     in the group's benchmark, whoever may run it; false if the name left it."""
     if group.custom_benchmark_id is None or not versions:
         return False  # a Library dataset has no benchmark to be newest in
@@ -1204,7 +1204,7 @@ async def _grades_newest_members(
     return all(
         task is not None
         and (name := (task.org, task.name)) in newest
-        and task.version >= newest[name]
+        and task.version == newest[name]
         for task in versions
     )
 

@@ -110,3 +110,10 @@
   status: unknown
   method: "Dependency-only: Both list test_run_groups_api.py as a source (request-digest emulations, test setup). Searched them for regrade_on_newest and the Regrade line wording: no hit. Neither was re-read."
   details: "Named only because test_run_groups_api.py gained one expected retry-state key, regrade_on_newest."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/regrade-caption-by-group"
+  at: "2026-11-28T19:27:03.988710Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Regrade paragraph's _grades_newest_members sentence against that function after its comparison became ==, and against the rolled-back test case; the rest of the note was not read."
+  details: "The group row says newest only when every offered slot grades the same version as its benchmark's newest member."
