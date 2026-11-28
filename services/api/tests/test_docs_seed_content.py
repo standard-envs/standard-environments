@@ -128,13 +128,17 @@ def test_credentials_guide_replaces_a_codex_sign_in_with_edit():
         _block("settings-credentials", "settings-credentials-codex-sign-in-upload")
     )
     assert (
-        "run the commands above again, then open Edit on the saved credential" in text
+        "run the commands above again, then open Edit on the saved credential, "
+        "choose the new auth.json, and save" in text
     )
     assert "repeat these steps" not in text
     ssh = _text(
         _block("settings-credentials", "settings-credentials-codex-sign-in-ssh-copy")
     )
-    assert "and the copy below again, then open Edit on the saved credential" in ssh
+    assert (
+        "and the copy below again, then open Edit on the saved credential, "
+        "choose the new file, and save" in ssh
+    )
 
 
 # Review finding shown invalid (tautological): this guards the guide text In-app
