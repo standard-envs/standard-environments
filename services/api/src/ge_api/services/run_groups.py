@@ -115,6 +115,7 @@ from ge_api.services.run_group_visibility import (
     _hidden_job_group_ids,
     _hidden_shared_group_ids,
     _hidden_trial_ids,
+    group_trial_data_readable_to,
     withhold_trial_derived_data,
 )
 from ge_api.services.runs import (
@@ -221,18 +222,33 @@ async def evidence_readable_group_ids(
     session: AsyncSession, groups: Collection[RunGroup], principal: Principal
 ) -> set[UUID]:
     """Combine owner/operator access with one fresh lookup of benchmark grants."""
-    readable = {
-        group.group_id for group in groups if can_read_run_group(group, principal)
+    return set(await _evidence_readable_groups(session, groups, principal))
+
+
+async def _evidence_readable_groups(
+    session: AsyncSession,
+    groups: Collection[RunGroup],
+    principal: Principal,
+    *,
+    trial_data: bool = False,
+) -> dict[UUID, bool | None]:
+    """Readable groups; with *trial_data* the grant lookup's own statement also says
+    whether *principal* can open each shared group's trials (None: not asked)."""
+    readable: dict[UUID, bool | None] = {
+        group.group_id: None for group in groups if can_read_run_group(group, principal)
     }
-    pending = {group.group_id for group in groups} - readable
+    pending = {group.group_id for group in groups} - readable.keys()
     if pending:
-        readable.update(
-            await session.scalars(
-                sa.select(RunGroup.group_id).where(
-                    RunGroup.group_id.in_(pending), shared_group(principal)
-                )
-            )
+        query = sa.select(RunGroup.group_id).where(
+            RunGroup.group_id.in_(pending), shared_group(principal)
         )
+        if trial_data:
+            rows = await session.execute(
+                query.add_columns(group_trial_data_readable_to(principal))
+            )
+            readable.update(rows.tuples().all())
+        else:
+            readable.update(dict.fromkeys(await session.scalars(query)))
     return readable
 
 
@@ -1495,11 +1511,19 @@ async def read_run_group(
 ) -> RunGroupRead:
     """Read a group for its owner, an operator or an authorized benchmark recipient."""
     group = await session.get(RunGroup, group_id)
-    if group is None or group_id not in await evidence_readable_group_ids(
-        session, (group,), principal
-    ):
+    readable = (
+        {}
+        if group is None
+        else await _evidence_readable_groups(
+            session, (group,), principal, trial_data=True
+        )
+    )
+    if group is None or group_id not in readable:
         raise RunGroupNotFound(f"no run group {group_id}")
-    return (await _run_group_reads(session, (group,), principal=principal))[0]
+    reads = await _run_group_reads(
+        session, (group,), principal=principal, trial_data_visible=readable
+    )
+    return reads[0]
 
 
 class RunGroupForbidden(RuntimeError):
@@ -1525,14 +1549,18 @@ async def read_run_groups(
             sa.select(RunGroup).where(RunGroup.group_id.in_(group_ids))
         )
     }
-    readable = await evidence_readable_group_ids(session, found.values(), principal)
+    readable = await _evidence_readable_groups(
+        session, found.values(), principal, trial_data=True
+    )
     groups = []
     for group_id in group_ids:
         group = found.get(group_id)
         if group is None or group_id not in readable:
             raise RunGroupNotFound(f"no run group {group_id}")
         groups.append(group)
-    return await _run_group_reads(session, tuple(groups), principal=principal)
+    return await _run_group_reads(
+        session, tuple(groups), principal=principal, trial_data_visible=readable
+    )
 
 
 async def comparison_group_count(session: AsyncSession, comparison_id: UUID) -> int:
@@ -2013,8 +2041,10 @@ async def _run_group_reads(
     groups: tuple[RunGroup, ...],
     *,
     principal: Principal | None = None,
+    trial_data_visible: Mapping[UUID, bool | None] | None = None,
 ) -> list[RunGroupRead]:
-    """Batch the requested groups' current state and retained metrics."""
+    """Batch the requested groups' current state and retained metrics; a group missing
+    from *trial_data_visible*, or None there, gets its trial access checked here."""
     if not groups:
         return []
     group_ids = tuple(group.group_id for group in groups)
@@ -2728,10 +2758,19 @@ async def _run_group_reads(
                 reads[index] = withhold_trial_derived_data(reads[index])
         return reads
 
-    trial_ids_by_group = await _contributing_trial_ids(session, group_ids)
-    checked_group_ids = {
-        group.group_id for group in groups if principal.user_id != group.submitted_by
+    answered = {
+        group_id: visible
+        for group_id, visible in (trial_data_visible or {}).items()
+        if visible is not None
     }
+    checked_group_ids = {
+        group.group_id
+        for group in groups
+        if principal.user_id != group.submitted_by and group.group_id not in answered
+    }
+    trial_ids_by_group = await _contributing_trial_ids(
+        session, tuple(checked_group_ids)
+    )
     checked_trial_ids = set().union(
         *(trial_ids_by_group.get(group_id, set()) for group_id in checked_group_ids)
     )
@@ -2742,6 +2781,8 @@ async def _run_group_reads(
     for index, (group, read) in enumerate(zip(groups, reads, strict=True)):
         if principal.user_id == group.submitted_by:
             visible = True
+        elif group.group_id in answered:
+            visible = answered[group.group_id]
         else:
             # Review finding (partial per-reader sums leak) shown invalid:
             # one unreadable source or replacement withholds the whole group;

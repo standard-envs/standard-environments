@@ -3,7 +3,9 @@
 import pytest
 import sqlalchemy as sa
 from test_custom_benchmark_rounds_api import OWNER, STRANGER, _benchmark, _group
+from test_group_void_rerun import _shared_job
 
+from ge_api.db.tables import Trial
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services.run_groups import RunGroupNotFound, read_run_groups
 from ge_core.ports.identity import Principal, Role
@@ -53,3 +55,52 @@ async def test_shared_batch_authorization_is_bounded_and_fresh(session, users):
     await session.flush()
     with pytest.raises(RunGroupNotFound):
         await read_run_groups(session, ids, principal)
+
+
+async def test_shared_batch_with_trials_looks_up_grants_once_and_still_withholds(
+    session, users
+):
+    """A batch read of groups holding trials still looks up grants once, and a trial
+    the reader cannot open still withholds its own group's trial-derived values."""
+    benchmark, tasks = await _benchmark(session, 1)
+    groups = [await _group(session, benchmark, tasks) for _ in range(2)]
+    trials = [
+        (await _shared_job(session, group, tasks[0], rewards=(1.0,), voids=0))[1][0]
+        for group in groups
+    ]
+    session.add(
+        CustomBenchmarkShare(
+            benchmark_id=benchmark.benchmark_id,
+            user_id=STRANGER,
+            granted_by=OWNER,
+            can_edit=False,
+        )
+    )
+    await session.flush()
+    ids = [group.group_id for group in groups]
+    principal = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
+    statements = []
+
+    def count(_conn, _cursor, statement, *_args):
+        """Record actual grant SQL issued by evidence reads."""
+        if "custom_benchmark_shares" in statement:
+            statements.append(statement)
+
+    engine = session.bind.sync_engine
+    sa.event.listen(engine, "before_cursor_execute", count)
+    try:
+        reads = await read_run_groups(session, ids, principal)
+        assert [read.trial_data_visible for read in reads] == [True, True]
+        assert len(statements) == 1
+        statements.clear()
+        await session.execute(
+            sa.update(Trial)
+            .where(Trial.trial_id == trials[0].trial_id)
+            .values(owner_only=True)
+        )
+        reads = await read_run_groups(session, ids, principal)
+        assert [read.trial_data_visible for read in reads] == [False, True]
+        assert reads[0].retained_metrics is None
+        assert len(statements) == 1
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", count)

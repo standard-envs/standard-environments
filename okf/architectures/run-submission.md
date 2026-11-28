@@ -3727,7 +3727,9 @@ list level; the row itself is safe for every reader. Non-owner list reads always
 shared projection, even when a reader's own grants could open more. The Runs list reads
 this one shared Zero row, including for the submitting owner. The owner sees full values
 on the group page and its expansion; direct REST detail reads for other readers apply trial
-visibility per reader. An expanded row loads execution lineage only when its resolved REST
+visibility per reader; for a benchmark-share reader that check runs in the statement that looks
+up its grant.
+An expanded row loads execution lineage only when its resolved REST
 group read says trial data is visible. The shared stored row stays universal for non-owner
 list readers.
 A group whose job has no trial row yet gets the same check at the job level. The job must be

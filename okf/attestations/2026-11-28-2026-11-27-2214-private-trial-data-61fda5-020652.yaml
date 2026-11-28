@@ -1,0 +1,21 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/agent1-private-trials"
+  at: "2026-11-28T06:07:47.549276Z"
+  kind: reread
+  status: pass
+  method: "Read the Stored run-group rows paragraph (line 305) against _evidence_readable_groups, group_trial_data_readable_to, read_run_group, read_run_groups and _run_group_reads; the rest of the note was not reread."
+  details: "Added that a benchmark-share reader's detail read answers its trial check in the grant lookup's own statement, so single and batched reads look up grants once."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/agent1-private-trials"
+  at: "2026-11-28T06:07:48.783659Z"
+  kind: reread
+  status: pass
+  method: "Read the shared-row privacy paragraph (store_run_group through the job-level check) against _evidence_readable_groups, group_trial_data_readable_to and _run_group_reads; the rest of the note was not reread."
+  details: "Stated that the per-reader REST detail check runs in the statement that looks up a benchmark-share reader's grant."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/agent1-private-trials"
+  at: "2026-11-28T06:07:49.996601Z"
+  kind: reread
+  status: pass
+  method: "Searched the note for grant lookup, shared_group, evidence_readable and trial-derived text; read the cohort paragraph (read_run_group_cohort) against evidence_readable_group_ids, whose readable set is unchanged. No other section was reread."
+  details: "No text change: cohort admission still comes from the same shared_group lookup."
