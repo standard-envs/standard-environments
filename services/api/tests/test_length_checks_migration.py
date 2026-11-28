@@ -37,6 +37,24 @@ RESTORED = (
     ("job_gateway_routes", "ck_job_gateway_routes_sampling_reasoning_bounded"),
     ("job_gateway_routes", "ck_job_gateway_routes_model_load_settings_bounded"),
 )
+#: The checks the upgrade leaves, each as (table, constraint name).
+NEW = (
+    ("endpoint_models", "ck_endpoint_models_model_id_bounded"),
+    ("endpoint_models", "ck_endpoint_models_default_reasoning_effort_not_empty"),
+    ("endpoint_models", "ck_endpoint_models_reasoning_style_not_empty"),
+    ("endpoint_models", "ck_endpoint_models_sampling_reasoning_not_empty"),
+    ("endpoint_models", "ck_endpoint_models_declared_quantization_not_empty"),
+    ("endpoint_models", "ck_endpoint_models_load_settings_not_empty"),
+    ("user_cli_models", "ck_user_cli_models_harness_not_empty"),
+    ("job_gateway_routes", "ck_job_gateway_routes_model_quantization_not_empty"),
+    ("job_gateway_routes", "ck_job_gateway_routes_judge_model_quantization_not_empty"),
+    (
+        "job_gateway_routes",
+        "ck_job_gateway_routes_model_default_reasoning_effort_not_empty",
+    ),
+    ("job_gateway_routes", "ck_job_gateway_routes_sampling_reasoning_not_empty"),
+    ("job_gateway_routes", "ck_job_gateway_routes_model_load_settings_valid"),
+)
 
 
 def _check(engine: sa.engine.Engine, table: str, name: str) -> tuple[str, bool] | None:
@@ -155,6 +173,9 @@ def test_listed_values_past_the_old_lengths_store_and_the_id_keeps_its_byte_boun
             assert definition is not None
             assert "octet_length" in definition[0]
             assert "2600" in definition[0]
+            for table, name in NEW:
+                found = _check(engine, table, name)
+                assert found is not None and found[1] is True, name
         finally:
             engine.dispose()
 
@@ -241,3 +262,26 @@ def test_rollback_refuses_rows_that_break_a_restored_check_then_restores_them(
             assert _check(engine, "endpoint_models", RESTORED[1][1]) is None
         finally:
             engine.dispose()
+
+
+def test_the_upgrade_adds_each_check_not_valid_and_validates_it_after_a_commit(
+    database_url: str,
+) -> None:
+    """Each add skips the table scan under its exclusive lock; VALIDATE runs after."""
+    import io
+
+    buffer = io.StringIO()
+    config = _alembic_config(database_url)
+    config.output_buffer = buffer
+    command.upgrade(config, f"{PARENT}:{REVISION}", sql=True)
+    lines = buffer.getvalue().splitlines()
+
+    for _, name in NEW:
+        added = next(i for i, line in enumerate(lines) if f"CONSTRAINT {name} " in line)
+        assert lines[added].rstrip().endswith("NOT VALID;"), name
+        validated = next(
+            i for i, line in enumerate(lines) if f"VALIDATE CONSTRAINT {name}" in line
+        )
+        assert validated > added, name
+        # The adds' exclusive locks are committed away before any validation scan.
+        assert any(line.strip() == "COMMIT;" for line in lines[added:validated]), name

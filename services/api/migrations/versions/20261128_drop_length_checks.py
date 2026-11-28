@@ -118,20 +118,31 @@ def _name(table: str, name: str) -> str:
     return f"ck_{table}_{name}"
 
 
-def _swap(table: str, drop: str, add: str, check: str) -> None:
+def _swap(
+    table: str, drop: str, add: str, check: str, *, not_valid: bool = False
+) -> None:
     """Drop the check *drop* and add *add* with the body *check*."""
     op.drop_constraint(op.f(_name(table, drop)), table, type_="check")
+    tail = " NOT VALID" if not_valid else ""
     op.execute(
         sa.text(
-            f"ALTER TABLE {table} ADD CONSTRAINT {_name(table, add)} CHECK ({check})"
+            f"ALTER TABLE {table} ADD CONSTRAINT {_name(table, add)} "
+            f"CHECK ({check}){tail}"
         )
     )
 
 
 def upgrade() -> None:
     """Replace each length check with its non-empty part; bound a model id by bytes."""
+    # Each new check is implied by the one it replaces, so adding it NOT VALID skips
+    # a scan under ACCESS EXCLUSIVE; VALIDATE after commit blocks no reads or writes.
     for table, old, _, new, new_check in _CHECKS:
-        _swap(table, old, new, new_check)
+        _swap(table, old, new, new_check, not_valid=True)
+    with op.get_context().autocommit_block():
+        for table, _, _, new, _ in _CHECKS:
+            op.execute(
+                sa.text(f"ALTER TABLE {table} VALIDATE CONSTRAINT {_name(table, new)}")
+            )
 
 
 def downgrade() -> None:
