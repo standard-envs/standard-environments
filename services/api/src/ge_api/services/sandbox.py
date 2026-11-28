@@ -517,15 +517,18 @@ async def _resolve_sandbox(
             async with admission_view(storage, task.archive_digest) as root:
                 default_toml = root / "task.toml"
                 if default_toml.is_file():
-                    reasons, toml_kwargs = await asyncio.to_thread(
-                        _gcpbatch_toml_admission, default_toml
-                    )
-                    kernel_min = toml_kwargs.get("host_kernel_min")
-                    if reason := settings.gcpbatch.host_kernel_reason(kernel_min):
-                        reasons.append(reason)
-                    if reasons:
+                    try:
+                        text = await asyncio.to_thread(default_toml.read_text)
+                        kernel_min = parse_host_kernel_min(raw_host_kernel_min(text))
+                    except tomllib.TOMLDecodeError:
+                        kernel_min = None
+                    except InvalidHostKernelMin as exc:
                         raise JobSubmissionRefused(
-                            "gcpbatch refused at submit: " + "; ".join(reasons)
+                            f"gcpbatch refused at submit: {exc}"
+                        ) from exc
+                    if reason := settings.gcpbatch.host_kernel_reason(kernel_min):
+                        raise JobSubmissionRefused(
+                            f"gcpbatch refused at submit: {reason}"
                         )
                     return environment, (
                         {"host_kernel_min": kernel_min}

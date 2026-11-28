@@ -166,3 +166,31 @@ async def test_runner_selects_kernel_boot_image_or_refuses_when_missing(
         await h_missing.launch(
             h_missing.spec(dataset="frontiercs-2", host_kernel_min="6.12")
         )
+
+    # Higher floor wins regardless of whether derived or admitted comes first.
+    kernel_6_20_image = "projects/proj/global/images/family/ge-batch-kernel-6-20"
+    h_two = Harness(
+        tmp_path / "two",
+        settings=batch_settings(
+            kernel_boot_images={"6.12": KERNEL_6_12_IMAGE, "6.20": kernel_6_20_image}
+        ),
+    )
+    two_spec = await _stage_task(
+        h_two,
+        BASE_TOML + '\n[metadata.ge]\nhost_kernel_min = "6.12"\n',
+        "task-612-and-620",
+        dataset="frontiercs-2",
+    )
+    two_spec.environment_kwargs["host_kernel_min"] = "6.20"
+    await h_two.launch(two_spec)
+    assert h_two.batch.requests[0].boot_image == kernel_6_20_image
+
+    rev_spec = await _stage_task(
+        h_two,
+        BASE_TOML + '\n[metadata.ge]\nhost_kernel_min = "6.20"\n',
+        "task-620-and-612",
+        dataset="frontiercs-2",
+    )
+    rev_spec.environment_kwargs["host_kernel_min"] = "6.12"
+    await h_two.launch(rev_spec)
+    assert h_two.batch.requests[1].boot_image == kernel_6_20_image

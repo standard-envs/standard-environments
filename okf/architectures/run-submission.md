@@ -2405,18 +2405,19 @@ Harbor checks failed with `unknown or invalid runtime name: sysbox-runc`).
 
 Tasks needing a newer host kernel declare `[metadata.ge] host_kernel_min = "6.12"`
 (`MAJOR.MINOR`). Bundle ingest (`bundles.parse_bundle` via `inspect_task_runtime` ->
-`BundleError`), single GCP Batch admission (`sandbox._gcpbatch_toml_admission`, including
-when `sandbox` is omitted and `GE_RUNNER__ENVIRONMENT=gcpbatch`), run-group admission
-(`sandbox._task_step_facts` / `resolve_run_group_sandboxes`), and the Batch runner
-(`_derived_shape` / `_submit_shape` / `preflight_reasons`) all enforce the declaration
-fail-closed: malformed values or missing `GcpBatchSettings.kernel_boot_images`
-(`GE_GCPBATCH__KERNEL_BOOT_IMAGES`) entries refuse publish or submission instead of
-falling back to the default boot image. Valid floors are preserved in
+`BundleError`), explicit GCP Batch admission (`sandbox._gcpbatch_toml_admission`), omitted
+`sandbox` on default `GE_RUNNER__ENVIRONMENT=gcpbatch` (which checks only `host_kernel_min`
+so keyless tasks stay unchanged), run-group admission (`sandbox._task_step_facts` /
+`resolve_run_group_sandboxes`), and the Batch runner (`_derived_shape` / `_submit_shape` /
+`preflight_reasons`) all enforce the declaration fail-closed: malformed values or missing
+`GcpBatchSettings.kernel_boot_images` (`GE_GCPBATCH__KERNEL_BOOT_IMAGES`) entries refuse
+publish (malformed only) or admission/submission (malformed or unmet) instead of falling
+back to the default boot image. Valid floors are preserved in
 `environment_kwargs["host_kernel_min"]` (`"host_kernel_min"` is registered in
-`run_group_lanes.py` `per_task_kwargs` so mixed-floor run groups launch cleanly). Because
-a published task revision and any fork copied from it (`forks.fork_task`) embed their
-existing `task.toml`, already-published tasks and forks must be republished / refreshed
-to opt into `host_kernel_min`.
+`run_group_lanes.py` `per_task_kwargs` so mixed-floor run groups pass `_resolve_sandboxes`).
+Because a published task revision and any fork copied from it (`forks.fork_task`) embed their
+existing `task.toml`, already-published tasks and forks must be republished / refreshed to
+opt into `host_kernel_min`.
 
 ## Docker lane stages digest-pinned public images (2026-10-02)
 

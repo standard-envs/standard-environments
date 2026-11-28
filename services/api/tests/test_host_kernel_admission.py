@@ -43,7 +43,7 @@ def _settings(*, kernel_612: bool) -> Settings:
 
 def _mock_admission(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, toml: str) -> None:
     root = tmp_path / "bundle"
-    root.mkdir(exist_ok=True)
+    root.mkdir(parents=True, exist_ok=True)
     (root / "task.toml").write_text(toml, encoding="utf-8")
 
     @asynccontextmanager
@@ -192,3 +192,42 @@ async def test_omitted_sandbox_enforces_kernel_min_and_group_allows_mixed_floors
     assert env == "gcpbatch"
     assert omitted_kwargs == {"host_kernel_min": "6.12"}
     assert "host_kernel_min" in lane_for("gcpbatch").per_task_kwargs
+
+    # Keyless or malformed-unrelated task on omitted sandbox returns ("gcpbatch", {}).
+    _mock_admission(
+        monkeypatch,
+        tmp_path / "keyless",
+        BASE_TOML + '\n[environment]\ngpu_types = ["not-a-gpu"]\n',
+    )
+    assert await resolve_sandbox(
+        None,
+        settings=unmet,
+        storage=object(),
+        task=single_task,
+        session=AsyncMock(),
+    ) == ("gcpbatch", {})
+
+    # Mixed-floor run group passes the router's uniform-plan check via per_task_kwargs.
+    from ge_api.routers.run_groups import _resolve_sandboxes
+
+    async def fake_group_sandboxes(*_args, **_kwargs):
+        return [("gcpbatch", {"host_kernel_min": "6.12"}), ("gcpbatch", {})]
+
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes", fake_group_sandboxes
+    )
+    plans = await _resolve_sandboxes(
+        session=AsyncMock(),
+        principal=SimpleNamespace(is_admin=False),
+        services=SimpleNamespace(settings=met, storage=object()),
+        image_publisher=None,
+        image_liveness=None,
+        run=SimpleNamespace(sandbox=SELECTION, gateway=None),
+        prepared=SimpleNamespace(
+            tasks=[
+                SimpleNamespace(ran=single_task),
+                SimpleNamespace(ran=SimpleNamespace(task_id=None)),
+            ]
+        ),
+    )
+    assert plans == [("gcpbatch", {"host_kernel_min": "6.12"}), ("gcpbatch", {})]
