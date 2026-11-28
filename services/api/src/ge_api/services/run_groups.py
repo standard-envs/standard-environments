@@ -1529,9 +1529,6 @@ async def _granted_reads(
         session, unique, principal, trial_data=True
     )
     _refuse_ungranted(groups, before)
-    visible_before = await _trial_data_visibility(
-        session, groups, principal=principal, trial_data_visible=before
-    )
     reads = await _calculated_reads(session, groups, principal=principal)
     after = await _evidence_readable_groups(session, unique, principal, trial_data=True)
     _refuse_ungranted(groups, after)
@@ -1541,7 +1538,6 @@ async def _granted_reads(
         reads,
         principal=principal,
         trial_data_visible=_joint_answer(before, after),
-        visible_before=visible_before,
     )
 
 
