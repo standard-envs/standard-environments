@@ -1,0 +1,12 @@
+- note: "okf/architectures/capacity-model.md"
+  by: "2910-reuse-carried-objects"
+  at: "2026-11-28T11:58:57.725356Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the capacity note for dataset publication activity limits. The linked workflow edit covers object I/O in the dataset queue. Trial VM and job activity estimates cover a separate workload."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "2910-reuse-carried-objects"
+  at: "2026-11-28T11:58:59.429173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked What stays for generated-task origin and receipt checks. The linked threat-model edit covers the canonical dataset publisher. The generated-task origin, receipt and sharing rules are outside that path."
