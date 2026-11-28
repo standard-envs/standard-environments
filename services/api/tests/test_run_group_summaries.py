@@ -1109,7 +1109,7 @@ async def test_a_dataset_row_still_names_a_regrades_newer_version(
     """A dataset row's audience is an operator: a private newer version stays named."""
     dataset_id, [task] = await _benchmark(session, count=1)
     request = _request(dataset_id, [task], key="dataset-newer")
-    request["run"] = {**request["run"], "n_attempts": 1}  # type: ignore[dict-item]
+    request["run"] = {**request["run"], "n_attempts": 1}
     created = await client.post("/run-groups", json=request, headers=as_user(USER))
     assert created.status_code == 202, created.text
     group_id = UUID(created.json()["group_id"])

@@ -327,7 +327,7 @@ async def test_only_an_editor_regrades_onto_the_member_that_replaced_a_version(
         pressed.json().get("skipped_details"),
         made.all(),
     )
-    refused = (200, 0, 202, {f"no task {parent.task_id}": 1}, [])
+    refused: tuple[object, ...] = (200, 0, 202, {f"no task {parent.task_id}": 1}, [])
     assert (
         answered
         == {
