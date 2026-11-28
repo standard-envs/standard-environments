@@ -1,6 +1,6 @@
 """The provider table: one row per model provider, every surface derives.
 
-Adding a provider is one row here, plus its catalog adapter unless shape-admitted.
+Adding a provider is one row here, plus its catalog adapter.
 """
 
 from __future__ import annotations
@@ -95,7 +95,6 @@ class CatalogSource(StrEnum):
 
     LIVE_ENUMERATED = "live_enumerated"
     FROZEN_PROBED = "frozen_probed"
-    SHAPE_ADMITTED = "shape_admitted"
     #: Each user's own list per sign-in and version, read from `user_cli_models`;
     #: the main VM's worker writes it from the real CLI (plan KTD10).
     USER_LISTED = "user_listed"
@@ -610,11 +609,16 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                     CredentialKind.OAUTH_SUBSCRIPTION,
                     CredentialKind.API_KEY,
                 ),
-                # Review (no Muse model input) does not hold: as for a key since #2430,
-                # both kinds get `runtime_default` with no choices; the launcher starts
-                # that card with no model (`run-setup.tsx`), submit admits the empty
-                # pick (`validate_models_for_selected_credential`), Muse runs its own.
-                catalog_source=CatalogSource.SHAPE_ADMITTED,
+                #: Both kinds list from `GET /muse-code/models` (`MuseModelsCatalog`); a
+                #: sign-in sends its `providers.meta.api_key`, not its access token.
+                catalog_credential_kinds=(
+                    CredentialKind.OAUTH_SUBSCRIPTION,
+                    CredentialKind.API_KEY,
+                ),
+                # Review finding shown invalid: a launch naming no model runs the CLI's
+                # default on every harness (admission returns early, jobs.py), so Muse
+                # alone requiring one would break Code rule 8 parity.
+                catalog_source=CatalogSource.USER_LISTED,
                 #: Run only: no RewardKit judge drives muse-code yet.
                 surfaces=_RUN_ONLY,
                 judge_selector=JudgeSelector.CLI_NAME,
@@ -625,6 +629,8 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 admits=is_muse_model_id,
                 effort_env="MUSE_CODE_REASONING_EFFORT",
                 effort_values=MUSE_CODE_EFFORT_VALUES,
+                effort_agent_kwarg="reasoning_effort",
+                catalog_option_bindings=(("reasoning_effort", "efforts"),),
             ),
             ModelProvider(
                 id="self-hosted",

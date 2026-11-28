@@ -195,18 +195,10 @@ async def test_concurrent_publish_attempts_keep_the_committed_winner(
 async def test_decision_updates_only_the_requested_run(
     session: AsyncSession, users: dict[str, str]
 ) -> None:
-    """One PostgreSQL update leaves a matching sibling run undecided."""
+    """One PostgreSQL update leaves a matching sibling undecided. The sibling has its
+    own definition (one unfinished run per definition); the update never reads it."""
     run = await _new_run(session, users["admin"], TARGET)
-    sibling = DatasetPipelineRun(
-        definition_id=run.definition_id,
-        requested_by=run.requested_by,
-        conversion_identity=run.conversion_identity,
-        manifest_digest=run.manifest_digest,
-        status=run.status,
-        stage=run.stage,
-    )
-    session.add(sibling)
-    await session.flush()
+    sibling = await _new_run(session, run.requested_by, run.manifest_digest)
     run_id, sibling_id = run.run_id, sibling.run_id
     assert run_id != sibling_id
     connection = (await session.connection()).sync_connection

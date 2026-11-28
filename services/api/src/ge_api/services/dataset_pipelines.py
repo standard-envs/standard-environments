@@ -10,6 +10,7 @@ from typing import Literal, NoReturn, Protocol, cast
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, defer
 
@@ -63,6 +64,10 @@ class DatasetWorkflowClient(Protocol):
         """Ask Temporal to cancel; raises `PipelineWorkflowMissing` when it holds no
         execution under the id."""
 
+    async def closed_status(self, *, workflow_id: str) -> str | None:
+        """One describe of the execution: its close status in lower case, or None while
+        it runs."""
+
 
 class PipelineNotFound(LookupError):
     pass
@@ -98,6 +103,15 @@ class PipelineWorkflowClosed(LookupError):
 
 class PipelineWorkflowMissing(LookupError):
     """Temporal holds no execution under the workflow id a cancel named."""
+
+
+class PipelineRunActive(RuntimeError):
+    """The definition holds an unfinished run that this start cannot re-drive."""
+
+    def __init__(self, run_id: UUID) -> None:
+        """Name the run that holds the definition."""
+        super().__init__(f"dataset pipeline run {run_id} is unfinished")
+        self.run_id = run_id
 
 
 class PipelineWorkflowDispatchFailed(RuntimeError):
@@ -291,8 +305,8 @@ async def start_run(
     requested_by: str,
     force_add: bool = False,
 ) -> DatasetPipelineRun:
-    """Insert a queued run and start its workflow. A lost start reply is answered by the
-    same start once more, which attaches, starts the execution, or finds it closed."""
+    """Insert a queued run, or take the definition's identical unstarted one, and start
+    it; another unfinished run raises PipelineRunActive. A lost reply is resent once."""
     definition = await session.get(DatasetPipelineDefinition, definition_id)
     if definition is None or not definition.active:
         raise PipelineNotFound(definition_id)
@@ -325,23 +339,35 @@ async def start_run(
         destination_identity=f"manifest:{definition.manifest_path}",
     )
     run_id = uuid4()
-    workflow_id = f"dataset-publish-{run_id}"
-    run = DatasetPipelineRun(
-        run_id=run_id,
-        definition_id=definition.definition_id,
-        workflow_id=workflow_id,
-        requested_by=requested_by,
-        force_add=force_add,
-        conversion_identity=identity,
-        status="queued",
-        stage="queued",
+    run = await session.scalar(
+        pg_insert(DatasetPipelineRun)
+        .values(
+            run_id=run_id,
+            definition_id=definition.definition_id,
+            workflow_id=f"dataset-publish-{run_id}",
+            requested_by=requested_by,
+            force_add=force_add,
+            conversion_identity=identity,
+            status="queued",
+            stage="queued",
+        )
+        .on_conflict_do_nothing(
+            index_elements=[DatasetPipelineRun.definition_id],
+            index_where=DatasetPipelineRun.finished_at.is_(None),
+        )
+        .returning(DatasetPipelineRun)
     )
-    session.add(run)
-    await session.flush()
     # Persist both identities and the queued state before dispatch. The worker
     # may start immediately; writing `queued` after dispatch could otherwise
     # overwrite the worker's first `running` transition.
     await session.commit()
+    if run is None:
+        run = await _redrivable_run(
+            session, definition_id, requested_by, force_add, identity
+        )
+        await session.commit()
+        return await _redrive(session, workflow, run, definition_snapshot)
+    workflow_id = run.workflow_id
     try:
         started_workflow_id = await workflow.start(
             run_id=run.run_id,
@@ -393,6 +419,70 @@ async def start_run(
         )
         await workflow.cancel(workflow_id=started_workflow_id)
         raise RuntimeError("workflow identity mismatch")
+    return run
+
+
+async def _redrivable_run(
+    session: AsyncSession,
+    definition_id: UUID,
+    requested_by: str,
+    force_add: bool,
+    identity: str,
+) -> DatasetPipelineRun:
+    """The run whose insert conflicted, when it is the same request still queued and
+    unstarted; else raise its id. One that finished since the conflict is named too."""
+    run = await session.scalar(
+        sa.select(DatasetPipelineRun)
+        .where(DatasetPipelineRun.definition_id == definition_id)
+        .order_by(DatasetPipelineRun.finished_at.desc().nulls_first())
+        .limit(1)
+        .execution_options(populate_existing=True)
+    )
+    assert run is not None, "a conflicting insert leaves its run in place"
+    state = (run.finished_at, run.started_at, run.status)
+    asked = (run.requested_by, run.force_add, run.conversion_identity)
+    if state == (None, None, "queued") and asked == (requested_by, force_add, identity):
+        return run
+    # A run whose execution closed with the row unfinished holds the definition until a
+    # cancel, which finds the execution closed and finishes the row.
+    raise PipelineRunActive(run.run_id)
+
+
+async def _redrive(
+    session: AsyncSession,
+    workflow: DatasetWorkflowClient,
+    run: DatasetPipelineRun,
+    definition: PipelineContract,
+) -> DatasetPipelineRun:
+    """Send a queued run's own start again. An earlier start may have landed, so no
+    failure here writes the row, and a closed execution left unfinished is named."""
+    try:
+        started_workflow_id = await workflow.start(
+            run_id=run.run_id, definition_id=run.definition_id, definition=definition
+        )
+    except PipelineWorkflowClosed:
+        await session.refresh(run)
+        if run.finished_at is None:
+            raise PipelineRunActive(run.run_id) from None
+        return run
+    except Exception as exc:
+        await session.refresh(run)
+        if run.started_at is not None:
+            return run
+        raise PipelineWorkflowDispatchFailed(str(exc), run_id=run.run_id) from exc
+    if started_workflow_id != run.workflow_id:
+        try:
+            await workflow.cancel(workflow_id=started_workflow_id)
+        except Exception:
+            # The run's dispatch failure stays the answer; a surviving stray is logged.
+            logger.warning(
+                "stray dataset workflow %s was not cancelled",
+                started_workflow_id,
+                exc_info=True,
+            )
+        raise PipelineWorkflowDispatchFailed(
+            "workflow identity mismatch", run_id=run.run_id
+        )
     return run
 
 
@@ -465,6 +555,7 @@ async def request_cancel(
     workflow_id = run.workflow_id or f"dataset-publish-{run.run_id}"
     try:
         await workflow.cancel(workflow_id=workflow_id)
+        closed = await workflow.closed_status(workflow_id=workflow_id)
     except Exception as exc:
         # The worker may have won the race and completed while Temporal was
         # answering. Its terminal projection remains authoritative.
@@ -490,7 +581,37 @@ async def request_cancel(
         ):
             return run
         raise PipelineCancellationDispatchFailed from exc
+    if closed is not None:
+        await _finish_closed_run(session, run, closed)
     return run
+
+
+async def _finish_closed_run(
+    session: AsyncSession, run: DatasetPipelineRun, closed: str
+) -> None:
+    """Finish a run whose execution closed, which writes no more, as Temporal closed it;
+    `run_write_rule` leaves a run finished meanwhile alone."""
+    # A terminated execution's publish can still commit after this frees the definition;
+    # older content committed after a newer version reads as latest until #2968's fence.
+    if closed == "canceled":
+        await _write_run(
+            session,
+            run,
+            stage="complete",
+            status="cancelled",
+            finished_at=sa.func.now(),
+            error_code=None,
+            error_detail=None,
+        )
+        return
+    await _write_run(
+        session,
+        run,
+        status="failed",
+        error_code=f"workflow_{closed}",
+        error_detail=f"Temporal execution closed {closed} with the run unfinished",
+        finished_at=sa.func.now(),
+    )
 
 
 async def _cancel_missing_workflow(
@@ -545,6 +666,7 @@ __all__ = [
     "PipelineCancellationDispatchFailed",
     "PipelineBlocked",
     "PipelineNotFound",
+    "PipelineRunActive",
     "PipelineRunNotFound",
     "PipelineWorkflowClosed",
     "PipelineRunTerminal",

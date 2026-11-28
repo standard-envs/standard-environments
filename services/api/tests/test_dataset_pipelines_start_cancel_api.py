@@ -37,14 +37,15 @@ Hook = Callable[[UUID], Awaitable[None]]
 
 
 class ScriptedClient:
-    """Answers each start and each cancel from its script, in order: None is a success,
-    an exception is raised; a hook runs before the answer, as a racing worker would."""
+    """Answers each start, cancel and describe from its script, in order: None is a
+    success, an exception is raised; a hook runs first, as a racing worker would."""
 
     def __init__(
         self,
         *,
         starts: list[Exception | None] | None = None,
         cancels: list[Exception | None] | None = None,
+        closes: list[str | Exception | None] | None = None,
         on_start: Hook | None = None,
         on_cancel: Hook | None = None,
         session: AsyncSession | None = None,
@@ -53,6 +54,7 @@ class ScriptedClient:
         transaction was open on `session` at it."""
         self.starts = list(starts or [])
         self.cancels = list(cancels or [])
+        self.closes = list(closes or [])
         self.on_start = on_start
         self.on_cancel = on_cancel
         self.session = session
@@ -90,6 +92,16 @@ class ScriptedClient:
         answer = self.cancels.pop(0)
         if answer is not None:
             raise answer
+
+    async def closed_status(self, *, workflow_id: str) -> str | None:
+        """Answer the next scripted describe: a close status, or None while running,
+        which an unscripted describe also finds."""
+        del workflow_id
+        self._record("closed_status")
+        answer = self.closes.pop(0) if self.closes else None
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
 
 def _lost() -> RuntimeError:

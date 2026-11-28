@@ -79,6 +79,9 @@ def upgrade() -> None:
     # The NOT VALID add's lock ends at this commit; the scan then blocks no writes.
     with op.get_context().autocommit_block():
         op.execute(f"ALTER TABLE {_TABLE} VALIDATE CONSTRAINT {_JOB}")
+    # Review finding shown invalid: a task cleared before this line leaves no stale row.
+    # Only code starting after this migration writes `job_task_id`, and worker start
+    # asks for every row of another shape (`run_group_summaries.ask_for_stale_rows`).
     _ask_on(ASK_COLUMNS["job_submissions"])
 
 

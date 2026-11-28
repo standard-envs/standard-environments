@@ -2077,6 +2077,8 @@ class RunGroupOperatorRetryStateRead(BaseModel):
     regradable_count: int = Field(default=0, ge=0)
     #: The runs Regrade withholds from that count, by the refusal a press would name.
     regrade_skipped_details: dict[str, int] = Field(default_factory=dict)
+    #: Whether no such run grades an older version than its benchmark has.
+    regrade_on_newest: bool = False
     #: The void or failed trials of succeeded jobs a rerun would replace; counted in
     #: `retryable_count` and priced in `retryable_estimated_usd`.
     void_rerun_count: int = Field(default=0, ge=0)
@@ -2095,6 +2097,8 @@ class RunGroupResultRecoveryRead(BaseModel):
 
 
 class RunGroupAttemptExecutionRead(BaseModel):
+    """One attempt of a run-group slot in the lineage response."""
+
     slot_id: UUID
     task_id: UUID
     task_ordinal: int = Field(ge=0)
@@ -2124,13 +2128,10 @@ class RunGroupAttemptExecutionRead(BaseModel):
 
 
 class RunGroupLineagePage(BaseModel):
-    """A page of lineage, with no execution data when trial evidence is withheld."""
-
     items: list[RunGroupAttemptExecutionRead]
     total: int = Field(ge=0)
     limit: int = Field(ge=1)
     next_cursor: str | None
-    trial_data_visible: bool = True
 
 
 class AgentRetryRequest(BaseModel):
@@ -3977,8 +3978,9 @@ class AgentModelCatalogRead(BaseModel):
     user_listed: bool = False
     #: The CLI release that stored list was taken at, which may predate the pick.
     listed_release: str | None = None
-    #: Harbor prefix for a shape-admitted row's free-text model; absent otherwise.
-    prefix: str | None = None
+    # Review finding shown invalid: dropping `prefix` breaks no client. Only the web
+    # read it, and it changes in the same deploy. An older bundle typed it optional and
+    # hides the free-text card when it is absent, so Muse's listed models still render.
 
 
 class OpenRouterModelSearchRead(BaseModel):

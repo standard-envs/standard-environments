@@ -195,7 +195,7 @@ async def test_a_new_benchmark_reader_cannot_read_stale_trial_data(
     assert total == 1
     assert listed[0].attempts.scored_count is None
     assert owner.attempts.scored_count == 1
-    assert SyncResource(kind="run_group_withheld", id=group.group_id) in allowed
+    assert SyncResource(kind="run_group_list", id=group.group_id) in allowed
     assert await _asked(session, group.group_id) == 0
 
     row = await _row(session, group.group_id)

@@ -1134,39 +1134,6 @@ describe("fetchAgentModels", () => {
     );
   });
 
-  it("maps the catalog prefix the server attaches to a shape-admitted harness's own credential", async () => {
-    const wire = agentRosterWire("muse-code");
-    const row = {
-      ...wire,
-      credential_provider: "meta",
-      credential_kinds: ["api_key"],
-      satisfying_credential_id: "c8a1f3d0-5b7e-4f0a-9d63-2b4e1a7c9e10",
-      satisfying_credential_source: "byo_api_key",
-      routing: {
-        ...wire.routing,
-        classification: "shared-routing",
-        routing_mechanism: "resolved_model_connection",
-        accepted_providers: ["meta"],
-        model_name_separator: "/",
-        credential_channel: "model_connection",
-        gateway_blocker:
-          "muse-code speaks Meta's API through MUSE_CODE_BASE_URL; no retained smoke run proves the platform gateway yet.",
-      },
-      model_catalog: { state: "runtime_default", choices: [], prefix: "meta" },
-    };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(
-        Response.json({ items: [row], total: 1, limit: 50, offset: 0 }),
-      ),
-    );
-
-    const muse = await client.fetchAgentModels("muse-code");
-
-    expect(muse.credentialProvider).toBe("meta");
-    expect(muse.modelCatalog).toEqual({ state: "runtime_default", choices: [], prefix: "meta" });
-  });
-
   it("loads and maps the caller-specific server roster", async () => {
     const fetch = servePerAgent({
           items: [
@@ -1244,7 +1211,6 @@ describe("fetchAgentModels", () => {
               model_catalog: {
                 state: "gateway_proven",
                 choices: ["inclusionai/ling-3.0-flash-fin:free"],
-                prefix: null,
               },
             },
           ],

@@ -2504,6 +2504,7 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
         "retryable_estimated_usd": Decimal(0),
         "regradable_count": 0,
         "regrade_skipped_details": {},
+        "regrade_on_newest": False,
         "void_rerun_count": 0,
         "newer_version_task_ids": [],
     }
@@ -2527,6 +2528,7 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
         "retryable_estimated_usd": Decimal(0),
         "regradable_count": 0,
         "regrade_skipped_details": {},
+        "regrade_on_newest": False,
         "void_rerun_count": 0,
         "newer_version_task_ids": [],
     }
@@ -2553,6 +2555,7 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
         "retryable_estimated_usd": Decimal(0),
         "regradable_count": 0,
         "regrade_skipped_details": {},
+        "regrade_on_newest": False,
         "void_rerun_count": 0,
         "newer_version_task_ids": [],
     }
@@ -2574,6 +2577,7 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
         "retryable_estimated_usd": Decimal(0),
         "regradable_count": 0,
         "regrade_skipped_details": {},
+        "regrade_on_newest": False,
         "void_rerun_count": 0,
         "newer_version_task_ids": [],
     }
@@ -2600,6 +2604,7 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
         "retryable_estimated_usd": Decimal(0),
         "regradable_count": 0,
         "regrade_skipped_details": {},
+        "regrade_on_newest": False,
         "void_rerun_count": 0,
         "newer_version_task_ids": [],
     }

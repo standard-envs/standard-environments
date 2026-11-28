@@ -102,10 +102,10 @@ it("uses the missing-value marker when trial results are withheld", async () => 
   expect(screen.queryByText("1 no answer")).toBeNull();
 });
 
-/** Expanding a withheld non-controller list row asks for no execution lineage and draws none. */
+/** Expanding a withheld list row asks for no execution lineage and draws none. */
 it("does not fetch or render lineage for a withheld list row", async () => {
   const fetchMock = vi.fn().mockResolvedValue(
-    pageResponse(groupWire({ submitted_by: "someone-else", trial_data_visible: false })),
+    pageResponse(groupWire({ trial_data_visible: false })),
   );
   vi.stubGlobal("fetch", fetchMock);
   renderTable();
@@ -196,10 +196,10 @@ it("does not link a withheld group's children to their tasks or runs", async () 
   expect(document.querySelector('a[href^="/tasks/138920ac"]')).toBeNull();
 });
 
-/** A fresh visible REST read overrides a Zero row still marked withheld for a controller, so lineage loads. */
+/** A fresh visible REST read overrides a Zero row still marked withheld, so lineage loads. */
 it("uses the fresh group visibility marker when Zero's list row is stale", async () => {
   const summary: Record<string, unknown> = {
-    ...groupWire({ submitted_by: "dev-contributor", trial_data_visible: false }),
+    ...groupWire({ trial_data_visible: false }),
   };
   delete summary.children;
   delete summary.harbor_aggregates;
@@ -215,12 +215,8 @@ it("uses the fresh group visibility marker when Zero's list row is stale", async
     const url = String(input);
     if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
       return Promise.resolve(new Response(JSON.stringify(groupWire({
-        submitted_by: "dev-contributor",
         trial_data_visible: true,
       })), { status: 200, headers: { "content-type": "application/json" } }));
-    }
-    if (url.includes("/run-groups?")) {
-      return Promise.resolve(pageResponse(groupWire({ submitted_by: "dev-contributor", trial_data_visible: false })));
     }
     if (url.includes("/lineage?")) {
       return Promise.resolve(new Response(JSON.stringify({
@@ -240,10 +236,10 @@ it("uses the fresh group visibility marker when Zero's list row is stale", async
   expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/lineage?"))).toBe(true);
 });
 
-/** Lineage shown after a visible read goes away for a non-controller when a later detail read fails. */
+/** Lineage shown after a visible read goes away when a later detail read fails. */
 it("stops showing lineage once the fresh group read fails, whatever it said before", async () => {
   const summary: Record<string, unknown> = {
-    ...groupWire({ submitted_by: "someone-else", trial_data_visible: false }),
+    ...groupWire({ trial_data_visible: false }),
   };
   delete summary.children;
   delete summary.harbor_aggregates;
@@ -257,10 +253,7 @@ it("stops showing lineage once the fresh group read fails, whatever it said befo
     if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
       return Promise.resolve(detailFails
         ? new Response(JSON.stringify({ detail: "unavailable" }), { status: 503, headers: { "content-type": "application/json" } })
-        : new Response(JSON.stringify(groupWire({ submitted_by: "someone-else", trial_data_visible: true })), { status: 200, headers: { "content-type": "application/json" } }));
-    }
-    if (url.includes("/run-groups?")) {
-      return Promise.resolve(pageResponse(groupWire({ submitted_by: "someone-else", trial_data_visible: false })));
+        : new Response(JSON.stringify(groupWire({ trial_data_visible: true })), { status: 200, headers: { "content-type": "application/json" } }));
     }
     if (url.includes("/lineage?")) {
       return Promise.resolve(new Response(JSON.stringify({
@@ -282,10 +275,10 @@ it("stops showing lineage once the fresh group read fails, whatever it said befo
   expect(screen.getByLabelText("Run group details withheld")).toBeInTheDocument();
 });
 
-/** A fresh REST read that withholds the group overrides a Zero row marked visible for a non-controller. */
+/** A fresh REST read that withholds the group overrides a Zero row marked visible. */
 it("does not render or fetch lineage when the fresh group read is withheld", async () => {
   const summary: Record<string, unknown> = {
-    ...groupWire({ submitted_by: "someone-else", trial_data_visible: true }),
+    ...groupWire({ trial_data_visible: true }),
   };
   delete summary.children;
   delete summary.harbor_aggregates;
@@ -301,7 +294,6 @@ it("does not render or fetch lineage when the fresh group read is withheld", asy
     const url = String(input);
     if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
       return Promise.resolve(new Response(JSON.stringify(groupWire({
-        submitted_by: "someone-else",
         trial_data_visible: false,
         children: [{
           task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
@@ -2034,7 +2026,7 @@ it("offers Regrade beside Retry failed with its own count, request and result", 
 
   expect(await screen.findByText(/estimated \$2\.97 for 9 runs/)).toBeInTheDocument();
   expect(
-    screen.getByText("7 failed at grading; grades them again on the newest version without running the agent"),
+    screen.getByText("7 failed at grading; grades them again without running the agent"),
   ).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "Regrade" }));
@@ -2059,6 +2051,37 @@ it("offers Regrade beside Retry failed with its own count, request and result", 
 
 const LATEST_ID = "5f0c3a1e-0000-4000-8000-0000000000aa";
 const LATEST_BENCHMARK = "8d2e4b10-0000-4000-8000-0000000000bb";
+
+/** The row names the newest version only when the retry state says every counted run gets it. */
+it.each([
+  [
+    "says every run gets it",
+    { regrade_on_newest: true },
+    { comparison_id: "c0ffee00-0000-4000-8000-000000000001" },
+    "grades them again on the newest version without running the agent",
+  ],
+  ["says a run does not", { regrade_on_newest: false }, {}, "grades them again without running the agent"],
+  ["carries no word on it", {}, {}, "grades them again without running the agent"],
+])("names the version Regrade grades when the retry state %s", async (_case, state, group, caption) => {
+  /** The row's reads: this case's retry state, an empty lineage and the one group. */
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    /** A JSON response with status 200. */
+    const json = (body: unknown) =>
+      Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } }));
+    if (url.endsWith("/retry-state")) {
+      return json({
+        active_count: 0, pending_count: 0, retryable_count: 0, unavailable_count: 0,
+        recoverable_count: 0, retryable_estimated_usd: "0", regradable_count: 7, ...state,
+      });
+    }
+    if (url.includes("/lineage?")) return json({ items: [], total: 0, limit: 50, next_cursor: null });
+    return Promise.resolve(pageResponse(groupWire({ dataset_id: null, custom_benchmark_id: LATEST_BENCHMARK, ...group })));
+  }));
+  renderTable(undefined, GROUP_ID);
+
+  expect(await screen.findByText(`7 failed at grading; ${caption}`)).toBeInTheDocument();
+});
 
 /** A custom-benchmark group's fetches with *newer* failed tasks on a newer version; each
  *  rerun body is kept, and a rerun answers with the new group. */

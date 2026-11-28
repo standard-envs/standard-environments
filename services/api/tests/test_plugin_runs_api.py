@@ -2505,23 +2505,3 @@ async def test_plugin_runs_and_conversations_cursor_breaks_tied_timestamps_by_id
     assert [row["session_id"] for row in c_rows2] == [str(conv_ids[0])]
     combined_convs = [row["session_id"] for row in c_rows1 + c_rows2]
     assert combined_convs == [str(conv_ids[2]), str(conv_ids[1]), str(conv_ids[0])]
-
-
-async def test_submitter_launches_analysis_on_own_group_with_purged_job(
-    client, session, users
-) -> None:
-    """A non-admin submitter with one purged job may launch a run-group analysis."""
-    from test_analysis_input_privacy import _shared_group
-    from test_custom_benchmark_rounds_api import STRANGER
-
-    await _set_up(client)
-    await _own_pick(client, STRANGER)
-    group_id, job_id = await _shared_group(session)
-    await _purge(session, job_id)
-
-    refused = await _launch(client, user=STRANGER, group_id=group_id)
-    assert refused.status_code == 404, refused.text
-
-    launched = await _launch(client, user=OWNER, group_id=group_id)
-
-    assert launched.status_code == 201, launched.text

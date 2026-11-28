@@ -103,7 +103,8 @@ describes the current-fork preview and the Custom benchmarks guide locates the r
 Both guides explain how to retry a failed Prompts listing after an Edit-to-View downgrade.
 The Admin settings guide's Dataset imports paragraph says a run keeps the result it finishes with and that
 cancelling a finished import is refused, that a start which reported an error may still run (shown queued, then
-running) and a cancel stops it even before it starts, and that a refused start shows failed and never runs
+running) and a cancel stops it even before it starts, that a refused start shows failed and never runs, and that
+a dataset has one unfinished import: a retry re-sends a queued one, and any other refuses with its run id
 (`dataset-loading-pipeline.md`).
 `test_docs_seed.py` holds the import and update tests. `test_docs_seed_content.py` holds the checks of what
 the guides say and runs without the database. It checks the Round row, that the roles table has one row for each
@@ -138,6 +139,9 @@ reasoning effort, and that Grok Build's `context window` takes a whole number of
 lists each pinned harness's other user-facing options and values as `user_facing_launch_options` returns them at the pin;
 `test_run_setup_harness_options_table_follows_the_pinned_harnesses` compares every row's names, values and defaults
 with the pin, so a pin move that changes them fails until the table is edited.
+Since 2026-11-28 the Agent paragraph says Muse Code lists the models `muse` offers and that the server refuses a
+model the launching credential's list does not hold. The Credentials guide says a Muse sign-in lists with its file's
+`providers.meta.api_key`. `test_guides_describe_muse_code_s_stored_model_list` checks both.
 The Agent section also explains choosing or typing Version, the newest-release default, the catalog check, and the campaign join's pinned version.
 When there are no live suggestions, it tells the reader to enter a cataloged release on the first card, select the same harness again after the release loads, and pin each comparison card before launch. `test_run_setup_explains_comparisons_without_live_releases` checks those instructions.
 `test_run_setup_web_search_sentence_follows_the_pinned_harnesses` does the same for the sentence above it: most pinned

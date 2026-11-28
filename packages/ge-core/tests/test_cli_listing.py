@@ -1022,3 +1022,50 @@ def test_an_unparseable_cursor_line_is_refused() -> None:
         parse_cursor_models(
             b"Available models\nnot a model line\n", MODEL_PROVIDERS["cursor"]
         )
+
+
+async def test_muse_lists_each_sign_in_through_the_muse_code_models_api(
+    tmp_path,
+) -> None:
+    """A `muse login` sign-in lists through its row's models API, as grok's does, with
+    the four models the CLI's picker shows; one list serves every version."""
+    row = listing_row("muse-code")
+    assert row is not None and row.kind is ListingKind.MODELS_API
+    assert not row.per_version
+    body = (FIXTURES.parent / "meta-muse-code-models-2026-11-28.json").read_bytes()
+    sign_in = json.dumps(
+        {
+            "providers": {
+                "meta": {
+                    "mechanism": "oauth",
+                    "access_token": "muse-access-token",
+                    "api_key": "muse-listing-key",
+                }
+            }
+        }
+    )
+    seen: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Keep the request and answer with the recorded body."""
+        seen.append(request)
+        return httpx.Response(200, content=body)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        result = await list_models_api(
+            MODEL_PROVIDERS[row.provider_id],
+            secret=sign_in,
+            kind=CredentialKind.OAUTH_SUBSCRIPTION,
+            credential_id=uuid4(),
+            secret_store=LocalFileSecretStore(tmp_path / "vault"),
+            http=http,
+        )
+
+    assert str(seen[0].url) == "https://api.meta.ai/muse-code/models"
+    assert [m.provider_model_id for m in result.models] == [
+        "muse-ember-1.0",
+        "muse-wonder-1.0",
+        "muse-spark-1.3",
+        "muse-spark-1.2",
+    ]
+    assert result.reason is None

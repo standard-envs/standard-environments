@@ -4791,13 +4791,16 @@ async def test_a_meta_key_materializes_for_a_run(
     }
 
 
-async def test_a_muse_code_launch_admits_a_shape_admitted_model(
+#: muse-spark-1.3's efforts in Meta's recorded list, `max` dropped (2026-11-28).
+_MUSE_SPARK_EFFORTS = ("minimal", "low", "medium", "high", "xhigh")
+
+
+async def _muse_key_listing(
     client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
-) -> None:
-    """muse-code's free-text model is admitted by shape, not a catalog (2390), and
-    its reasoning effort reaches the Harbor agent kwargs."""
-    task = await _stored_task(session, users)
-    headers = as_user(users["contributor"])
+) -> str:
+    """Register a Meta key and record the list the sweep stores for it."""
+    from ge_api.testing import seed_cli_listing
+
     registered = await client.post(
         "/settings/credentials",
         json={
@@ -4806,15 +4809,34 @@ async def test_a_muse_code_launch_admits_a_shape_admitted_model(
             "label": "muse_key",
             "secret": "meta_" + "Ab3" * 12,
         },
-        headers=headers,
+        headers=as_user(users["contributor"]),
     )
     assert registered.status_code == 201, registered.text
+    credential_id = registered.json()["credential_id"]
+    await seed_cli_listing(
+        session,
+        credential_id,
+        harness="muse-code",
+        version="*",
+        slugs=[("muse-spark-1.3", list(_MUSE_SPARK_EFFORTS), "high")],
+    )
+    return credential_id
+
+
+async def test_a_muse_code_launch_admits_a_model_its_key_listed(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """muse-code runs a model its key's stored list holds, and its reasoning effort
+    reaches the Harbor agent kwargs; a model the list lacks is refused."""
+    task = await _stored_task(session, users)
+    headers = as_user(users["contributor"])
+    await _muse_key_listing(client, session, users)
     launch = await client.post(
         "/jobs",
         json={
             "task_id": str(task.task_id),
             "agents": ["muse-code"],
-            "models": ["meta/muse-3"],
+            "models": ["meta/muse-spark-1.3"],
             "agent_options": {"reasoning_effort": "high"},
         },
         headers=headers,
@@ -4827,10 +4849,9 @@ async def test_a_muse_code_launch_admits_a_shape_admitted_model(
     assert dict(execution_snapshot(job).agent_kwargs)["reasoning_effort"] == "high"
 
     for refused in (
-        "muse-3",
-        "openrouter/muse-3",
-        "meta/Muse-3",
-        "meta/not a slug",
+        "meta/muse-3",
+        "muse-spark-1.3",
+        "openrouter/muse-spark-1.3",
         "meta/sk-leaked",
     ):
         bad = await client.post(
@@ -4847,11 +4868,36 @@ async def test_a_muse_code_launch_admits_a_shape_admitted_model(
         assert "models not allowed for credential" in bad.json()["detail"]
 
 
-async def test_a_meta_key_admits_a_prefixed_muse_model_by_shape(
+async def test_a_muse_code_launch_takes_only_an_effort_its_model_listed(
     client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
 ) -> None:
-    """Muse models have no catalog: `meta/<slug>` is admitted by its reviewed shape,
-    and a bare slug or another prefix is refused (2390)."""
+    """muse-code's reasoning effort is chosen from the picked model's listed efforts,
+    as codex's and grok's are: `ultra` is a CLI level muse-spark-1.3 does not list."""
+    task = await _stored_task(session, users)
+    await _muse_key_listing(client, session, users)
+
+    refused = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["muse-code"],
+            "models": ["meta/muse-spark-1.3"],
+            "agent_options": {"reasoning_effort": "ultra"},
+        },
+        headers=as_user(users["contributor"]),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == (
+        "launch option reasoning_effort is not offered for the picked model"
+    )
+
+
+async def test_a_meta_key_admits_only_the_muse_models_it_listed(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """The submit-time check reads the key's stored list: `meta/<listed>` passes, an
+    unlisted slug that fits the shape is refused (it was admitted by shape before)."""
     from ge_api.db.tables import UserCredential
     from ge_api.services.jobs import (
         JobSubmissionRefused,
@@ -4860,19 +4906,8 @@ async def test_a_meta_key_admits_a_prefixed_muse_model_by_shape(
     from ge_core.adapters.model_catalogs import build_model_catalog_service
     from ge_core.models.credential import CredentialRole
 
-    registered = await client.post(
-        "/settings/credentials",
-        json={
-            "provider": "meta",
-            "kind": "api_key",
-            "label": "muse_key",
-            "secret": "meta_" + "Ab3" * 12,
-        },
-        headers=as_user(users["contributor"]),
-    )
-    assert registered.status_code == 201, registered.text
     credential = await session.get(
-        UserCredential, UUID(registered.json()["credential_id"])
+        UserCredential, UUID(await _muse_key_listing(client, session, users))
     )
     assert credential is not None
 
@@ -4887,14 +4922,8 @@ async def test_a_meta_key_admits_a_prefixed_muse_model_by_shape(
             agents=("muse-code",),
         )
 
-    await check("meta/muse-3")
-    for refused in (
-        "muse-3",
-        "openai/muse-3",
-        "meta/Muse-3",
-        "meta/not a slug",
-        "meta/sk-leaked",
-    ):
+    await check("meta/muse-spark-1.3")
+    for refused in ("meta/muse-3", "muse-spark-1.3", "openai/muse-spark-1.3"):
         with pytest.raises(JobSubmissionRefused, match="models not allowed"):
             await check(refused)
 
@@ -5075,7 +5104,10 @@ async def test_replacing_a_meta_sign_in_rederives_its_expiry(
 async def test_a_muse_code_launch_admits_a_meta_sign_in(
     client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
 ) -> None:
-    """A Meta sign-in launches muse-code with the `meta/<slug>` models a key does."""
+    """A Meta sign-in launches muse-code with a `meta/<slug>` model its own stored
+    list holds, as a key does."""
+    from ge_api.testing import seed_cli_listing
+
     task = await _stored_task(session, users)
     headers = as_user(users["contributor"])
     registered = await client.post(
@@ -5089,12 +5121,19 @@ async def test_a_muse_code_launch_admits_a_meta_sign_in(
         headers=headers,
     )
     assert registered.status_code == 201, registered.text
+    await seed_cli_listing(
+        session,
+        registered.json()["credential_id"],
+        harness="muse-code",
+        version="*",
+        slugs=[("muse-spark-1.3", list(_MUSE_SPARK_EFFORTS), "high")],
+    )
     launch = await client.post(
         "/jobs",
         json={
             "task_id": str(task.task_id),
             "agents": ["muse-code"],
-            "models": ["meta/muse-3"],
+            "models": ["meta/muse-spark-1.3"],
             "agent_options": {"reasoning_effort": "high"},
         },
         headers=headers,
@@ -8550,13 +8589,22 @@ async def test_a_google_key_judges_only_the_task_default_judge(
         headers=headers,
     )
     assert judge_key.status_code == 201, judge_key.text
+    from ge_api.testing import seed_cli_listing
+
+    await seed_cli_listing(
+        session,
+        agent_key.json()["credential_id"],
+        harness="muse-code",
+        version="*",
+        slugs=[("muse-spark-1.3", list(_MUSE_SPARK_EFFORTS), "high")],
+    )
 
     response = await client.post(
         "/jobs",
         json={
             "task_id": str(task.task_id),
             "agents": ["muse-code"],
-            "models": ["meta/muse-3"],
+            "models": ["meta/muse-spark-1.3"],
             "agent_options": {"reasoning_effort": "high"},
             "credential_id": agent_key.json()["credential_id"],
             "env": judge_env,

@@ -13,10 +13,10 @@ from ge_core.models.task import TaskVisibility
 
 
 @pytest.mark.usefixtures("sync_enabled")
-async def test_listed_group_without_summary_receives_list_and_withheld_grants(
+async def test_listed_group_without_summary_receives_the_list_grant(
     client, session, users
 ) -> None:
-    """Grant list and withheld while public, and nothing once private."""
+    """Grant the list while public, and nothing once private."""
     benchmark, (task,) = await _benchmark(session, count=1)
     benchmark.visibility = "public"
     benchmark.published_at = datetime.now(UTC)
@@ -34,7 +34,6 @@ async def test_listed_group_without_summary_receives_list_and_withheld_grants(
     response = await client.post("/sync/authorize", headers=headers, json=selection)
     assert response.status_code == 200, response.text
     assert response.json()["allowed"] == [
-        {"kind": "run_group_withheld", "id": str(group.group_id)},
         {"kind": "run_group_list", "id": str(group.group_id)},
     ]
 

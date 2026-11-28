@@ -121,7 +121,10 @@ and names in `MUSE_AUTH_JSON_PATH` (`AGENT_CREDENTIAL_FILES`). Each kind unsets 
 other's variables and `MUSE_CODE_BASE_URL`, so the CLI runs against its native endpoint
 and no base-URL override is offered. Registration refuses a sign-in whose
 `providers.meta` has no `mechanism` of `oauth` or no `access_token`
-(`reject_wrong_muse_login`), and stores the file's Unix-seconds `expires_at` as the
+(`reject_wrong_muse_login`). It does not require `providers.meta.api_key`. Since
+2026-11-28 a sign-in lists its models with that key, so a file without one saves but
+its model list reads `credential_unusable` until the file is replaced
+([harbor-harness-matrix.md](harbor-harness-matrix.md)). Registration stores the file's Unix-seconds `expires_at` as the
 row's expiry (`SIGN_IN_EXPIRY`), over a stated one (see the refresh passage below); a
 file without one keeps the stated expiry, or none. The platform cannot refresh it, so
 once that passes

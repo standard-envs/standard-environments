@@ -202,6 +202,7 @@ async def test_followup_uses_one_anchor_for_shared_task_and_stays_suppressed(
                 conversion_identity=_digest(str(publication_id)),
                 publication_dataset_id=publication_id,
                 replay_verified=True,
+                finished_at=datetime.now(UTC),
             )
         )
     await session.flush()

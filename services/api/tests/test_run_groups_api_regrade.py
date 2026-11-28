@@ -781,17 +781,19 @@ async def test_retry_state_reads_each_task_bundle_once(
     assert reads == [stored.archive_digest]
 
 
+@pytest.mark.parametrize("benchmark", [False, True], ids=["library", "benchmark"])
 async def test_retry_state_keeps_offering_a_slot_whose_bundle_is_unreadable(
-    client, session, users, tmp_path, bundle_storage
+    client, session, users, tmp_path, bundle_storage, benchmark
 ) -> None:
-    """An unreadable bundle is an outage, not a refusal: the poll still answers and
-    still offers the slot, and the press then names the read failure."""
+    """An unreadable bundle is an outage, not a refusal: the poll still offers the slot,
+    judging "newest" by its version, and the press names the read failure."""
     group_id, tasks, jobs = await _group(
         client,
         session,
         count=1,
         key="regrade-in-place-unreadable",
         archive="sha256:" + "e" * 64,
+        benchmark=benchmark,
     )
     _fail(jobs[0], stage="grader", reason="grader_transport")
     jobs[0].sandbox_graded_in_place = True
@@ -800,6 +802,7 @@ async def test_retry_state_keeps_offering_a_slot_whose_bundle_is_unreadable(
 
     state = await _state(client, group_id)
     assert (state["retryable_count"], state["regradable_count"]) == (1, 1)
+    assert state["regrade_on_newest"] is benchmark
     response = await _regrade(client, group_id, "regrade-in-place-unreadable-1")
 
     assert response.status_code == 202, response.text

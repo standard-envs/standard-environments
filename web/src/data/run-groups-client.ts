@@ -312,7 +312,6 @@ const lineagePageWireSchema = z.object({
   total: z.number().int().nonnegative(),
   limit: z.number().int().positive(),
   next_cursor: z.string().nullable(),
-  trial_data_visible: z.boolean().optional().default(true),
 });
 
 const operatorRetryWireSchema = z.object({
@@ -340,6 +339,7 @@ const operatorRetryStateWireSchema = z.object({
   recoverable_count: z.number().int().nonnegative().optional().default(0),
   regradable_count: z.number().int().nonnegative().optional().default(0),
   regrade_skipped_details: z.record(z.string(), z.number().int().nonnegative()).optional().default({}),
+  regrade_on_newest: z.boolean().optional().default(false),
   void_rerun_count: z.number().int().nonnegative().optional().default(0),
   newer_version_task_ids: newerVersionTaskIdsWireSchema,
   retryable_estimated_usd: z.string().optional().default("0"),
@@ -643,7 +643,6 @@ export interface RunGroupLineagePage {
   readonly total: number;
   readonly limit: number;
   readonly nextCursor: string | null;
-  readonly trialDataVisible: boolean;
 }
 
 export interface RunGroupOperatorRetryResult {
@@ -672,6 +671,8 @@ export interface RunGroupOperatorRetryState {
   readonly regradableCount: number;
   /** The runs Regrade withholds from that count, by the refusal a press would name. */
   readonly regradeSkippedDetails: Readonly<Record<string, number>>;
+  /** Whether no such run grades an older version than its benchmark has. */
+  readonly regradeOnNewest: boolean;
   /** The void or failed trials of succeeded jobs a rerun replaces; in `retryableCount`. */
   readonly voidRerunCount: number;
   /** The newer task ids Use latest version would run, in benchmark member order. */
@@ -1145,7 +1146,6 @@ export async function fetchRunGroupLineage(
     total: wire.total,
     limit: wire.limit,
     nextCursor: wire.next_cursor,
-    trialDataVisible: wire.trial_data_visible,
   };
 }
 
@@ -1171,6 +1171,7 @@ export async function fetchRunGroupRetryState(
     retryableEstimatedUsd: wire.retryable_estimated_usd,
     regradableCount: wire.regradable_count,
     regradeSkippedDetails: wire.regrade_skipped_details,
+    regradeOnNewest: wire.regrade_on_newest,
     voidRerunCount: wire.void_rerun_count,
     newerVersionTaskIds: wire.newer_version_task_ids,
   };

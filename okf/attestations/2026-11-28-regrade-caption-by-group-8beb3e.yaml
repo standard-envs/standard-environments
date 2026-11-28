@@ -1,0 +1,119 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/regrade-caption-by-group"
+  at: "2026-11-28T10:40:17.261212Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on a run-group slot's Regrade version against _regrade_versions (run_group_retries.py) and the changed caption in run-groups-table.tsx; the rest of the note was not read."
+  details: "Adds that the group row's Regrade line names the newest version only for a custom benchmark's group with no comparison."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/regrade-caption-by-group"
+  at: "2026-11-28T10:40:18.544445Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for one sentence's wording in docs_seed/read-a-trial.json. Searched the note for read-a-trial and for Regrade; the note was not re-read."
+  details: "A guide sentence now says which runs Regrade grades on a newer version; no seeding or authoring behaviour changes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/regrade-caption-by-group"
+  at: "2026-11-28T10:41:31.044604Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md gained one sentence about the group row's Regrade line. Searched each note for 'Regrade line' and run-groups-table; none was re-read."
+  details: "The added sentence describes page wording only; nothing these notes say about run submission changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/regrade-caption-by-group"
+  at: "2026-11-28T10:41:31.044604Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md gained one sentence about the group row's Regrade line. Searched each note for 'Regrade line' and run-groups-table; none was re-read."
+  details: "The added sentence describes page wording only; nothing these notes say about run submission changes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/regrade-caption-by-group"
+  at: "2026-11-28T10:41:31.044604Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md gained one sentence about the group row's Regrade line. Searched each note for 'Regrade line' and run-groups-table; none was re-read."
+  details: "The added sentence describes page wording only; nothing these notes say about run submission changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/regrade-caption-by-group"
+  at: "2026-11-28T10:41:31.044604Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md gained one sentence about the group row's Regrade line. Searched each note for 'Regrade line' and run-groups-table; none was re-read."
+  details: "The added sentence describes page wording only; nothing these notes say about run submission changes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/regrade-caption-by-group"
+  at: "2026-11-28T12:09:47.155413Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for the guide sentences in docs_seed/read-a-trial.json and retry-and-rerun.json. Searched the note for both guide names and for Regrade; the note was not re-read."
+  details: "Both sentences now name the run Regrade grades on its own version; no seeding or authoring behaviour changes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/regrade-caption-by-group"
+  at: "2026-11-28T14:59:36.593448Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences on the group row's Regrade line against _grades_newest_members, _withheld_regrades, _RegradeEvidence.version, the Task join in _regrade_candidates and the caption in run-groups-table.tsx; the rest of the note was not read."
+  details: "The line's rule is now the retry state's regrade_on_newest, replacing the custom-benchmark-without-comparison rule."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/regrade-caption-by-group"
+  at: "2026-11-28T14:59:37.666349Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for regrade_on_newest, 'Regrade line', 'on the newest version', 'grades them again' and run-groups-table, and docs-authoring.md for retry-and-rerun and group-regrade: no hit. None was re-read."
+  details: "Named only because run-submission.md's sentences on the group row's Regrade line changed and one retry-and-rerun guide block gained the rule."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/regrade-caption-by-group"
+  at: "2026-11-28T14:59:37.666349Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for regrade_on_newest, 'Regrade line', 'on the newest version', 'grades them again' and run-groups-table, and docs-authoring.md for retry-and-rerun and group-regrade: no hit. None was re-read."
+  details: "Named only because run-submission.md's sentences on the group row's Regrade line changed and one retry-and-rerun guide block gained the rule."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/regrade-caption-by-group"
+  at: "2026-11-28T14:59:37.666349Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for regrade_on_newest, 'Regrade line', 'on the newest version', 'grades them again' and run-groups-table, and docs-authoring.md for retry-and-rerun and group-regrade: no hit. None was re-read."
+  details: "Named only because run-submission.md's sentences on the group row's Regrade line changed and one retry-and-rerun guide block gained the rule."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/regrade-caption-by-group"
+  at: "2026-11-28T14:59:37.666349Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for regrade_on_newest, 'Regrade line', 'on the newest version', 'grades them again' and run-groups-table, and docs-authoring.md for retry-and-rerun and group-regrade: no hit. None was re-read."
+  details: "Named only because run-submission.md's sentences on the group row's Regrade line changed and one retry-and-rerun guide block gained the rule."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/regrade-caption-by-group"
+  at: "2026-11-28T14:59:37.666349Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for regrade_on_newest, 'Regrade line', 'on the newest version', 'grades them again' and run-groups-table, and docs-authoring.md for retry-and-rerun and group-regrade: no hit. None was re-read."
+  details: "Named only because run-submission.md's sentences on the group row's Regrade line changed and one retry-and-rerun guide block gained the rule."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/regrade-caption-by-group"
+  at: "2026-11-28T14:59:37.666349Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for regrade_on_newest, 'Regrade line', 'on the newest version', 'grades them again' and run-groups-table, and docs-authoring.md for retry-and-rerun and group-regrade: no hit. None was re-read."
+  details: "Named only because run-submission.md's sentences on the group row's Regrade line changed and one retry-and-rerun guide block gained the rule."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/regrade-caption-by-group"
+  at: "2026-11-28T14:59:38.812111Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Both list test_run_groups_api.py as a source (request-digest emulations, test setup). Searched them for regrade_on_newest and the Regrade line wording: no hit. Neither was re-read."
+  details: "Named only because test_run_groups_api.py gained one expected retry-state key, regrade_on_newest."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/regrade-caption-by-group"
+  at: "2026-11-28T14:59:38.812111Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Both list test_run_groups_api.py as a source (request-digest emulations, test setup). Searched them for regrade_on_newest and the Regrade line wording: no hit. Neither was re-read."
+  details: "Named only because test_run_groups_api.py gained one expected retry-state key, regrade_on_newest."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/regrade-caption-by-group"
+  at: "2026-11-28T19:27:03.988710Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Regrade paragraph's _grades_newest_members sentence against that function after its comparison became ==, and against the rolled-back test case; the rest of the note was not read."
+  details: "The group row says newest only when every offered slot grades the same version as its benchmark's newest member."

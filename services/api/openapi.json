@@ -600,17 +600,6 @@
             ],
             "title": "Observed At"
           },
-          "prefix": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Prefix"
-          },
           "provider_total": {
             "default": 0,
             "title": "Provider Total",
@@ -24917,6 +24906,7 @@
         "type": "object"
       },
       "RunGroupAttemptExecutionRead": {
+        "description": "One attempt of a run-group slot in the lineage response.",
         "properties": {
           "attempt_number": {
             "minimum": 0.0,
@@ -26177,7 +26167,6 @@
         "type": "object"
       },
       "RunGroupLineagePage": {
-        "description": "A page of lineage, with no execution data when trial evidence is withheld.",
         "properties": {
           "items": {
             "items": {
@@ -26206,11 +26195,6 @@
             "minimum": 0.0,
             "title": "Total",
             "type": "integer"
-          },
-          "trial_data_visible": {
-            "default": true,
-            "title": "Trial Data Visible",
-            "type": "boolean"
           }
         },
         "required": [
@@ -26367,6 +26351,11 @@
             "minimum": 0.0,
             "title": "Regradable Count",
             "type": "integer"
+          },
+          "regrade_on_newest": {
+            "default": false,
+            "title": "Regrade On Newest",
+            "type": "boolean"
           },
           "regrade_skipped_details": {
             "additionalProperties": {
