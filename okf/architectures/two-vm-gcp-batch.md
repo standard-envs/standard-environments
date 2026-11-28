@@ -1068,11 +1068,13 @@ lane whose `wait_reason` is `runner_image` gets `due_at` at `runner_image_starte
 (`service._preparation_due`), so a look fails the preparation even when nothing else wakes
 the row. One look judges that deadline once, against the time it began
 (`service._deadline_now`): a look that straddles it still writes it as `due_at`, and the
-next look fails the preparation. A look that begins after it writes none, and a row waiting
-for a VM slot gets none. A look whose due time passes before its commit asks for a
-dispatcher pass (`_arm_poll`), so the next look follows at once. A due time already past
-when the look began, such as a spent budget while a Batch cancel is pending, asks for no
-pass; the next pass picks it up, at latest on the 30 s `dispatcher-wake` row.
+next look fails the preparation. A look that has waited on a runner build, or on the registry
+read after one, judges by the clock instead, so a spent deadline fails the preparation in
+that look. A look that begins after the deadline writes none, and a row waiting for a VM slot gets none. A due time
+that passes during a look, before `_arm_poll` checks it, asks for a dispatcher pass, so the
+next look follows at once. One that passes after that check, or was already past when the
+look began (a spent budget while a Batch cancel is pending), asks for no pass; the next pass
+picks it up, at latest on the 30 s `dispatcher-wake` row.
 `RunHandle.placement_held` marks a phase holding no live Batch job, waiting for capacity or
 a runner image, including a zone hop that still carries its ended job's name until the next
 job exists; no event can wake such a phase, so each `local-recovery` reconcile pass

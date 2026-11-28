@@ -3443,6 +3443,9 @@ class JobService:
                 isinstance(exc.cause, TemporalTimeoutError)
                 and exc.cause.type is TimeoutType.START_TO_CLOSE
             ):
+                # Review note: not `_deadline_now()`, here or after the registry read
+                # below. These follow a build wait; the raise records the failure in
+                # this look, so no wake can be lost.
                 if datetime.now(UTC) >= deadline:
                     raise RunnerPreparationFailed(
                         "runner image preparation exceeded 45 minutes: "
@@ -7390,6 +7393,7 @@ class JobService:
             # Review note: not `due_at <= now`. A pending Batch cancel names its spent
             # ceiling on every look, so each look would ask for the next, a busy loop.
             # A deadline passes during one look at most, so this asks once for it.
+            # One that passes after this check waits for the 30 s `dispatcher-wake`.
             if row.due_at and _deadline_now() <= row.due_at <= datetime.now(UTC):
                 wake_dispatcher_on_commit(session.sync_session)
             released = row.placement_held_at is not None and not handle.placement_held
