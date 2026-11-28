@@ -88,3 +88,24 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched TM-30 and wake_workflow; credential revocation/cancellation claims are unchanged and the rest of the threat model was not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-batch-status-sweep-removal"
+  at: "2026-11-28T11:17:56.072682Z"
+  kind: reread
+  status: pass
+  method: "Read each edited sentence against activities.py recover_local and wake_deleted_rows, service.py reconcile_remote_lanes and schedules.py housekeeping on this branch, and searched okf for other mentions of the remote-lane reconcile. The rest of each note was not re-read."
+  details: "The deleted-workflow wake is named as the local-recovery reconcile, not the remote-lane reconcile."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-batch-status-sweep-removal"
+  at: "2026-11-28T11:17:56.072682Z"
+  kind: reread
+  status: pass
+  method: "Read each edited sentence against activities.py recover_local and wake_deleted_rows, service.py reconcile_remote_lanes and schedules.py housekeeping on this branch, and searched okf for other mentions of the remote-lane reconcile. The rest of each note was not re-read."
+  details: "The deleted-workflow wake is named as the local-recovery reconcile, not the remote-lane reconcile."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-batch-status-sweep-removal"
+  at: "2026-11-28T11:17:56.072682Z"
+  kind: reread
+  status: pass
+  method: "Read each edited sentence against activities.py recover_local and wake_deleted_rows, service.py reconcile_remote_lanes and schedules.py housekeeping on this branch, and searched okf for other mentions of the remote-lane reconcile. The rest of each note was not re-read."
+  details: "The deleted-workflow wake is named as the local-recovery reconcile, not the remote-lane reconcile."
