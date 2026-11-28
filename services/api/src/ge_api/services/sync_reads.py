@@ -374,11 +374,9 @@ async def readable_group_lists(
     session: AsyncSession,
     principal: Principal,
     lists: list[GroupListSelection],
-    *,
-    withheld_sources: dict[UUID, UUID] | None = None,
 ) -> list[SyncResource]:
-    """Grant readable groups in one query and record withheld full-list sources
-    when the wire response needs them."""
+    """Each asked source's run groups the viewer may list, by the REST list's rule, in
+    one read; an `own` selection grants the viewer's own as `own_run_group_list`."""
     asked = {(s.dataset_id or s.custom_benchmark_id, s.own) for s in lists}
     sources = {source for source, _own in asked}
     if not sources:
@@ -399,12 +397,9 @@ async def readable_group_lists(
     )
     allowed: list[SyncResource] = []
     for group_id, source, mine, trial_data_readable in rows:
-        full_list = (source, False) in asked
         if not trial_data_readable:
             allowed.append(SyncResource(kind="run_group_withheld", id=group_id))
-            if full_list and withheld_sources is not None:
-                withheld_sources[group_id] = source
-        if full_list:
+        if (source, False) in asked:
             allowed.append(SyncResource(kind="run_group_list", id=group_id))
         if mine and (source, True) in asked:
             allowed.append(SyncResource(kind="own_run_group_list", id=group_id))
@@ -559,23 +554,14 @@ async def authorize(
     if principal is None:
         return None
     allowed = await readable_resources(session, principal, body.resources)
-    withheld_sources: dict[UUID, UUID] = {}
-    allowed += await readable_group_lists(
-        session, principal, body.group_lists, withheld_sources=withheld_sources
-    )
+    allowed += await readable_group_lists(session, principal, body.group_lists)
     run_keys, run_resources = await readable_run_lists(
         session, principal, body.run_lists
     )
     allowed += run_resources
-    grants = []
-    for resource in allowed:
-        grant = resource.model_dump(mode="json")
-        if resource.kind == "run_group_withheld" and resource.id in withheld_sources:
-            grant["source_id"] = str(withheld_sources[resource.id])
-        grants.append(grant)
     answer: dict[str, Any] = {
         "user_id": principal.user_id,
-        "allowed": grants,
+        "allowed": [resource.model_dump(mode="json") for resource in allowed],
         "pages": await readable_pages(session, principal, body.pages),
     }
     # Keys ride only with a runs ask, so every other caller's answer keeps its shape.

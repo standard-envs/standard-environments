@@ -99,6 +99,7 @@ export const selectionQuery = <S extends z.ZodType>(args: S, field: SelectionFie
 /** Each query answered by a list the permission endpoint builds from a selection, not by named ids: the request field that carries it and its parsing extractor. */
 export const SELECTION_QUERIES: Record<string, {field: SelectionField; select: (raw: unknown) => object | undefined}> = {
   'runGroups.forSource': selectionQuery(groupListArgs, 'group_lists', args => args),
+  'runGroups.idsForSource': selectionQuery(groupListArgs, 'group_lists', args => args),
   'runGroups.ownForSource': selectionQuery(groupListArgs, 'group_lists', args => ({...args, own: true})),
   'runs.list': selectionQuery(runListArgs, 'run_lists', runSelection),
   'runs.active': selectionQuery(runActiveArgs, 'run_lists', runSelection),
@@ -240,20 +241,15 @@ export const queries = defineQueries({
     // A source's stored group rows in the REST list's order; the viewer pages them in the client.
     // Review finding (PR 1567, whole source per page): production's largest source holds 84 groups
     // at about 1.75 KB a summary (detail stays behind REST), about 150 KB, so a cursor buys nothing yet.
+    // Reviewed 2026-11-28 (PR 2934): `sourceRows` filters `datasetId`/`customBenchmarkId`
+    // case-sensitively against lowercase replica UUIDs, so mixed-case args return zero
+    // rows rather than an incomplete list; completeness is checked against `idsForSource`.
     // The server always passes the list, empty when nothing is listed.
-    forSource: defineQuery(groupListArgs, /** Serve the full source once every withheld peer is scrubbed. */ ({args, ctx}) => {
-      const rows = sourceRows(args, ctx.listedGroups, ctx.withheldGroupLists);
-      const source = 'datasetId' in args ? args.datasetId : args.customBenchmarkId;
-      const required = ctx.withheldGroupLists?.filter(
-        /** A transform can combine grants for several sources or an own list. */ id =>
-          ctx.withheldGroupSources?.[id] === source && ctx.listedGroups?.includes(id),
-      );
-      if (!required?.length) return rows;
-      const relation = 'datasetId' in args ? 'datasetPeers' : 'benchmarkPeers';
-      return rows.where(/** An empty answer lets REST serve the complete source. */ ({and, exists}) => and(
-        ...required.map(/** Every required peer must have its withheld marker. */ id => exists(relation,
-          /** Match only the granted peer by its primary key. */ peer => peer.where('groupId', id).where('trialDataVisible', false))),
-      ));
+    forSource: defineQuery(groupListArgs, ({args, ctx}) => sourceRows(args, ctx.listedGroups, ctx.withheldGroupLists)),
+    // Every listed group id of a source so the browser knows when a summary row is missing or unscrubbed.
+    idsForSource: defineQuery(groupListArgs, /** Listed group ids for a source, filtered to `ctx.listedGroups` on the server. */ ({args, ctx}) => {
+      const rows = zql.runGroups.where(({cmp}) => 'datasetId' in args ? cmp('datasetId', args.datasetId) : cmp('customBenchmarkId', args.customBenchmarkId));
+      return ctx.listedGroups ? rows.where('groupId', 'IN', ctx.listedGroups) : rows;
     }),
     // The viewer's own groups of a source alone, so a page reading its own rows syncs no other person's.
     // Review finding shown invalid (client result wider than the grant): a client has no `ctx.ownGroups`,

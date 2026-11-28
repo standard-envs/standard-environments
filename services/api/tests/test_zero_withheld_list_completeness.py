@@ -1,4 +1,4 @@
-"""Only granted group lists disclose the source of a group's withheld summary."""
+"""A listed group without a summary is granted until its source closes."""
 
 from datetime import UTC, datetime
 
@@ -13,10 +13,10 @@ from ge_core.models.task import TaskVisibility
 
 
 @pytest.mark.usefixtures("sync_enabled")
-async def test_withheld_grant_names_the_source_only_for_its_readers(
+async def test_listed_group_without_summary_receives_list_and_withheld_grants(
     client, session, users
 ) -> None:
-    """Grant the pending row on a public source and grant nothing once it closes."""
+    """Grant list and withheld while public, and nothing once private."""
     benchmark, (task,) = await _benchmark(session, count=1)
     benchmark.visibility = "public"
     benchmark.published_at = datetime.now(UTC)
@@ -34,11 +34,7 @@ async def test_withheld_grant_names_the_source_only_for_its_readers(
     response = await client.post("/sync/authorize", headers=headers, json=selection)
     assert response.status_code == 200, response.text
     assert response.json()["allowed"] == [
-        {
-            "kind": "run_group_withheld",
-            "id": str(group.group_id),
-            "source_id": str(benchmark.benchmark_id),
-        },
+        {"kind": "run_group_withheld", "id": str(group.group_id)},
         {"kind": "run_group_list", "id": str(group.group_id)},
     ]
 

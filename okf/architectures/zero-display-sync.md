@@ -289,7 +289,14 @@ reasons and newer task-version ids from both `summary` and `detail`. `/sync/auth
 also grants each listed group whose trials this reader cannot all open as
 `run_group_withheld` (`sync_reads.py`), and both Zero group lists (`forSource` and
 `ownForSource` in `services/zero/src/queries.ts`) keep such a group's row only while it is
-marked `trialDataVisible: false`. This can withhold a universal row even if a current reader can
+marked `trialDataVisible: false`. To keep a source list complete while any withheld summary
+is still unscrubbed or a new group lacks a summary row, `run_groups` publishes `(group_id,
+dataset_id, custom_benchmark_id)` and `runGroups.idsForSource` returns every `ctx.listedGroups`
+id for the source (one extra id-only subscription per open list, sharing the same
+`group_lists` authorization). `useZeroRunGroupList` treats the list as complete only when
+both `runGroups.forSource` and `runGroups.idsForSource` are server-complete and every listed
+id has a summary row, so rows synced by `runGroups.ownForSource` cannot disable REST while
+a listed peer is missing or unscrubbed. This can withhold a universal row even if a current reader can
 personally open every trial. The Runs list shows the table's empty-value marker; direct REST
 reads keep the submitting owner's full values, while other REST readers are checked against
 their own trial access. A row without the marker fails closed in the web reader, and the

@@ -37,7 +37,7 @@ const allowedPage = z.union([
 ]);
 const authorization = z.object({user_id: z.string().min(1),
   // Unbounded: a list grant is server-built per source, and the request cap bounds the rest.
-  allowed: z.array(z.object({kind: z.string(), id: z.uuid(), source_id: z.uuid().optional()})), pages: z.array(allowedPage).max(8).default([]),
+  allowed: z.array(z.object({kind: z.string(), id: z.uuid()})), pages: z.array(allowedPage).max(8).default([]),
   // The viewer's run keys: strings, so they cannot ride in `allowed`; empty when no runs query asked.
   run_keys: z.array(z.string()).default([]),
   // Each narrowed run's floor (`run_floors` in sync_reads.authorize); a number, so it cannot ride in `allowed` either.
@@ -140,11 +140,6 @@ export async function handleRequest(request: Request, authorizationURL: string, 
     allowedEvidence: evidence.filter(item => result.pages.some(page => pageKey(page) === pageKey(item.page)
       && page.page_id.toLowerCase() === item.pageId.toLowerCase() && page.board_id?.toLowerCase() === item.boardId.toLowerCase()))
       .map(item => JSON.stringify([item.boardId.toLowerCase(), item.part]))};
-  const withheldGroupSources: Record<string, string> = {};
-  for (const grant of result.allowed) {
-    if (grant.kind === 'run_group_withheld' && grant.source_id) withheldGroupSources[grant.id] = grant.source_id;
-  }
-  context.withheldGroupSources = withheldGroupSources;
   // Review finding (PR 1260, unchecked context cast) does not hold: a registry key that names no
   // query list fails 'each kind takes its list from the endpoint' in handler.test.ts.
   for (const row of served.kinds) context[row.context] = result.allowed.filter(allowed => allowed.kind === row.kind).map(allowed => allowed.id);
