@@ -20,8 +20,14 @@ const REPLACEMENT = "26af7554-ad7d-4141-b9bb-d31b12933aa0";
 
 const LANES = {
   lanes: [
-    { provider: "docker", label: "Local Docker", description: "", accepts_drafts: true, ready: true, reason: null },
-    { provider: "gcpbatch", label: "GCP Batch", description: "", accepts_drafts: true, ready: true, reason: null },
+    {
+      provider: "docker", label: "Local Docker", description: "this worker (docker or gke)",
+      accepts_drafts: true, sizes_boot_disk: false, ready: true, can_prepare: false, reason: null,
+    },
+    {
+      provider: "gcpbatch", label: "GCP Batch", description: "GCP Batch (private VM pair)",
+      accepts_drafts: true, sizes_boot_disk: true, ready: true, can_prepare: false, reason: null,
+    },
   ],
 };
 

@@ -172,8 +172,8 @@ it.each([
     vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue(JUDGE_SOURCES);
     vi.spyOn(api, "fetchCredentials").mockResolvedValue([JUDGE_CREDENTIAL]);
     const docker = {
-      provider: "docker", label: "Local Docker", description: "", accepts_drafts: true,
-      ready: true, reason: null,
+      provider: "docker", label: "Local Docker", description: "this worker (docker or gke)",
+      accepts_drafts: true, sizes_boot_disk: false, ready: true, can_prepare: false, reason: null,
     };
     const freshReadiness = Promise.withResolvers<Response>();
     let recheck = false;
@@ -228,6 +228,7 @@ it.each([
     } else {
       await screen.findByRole("option", { name: "Local Docker — unavailable: daemon stopped" });
     }
+    expect(button, "Expected the grading action to be disabled after readiness settles").toBeDisabled();
     await userEvent.click(button);
     const posts = gradingPosts();
     expect(posts, `Unexpected grading POSTs: ${JSON.stringify(posts)}`).toEqual([]);
