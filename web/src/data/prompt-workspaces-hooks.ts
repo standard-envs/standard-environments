@@ -21,6 +21,10 @@ export const promptWorkspaceKeys = {
 export function usePromptListing(devUserId: string, benchmarkId: string, recoveryWithdrawn: boolean) {
   const queryClient = useQueryClient();
   const queryKey = promptWorkspaceKeys.listing(devUserId, benchmarkId);
+  // Review finding shown invalid (OCR, PR 2918): a View share has no workspace
+  // (`_workspace` in services/prompt_workspaces.py returns None when `base.can_edit` is
+  // false), so any successful View read, the downgrade's own reread included, carries no
+  // conflict and releases this guard, which otherwise turns off focus, reconnect and retry.
   const waitForRetry = recoveryWithdrawn && Boolean(queryClient.getQueryData<PromptListing>(queryKey)?.rebaseConflict);
   return useQuery({
     queryKey,
