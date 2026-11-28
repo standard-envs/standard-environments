@@ -38,6 +38,8 @@ def upgrade() -> None:
     if duplicates:
         listed = "; ".join(f"{definition}: {runs}" for definition, runs in duplicates)
         raise RuntimeError(f"definitions with more than one unfinished run: {listed}")
+    # Built in the check's transaction (SHARE lock: writes wait, reads run). 2026-11-28:
+    # 736 rows, 512 kB heap; such a build took 9 ms locally; lock waits stop at 2 s.
     op.create_index(
         INDEX,
         "dataset_pipeline_runs",

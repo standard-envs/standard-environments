@@ -286,6 +286,20 @@ async def test_no_transaction_is_open_while_a_re_drive_asks_temporal(
     assert client.open_at_call == [False]
 
 
+def _insert_reached(engine) -> asyncio.Event:
+    """An event set when a run insert reaches the database to wait on an open one."""
+    inserting = asyncio.Event()
+
+    def reached(conn, cursor, statement, parameters, context, many) -> None:
+        """Mark the insert."""
+        del conn, cursor, parameters, context, many
+        if statement.startswith("INSERT INTO dataset_pipeline_runs"):
+            inserting.set()
+
+    sa.event.listen(engine.sync_engine, "before_cursor_execute", reached)
+    return inserting
+
+
 async def test_a_start_racing_an_uncommitted_run_is_named(isolated_engine) -> None:
     """A start whose insert meets another session's uncommitted run waits for it,
     inserts nothing, and names that run."""
@@ -309,15 +323,7 @@ async def test_a_start_racing_an_uncommitted_run_is_named(isolated_engine) -> No
             )
         )
         await holder.flush()
-        inserting = asyncio.Event()
-
-        def reached(conn, cursor, statement, parameters, context, many) -> None:
-            """Mark the racer's insert, which waits on the holder's open one."""
-            del conn, cursor, parameters, context, many
-            if statement.startswith("INSERT INTO dataset_pipeline_runs"):
-                inserting.set()
-
-        sa.event.listen(isolated_engine.sync_engine, "before_cursor_execute", reached)
+        inserting = _insert_reached(isolated_engine)
         racing = asyncio.create_task(
             start_run(
                 racer,
@@ -334,6 +340,54 @@ async def test_a_start_racing_an_uncommitted_run_is_named(isolated_engine) -> No
 
         assert active.value.run_id == holder_run
         assert await _runs(racer) == {holder_run}
+
+
+async def test_a_start_racing_an_uncommitted_queued_run_re_drives_it(
+    isolated_engine,
+) -> None:
+    """A start whose insert waits on another start's uncommitted queued run, asked for
+    the same way, inserts nothing and re-drives that run once it commits."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as setup:
+        await seed_dev_users(setup)
+        definition_id = await _admitted_definition_id(setup)
+        earlier = await start_run(
+            setup,
+            ScriptedClient(starts=[None]),
+            definition_id=definition_id,
+            requested_by="dev-admin",
+        )
+        await _finish_run(setup, earlier.run_id, status="failed")
+    async with factory() as holder, factory() as racer:
+        holder_run = uuid4()
+        holder.add(
+            DatasetPipelineRun(
+                run_id=holder_run,
+                definition_id=definition_id,
+                workflow_id=f"dataset-publish-{holder_run}",
+                requested_by="dev-admin",
+                force_add=False,
+                conversion_identity=earlier.conversion_identity,
+                status="queued",
+                stage="queued",
+            )
+        )
+        await holder.flush()
+        inserting = _insert_reached(isolated_engine)
+        client = ScriptedClient(starts=[None])
+        racing = asyncio.create_task(
+            start_run(
+                racer, client, definition_id=definition_id, requested_by="dev-admin"
+            )
+        )
+        await inserting.wait()
+        await holder.commit()
+
+        run = await racing
+
+        assert run.run_id == holder_run
+        assert client.calls == ["start"]
+        assert await _runs(racer) == {earlier.run_id, holder_run}
 
 
 async def test_the_route_answers_409_with_the_unfinished_runs_id(

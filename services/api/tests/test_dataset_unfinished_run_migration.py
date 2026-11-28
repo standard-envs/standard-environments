@@ -75,8 +75,8 @@ def _seeded(url: str) -> sa.Engine:
 def test_terminal_runs_get_their_finish_time_and_live_runs_are_untouched(
     database_url: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A failed run with no finish time, as the old start path wrote it, gets its
-    creation time; a running run keeps none; the count is printed."""
+    """Each terminal status with no finish time gets its creation time; running and
+    cancel-requested runs keep none; the count is printed."""
     with temporary_migrated_database(database_url, purpose="unfinished-run") as url:
         engine = _seeded(url)
         try:
@@ -90,8 +90,21 @@ def test_terminal_runs_get_their_finish_time_and_live_runs_are_untouched(
                         stage="queued",
                         error_code="workflow_dispatch_failed",
                         created_at=CREATED,
-                    )
-                    for _ in range(2)
+                    ),
+                    _run(
+                        session,
+                        definition_id,
+                        status="succeeded",
+                        stage="complete",
+                        created_at=CREATED,
+                    ),
+                    _run(
+                        session,
+                        definition_id,
+                        status="cancelled",
+                        stage="complete",
+                        created_at=CREATED,
+                    ),
                 ]
                 live = _run(
                     session,
@@ -100,11 +113,18 @@ def test_terminal_runs_get_their_finish_time_and_live_runs_are_untouched(
                     stage="curate",
                     started_at=CREATED,
                 )
+                cancelling = _run(
+                    session,
+                    _definition(session),
+                    status="cancel_requested",
+                    stage="prepare",
+                    started_at=CREATED,
+                )
             capsys.readouterr()
 
             command.upgrade(_alembic_config(url), REVISION)
 
-            assert "set finished_at on 2 terminal run(s)" in capsys.readouterr().out
+            assert "set finished_at on 3 terminal run(s)" in capsys.readouterr().out
             with engine.connect() as connection:
                 rows: dict[UUID, datetime | None] = {
                     row.run_id: row.finished_at
@@ -119,8 +139,8 @@ def test_terminal_runs_get_their_finish_time_and_live_runs_are_untouched(
                     ),
                     {"run": live},
                 ).one()
-            assert [rows[run] for run in stale] == [CREATED, CREATED]
-            assert rows[live] is None
+            assert [rows[run] for run in stale] == [CREATED, CREATED, CREATED]
+            assert (rows[live], rows[cancelling]) == (None, None)
             assert tuple(states) == ("running", "curate", None, CREATED)
         finally:
             engine.dispose()

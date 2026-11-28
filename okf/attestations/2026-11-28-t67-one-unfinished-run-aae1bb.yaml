@@ -44,3 +44,9 @@
   kind: reread
   status: pass
   method: "Reread the T67 paragraph and the queued no-code and NOT_FOUND cancel bullets against request_cancel, _finish_closed_run, _redrivable_run, run_write_rule and TemporalDatasetWorkflowClient.closed_status after the closed-execution cancel finish; corrected the bullet that said nothing clears such a run."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t67-one-unfinished-run"
+  at: "2026-11-28T19:49:46.067551Z"
+  kind: reread
+  status: pass
+  method: "Reread the T67 paragraph against the migration after adding the index build lock sentence (same transaction, SHARE lock, 736 rows / 512 kB heap from bin/ge-sql 2026-11-28)."
