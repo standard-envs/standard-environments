@@ -26,6 +26,7 @@ async def heartbeating() -> AsyncIterator[None]:
             # next pulse; the three release steps raise right after
             # `escalate_stuck_release`, so none outlives a pulse.
             activity.heartbeat(*activity.info().heartbeat_details)
+            # polling-allowed: lease-expiry heartbeating.beat keepalive, reads nothing
             await asyncio.sleep(every)
 
     task = asyncio.create_task(beat())
