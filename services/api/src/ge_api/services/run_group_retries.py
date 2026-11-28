@@ -1668,7 +1668,7 @@ async def read_run_group_operator_retry_state(
     principal: Principal,
     storage: ObjectStorage,
 ) -> GroupOperatorRetryStateRead:
-    """Count operator actions, filtering new execution by current task authority."""
+    """Read retry state only when the controller can open every contributor."""
     group = await session.scalar(
         sa.select(RunGroup).where(RunGroup.group_id == group_id)
     )
@@ -1757,7 +1757,7 @@ async def read_run_group_operator_retry_state(
         )
         .where(JobSubmission.job_id == sa.any_(uuid_array(slots)))
     )
-    return GroupOperatorRetryStateRead(
+    state = GroupOperatorRetryStateRead(
         can_run_again=await _can_run_again(session, group, principal),
         retryable_estimated_usd=sum(
             (_slot_spend_or_zero(source) * slots[source.job_id] for source in sources),
@@ -1778,6 +1778,10 @@ async def read_run_group_operator_retry_state(
             session, group, principal, void_pairs
         ),
     )
+    # Check after computing the state so a newly committed private regrade withholds it.
+    if not await trial_data_visible_to_group_list(session, group, principal=principal):
+        raise RunGroupNotFound(f"no run group {group_id}")
+    return state
 
 
 async def replacement_estimates(

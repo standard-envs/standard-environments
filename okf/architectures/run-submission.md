@@ -3798,6 +3798,8 @@ hides and a purge alone does not; the group branch of `shared_analysis` and `ana
 REST detail and lineage apply the requesting reader's access; for a benchmark-share reader that check runs in the statement that looks
 up its grant. An expanded row loads lineage when its resolved group read allows trial access.
 It offers Pause, Resume, Cancel and Run again when that read lets the controller see the group's trial data.
+The REST retry-state read returns 404 when the controller cannot open every contributor.
+Group detail remains readable with trial evidence withheld.
 A group whose job has no trial row yet gets the same check at the job level. The job must be
 unpurged, must not be owner-only or a private skill job, and must be on a public task or in a
 shared run. One job that fails withholds the group, as an unreadable trial would. A withheld

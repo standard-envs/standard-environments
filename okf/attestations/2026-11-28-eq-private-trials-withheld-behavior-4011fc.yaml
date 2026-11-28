@@ -117,3 +117,10 @@
   status: pass
   method: "Read the Runs list section against forSource and the REST fallback. Walked the isolated worktree page as the submitter with a currently withheld, still-readable replica marker. Did not measure deployed behavior."
   details: "Zero falls back for both NULL and true markers when the viewer cannot read the trial data. The submitter saw both rows and could expand the redacted group."
+- note: "okf/architectures/run-submission.md"
+  by: "agent4/eq/private-trials-withheld-behavior"
+  at: "2026-11-28T07:47:15.504947Z"
+  kind: reread
+  status: pass
+  method: "Reread the Runs withholding section against the retry-state endpoint and its service. Compared readable and withheld groups before and after the guard in the isolated database. No deployed behavior was exercised."
+  details: "Documented the retry-state 404 when contributing evidence is unreadable. The group detail still redacts its evidence."
