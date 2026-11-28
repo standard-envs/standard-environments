@@ -268,6 +268,70 @@ async def test_a_held_phase_boundary_is_due_at_its_preparation_deadline(
     assert harness.batch.requests == []
 
 
+async def test_a_look_that_straddles_its_preparation_deadline_still_fails_at_it(
+    isolated_engine, tmp_path
+):
+    """A deadline passing mid-look stays the due time, and the next look fails it."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as session:
+        row = await store.enqueue(session, harbor_job_config={}, environment="gcpbatch")
+        row.status = RunStatus.RUNNING
+        row.workflow_run_id = "owner"
+        row.deployment = DEPLOYMENT
+        job_id = row.job_id
+        await session.commit()
+    harness = Harness(tmp_path)
+    harness.runner._handles = PostgresHandleStore(factory)
+
+    async def pending():
+        """Produce the idle prepared handle through the real adapter."""
+        raise RunnerPreparationPending()
+
+    with runner_launch_preparation(pending):
+        held = await harness.launch(harness.spec(job_id))
+    service = _service(factory, [], crash=False)
+    service._services = SimpleNamespace(runner_for=lambda _, kind=None: harness.runner)
+
+    async def no_selected_pool(session, job):
+        """The worker's own wait for an absent runner pool, deadline included."""
+        return service._wait_for_selected_runner_policy(job)
+
+    async def slow_status(_, handle, *, session=None):
+        """The production placement look, answering after the deadline has passed."""
+        current = await harness.runner.status(handle)
+        left = expiry - datetime.now(UTC)
+        await asyncio.sleep(max(left.total_seconds(), 0) + 0.05)
+        return current
+
+    service._prepare_runner_image = no_selected_pool
+    service._runner_status = slow_status
+    # The look starts a second before the deadline and ends after it.
+    started = datetime.now(UTC) - RUNNER_PREPARATION_DEADLINE + timedelta(seconds=1)
+    expiry = started + RUNNER_PREPARATION_DEADLINE
+    async with factory() as session:
+        row = await persisted_job(session, job_id)
+        row.external_ref = held.external_ref
+        row.runner_image_started_at = started
+        await session.commit()
+
+    assert await service.poll_once(job_id, "owner", arm=True)
+    assert datetime.now(UTC) > expiry
+    async with factory() as reader:
+        row = await persisted_job(reader, job_id)
+        assert row.placement_held_at is not None
+        assert row.due_at == expiry
+
+    service._runner_cancel = AsyncMock(
+        return_value=RunHandle(job_id=job_id, status=RunStatus.CANCELLED)
+    )
+    assert not await service.poll_once(job_id, "owner", arm=True)
+    async with factory() as reader:
+        row = await persisted_job(reader, job_id)
+        assert row.terminal_status is RunStatus.FAILED
+        assert row.failure_reason == "runner_image_preparation_failed"
+    assert harness.batch.requests == []
+
+
 async def test_a_phase_boundary_waiting_for_a_vm_slot_gets_no_due_time(
     isolated_engine, tmp_path
 ):
