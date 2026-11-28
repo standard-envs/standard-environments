@@ -139,7 +139,7 @@ class ListingRow:
     signin_refusal: str | None = None
     #: Text on stderr meaning an API key was refused. Checked with or without a file.
     api_key_refusal: str | None = None
-    #: How long one CLI invocation may run. The shared cap is `TIMEOUT_SECONDS`.
+    #: How long one CLI invocation may run. The shared timeout is `TIMEOUT_SECONDS`.
     timeout_seconds: float = TIMEOUT_SECONDS
     #: A subscription run that leaves no such file under HOME listed the bundled
     #: catalog because the sign-in is dead (U1, codex 0.159.3: exit 0, no cache).
@@ -765,8 +765,8 @@ async def list_with_cli(
     """List with `binary` in a fresh private home under `home_root`, seeded with
     the sign-in; the home is removed whatever happens. Failures are reasons."""
     seeded = _seeded(row, secret, kind)
-    # A caller-supplied cap covers both calls. Otherwise `--version` keeps the
-    # shared cap and only the list uses the row's, so a hang is not two of them.
+    # A caller-supplied timeout covers both calls. Otherwise `--version` keeps the
+    # shared timeout and only the list uses the row's, so a hang is not two of them.
     version_timeout = TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
     timeout = row.timeout_seconds if timeout_seconds is None else timeout_seconds
     try:
