@@ -1226,6 +1226,16 @@ it("keeps the picks a failed plan was sent with, for its retry alone", async () 
   expect(within(confirm).getByRole("combobox", { name: "CLI version" })).toHaveValue("0.156.1");
   expect(within(confirm).getByRole("combobox", { name: "Agent credential" })).toHaveValue(SIGN_IN);
 
+  // The read Launch makes first is the same plan read: its 503 keeps the picks too.
+  failures = 1;
+  await user.click(within(confirm).getByRole("button", { name: "Launch 1 task" }));
+  expect(await screen.findByRole("alert")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+  await waitFor(() =>
+    expect(plan).toHaveBeenLastCalledWith(standard(1), null, "0.156.1", SIGN_IN),
+  );
+  confirm = await screen.findByRole("group", { name: "Confirm round completion" });
+
   // A second failure, then Done: leaving the failed step drops the two picks, and the
   // judge stays as main keeps it.
   failures = 1;
