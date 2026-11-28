@@ -75,10 +75,10 @@ async def test_draft_group_list_uses_a_controller_read_without_widening_zero(
     assert shared.json()["items"] == []
 
 
-async def test_controller_cannot_read_a_foreign_private_trial_through_the_list(
+async def test_controller_reads_withheld_list_and_detail_for_a_foreign_private_trial(
     client, session, users
 ) -> None:
-    """Owning the group does not make someone else's private trial readable."""
+    """The group stays readable while its foreign private trial stays withheld."""
     benchmark, group, task = await _public_benchmark(session)
     _, (trial,), _, _ = await _shared_job(session, group, task, rewards=(0.8,), voids=0)
     trial.owner_only = True
@@ -95,6 +95,12 @@ async def test_controller_cannot_read_a_foreign_private_trial_through_the_list(
         assert row["trial_data_visible"] is False, viewer
         assert row["attempts"]["scored_count"] is None
         assert str(trial.trial_id) not in response.text
+    detail = await client.get(f"/run-groups/{group.group_id}", headers=as_user(USER))
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["group_id"] == str(group.group_id)
+    assert detail.json()["trial_data_visible"] is False
+    assert detail.json()["attempts"]["scored_count"] is None
+    assert str(trial.trial_id) not in detail.text
 
 
 async def test_hidden_trial_lookup_accepts_more_than_asyncpgs_parameter_limit(

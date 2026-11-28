@@ -110,3 +110,10 @@
   status: pass
   method: "Read the newer-version panel description against useStoredNewerVersions, storedNewerVersions, and runGroups.ownForSource. Confirmed its scoped Zero reads and fresh retry-state read on press. Other campaign flows were outside this change."
   details: "The Runs page falls back to REST for a withheld legacy summary; the campaign reads its own summaries individually."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent4/eq/private-trials-withheld-behavior"
+  at: "2026-11-28T07:02:56.292680Z"
+  kind: reread
+  status: pass
+  method: "Read the Runs list section against forSource and the REST fallback. Walked the isolated worktree page as the submitter with a currently withheld, still-readable replica marker. Did not measure deployed behavior."
+  details: "Zero falls back for both NULL and true markers when the viewer cannot read the trial data. The submitter saw both rows and could expand the redacted group."
