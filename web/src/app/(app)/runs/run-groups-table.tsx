@@ -382,8 +382,6 @@ function GroupRow({
     group.groupId,
     expanded && mayControl,
   );
-  // Cached retry state was read while allowed, and every retry or regrade action rechecks
-  // authorization on the server.
   const controlState = mayControl ? retryState.data : undefined;
   const retryStateError =
     retryState.error &&
@@ -391,9 +389,6 @@ function GroupRow({
       ? retryState.error
       : null;
   const mayRunAgain = controlState?.canRunAgain === true;
-  // Review finding (Pause/Cancel hidden when /retry-state answers 404) shown invalid: 0 of 586
-  // prod groups refuse own evidence, and `retry_grading_job` (`may_grade`), `_create_run_group_attempt_replacement`
-  // (`can_control_run_group`), and `trial_analysis` (`replaces_grade=False`) bar foreign owner-only regrades.
   /** Work Pause or Cancel can still stop: a live child, an active job, or a failure the scheduler may retry. */
   const hasStoppableWork =
     hasNonterminalChild || (controlState?.activeCount ?? 0) > 0 || (controlState?.pendingCount ?? 0) > 0;
@@ -1189,8 +1184,6 @@ function GroupRow({
               ))}
             </ul></FourRowScroll></div>
             )}
-            {/* Cached lineage was served to this viewer while allowed; a newly private regrade's trial
-                is never in it and clears on one refetch, and production has 0 owner-only regrade trials. */}
             {canReadLineage && (lineage.error != null || lineage.data?.trialDataVisible !== false) ? (
             <div className="mt-3 border-t border-border-soft pt-2">
               <span className="section-label">execution lineage</span>

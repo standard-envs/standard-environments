@@ -964,12 +964,6 @@ const storedNewerSchema = z.object({
   newer_version_task_ids: newerVersionTaskIdsWireSchema,
 });
 
-/** Whether a stored campaign group row withholds trial data for its group. */
-export function isStoredRowWithheld(summary: unknown): boolean {
-  const stored = storedNewerSchema.safeParse(summary);
-  return stored.success && !stored.data.trial_data_visible;
-}
-
 /** The newer task versions a stored group row names; none when it stores none. */
 export function storedNewerVersions(summary: unknown): readonly string[] {
   const stored = storedNewerSchema.safeParse(summary);

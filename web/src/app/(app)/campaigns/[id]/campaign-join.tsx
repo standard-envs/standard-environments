@@ -65,7 +65,7 @@ export function CampaignJoin({
   // Use latest version needs an open tile, so with none open no row is read.
   const anyOpen = tiles.some((tile) => tile.state === "open");
   // Each viewer group's stored row names its newer versions; the press reads them fresh.
-  const newer = useStoredNewerVersions(devUserId, campaign.customBenchmarkId, viewerGroupIds, anyOpen);
+  const newer = useStoredNewerVersions(campaign.customBenchmarkId, viewerGroupIds, anyOpen);
   // Two of the viewer's runs can have failed one task, which still has one open tile.
   const newerTotal = new Set([...newer.values()].flat()).size;
 
