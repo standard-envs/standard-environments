@@ -52,13 +52,13 @@ class _LocalConnector:
 async def engine(
     request: pytest.FixtureRequest,
     monkeypatch: pytest.MonkeyPatch,
-    database_url: str,
+    migrated_database: str,
 ) -> AsyncIterator[AsyncEngine]:
     """`get_engine` on the URL as written, or through `CloudSqlCreator`."""
-    url = make_url(database_url)
+    url = make_url(migrated_database)
     await session.dispose_engine()
     if request.param == "local":
-        settings = ApiSettings(database_url=database_url, cloud_sql_instance="")
+        settings = ApiSettings(database_url=migrated_database, cloud_sql_instance="")
     else:
 
         async def create(**kwargs: Any) -> _LocalConnector:

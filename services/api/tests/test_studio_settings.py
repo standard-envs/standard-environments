@@ -47,9 +47,8 @@ def test_matching_settings_are_verified() -> None:
 
 
 async def test_wait_reports_phase_and_releases_after_trials_finish(monkeypatch) -> None:
-    """An occupied server is held until running trials release it."""
-    from datetime import UTC, datetime
-    from unittest.mock import AsyncMock, MagicMock
+    """An occupied server is held until released, waking its pages at both changes."""
+    from unittest.mock import AsyncMock, MagicMock, call
     from uuid import uuid4
 
     from ge_api.services import studio_control as control
@@ -73,15 +72,15 @@ async def test_wait_reports_phase_and_releases_after_trials_finish(monkeypatch) 
         return result
 
     monkeypatch.setattr(control, "_endpoint_in_use", read)
-    job = control.StudioLoadJob("req", "alias", datetime.now(UTC))
-    await control._wait_for_endpoint(factory, endpoint_id, job)
+    wake = AsyncMock()
+    monkeypatch.setattr(control, "_wake_endpoint_pages", wake)
+    await control._wait_for_endpoint(factory, endpoint_id)
     assert busy.await_count == 2
-    assert job.phase is None
+    assert wake.await_args_list == [call(factory, endpoint_id)] * 2
 
 
 async def test_wait_times_out_without_loading(monkeypatch) -> None:
     """A full wait budget returns a retryable settings error."""
-    from datetime import UTC, datetime
     from unittest.mock import AsyncMock, MagicMock
     from uuid import uuid4
 
@@ -97,9 +96,8 @@ async def test_wait_times_out_without_loading(monkeypatch) -> None:
     monkeypatch.setattr(control, "worker_wakes", wakes)
     monkeypatch.setattr(control, "_endpoint_in_use", AsyncMock(return_value=True))
     monkeypatch.setattr(control, "_SETTINGS_WAIT_SECONDS", 0)
-    job = control.StudioLoadJob("req", "alias", datetime.now(UTC))
     with pytest.raises(StudioControlError, match="still serving running trials"):
-        await control._wait_for_endpoint(factory, uuid4(), job)
+        await control._wait_for_endpoint(factory, uuid4())
 
 
 @pytest.mark.parametrize(

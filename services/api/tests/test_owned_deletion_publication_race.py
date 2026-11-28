@@ -167,7 +167,7 @@ async def test_publication_wins_preserves_reused_digest_grade(
         publication = asyncio.create_task(run.publisher.publish(run.validated))
         tasks = [publication]
         try:
-            await asyncio.wait_for(entered.wait(), 5)
+            await asyncio.wait_for(entered.wait(), HANG_GUARD_S)
             removal = asyncio.create_task(
                 deletion.delete_owned_runs(
                     deleting,
@@ -180,7 +180,8 @@ async def test_publication_wins_preserves_reused_digest_grade(
             tasks.append(removal)
             serialized = await blocked_by(run, waiter, holder)
             release.set()
-            assert (await asyncio.wait_for(publication, 5)).status == "accepted"
+            published = await asyncio.wait_for(publication, HANG_GUARD_S)
+            assert published.status == "accepted"
             with pytest.raises(ValueError, match="changed"):
                 await asyncio.wait_for(removal, HANG_GUARD_S)
             assert serialized, "deletion bypassed the task publication mutex"
@@ -235,7 +236,8 @@ async def test_deletion_wins_publication_excludes_purged_score(
             release.set()
             removed = await asyncio.wait_for(removal, HANG_GUARD_S)
             assert removed["deleted_job_ids"] == [run.job_id]
-            assert (await asyncio.wait_for(publication, 5)).status == "accepted"
+            published = await asyncio.wait_for(publication, HANG_GUARD_S)
+            assert published.status == "accepted"
             assert serialized, "publication bypassed the confirmed deletion mutex"
         finally:
             release.set()
