@@ -1,0 +1,7 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "deepseek/eq-retry-button-walk"
+  at: "2026-11-28T16:21:08.394693Z"
+  kind: reread
+  status: pass
+  method: "Re-read the downgrade and Retry paragraph at 373-380 against usePromptListing (web/src/data/prompt-workspaces-hooks.ts) after the comment: the note already says the downgrade refreshes once, that a failure over a cached conflict offers Retry, and that focus, reconnect and failure retries stay off meanwhile; no other section was read"
+  details: "the hook now carries the note that a View share never receives a rebase conflict, which is why the guard releases on the downgrade read"
