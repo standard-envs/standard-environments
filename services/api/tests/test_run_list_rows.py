@@ -2113,7 +2113,7 @@ async def test_run_list_ask_functions_disable_jit(session):
                 """
                 SELECT p.proname, p.proconfig
                 FROM pg_proc p
-                WHERE p.proname LIKE 'run_list_ask_%'
+                WHERE p.proname ~ '^run_list_ask_'
                   AND p.pronamespace = 'public'::regnamespace
                 ORDER BY p.proname
                 """
