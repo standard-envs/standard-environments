@@ -152,6 +152,12 @@ class DatasetPipelineRun(Base):
             "classification_unresolved_total >= 0)",
             name="classification_metrics_nonnegative",
         ),
+        sa.Index(
+            "uq_dataset_pipeline_runs_unfinished_definition",
+            "definition_id",
+            unique=True,
+            postgresql_where=sa.text("finished_at IS NULL"),
+        ),
     )
 
     run_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid4)

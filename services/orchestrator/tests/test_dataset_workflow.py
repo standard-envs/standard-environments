@@ -641,6 +641,32 @@ async def test_one_run_id_gets_one_execution_however_often_it_is_started() -> No
     assert activities.calls == ["prepare", "mark_cancelled"]
 
 
+async def test_closed_status_is_none_while_running_then_names_the_close() -> None:
+    """One describe: None while the execution runs, its close status once closed."""
+    activities = BlockingActivities()
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"dataset-closed-status-test-{uuid4()}"
+        control = TemporalDatasetWorkflowClient(
+            TemporalSettings(dataset_task_queue=queue), client=env.client
+        )
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[DatasetPublishWorkflow],
+            activities=activities.all(),
+        ):
+            workflow_id = await control.start(
+                run_id=uuid4(), definition_id=uuid4(), definition=_definition()
+            )
+            await asyncio.wait_for(activities.started.wait(), timeout=5)
+            running = await control.closed_status(workflow_id=workflow_id)
+            await env.client.get_workflow_handle(workflow_id).terminate("operator")
+            closed = await control.closed_status(workflow_id=workflow_id)
+
+    assert running is None
+    assert closed == "terminated"
+
+
 async def test_cancelling_an_id_with_no_execution_is_a_missing_workflow() -> None:
     """A cancel of an id Temporal never started says so, so the API can start it."""
     async with await WorkflowEnvironment.start_time_skipping() as env:
