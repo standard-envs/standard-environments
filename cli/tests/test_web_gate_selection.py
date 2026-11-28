@@ -35,6 +35,18 @@ def _write(tree: Path, files: dict[str, str]) -> None:
         (tree / name).write_text(text)
 
 
+def _git(tree: Path, *command: str) -> str:
+    """Run git in *tree* as a fixed test author."""
+    identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    return subprocess.run(
+        ["git", *identity, *command],
+        cwd=tree,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
 @pytest.fixture
 def tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A checkout with one web source and the web tests above."""
@@ -42,6 +54,8 @@ def tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     _write(tmp_path, {"web/src/a.ts": "export const a = 1;\n", **tests})
     (tmp_path / "web/node_modules").mkdir()
     monkeypatch.chdir(tmp_path)
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _git(tmp_path, "add", "-A")
     return tmp_path
 
 
@@ -121,16 +135,32 @@ def test_a_web_path_outside_web_src_keeps_the_full_suite(
     assert _vitest_runs(monkeypatch, ["web/src/a.ts", setting]) == [FULL]
 
 
-def _git(tree: Path, *command: str) -> str:
-    """Run git in *tree* as a fixed test author."""
-    identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
-    return subprocess.run(
-        ["git", *identity, *command],
-        cwd=tree,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
+def _pushed_paths(
+    tree: Path, source: str, operation: str, edits: dict[str, str]
+) -> list[str]:
+    """What the hook collects for a push that deletes or renames *source*."""
+    _write(tree, {source: "export const old = 1;\n" * 4})
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-qm", "base")
+    base = _git(tree, "rev-parse", "HEAD")
+    _git(tree, "update-ref", "refs/remotes/origin/main", base)
+    _git(tree, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    if operation == "delete":
+        _git(tree, "rm", "-q", source)
+    else:
+        renamed = Path(source).name.replace("old", "new")
+        _git(tree, "mv", source, str(Path(source).with_name(renamed)))
+    _write(tree, edits)
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-qm", operation)
+    head = _git(tree, "rev-parse", "HEAD")
+    updates = tree / ".git/updates"
+    updates.write_text(f"refs/heads/topic {head} refs/heads/topic {base}\n")
+    manifest = tree / ".git/paths.json"
+    assert gate.collect_paths("origin", updates, manifest) == 0
+    paths, _groups = gate.read_manifest(manifest)
+    assert source in paths
+    return paths
 
 
 @pytest.mark.parametrize(
@@ -142,27 +172,7 @@ def test_a_deleted_or_renamed_module_keeps_the_full_suite(
     tree: Path, monkeypatch: pytest.MonkeyPatch, operation: str, source: str
 ) -> None:
     """No import graph leads from a missing file, so the pushed paths run everything."""
-    _write(tree, {source: "export const old = 1;\n" * 4})
-    _git(tree, "init", "-q", "-b", "main")
-    _git(tree, "add", "--", "web/src", *([] if source[0] == "w" else ["services"]))
-    _git(tree, "commit", "-qm", "base")
-    base = _git(tree, "rev-parse", "HEAD")
-    _git(tree, "update-ref", "refs/remotes/origin/main", base)
-    _git(tree, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
-    if operation == "delete":
-        _git(tree, "rm", "-q", source)
-    else:
-        _git(tree, "mv", source, str(Path(source).with_name("new.ts")))
-    _write(tree, {"web/src/a.ts": "export const a = 2;\n"})
-    _git(tree, "add", "--", "web/src/a.ts")
-    _git(tree, "commit", "-qm", operation)
-    head = _git(tree, "rev-parse", "HEAD")
-    updates = tree / ".git/updates"
-    updates.write_text(f"refs/heads/topic {head} refs/heads/topic {base}\n")
-    manifest = tree / ".git/paths.json"
-    assert gate.collect_paths("origin", updates, manifest) == 0
-    paths, _groups = gate.read_manifest(manifest)
-    assert source in paths
+    paths = _pushed_paths(tree, source, operation, {"web/src/a.ts": "const a = 2;\n"})
     monkeypatch.setattr(gate, "touched_surfaces", lambda *_a, **_k: ([], True, []))
     assert _vitest_runs(monkeypatch, paths) == [FULL]
 
@@ -173,4 +183,95 @@ def test_a_deleted_web_test_keeps_the_narrow_run(
     """A removed test has nothing left to run and changes no other test."""
     assert _vitest_runs(monkeypatch, ["web/src/a.ts", "web/src/gone.test.ts"]) == [
         [*RELATED, "src/a.ts", *OPENS_FILES]
+    ]
+
+
+@pytest.mark.parametrize("operation", ["delete", "rename"])
+def test_a_deleted_or_renamed_web_test_alone_runs_the_full_suite(
+    tree: Path, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    """A test that left the tree is a web change, which never passes on nothing."""
+    paths = _pushed_paths(tree, "web/src/old.test.ts", operation, {})
+    assert _vitest_runs(monkeypatch, paths) == [FULL]
+
+
+def test_a_renamed_web_test_is_still_linted_beside_the_full_suite(
+    tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No `make` target lints a test-only push, so the gate keeps linting the file."""
+    paths = _pushed_paths(tree, "web/src/old.test.ts", "rename", {})
+    commands: list[list[str]] = []
+    monkeypatch.setattr(gate, "run", lambda command, **_: commands.append(command))
+    monkeypatch.setattr(gate, "_run_shared_contracts", lambda _completion: None)
+    gate.execute_gate(paths)
+    lint = ["pnpm", "--dir", "web", "exec", "eslint", "--", "src/new.test.ts"]
+    assert lint in commands
+    assert FULL in commands
+
+
+def test_a_deleted_web_test_beside_a_changed_one_runs_the_full_suite(
+    tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no changed module to narrow by, a removal runs everything."""
+    _write(tree, {"web/src/kept.test.ts": 'import { a } from "./a";\n'})
+    paths = ["web/src/gone.test.ts", "web/src/kept.test.ts"]
+    assert _vitest_runs(monkeypatch, paths) == [FULL]
+
+
+# A helper no changed file imports, and the only test that reaches its data.
+HELPED = {
+    "web/src/helper.ts": 'import { readFileSync } from "node:fs";\n'
+    'export const read = (name: string) => readFileSync(name, "utf8");\n',
+    "web/src/helped.test.ts": 'import { read } from "./helper";\n',
+}
+
+
+@pytest.mark.parametrize("suffix", ["json", "md", "css"])
+def test_data_read_through_an_imported_helper_reaches_its_tests(
+    tree: Path, monkeypatch: pytest.MonkeyPatch, suffix: str
+) -> None:
+    """No import leads to the data, so `related` also gets the module that reads."""
+    _write(tree, {f"web/src/data.{suffix}": "1\n", **HELPED})
+    _git(tree, "add", "-A")
+    assert _vitest_runs(monkeypatch, [f"web/src/data.{suffix}"]) == [
+        [*RELATED, f"src/data.{suffix}", "src/helper.ts", *OPENS_FILES]
+    ]
+
+
+def test_a_changed_reader_module_is_passed_once(
+    tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The changed module is already a `related` input."""
+    _write(tree, HELPED)
+    _git(tree, "add", "-A")
+    assert _vitest_runs(monkeypatch, ["web/src/helper.ts"]) == [
+        [*RELATED, "src/helper.ts", *OPENS_FILES]
+    ]
+
+
+def test_reader_modules_come_from_the_whole_tree_without_vitest_configs(
+    tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """vitest runs every test for the config or its imports, so neither goes along."""
+    _write(
+        tree,
+        {
+            "services/zero/src/launch.ts": 'import cp from "node:child_process";\n',
+            "web/scripts/tool.mjs": 'import fs from "node:fs";\n',
+            "web/src/plain.ts": 'export const kind = "fs";\n',
+            "services/zero/tests/launch.test.ts": 'import fs from "node:fs";\n',
+            "web/vitest.config.mts": 'import module from "node:module";\n'
+            'import { aliases } from "./aliases.mjs";\n',
+            "web/aliases.mjs": 'import path from "node:module";\n',
+        },
+    )
+    _git(tree, "add", "-A")
+    assert _vitest_runs(monkeypatch, ["web/src/a.ts"]) == [
+        [
+            *RELATED,
+            "src/a.ts",
+            "../services/zero/src/launch.ts",
+            "scripts/tool.mjs",
+            *OPENS_FILES,
+        ]
     ]

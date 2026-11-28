@@ -73,7 +73,7 @@ WEB_SOURCE_TEST_SUFFIXES = (
 WEB_SCRIPT_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
 #: What a web module can import, so what `vitest related` can follow.
 WEB_MODULE_SUFFIXES = (*WEB_SCRIPT_SUFFIXES, ".mts", ".cts", ".json", ".css")
-#: A web test with one of these opens files that no import leads to.
+#: A test or module with one of these opens files that no import leads to.
 WEB_OPENS_FILES = re.compile(
     r"""["']node:(?:fs|fs/promises|child_process|module)["']"""
     r"|(?:\bfrom|\brequire\(|\bimport\(|\bimportActual\()\s*"
@@ -355,14 +355,43 @@ def web_file_openers() -> list[str]:
     return [test for test, text in texts if WEB_OPENS_FILES.search(text)]
 
 
+def _vitest_config_modules() -> set[str]:
+    """vitest's config and the modules it imports directly."""
+    config = Path("web/vitest.config.mts")
+    text = config.read_text(errors="ignore") if config.is_file() else ""
+    names = re.findall(r"""\bfrom\s+["'](\.\.?/[^"']+)["']""", text)
+    return {str(config), *(os.path.normpath(config.parent / name) for name in names)}
+
+
+def web_reader_modules() -> list[str]:
+    """Modules that open files, whose importers' tests `vitest related` then selects."""
+    suffixes = (*WEB_SCRIPT_SUFFIXES, ".mts", ".cts")
+    listed = _git_output(["git", "ls-files", "-z", "--", *(f"*{s}" for s in suffixes)])
+    settings = _vitest_config_modules()
+    return [
+        path
+        for path in listed.decode().split("\0")
+        # `related` runs every test for a Vite config or a vitest config import.
+        if path
+        and path not in settings
+        and not re.search(r"(?:^|/)vite(?:st)?\.config\.[^/]*$", path)
+        and ".test." not in Path(path).name  # nothing imports a test
+        and Path(path).is_file()
+        and WEB_OPENS_FILES.search(Path(path).read_text(errors="ignore"))
+    ]
+
+
+# Web selection stays in this runner: it uses `test_kind` and the test texts that
+# `web_readers` reads, so a module of its own would import the runner back.
 def related_web_sources(paths: list[str]) -> list[str]:
     """The changed modules for `vitest related`, or none when the full suite must run:
     a `web/` path outside `web/src`, or a module deleted or renamed away."""
     sources: list[str] = []
     for path in paths:
-        if test_kind(path) is not None or path.endswith(".md"):
-            continue
         in_web = path.startswith("web/")
+        doc = path.endswith(".md") and not path.startswith("web/src/")
+        if test_kind(path) is not None or doc:
+            continue
         if in_web and not path.startswith("web/src/"):
             return []
         # Web imports `services/zero` and package data, so those go along.
@@ -1473,6 +1502,8 @@ def _touched_surfaces(
         owners = _tree_owners(path)
         python_roots.extend(owners)
         if path.endswith(".md"):
+            # A web test can read a doc under `web/src` that no import leads to.
+            web = web or path.startswith("web/src/")
             # The temp-folder guard in cli/tests reads a doc's code blocks; a doc in
             # a folder also runs the suites that name its path.
             python_roots.append(TEMP_GUARD)
@@ -1766,25 +1797,28 @@ def execute(
             ],
             **({"pass_fds": clone_fds} if clone_fds else {}),
         )
+    relative_web_paths = [path.removeprefix("web/") for path in web_paths]
+    if lint_web and relative_web_paths:
+        run(["pnpm", "--dir", "web", "exec", "eslint", "--", *relative_web_paths])
     if full_web:
         run(["pnpm", "--dir", "web", "exec", "vitest", "run"])
     elif web_paths or readers or web_sources:
-        relative_web_paths = [path.removeprefix("web/") for path in web_paths]
         if readers:
             print(
                 f"pre-push: web tests naming a changed file: {', '.join(readers)}",
                 flush=True,
             )
-        if lint_web and relative_web_paths:
-            run(["pnpm", "--dir", "web", "exec", "eslint", "--", *relative_web_paths])
         command = ["run"]
         if web_sources:
+            modules = [m for m in web_reader_modules() if m not in web_sources]
             print(
-                f"pre-push: web tests related to {', '.join(web_sources)}; and every "
-                f"web test that opens files: {', '.join(openers)}",
+                f"pre-push: web tests related to {', '.join(web_sources)}, or to a "
+                f"module that opens files: {', '.join(modules)}; and every web test "
+                f"that opens files: {', '.join(openers)}",
                 flush=True,
             )
-            sources = [os.path.relpath(path, "web") for path in web_sources]
+            related = [*web_sources, *modules]
+            sources = [os.path.relpath(path, "web") for path in related]
             command = ["related", "--run", *sources]
         reader_paths = [path.removeprefix("web/") for path in readers]
         opener_paths = [path.removeprefix("web/") for path in openers]
@@ -1820,6 +1854,8 @@ def execute_gate(
     roots, web, unknown = touched_surfaces(
         paths, changes=changes, base=base, report=show
     )
+    # A web test that left the tree is a web change, so it never selects nothing.
+    web = web or any(test_kind(p) == "web" and not Path(p).is_file() for p in paths)
     if others := [root for root in roots if root not in chosen]:
         print(
             f"pre-push: {len(others)} more by other rules (shared guards, tests "

@@ -345,17 +345,22 @@ machine keeps vitest's default, so the limit never raises a worker count, in wat
 `VITEST_MAX_WORKERS`, which vitest applies itself, still sets the count.
 
 Since 2026-11-28 a push that changes `web/` runs one `vitest related --run` in place of the full web
-suite. It is given the changed modules (every changed file under `web/src` that is neither a test nor
-Markdown, and changed script, JSON and CSS files outside `web/`, because web code imports
-`services/zero` and package data), the changed web tests, the web tests naming a changed file outside
-`web/`, and every web test that opens files itself: one whose text imports Node's `fs`,
-`fs/promises`, `child_process` or `module`, or ESLint or TypeScript, or uses `toMatchFileSnapshot`
-or `import.meta.glob`. vitest adds the tests whose imports lead to a changed module. The full suite still runs when a changed `web/` file other than a
-test or Markdown is outside `web/src` (package and lock files, the vitest config and setup, tsconfig,
-the Zero aliases, the Next config and `web/scripts` tools are all there), or when a changed module,
-in `web/` or outside it, was deleted or renamed, since no import leads from a missing file. The hook
-prints the changed modules and the tests that open files. The limit: a test that reaches a changed
-file in any other way, such as through an imported helper that reads it from disk, is not selected.
+suite. It is given the changed modules (every changed file under `web/src`, Markdown included, that
+is not a test, and changed script, JSON and CSS files outside `web/`, because web code imports
+`services/zero` and package data), every tracked module that opens files, the changed web tests, the
+web tests naming a changed file outside `web/`, and every web test that opens files itself. A test or
+module opens files when it imports Node's `fs`, `fs/promises`, `child_process` or `module`, or ESLint
+or TypeScript, or uses `toMatchFileSnapshot` or `import.meta.glob`. vitest adds the tests whose
+imports lead to any of those modules, so data a helper reads from disk still selects the helper's
+tests. Vite configs, vitest's config and the modules it imports directly stay out, because vitest
+reruns every test for one. The full suite
+runs when a changed `web/` file other than a test or Markdown is outside `web/src` (package and lock
+files, the vitest config and setup, tsconfig, the Zero aliases, the Next config and `web/scripts`
+tools are all there), when a changed module, in `web/` or outside it, was deleted or renamed, since
+no import leads from a missing file, and when a web test was deleted or renamed and no changed module
+narrows the run, so such a push never passes with no web test run. The hook prints the changed
+modules, the modules that open files and the tests that open files. Detection reads imports, so a
+file opened through a third-party package is not seen.
 
 `ge-okf surface <base>` draws the same selection as graph nodes (`okf/surface.html`),
 and `ge-okf graph` adds a layer linking each test to the files it is aimed at. The
