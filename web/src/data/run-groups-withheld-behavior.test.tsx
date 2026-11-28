@@ -1,0 +1,104 @@
+import { act, cleanup, fireEvent, renderHook, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+
+import { GROUP_ID, groupWire, pageOf, renderTable } from "@/app/(app)/runs/run-groups.test-support";
+import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
+import * as zeroReads from "@/lib/zero-reads";
+
+import { customBenchmarkKeys, useMembersRefreshOnSettle } from "./custom-benchmarks-hooks";
+import { useRunGroups } from "./run-groups-hooks";
+import { apiUrl } from "./test-support";
+
+const VIEWER = "dev-contributor";
+const SOURCE = { kind: "custom", id: "5d0c1e2f-0000-4000-8000-00000000c0de" } as const;
+const SUBJECT = `run_group:${GROUP_ID}`;
+
+/** One withheld row replicated by Zero for every reader. */
+function withheldSummary() {
+  return {
+    groupId: GROUP_ID,
+    summary: {
+      ...groupWire({ trial_data_visible: false }),
+      stockout: null,
+      has_nonterminal_child: false,
+      has_analyzable_slots: false,
+    },
+  };
+}
+
+/** Encode a REST fixture with the same content type as the API. */
+function json(body: unknown) {
+  return Response.json(body);
+}
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it("reads the submitter's authorized page and refreshes benchmark queries once when it settles", async () => {
+  vi.useFakeTimers();
+  installFakeEventSource();
+  vi.spyOn(zeroReads, "useZeroRunGroupList").mockReturnValue([withheldSummary()]);
+  let settled = false;
+  const fetch = vi.fn(() => Promise.resolve(pageOf([groupWire(settled ? {
+    children: [],
+    progress: { queued_count: 0, running_count: 0 },
+  } : {})])));
+  vi.stubGlobal("fetch", fetch);
+  const { client, Wrapper } = liveWrapper();
+  const keys = [
+    customBenchmarkKeys.members(VIEWER, SOURCE.id),
+    customBenchmarkKeys.leaderboard(VIEWER, SOURCE.id),
+    customBenchmarkKeys.rounds(VIEWER, SOURCE.id),
+  ];
+  for (const key of keys) client.setQueryData(key, []);
+  renderHook(() => useMembersRefreshOnSettle(VIEWER, SOURCE, SOURCE.id), { wrapper: Wrapper });
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(streamSubjects()).toContain(SUBJECT);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(keys.every((key) => !client.getQueryState(key)?.isInvalidated)).toBe(true);
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  settled = true;
+  await act(async () => { emitChange([SUBJECT]); await vi.advanceTimersByTimeAsync(1); });
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(keys.every((key) => client.getQueryState(key)?.isInvalidated)).toBe(true);
+});
+
+it("keeps the shared reader on the withheld Zero page", async () => {
+  const row = withheldSummary();
+  vi.spyOn(zeroReads, "useZeroRunGroupList").mockReturnValue([{
+    ...row, summary: { ...row.summary, submitted_by: "someone-else" },
+  }]);
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  const { Wrapper } = liveWrapper();
+  const view = renderHook(() => useRunGroups(VIEWER, SOURCE, { limit: 50, offset: 0 }), { wrapper: Wrapper });
+  expect(view.result.current.data?.items[0].trialDataVisible).toBe(false);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("offers Pause and Cancel after authorized detail confirms a withheld list row is active", async () => {
+  let resolveDetail: (response: Response) => void = () => undefined;
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
+      return new Promise<Response>((resolve) => { resolveDetail = resolve; });
+    }
+    if (url.includes("/run-groups?")) {
+      return Promise.resolve(pageOf([groupWire({ trial_data_visible: false })]));
+    }
+    return Promise.resolve(json({}));
+  }));
+  renderTable();
+  fireEvent.click(await screen.findByText(GROUP_ID.slice(0, 8)));
+  expect(screen.queryByRole("button", { name: "Run again" })).toBeNull();
+  await act(async () => { resolveDetail(json(groupWire())); });
+  expect(await screen.findByRole("button", { name: "Pause group" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Cancel group" })).toBeVisible();
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Run again" })).toBeNull());
+});
