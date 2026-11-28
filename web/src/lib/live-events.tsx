@@ -434,7 +434,8 @@ export const liveSubject = {
   endpoints: (id: string | null | undefined) => (id ? `endpoints:${id}` : null),
   listings: (id: string | null | undefined) => (id ? `listings:${id}` : null),
   repoImports: (id: string | null | undefined) => (id ? `repo_imports:${id}` : null),
-  /** Fires when a benchmark's or dataset's leaderboard page is stored; a Building page waits on it. */
+  /** Fires when a benchmark's or dataset's leaderboard page is stored, or a held score mark is
+   *  written on a dataset's rounds header mid-run; a Building page waits on it. */
   leaderboard: (id: string | null | undefined) => (id ? `leaderboard:${id}` : null),
   /** A saved comparison changed. Recipient-scoped notices reach only that account. */
   comparisonDefinition: (id: string, recipient?: string) =>

@@ -18,6 +18,7 @@ from ge_api.db.tables import (
     DatasetPipelineDefinition,
     DatasetPipelineRun,
 )
+from ge_api.db.tables.dataset_pipelines import run_write_rule
 from ge_api.services.cli_run_artifacts import DatasetPublicationTarget
 from ge_api.services.dataset_catalog import ParsedCatalogSnapshot, readiness_blocker
 from ge_core.dataset_pipeline import DatasetPipelineDefinition as PipelineContract
@@ -267,6 +268,8 @@ async def start_run(
     requested_by: str,
     force_add: bool = False,
 ) -> DatasetPipelineRun:
+    """Insert a queued run for an admitted definition and start its workflow; a failed
+    start marks the run failed under `run_write_rule` and raises."""
     definition = await session.get(DatasetPipelineDefinition, definition_id)
     if definition is None or not definition.active:
         raise PipelineNotFound(definition_id)
@@ -326,11 +329,32 @@ async def start_run(
             await workflow.cancel(workflow_id=started_workflow_id)
             raise RuntimeError("workflow identity mismatch")
     except Exception as exc:
-        run.status = "failed"
-        run.error_code = "workflow_dispatch_failed"
-        await session.commit()
+        # Not final: Temporal may have accepted the start, and its worker may still
+        # take the run on to its own result.
+        await _write_run(
+            session, run, status="failed", error_code="workflow_dispatch_failed"
+        )
         raise PipelineWorkflowDispatchFailed(str(exc)) from exc
     return run
+
+
+async def _write_run(
+    session: AsyncSession, run: DatasetPipelineRun, **values: object
+) -> bool:
+    """One UPDATE under `run_write_rule`, then reload and commit, so no transaction
+    stays open; False when the run finished first and the rule refused the write."""
+    statement = sa.update(DatasetPipelineRun).where(
+        DatasetPipelineRun.run_id == run.run_id
+    )
+    rule = run_write_rule(values)
+    if rule is not None:
+        statement = statement.where(rule)
+    result = await session.execute(
+        statement.values(**values).execution_options(synchronize_session=False)
+    )
+    await session.refresh(run)
+    await session.commit()
+    return getattr(result, "rowcount", None) == 1
 
 
 async def request_cancel(
@@ -339,18 +363,20 @@ async def request_cancel(
     *,
     run_id: UUID,
 ) -> DatasetPipelineRun:
+    """Record the cancel intent under `run_write_rule`, then ask Temporal to cancel; a
+    run that finished first, even between the read and the write, is refused."""
     run = await session.get(DatasetPipelineRun, run_id)
     if run is None:
         raise PipelineRunNotFound(run_id)
     if run.status in _TERMINAL_RUN_STATUSES:
         raise PipelineRunTerminal(run.status)
 
-    run.status = "cancel_requested"
-    run.error_code = None
-    run.error_detail = None
     # Intent precedes the fallible network dispatch. A process crash therefore
     # leaves an observable, retryable state rather than losing the request.
-    await session.commit()
+    if not await _write_run(
+        session, run, status="cancel_requested", error_code=None, error_detail=None
+    ):
+        raise PipelineRunTerminal(run.status)
 
     workflow_id = run.workflow_id or f"dataset-publish-{run.run_id}"
     try:
@@ -359,12 +385,14 @@ async def request_cancel(
         # The worker may have won the race and completed while Temporal was
         # answering. Its terminal projection remains authoritative.
         await session.refresh(run)
-        if run.status in _TERMINAL_RUN_STATUSES:
+        if run.status in _TERMINAL_RUN_STATUSES or not await _write_run(
+            session,
+            run,
+            status="cancel_requested",
+            error_code="cancellation_dispatch_failed",
+            error_detail="Temporal cancellation could not be dispatched",
+        ):
             return run
-        run.status = "cancel_requested"
-        run.error_code = "cancellation_dispatch_failed"
-        run.error_detail = "Temporal cancellation could not be dispatched"
-        await session.commit()
         raise PipelineCancellationDispatchFailed from exc
     return run
 

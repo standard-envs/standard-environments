@@ -565,10 +565,12 @@ unavailable), so a Building page then reads live and gets the unavailable answer
 blanked row's mark fires the live subject too, and the subject finds the owner through the
 kept row. A dataset's rounds header (`stored_dataset_rounds`) is one more owner source
 since `20261127_live_rounds_header_built`. A lap that clears the header's mark sends the
-subject, and so does deleting the header. The dataset leaderboard's open page re-reads
+subject, and so do deleting the header and writing a held score mark on it
+(`mark_family_boards`), as a public job scored in a run still going does. The dataset leaderboard's open page re-reads
 then instead of on window focus. A save's
 marked placeholder sends nothing. It is an `open_id` kind: any viewer, keyed by a row id their page
-already holds, carrying no content, so it shows only that some page of that owner was rebuilt.
+already holds, carrying no content, so it shows only that some page of that owner was rebuilt
+or that a held score mark was written on its rounds header.
 Analyze's row list shows the same message for a Building page, and its active Model rows re-read on
 the same subject even before a pending read reports Building. Task QA refuses a Building selection with 409 "This
 Analyze group is still building; select evidence once rows appear". A data mark keeps

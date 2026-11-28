@@ -686,6 +686,22 @@ async def test_completion_refuses_when_the_round_moved(
     assert "changed since this page loaded" in refused.json()["detail"]
 
 
+async def test_completion_reads_a_long_digest_as_naming_no_round(
+    client, session, users, fake_catalogs
+) -> None:
+    """A digest past 128 characters names no round and is refused as a moved one,
+    not by a length limit with no incident behind it (Code rule 12)."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, session, OTHER)
+
+    refused = await client.get(
+        _completion_url(dataset_id, "d" * 129), headers=as_user(OTHER)
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "changed since this page loaded" in refused.json()["detail"]
+
+
 async def test_completion_refuses_when_versions_cannot_be_pinned(
     client, session, users, fake_catalogs
 ) -> None:

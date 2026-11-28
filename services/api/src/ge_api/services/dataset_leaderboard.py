@@ -1163,6 +1163,7 @@ async def dataset_leaderboard(
     missing_limit: int,
     missing_offset: int,
     section: Literal["all", "completed", "progress"] = "all",
+    held_round: DatasetRoundKey | None = None,
 ) -> DatasetLeaderboard:
     """Rank complete rounds; unknown cost/runtime reduce coverage, not eligibility."""
     found = await session.execute(
@@ -1186,6 +1187,11 @@ async def dataset_leaderboard(
     )
     eligible, complete_rounds = relation.eligible, relation.complete
     incomplete_rounds, round_total = relation.incomplete, relation.total
+    held_digests = (
+        await _held_round_digests(session, dataset_id, held_round)
+        if held_round is not None and section != "completed"
+        else []
+    )
     page = (
         sa.select(complete_rounds)
         .order_by(
@@ -1204,16 +1210,9 @@ async def dataset_leaderboard(
         sa.select(sa.func.count()).select_from(incomplete_rounds).scalar_subquery()
     )
     nearest = (
-        sa.select(incomplete_rounds)
-        .order_by(
-            incomplete_rounds.c.covered_tasks.desc(),
-            incomplete_rounds.c.round_number,
-            incomplete_rounds.c.completed_at.desc(),
-            incomplete_rounds.c.config_digest,
-            incomplete_rounds.c.round_pool,
+        _nearest_incomplete(
+            incomplete_rounds, incomplete_offset, held_round, held_digests
         )
-        .limit(1)
-        .offset(incomplete_offset)
         .where(sa.true() if section != "completed" else sa.false())
         .cte("nearest_incomplete_community_round")
     )
@@ -1319,6 +1318,7 @@ async def dataset_leaderboard(
             ),
             nearest.c.completed_at.label("progress_completed_at"),
             nearest.c.score.label("progress_score"),
+            nearest.c.position.label("nearest_position"),
             progress_contributors.c.contributors.label("progress_contributors"),
             missing_tasks.label("progress_missing_tasks"),
             (incomplete_round_total if section != "completed" else sa.literal(0)).label(
@@ -1371,6 +1371,8 @@ async def dataset_leaderboard(
         if row["config_digest"] is not None
     ]
     nearest_incomplete_round = None
+    if result_rows[0]["nearest_position"] is not None:
+        incomplete_offset = int(result_rows[0]["nearest_position"])
     if result_rows[0]["progress_config"] is not None:
         nearest_incomplete_round = progress_read(
             {
@@ -1453,6 +1455,107 @@ def round_row(
         older_version_task_count=row["older_version_task_count"],
         round_id=row.get("round_id"),
         latest_analysis_id=row.get("latest_analysis_id"),
+    )
+
+
+def _incomplete_order(rounds: Any) -> tuple[Any, ...]:
+    """The panel's order of incomplete rounds: most covered first, then earliest."""
+    return (
+        rounds.c.covered_tasks.desc(),
+        rounds.c.round_number,
+        rounds.c.completed_at.desc(),
+        rounds.c.config_digest,
+        rounds.c.round_pool,
+    )
+
+
+async def _held_round_digests(
+    session: AsyncSession, dataset_id: UUID, held: DatasetRoundKey
+) -> list[str]:
+    """The stored digests `progress_configuration` publishes as the held key's digest;
+    matches `eligible` under `community_scope` without repeating `row_number()`."""
+    if held.round_pool != "community":
+        return []
+    scope = community_scope(dataset_id)
+    in_scope = scope.restrict_lineage(
+        sa.select(Trial.trial_id)
+        .select_from(Trial)
+        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+        .where(JobSubmission.kind == HARBOR_RUN_KIND)
+    ).cte("held_scoped_trials")
+    root_agent_job = sa.orm.aliased(JobSubmission, name="held_root_agent_job")
+    eligible_rows = scope.restrict_rounds(
+        sa.select(
+            _round_document(),
+            Trial.evaluation_config_digest.label("config_digest"),
+            scope.slot_task_id.label("slot_task_id"),
+            scope.task_version.label("task_version"),
+        )
+        .select_from(TrialOutcome)
+        .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
+        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+        .join(
+            root_agent_job,
+            root_agent_job.job_id == TrialOutcome.root_agent_job_id,
+        )
+        .where(
+            TrialOutcome.eligible,
+            JobSubmission.purged_at.is_(None),
+            TrialOutcome.trial_id.in_(sa.select(in_scope.c.trial_id)),
+            sa.or_(
+                TrialOutcome.root_trial_id == TrialOutcome.trial_id,
+                TrialOutcome.root_trial_id.in_(sa.select(in_scope.c.trial_id)),
+            ),
+        ),
+        root_agent_job,
+    ).subquery("held_eligible_trials")
+    found = await session.execute(
+        sa.select(eligible_rows.c.config, eligible_rows.c.config_digest)
+        .distinct()
+        .group_by(
+            eligible_rows.c.config_digest,
+            eligible_rows.c.config,
+            eligible_rows.c.slot_task_id,
+            eligible_rows.c.task_version,
+        )
+        .having(sa.func.count() >= held.round_number)
+    )
+    return [
+        digest
+        for config, digest in found.tuples()
+        if progress_configuration(config, digest, [], [], levels=()).digest
+        == held.config_digest
+    ]
+
+
+def _nearest_incomplete(
+    rounds: Any, offset: int, held: DatasetRoundKey | None, digests: list[str]
+) -> sa.Select[Any]:
+    """The incomplete round the card shows and its place: the held round wherever it now
+    sits, else the round at *offset*, ranked in the page statement's one snapshot."""
+    if held is None or not digests:
+        return (
+            sa.select(rounds, sa.literal(offset).label("position"))
+            .order_by(*_incomplete_order(rounds))
+            .limit(1)
+            .offset(offset)
+        )
+    ranked = sa.select(
+        rounds,
+        (sa.func.row_number().over(order_by=_incomplete_order(rounds)) - 1).label(
+            "position"
+        ),
+    ).subquery("ranked_incomplete_round")
+    is_held = sa.and_(
+        ranked.c.config_digest.in_(digests),
+        ranked.c.round_pool == held.round_pool,
+        ranked.c.round_number == held.round_number,
+    )
+    return (
+        sa.select(ranked)
+        .where(sa.or_(is_held, ranked.c.position == offset))
+        .order_by(sa.case((is_held, 0), else_=1), ranked.c.position)
+        .limit(1)
     )
 
 

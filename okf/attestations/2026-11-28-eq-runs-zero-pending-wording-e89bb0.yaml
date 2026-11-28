@@ -1,0 +1,14 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/runs-zero-pending-wording"
+  at: "2026-11-28T04:44:48.942500Z"
+  kind: reread
+  status: pass
+  method: "Read each edited sentence against the code on the base c0a67dde39: web/src/data/run-groups-hooks.ts useRunGroups (viaRest is stored undefined and rows not ZERO_PENDING; returns stored, else the REST query data); web/src/lib/zero-reads.tsx useZeroRowsAnswer settle() (revoked, no client, pending while not connected or incomplete, shown rows kept through a disconnect, no-row and unparseable answers); web/src/lib/zero-connection.ts ZERO_WAIT_DEADLINE_MS 3000 and useZeroPendingDeadline. The rest of each note was not re-read."
+  details: "Reworded the run-group list REST sentence in both notes: REST stays off while the rows are pending until the 3 s deadline, a page already showing rows keeps them, and REST answers at once when the read is revoked or a row will not parse. The old text said REST replaces the page while Zero syncs, which the code does not do."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/runs-zero-pending-wording"
+  at: "2026-11-28T04:44:48.942500Z"
+  kind: reread
+  status: pass
+  method: "Read each edited sentence against the code on the base c0a67dde39: web/src/data/run-groups-hooks.ts useRunGroups (viaRest is stored undefined and rows not ZERO_PENDING; returns stored, else the REST query data); web/src/lib/zero-reads.tsx useZeroRowsAnswer settle() (revoked, no client, pending while not connected or incomplete, shown rows kept through a disconnect, no-row and unparseable answers); web/src/lib/zero-connection.ts ZERO_WAIT_DEADLINE_MS 3000 and useZeroPendingDeadline. The rest of each note was not re-read."
+  details: "Reworded the run-group list REST sentence in both notes: REST stays off while the rows are pending until the 3 s deadline, a page already showing rows keeps them, and REST answers at once when the read is revoked or a row will not parse. The old text said REST replaces the page while Zero syncs, which the code does not do."

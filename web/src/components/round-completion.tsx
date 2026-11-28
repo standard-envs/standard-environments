@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
 import { RunNowToggle } from "@/components/campaign-board/run-now-toggle";
 import { JudgeControls, useJudgeSetup } from "@/components/run-setup";
@@ -244,6 +244,7 @@ function CompleteRoundAction({
   missingTasks,
   runsHref,
   convertible = false,
+  onBusyChange,
 }: {
   target: RoundTarget;
   configuration: RoundConfiguration;
@@ -254,8 +255,17 @@ function CompleteRoundAction({
   /** A Library round, or a published benchmark's Standard row or model group, which may
    *  become a campaign. */
   convertible?: boolean;
+  /** Told when the action starts or stops holding its round (`useHeldRound`). */
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const [state, setState] = useState<CompleteRoundState>({ step: "idle" });
+  // Held from opening the confirm until Cancel or Done, whatever the launch's outcome.
+  const holding = state.step !== "idle";
+  const reportHolding = useEffectEvent((busy: boolean) => onBusyChange?.(busy));
+  useEffect(() => {
+    reportHolding(holding);
+    return () => reportHolding(false);
+  }, [holding]);
   // Which action opened the confirm: its plan, judge and version are the same for both.
   const [mode, setMode] = useState<"complete" | "convert">("complete");
   const converting = convertible && mode === "convert" && isConvertedRound(target) ? target : null;
@@ -398,8 +408,8 @@ function CompleteRoundAction({
       setState({ step: "failed", message: `${errorMessage(error)}${launched}` });
     }
   };
-  /** Close the confirm, dropping any re-plan still answering and the version and
-   * credential picks. */
+  /** Close the confirm or a launch's status, dropping any re-plan still answering and the
+   * version and credential picks. */
   const cancel = () => {
     planRead.current += 1;
     setReplanning(false);
@@ -620,6 +630,9 @@ function CompleteRoundAction({
               Open run group
             </Link>
           ))}
+          <Button size="sm" onClick={cancel}>
+            Done
+          </Button>
         </div>
         {state.regradeFailures.map((failure) => (
           <p key={failure} role="alert" className="text-err">{`Regrade refused for ${failure}`}</p>
@@ -657,6 +670,11 @@ function CompleteRoundAction({
             </>
           ) : null}
         </p>
+      ) : null}
+      {state.step === "refused" || state.step === "failed" ? (
+        <Button size="sm" onClick={cancel}>
+          Done
+        </Button>
       ) : null}
     </div>
   );
@@ -949,24 +967,63 @@ function RoundPager({
   offset,
   total,
   onOffsetChange,
+  heldGone = false,
 }: {
   offset: number;
   total: number;
   onOffsetChange: (offset: number) => void;
+  heldGone?: boolean;
 }) {
+  const prevOffset = heldGone ? Math.min(offset - 1, Math.max(0, total - 1)) : Math.max(0, offset - 1);
+  const nextDisabled = heldGone ? offset >= total : offset + 1 >= total;
+  const nextOffset = heldGone ? offset : offset + 1;
+  const shownOffset = total > 0 ? Math.min(offset, total - 1) : 0;
   return (
     <nav aria-label="Incomplete round pages" className="mt-3 flex items-center justify-end gap-2 text-faint">
       <span>
-        {offset + 1} of {total} incomplete rounds
+        {total === 0 ? "0 incomplete rounds" : `${shownOffset + 1} of ${total} incomplete rounds`}
       </span>
-      <Button size="sm" disabled={offset === 0} onClick={() => onOffsetChange(Math.max(0, offset - 1))}>
+      <Button size="sm" disabled={offset === 0 || total === 0} onClick={() => onOffsetChange(prevOffset)}>
         Previous incomplete round
       </Button>
-      <Button size="sm" disabled={offset + 1 >= total} onClick={() => onOffsetChange(offset + 1)}>
+      <Button size="sm" disabled={nextDisabled} onClick={() => onOffsetChange(nextOffset)}>
         Next incomplete round
       </Button>
     </nav>
   );
+}
+
+/** The round a panel shows while its Complete-round action holds `held` (`onBusyChange`):
+ *  the live copy when a re-read still lists that round, else the copy held at opening. */
+export function heldRound<Round>(rounds: readonly Round[], held: Round | null, identity: (round: Round) => string) {
+  if (held === null) return null;
+  const heldKey = identity(held);
+  const index = rounds.findIndex((round) => identity(round) === heldKey);
+  return { round: rounds[index] ?? held, index };
+}
+
+/** `heldRound` over this panel's own hold, preserving its last live index while held. */
+export function useHeldRound<Round>(rounds: readonly Round[], identity: (round: Round) => string) {
+  const [held, setHeld] = useState<{ round: Round; index: number } | null>(null);
+  const matched = held === null ? null : heldRound(rounds, held.round, identity);
+  if (held !== null && matched !== null && matched.index >= 0 && matched.index !== held.index) {
+    setHeld({ round: matched.round, index: matched.index });
+  }
+  const resolved = matched === null || held === null ? null : {
+    ...matched,
+    vacated: matched.index >= 0 ? matched.index : held.index,
+  };
+  return {
+    held: resolved,
+    /** Hold a round and its current list index, or release. */
+    hold: (round: Round | null, index = 0) => setHeld(round === null ? null : { round, index }),
+  };
+}
+
+/** Keys the action by a Library round's identity: the action stays mounted when its round moves
+ *  and remounts for another round; a round sent with no key is told apart by its position. */
+export function progressActionKey(progress: DatasetLeaderboardProgress, offset: number): string {
+  return JSON.stringify([progress.configuration.digest, progress.roundKey ?? offset]);
 }
 
 /** One public incomplete round: its setup, routes, missing tasks and the action to finish it. */
@@ -977,6 +1034,8 @@ export function IncompleteRoundProgress({
   incompleteRoundOffset,
   onIncompleteOffsetChange,
   onMissingOffsetChange,
+  onBusyChange,
+  heldGone = false,
 }: {
   datasetId: string;
   progress: DatasetLeaderboardProgress;
@@ -984,6 +1043,10 @@ export function IncompleteRoundProgress({
   incompleteRoundOffset: number;
   onIncompleteOffsetChange: (offset: number) => void;
   onMissingOffsetChange: (offset: number) => void;
+  /** Told when the round's action starts or stops holding it (`useHeldRound`). */
+  onBusyChange?: (busy: boolean) => void;
+  /** True when live updates completed or dropped the held round from the server list. */
+  heldGone?: boolean;
 }) {
   const missingCount = progress.missingTaskTotal;
   const configuration = progress.configuration;
@@ -999,7 +1062,8 @@ export function IncompleteRoundProgress({
       </p>
       {progress.scoreSoFar != null ? <p className="mt-1 text-muted">Mean so far {progress.scoreSoFar.toFixed(4)}</p> : null}
       <CompleteRoundAction
-        key={JSON.stringify([configuration.digest, incompleteRoundOffset, progress.roundKey])}
+        key={progressActionKey(progress, incompleteRoundOffset)}
+        onBusyChange={onBusyChange}
         target={{
           kind: "dataset",
           datasetId,
@@ -1034,6 +1098,7 @@ export function IncompleteRoundProgress({
       <RoundPager
         offset={incompleteRoundOffset}
         total={incompleteRoundTotal}
+        heldGone={heldGone}
         onOffsetChange={onIncompleteOffsetChange}
       />
     </section>
@@ -1115,9 +1180,16 @@ export function RowRoundProgress({
   convertible?: boolean;
 }) {
   const [position, setPosition] = useState({ key: "", offset: 0 });
+  const { held, hold } = useHeldRound(rounds, (round) => round.key);
   const roundsKey = rounds.map((round) => round.key).join("|");
-  const offset = position.key === roundsKey ? Math.min(position.offset, Math.max(0, rounds.length - 1)) : 0;
-  const round = rounds[offset];
+  const heldGone = held !== null && held.index < 0;
+  let offset = 0;
+  if (held) {
+    offset = held.vacated;
+  } else if (position.key === roundsKey) {
+    offset = Math.min(position.offset, Math.max(0, rounds.length - 1));
+  }
+  const round = held?.round ?? rounds[offset];
   if (!round) return null;
   const missingCount = round.taskCount - round.coveredTaskCount;
   return (
@@ -1138,6 +1210,16 @@ export function RowRoundProgress({
           missingTaskTotal={missingCount}
           runsHref={runsHref}
           convertible={convertible}
+          onBusyChange={(busy) => {
+            if (busy) {
+              hold(round, offset);
+              return;
+            }
+            if (heldGone && held) {
+              setPosition({ key: roundsKey, offset: Math.min(held.vacated, Math.max(0, rounds.length - 1)) });
+            }
+            hold(null);
+          }}
         />
       ) : null}
       <p className="mt-1 text-faint">{setupLine(round.configuration, round.roundNumber)}</p>
@@ -1148,7 +1230,11 @@ export function RowRoundProgress({
       <RoundPager
         offset={offset}
         total={rounds.length}
-        onOffsetChange={(next) => setPosition({ key: roundsKey, offset: next })}
+        heldGone={heldGone}
+        onOffsetChange={(next) => {
+          hold(null);
+          setPosition({ key: roundsKey, offset: next });
+        }}
       />
     </section>
   );

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -13,6 +14,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import DatasetPipelineDefinition, DatasetPipelineRun
+from ge_api.db.tables.dataset_pipelines import DATASET_PIPELINE_STAGES
 from ge_api.services.dataset_catalog import (
     CatalogCheckoutRefused,
     CatalogPipelineEntry,
@@ -434,6 +436,106 @@ async def test_cancel_service_refuses_missing_and_terminal_runs(session, users) 
     assert caught.value.status == "succeeded"
 
 
+async def _finish_run(session: AsyncSession, run_id: UUID, **values: object) -> None:
+    """Commit a finishing write on the run, as a worker racing the API would."""
+    await session.execute(
+        sa.update(DatasetPipelineRun)
+        .where(DatasetPipelineRun.run_id == run_id)
+        .values(**{"finished_at": sa.func.now(), **values})
+        .execution_options(synchronize_session=False)
+    )
+    await session.commit()
+
+
+async def test_a_cancel_racing_a_finishing_run_leaves_its_result(
+    session, users, monkeypatch
+) -> None:
+    """When cleanup lands between the cancel's read and its write, the cancel is refused
+    as for any finished run, and the run keeps its result."""
+    run = await _started_run(session, users["admin"])
+    real_get = session.get
+
+    async def get_then_finish(entity, ident, **kwargs):
+        """Read the run, then write cleanup's result before the cancel writes."""
+        found = await real_get(entity, ident, **kwargs)
+        await _finish_run(session, ident, status="succeeded", stage="complete")
+        return found
+
+    monkeypatch.setattr(session, "get", get_then_finish)
+
+    with pytest.raises(PipelineRunTerminal) as caught:
+        await request_cancel(
+            session, CancellingWorkflowClient(session=session), run_id=run.run_id
+        )
+
+    assert caught.value.status == "succeeded"
+    await session.refresh(run)
+    assert (run.status, run.stage) == ("succeeded", "complete")
+    assert run.finished_at is not None
+
+
+@pytest.mark.parametrize("finished", [True, False])
+async def test_a_cancel_whose_dispatch_fails_after_the_run_failed_returns_it(
+    session, users, finished
+) -> None:
+    """A run that failed while the cancel was in flight keeps its failure, whether the
+    worker finished it or a failed dispatch left it without `finished_at`."""
+    run = await _started_run(session, users["admin"])
+
+    class FailingThenRefusingClient(CancellingWorkflowClient):
+        """Fails the run, then fails the cancel's dispatch."""
+
+        async def cancel(self, *, workflow_id: str) -> None:
+            """Commit the run's failure, then raise as Temporal would."""
+            await _finish_run(
+                self.session,
+                run.run_id,
+                status="failed",
+                error_code="workflow_dispatch_failed",
+                finished_at=sa.func.now() if finished else None,
+            )
+            raise RuntimeError("temporal unavailable")
+
+    returned = await request_cancel(
+        session, FailingThenRefusingClient(session=session), run_id=run.run_id
+    )
+
+    assert (returned.status, returned.error_code) == (
+        "failed",
+        "workflow_dispatch_failed",
+    )
+
+
+async def test_a_dispatch_failure_after_the_run_finished_leaves_its_result(
+    session, users
+) -> None:
+    """A start whose reply fails after the worker finished the run keeps that result."""
+    entry = _admitted_entry("example/ready", manifest="ready/tasks/dataset.toml")
+    await replace_catalog_snapshot(session, _snapshot(entry))
+    definition = await session.scalar(sa.select(DatasetPipelineDefinition))
+    assert definition is not None
+
+    class FinishingThenFailingClient(RecordingWorkflowClient):
+        """Finishes the run, then fails the start's reply."""
+
+        async def start(self, *, run_id: UUID, **kwargs: object) -> str:
+            """Commit the run's success, then raise as a late Temporal reply would."""
+            await _finish_run(session, run_id, status="succeeded", stage="complete")
+            raise RuntimeError("temporal answered too late")
+
+    with pytest.raises(PipelineWorkflowDispatchFailed):
+        await start_run(
+            session,
+            FinishingThenFailingClient(),
+            definition_id=definition.definition_id,
+            requested_by=users["admin"],
+        )
+
+    run = await session.scalar(sa.select(DatasetPipelineRun))
+    assert run is not None
+    assert (run.status, run.stage, run.error_code) == ("succeeded", "complete", None)
+
+
 async def test_only_admin_can_cancel_an_active_pipeline(
     client, api_app, session, users
 ) -> None:
@@ -580,6 +682,10 @@ async def test_start_route_dispatch_failure_returns_stable_service_error(
     assert run is not None
     assert run.status == "failed"
     assert run.error_code == "workflow_dispatch_failed"
+    with pytest.raises(PipelineRunTerminal):
+        await request_cancel(
+            session, CancellingWorkflowClient(session=session), run_id=run.run_id
+        )
 
 
 async def test_admin_can_list_and_start_a_pipeline_without_host_data_in_dispatch(
@@ -823,3 +929,13 @@ async def test_only_the_owner_starts_a_pipeline_when_identities_are_real(
     assert (dev.status_code, dev.json()["detail"]) == (403, OWNER_KEYS_SPEND_REFUSAL)
     assert owner.status_code == 202, owner.text
     assert len(workflow.starts) == 1
+
+
+def test_the_web_parses_every_stage_the_server_stores() -> None:
+    """Recent runs parses each run's stage with `runStageSchema`, and one stage it lacks
+    fails the whole page, so its list is `DATASET_PIPELINE_STAGES`."""
+    root = Path(__file__).resolve().parents[3]
+    client = (root / "web/src/data/dataset-pipeline-client.ts").read_text()
+    block = re.search(r"const runStageSchema = z\.enum\(\[(.*?)\]\);", client, re.S)
+    assert block is not None, "runStageSchema moved"
+    assert tuple(re.findall(r'"(\w+)"', block.group(1))) == DATASET_PIPELINE_STAGES

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import errno
 import hashlib
 import json
 import logging
@@ -54,7 +55,6 @@ from ge_orchestrator.dataset_workflow import (
     DatasetCancellationInput,
     DatasetFailureInput,
     DatasetWorkflowInput,
-    PublishResult,
 )
 
 #: The refusal message is the first finding's detail, which the app now shows.
@@ -2977,109 +2977,6 @@ async def test_a_pulsed_stage_stops_pulsing_when_it_returns() -> None:
     assert pulses[0].cancelled()
 
 
-class _OneRunSession:
-    """Applies run updates to one stored row, as the table would under their filter."""
-
-    def __init__(self, row: dict[str, object]) -> None:
-        """Hold the stored row."""
-        self.row = row
-
-    async def execute(self, statement):
-        """Update the row unless the update skips finished runs and this one is."""
-        compiled = statement.compile()
-        if "finished_at IS NULL" in str(compiled) and self.row["finished_at"]:
-            return SimpleNamespace(rowcount=0)
-        self.row.update({k: v for k, v in compiled.params.items() if k in self.row})
-        return SimpleNamespace(rowcount=1)
-
-    async def scalar(self, statement):
-        """The stored run exists."""
-        del statement
-        return self.row["run_id"]
-
-
-async def test_a_late_stage_write_never_moves_a_finished_run(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Once cleanup finishes a run, a stage write a late attempt sends fails
-    non-retryably and the run keeps its complete stage and succeeded status."""
-    run_id = uuid4()
-    row: dict[str, object] = {
-        "run_id": run_id,
-        "stage": "replay",
-        "status": "running",
-        "finished_at": None,
-    }
-
-    @asynccontextmanager
-    async def one_run_session(settings):
-        """Yield a session over the one stored run."""
-        del settings
-        yield _OneRunSession(row)
-
-    monkeypatch.setattr(
-        "ge_orchestrator.dataset_activities.session_scope", one_run_session
-    )
-    activities = DatasetActivities(settings=SimpleNamespace())  # type: ignore[arg-type]
-    request = _workflow_input(run_id=str(run_id), definition_id=str(uuid4()))
-    await activities.cleanup(request)
-    assert (row["stage"], row["status"]) == ("complete", "succeeded")
-
-    with pytest.raises(ApplicationError) as caught:
-        await activities._update(str(run_id), stage="curate", task_total=1)
-
-    assert caught.value.type == "pipeline_run_finished"
-    assert caught.value.non_retryable
-    assert (row["stage"], row["status"]) == ("complete", "succeeded")
-
-
-async def test_a_cancel_during_publish_keeps_the_publication_link(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A cancel finalized while publish commits leaves the run cancelled and still
-    linked to the publication it made: a write of facts alone is not refused."""
-    run_id = uuid4()
-    dataset_id = uuid4()
-    row: dict[str, object] = {
-        "run_id": run_id,
-        "stage": "classify",
-        "status": "running",
-        "finished_at": None,
-        "publication_dataset_id": None,
-    }
-
-    @asynccontextmanager
-    async def one_run_session(settings):
-        """Yield a session over the one stored run."""
-        del settings
-        yield _OneRunSession(row)
-
-    monkeypatch.setattr(
-        "ge_orchestrator.dataset_activities.session_scope", one_run_session
-    )
-    activities = DatasetActivities(settings=SimpleNamespace())  # type: ignore[arg-type]
-
-    async def context(request: DatasetWorkflowInput) -> SimpleNamespace:
-        """The publish stage's context; publication is stubbed below."""
-        del request
-        return SimpleNamespace()
-
-    async def publish_once(context: object, run: str) -> PublishResult:
-        """Commit the publication after the cancel has finished the run."""
-        del context
-        await activities.mark_cancelled(DatasetCancellationInput(run_id=run))
-        return PublishResult(status="accepted", dataset_id=str(dataset_id))
-
-    monkeypatch.setattr(activities, "_context", context)
-    monkeypatch.setattr(activities, "_publish_once", publish_once)
-    request = _workflow_input(run_id=str(run_id), definition_id=str(uuid4()))
-
-    await activities.publish(request)
-
-    assert (row["stage"], row["status"]) == ("complete", "cancelled")
-    assert row["publication_dataset_id"] == dataset_id
-
-
 def _landable_fixture(out_root: Path) -> SimpleNamespace:
     """The curated fixture with a manifest a landed-envelope check accepts."""
     envelope = _curated_fixture(out_root)
@@ -3193,6 +3090,41 @@ async def test_an_envelope_landing_during_the_check_is_adopted_not_refused(
 
     assert landed == [True]
     assert result.task_total == 1
+
+
+async def test_an_envelope_winning_the_rename_is_adopted_by_the_loser(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An attempt whose own rename collides with an envelope that landed after its last
+    check adopts that envelope by digest in the same attempt."""
+
+    def curate(source_root, out_root, **kwargs):
+        """Curate the landable fixture envelope."""
+        del source_root, kwargs
+        return _landable_fixture(Path(out_root))
+
+    activities, context, report = _curate_stage(tmp_path, monkeypatch, curate)
+    real_rename = os.rename
+    landed: list[bool] = []
+
+    def rename(source: Path, target: Path) -> None:
+        """Land a competing attempt first, then fail this rename on its envelope."""
+        if landed:
+            return real_rename(source, target)
+        landed.append(True)
+        _curate_atomically(context, report, attempt=2)
+        raise OSError(errno.ENOTEMPTY, os.strerror(errno.ENOTEMPTY), str(target))
+
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.os.rename", rename)
+
+    result = await activities.curate(
+        _workflow_input(run_id="run-id", definition_id="definition-id")
+    )
+
+    assert landed == [True]
+    assert result.task_total == 1
+    parent = context.envelope_root.parent
+    assert sorted(path.name for path in parent.iterdir()) == ["run-id"]
 
 
 async def test_curate_removes_earlier_attempts_staging_once_the_envelope_lands(

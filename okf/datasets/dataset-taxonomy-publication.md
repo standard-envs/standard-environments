@@ -565,7 +565,17 @@ anyone's comparable runs fill the same round, and each round lists its
 contributors with their task counts. For every viewer, visitors included, the
 response also counts the rounds that remain completable by fresh launches and
 returns the requested `incomplete_offset` entry, ordered by highest coverage and
-then earliest reachable round. A non-public missing task, or one this viewer
+then earliest reachable round. Since 2026-11-27 a read that also sends a round key
+(`config_digest`, `round_pool` and `round_number`; sending only part of it, a lone `config_digest`
+included, is a 422) returns that round at its current `incomplete_round_offset` while it is still
+incomplete, else the `incomplete_offset` entry. The key carries the published digest. A first
+statement finds the stored digests that publish as it (`_held_round_digests`), and no later score
+changes them. The page statement then picks that round and its place among the incomplete rounds
+in its own snapshot (`_nearest_incomplete`), so a score committed between the two statements
+cannot answer another round. A read with no key makes the same single statement as before.
+Completion planning still takes `config_digest` alone as the configuration at the panel's
+position. Neither route limits the digest's length. A digest naming no round reads as no key
+here, and completion refuses it as a round that moved. A non-public missing task, or one this viewer
 cannot open, excludes the candidate for that viewer, while a failed or invalid
 attempt leaves that task missing and does not consume a scored-round ordinal.
 The progress projection includes the coarse agent and judge credential routes and
@@ -638,8 +648,10 @@ model that differ only in those values would otherwise read alike.
 (signed-in only) returns the run-group requests that run every task the round at that
 panel position still misses with its exact configuration
 (`services/round_completion.py`). A source trial with a recorded agent failure is rerun,
-not regraded, even if it retained an output. `config_digest` is the digest the panel showed, and a
-mismatch is refused as a moved round. The Library panel sends the public configuration
+not regraded, even if it retained an output. `config_digest` is the digest the panel showed; when an incomplete round sits at that position, a
+mismatch (including a digest that names no round) is refused as a moved round with 409 and "the
+incomplete rounds changed since this page loaded; refresh and retry", and when none sits there
+it is refused with 409 and "this round is complete or no longer offered; refresh the leaderboard". The Library panel sends the public configuration
 digest, pool and round number it received. The server resolves the stored digest without
 publishing it for Studio load settings. Completion and campaign conversion ask for a
 refresh if the displayed key changed. Pool and number narrow the match when rounds
@@ -728,6 +740,16 @@ Standard rows) lists its one source version, while a pooled model-group round li
 version the group admits for the model, newest first, and `harness_version` is the planned one.
 The panel moved to `web/src/components/round-completion.tsx` unchanged; since 2026-11-06 its
 confirm has no spend-limit field (the per-run spend limit was removed).
+Since 2026-11-27 Complete this round holds its round from opening the confirm until Cancel, or
+Done beside a launch's result, whether it launched, was refused or failed. While it is held,
+the card's progress reads send the round's key, so a `leaderboard:<dataset>` re-read that puts
+another round first answers the held round at its new place: its launch plans at that offset
+and its missing-task pager pages it. The action is keyed by the round's digest and key
+(`progressActionKey`), so a move does not remount it; once the round is no longer incomplete the
+card shows the copy held at opening (`heldRound`). The card skips its offset reconcile while the
+round is held, and after release until the unheld page's own read answers, because the held page
+shown in its place (`progressPlaceholder`) carries the held round's offset.
+Paging to another incomplete round releases it.
 A dataset card's Model groups view (`Yours` and `Public`) offers its groups' rounds the same
 way (`okf/datasets/custom-benchmarks.md`, "Complete this round"). A task the caller's own completion
 is still running is left out only of a round that completion fills (an exact row's CLI, version,

@@ -147,6 +147,33 @@ it("offers Complete this round for a partly covered round on the current revisio
   await waitFor(() => expect(screen.queryByRole("region", { name: "Incomplete benchmark round" })).not.toBeInTheDocument());
 });
 
+it("drops a held round's confirm when the viewer switches the comparison group", /** Review (#2901): a round held under one group never launches under another, even when that group's page is already read. */ async () => {
+  const group = { group_id: ID, name: "Group 1", legacy: false, task_ids: [ID], run_group_ids: null, task_version_from: 1, task_version_to: 3, harness_versions: { codex: ["1.0"] }, task_versions: "combine", harnesses: "combine", harness_version_mode: "combine" };
+  mount((url) => {
+    if (/\/groups(?:\/summary)?$/.test(url)) return { version: "groups", archived: false, groups: [group, { ...group, group_id: SECOND, name: "Group 2" }], tasks: [], run_groups: [], task_versions: [1, 2, 3], harness_versions: { codex: ["1.0"] } };
+    if (url.includes("/completion")) return { progress: { missing_task_total: 9 }, requests: [{}] };
+    // Each page names the group it was read for, as the API's does.
+    const groupId = new URL(url, "http://localhost").searchParams.get("group_id");
+    return groupId === SECOND ? page({ group_id: SECOND, items: [row({ next_round_covered_tasks: 6 })] }) : page({ group_id: groupId });
+  });
+  const round = () => screen.findByRole("region", { name: "Incomplete benchmark round" });
+  const select = await screen.findByLabelText<HTMLSelectElement>("Leaderboard group");
+  const first = select.value;
+  expect(await round()).toHaveTextContent("1/10 tasks complete · 9 remaining");
+  fireEvent.change(select, { target: { value: SECOND } });
+  await waitFor(async () => expect(await round()).toHaveTextContent("6/10 tasks complete · 4 remaining"));
+  fireEvent.change(select, { target: { value: first } });
+  await waitFor(async () => expect(await round()).toHaveTextContent("1/10 tasks complete · 9 remaining"));
+  fireEvent.click(within(await round()).getByRole("button", { name: "Complete this round (9 tasks)" }));
+  await screen.findByRole("group", { name: "Confirm round completion" });
+
+  fireEvent.change(select, { target: { value: SECOND } });
+
+  await waitFor(async () => expect(await round()).toHaveTextContent("6/10 tasks complete · 4 remaining"));
+  expect(screen.queryByRole("group", { name: "Confirm round completion" })).not.toBeInTheDocument();
+  window.history.replaceState(null, "", "/");
+});
+
 it("shows a reader who cannot run the benchmark its round without Complete this round", /** Review 1444: a view-only share or an archived benchmark cannot launch it. */ async () => {
   mount(undefined, false);
   const round = await screen.findByRole("region", { name: "Incomplete benchmark round" });

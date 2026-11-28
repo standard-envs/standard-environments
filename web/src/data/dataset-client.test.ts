@@ -942,6 +942,19 @@ describe("fetchDatasetLeaderboard", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("sends a held round's whole key with a progress read", /** The server reads a held round only when its digest, pool and number all arrive. */ async () => {
+    const fetch = vi.fn().mockResolvedValue(json({ items: [], total: 0, limit: 20, offset: 0,
+      task_count: 240, dataset_id: "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11", nearest_incomplete_round: null }));
+    vi.stubGlobal("fetch", fetch);
+    await fetchDatasetLeaderboard("6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11", undefined, {
+      section: "progress", incompleteOffset: 1,
+      heldRound: { config_digest: "sha256:abc", round_pool: "community", round_number: 3 },
+    });
+    expect(fetch.mock.calls[0]?.[0]).toContain("config_digest=sha256%3Aabc");
+    expect(fetch.mock.calls[0]?.[0]).toContain("round_pool=community");
+    expect(fetch.mock.calls[0]?.[0]).toContain("round_number=3");
+  });
+
   it("returns undefined without fetching for the derived corpus", async () => {
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);

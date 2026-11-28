@@ -349,6 +349,18 @@ def test_runs_guide_names_every_get_runs_parameter():
         assert parameter in named
 
 
+def test_benchmarks_guide_says_what_releases_a_held_round():
+    """Complete this round keeps its round until Cancel or Done, whatever the launch's
+    outcome, and a switch of audience or group releases it, as the panels do."""
+    held = _inline(_block("benchmarks", "benchmarks-open-a-benchmark-p")["content"])
+    assert "Its launch and missing-task pages stay on that round" in held
+    assert (
+        "until you press Cancel, or Done beside the launch's result, whether it "
+        "launched, was refused or failed"
+    ) in held
+    assert "switching the model group audience or the comparison group" in held
+
+
 def test_analyze_guide_says_where_a_finished_report_opens():
     """SE Analyze describes opening, dismissal and file selection."""
     where = _inline(_block("analyze", "analyze-se-analyze-where")["content"])

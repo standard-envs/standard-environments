@@ -278,6 +278,8 @@ export interface DatasetLeaderboardQuery {
   readonly incompleteOffset?: number;
   readonly missingLimit?: number;
   readonly missingOffset?: number;
+  /** A held round, read at its current place while it is still incomplete. */
+  readonly heldRound?: DatasetRoundKey;
 }
 
 /** `UNKNOWN` is a real wire value meaning "no license was found," not a license. */
@@ -744,6 +746,11 @@ export async function fetchDatasetLeaderboard(
     missing_offset: String(query.missingOffset ?? 0),
   });
   if (query.section) params.set("section", query.section);
+  if (query.heldRound) {
+    params.set("config_digest", query.heldRound.config_digest);
+    params.set("round_pool", query.heldRound.round_pool);
+    params.set("round_number", String(query.heldRound.round_number));
+  }
   return readDatasetLeaderboard(`/datasets/${encodeURIComponent(datasetId)}/leaderboard?${params}`, signal);
 }
 

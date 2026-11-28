@@ -15,7 +15,7 @@ import { useMemo, useState, useSyncExternalStore } from "react";
 import { BenchmarkSections } from "@/components/benchmark-sections";
 import { FourRowScroll } from "@/components/four-row-scroll";
 import { AnalyzeButton } from "@/components/analyze-control";
-import { IncompleteRoundProgress, contributorsText } from "@/components/round-completion";
+import { IncompleteRoundProgress, contributorsText, heldRound, progressActionKey } from "@/components/round-completion";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -23,6 +23,7 @@ import { WorkspaceHeader } from "@/components/workspace-header";
 import {
   DERIVED_CORPUS_ID,
   knownLicense,
+  type DatasetLeaderboardProgress,
   type DatasetSummary,
 } from "@/data/dataset-client";
 import {
@@ -270,12 +271,22 @@ function BenchmarkLeaderboard({ datasetId }: { datasetId: string }) {
   );
 }
 
+/** The incomplete round the card shows, at its place among the incomplete rounds. */
+interface ShownRound {
+  readonly progress: DatasetLeaderboardProgress;
+  readonly offset: number;
+  readonly total: number;
+}
+
+/** A Library benchmark's completed rounds and its incomplete-round card, which keeps a held round wherever a re-read puts it. */
 function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const { identity } = useIdentity();
   const canAnalyze = capabilitiesFor(identity).canWrite;
   const [incompleteOffset, setIncompleteOffset] = useState(0);
   const [missingOffset, setMissingOffset] = useState(0);
   const [incompleteRoundKey, setIncompleteRoundKey] = useState<string | null>(null);
+  // The round a Complete-round action holds; reads send its key, so a reorder still finds it.
+  const [heldCopy, hold] = useState<ShownRound | null>(null);
   const missingPageSize = 20;
   const leaderboard = useDatasetLeaderboard(datasetId, identity.userId, true, {
     limit: 500,
@@ -283,12 +294,21 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
     incompleteOffset,
     missingLimit: missingPageSize,
     missingOffset,
+    ...(heldCopy?.progress.roundKey ? { heldRound: heldCopy.progress.roundKey } : {}),
   }, true);
   const page = leaderboard.data;
+  const live: ShownRound[] = page?.nearestIncompleteRound
+    ? [{ progress: page.nearestIncompleteRound, offset: page.incompleteRoundOffset, total: page.incompleteRoundTotal }]
+    : [];
+  const held = heldRound(live, heldCopy, (entry) => progressActionKey(entry.progress, entry.offset));
+  const heldGone = held !== null && held.index < 0;
+  const shownRound = held?.round ?? live[0];
   const returnedRoundKey = page?.nearestIncompleteRound
     ? `${page.nearestIncompleteRound.configuration.digest}:${page.nearestIncompleteRound.roundNumber}`
     : null;
-  if (page && !leaderboard.progressPending && !leaderboard.progressError) {
+  // Skipped while a round is held, and after release until the unheld page's own read answers,
+  // since the held page in its place carries the held round's offset.
+  if (page && !held && !leaderboard.progressPending && !leaderboard.progressPlaceholder && !leaderboard.progressError) {
     const offsetChanged = page.incompleteRoundOffset !== incompleteOffset;
     const roundChanged = incompleteRoundKey !== null && returnedRoundKey !== incompleteRoundKey;
     const progress = page.nearestIncompleteRound;
@@ -393,17 +413,20 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
       </section>
       {leaderboard.progressPending && <p role="status">Loading round progress…</p>}
       {leaderboard.progressError && <p role="status">Could not refresh round progress. <button onClick={() => void leaderboard.refreshProgress()}>Retry progress</button></p>}
-      {page.nearestIncompleteRound ? (
+      {shownRound ? (
         <IncompleteRoundProgress
           datasetId={datasetId}
-          progress={page.nearestIncompleteRound}
-          incompleteRoundTotal={page.incompleteRoundTotal}
-          incompleteRoundOffset={page.incompleteRoundOffset}
+          progress={shownRound.progress}
+          incompleteRoundTotal={heldGone ? page.incompleteRoundTotal : shownRound.total}
+          incompleteRoundOffset={heldGone ? incompleteOffset : shownRound.offset}
+          heldGone={heldGone}
           onIncompleteOffsetChange={(nextOffset) => {
+            hold(null);
             setIncompleteOffset(nextOffset);
             setMissingOffset(0);
           }}
           onMissingOffsetChange={setMissingOffset}
+          onBusyChange={(busy) => hold(busy ? shownRound : null)}
         />
       ) : null}
     </>
