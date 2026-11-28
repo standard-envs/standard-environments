@@ -195,3 +195,37 @@ async def test_owner_batch_with_trialless_job_still_checks_job_visibility(
         assert len(statements) == 2
     finally:
         sa.event.remove(engine, "before_cursor_execute", count)
+
+
+async def test_owner_batch_with_foreign_private_trialless_job_is_withheld(
+    session, users
+):
+    """An owner group holding a foreign owner_only trial-less job is withheld."""
+    from test_custom_benchmark_rounds_api import STRANGER
+
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _group(session, benchmark, tasks)
+    foreign_job = JobSubmission(
+        job_id=uuid.uuid4(),
+        kind="harbor_run",
+        submitted_by=STRANGER,
+        task_id=tasks[0].task_id,
+        status=RunStatus.RUNNING,
+        harbor_job_config={"owner_only": True},
+    )
+    session.add(foreign_job)
+    await session.flush()
+    session.add(
+        RunGroupJob(
+            group_id=group.group_id, task_id=tasks[0].task_id, job_id=foreign_job.job_id
+        )
+    )
+    await _slots(session, group, tasks[0], foreign_job, 1)
+    await session.flush()
+
+    reads = await read_run_groups(
+        session, [group.group_id], Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    )
+    assert [(read.trial_data_visible, read.retained_metrics) for read in reads] == [
+        (False, None)
+    ]

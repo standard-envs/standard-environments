@@ -295,7 +295,7 @@ it("keeps a controller's visible detail on screen during a plain live refetch", 
   expect(screen.getByRole("button", { name: "Pause group" })).toBeVisible();
 });
 
-it("Finding 7 (1 & 4): drops cached pre-flip detail and starts a fresh fetch even with no live change event", async () => {
+it("drops cached pre-flip detail and starts a fresh fetch even with no live change event", async () => {
   installFakeEventSource();
   let currentRows = [zeroSummary({ submitted_by: OTHER })];
   vi.spyOn(zeroReads, "useZeroRunGroupList").mockImplementation(() => currentRows);
@@ -331,7 +331,7 @@ it("Finding 7 (1 & 4): drops cached pre-flip detail and starts a fresh fetch eve
   expect(resolveSecondFetch).toBeTypeOf("function");
 });
 
-it("Finding 7 (2): private-trial owner reader sees detail once post-flip fetch returns visible", async () => {
+it("private-trial owner reader sees detail once post-flip fetch returns visible", async () => {
   installFakeEventSource();
   let currentRows = [zeroSummary({ submitted_by: OTHER })];
   vi.spyOn(zeroReads, "useZeroRunGroupList").mockImplementation(() => currentRows);
@@ -376,7 +376,7 @@ it("Finding 7 (2): private-trial owner reader sees detail once post-flip fetch r
   expect(await screen.findByText("execution lineage")).toBeVisible();
 });
 
-it("Finding 7 (3): refused non-controller reader sees nothing when post-flip fetch is withheld, and ignores late pre-flip response", async () => {
+it("refused non-controller reader sees nothing when post-flip fetch is withheld, and ignores late pre-flip response", async () => {
   installFakeEventSource();
   let currentRows = [zeroSummary({ submitted_by: OTHER })];
   vi.spyOn(zeroReads, "useZeroRunGroupList").mockImplementation(() => currentRows);
@@ -422,7 +422,7 @@ it("Finding 7 (3): refused non-controller reader sees nothing when post-flip fet
   expect(fetch.mock.calls.filter(([input]) => String(input).includes("/retry-state") || String(input).includes("/lineage"))).toHaveLength(0);
 });
 
-it("Findings 1 & 9: owner with purged failed job and queued job sees Pause, Cancel, loading and error states", async () => {
+it("owner with purged failed job and queued job sees Pause, Cancel, loading and error states", async () => {
   let resolveDetail: ((r: Response) => void) | undefined;
   let failDetail = false;
   const fetch = vi.fn((input: RequestInfo | URL) => {
@@ -449,12 +449,12 @@ it("Findings 1 & 9: owner with purged failed job and queued job sees Pause, Canc
   details.open = true;
   fireEvent(details, new Event("toggle"));
 
-  // Finding 9: REST-listed withheld controller shows loading while detail pends.
+  // REST-listed withheld controller shows loading while detail pends.
   expect(await screen.findByText("Loading the group's jobs…")).toBeVisible();
-  // Finding 1: Pause and Cancel appear from mayControl + active_count even while trial_data_visible is false.
+  // Pause and Cancel appear from mayControl + active_count even while trial_data_visible is false.
   expect(await screen.findByRole("button", { name: "Pause group" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Cancel group" })).toBeVisible();
-  // Finding 3: lineage and Analyze show when /lineage returns trial_data_visible: true.
+  // Lineage and Analyze show when /lineage returns trial_data_visible: true.
   expect(await screen.findByText("execution lineage")).toBeVisible();
 
   await act(async () => {
@@ -468,7 +468,7 @@ it("Findings 1 & 9: owner with purged failed job and queued job sees Pause, Canc
   expect(screen.getByRole("button", { name: "Pause group" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Cancel group" })).toBeVisible();
 
-  // Finding 9 error state: REST-listed controller shows detail error alert on 503.
+  // REST-listed controller shows detail error alert on 503.
   failDetail = true;
   cleanup();
   renderTable();
@@ -478,7 +478,7 @@ it("Findings 1 & 9: owner with purged failed job and queued job sees Pause, Canc
   expect(await screen.findByText(/detail down|HTTP 503/)).toBeVisible();
 });
 
-it("Finding 3 & 6: controller with withheld detail enables retry-state/lineage, renders refusal as nothing, shows real errors, and keeps run_group live", async () => {
+it("controller with withheld detail enables retry-state/lineage, renders refusal as nothing, shows real errors, and keeps run_group live", async () => {
   installFakeEventSource();
   vi.spyOn(zeroReads, "useZeroRunGroupList").mockReturnValue([withheldSummary()]);
   let lineageStatus = 200;
@@ -521,7 +521,7 @@ it("Finding 3 & 6: controller with withheld detail enables retry-state/lineage, 
   const { Wrapper } = liveWrapper();
   render(<Wrapper><RunGroupsTable devUserId={VIEWER} source={SOURCE} initialGroupId={GROUP_ID} /></Wrapper>);
 
-  // Finding 6: withheld REST row stays subscribed on run_group:<id>.
+  // Withheld REST row stays subscribed on run_group:<id>.
   await waitFor(() => expect(streamSubjects()).toContain(SUBJECT));
   // Retry actions still render from retry-state even though group is withheld.
   expect(await screen.findByRole("button", { name: "Retry failed" })).toBeVisible();

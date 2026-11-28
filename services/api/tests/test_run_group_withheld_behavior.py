@@ -442,3 +442,47 @@ async def test_analyze_refuses_owner_group_holding_foreign_private_trial(
 
     assert responses == {}
     publish.assert_not_awaited()
+
+
+async def test_analyze_aborts_when_second_lineage_page_is_withheld(
+    session, users, api_app, monkeypatch
+) -> None:
+    """A withheld page mid-lineage aborts record_inputs before publishing any inputs."""
+    _, group, task = await _public_benchmark(session, attempts=2)
+    await _shared_job(session, group, task, rewards=(0.8, 0.9), voids=0)
+    await session.flush()
+
+    async def no_lane_outputs(job, phase: str):
+        """Abort must happen before opening any lane storage."""
+        return None
+
+    reads = _reads(api_app, no_lane_outputs)
+    publish = AsyncMock(wraps=reads.services.storage.put_bytes)
+    monkeypatch.setattr(reads.services.storage, "put_bytes", publish)
+    monkeypatch.setattr(plugin_inputs, "_LINEAGE_PAGE", 1)
+    real_lineage = plugin_inputs.list_run_group_lineage
+    calls = 0
+
+    async def second_page_withheld(p, s, settings, group_id, limit, cursor):
+        """Return page 1 as readable and mark the second page withheld."""
+        nonlocal calls
+        calls += 1
+        page = await real_lineage(p, s, settings, group_id, limit, cursor)
+        if calls == 1:
+            assert page.trial_data_visible is True and page.next_cursor is not None
+            return page
+        return page.model_copy(update={"trial_data_visible": False})
+
+    monkeypatch.setattr(plugin_inputs, "list_run_group_lineage", second_page_withheld)
+    owner = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+    target = AnalysisTargetSpec(kind=AnalysisTarget.RUN_GROUP, group_id=group.group_id)
+    responses: dict = {}
+
+    with pytest.raises(ValueError, match="has withheld trial data"):
+        await plugin_inputs.record_inputs(
+            session, reads, owner, target, RUN_ANALYSIS, seen=responses
+        )
+
+    assert calls == 2
+    assert f"/run-groups/{group.group_id}/lineage" not in responses
+    publish.assert_not_awaited()

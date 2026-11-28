@@ -318,6 +318,8 @@ function GroupRow({
   const [lineagePageIndex, setLineagePageIndex] = useState(0);
   // Replica rows carry no children; a controller can also open a withheld REST list row.
   const needsDetail = Boolean(listed.summaryFacts) || (mayControl && !listed.trialDataVisible);
+  // Pre-flip controller detail was loaded while allowed and predates any foreign regrade, so
+  // keeping it during an ordinary or post-flip refetch exposes nothing of the private trial.
   const nonControllerWithheld = !mayControl && !listed.trialDataVisible;
   const [withheldFetchKey, setWithheldFetchKey] = useState<string | null>(null);
   const currentWithheldKey =

@@ -226,11 +226,6 @@ def _lineage_checked(api: FetchApi, group_id: str) -> tuple[list[dict[str, Any]]
             return rows, all_marked_visible
 
 
-def lineage(api: FetchApi, group_id: str) -> list[dict[str, Any]]:
-    """Read every lineage page or refuse a group whose trial data is withheld."""
-    return _lineage_checked(api, group_id)[0]
-
-
 def outcome_of(trial: dict[str, Any] | None, job_status: str | None = None) -> str:
     """Prefer authoritative failures, then valid grades; missing grades remain ungraded."""
     if (
