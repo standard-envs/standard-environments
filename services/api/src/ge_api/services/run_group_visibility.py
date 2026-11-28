@@ -382,10 +382,13 @@ def group_list_trial_data_query(
 def group_trial_evidence_readable_to(
     principal: Principal, group: Any = RunGroup
 ) -> sa.ColumnElement[bool]:
-    """`group_trial_data_readable_to` without its purge filter, for a report published
-    over the group: a private input hides it, a later purge does not."""
-    return _group_inputs_readable(
-        group, trial_readable_to(principal), job_visible_to(principal)
+    """Report read check: unlike `group_trial_data_readable_to` for live trial data,
+    a group's submitter keeps reading reports on their group (purges hide none)."""
+    return sa.or_(
+        group.submitted_by == principal.user_id,
+        _group_inputs_readable(
+            group, trial_readable_to(principal), job_visible_to(principal)
+        ),
     )
 
 
