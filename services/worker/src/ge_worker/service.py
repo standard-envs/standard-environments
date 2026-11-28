@@ -881,7 +881,7 @@ def _deadline_now() -> datetime:
 
 def _preparation_due(job: JobSubmission) -> datetime | None:
     """When a running row's runner-image wait expires, or an earlier time it already
-    waits for; None for a VM slot wait or a spent deadline, so no past time wakes it."""
+    waits for; None for a VM slot wait or a deadline spent when the look began."""
     if job.wait_reason != "runner_image" or job.runner_image_started_at is None:
         return None
     now = _deadline_now()
@@ -7387,6 +7387,11 @@ class JobService:
                 await session.commit()
                 return
             row.due_at = handle.next_look_at or _preparation_due(row)
+            # Review note: not `due_at <= now`. A pending Batch cancel names its spent
+            # ceiling on every look, so each look would ask for the next, a busy loop.
+            # A deadline passes during one look at most, so this asks once for it.
+            if row.due_at and _deadline_now() <= row.due_at <= datetime.now(UTC):
+                wake_dispatcher_on_commit(session.sync_session)
             released = row.placement_held_at is not None and not handle.placement_held
             if handle.placement_held:
                 row.placement_held_at = row.placement_held_at or datetime.now(UTC)

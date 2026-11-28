@@ -1069,15 +1069,19 @@ lane whose `wait_reason` is `runner_image` gets `due_at` at `runner_image_starte
 the row. One look judges that deadline once, against the time it began
 (`service._deadline_now`): a look that straddles it still writes it as `due_at`, and the
 next look fails the preparation. A look that begins after it writes none, and a row waiting
-for a VM slot gets none. `RunHandle.placement_held` marks a phase holding no live Batch
-job, waiting for capacity or a runner image, including a zone hop that still carries
-its ended job's name until the next job exists; no event can wake such a phase, so the
-five-minute `local-recovery` reconcile retries one oldest held row per run group through
-`held_heads`. The 10 s batch status sweep did that until its schedule was removed. Capacity
-freed outside this system now reaches a held head within 300 s. A held sibling that places
-(`_arm_poll`) or ends (`finish`: cancelled, failed or out of hold time) still wakes it at
-once (`_wake_next_held`). The ended row's group is read from its execution, so a retry that
-has already taken its slot does not stop the wake.
+for a VM slot gets none. A look whose due time passes before its commit asks for a
+dispatcher pass (`_arm_poll`), so the next look follows at once. A due time already past
+when the look began, such as a spent budget while a Batch cancel is pending, asks for no
+pass; the next pass picks it up, at latest on the 30 s `dispatcher-wake` row.
+`RunHandle.placement_held` marks a phase holding no live Batch job, waiting for capacity or
+a runner image, including a zone hop that still carries its ended job's name until the next
+job exists; no event can wake such a phase, so the five-minute `local-recovery` reconcile
+retries one oldest held row per run group through `held_heads`. The 10 s batch status sweep
+did that until its schedule was removed. Capacity freed outside this system now reaches a
+held head within 300 s. A held sibling that places (`_arm_poll`) or ends (`finish`:
+cancelled, failed or out of hold time) still wakes it at once (`_wake_next_held`). The ended
+row's group is read from its execution, so a retry that has already taken its slot does not
+stop the wake.
 `PhaseRecord.events_seen` counts the status events `_merge_view` has read.
 `batch_views(external_refs)` reads the job each running handle names, by name and
 concurrently. `batch_look(external_ref, views)` then reports a job whose view shows events

@@ -8,14 +8,14 @@ from unittest.mock import AsyncMock
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from test_look_at import DEPLOYMENT, _activities, _Client
+from test_look_at import DEPLOYMENT, _activities, _Client, _passes
 from test_runner_preparation_vm_slot import _service
 
 from ge_api.db.tables import JobSubmission
 from ge_api.services.jobs import request_job_cancellation
 from ge_api.services.runner_handles import PostgresHandleStore
 from ge_api.testing import HANG_GUARD_S
-from ge_core.gcp_batch.handle import GcpBatchHandle
+from ge_core.gcp_batch.handle import BatchPhase, GcpBatchHandle
 from ge_core.gcp_batch.testing import Harness
 from ge_core.ports.runner import RunHandle, RunStatus
 from ge_core.runner_images import (
@@ -271,7 +271,8 @@ async def test_a_held_phase_boundary_is_due_at_its_preparation_deadline(
 async def test_a_look_that_straddles_its_preparation_deadline_still_fails_at_it(
     isolated_engine, tmp_path
 ):
-    """A deadline passing mid-look stays the due time, and the next look fails it."""
+    """A deadline that passes mid-look is stored as the due time and asks for a pass,
+    whose look fails the run."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     async with factory() as session:
         row = await store.enqueue(session, harbor_job_config={}, environment="gcpbatch")
@@ -313,14 +314,22 @@ async def test_a_look_that_straddles_its_preparation_deadline_still_fails_at_it(
         row.external_ref = held.external_ref
         row.runner_image_started_at = started
         await session.commit()
+        # No stored look or due time, so no dispatcher timer waits for this deadline.
+        await session.execute(sa.update(JobSubmission).values(look_at=None))
+        await session.commit()
 
-    assert await service.poll_once(job_id, "owner", arm=True)
+    async with _passes() as asked:
+        assert await service.poll_once(job_id, "owner", arm=True)
+    assert asked == ["pass"]
     assert datetime.now(UTC) > expiry
     async with factory() as reader:
         row = await persisted_job(reader, job_id)
         assert row.placement_held_at is not None
         assert row.due_at == expiry
 
+    client = _Client()
+    await _activities(factory, client).wake_due()
+    assert client.signals == [job_workflow_id(job_id)]
     service._runner_cancel = AsyncMock(
         return_value=RunHandle(job_id=job_id, status=RunStatus.CANCELLED)
     )
@@ -329,7 +338,53 @@ async def test_a_look_that_straddles_its_preparation_deadline_still_fails_at_it(
         row = await persisted_job(reader, job_id)
         assert row.terminal_status is RunStatus.FAILED
         assert row.failure_reason == "runner_image_preparation_failed"
+        # The pass took the due time and the failing look wrote none, so no loop.
+        assert row.due_at is None
     assert harness.batch.requests == []
+
+
+async def test_a_due_time_already_past_when_the_look_began_asks_for_no_pass(
+    isolated_engine, tmp_path
+):
+    """Guards against a busy loop: a pending Batch cancel names a past time on every
+    look, so a look that asked for a pass on it would ask for the next one too."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as session:
+        row = await store.enqueue(session, harbor_job_config={}, environment="gcpbatch")
+        row.status = RunStatus.RUNNING
+        row.workflow_run_id = "owner"
+        row.deployment = DEPLOYMENT
+        job_id = row.job_id
+        await session.commit()
+    harness = Harness(tmp_path)
+    harness.runner._handles = PostgresHandleStore(factory)
+    harness.batch.async_cancel = True
+    launched = await harness.launch(harness.spec(job_id))
+    name = harness.job_name(job_id, BatchPhase.AGENT)
+    harness.batch.set_state(name, "QUEUED", at=harness.now)
+    queued = await harness.runner.status(launched)
+    # The harness clock is months back, so the spent budget passed before any look.
+    harness.now += timedelta(seconds=harness.settings.placement_total_seconds + 1)
+    async with factory() as session:
+        row = await persisted_job(session, job_id)
+        row.external_ref = queued.external_ref
+        await session.commit()
+    service = _service(factory, [], crash=False)
+    service._services = SimpleNamespace(runner_for=lambda _, kind=None: harness.runner)
+
+    async def status(_, handle, *, session=None):
+        """The production Batch status look."""
+        return await harness.runner.status(handle)
+
+    service._runner_status = status
+    async with _passes() as asked:
+        for _ in range(2):
+            assert await service.poll_once(job_id, "owner", arm=True)
+            async with factory() as reader:
+                row = await persisted_job(reader, job_id)
+                assert row.due_at is not None and row.due_at < datetime.now(UTC)
+    assert harness.batch.jobs[name].state == "CANCELLATION_IN_PROGRESS"
+    assert asked == []
 
 
 async def test_a_phase_boundary_waiting_for_a_vm_slot_gets_no_due_time(
