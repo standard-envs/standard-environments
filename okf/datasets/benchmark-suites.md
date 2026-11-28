@@ -60,6 +60,8 @@ Each dataset above has `docker` environments. All but `enterpriseops` declare a 
 2. A `source_task_id`, `harbor_name` or `bundle_path` repeats.
 3. A task's `app_identities` or `topology.dimensions` is unsorted or repeats, or an app identity is missing from `apps`.
 
+Registered imports with a verified predecessor can reuse unchanged objects while publishing the complete manifest and its original task order.
+
 The manifest has no task-count field.
 
 The importer also parses each task's bundle the way publish does (`parse_bundle` in `_validate_task_snapshot`). A task whose Compose file the runtime would refuse fails the import with `task_compose_refused`, and the diagnostic names the task, the file and the reason.

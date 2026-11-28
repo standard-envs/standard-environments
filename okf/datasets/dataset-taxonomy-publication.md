@@ -251,7 +251,7 @@ requests across the classify activities of one worker. The adapters default to o
 controlled backfill still counts every provider call in its cost accounting, and
 it aborts the whole batch as retryable when either route reports exhausted credits.
 The envelope retains the canonical report.
-Publication reconstructs the same evidence from the validated task snapshots and
+Publication reconstructs the same evidence from private task snapshots or authenticated task views. A sparse task view keeps taxonomy prefixes bounded while its carried CAS reader verifies the full object. Publication
 requires each report row's task identity and evidence digest to match before any
 object upload. The filesystem scan runs off the async worker loop. Publication
 then writes the classifier run and assignments atomically.

@@ -567,6 +567,7 @@ not evidence that the threat is controlled.
   trial identity.
 - Empty output, connection errors, missing judge evidence, invalid digests, and
   unreadable artifacts cannot become `scored`, `succeeded`, or a green lineage.
+- Sparse dataset publication binds carried objects to verified inventories and authenticated current references. Reads verify carried CAS bytes and exact size. The publisher checks presence for the complete target before a relational write. Unopened carried objects rely on the store's content-addressed integrity.
 - Agent-produced artifacts cross into a fresh grader only through the declared,
   bounded, digest-verified allowlist.
 - Repository-declared preference artifacts remain untrusted retained evidence. The

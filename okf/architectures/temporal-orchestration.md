@@ -274,6 +274,7 @@ runner-image task queue. Production installs that worker as `ge-runner-image-bui
 on the existing `ge-dev-temporal` VM, with short-lived controller impersonation
 from the VM's metadata identity. Macs serve local development only; production
 services, credentials and release automation must work with every Mac offline.
+Dataset publish and replay use the predecessor decision stored on the run row. The dataset worker's default-off `GE_API_DATASET_REUSE_PREDECESSOR` setting controls whether the activity uses the verified pin to skip local reads and copies for carried objects.
 The catalog worker refuses private signing configuration.
 `CatalogSyncWorkflow` and `ImageLivenessWorkflow` answer calls the API waits on
 (catalog sync, the submit-time registry probe), so the API never reads beast's disk. The earlier `RunWorkflow` stub is deleted.
