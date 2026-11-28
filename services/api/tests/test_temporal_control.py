@@ -653,6 +653,7 @@ async def test_wake_retries_a_temporal_unavailable_failure_with_backoff(
         """Fail the first signal with a transient service error."""
 
         async def signal(self, name: str) -> None:
+            """Count each `wake`; only the first fails."""
             nonlocal calls
             assert name == "wake"
             calls += 1
@@ -665,6 +666,7 @@ async def test_wake_retries_a_temporal_unavailable_failure_with_backoff(
         """Return the fake handle for the selected workflow."""
 
         def get_workflow_handle(self, selected_id: str) -> Handle:
+            """The failing handle, for the expected workflow only."""
             assert selected_id == workflow_id
             return Handle()
 
