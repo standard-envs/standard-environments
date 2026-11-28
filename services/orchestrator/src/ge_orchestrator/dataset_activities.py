@@ -89,6 +89,7 @@ from ge_core.publish_progress import end_pass, label_run, record_run, start_pass
 from ge_core.task_taxonomy import parse_subscription_routes
 from ge_core.taxonomy_report import TaskTaxonomyResult
 
+from .dataset_predecessor import PredecessorCheckingPublisher
 from .dataset_workflow import (
     CatalogSyncResult,
     ClassificationResult,
@@ -1098,7 +1099,9 @@ class DatasetActivities:
         )
         return result
 
-    async def _publish_once(self, context: _Context, run_id: str) -> PublishResult:
+    async def _publish_once(
+        self, context: _Context, run_id: str, *, replay: bool = False
+    ) -> PublishResult:
         """Import the curated envelope and read the accepted publication receipt."""
         expected_digest = context.run.manifest_digest
         if expected_digest is None:
@@ -1176,17 +1179,25 @@ class DatasetActivities:
         if snapshot_parent is not None:
             await asyncio.to_thread(snapshot_parent.mkdir, parents=True, exist_ok=True)
         default_limits = ImportLimits.from_settings(self._settings)
+        limits = replace(
+            default_limits,
+            max_manifest_bytes=max(
+                default_limits.max_manifest_bytes,
+                context.definition.task_count * _CURATED_MANIFEST_BYTES_PER_TASK,
+            ),
+        )
         importer = HarborDatasetImporter(
             principal=principal,
             reader=LocalManifestReader(),
-            publisher=publisher,
-            limits=replace(
-                default_limits,
-                max_manifest_bytes=max(
-                    default_limits.max_manifest_bytes,
-                    context.definition.task_count * _CURATED_MANIFEST_BYTES_PER_TASK,
-                ),
+            publisher=PredecessorCheckingPublisher(
+                publisher=publisher,
+                sessions=lambda: session_scope(self._settings),
+                storage=storage,
+                limits=limits,
+                run=context.run,
+                replay=replay,
             ),
+            limits=limits,
             snapshot_parent=snapshot_parent,
         )
         report = await importer.import_harbor_dataset(
@@ -1271,7 +1282,7 @@ class DatasetActivities:
     @_pulsed
     async def replay(self, request: DatasetWorkflowInput) -> None:
         context = await self._context(request)
-        replay = await self._publish_once(context, request.run_id)
+        replay = await self._publish_once(context, request.run_id, replay=True)
         if replay.status != "duplicate" or replay.dataset_id != str(
             context.run.publication_dataset_id
         ):

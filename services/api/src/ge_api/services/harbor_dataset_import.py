@@ -1175,6 +1175,22 @@ def _decode_canonical(raw: bytes, limits: ImportLimits) -> dict[str, Any]:
     return decoded
 
 
+def verify_stored_manifest(
+    raw: bytes, expected_digest: str, limits: ImportLimits
+) -> HarborDatasetManifestV1:
+    """Verify a bounded canonical V1 manifest already recorded by a publication."""
+    if len(raw) > limits.max_manifest_bytes or digest_bytes(raw) != expected_digest:
+        raise ValueError("stored dataset manifest bytes do not match the receipt")
+    try:
+        document = _decode_canonical(raw, limits)
+        _credential_guard(document, ())
+        manifest = HarborDatasetManifestV1.model_validate(document)
+        _validate_manifest(manifest, limits)
+    except (_Refusal, ValidationError) as exc:
+        raise ValueError("stored dataset manifest is invalid") from exc
+    return manifest
+
+
 def _enforce_json_limits(document: dict[str, Any], limits: ImportLimits) -> None:
     stack: list[tuple[Any, int]] = [(document, 1)]
     while stack:

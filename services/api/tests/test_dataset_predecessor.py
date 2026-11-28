@@ -1,0 +1,323 @@
+"""Exercise the worker's predecessor pin and the full publication path."""
+
+from __future__ import annotations
+
+import asyncio
+import errno
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import pytest
+import rfc8785
+import sqlalchemy as sa
+from harbor_dataset_test_support import (
+    PublisherFactory,
+    publisher_for_session,
+    read_canonical_projection,
+    session_scope_for,
+)
+from harbor_dataset_test_support import canonical_fixture as canonical_fixture
+from harbor_dataset_test_support import canonical_import as canonical_import
+from harbor_dataset_test_support import (
+    canonical_two_task_fixture as canonical_two_task_fixture,
+)
+from harbor_dataset_test_support import (
+    canonical_two_task_import as canonical_two_task_import,
+)
+from harbor_dataset_test_support import publisher_factory as publisher_factory
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from temporalio.exceptions import ApplicationError
+
+from ge_api.db.tables import (
+    CanonicalDatasetPublication,
+    DatasetPipelineDefinition,
+    DatasetPipelineRun,
+    User,
+)
+from ge_api.services.harbor_dataset_import import ImportLimits, ValidatedDatasetImport
+from ge_api.services.harbor_dataset_publish import SessionScope
+from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.layer_manifest import digest_bytes
+from ge_core.ports.identity import Role
+from ge_orchestrator.dataset_predecessor import (
+    PredecessorCheckingPublisher,
+    _Pin,
+    _remember_predecessor,
+)
+
+TARGET = "sha256:" + "a" * 64
+
+
+async def _new_run(
+    session: AsyncSession, requested_by: str, digest: str, **values: object
+) -> DatasetPipelineRun:
+    """Create a publishing run with a creation cutoff after the test's base."""
+    definition = DatasetPipelineDefinition(
+        catalog_dataset_id=f"example/dataset-{uuid4()}",
+        dataset_root="example",
+        tasks_path="example/tasks",
+        manifest_path="example/tasks/dataset.toml",
+        task_index_path="example/task-index.json",
+        source_id="example/source",
+        source_revision="test",
+        family="test",
+        readiness="runnable",
+        task_count=1,
+        adapter_name="test",
+        adapter_version="1",
+        mapping_digest=TARGET,
+        catalog_digest=TARGET,
+        blocked_reasons=[],
+    )
+    session.add(definition)
+    await session.flush()
+    run = DatasetPipelineRun(
+        definition_id=definition.definition_id,
+        requested_by=requested_by,
+        conversion_identity=TARGET,
+        manifest_digest=digest,
+        status="running",
+        stage="publish",
+        created_at=datetime.now(UTC) + timedelta(seconds=1),
+        **values,
+    )
+    session.add(run)
+    await session.flush()
+    return run
+
+
+def _release(validated: ValidatedDatasetImport, version: str) -> ValidatedDatasetImport:
+    """Keep the same verified task snapshots under a different release."""
+    manifest = validated.manifest
+    manifest = manifest.model_copy(
+        update={"dataset": manifest.dataset.model_copy(update={"version": version})}
+    )
+    raw = rfc8785.dumps(manifest.model_dump(mode="json")) + b"\n"
+    return replace(
+        validated,
+        manifest=manifest,
+        manifest_bytes=raw,
+        manifest_digest=digest_bytes(raw),
+    )
+
+
+async def _persisted_run(scope: SessionScope, run_id: UUID) -> DatasetPipelineRun:
+    async with scope() as session:
+        run = await session.get(DatasetPipelineRun, run_id, populate_existing=True)
+        assert run is not None
+        session.expunge(run)
+        return run
+
+
+async def test_concurrent_publish_attempts_keep_the_committed_winner(
+    isolated_engine: AsyncEngine,
+    canonical_import: ValidatedDatasetImport,
+    tmp_path: Path,
+) -> None:
+    """Two PostgreSQL sessions compete and the loser returns the winning pin."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with sessions.begin() as session:
+        session.add(User(user_id="predecessor-race", role=Role.ADMIN))
+        await session.flush()
+        base = _release(canonical_import, "1.0.0")
+        publisher = publisher_for_session(
+            session, "predecessor-race", storage=LocalFileStorage(tmp_path / "base")
+        )
+        assert (await publisher.publish(base)).status == "accepted"
+        publication_id = await session.scalar(
+            sa.select(CanonicalDatasetPublication.dataset_id).where(
+                CanonicalDatasetPublication.manifest_digest == base.manifest_digest
+            )
+        )
+        assert publication_id is not None
+        winning_pin = _Pin(publication_id, base.manifest_digest)
+        run = await _new_run(session, "predecessor-race", TARGET)
+
+    loser_submitted = asyncio.Event()
+
+    class ObservedSession(AsyncSession):
+        async def execute(self, statement, *args, **kwargs):
+            loser_submitted.set()
+            return await super().execute(statement, *args, **kwargs)
+
+    loser_sessions = async_sessionmaker(isolated_engine, class_=ObservedSession)
+    async with sessions.begin() as first:
+
+        @asynccontextmanager
+        async def winner_scope() -> AsyncIterator[AsyncSession]:
+            yield first
+
+        winner = await _remember_predecessor(
+            winner_scope, run.run_id, TARGET, winning_pin
+        )
+        async with asyncio.TaskGroup() as group:
+            loser = group.create_task(
+                _remember_predecessor(loser_sessions.begin, run.run_id, TARGET, None)
+            )
+            async with asyncio.timeout(10):
+                await loser_submitted.wait()
+                await first.commit()
+
+        assert winner == (winning_pin, "recorded")
+        assert loser.result() == (winning_pin, "retained")
+    stored = await _persisted_run(sessions.begin, run.run_id)
+    assert stored.reuse_base_decided
+    assert stored.reuse_base_dataset_id == winning_pin.dataset_id
+    assert stored.reuse_base_manifest_digest == winning_pin.manifest_digest
+    assert (stored.stage, stored.status) == ("publish", "running")
+
+
+@pytest.mark.parametrize("changed_target", [False, True])
+async def test_conditional_write_cannot_change_a_finished_or_rebound_run(
+    session: AsyncSession, users: dict[str, str], changed_target: bool
+) -> None:
+    """A stale validated manifest cannot change what this run will verify."""
+    run = await _new_run(
+        session,
+        users["admin"],
+        TARGET,
+        finished_at=None if changed_target else datetime.now(UTC),
+    )
+    scope = session_scope_for(session)
+    with pytest.raises(ApplicationError) as raised:
+        await _remember_predecessor(
+            scope,
+            run.run_id,
+            "sha256:" + "b" * 64 if changed_target else TARGET,
+            None,
+        )
+    assert raised.value.type == (
+        "pipeline_manifest_changed" if changed_target else "pipeline_run_finished"
+    )
+    assert not (await _persisted_run(scope, run.run_id)).reuse_base_decided
+
+
+async def test_pin_preserves_publication_bytes_and_order_then_reopens_on_replay(
+    session: AsyncSession,
+    users: dict[str, str],
+    canonical_two_task_import: ValidatedDatasetImport,
+    publisher_factory: PublisherFactory,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Both accepted publications write the full target to an independent CAS."""
+    scope = session_scope_for(session)
+    base, target = (
+        _release(canonical_two_task_import, version) for version in ("1.0.0", "1.0.1")
+    )
+    base_storage = LocalFileStorage(tmp_path / "base")
+    accepted = await publisher_factory(base_storage).publish(base)
+    base_row = await read_canonical_projection(
+        session, accepted.dataset_identity, base_storage
+    )
+    base_id = base_row.publication.dataset_id
+    observations = []
+    for has_base in (False, True):
+        savepoint = await session.begin_nested()
+        storage = LocalFileStorage(tmp_path / f"target-{has_base}")
+        if has_base:
+            await storage.put_bytes(base.manifest_bytes)
+        run = await _new_run(session, users["admin"], target.manifest_digest)
+        run_id = run.run_id
+        publisher = publisher_factory(storage)
+        wrapper = PredecessorCheckingPublisher(
+            publisher, scope, storage, ImportLimits(), run
+        )
+        if not has_base:
+
+            async def fail_read(digest: str, max_bytes: int) -> bytes:
+                raise OSError(errno.EIO, "injected manifest read failure")
+
+            with monkeypatch.context() as midway:
+                midway.setattr(storage, "get_prefix", fail_read)
+                with pytest.raises(OSError, match="injected manifest read failure"):
+                    await wrapper.publish(target)
+            assert not (await _persisted_run(scope, run_id)).reuse_base_decided
+            assert not publisher.publish_reached
+
+        report = await wrapper.publish(target)
+        assert report.status == "accepted"
+        resolved = await _persisted_run(scope, run_id)
+        assert resolved.reuse_base_decided
+        assert resolved.reuse_base_dataset_id == (base_id if has_base else None)
+        assert resolved.reuse_base_manifest_digest == (
+            base.manifest_digest if has_base else None
+        )
+        projection = await read_canonical_projection(
+            session, report.dataset_identity, storage
+        )
+        observations.append(
+            (
+                await storage.get_bytes(projection.publication.manifest_digest),
+                [
+                    await storage.get_bytes(record.digest)
+                    for record in target.manifest.objects
+                ],
+                [(item.ordinal, item.task_digest) for item in projection.tasks],
+            )
+        )
+
+        # A restarted worker reloads the saved decision. Later availability of
+        # the pre-pin missing manifest cannot change the explicit full decision.
+        if not has_base:
+            await storage.put_bytes(base.manifest_bytes)
+        replay = PredecessorCheckingPublisher(
+            publisher_factory(storage),
+            scope,
+            storage,
+            ImportLimits(),
+            resolved,
+            replay=True,
+        )
+        assert (await replay.publish(target)).status == "duplicate"
+        assert (
+            await _persisted_run(scope, run_id)
+        ).reuse_base_dataset_id == resolved.reuse_base_dataset_id
+        legacy = await _new_run(
+            session,
+            users["admin"],
+            target.manifest_digest,
+            publication_dataset_id=projection.publication.dataset_id,
+        )
+        legacy_id = legacy.run_id
+        assert await _remember_predecessor(
+            scope,
+            legacy_id,
+            target.manifest_digest,
+            _Pin(base_id, base.manifest_digest),
+        ) == (None, "legacy")
+
+        async def forbidden_read(digest: str, max_bytes: int) -> bytes:
+            raise AssertionError("legacy replay reopened a predecessor")
+
+        with monkeypatch.context() as during_legacy:
+            during_legacy.setattr(storage, "get_prefix", forbidden_read)
+            legacy_replay = PredecessorCheckingPublisher(
+                publisher_factory(storage),
+                scope,
+                storage,
+                ImportLimits(),
+                legacy,
+                replay=True,
+            )
+            assert (await legacy_replay.publish(target)).status == "duplicate"
+        assert not (await _persisted_run(scope, legacy_id)).reuse_base_decided
+
+        if has_base:
+            storage._path_for(base.manifest_digest).write_bytes(b"corrupt predecessor")
+            with pytest.raises(ApplicationError) as raised:
+                await replay.publish(target)
+            assert raised.value.type == "pipeline_reuse_base_invalid"
+            await storage.delete(base.manifest_digest)
+            with pytest.raises(ApplicationError) as raised:
+                await replay.publish(target)
+            assert raised.value.type == "pipeline_reuse_base_missing"
+        await savepoint.rollback()
+
+    assert observations[0] == observations[1]
+    assert observations[0][0] == target.manifest_bytes
+    assert [ordinal for ordinal, _ in observations[0][2]] == [0, 1]

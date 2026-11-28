@@ -1,0 +1,28 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/2910-pin-publish-predecessor"
+  at: "2026-11-28T07:29:29.454071Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: read the dataset worker retry and heartbeat paragraph against the publisher wrapper and the unchanged dataset workflow."
+  details: "The predecessor write and read execute within the existing publication activity boundary."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/2910-pin-publish-predecessor"
+  at: "2026-11-28T07:29:30.665336Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: read Where run files live and searched the note for get_prefix and local_storage."
+  details: "The local adapter opens a bounded prefix directly so a filesystem error reaches the caller. Run file locations and access are unaffected."
+- note: "okf/datasets/benchmark-suites.md"
+  by: "codex/2910-pin-publish-predecessor"
+  at: "2026-11-28T07:29:31.921786Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: read Task Checks in the Dataset Manifest and the V1 field list against verify_stored_manifest and the shared canonical validators."
+  details: "Predecessor verification uses the existing V1 rules and applies only to a manifest already recorded in a canonical publication."
+- note: "okf/schemas/harbor-dataset-manifest-v1.md"
+  by: "codex/2910-pin-publish-predecessor"
+  at: "2026-11-28T07:29:31.921786Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: read Task Checks in the Dataset Manifest and the V1 field list against verify_stored_manifest and the shared canonical validators."
+  details: "Predecessor verification uses the existing V1 rules and applies only to a manifest already recorded in a canonical publication."
