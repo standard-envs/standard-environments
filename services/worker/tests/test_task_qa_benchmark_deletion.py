@@ -12,7 +12,6 @@ import sqlalchemy as sa
 from sqlalchemy.exc import NoResultFound
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.testing import ActivityEnvironment
-from test_benchmark_delete_push_lock_order import _some_lock_waits
 from test_plugin_run_activities import (
     ADMIN,
     EXECUTION,
@@ -28,7 +27,7 @@ from ge_api.db.tables.custom_benchmarks import CustomBenchmark
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services import benchmark_deletion
 from ge_api.services.identity import DatabasePrincipalRepository
-from ge_api.testing import HANG_GUARD_S
+from ge_api.testing import HANG_GUARD_S, some_lock_waits
 from ge_worker.task_qa import TaskQaActivities
 
 
@@ -163,7 +162,7 @@ async def test_a_deletion_waiting_on_the_dispatcher_wakes_what_it_commits(
     backend = await asyncio.wait_for(holder, HANG_GUARD_S)
     deletion = asyncio.create_task(_delete(sessions, benchmark_id, tmp_path))
     async with sessions() as observer:
-        await _some_lock_waits(observer, deletion, backend)
+        await some_lock_waits(observer, deletion, backend)
     release.set()
     dispatched, deleted = await asyncio.wait_for(
         asyncio.gather(dispatcher, deletion), HANG_GUARD_S
