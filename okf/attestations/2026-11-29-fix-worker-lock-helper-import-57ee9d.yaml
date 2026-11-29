@@ -1,0 +1,13 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/fix-worker-lock-helper-import"
+  at: "2026-11-29T02:02:48.588801Z"
+  kind: reread
+  status: pass
+  method: "Read the SHARED_GUARD_INPUTS paragraphs (lines 316-390, 452-468) against scripts/run_touched_tests.py's new row and the guard test; added one paragraph."
+  details: "Names the suite-import guard, its registry row, and ge_api.testing as the home of helpers both suites share."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-worker-lock-helper-import"
+  at: "2026-11-29T02:02:50.200606Z"
+  kind: reread
+  status: pass
+  method: "Read the benchmark-delete paragraph (lines 900-910) against test_task_qa_benchmark_deletion.py; only its helper import moved to ge_api.testing, behavior unchanged."
