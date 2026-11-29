@@ -52,7 +52,6 @@ from ge_core.adapters.self_hosted_probe import (
     EndpointTransport,
     ProbeResult,
     ProbeTarget,
-    parse_quantization,
     probe_endpoint,
 )
 from ge_core.config import Settings
@@ -65,6 +64,7 @@ from ge_core.models.load_settings import (
     over_copied_budget,
 )
 from ge_core.models.model_shapes import is_self_hosted_alias
+from ge_core.models.quantization import parse_quantization
 from ge_core.models.sampling import (
     REASONING,
     SAMPLING_FIELDS,

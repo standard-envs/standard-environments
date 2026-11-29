@@ -4305,9 +4305,8 @@ async def test_an_over_budget_model_keeps_its_new_build_and_states_no_tiers(
 async def test_a_report_grown_past_the_budget_clears_the_stored_settings_and_marks_it(
     client: httpx.AsyncClient, users: dict[str, str], api_app, session
 ) -> None:
-    """A server whose arguments grew past the budget does not keep its older, smaller
-    stored settings; the row is cleared and marked, and a later in-budget report
-    stores its settings and clears the mark."""
+    """A report grown past the budget clears the stored settings and marks the row; a
+    later in-budget report stores its settings and clears the mark."""
     from ge_api.db.tables import EndpointModel
 
     headers = as_user(users["contributor"])
@@ -4334,6 +4333,38 @@ async def test_a_report_grown_past_the_budget_clears_the_stored_settings_and_mar
     await session.refresh(row)
     assert row.load_settings["llama_extra_args"] == ("--new",)
     assert row.copied_over_budget is False
+
+
+async def test_a_refresh_with_another_model_active_keeps_an_inactive_models_mark(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
+) -> None:
+    """An inactive model's probe reports no settings and no over-budget flag, which
+    says nothing about its arguments, so the mark an earlier report set stands."""
+    from ge_api.db.tables import EndpointModel
+
+    other = "unsloth/Other-GGUF"
+    models = json.loads(json.dumps(RECORDED_STUDIO_MODELS))
+    models["data"].append(dict(models["data"][0], id=other, display_name="Other-GGUF"))
+    headers = as_user(users["contributor"])
+    endpoint_id = await _studio_endpoint(client, api_app, headers, models=models)
+    status = _recorded_status("v1_status_loaded.json")
+    status["requested_llama_extra_args"] = ["--x", "a" * 40_000]
+    api_app.state.endpoint_transport = _studio_server(models, "v1_status_loaded.json")
+    api_app.state.endpoint_transport.routes[("GET", "/v1/status")] = (200, status)
+    await _refresh_models(client, endpoint_id, headers)
+    marked = await session.get(EndpointModel, (UUID(endpoint_id), QWEN))
+    assert marked is not None and marked.copied_over_budget is True
+
+    status.update(active_model=other, model_identifier=other)
+    status["requested_llama_extra_args"] = ["--new"]
+    await _refresh_models(client, endpoint_id, headers)
+
+    await session.refresh(marked)
+    assert marked.copied_over_budget is True
+    assert marked.load_settings == {}
+    active = await session.get(EndpointModel, (UUID(endpoint_id), other))
+    assert active is not None and active.copied_over_budget is False
+    assert active.load_settings["llama_extra_args"] == ("--new",)
 
 
 # -- Sampling set by the owner -----------------------------------------------

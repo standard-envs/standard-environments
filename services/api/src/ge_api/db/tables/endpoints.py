@@ -15,9 +15,9 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from ge_api.db.base import Base, Timestamp, created_at, pg_enum
 from ge_api.db.load_setting_columns import read_load_settings, write_load_settings
 from ge_api.db.sampling_columns import read_sampling, write_sampling
-from ge_core.adapters.self_hosted_probe import parse_quantization
 from ge_core.models.load_settings import LoadSettingValues
 from ge_core.models.model_shapes import SELF_HOSTED_ALIAS_PATTERN
+from ge_core.models.quantization import parse_quantization
 from ge_core.models.sampling import (
     SamplingValues,
     effective_sampling,
@@ -388,15 +388,15 @@ class StudioLaneFacts:
             if source is None:
                 continue
             value = getattr(live, source)
-            if fact.name == "quantization":
-                # Codex security review (2026-11-28): the build is copied onto every
-                # route, so only the reviewed vocabulary is stored, as the probe does.
-                value = parse_quantization(value)
             missing = fact.metadata.get("missing")
             if (missing == "none" and value is None) or (
                 missing == "empty" and not value
             ):
                 continue
+            if fact.name == "quantization":
+                # Codex security review (2026-11-28): a stated build outside the
+                # reviewed vocabulary is stored as unknown (None), as the probe does.
+                value = parse_quantization(value)
             updates[fact.name] = value
         merged = replace(self, **updates)
         if self.judge_certified_at is not None and self.served_facts(

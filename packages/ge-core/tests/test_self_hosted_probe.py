@@ -34,6 +34,7 @@ from ge_core.models.load_settings import (
     MAX_COPIED_SETTINGS_BYTES,
     copied_settings_bytes,
 )
+from ge_core.models.quantization import parse_quantization
 from ge_core.models.self_hosted import (
     MODEL_ID_MAX_BYTES,
     ServerKind,
@@ -1014,10 +1015,10 @@ async def test_a_bare_llama_server_is_named_llamacpp_once_props_answers() -> Non
 
 
 def test_declared_quantization_follows_the_probe_vocabulary() -> None:
-    assert self_hosted_probe.parse_quantization("ud-iq1_m") == "UD-IQ1_M"
-    assert self_hosted_probe.parse_quantization("Q4_K_M") == "Q4_K_M"
-    assert self_hosted_probe.parse_quantization("4bit") is None
-    assert self_hosted_probe.parse_quantization("") is None
+    assert parse_quantization("ud-iq1_m") == "UD-IQ1_M"
+    assert parse_quantization("Q4_K_M") == "Q4_K_M"
+    assert parse_quantization("4bit") is None
+    assert parse_quantization("") is None
 
 
 async def test_a_generic_server_keeps_models_that_carry_a_vendor_task_value() -> None:

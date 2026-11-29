@@ -54,3 +54,10 @@
   status: pass
   method: "Re-read the GET /v1/status and /v1/models rows (lines ~85-95) against self_hosted_probe._enrich_unsloth_status (reported_load_settings within_budget=False) and StudioLaneFacts.merge (parse_quantization on gguf_variant). Not read: the rest of the note."
   details: "The status row still names the fields read and that the last four are load settings; budget and build-vocabulary handling are described in self-hosted-model-relay.md."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/copied-budget-followup"
+  at: "2026-11-29T08:00:56.420614Z"
+  kind: reread
+  status: pass
+  method: "Read the changed gguf_variant sentence, the probe-row text-limit sentence and the sources list against db/tables/endpoints.py (StudioLaneFacts.merge), models/quantization.py and self_hosted_probe.py imports; test_studio_quantization_bound.py fails on the old merge and passes on the new. Not read: the rest of the note."
+  details: "A stated Studio build outside the reviewed vocabulary is stored as unknown (null) and a status naming no build keeps the stored one; the GGUF parser and its text rule moved to ge_core/models/quantization.py."
