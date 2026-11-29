@@ -17,10 +17,16 @@ import sqlalchemy as sa
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.tables import RunGroup, RunGroupSummary, RunGroupSummaryAsk
+from ge_api.db.tables import (
+    RunGroup,
+    RunGroupKey,
+    RunGroupSummary,
+    RunGroupSummaryAsk,
+)
 from ge_api.schemas import RunGroupRead, RunGroupStockoutMarkRead
 from ge_api.services.ask_consumer import AskQueue, serve_asks
 from ge_api.services.run_ends import release_paused
+from ge_api.services.run_group_keys import store_group_keys
 from ge_api.services.run_group_retries import (
     newer_version_task_ids,
     owner_principal,
@@ -247,6 +253,9 @@ async def refresh_group(session: AsyncSession, group_id: UUID) -> bool:
             == sa.any_(sa.literal(asks, sa.ARRAY(sa.BigInteger)))
         )
     )
+    # Last, so the keys lock is held for the commit alone. A group whose summary
+    # fails is still keyed, by `_key_asked`, which calculates no summary.
+    await store_group_keys(session, [group_id])
     return True
 
 
@@ -259,7 +268,8 @@ async def drain_asks(
         groups = list(
             await session.scalars(sa.select(RunGroupSummaryAsk.group_id).distinct())
         )
-    failed = False
+    read: set[int] = set()
+    failed = await _key_asked(factory, read)
     for group_id in groups:
         try:
             async with factory() as session, session.begin():
@@ -267,16 +277,45 @@ async def drain_asks(
         except Exception:  # noqa: BLE001 -- one group must not hold up the others
             logger.exception("run group summary pass failed group=%s", group_id)
             failed = True
+        # Zero lists a group by its stored keys alone, so a group narrowed while
+        # summaries wait is keyed in the next commit, not after them.
+        failed |= await _key_asked(factory, read)
     return bool(groups), failed
 
 
+async def _key_asked(factory: async_sessionmaker[AsyncSession], read: set[int]) -> bool:
+    """Write the keys of every group asked for since *read* last grew, in one commit
+    that recalculates no summary; returns whether it failed, its asks then unread."""
+    try:
+        async with factory() as session, session.begin():
+            # Every ask, not those past a bound: a lower id can commit after a higher.
+            asked = (
+                await session.execute(
+                    sa.select(RunGroupSummaryAsk.ask_id, RunGroupSummaryAsk.group_id)
+                )
+            ).all()
+            late = {group_id for ask, group_id in asked if ask not in read}
+            await store_group_keys(session, late)
+    except Exception:  # noqa: BLE001 -- the summaries are still calculated
+        logger.exception("run group key pass failed")
+        return True
+    read.update(ask for ask, _group in asked)
+    return False
+
+
 async def ask_for_stale_rows(factory: async_sessionmaker[AsyncSession]) -> None:
-    """Ask for every group with no row or a row of an older shape, in one statement."""
+    """Ask for every group with no row, a row of an older shape or no key, in one
+    statement; every group holds its submitter's key, so none means never keyed."""
+    keyed = sa.exists().where(RunGroupKey.group_id == RunGroup.group_id)
     stale = (
         sa.select(RunGroup.group_id)
         .outerjoin(RunGroupSummary, RunGroupSummary.group_id == RunGroup.group_id)
         .where(
-            sa.or_(RunGroupSummary.group_id.is_(None), RunGroupSummary.shape != SHAPE)
+            sa.or_(
+                RunGroupSummary.group_id.is_(None),
+                RunGroupSummary.shape != SHAPE,
+                ~keyed,
+            )
         )
     )
     async with factory() as session, session.begin():

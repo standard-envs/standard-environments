@@ -468,7 +468,8 @@ The control worker also runs the run group summary consumer (`run_group_summarie
 `okf/architectures/run-submission.md`), started beside display preparation and CLI
 listing and watched by the same fail-fast `consumers` map. It subscribes to
 `queue:run-group-summaries` on the live channel, and at its first pass asks once for every
-group with no stored row or a row of an older shape. It drains at startup and on reconnect.
+group with no stored row, a row of an older shape or no stored key (`run_group_keys`,
+2026-11-29). It drains at startup and on reconnect.
 An empty queue holds no session or timer; after a pass that did work it rests 5 seconds,
 and after a failed group it rests one to 30 seconds, doubling, with new asks waiting
 for either rest.

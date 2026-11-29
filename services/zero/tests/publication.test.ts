@@ -48,3 +48,9 @@ test('run_groups replicates only its group id and source foreign keys', /** Pin 
   const columns = committed.tables.find(/** Locate the run_groups table. */ (entry: {table: string}) => entry.table === 'run_groups')?.columns;
   assert.deepEqual(columns, ['custom_benchmark_id', 'dataset_id', 'group_id']);
 });
+
+test('run_group_keys replicates the two columns a group is read through, and the asks stay out', /** Pin the group key allowlist. */ () => {
+  const columns = /** One table's published columns. */ (name: string) => committed.tables.find((entry: {table: string}) => entry.table === name)?.columns;
+  assert.deepEqual(columns('run_group_keys'), ['group_id', 'key']);
+  assert.equal(columns('run_group_summary_asks'), undefined);
+});

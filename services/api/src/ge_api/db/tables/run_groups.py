@@ -218,6 +218,21 @@ class RunGroupSummary(Base):
     )
 
 
+class RunGroupKey(Base):
+    """One key a run group carries: its submitter, the operator audience, or a benchmark
+    share; an account lists the group when its stored permission list holds one."""
+
+    __tablename__ = "run_group_keys"
+    __table_args__ = (sa.Index("ix_run_group_keys_key", "key", "group_id"),)
+
+    group_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("run_groups.group_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+
+
 class RunGroupSummaryAsk(Base):
     """One request to recalculate a group, appended by triggers in the writing commit.
     Append-only with no foreign key, so concurrent job ends never wait on each other."""

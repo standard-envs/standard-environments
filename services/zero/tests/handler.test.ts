@@ -3,7 +3,7 @@ import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
 import {isDeepStrictEqual} from 'node:util';
 import {MAX_REQUEST_BYTES} from '../src/body.ts';
-import {KEYED_QUERIES, pageKey, queries, runByIdsArgs, selectionQuery} from '../src/queries.ts';
+import {KEYED_QUERIES, pageKey, queries} from '../src/queries.ts';
 import {ACCOUNT, KEYS, SECRET, TOKEN, access, handleRequest, signedToken} from './access.ts';
 
 const taskId = '00000000-0000-4000-8000-000000000001';
@@ -41,16 +41,6 @@ function requireScalar(ast: QueryAST, column: string, op: string, value: unknown
   assert.ok(conjuncts(ast.where).some(condition => isDeepStrictEqual(condition,
     {type: 'simple', op, left: {type: 'column', name: column}, right: {type: 'literal', value}})),
   `${ast.table} must constrain ${column} ${op} ${JSON.stringify(value)}`);
-}
-
-/** Require a hidden trial group to pass the row guard only after the stored projection is scrubbed. */
-function requireTrialVisibilityGate(ast: QueryAST, id: string): void {
-  const gate = conjuncts(ast.where).find(condition => condition.type === 'or');
-  assert.ok(gate?.conditions, `${ast.table} must gate trial-restricted groups`);
-  assert.ok(gate.conditions.some(condition => isDeepStrictEqual(condition,
-    {type: 'simple', op: 'NOT IN', left: {type: 'column', name: 'group_id'}, right: {type: 'literal', value: [id]}})));
-  assert.ok(gate.conditions.some(condition => isDeepStrictEqual(condition,
-    {type: 'simple', op: '=', left: {type: 'column', name: 'trial_data_visible'}, right: {type: 'literal', value: false}})));
 }
 
 /** Require a conjunctive EXISTS joined through the exact resource or epoch key. */
@@ -132,20 +122,14 @@ test('a failed list read logs the database code and the error name only', async 
   assert.deepEqual(logged.mock.calls.map(call => call.arguments), [['permission read failed:', '42501', 'PostgresError']]);
 });
 
-test('review events require the group grant without publishing candidates', async () => {
-  for (const allowed of [true, false]) {
-    const response = await handleRequest(request('runGroups.reviewEvents', {groupId: taskId}),
-      'https://api.example.test', async (_url, init) => {
-        assert.deepEqual(JSON.parse(String(init?.body)).resources, [{kind: 'run_group', id: taskId}]);
-        return Response.json({user_id: 'verified-account', allowed: allowed ? [{kind: 'run_group', id: taskId}] : [], pages: []});
-      });
-    assert.equal(response.status, 200);
-    const ast: QueryAST = (await response.json()).queries[0].ast;
-    assert.equal(ast.table, 'run_group_review_events');
-    requireScalar(ast, 'group_id', '=', taskId);
-    requireAuthorization(ast, 'group_id', 'run_group', allowed ? [taskId] : []);
-    assert.doesNotMatch(JSON.stringify(ast), /candidate|reviewer|configuration|documents/);
-  }
+test('review events open by the group\'s stored keys without publishing candidates, with no call to the endpoint', async () => {
+  const response = await handleRequest(request('runGroups.reviewEvents', {groupId: taskId}), 'https://api.example.test', noEndpoint);
+  assert.equal(response.status, 200);
+  const ast: QueryAST = (await response.json()).queries[0].ast;
+  assert.equal(ast.table, 'run_group_review_events');
+  requireScalar(ast, 'group_id', '=', taskId);
+  requireScalar(requireExists(ast, 'run_group_keys', ['group_id'], ['group_id']), 'key', 'IN', KEYS);
+  assert.doesNotMatch(JSON.stringify(ast), /candidate|reviewer|configuration|documents/);
 });
 
 test('prepared documents conjunctively require authorization and supported versions', async () => {
@@ -386,12 +370,12 @@ test('no exported query reads a grant or epoch table, and each kind takes its li
   assert.doesNotMatch(JSON.stringify(schema.tables), /sync_read_grants|sync_authorization_epoch|comparison_reads/);
   for (const row of READ_KINDS.filter(candidate => candidate.prefix)) {
     const single = ({analyses: ['analyses.files', 'analysisId'], analyzeBoards: ['analyzeBoards.parts', 'boardId'], tasks: ['tasks.display', 'taskId'],
-      trials: ['trials.display', 'trialId'], runGroups: ['runGroups.reviewEvents', 'groupId']} as Record<string, [string, string] | undefined>)[row.prefix!];
+      trials: ['trials.display', 'trialId']} as Record<string, [string, string] | undefined>)[row.prefix!];
     const name = single ? single[0] : `${row.prefix}.viewport`;
     const args = single ? {[single[1]]: taskId} : {[row.ids!.at(-1)!]: [taskId, deniedId]};
     const result = await handleQueryRequest({schema, userID: 'u', query: new URLSearchParams(), body: ['transform', [{id: 'q', name, args: [args]}]],
       handler: (queryName, queryArgs) => mustGetQuery(queries, queryName).fn({args: queryArgs, ctx: {userId: 'u', [row.context]: [deniedId]}})});
-    requireScalar((result as unknown as {queries: {ast: QueryAST}[]}).queries[0].ast, ({improvement_issue: 'issue_id', analysis: 'analysis_id', analyze_board: 'board_id', run_group: 'group_id'} as Record<string, string | undefined>)[row.kind] ?? `${row.kind}_id`, 'IN', [deniedId]);
+    requireScalar((result as unknown as {queries: {ast: QueryAST}[]}).queries[0].ast, ({improvement_issue: 'issue_id', analysis: 'analysis_id', analyze_board: 'board_id'} as Record<string, string | undefined>)[row.kind] ?? `${row.kind}_id`, 'IN', [deniedId]);
   }
 });
 
@@ -508,57 +492,29 @@ for (const [query, owner, table] of [['leaderboards.modelPage', 'benchmark', 'an
   });
 }
 
-test('a source list forwards its selection and filters to the endpoint\'s list grant, 300 ids included', async () => {
+test('a source list and its id list open by the groups\' stored keys, with no call to the endpoint', async () => {
   const datasetId = '00000000-0000-4000-8000-0000000000aa';
-  const listed = Array.from({length: 300}, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`);
-  let forwarded: unknown;
-  const response = await handleRequest(request('runGroups.forSource', {datasetId}), 'https://api.example.test',
-    async (_input, init) => {
-      forwarded = JSON.parse(String(init?.body));
-      // A single-group grant must not widen the list: only `run_group_list` fills it.
-      return Response.json({user_id: 'verified-account', pages: [],
-        allowed: [...listed.map(id => ({kind: 'run_group_list', id})), {kind: 'run_group', id: deniedId}]});
-    });
-  assert.equal(response.status, 200);
-  assert.deepEqual(forwarded, {resources: [], group_lists: [{datasetId}]});
-  const ast: QueryAST = (await response.json()).queries[0].ast;
-  assert.equal(ast.table, 'run_group_summaries');
-  requireScalar(ast, 'dataset_id', '=', datasetId);
-  requireAuthorization(ast, 'group_id', 'run_group_list', listed);
+  for (const [name, table] of [['runGroups.forSource', 'run_group_summaries'], ['runGroups.idsForSource', 'run_groups']] as const) {
+    const response = await handleRequest(request(name, {datasetId}), 'https://api.example.test', noEndpoint);
+    assert.equal(response.status, 200);
+    const ast: QueryAST = (await response.json()).queries[0].ast;
+    assert.equal(ast.table, table);
+    requireScalar(ast, 'dataset_id', '=', datasetId);
+    requireScalar(requireExists(ast, 'run_group_keys', ['group_id'], ['group_id']), 'key', 'IN', KEYS);
+    assert.equal(conjuncts(ast.where).some(condition => condition.type === 'or'), false, `${name} opens by nothing else`);
+  }
 });
 
-test('an own list forwards `own` and syncs only the endpoint\'s own grant, never the plain list\'s other groups', async () => {
+/** A share or the operator audience opens another person's group, so the own list matches the submitter's key alone. */
+test('an own list opens only by the viewer\'s own key, whatever else the stored list holds', async () => {
   const customBenchmarkId = '00000000-0000-4000-8000-0000000000bb';
-  let forwarded: unknown;
-  const response = await handleRequest(request('runGroups.ownForSource', {customBenchmarkId}), 'https://api.example.test',
-    async (_input, init) => {
-      forwarded = JSON.parse(String(init?.body));
-      // Another person's group the plain list grants must not reach the own list.
-      return Response.json({user_id: 'verified-account', pages: [],
-        allowed: [{kind: 'own_run_group_list', id: taskId}, {kind: 'run_group_list', id: deniedId}]});
-    });
+  const keys = [...KEYS, 'audience:evidence', `bench:${customBenchmarkId}`, 'user:someone-else'];
+  const response = await handleRequest(request('runGroups.ownForSource', {customBenchmarkId}), 'https://api.example.test', noEndpoint, undefined, access(keys));
   assert.equal(response.status, 200);
-  assert.deepEqual(forwarded, {resources: [], group_lists: [{customBenchmarkId, own: true}]});
   const ast: QueryAST = (await response.json()).queries[0].ast;
   assert.equal(ast.table, 'run_group_summaries');
   requireScalar(ast, 'custom_benchmark_id', '=', customBenchmarkId);
-  requireAuthorization(ast, 'group_id', 'own_run_group_list', [taskId]);
-});
-
-/** With a run_group_withheld grant, both group lists filter rows through the trial-visibility gate. */
-test('trial-restricted source rows require a scrubbed summary in either list', async () => {
-  const datasetId = '00000000-0000-4000-8000-0000000000ac';
-  const customBenchmarkId = '00000000-0000-4000-8000-0000000000ad';
-  for (const [name, args, grant] of [
-    ['runGroups.forSource', {datasetId}, 'run_group_list'],
-    ['runGroups.ownForSource', {customBenchmarkId}, 'own_run_group_list'],
-  ] as const) {
-    const response = await handleRequest(request(name, args), 'https://api.example.test',
-      authorize([{kind: grant, id: taskId}, {kind: 'run_group_withheld', id: taskId}]));
-    const ast: QueryAST = (await response.json()).queries[0].ast;
-    assert.equal(ast.table, 'run_group_summaries');
-    requireTrialVisibilityGate(ast, taskId);
-  }
+  requireScalar(requireExists(ast, 'run_group_keys', ['group_id'], ['group_id']), 'key', 'IN', [`user:${ACCOUNT}`]);
 });
 
 test('a dataset page is the one row the endpoint allowed, named by its dataset and group', async () => {
@@ -605,7 +561,7 @@ async function runsAsts(asked: {name: string; args: unknown}[], keys: string[] =
 
 /** A query's EXISTS conjuncts on the stored keys whose key test is *op*: `=` narrows to one key, `IN` opens to the viewer's. */
 const keyTests = (ast: QueryAST, op: string): Predicate[] => conjuncts(ast.where).filter(condition => condition.type === 'correlatedSubquery'
-  && condition.related?.subquery.table === 'run_list_keys' && condition.related.subquery.where?.op === op);
+  && ['run_list_keys', 'run_group_keys'].includes(condition.related?.subquery.table ?? '') && condition.related!.subquery.where?.op === op);
 /** The key values a runs query requires one by one (dataset, benchmark, agent), each its own EXISTS on the keys. */
 const requiredKeys = (ast: QueryAST): unknown[] => keyTests(ast, '=').map(condition => condition.related!.subquery.where!.right?.value);
 
@@ -619,6 +575,8 @@ function requireOpenTo(ast: QueryAST, keys: string[]): void {
 }
 
 const everyRunsQuery = [{name: 'runs.list', args: {}}, {name: 'runs.active', args: {}}, {name: 'runs.byIds', args: {jobIds: [taskId]}}];
+const everyGroupQuery = [{name: 'runGroups.reviewEvents', args: {groupId: taskId}}, {name: 'runGroups.forSource', args: {datasetId: taskId}},
+  {name: 'runGroups.idsForSource', args: {customBenchmarkId: benchmarkId}}, {name: 'runGroups.ownForSource', args: {customBenchmarkId: benchmarkId}}];
 
 /** The stored list is the whole grant: no runs query opens a row by anything else. */
 test('a runs query is open to the viewer\'s stored keys and nothing else', async () => {
@@ -632,16 +590,19 @@ test('a runs query is open to the viewer\'s stored keys and nothing else', async
 
 /** The list is read for every transform, so a transform that kept an earlier one's keys would leave a revoked share readable. */
 test('a key taken from the stored list between two transforms is gone from the second, for every keyed query', async () => {
-  const asked = [...everyRunsQuery, {name: 'jobs.viewport', args: {jobIds: [taskId]}}];
+  const asked = [...everyRunsQuery, {name: 'jobs.viewport', args: {jobIds: [taskId]}}, ...everyGroupQuery];
   assert.deepEqual(asked.map(query => query.name).sort(), Object.keys(KEYED_QUERIES).sort());
+  // The own list opens by the viewer's own key alone, which no share moves.
+  const expected = /** The keys each query opens to while the stored list is *held*. */ (held: string[]) =>
+    asked.map(query => [query.name === 'runGroups.ownForSource' ? [`user:${ACCOUNT}`] : held]);
   const kept = ['audience:public', `user:${ACCOUNT}`];
   let stored = [...kept, `bench:${benchmarkId}`];
   const viewer = {secret: SECRET, held: /** The list as it is stored when a transform reads it. */ async () => stored};
   const opened = /** The keys each keyed query opens its rows to, in one transform. */ async () =>
     (await runsAsts(asked, undefined, viewer)).asts.map(ast => keyTests(ast, 'IN').map(condition => condition.related!.subquery.where!.right?.value));
-  assert.deepEqual(await opened(), asked.map(() => [stored]));
+  assert.deepEqual(await opened(), expected(stored));
   stored = kept;
-  assert.deepEqual(await opened(), asked.map(() => [kept]));
+  assert.deepEqual(await opened(), expected(kept));
 });
 
 /** A preference part carries the key of the audience it was built for, so it attaches under the same list. */
@@ -664,6 +625,12 @@ test('a batch of runs and jobs queries makes no endpoint call', async () => {
   assert.deepEqual(asts.map(ast => ast.table), ['run_list_rows', 'run_list_rows', 'run_list_rows', 'job_submissions']);
 });
 
+/** The acceptance target of STA-72: a page's run group queries cost no call to Python. */
+test('a batch of run group queries makes no endpoint call', async () => {
+  const {asts} = await runsAsts(everyGroupQuery);
+  assert.deepEqual(asts.map(ast => ast.table), ['run_group_review_events', 'run_group_summaries', 'run_groups', 'run_group_summaries']);
+});
+
 /** A kind not yet moved still asks the endpoint, which is told nothing about the runs beside it. */
 test('a batch mixing runs with an endpoint kind asks the endpoint for that kind alone, and the runs keep their keys', async () => {
   const calls: unknown[] = [];
@@ -678,13 +645,6 @@ test('a batch mixing runs with an endpoint kind asks the endpoint for that kind 
   const [runs, task] = (await response.json()).queries.map((query: {ast: QueryAST}) => query.ast);
   requireOpenTo(runs, KEYS);
   requireAuthorization(task, 'task_id', 'task');
-});
-
-/** `tsc` holds each extractor to its own schema's output, so a lost scope is a compile error, not an empty grant. */
-test('a selection extractor that reads a field its schema lacks does not compile', () => {
-  // @ts-expect-error A by-id ask has no scope, so a scope-reading extractor cannot pair with its schema.
-  const mismatched = selectionQuery(runByIdsArgs, 'group_lists', ({scope}: {scope: {customBenchmarkId?: string}}) => scope);
-  assert.equal(typeof mismatched.select, 'function');
 });
 
 /** A scope narrows within what the viewer's keys open; it is no grant, so naming a benchmark widens nothing. */
@@ -714,13 +674,14 @@ test('a client evaluating without the server keys keeps the rows the server sync
   const {schema} = await import('../src/schema.ts');
   const result = await handleQueryRequest({schema, userID: 'verified-account', query: new URLSearchParams(),
     body: ['transform', [{id: 'q1', name: 'runs.list', args: [{scope: {customBenchmarkId: benchmarkId}}]},
-      {id: 'q2', name: 'jobs.viewport', args: [{jobIds: [taskId]}]}]],
+      {id: 'q2', name: 'jobs.viewport', args: [{jobIds: [taskId]}]}, {id: 'q3', name: 'runGroups.forSource', args: [{datasetId: taskId}]}]],
     handler: (name, args) => mustGetQuery(queries, name).fn({args, ctx: {userId: 'verified-account'}})});
-  const [ast, jobs] = (result as unknown as {queries: {ast: QueryAST}[]}).queries.map(query => query.ast);
+  const [ast, jobs, groups] = (result as unknown as {queries: {ast: QueryAST}[]}).queries.map(query => query.ast);
   // No viewer keys, so the one key test left is the scope's, under either key the server may have synced the row by.
   assert.deepEqual(keyTests(ast, 'IN').map(condition => condition.related!.subquery.where!.right?.value), [[`cb:${benchmarkId}`, `cb:open:${benchmarkId}`]]);
   assert.deepEqual(requiredKeys(ast), []);
   assert.deepEqual(keyTests(jobs, 'IN'), []);
+  assert.deepEqual(keyTests(groups, 'IN'), []);
 });
 
 /** Filter parity with `GET /runs`, so a page reads the same runs over either path. */

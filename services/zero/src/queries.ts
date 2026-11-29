@@ -51,17 +51,13 @@ export const normalizedPage = (page: PageSelection): PageSelection => 'settingsI
 export const pageKey = (page: PageSelection): string => JSON.stringify(Object.values(normalizedPage(page)));
 /** A source whose run group list a viewer reads: exactly one of a dataset and a custom benchmark. */
 export const groupListArgs = z.union([z.object({datasetId: z.uuid()}).strict(), z.object({customBenchmarkId: z.uuid()}).strict()]);
-/** A list selection the handler forwards: its source, and `own` when only the viewer's own groups may be granted. */
-export const groupListSelection = z.union([z.object({datasetId: z.uuid(), own: z.literal(true).optional()}).strict(),
-  z.object({customBenchmarkId: z.uuid(), own: z.literal(true).optional()}).strict()]);
-/** A source's stored group rows filtered to *listed*, in the REST list's order; a client evaluates without the server's list. */
-const sourceRows = (args: z.output<typeof groupListArgs>, listed: string[] | undefined,
-  withheld: string[] | undefined) => {
+/** One group, named by its id. */
+const groupArgs = z.object({groupId: z.uuid()});
+/** A source's stored group rows that hold one of *keys*, in the REST list's order; a client has no keys and keeps what the server synced. */
+const sourceRows = (args: z.output<typeof groupListArgs>, keys: string[] | undefined) => {
   const rows = zql.runGroupSummaries.where(({cmp}) => 'datasetId' in args ? cmp('datasetId', args.datasetId)
     : cmp('customBenchmarkId', args.customBenchmarkId)).orderBy('createdAt', 'desc').orderBy('groupId', 'desc');
-  const allowed = listed ? rows.where('groupId', 'IN', listed) : rows;
-  return withheld?.length ? allowed.where(({or, cmp}) => or(
-    cmp('groupId', 'NOT IN', withheld), cmp('trialDataVisible', false))) : allowed;
+  return keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys)) : rows;
 };
 const runStatus = z.enum(['pending', 'running', 'succeeded', 'failed', 'cancelled']);
 /** A UUID in the lower case the replica stores, whatever case its caller wrote it in, as REST parses one in any case. */
@@ -89,19 +85,8 @@ const jobViewportArgs = z.object({jobIds: z.array(z.uuid()).min(1).max(100)});
 /** Each query the viewer's stored keys answer, with its arguments: none asks the permission endpoint. */
 export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'runs.list': runListArgs, 'runs.active': runActiveArgs, 'runs.byIds': runByIdsArgs, 'jobs.viewport': jobViewportArgs,
-};
-type SelectionField = 'group_lists';
-/** A selection query's row, its schema and extractor typed together: `select` parses the raw arguments, undefined when invalid. */
-export const selectionQuery = <S extends z.ZodType>(args: S, field: SelectionField, pick: (parsed: z.output<S>) => object) => ({
-  field, select: (raw: unknown): object | undefined => {
-    const parsed = args.safeParse(raw);
-    return parsed.success ? pick(parsed.data) : undefined;
-  }});
-/** Each query answered by a list the permission endpoint builds from a selection, not by named ids: the request field that carries it and its parsing extractor. */
-export const SELECTION_QUERIES: Record<string, {field: SelectionField; select: (raw: unknown) => object | undefined}> = {
-  'runGroups.forSource': selectionQuery(groupListArgs, 'group_lists', args => args),
-  'runGroups.idsForSource': selectionQuery(groupListArgs, 'group_lists', args => args),
-  'runGroups.ownForSource': selectionQuery(groupListArgs, 'group_lists', args => ({...args, own: true})),
+  'runGroups.reviewEvents': groupArgs, 'runGroups.forSource': groupListArgs, 'runGroups.idsForSource': groupListArgs,
+  'runGroups.ownForSource': groupListArgs,
 };
 // Review finding (RUN_WINDOW is a cap with no incident) does not hold: a page size refuses nothing, and every later page starts after its cursor row.
 // `GET /runs` pages with `limit` the same way: default 50 and no server maximum (routers/runs.py); the Runs table asks for 50 (PAGE_SIZE in
@@ -242,27 +227,33 @@ export const queries = defineQueries({
     }),
   },
   runGroups: {
-    reviewEvents: defineQuery(z.object({groupId: z.uuid()}), ({args, ctx}) => zql.runGroupReviewEvents.where('groupId', args.groupId)
-      .where('groupId', 'IN', ctx.allowedGroups ?? [args.groupId]).one()),
+    // A group is read through its stored keys (`run_group_keys.py`); a client has no keys and keeps what the server synced.
+    reviewEvents: defineQuery(groupArgs, ({args, ctx}) => {
+      const keys = ctx.keys;
+      const rows = zql.runGroupReviewEvents.where('groupId', args.groupId);
+      return (keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys)) : rows).one();
+    }),
     // A source's stored group rows in the REST list's order; the viewer pages them in the client.
     // Review finding (PR 1567, whole source per page): production's largest source holds 84 groups
     // at about 1.75 KB a summary (detail stays behind REST), about 150 KB, so a cursor buys nothing yet.
     // Reviewed 2026-11-28 (PR 2934): `sourceRows` filters `datasetId`/`customBenchmarkId`
     // case-sensitively against lowercase replica UUIDs, so mixed-case args return zero
     // rows rather than an incomplete list; completeness is checked against `idsForSource`.
-    // The server always passes the list, empty when nothing is listed.
-    forSource: defineQuery(groupListArgs, ({args, ctx}) => sourceRows(args, ctx.listedGroups, ctx.withheldGroupLists)),
-    // Every listed group id of a source so the browser knows when a summary row is missing or unscrubbed.
-    idsForSource: defineQuery(groupListArgs, /** Listed group ids for a source, filtered to `ctx.listedGroups` on the server. */ ({args, ctx}) => {
+    // The handler always sets the keys (pinned in handler.test.ts), so only a client lacks them.
+    forSource: defineQuery(groupListArgs, ({args, ctx}) => sourceRows(args, ctx.keys)),
+    // Every listed group id of a source so the browser knows when a summary row is missing.
+    idsForSource: defineQuery(groupListArgs, /** The ids of a source's groups that hold one of the viewer's keys. */ ({args, ctx}) => {
+      const keys = ctx.keys;
       const rows = zql.runGroups.where(({cmp}) => 'datasetId' in args ? cmp('datasetId', args.datasetId) : cmp('customBenchmarkId', args.customBenchmarkId));
-      return ctx.listedGroups ? rows.where('groupId', 'IN', ctx.listedGroups) : rows;
+      return keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys)) : rows;
     }),
     // The viewer's own groups of a source alone, so a page reading its own rows syncs no other person's.
-    // Review finding shown invalid (client result wider than the grant): a client has no `ctx.ownGroups`,
+    // Review finding shown invalid (client result wider than the grant): a client has no `ctx.keys`,
     // so rows `forSource` synced for another page can appear here, but nothing more syncs. The one reader,
     // `useStoredNewerVersions`, keeps only the campaign's `viewerGroupIds`; the campaign board test that
     // syncs another person's row of the benchmark holds it.
-    ownForSource: defineQuery(groupListArgs, ({args, ctx}) => sourceRows(args, ctx.ownGroups, ctx.withheldGroupLists)),
+    ownForSource: defineQuery(groupListArgs, /** Only the submitter's key of the viewer's stored list opens a row here. */
+      ({args, ctx}) => sourceRows(args, ctx.keys?.filter(key => key === `user:${ctx.userId}`))),
   },
   runs: {
     // A window of the runs list in REST's order; a client with no keys keeps what the server synced.

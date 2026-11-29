@@ -41,6 +41,7 @@ from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.run_list_floors import job_ids_bound as _bound
 from ge_api.services.run_list_floors import store_with_floors
 from ge_api.services.run_visibility import (
+    EVIDENCE_KEY,
     HARBOR_RUN_KIND,
     run_audience_keys,
     run_family,
@@ -100,8 +101,6 @@ _LOCK_CLASS = 1526
 #: Runs one commit of a pass stores: 10,670 runs of a production copy took 38.8 s and
 #: 746 MB on an 8 GB worker VM (2026-11-15), ~70 KB a run, so 500 is ~35 MB and ~2 s.
 RUN_BATCH = 500
-#: The key an operator holds (`viewer_run_keys`).
-EVIDENCE_KEY = "audience:evidence"
 #: The prefixes of the run's own keys that reach it; its shares come from `_shares`.
 _REACH = ("audience:", "user:")
 #: The owner part's key, which no viewer holds: a run with no submitter has one too.

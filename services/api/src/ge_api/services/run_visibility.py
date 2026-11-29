@@ -64,6 +64,8 @@ HARBOR_RUN_KIND = "harbor_run"
 #: The key of every run a published benchmark shares; each active non-operator account's
 #: stored list holds it (`user_permissions`), so no list names such a benchmark.
 OPEN_BENCHMARK_KEY = "bench:open"
+#: The key an operator holds (`viewer_run_keys`).
+EVIDENCE_KEY = "audience:evidence"
 #: Stands for the task of a task-less job in `run_lineage`: no task has this id.
 _NO_TASK = UUID(int=0)
 

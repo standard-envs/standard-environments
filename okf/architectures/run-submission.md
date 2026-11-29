@@ -3781,6 +3781,32 @@ slot's Regrade), and deleting that version clears it on the job; lineage then re
 execution with no `job_task_id`. The runs table opens a job that names no task from the Runs
 list, found by job id, because a task page refuses another task's job.
 
+`run_group_keys` (`RunGroupKey`, revision `a4d2f6b81c37`, 2026-11-29, STA-72) holds the
+keys Zero reads a group through, one row per group and key;
+[zero display sync](zero-display-sync.md) says what each key is and who holds it.
+`store_group_keys` (`services/run_group_keys.py`) makes the named groups' rows what
+`group_keys` derives, deleting the stale and inserting the missing, so a group whose
+keys did not move writes nothing. It first takes one transaction-level advisory lock
+(class 1527), the last lock its transaction takes, so each writer derives from what the
+writer before it committed. Launch and comparison call it after their first summary
+row, and `refresh_group` calls it as its last statement, so a refresh commits a group's
+summary and keys together. `store_answer` writes no keys; the ask it leaves brings the
+pass. The pass also keys ahead of its summaries: before its first refresh and after each
+one, `_key_asked` reads every ask it has not read yet and rewrites those groups' keys in
+one commit that recalculates no summary. A group that turned owner-only, or whose
+benchmark was unpublished, while other asks wait therefore leaves Zero's lists after one
+refresh at most (`test_a_group_closed_during_a_pass_is_keyed_before_the_next_summary`).
+A failed key commit counts as a failed group: its asks stay unread, and the pass rests
+and retries as it does for a summary. A group whose rewrite fails keeps its stored
+summary and keys until one succeeds, on every lane; the run pass instead drops a run's
+stored row (`_withhold` in `run_list_rows.py`), which the group pass does not do.
+Every input of a key already asked for its group before this table: `owner_only` and
+`submitted_by` on `run_groups`, a benchmark's `visibility`, `archived_at` and
+`deletion_started_at`, a task's `generated_origin`, and a draft revision row. The
+migration creates the table empty, and `ask_for_stale_rows` asks at worker start for
+every group with no key row as well, so the release that adds the table recalculates
+every group once (607 on production on 2026-11-29).
+
 A job on a task other than its slot's names it only to a reader who can view that version, on
 Docker, GKE and GCP Batch alike (`benchmark_access.slot_version_readable`; the
 shared-job check reaches such a job only through the lineage walk of `shared_job`,

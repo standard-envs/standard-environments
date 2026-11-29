@@ -103,59 +103,28 @@ it("rejects includeBoard inside a Zero evidence query rather than widening its s
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("passes a source's run group list through the bridge, answered by the list grant", async () => {
-  vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
+it("answers every run group query from the viewer's stored keys, so the bridge is never called for one", async () => {
   const { handleRequest } = await import("../../../../../../services/zero/src/handler");
-  const datasetId = resources[0].id;
-  const fetch = vi.fn(async () => Response.json({ user_id: "alice", pages: [], allowed: [{ kind: "run_group_list", id: datasetId }] }));
+  const id = resources[0].id;
+  const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
-  const response = await handleRequest(new Request("https://zero.example/query", { method: "POST",
-    headers: { Authorization: token }, body: JSON.stringify(["transform", [{ id: "q1", name: "runGroups.forSource", args: [{ datasetId }] }]]) }),
-  "https://app.example/api/zero/authorize", viewer, async (url, init) => POST(new Request(url, init)));
-  expect(response.status).toBe(200);
-  expect((await response.json()).queries[0].ast.table).toBe("run_group_summaries");
-  expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:8001/sync/authorize", expect.objectContaining({
-    body: JSON.stringify({ resources: [], group_lists: [{ datasetId }] }),
-  }));
-});
-
-it("passes a viewer's own run group list through the bridge with own set, answered by the own-list grant", async () => {
-  vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
-  const { handleRequest } = await import("../../../../../../services/zero/src/handler");
-  const customBenchmarkId = resources[0].id;
-  const groupId = "00000000-0000-4000-8000-000000000002";
-  const fetch = vi.fn(async () => Response.json({ user_id: "alice", pages: [], allowed: [{ kind: "own_run_group_list", id: groupId }] }));
-  vi.stubGlobal("fetch", fetch);
-  const response = await handleRequest(new Request("https://zero.example/query", { method: "POST",
-    headers: { Authorization: token }, body: JSON.stringify(["transform", [{ id: "q1", name: "runGroups.ownForSource", args: [{ customBenchmarkId }] }]]) }),
-  "https://app.example/api/zero/authorize", viewer, async (url, init) => POST(new Request(url, init)));
-  expect(response.status).toBe(200);
-  expect((await response.json()).queries[0].ast.table).toBe("run_group_summaries");
-  expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:8001/sync/authorize", expect.objectContaining({
-    body: JSON.stringify({ resources: [], group_lists: [{ customBenchmarkId, own: true }] }),
-  }));
-});
-
-it("forwards every source list a Zero request names: the bridge sets no count of its own", async () => {
-  vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
-  const { handleRequest } = await import("../../../../../../services/zero/src/handler");
-  const sources = Array.from({ length: 9 }, (_, i) => ({ datasetId: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}` }));
-  const fetch = vi.fn(async () => Response.json({ user_id: "alice", pages: [], allowed: [] }));
-  vi.stubGlobal("fetch", fetch);
+  const asked = [["runGroups.forSource", { datasetId: id }, "run_group_summaries"], ["runGroups.ownForSource", { customBenchmarkId: id }, "run_group_summaries"],
+    ["runGroups.idsForSource", { datasetId: id }, "run_groups"], ["runGroups.reviewEvents", { groupId: id }, "run_group_review_events"]] as const;
   const response = await handleRequest(new Request("https://zero.example/query", { method: "POST", headers: { Authorization: token },
-    body: JSON.stringify(["transform", sources.map((args, i) => ({ id: `q${i}`, name: "runGroups.forSource", args: [args] }))]) }),
+    body: JSON.stringify(["transform", asked.map(([name, args], i) => ({ id: `q${i}`, name, args: [args] }))]) }),
   "https://app.example/api/zero/authorize", viewer, async (url, init) => POST(new Request(url, init)));
   expect(response.status).toBe(200);
-  expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:8001/sync/authorize", expect.objectContaining({
-    body: JSON.stringify({ resources: [], group_lists: sources }),
-  }));
+  const asts = (await response.json()).queries.map((query: { ast: { table: string } }) => query.ast);
+  expect(asts.map((ast: { table: string }) => ast.table)).toEqual(asked.map(([, , table]) => table));
+  for (const ast of asts) expect(JSON.stringify(ast)).toContain('"table":"run_group_keys"');
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 it("forwards every resource kind a Zero query names, analyses included", async () => {
   vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
   const fetch = vi.fn(async () => Response.json({ user_id: "alice", allowed: [], pages: [] }));
   vi.stubGlobal("fetch", fetch);
-  const kinds = ["task", "trial", "run_group", "analysis"];
+  const kinds = ["task", "trial", "analysis"];
   const response = await POST(new Request("https://app.example/api/zero/authorize", { method: "POST", headers: { Authorization: token },
     body: JSON.stringify({ resources: kinds.map((kind) => ({ kind, id: resources[0].id })) }) }));
   expect(response.status).toBe(200);
@@ -173,8 +142,9 @@ it("rejects every malformed stored-page request without forwarding a partial aut
     { resources, pages: [{ ...selection, role: "admin" }] },
     { resources, pages: [selection], user_id: "admin" },
     { resources, comparisons: [selection] },
-    { resources, group_lists: [{ datasetId: resources[0].id, customBenchmarkId: resources[0].id }] },
-    { resources, group_lists: Array(101).fill({ datasetId: resources[0].id }) },
+    // Run group queries are answered from the stored keys too, so a group list or a group id is no longer a selection.
+    { resources, group_lists: [{ datasetId: resources[0].id }] },
+    { resources: [{ kind: "run_group", id: resources[0].id }] },
     // A runs query is answered from the viewer's stored list, so the bridge forwards no runs selection.
     { resources, run_lists: [{}] },
     { resources: [{ kind: "job", id: resources[0].id }] },
