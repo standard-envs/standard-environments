@@ -1098,7 +1098,7 @@ async def _drop(
 
 async def _withhold(factory: async_sessionmaker[AsyncSession], job_id: UUID) -> None:
     """Drop a run's stored row in its own commit, floored as a narrowing: a run whose
-    rewrite failed is listed to no one until a pass stores it, and its asks stay."""
+    rewrite failed is in no Zero list until a pass stores it, and its asks stay."""
     async with factory() as session, session.begin():
         await session.execute(sa.select(sa.func.pg_advisory_xact_lock(_LOCK_CLASS, 0)))
         await store_with_floors(session, {job_id}, _drop)

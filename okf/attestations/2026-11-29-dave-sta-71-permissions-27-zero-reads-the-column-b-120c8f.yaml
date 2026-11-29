@@ -138,3 +138,24 @@
   status: pass
   method: "After rebasing onto f0ed096a2e, read the 'Stored run rows' sentence on who reads cb:open: against benchmarkRuns in services/zero/src/queries.ts and _require_custom_benchmark_scope in routers/runs.py, and the version 3 and 4 sentences joined in the rebase. The rest of the note was not reread for this stamp."
   details: "The note now names Zero's benchmark scope as the key's reader and says REST's scope still matches cb:<id> behind its own benchmark check."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-column-b"
+  at: "2026-11-29T09:10:32.998457Z"
+  kind: reread
+  status: pass
+  method: "Review round 4: read the consumer paragraph's clause on a run whose rewrite fails against _withhold in run_list_rows.py and _moving in run_list_reads.py, and ran test_a_run_submitted_after_the_build_is_listed_before_its_row_is_written (a run with a waiting ask and no stored row is listed by REST). The rest of the note was not reread for this stamp."
+  details: "The clause now says no Zero list shows such a run while REST lists it by the live rule; it used to say no list shows it."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-column-b"
+  at: "2026-11-29T09:10:34.105681Z"
+  kind: reread
+  status: pass
+  method: "Review round 4: read the sentence on a run whose rewrite fails against _withhold and _moving, and the renamed test in test_run_list_rows.py. The rest of the note was not reread for this stamp."
+  details: "The sentence now says REST lists the run by the live rule while its ask waits, and names the test by its new name."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-column-b"
+  at: "2026-11-29T09:10:35.210031Z"
+  kind: reread
+  status: pass
+  method: "Review round 4: read the two Zero VM paragraphs against infra/zero/README.md and env.example's GE_API_ZERO_SIGNING_SECRET. The rest of the note was not reread for this stamp."
+  details: "The paragraph on the VM's identity no longer says the API's sync signing secret does not reach the VM; it now says that is the one API secret the VM holds."

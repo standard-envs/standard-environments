@@ -1126,7 +1126,7 @@ async def test_a_failed_pass_answers_each_run_alone_and_keeps_the_failed_runs_as
     assert set(await session.scalars(sa.select(RunListRow.job_id))) == {healthy.job_id}
 
 
-async def test_a_stored_run_whose_rewrite_fails_leaves_every_list_until_it_is_stored(
+async def test_a_stored_run_whose_rewrite_fails_loses_its_stored_row_until_it_is_stored(
     session, users, monkeypatch
 ) -> None:
     """A stored run whose rewrite fails alone loses its row and keys, floored under its
