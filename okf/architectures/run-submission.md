@@ -3818,7 +3818,10 @@ summary and keys until one succeeds, on every lane; the run pass instead drops a
 stored row (`_withhold` in `run_list_rows.py`), which the group pass does not do.
 Every input of a key already asked for its group before this table: `owner_only` and
 `submitted_by` on `run_groups`, a benchmark's `visibility`, `archived_at` and
-`deletion_started_at`, a task's `generated_origin`, and a draft revision row. The
+`deletion_started_at`, a task's `generated_origin`, and a draft revision row. A
+task's approval asks for a group whose job has no trial yet through the execution a
+launch writes for every group task
+(`test_approving_a_generated_task_rekeys_a_group_that_has_no_trial_yet`). The
 migration creates the table empty. At worker start `ask_for_stale_rows` calls
 `store_group_keys` for every group, in the commit that asks for stale summaries: one
 statement that writes only the rows that differ and recalculates no summary (deriving
