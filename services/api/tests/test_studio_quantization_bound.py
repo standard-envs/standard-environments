@@ -1,0 +1,69 @@
+"""A Studio status gives the build as free text; only the reviewed vocabulary stays."""
+
+from datetime import UTC, datetime
+from uuid import uuid4
+
+import pytest
+
+from ge_api.db.tables import EndpointModel
+from ge_core.adapters.studio_control import StudioStatus
+
+MODEL = "unsloth/Qwen3.8-Flash-Next-GGUF"
+
+
+def _row(quantization: str | None) -> EndpointModel:
+    """An unsaved model row holding the given build."""
+    return EndpointModel(
+        endpoint_id=uuid4(), model_id=MODEL, display_name="m", quantization=quantization
+    )
+
+
+def _status(variant: str | None) -> StudioStatus:
+    """A Studio status reporting only the active model and its GGUF variant."""
+    return StudioStatus(
+        active_model=MODEL,
+        context_length=None,
+        native_context_length=None,
+        parallel_slots=None,
+        gguf_variant=variant,
+    )
+
+
+def test_a_build_in_the_reviewed_vocabulary_is_stored_as_the_probe_stores_it() -> None:
+    """Codex security review (2026-11-28): the build is copied onto every route."""
+    row = _row("Q4_K_M")
+
+    row.apply_studio_lane_status(_status("ud-iq1_m"))
+
+    assert row.quantization == "UD-IQ1_M"
+
+
+@pytest.mark.parametrize("variant", ["x" * 1_500_000, "not-a-build", "Q4_K_M\n" + "z"])
+def test_an_off_vocabulary_or_huge_build_is_stored_as_unknown(variant: str) -> None:
+    """A stated build the vocabulary rejects is stored as unknown, as the probe does."""
+    row = _row("Q4_K_M")
+
+    row.apply_studio_lane_status(_status(variant))
+
+    assert row.quantization is None
+
+
+@pytest.mark.parametrize("variant", [None, ""])
+def test_an_absent_build_keeps_the_stored_one(variant: str | None) -> None:
+    """A status naming no build says nothing about it, so the stored build stands."""
+    row = _row("Q4_K_M")
+
+    row.apply_studio_lane_status(_status(variant))
+
+    assert row.quantization == "Q4_K_M"
+
+
+def test_a_stated_build_the_vocabulary_rejects_voids_the_judge_certification() -> None:
+    """The served build is unknown, so a certificate proven on Q4_K_M cannot stand."""
+    row = _row("Q4_K_M")
+    row.judge_certified_at = datetime.now(UTC)
+
+    row.apply_studio_lane_status(_status("NOT-A-REAL-BUILD"))
+
+    assert row.quantization is None
+    assert row.judge_certified_at is None

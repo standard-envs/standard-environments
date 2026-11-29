@@ -4,7 +4,6 @@ policy-checked IP with no redirects (ticket 144, ADR-0006)."""
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any, Protocol
@@ -17,6 +16,7 @@ from ge_core.models.load_settings import (
     over_copied_budget,
     reported_load_settings,
 )
+from ge_core.models.quantization import parse_quantization, short_ascii
 from ge_core.models.self_hosted import MODEL_ID_MAX_BYTES, ServerKind
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 
@@ -30,7 +30,6 @@ __all__ = [
     "ProbeTarget",
     "ProbeResult",
     "ProbedModel",
-    "parse_quantization",
     "parse_unsloth_studio_models",
     "probe_endpoint",
 ]
@@ -46,11 +45,6 @@ _TIMEOUT = PROBE_TIMEOUT_SECONDS
 _MAX_MODELS = 512
 _PG_INTEGER_MAX = 2_147_483_647
 _JSON_SAFE_INTEGER_MAX = 9_007_199_254_740_991
-_GGUF_QUANTIZATION = re.compile(
-    r"(?:UD-)?(?:Q[2-8]_(?:[01]|K(?:_[SML]|_XL)?|0_(?:4_4|4_8|8_8))"
-    r"|IQ[1-4]_(?:XXS|XS|S|M|NL)|TQ[12]_0|BF16|F16|F32|MXFP4(?:_MOE)?)",
-    re.IGNORECASE,
-)
 
 
 @dataclass(frozen=True)
@@ -164,6 +158,8 @@ class ProbedModel:
     load_settings: LoadSettingValues | None = None
     server_build: str | None = None
     llama_cpp_enriched: bool = False
+    #: The model's copied facts passed the byte budget and were cleared.
+    copied_over_budget: bool = False
 
 
 @dataclass(frozen=True)
@@ -222,6 +218,7 @@ def _within_copy_budget(model: ProbedModel) -> ProbedModel:
         reasoning_style=None,
         efforts=(),
         default_effort=None,
+        copied_over_budget=True,
     )
 
 
@@ -237,39 +234,13 @@ def _positive_int(value: object, *, maximum: int) -> int | None:
     return None
 
 
-#: Codex security review (2026-11-28): a server could return ~2 MiB names and
-#: builds, kept in endpoint_models across create → refresh → revoke.
-_MAX_REPORTED_TEXT = 100
-
-
-def _short_ascii(value: object, *, lower: bool = False) -> str | None:
-    if not isinstance(value, str) or not value.isascii():
-        return None
-    value = value.strip()
-    if not value or len(value) > _MAX_REPORTED_TEXT:
-        return None
-    if any(ord(char) < 32 or ord(char) == 127 for char in value):
-        return None
-    return value.lower() if lower else value
-
-
 def _display_name(value: object, model_id: str) -> str:
-    value = _short_ascii(value)
+    value = short_ascii(value)
     if value is None or "/" in value or "\\" in value:
         return model_id
     if value.lower().endswith((".gguf", ".safetensors", ".bin")):
         return model_id
     return value
-
-
-def _quantization(value: object) -> str | None:
-    value = _short_ascii(value)
-    return value.upper() if value and _GGUF_QUANTIZATION.fullmatch(value) else None
-
-
-def parse_quantization(value: object) -> str | None:
-    """The reviewed GGUF quantization vocabulary, upper-cased; else None."""
-    return _quantization(value)
 
 
 def parse_lmstudio(body: bytes) -> tuple[ProbedModel, ...]:
@@ -346,8 +317,8 @@ def parse_openai_models(body: bytes) -> tuple[ProbedModel, ...]:
         meta = meta if isinstance(meta, dict) else {}
         details = item.get("details")
         details = details if isinstance(details, dict) else {}
-        ftype = _short_ascii(meta.get("ftype"))
-        quantization = _quantization(ftype.split(" - ", 1)[0]) if ftype else None
+        ftype = short_ascii(meta.get("ftype"))
+        quantization = parse_quantization(ftype.split(" - ", 1)[0]) if ftype else None
         models.append(
             ProbedModel(
                 model_id=model_id,
@@ -358,8 +329,8 @@ def parse_openai_models(body: bytes) -> tuple[ProbedModel, ...]:
                     meta.get("n_ctx"), maximum=_PG_INTEGER_MAX
                 ),
                 loaded=_flag(item.get("loaded")),
-                model_format=_short_ascii(details.get("format"), lower=True),
-                quantization=quantization or _quantization(item.get("quant")),
+                model_format=short_ascii(details.get("format"), lower=True),
+                quantization=quantization or parse_quantization(item.get("quant")),
                 training_context_length=_positive_int(
                     meta.get("n_ctx_train"), maximum=_PG_INTEGER_MAX
                 ),
@@ -388,9 +359,9 @@ def _enrich_llama_cpp(
     normalized = model_path.replace("\\", "/") if isinstance(model_path, str) else ""
     parts = [part for part in normalized.split("/") if part]
     filename = parts[-1] if parts else ""
-    quantization = _quantization(parts[-2]) if len(parts) >= 2 else None
+    quantization = parse_quantization(parts[-2]) if len(parts) >= 2 else None
     model_format = filename.rsplit(".", 1)[-1].lower() if "." in filename else None
-    model_format = _short_ascii(model_format, lower=True)
+    model_format = short_ascii(model_format, lower=True)
     modalities = payload.get("modalities")
     modalities = modalities if isinstance(modalities, dict) else {}
     template_caps = payload.get("chat_template_caps")
@@ -414,7 +385,7 @@ def _enrich_llama_cpp(
                 parallel_slots=_positive_int(
                     payload.get("total_slots"), maximum=_PG_INTEGER_MAX
                 ),
-                server_build=_short_ascii(payload.get("build_info")),
+                server_build=short_ascii(payload.get("build_info")),
                 llama_cpp_enriched=True,
             )
         )
@@ -446,7 +417,7 @@ def _flag(value: object) -> bool | None:
 def _efforts(value: object) -> tuple[str, ...] | None:
     if not isinstance(value, list):
         return None
-    levels = (_short_ascii(item, lower=True) for item in value)
+    levels = (short_ascii(item, lower=True) for item in value)
     return tuple(dict.fromkeys(level for level in levels if level))
 
 
@@ -498,7 +469,7 @@ def _enrich_unsloth_status(
             replace(
                 model,
                 loaded=True,
-                quantization=_quantization(payload.get("gguf_variant"))
+                quantization=parse_quantization(payload.get("gguf_variant"))
                 or model.quantization,
                 context_length=_positive_int(
                     payload.get("context_length"), maximum=_PG_INTEGER_MAX
@@ -510,15 +481,15 @@ def _enrich_unsloth_status(
                 or model.training_context_length,
                 supports_tools=_flag(payload.get("supports_tools")),
                 supports_reasoning=_flag(payload.get("supports_reasoning")),
-                reasoning_style=_short_ascii(payload.get("reasoning_style")),
+                reasoning_style=short_ascii(payload.get("reasoning_style")),
                 reasoning_always_on=_flag(payload.get("reasoning_always_on")),
                 efforts=_efforts(payload.get("reasoning_effort_levels")),
                 parallel_slots=_positive_int(
                     payload.get("parallel_slots"), maximum=_PG_INTEGER_MAX
                 ),
                 speculative_decoding=isinstance(payload.get("speculative_type"), str),
-                load_settings=reported_load_settings(payload),
-                server_build=_short_ascii(build),
+                load_settings=reported_load_settings(payload, within_budget=False),
+                server_build=short_ascii(build),
             )
         )
     return tuple(enriched)

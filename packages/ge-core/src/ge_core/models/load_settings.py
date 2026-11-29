@@ -27,6 +27,8 @@ type LoadSettingValues = dict[str, str | tuple[str, ...]]
 
 #: Codex security review (2026-11-28): reported settings are copied into every job
 #: route; ~2 MiB × 500 routes ≈ 950 MB of writes per launch.
+# Review finding shown invalid: the server is user-run, and the owner kept this bound
+# with its dated finding above ("Keep the limit, dated").
 MAX_COPIED_SETTINGS_BYTES = 32_768
 
 
@@ -104,10 +106,11 @@ def _tokens(value: object) -> tuple[str, ...] | None:
     return tuple(value)
 
 
-def reported_load_settings(status: Mapping[str, object]) -> LoadSettingValues | None:
-    """The settings a `/v1/status` body reports for its active model, a null or wrongly
-    typed one left out; None when the argument list holds an unstorable character or the
-    settings together are past `MAX_COPIED_SETTINGS_BYTES`."""
+def reported_load_settings(
+    status: Mapping[str, object], *, within_budget: bool = True
+) -> LoadSettingValues | None:
+    """The settings a `/v1/status` body reports for its active model; None when an
+    argument is unstorable or, unless `within_budget` is off, past the copied budget."""
     values: LoadSettingValues = {}
     for setting in LOAD_SETTINGS:
         reported = status.get(setting.status_key)
@@ -129,7 +132,7 @@ def reported_load_settings(status: Mapping[str, object]) -> LoadSettingValues | 
             return None
         if tokens:
             values[setting.name] = tokens
-    if over_copied_budget(values):
+    if within_budget and over_copied_budget(values):
         return None
     return values
 

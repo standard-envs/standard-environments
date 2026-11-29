@@ -1,0 +1,35 @@
+"""The reviewed GGUF quantization vocabulary and the text rule a reported build
+rides on, with no transport, so the probe and the API tables read one parser."""
+
+from __future__ import annotations
+
+import re
+
+__all__ = ["MAX_REPORTED_TEXT", "parse_quantization", "short_ascii"]
+
+#: Codex security review (2026-11-28): a server could return ~2 MiB names and
+#: builds, kept in endpoint_models across create → refresh → revoke.
+MAX_REPORTED_TEXT = 100
+_GGUF_QUANTIZATION = re.compile(
+    r"(?:UD-)?(?:Q[2-8]_(?:[01]|K(?:_[SML]|_XL)?|0_(?:4_4|4_8|8_8))"
+    r"|IQ[1-4]_(?:XXS|XS|S|M|NL)|TQ[12]_0|BF16|F16|F32|MXFP4(?:_MOE)?)",
+    re.IGNORECASE,
+)
+
+
+def short_ascii(value: object, *, lower: bool = False) -> str | None:
+    """A reported text kept only when short, printable ASCII; else None."""
+    if not isinstance(value, str) or not value.isascii():
+        return None
+    value = value.strip()
+    if not value or len(value) > MAX_REPORTED_TEXT:
+        return None
+    if any(ord(char) < 32 or ord(char) == 127 for char in value):
+        return None
+    return value.lower() if lower else value
+
+
+def parse_quantization(value: object) -> str | None:
+    """The reviewed GGUF quantization vocabulary, upper-cased; else None."""
+    value = short_ascii(value)
+    return value.upper() if value and _GGUF_QUANTIZATION.fullmatch(value) else None

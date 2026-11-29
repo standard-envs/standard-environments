@@ -894,8 +894,8 @@ def test_tasks_guide_says_which_benchmarks_a_chat_refuses():
 
 
 def test_self_hosted_guide_states_the_copied_settings_budget():
-    """The guide gives the byte budget a model's copied settings are held to, and what
-    a report or a model over it leaves in place."""
+    """The guide gives the byte budget a model's copied settings are held to, and that
+    a model over it is listed but refused a run."""
     from ge_core.models.load_settings import MAX_COPIED_SETTINGS_BYTES
 
     text = _text(
@@ -905,7 +905,8 @@ def test_self_hosted_guide_states_the_copied_settings_budget():
     )
 
     assert f"{MAX_COPIED_SETTINGS_BYTES:,} bytes" in text
-    assert "unusable" in text and "last stored" in text
     assert "no effort levels" in text and "build" in text
+    assert "refused" in text and "refresh the endpoint" in text
+    assert "last stored" not in text
     assert "over 100 ASCII characters is ignored" in text
     assert "falls back to the model id" in text

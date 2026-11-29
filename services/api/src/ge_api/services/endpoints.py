@@ -52,18 +52,19 @@ from ge_core.adapters.self_hosted_probe import (
     EndpointTransport,
     ProbeResult,
     ProbeTarget,
-    parse_quantization,
     probe_endpoint,
 )
 from ge_core.config import Settings
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.load_settings import (
     LOAD_SETTINGS,
+    MAX_COPIED_SETTINGS_BYTES,
     LoadSettingValues,
     describe_load_setting,
     over_copied_budget,
 )
 from ge_core.models.model_shapes import is_self_hosted_alias
+from ge_core.models.quantization import parse_quantization
 from ge_core.models.sampling import (
     REASONING,
     SAMPLING_FIELDS,
@@ -1442,8 +1443,19 @@ async def refresh_endpoint(
         row.server_build = server_build
         # Only the active model reports settings; they change speed or a run's
         # configuration, never what is served, so they sit outside `facts`.
-        if probed.load_settings is not None:
+        # Over budget, the stored settings are cleared and marked: None here also means
+        # "not the active model", so it cannot say the settings grew past the budget.
+        if probed.copied_over_budget:
+            row.load_settings = {}
+            row.copied_over_budget = True
+        elif probed.load_settings is not None:
             row.load_settings = probed.load_settings
+            row.copied_over_budget = False
+        elif endpoint.server_kind is not ServerKind.UNSLOTH_STUDIO:
+            # Only Studio reports settings, so for any other kind a probe within the
+            # budget is the whole answer; an earlier kind's settings and mark clear.
+            row.load_settings = {}
+            row.copied_over_budget = False
         if existed:
             rename = _realias(
                 row,
@@ -1631,6 +1643,12 @@ async def certify_endpoint_judge(
 #: kind's `parallel_slots` is always None and never gates submission.
 LANE_BEARING_SERVER_KINDS = (ServerKind.UNSLOTH_STUDIO, ServerKind.LLAMACPP)
 
+#: A run records the settings it copies, so a model over the budget cannot launch.
+OVER_COPIED_BUDGET_REFUSAL = (
+    f"the model's settings pass the {MAX_COPIED_SETTINGS_BYTES:,}-byte copied budget; "
+    "shorten the server's arguments, then refresh the endpoint"
+)
+
 
 @dataclass(frozen=True)
 class SelfHostedAliasFacts:
@@ -1664,6 +1682,8 @@ class SelfHostedAliasFacts:
     context_length: int | None = None
     #: What the model's last Studio load reported, frozen on the job route.
     load_settings: LoadSettingValues = field(default_factory=dict)
+    #: Its copied facts passed the byte budget, so no route can record them.
+    copied_over_budget: bool = False
 
     @property
     def has_lanes(self) -> bool:
@@ -1873,8 +1893,8 @@ async def _register_sampling(
 def _alias_facts(
     name: str, model: EndpointModel, endpoint: ModelEndpoint
 ) -> SelfHostedAliasFacts:
-    """A route's copy of *model*: a row saved under the old 32,768-character cap can
-    hold ~128 KiB, so one over the copied budget copies no settings or default."""
+    """A route's copy of *model*. A row over the copied budget, stored before it or
+    marked by a probe, copies no settings and cannot launch."""
     over = over_copied_budget(
         model.load_settings,
         model.reasoning_style,
@@ -1894,6 +1914,7 @@ def _alias_facts(
         sampling=model.run_sampling,
         context_length=model.context_length,
         load_settings={} if over else model.load_settings,
+        copied_over_budget=over or model.copied_over_budget,
         parallel_slots=model.parallel_slots,
         loaded=model.loaded,
         lane_bearing=endpoint.server_kind in LANE_BEARING_SERVER_KINDS,
@@ -2076,6 +2097,8 @@ async def self_hosted_route_refusal(
         )
     if is_self_hosted_alias(model) and facts[model].requires_quantization:
         return "self-hosted GGUF model quantization is unknown; refresh the endpoint"
+    if is_self_hosted_alias(model) and facts[model].copied_over_budget:
+        return OVER_COPIED_BUDGET_REFUSAL
     if (
         is_self_hosted_alias(model)
         and not facts[model].has_lanes

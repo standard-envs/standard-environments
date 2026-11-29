@@ -657,26 +657,144 @@ async def test_a_route_freezes_and_a_retry_copies_a_budget_sized_argument_list(
     assert clone is not None and clone.model_load_settings == settings
 
 
-async def test_a_stored_row_over_the_copied_budget_copies_none_of_it_onto_a_route(
+async def _launch(client: httpx.AsyncClient, task, alias: str) -> httpx.Response:
+    """Submit one goose job on the self-hosted alias through the platform gateway."""
+    return await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": alias}],
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+
+async def test_a_stored_row_over_the_copied_budget_refuses_a_launch(
     client: httpx.AsyncClient, session, task, api_app
 ) -> None:
     """Codex security review (2026-11-28): a row saved under the old 32,768-character
-    cap can hold ~128 KiB; a route copies none of it."""
+    cap can hold ~128 KiB. A launch is refused, not recorded as no settings."""
     endpoint = await _connected_endpoint(client, api_app)
     alias = endpoint["models"][0]["gateway_alias"]
     await _state_last_load(session, alias, llama_extra_args=("\U0001f600" * 32_767,))
     model = await session.scalar(
         sa.select(EndpointModel).where(EndpointModel.gateway_alias == alias)
     )
-    model.default_reasoning_effort = "high"
-    model.reasoning_efforts = ["low", "high"]
-    await session.commit()
     assert copied_settings_bytes(model.load_settings) > MAX_COPIED_SETTINGS_BYTES
 
-    source = await _failed_self_hosted_job(client, session, task, alias)
+    refused = await _launch(client, task, alias)
 
+    assert refused.status_code == 409, refused.text
+    assert "32,768-byte copied budget" in refused.text
+    assert "refresh the endpoint" in refused.text
+
+
+async def test_a_model_a_probe_marked_over_the_budget_refuses_until_it_is_clear(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """A probe clears an over-budget model's settings and marks it; the empty settings
+    do not read as none set, so a launch is refused until a refresh clears the mark."""
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == alias)
+        .values(copied_over_budget=True)
+    )
+    await session.commit()
+
+    refused = await _launch(client, task, alias)
+    assert refused.status_code == 409, refused.text
+    assert "32,768-byte copied budget" in refused.text
+
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == alias)
+        .values(copied_over_budget=False)
+    )
+    await session.commit()
+    assert (await _launch(client, task, alias)).status_code == 202
+
+
+async def test_a_refresh_within_the_budget_clears_a_mark_on_a_kind_without_settings(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """Only Studio reports settings, so on any other kind a refresh within the budget
+    must itself clear a mark an earlier probe left; the launch is accepted again."""
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == alias)
+        .values(copied_over_budget=True)
+    )
+    await session.commit()
+    assert (await _launch(client, task, alias)).status_code == 409
+
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint['endpoint_id']}/refresh",
+        headers=as_user("dev-contributor"),
+    )
+    assert refreshed.status_code == 200, refreshed.text
+
+    model = await session.scalar(
+        sa.select(EndpointModel)
+        .where(EndpointModel.gateway_alias == alias)
+        .execution_options(populate_existing=True)
+    )
+    assert model.copied_over_budget is False
+    assert (await _launch(client, task, alias)).status_code == 202
+
+
+async def test_a_kind_without_settings_drops_stored_settings_past_the_budget(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """Settings an earlier Studio kind stored past the budget cannot be reported again,
+    so a refresh on a kind without settings drops them and the launch is accepted."""
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    model = await session.scalar(
+        sa.select(EndpointModel).where(EndpointModel.gateway_alias == alias)
+    )
+    model.load_settings = {"llama_extra_args": ("--x", "a" * 40_000)}
+    await session.commit()
+    assert (await _launch(client, task, alias)).status_code == 409
+
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint['endpoint_id']}/refresh",
+        headers=as_user("dev-contributor"),
+    )
+    assert refreshed.status_code == 200, refreshed.text
+
+    await session.refresh(model)
+    assert model.load_settings == {}
+    assert model.copied_over_budget is False
+    assert (await _launch(client, task, alias)).status_code == 202
+
+
+async def test_a_retry_is_refused_once_the_model_passes_the_copied_budget(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """A run recorded no settings; the model now holds more than a route can copy. An
+    empty copy against an empty record is no match, so the retry is refused."""
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    source = await _failed_self_hosted_job(client, session, task, alias)
     assert source.gateway_route.model_load_settings == {}
-    assert source.gateway_route.model_default_reasoning_effort is None
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == alias)
+        .values(copied_over_budget=True)
+    )
+    await session.commit()
+
+    refused = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "32,768-byte copied budget" in refused.text
 
 
 async def test_a_retry_admits_a_speed_only_change_and_refuses_a_changed_kv_cache_type(

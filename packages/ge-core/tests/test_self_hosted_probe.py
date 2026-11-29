@@ -34,6 +34,7 @@ from ge_core.models.load_settings import (
     MAX_COPIED_SETTINGS_BYTES,
     copied_settings_bytes,
 )
+from ge_core.models.quantization import parse_quantization
 from ge_core.models.self_hosted import (
     MODEL_ID_MAX_BYTES,
     ServerKind,
@@ -912,13 +913,17 @@ async def test_a_model_past_the_copied_budget_keeps_its_listing() -> None:
 
     kept = await listed("a" * room)
     assert kept[active].load_settings["llama_extra_args"] == ("--x", "a" * room)
+    assert kept[active].copied_over_budget is False
 
     over = await listed("a" * (room + 1))
     assert set(over) == set(kept)
     assert over[active].loaded is True
     assert over[active].load_settings is None
+    assert over[active].copied_over_budget is True
     assert empty.quantization is not None
     assert over[active].quantization == empty.quantization
+    assert empty.server_build is not None
+    assert over[active].server_build == empty.server_build
     assert over[active].reasoning_style is None and over[active].efforts == ()
     assert (
         over["lmstudio-community/Qwen3.8-27B-MLX-4bit"]
@@ -1010,10 +1015,10 @@ async def test_a_bare_llama_server_is_named_llamacpp_once_props_answers() -> Non
 
 
 def test_declared_quantization_follows_the_probe_vocabulary() -> None:
-    assert self_hosted_probe.parse_quantization("ud-iq1_m") == "UD-IQ1_M"
-    assert self_hosted_probe.parse_quantization("Q4_K_M") == "Q4_K_M"
-    assert self_hosted_probe.parse_quantization("4bit") is None
-    assert self_hosted_probe.parse_quantization("") is None
+    assert parse_quantization("ud-iq1_m") == "UD-IQ1_M"
+    assert parse_quantization("Q4_K_M") == "Q4_K_M"
+    assert parse_quantization("4bit") is None
+    assert parse_quantization("") is None
 
 
 async def test_a_generic_server_keeps_models_that_carry_a_vendor_task_value() -> None:

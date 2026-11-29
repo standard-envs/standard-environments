@@ -17,6 +17,7 @@ from ge_api.db.load_setting_columns import read_load_settings, write_load_settin
 from ge_api.db.sampling_columns import read_sampling, write_sampling
 from ge_core.models.load_settings import LoadSettingValues
 from ge_core.models.model_shapes import SELF_HOSTED_ALIAS_PATTERN
+from ge_core.models.quantization import parse_quantization
 from ge_core.models.sampling import (
     SamplingValues,
     effective_sampling,
@@ -265,6 +266,10 @@ class EndpointModel(Base):
     load_gpu_memory_mode: Mapped[str | None] = mapped_column(sa.Text)
     load_llama_extra_args: Mapped[list[str] | None] = mapped_column(ARRAY(sa.Text))
     server_build: Mapped[str | None] = mapped_column(sa.Text)
+    #: The last probe cleared this model's copied facts for passing the byte budget.
+    copied_over_budget: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, default=False, server_default=sa.false()
+    )
     #: Set only by a passed RewardKit-shaped certification probe.
     judge_certified_at: Mapped[datetime | None] = mapped_column(Timestamp)
     judge_certification_reason: Mapped[str | None] = mapped_column(sa.Text)
@@ -355,8 +360,8 @@ class StudioLaneFacts:
     training_context_length: int | None = field(
         metadata={"status": "native_context_length", "missing": "none"}
     )
-    # Review: an unusable report has a control character in an argument or exceeds
-    # 32,768 argument characters; stored settings stand, as for an unreachable server.
+    # Review: an unusable report has a control character in an argument or passes the
+    # copied budget; stored settings stand, as for an unreachable server.
     load_settings: LoadSettingValues = field(
         metadata={"status": "load_settings", "missing": "none"}
     )
@@ -388,6 +393,10 @@ class StudioLaneFacts:
                 missing == "empty" and not value
             ):
                 continue
+            if fact.name == "quantization":
+                # Codex security review (2026-11-28): a stated build outside the
+                # reviewed vocabulary is stored as unknown (None), as the probe does.
+                value = parse_quantization(value)
             updates[fact.name] = value
         merged = replace(self, **updates)
         if self.judge_certified_at is not None and self.served_facts(

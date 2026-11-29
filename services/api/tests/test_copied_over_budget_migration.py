@@ -1,0 +1,54 @@
+"""The over-budget marker on a listed model: false for stored rows, gone on rollback."""
+
+import sqlalchemy as sa
+from alembic import command
+from test_length_checks_migration import REVISION, _endpoint, _engine, _model
+from test_migrations import _alembic_config
+
+from ge_api.testing import temporary_migrated_database
+
+MARKED = "d4a7c1e9b3f6"
+
+
+def _columns(engine: sa.engine.Engine) -> dict[str, tuple[str, str | None]]:
+    """`endpoint_models` columns as name -> (is_nullable, column_default)."""
+    with engine.begin() as connection:
+        rows = connection.execute(
+            sa.text(
+                "SELECT column_name, is_nullable, column_default "
+                "FROM information_schema.columns WHERE table_name = 'endpoint_models'"
+            )
+        )
+        return {name: (nullable, default) for name, nullable, default in rows}
+
+
+def test_a_stored_model_is_unmarked_and_a_rollback_drops_the_marker(
+    database_url: str,
+) -> None:
+    """The column is NOT NULL false, a row stored before it reads false, and the
+    downgrade removes it."""
+    with temporary_migrated_database(database_url, purpose="over-budget-mark") as url:
+        config = _alembic_config(url)
+        engine = _engine(url)
+        try:
+            command.downgrade(config, REVISION)
+            assert "copied_over_budget" not in _columns(engine)
+            endpoint_id = _endpoint(engine)
+            with engine.begin() as connection:
+                connection.execute(_model(endpoint_id, "old"))
+
+            command.upgrade(config, MARKED)
+
+            assert _columns(engine)["copied_over_budget"] == ("NO", "false")
+            with engine.begin() as connection:
+                stored = connection.scalar(
+                    sa.text(
+                        "SELECT copied_over_budget FROM endpoint_models "
+                        "WHERE model_id = 'old'"
+                    )
+                )
+            assert stored is False
+            command.downgrade(config, REVISION)
+            assert "copied_over_budget" not in _columns(engine)
+        finally:
+            engine.dispose()
