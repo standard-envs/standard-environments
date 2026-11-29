@@ -1803,6 +1803,7 @@ async def test_publish_refusal_names_its_code_and_detail_in_the_failure(
     publisher_arguments: list[dict[str, object]] = []
 
     def make_publisher(**kwargs: object):
+        """Capture the arguments used to construct the publisher."""
         publisher_arguments.append(kwargs)
         return SimpleNamespace(publish_reached=True)
 

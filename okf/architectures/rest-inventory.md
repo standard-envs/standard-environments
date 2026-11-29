@@ -18,12 +18,6 @@ covers:
   - "web/scripts/rest-inventory.marks.json"
   - "web/scripts/rest-inventory.test.mjs"
   - "web/rest-inventory.json"
-verified:
-  - by: "codex/t95-publication-fence"
-    at: "2026-11-28T22:38:34Z"
-    details: "The OpenAPI diff adds only the existing dataset-pipeline start operation's description; this inventory records method, path, tag, summary, kind and callers."
-    method: "Compared the exported POST /dataset-pipelines/{definition_id}/runs operation with the inventory generator and its output contract. The generator records no description field, so its inventory output and route classification do not change. The rest of this note was not re-read."
-    status: pass
 ---
 
 `web/rest-inventory.json` holds one row per operation in `services/api/openapi.json`: method, path, tag, summary, kind, and the `web/src/data` files that call it. `pnpm --dir web rest-inventory` rewrites it. `pnpm --dir web rest-inventory:check` writes nothing and exits 1 when the committed file differs from a fresh run. The file carries no commit or time, so a rerun writes the same bytes.

@@ -13,6 +13,7 @@ import test_z_harbor_dataset_concurrency as concurrency
 from harbor_dataset_test_support import (
     admin_principal,
     committed_session_scope,
+    read_import_attempts,
     session_scope_for,
     valid_storage,
     validated_import,
@@ -41,7 +42,10 @@ from ge_api.services.dataset_pipelines import (
     PipelineCancellationDispatchFailed,
     request_cancel,
 )
-from ge_api.services.harbor_dataset_publish import PostgresDatasetPublisher
+from ge_api.services.harbor_dataset_publish import (
+    ImportReport,
+    PostgresDatasetPublisher,
+)
 from ge_core.ports.identity import Role
 from ge_core.ports.storage import ObjectStorage, StoredObject
 
@@ -168,6 +172,38 @@ async def test_refused_attempt_does_not_block_a_later_live_run_of_the_same_manif
     assert accepted.status == "accepted"
 
 
+async def test_duplicate_receipt_refuses_if_run_finishes_after_precheck(
+    session, users, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refuse a duplicate when cancellation wins before its receipt commits."""
+    old, _ = await _versions(tmp_path)
+    await _publisher(session, users["admin"]).publish(old)
+    run = await _started_run(session, users["admin"])
+    publisher = _publisher(session, users["admin"], run_id=run.run_id)
+    record_terminal = publisher.record_terminal
+    finished = False
+
+    async def finish_before_duplicate_receipt(
+        report: ImportReport, dataset_id: UUID | None = None
+    ) -> ImportReport:
+        """Finish the run after precheck and before the duplicate receipt."""
+        nonlocal finished
+        if report.status == "duplicate" and not finished:
+            finished = True
+            await _finish_run(session, run.run_id, status="cancelled", stage="complete")
+        return await record_terminal(report, dataset_id)
+
+    monkeypatch.setattr(publisher, "record_terminal", finish_before_duplicate_receipt)
+
+    report = await publisher.publish(old)
+
+    assert finished
+    assert report.status == "refused"
+    assert [item.code for item in report.diagnostics] == ["publication_run_finished"]
+    attempts = await read_import_attempts(session, old.manifest_digest)
+    assert [attempt.status for attempt in attempts] == ["accepted", "refused"]
+
+
 async def test_live_run_can_publish(session, users, tmp_path: Path) -> None:
     """Allow a run whose row remains unfinished to publish."""
     old, _ = await _versions(tmp_path)
@@ -246,7 +282,6 @@ async def test_finishing_update_waits_for_the_publication_commit(
     engine = create_async_engine(race_database, poolclass=sa.pool.NullPool)
     parked = asyncio.Event()
     release = asyncio.Event()
-    update_sent = asyncio.Event()
     publication = None
     user_id = f"t95-fence-{uuid4().hex[:10]}"
     run_id = uuid4()
@@ -291,12 +326,6 @@ async def test_finishing_update_waits_for_the_publication_commit(
         )
         await seed.commit()
 
-    def note_update(_connection, _cursor, statement, _parameters, _context, _many):
-        """Signal when the competing run update reaches the database."""
-        if "UPDATE dataset_pipeline_runs" in statement:
-            update_sent.set()
-
-    event.listen(engine.sync_engine, "before_cursor_execute", note_update)
     try:
         publisher = ParkingPublisher(
             parked=parked,
@@ -322,8 +351,9 @@ async def test_finishing_update_waits_for_the_publication_commit(
             async with async_sessionmaker(
                 engine, expire_on_commit=False
             )() as finishing:
-                finish = asyncio.create_task(
-                    finishing.execute(
+                await finishing.execute(sa.text("SET LOCAL lock_timeout = '100ms'"))
+                with pytest.raises(DBAPIError) as blocked:
+                    await finishing.execute(
                         sa.update(DatasetPipelineRun)
                         .where(DatasetPipelineRun.run_id == run_id)
                         .values(
@@ -332,12 +362,19 @@ async def test_finishing_update_waits_for_the_publication_commit(
                             finished_at=sa.func.now(),
                         )
                     )
-                )
-                await update_sent.wait()
-                assert not finish.done()
+                assert getattr(blocked.value.orig, "sqlstate", None) == "55P03"
+                await finishing.rollback()
                 release.set()
                 await publication
-                await finish
+                await finishing.execute(
+                    sa.update(DatasetPipelineRun)
+                    .where(DatasetPipelineRun.run_id == run_id)
+                    .values(
+                        status="cancelled",
+                        stage="complete",
+                        finished_at=sa.func.now(),
+                    )
+                )
                 await finishing.commit()
             assert publisher.lock_window_ms is not None
             print(f"publication run-row lock window: {publisher.lock_window_ms:.2f} ms")
@@ -345,7 +382,6 @@ async def test_finishing_update_waits_for_the_publication_commit(
         release.set()
         if publication is not None:
             await asyncio.gather(publication, return_exceptions=True)
-        event.remove(engine.sync_engine, "before_cursor_execute", note_update)
         await engine.dispose()
 
 

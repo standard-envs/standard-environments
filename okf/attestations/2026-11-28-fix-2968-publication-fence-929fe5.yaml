@@ -75,3 +75,59 @@
   status: pass
   method: "Reread the Initial guides summary for Admin settings and checked its publication-cancel and finished-run claims against settings-admin.json, request_cancel and the publisher commit fence; the rest of this note was not re-read."
   details: "The Admin guide summary now includes the cancel timeout and finished-run publication refusal."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-29T00:21:03.746817Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the dataset-pipeline start path and compared its inventory contract; no claim depends on the changed response description. The rest of the note was not re-read."
+  details: "OpenAPI response prose changed for the existing start route; inventory fields and route classification do not change."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-29T00:21:04.921801Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the dataset-pipeline endpoint and DatasetPublishWorkflow; no matching claim describes them. The OpenAPI diff changes only response description. The rest of the note was not re-read."
+  details: "Dataset pipeline response prose does not change trial outcome classification or run-group partitions."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-29T00:21:06.190000Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the dataset-pipeline endpoint and create_dataset_pipeline_run; no matching claim describes it. The OpenAPI diff changes only response description. The rest of the note was not re-read."
+  details: "The dataset pipeline start response description does not change run-group or evaluation submission semantics."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-29T00:21:07.399264Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the Skill2Env tombstone for the dataset-pipeline endpoint and operation name; no matching claim was found. The OpenAPI diff adds no route or schema. The rest of the note was not re-read."
+  details: "The OpenAPI response-description change does not alter the retired Skill2Env routes."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-29T00:21:08.570958Z"
+  kind: reread
+  status: pass
+  method: "Reread the outside-local ownership paragraph against create_dataset_pipeline_run and the regenerated operation description. Added the 202, 403, 404, 409 and 503 outcomes from the route; the requester owner check is unchanged. The rest of this note was not re-read."
+  details: "The dataset pipeline API paragraph lists the accepted and error responses; the owner-key rule and worker owner check remain accurate."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-29T00:31:57.340447Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the research note for dataset-pipeline API or publication semantics; it describes reward scoring only. The OpenAPI response-prose change in its source note changes no claim here. The rest of this note was not re-read."
+  details: "The dataset pipeline response description is unrelated to the reward-score contract."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-29T00:31:58.498906Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the runbook for the dataset-pipeline endpoint and operation name; no matching claim was found. The OpenAPI diff changes only response description. The rest of this runbook was not re-read."
+  details: "Dataset pipeline response prose does not change WorkOS login, session bridge or identity route contracts."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-29T00:31:59.724977Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for /dataset-pipelines and create_dataset_pipeline_run; no matching claim was found. The OpenAPI diff changes only an unrelated operation description and no roster schema. The rest of this note was not re-read."
+  details: "Dataset pipeline response prose does not change the /agents roster schema or harness metadata."
