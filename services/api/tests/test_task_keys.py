@@ -418,6 +418,23 @@ async def test_joining_and_leaving_a_benchmark_rewrite_the_task(session) -> None
     assert world["granted"] not in await _opened(session, GRANTEE)
 
 
+async def test_replacing_a_benchmark_member_rewrites_both_tasks(session) -> None:
+    """A member row moved to another task, as a fork update writes it, closes the old
+    task to the benchmark's readers and opens the new one."""
+    world = await _world(session)
+    private = await session.get(Task, world["private"])
+
+    await session.execute(
+        sa.update(CustomBenchmarkTask)
+        .where(CustomBenchmarkTask.task_id == world["granted"])
+        .values(task_id=private.task_id, task_digest=private.digest)
+    )
+    await _agree(session)
+    opened = await _opened(session, GRANTEE)
+    assert world["private"] in opened
+    assert world["granted"] not in opened
+
+
 async def test_a_returned_fork_follows_its_parent_and_its_return(session) -> None:
     """A fork is every account's while its parent is curated: the parent's update and
     the return row's insert and delete each rewrite the fork."""
