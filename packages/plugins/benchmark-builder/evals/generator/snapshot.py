@@ -100,6 +100,8 @@ async def sampled(session: AsyncSession, per_benchmark: int, seed: str) -> list[
     hits = _members(CatalogFilters(include_not_runnable=True, benchmarks=names)).subquery()
     rank = sa.func.md5(sa.func.concat(sa.cast(hits.c.task_id, sa.Text), seed))
     position = sa.func.row_number().over(partition_by=hits.c.benchmark, order_by=rank)
+    # Review (PR 3001): a Community hit can land in a dataset's partition only when that
+    # dataset is named like its label, which no publication name is (see `_members`).
     dataset_members = sa.select(Membership.task_id).where(Membership.dataset_id.in_(current_publication_ids()))
     numbered = (
         sa.select(hits.c.task_id, position.label("position")).where(hits.c.task_id.in_(dataset_members)).subquery()

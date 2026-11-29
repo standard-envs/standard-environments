@@ -875,6 +875,34 @@ async def test_a_published_community_benchmarks_members_are_found(
     assert {row.benchmark for row in only.rows} == {label}
 
 
+@pytest.mark.parametrize("q", ["", "fork"])
+async def test_a_member_of_two_community_benchmarks_is_found_once(
+    session, users, q
+) -> None:
+    """A shared member has one home, the first label by name, in both search paths."""
+    (member,) = await community(session, 1, name="Beta", seed="b")
+    await community(session, 0, name="Alpha", seed="a")
+    alpha = await session.scalar(
+        sa.select(CustomBenchmark.benchmark_id).where(CustomBenchmark.name == "Alpha")
+    )
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=alpha,
+            ordinal=0,
+            task_id=member.task_id,
+            task_digest=member.digest,
+        )
+    )
+
+    page = await _search(session, CatalogFilters(q=q))
+
+    assert [(row.task.name, row.benchmark) for row in page.rows] == [
+        (member.name, "Alpha" + COMMUNITY_SUFFIX)
+    ]
+    assert page.total == 1
+    assert page.by_benchmark == {"Alpha" + COMMUNITY_SUFFIX: 1}
+
+
 async def test_a_community_member_is_found_by_its_words(session, users) -> None:
     """A text search reads the index, which holds the member under its label."""
     await _catalog(session, 1)

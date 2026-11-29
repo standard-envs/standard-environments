@@ -478,6 +478,8 @@ class BuilderTools:
                 found.append(
                     {
                         "name": label,
+                        # Review (PR 3001): owner text, like a dataset description; the
+                        # answer is marked untrusted and builds keep their confirm turn.
                         "description": "\n\n".join(filter(None, descriptions)) or None,
                         "task_count": await self._counted(
                             CatalogFilters(

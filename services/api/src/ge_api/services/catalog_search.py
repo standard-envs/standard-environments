@@ -305,6 +305,7 @@ class CatalogIndex:
         counts = np.bincount(datasets, minlength=len(self._dataset_names))
         order = self._in_order(docs, seed)[offset : offset + limit]
         # Community names are unique per owner only, so one label may span positions.
+        # A closed benchmark counts until the rebuild its notice starts, like a dataset.
         by_name: dict[str, int] = {}
         for position in np.flatnonzero(counts):
             name = self._dataset_names[position]
