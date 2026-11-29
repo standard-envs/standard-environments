@@ -79,6 +79,7 @@ class SetupStop(AssertionError):
 
 async def some_lock_waits(observer, pending: asyncio.Task, holder: int) -> None:
     """Require a session waiting on a lock the paused backend `holder` holds."""
+    # polling-allowed: sampling some_lock_waits Postgres emits no lock-wait event
     for _ in range(200):
         waiting = await observer.scalar(
             sa.text(
