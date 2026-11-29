@@ -388,6 +388,8 @@ def shared_analysis(principal: Principal) -> sa.ColumnElement[bool]:
     """A report is shared only through its group or all of its named execution jobs."""
     from ge_api.db.tables import Analysis, AnalysisJob
 
+    # Review (2026-11-28): no per-trial recheck here, by the principal's order. An
+    # owner-only report is closed by `Analysis.owner_only`; any other follows its group.
     group = (
         sa.select(1)
         .where(RunGroup.group_id == Analysis.group_id, shared_group(principal))
