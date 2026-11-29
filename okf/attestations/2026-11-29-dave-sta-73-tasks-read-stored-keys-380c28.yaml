@@ -1,0 +1,133 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T13:52:23.319467Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages (the description, the KEYED_QUERIES sentence and the new Task documents paragraph) against services/api/src/ge_api/services/task_keys.py, key_triggers.py, task_access.py (visible_to), migration 20261129_task_keys.py, services/zero/src/queries.ts, schema.ts, kinds.ts, publication.json and the tests the paragraph names. The rest of the note was not re-read."
+  details: "Task documents are answered from task_keys matched against the stored permission list; states the key set, the triggers that write it, the owner-reads-member widening, the measured derivation times and the API kind left for STA-76."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T13:52:24.319433Z"
+  kind: reread
+  status: pass
+  method: "Read the one edited sentence against tasks.display in services/zero/src/queries.ts and refresh_task_keys in services/api/src/ge_api/services/task_keys.py. The rest of the note was not re-read."
+  details: "Task documents join the rows that follow the stored list; a task's narrowed access lands in the writer's own commit."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T13:52:25.331630Z"
+  kind: reread
+  status: pass
+  method: "Read the added source lines, the added sentence after benchmark_access.py and the edited user_permissions.py clause against services/api/src/ge_api/services/task_keys.py, key_triggers.py, user_permissions.py and task_access.py. The rest of the note was not re-read."
+  details: "Zero reads a task document through task_keys, the same rule with the owner-reads-member case; the trigger text is built by key_triggers.trigger_sql."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T13:52:26.312574Z"
+  kind: reread
+  status: pass
+  method: "Read the added Zero reads sentences against tasks.display and trials.display in services/zero/src/queries.ts and KEYED_QUERIES. The rest of the note was not re-read."
+  details: "The task document asks no endpoint since STA-73; the trial document still does."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T13:52:27.284192Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for tasks, task_keys, TaskKey, tables/tasks and index; every match of tasks is about proxy tasks or other text, none about the contents of services/api/src/ge_api/db/tables/tasks.py. The note was not read beyond those matches."
+  details: "The diff adds the TaskKey table class to db/tables/tasks.py, which the note covers by path and does not describe."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T14:21:13.220076Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Task documents paragraph after the lock change against refresh_task_keys and _keys_select in services/api/src/ge_api/services/task_keys.py, migration 20261129_task_keys.py, CUSTOM_BENCHMARK_MEMBER_LIMIT in custom_benchmark_limits.py and the three two-session tests in services/api/tests/test_task_keys.py; the lock table settings and the derivation timings were read from the shared database read-only on 2026-11-29. The rest of the note was not re-read."
+  details: "Every task holds audience:evidence; a refresh locks that key row instead of the task's own row, with the reason an advisory lock was not used; derivation timings and row count re-measured for the new key set."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T16:08:40.518936Z"
+  kind: reread
+  status: pass
+  method: "Read the two sentences added to the Task documents paragraph (no foreign key on task_keys; the migration's BACKFILL constant) against services/api/src/ge_api/db/tables/tasks.py (TaskKey), migration 20261129_task_keys.py, _locked_task in services/api/src/ge_api/services/visibility.py and the three tests they name in services/api/tests/test_task_keys.py. The rest of the note was not re-read."
+  details: "task_keys has no foreign key to tasks, so a refresh takes no lock on a task row and the tasks delete trigger drops a deleted task's keys; the backfill test runs the migration's own statement."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T18:12:50.681080Z"
+  kind: reread
+  status: pass
+  method: "Round 3: read the Task documents sentences on the migration against upgrade(), BACKFILL and CATCH_UP in services/api/migrations/versions/20261129_task_keys.py and the catch-up test in services/api/tests/test_task_keys.py (run on a freshly created test database, and against a catch-up with its delete and then its insert switched off: both failed); the timings are from two psql scripts over temp tables of 685,565 rows on a local test database. The rest of the note was not re-read."
+  details: "The migration now writes the keys and builds the index before creating the triggers and catches up after them, so writers wait for the catch-up alone; the insert, index build and catch-up compare are timed at production's row count on a laptop, not on production."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T18:39:06.754402Z"
+  kind: reread
+  status: pass
+  method: "Round 4: read both Task documents sentences on the migration's order against upgrade() in services/api/migrations/versions/20261129_task_keys.py; searched the note and run-submission.md for every other mention of BACKFILL or the backfill and found none about this migration. The rest of the note was not re-read."
+  details: "The earlier sentence said the migration creates the triggers and then backfills; it now says the backfill runs before the triggers, matching the later sentence and the code."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T19:14:35.226074Z"
+  kind: reread
+  status: pass
+  method: "Round 4, second part: timed read-only on the shared database (five runs each, counts and times only) the select that derives every task's keys and a statement that derives them twice and compares the sets both ways, and read the result against CATCH_UP and upgrade() in services/api/migrations/versions/20261129_task_keys.py; ran the new review-state test on a fresh ge_test database, and again with state removed from the columns the tasks trigger watches in the module and the migration (it failed). The catch-up itself was not run on production. The rest of the note was not re-read."
+  details: "Added the production timings and the bound they give for the writers' wait, and named the test for a listed task's review decision."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T19:38:46.565725Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md or custom-benchmarks.md changed. Searched each with rg -i for task_keys, TaskKey, tasks.display, task document, key_triggers, refresh_task_keys, sync/authorize, tables/__init__, tables/tasks, task_access, visible_to and KEYED_QUERIES; no note had a match. The notes were not otherwise read."
+  details: "No change: none of the four mentions task documents, their stored keys or the permission endpoint's task kind."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T19:38:46.565725Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md or custom-benchmarks.md changed. Searched each with rg -i for task_keys, TaskKey, tasks.display, task document, key_triggers, refresh_task_keys, sync/authorize, tables/__init__, tables/tasks, task_access, visible_to and KEYED_QUERIES; no note had a match. The notes were not otherwise read."
+  details: "No change: none of the four mentions task documents, their stored keys or the permission endpoint's task kind."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T19:38:46.565725Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md or custom-benchmarks.md changed. Searched each with rg -i for task_keys, TaskKey, tasks.display, task document, key_triggers, refresh_task_keys, sync/authorize, tables/__init__, tables/tasks, task_access, visible_to and KEYED_QUERIES; no note had a match. The notes were not otherwise read."
+  details: "No change: none of the four mentions task documents, their stored keys or the permission endpoint's task kind."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T19:38:46.565725Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md or custom-benchmarks.md changed. Searched each with rg -i for task_keys, TaskKey, tasks.display, task document, key_triggers, refresh_task_keys, sync/authorize, tables/__init__, tables/tasks, task_access, visible_to and KEYED_QUERIES; no note had a match. The notes were not otherwise read."
+  details: "No change: none of the four mentions task documents, their stored keys or the permission endpoint's task kind."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T19:38:47.508037Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md changed. Searched with rg -i for task_keys, TaskKey, tasks.display, task document, key_triggers, refresh_task_keys, sync/authorize, tables/__init__, tables/tasks, task_access, visible_to and KEYED_QUERIES; read the matching lines (250, 340, 448, 585, 623, and the page.task_keys lines 641 to 1040). The note was not otherwise read."
+  details: "No change: the task_keys there is a field of the stored leaderboard page, not the new table; line 585 is about the dataset page kind of the permission endpoint, which this change leaves; the task_access.py lines describe benchmark_grant and visible_to, which this change does not edit."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T19:38:48.441375Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/db/tables/__init__.py changed (skill2env-authoring.md also because security-threat-model.md did). Searched each with rg -i for task_keys, TaskKey, tasks.display, task document, key_triggers, refresh_task_keys, sync/authorize, tables/__init__, tables/tasks, task_access, visible_to and KEYED_QUERIES; the matches are the source path lists that name tables/__init__.py, older ledger lines, and run-submission.md's job_visible_to and trial_visible_to passages (lines 1529 to 3990), which were read. The notes were not otherwise read."
+  details: "No change: the diff adds the TaskKey export to tables/__init__.py, which these notes cover by path and do not describe; the run and trial visibility rules they state are not edited."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T19:38:48.441375Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/db/tables/__init__.py changed (skill2env-authoring.md also because security-threat-model.md did). Searched each with rg -i for task_keys, TaskKey, tasks.display, task document, key_triggers, refresh_task_keys, sync/authorize, tables/__init__, tables/tasks, task_access, visible_to and KEYED_QUERIES; the matches are the source path lists that name tables/__init__.py, older ledger lines, and run-submission.md's job_visible_to and trial_visible_to passages (lines 1529 to 3990), which were read. The notes were not otherwise read."
+  details: "No change: the diff adds the TaskKey export to tables/__init__.py, which these notes cover by path and do not describe; the run and trial visibility rules they state are not edited."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T19:38:48.441375Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/db/tables/__init__.py changed (skill2env-authoring.md also because security-threat-model.md did). Searched each with rg -i for task_keys, TaskKey, tasks.display, task document, key_triggers, refresh_task_keys, sync/authorize, tables/__init__, tables/tasks, task_access, visible_to and KEYED_QUERIES; the matches are the source path lists that name tables/__init__.py, older ledger lines, and run-submission.md's job_visible_to and trial_visible_to passages (lines 1529 to 3990), which were read. The notes were not otherwise read."
+  details: "No change: the diff adds the TaskKey export to tables/__init__.py, which these notes cover by path and do not describe; the run and trial visibility rules they state are not edited."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T19:38:48.441375Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/db/tables/__init__.py changed (skill2env-authoring.md also because security-threat-model.md did). Searched each with rg -i for task_keys, TaskKey, tasks.display, task document, key_triggers, refresh_task_keys, sync/authorize, tables/__init__, tables/tasks, task_access, visible_to and KEYED_QUERIES; the matches are the source path lists that name tables/__init__.py, older ledger lines, and run-submission.md's job_visible_to and trial_visible_to passages (lines 1529 to 3990), which were read. The notes were not otherwise read."
+  details: "No change: the diff adds the TaskKey export to tables/__init__.py, which these notes cover by path and do not describe; the run and trial visibility rules they state are not edited."

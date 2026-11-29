@@ -15,7 +15,7 @@ function syncToken(): string {
 const token = `Bearer ${syncToken()}`;
 /** The viewer the handler is given: the secret its token verifies under and its stored list. */
 const viewer = { secret: SECRET, held: async () => ["audience:public"] };
-const resources = [{ kind: "task", id: "00000000-0000-4000-8000-000000000001" }];
+const resources = [{ kind: "trial", id: "00000000-0000-4000-8000-000000000001" }];
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 it("forwards only the scoped bearer and resource IDs without a WorkOS session", async () => {
@@ -103,21 +103,22 @@ it("rejects includeBoard inside a Zero evidence query rather than widening its s
   expect(fetch).not.toHaveBeenCalled();
 });
 
-/** The real Zero handler is run on each run group query with a fetch that must stay unused. */
-it("answers every run group query from the viewer's stored keys, so the bridge is never called for one", async () => {
+/** The real Zero handler is run on each run group query and the task query with a fetch that must stay unused. */
+it("answers every run group query and the task query from the viewer's stored keys, so the bridge is never called for one", async () => {
   const { handleRequest } = await import("../../../../../../services/zero/src/handler");
   const id = resources[0].id;
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   const asked = [["runGroups.forSource", { datasetId: id }, "run_group_summaries"], ["runGroups.ownForSource", { customBenchmarkId: id }, "run_group_summaries"],
-    ["runGroups.idsForSource", { datasetId: id }, "run_groups"], ["runGroups.reviewEvents", { groupId: id }, "run_group_review_events"]] as const;
+    ["runGroups.idsForSource", { datasetId: id }, "run_groups"], ["runGroups.reviewEvents", { groupId: id }, "run_group_review_events"],
+    ["tasks.display", { taskId: id }, "task_display_projections"]] as const;
   const response = await handleRequest(new Request("https://zero.example/query", { method: "POST", headers: { Authorization: token },
     body: JSON.stringify(["transform", asked.map(([name, args], i) => ({ id: `q${i}`, name, args: [args] }))]) }),
   "https://app.example/api/zero/authorize", viewer, async (url, init) => POST(new Request(url, init)));
   expect(response.status).toBe(200);
   const asts = (await response.json()).queries.map((query: { ast: { table: string } }) => query.ast);
   expect(asts.map((ast: { table: string }) => ast.table)).toEqual(asked.map(([, , table]) => table));
-  for (const ast of asts) expect(JSON.stringify(ast)).toContain('"table":"run_group_keys"');
+  for (const ast of asts) expect(JSON.stringify(ast)).toContain(`"table":"${ast.table.startsWith("task") ? "task_keys" : "run_group_keys"}"`);
   expect(fetch).not.toHaveBeenCalled();
 });
 
@@ -125,10 +126,20 @@ it("forwards every resource kind a Zero query names, analyses included", async (
   vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
   const fetch = vi.fn(async () => Response.json({ user_id: "alice", allowed: [], pages: [] }));
   vi.stubGlobal("fetch", fetch);
-  const kinds = ["task", "trial", "analysis"];
+  const kinds = ["trial", "analysis"];
   const response = await POST(new Request("https://app.example/api/zero/authorize", { method: "POST", headers: { Authorization: token },
     body: JSON.stringify({ resources: kinds.map((kind) => ({ kind, id: resources[0].id })) }) }));
   expect(response.status).toBe(200);
+});
+
+/** The bridge admits only the kinds a Zero query still names, so a moved kind is no longer forwarded. */
+it("refuses the task kind, which Zero reads from stored keys", async () => {
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  const response = await POST(new Request("https://app.example/api/zero/authorize", { method: "POST", headers: { Authorization: token },
+    body: JSON.stringify({ resources: [{ kind: "task", id: resources[0].id }] }) }));
+  expect(response.status).toBe(400);
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 it("rejects every malformed stored-page request without forwarding a partial authorization", async () => {

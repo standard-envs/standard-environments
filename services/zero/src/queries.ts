@@ -88,7 +88,7 @@ const jobViewportArgs = z.object({jobIds: z.array(z.uuid()).min(1).max(100)});
 export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'runs.list': runListArgs, 'runs.active': runActiveArgs, 'runs.byIds': runByIdsArgs, 'jobs.viewport': jobViewportArgs,
   'runGroups.reviewEvents': groupArgs, 'runGroups.forSource': groupListArgs, 'runGroups.idsForSource': groupListArgs,
-  'runGroups.ownForSource': groupListArgs,
+  'runGroups.ownForSource': groupListArgs, 'tasks.display': taskId,
 };
 // Review finding (RUN_WINDOW is a cap with no incident) does not hold: a page size refuses nothing, and every later page starts after its cursor row.
 // `GET /runs` pages with `limit` the same way: default 50 and no server maximum (routers/runs.py); the Runs table asks for 50 (PAGE_SIZE in
@@ -213,7 +213,15 @@ export const queries = defineQueries({
     }),
   },
   tasks: {
-    display: defineQuery(taskId, ({args, ctx}) => zql.taskDisplay.where('state', 'ready').where('projectorVersion', 1).where('taskId', args.taskId).where('taskId', 'IN', ctx.allowedTasks ?? [args.taskId]).one()),
+    // A task is read through its stored keys (`task_keys.py`); a client has no keys and keeps what the server synced.
+    // Review finding (an ended task share closes when the key row's delete replicates, with no check on the primary) stands
+    // as approved (STA-69 plan, "What changes for a viewer" 2), as for run rows: the share's own transaction deletes the
+    // key row, where the endpoint's answer was re-read every five seconds, and REST task reads keep the live rule.
+    display: defineQuery(taskId, ({args, ctx}) => {
+      const keys = ctx.keys;
+      const rows = zql.taskDisplay.where('state', 'ready').where('projectorVersion', 1).where('taskId', args.taskId);
+      return (keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys)) : rows).one();
+    }),
   },
   trials: {
     display: defineQuery(trialId.extend({artifactPath: z.string().max(300).default('agent/trajectory.json')}),
@@ -242,9 +250,8 @@ export const queries = defineQueries({
     // case-sensitively against lowercase replica UUIDs, so mixed-case args return zero
     // rows rather than an incomplete list; completeness is checked against `idsForSource`.
     // The handler always sets the keys (pinned in handler.test.ts), so only a client lacks them.
-    // Review finding (an unpublish closes a group when the pass rewrites its keys, not in the unpublish's commit) stands as
-    // decided (STA-69 plan, item 2), as for run rows: the write's own event wakes the pass, which keys the asked groups in a
-    // commit ahead of their summaries, and REST keeps the live rule.
+    // An unpublish closes a group when the pass rewrites its keys, not in its own commit (STA-69 plan, item 2), as for run rows:
+    // the write's event wakes the pass, which keys the asked groups in a commit ahead of their summaries, and REST keeps the live rule.
     forSource: defineQuery(groupListArgs, ({args, ctx}) => sourceRows(args, ctx.keys)),
     // Every listed group id of a source so the browser knows when a summary row is missing.
     idsForSource: defineQuery(groupListArgs, /** The ids of a source's groups that hold one of the viewer's keys. */ ({args, ctx}) => {

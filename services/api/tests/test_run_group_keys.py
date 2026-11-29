@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import suppress
 from datetime import UTC, datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -23,17 +23,20 @@ from test_custom_benchmark_rounds_api import (
 )
 from test_custom_benchmark_rounds_api import _benchmark as _custom_benchmark
 from test_custom_benchmark_rounds_api import _group as _custom_group
-from test_group_void_rerun import _shared_job
+from test_group_void_rerun import _shared_job, _slots
 from test_run_audience_keys import READER, _origin
 from test_run_group_summaries import _launched
 
 from ge_api.db.base import text_array
 from ge_api.db.tables import (
+    JobSubmission,
     RunGroup,
+    RunGroupJob,
     RunGroupKey,
     RunGroupSummaryAsk,
     RunGroupTask,
     Task,
+    Trial,
     User,
 )
 from ge_api.db.tables.custom_benchmarks import (
@@ -53,6 +56,7 @@ from ge_api.testing import (
     seed_dev_users,
     worker_sessions,
 )
+from ge_core.ports.runner import RunStatus
 
 DEV = "dev-dev"
 #: Each viewer and the cases their account lists; `_cases` builds every case.
@@ -396,6 +400,51 @@ async def test_approving_a_generated_task_moves_the_owners_key_to_the_shares(
     await session.flush()
     await drain_group_asks(session)
 
+    assert await _keys(session, group.group_id) == {
+        *own,
+        f"bench:{benchmark.benchmark_id}",
+        "bench:open",
+    }
+
+
+async def test_approving_a_generated_task_rekeys_a_group_that_has_no_trial_yet(
+    session, users
+) -> None:
+    """A launch writes an execution for every group task, so approval asks for a queued
+    group with no trial row, and the pass moves the owner's key to the shares."""
+    benchmark, tasks = await _published(session)
+    await _origin(session, tasks[0], approved=False)
+    group = await _custom_group(session, benchmark, tasks)
+    job = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        submitted_by=OWNER,
+        task_id=tasks[0].task_id,
+        status=RunStatus.PENDING,
+        harbor_job_config={},
+        estimated_usd=None,
+    )
+    session.add(job)
+    await session.flush()
+    session.add(
+        RunGroupJob(
+            group_id=group.group_id, task_id=tasks[0].task_id, job_id=job.job_id
+        )
+    )
+    await _slots(session, group, tasks[0], job, 1)
+    await drain_group_asks(session)
+    own = {f"user:{OWNER}", "audience:evidence"}
+    assert await _keys(session, group.group_id) == {
+        *own,
+        f"bench_owner:{benchmark.benchmark_id}",
+    }
+    assert await session.scalar(sa.select(sa.func.count(Trial.trial_id))) == 0
+
+    tasks[0].generated_origin = GENERATED_ORIGIN_APPROVED
+    await session.flush()
+
+    assert await _asked(session, group.group_id) >= 1
+    await drain_group_asks(session)
     assert await _keys(session, group.group_id) == {
         *own,
         f"bench:{benchmark.benchmark_id}",

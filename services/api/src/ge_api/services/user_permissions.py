@@ -3,6 +3,7 @@ account's list and the triggers that rewrite it in the writer's own transaction.
 
 from __future__ import annotations
 
+from ge_api.services.key_triggers import trigger_sql
 from ge_api.services.run_visibility import OPEN_BENCHMARK_KEY, audience_keys
 from ge_core.ports.identity import ADMIN_ROLES, Principal, Role
 
@@ -20,9 +21,6 @@ SOURCES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         ("provider", "subject"),
     ),
 )
-
-#: The rows a statement's trigger sees before and after it.
-_OLD, _NEW = "user_permissions_old_rows", "user_permissions_new_rows"
 
 
 def _keys_sql() -> str:
@@ -106,55 +104,6 @@ $$""",
 )
 
 
-def _trigger_sql(
-    table: str, accounts: str, columns: tuple[str, ...]
-) -> tuple[str, ...]:
-    """The table's refresh function and triggers, per statement: an insert or delete
-    names accounts from its rows, an update from each row whose *columns* changed."""
-    # Postgres refuses `UPDATE OF` with transition tables, so an update compares them.
-    listed = ", ".join(columns)
-    moved = f"""(
-                (SELECT {listed} FROM {_OLD}
-                    EXCEPT SELECT {listed} FROM {_NEW})
-                UNION ALL
-                (SELECT {listed} FROM {_NEW}
-                    EXCEPT SELECT {listed} FROM {_OLD})
-            )"""
-
-    def refresh(rows: str) -> str:
-        """Refresh every account *rows* name."""
-        return f"""PERFORM refresh_user_permissions(ARRAY(
-            SELECT DISTINCT named.user_id FROM {rows} r
-            CROSS JOIN LATERAL ({accounts}) AS named(user_id)))"""
-
-    events = (
-        ("INSERT", f"NEW TABLE AS {_NEW}"),
-        ("DELETE", f"OLD TABLE AS {_OLD}"),
-        ("UPDATE", f"OLD TABLE AS {_OLD}\n    NEW TABLE AS {_NEW}"),
-    )
-    return (
-        f"""CREATE FUNCTION user_permissions_{table}() RETURNS trigger
-LANGUAGE plpgsql AS $$
-BEGIN
-    IF TG_OP = 'INSERT' THEN
-        {refresh(_NEW)};
-    ELSIF TG_OP = 'DELETE' THEN
-        {refresh(_OLD)};
-    ELSE
-        {refresh(moved)};
-    END IF;
-    RETURN NULL;
-END;
-$$""",
-        *(
-            f"""CREATE TRIGGER user_permissions_{event.lower()} AFTER {event} ON {table}
-    REFERENCING {rows}
-    FOR EACH STATEMENT EXECUTE FUNCTION user_permissions_{table}()"""
-            for event, rows in events
-        ),
-    )
-
-
 def permission_sql() -> tuple[str, ...]:
     """Every statement that installs the stored keys: the two functions, each source
     table's refresh function and triggers, then the benchmark delete's lock."""
@@ -164,7 +113,9 @@ def permission_sql() -> tuple[str, ...]:
         *(
             statement
             for table, accounts, columns in SOURCES
-            for statement in _trigger_sql(table, accounts, columns)
+            for statement in trigger_sql(
+                "user_permissions", "user_id", table, accounts, columns
+            )
         ),
         *_BENCHMARK_LOCK,
     )

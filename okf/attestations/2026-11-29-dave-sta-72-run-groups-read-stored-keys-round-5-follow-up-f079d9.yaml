@@ -1,0 +1,70 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys-round-5-follow-up"
+  at: "2026-11-29T17:55:29.909150Z"
+  kind: reread
+  status: pass
+  method: "Read the run_group_keys paragraph against group_keys() and store_group_keys() in services/api/src/ge_api/services/run_group_keys.py, the ask functions of migration 20261128_trialless_group_visibility_asks.py and the new test in services/api/tests/test_run_group_keys.py, which was also run with the trial-only lookup restored (it failed). The rest of the note was not re-read."
+  details: "One sentence added: approving a generated task asks for a group whose job has no trial yet, through the execution a launch writes for every group task. The code change is that test and two review notes in comments."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys-round-5-follow-up"
+  at: "2026-11-29T17:55:30.872181Z"
+  kind: reread
+  status: pass
+  method: "Read the permission-list reader sentences against readerClient and permissionsReader in services/zero/src/permissions.ts, heldKeys in handler.ts and handler/execute in postgres 3.4.7's src/index.js and src/connection.js, and ran a one-connection probe on a ge_test database; read the run group lists sentence on unpublish against forSource in services/zero/src/queries.ts, whose comment was shortened with no code change. The rest of the note was not re-read."
+  details: "One sentence added: a read made while every connection is busy is pipelined on one, so the statement timeout bounds it, and a read waits unsent only with no open connection or full pipelines."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys-round-5-follow-up"
+  at: "2026-11-29T17:56:29.682459Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md gained one sentence on a task's approval asking for a group with no trial yet. Searched these notes for run_group_keys, store_group_keys and group_keys: only worker-loop.md line 472 names the table, for the worker-start write this change does not touch. The notes were not re-read."
+  details: "No text change in these notes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys-round-5-follow-up"
+  at: "2026-11-29T17:56:29.682459Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md gained one sentence on a task's approval asking for a group with no trial yet. Searched these notes for run_group_keys, store_group_keys and group_keys: only worker-loop.md line 472 names the table, for the worker-start write this change does not touch. The notes were not re-read."
+  details: "No text change in these notes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys-round-5-follow-up"
+  at: "2026-11-29T17:56:29.682459Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md gained one sentence on a task's approval asking for a group with no trial yet. Searched these notes for run_group_keys, store_group_keys and group_keys: only worker-loop.md line 472 names the table, for the worker-start write this change does not touch. The notes were not re-read."
+  details: "No text change in these notes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys-round-5-follow-up"
+  at: "2026-11-29T17:56:29.682459Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md gained one sentence on a task's approval asking for a group with no trial yet. Searched these notes for run_group_keys, store_group_keys and group_keys: only worker-loop.md line 472 names the table, for the worker-start write this change does not touch. The notes were not re-read."
+  details: "No text change in these notes."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys-round-5-follow-up"
+  at: "2026-11-29T17:56:30.688173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: zero-display-sync.md gained one sentence on a permission-list read being pipelined on a busy connection. Searched these notes for statement_timeout, permissionsReader, readerClient, HELD_DEADLINE and pipelined reads: no match. The notes were not re-read."
+  details: "No text change in these notes."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys-round-5-follow-up"
+  at: "2026-11-29T17:56:30.688173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: zero-display-sync.md gained one sentence on a permission-list read being pipelined on a busy connection. Searched these notes for statement_timeout, permissionsReader, readerClient, HELD_DEADLINE and pipelined reads: no match. The notes were not re-read."
+  details: "No text change in these notes."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys-round-5-follow-up"
+  at: "2026-11-29T18:50:59.637623Z"
+  kind: reread
+  status: pass
+  method: "Round 1: read the sentence on when a permission read waits unsent against handler() and cancel() in postgres 3.4.7's src/index.js and execute() and build() in its src/connection.js (lines 154-172, 233), and against the reworded comment in services/zero/src/permissions.ts. Nothing was run this round. The rest of the note was not re-read."
+  details: "The sentence now names every case in which the client holds a connection full and says a read whose request was already answered 503 still runs later; the comment in permissions.ts no longer calls the finding invalid. No code changed."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys-round-5-follow-up"
+  at: "2026-11-29T19:19:54.231135Z"
+  kind: reread
+  status: pass
+  method: "Read the run group lists sentences on launch and on the release against store_group_keys in services/api/src/ge_api/services/run_group_keys.py (the created guard on an empty table), test_a_launch_into_an_empty_key_table_leaves_its_group_for_the_pass and the matching paragraph of run-submission.md, which already said it. Nothing was run. The rest of the note was not re-read."
+  details: "The release sentence said Zero lists groups launched since the migration; a launch writes no key into an empty table, so Zero lists no group until worker start, and the sentence now says so."
