@@ -18,6 +18,7 @@ from ge_api.db.tables.canonical_datasets import DatasetCasGenerationProof
 from ge_core.ports.storage import GenerationVerifiedStorage
 from ge_core.storage_stream import (
     STREAM_CHUNK_BYTES,
+    CorruptObject,
     VerifyingReader,
     run_pooled_to_completion,
 )
@@ -79,9 +80,10 @@ async def _verify_generations(
             for _ in range(min(storage.upload_concurrency, len(missing))):
                 group.create_task(read_waiting())
     except ExceptionGroup as errors:
-        # TaskGroup has cancelled and joined siblings. Keep the failure's type
-        # so the publisher can distinguish corruption from a provider failure.
-        raise errors.exceptions[0] from errors
+        # A collected `CorruptObject` wins over a provider failure, which only retries.
+        # A read the group cancels mid-flight reports nothing; a retry rereads it.
+        content = (e for e in errors.exceptions if isinstance(e, CorruptObject))
+        raise next(content, errors.exceptions[0]) from errors
     if len(proven) != len(missing):
         # A TaskGroup passes over a task cancelled from inside; its read is unproven.
         raise RuntimeError("a carried read ended without verifying")

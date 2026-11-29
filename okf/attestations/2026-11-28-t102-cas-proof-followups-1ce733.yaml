@@ -1,0 +1,12 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/t102-cas-proof-followups"
+  at: "2026-11-28T23:46:38.267872Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for CorruptObject, carried, reader and generation proof, and read the dataset publish and replay paragraph. The one change in dataset-loading-pipeline.md says which error a failed carried-read pass raises; the read paragraph does not state it. The rest of the note was not read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/t102-cas-proof-followups"
+  at: "2026-11-28T23:46:39.607821Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for test_harbor_dataset_import, forbid_imports, _offload and run_blocking_to_completion; read the sentence naming the test among concurrency tests that loop on event state. The change in that test is two docstring lines naming a helper; no loop changed. The rest of the note was not read."

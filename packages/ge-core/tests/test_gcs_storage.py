@@ -1917,6 +1917,7 @@ def test_generation_reader_verifies_a_good_object_pinned_on_every_range() -> Non
     calls = [call.kwargs for call in download.call_args_list]
     assert [(call["start"], call["end"]) for call in calls] == [(0, 2), (3, 5), (6, 7)]
     assert [call["if_generation_match"] for call in calls] == [42, 42, 42]
+    assert [call["timeout"] for call in calls] == [30.0, 30.0, 30.0]
     assert all(call["raw_download"] and call["retry"] is None for call in calls)
 
 

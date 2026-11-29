@@ -167,6 +167,45 @@ async def test_corrupt_reader_stops_the_pass_and_no_waiting_object_opens(
         await asyncio.gather(task, return_exceptions=True)
 
 
+@pytest.mark.parametrize("provider_first", [True, False])
+async def test_a_content_failure_is_raised_over_a_provider_failure(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch, provider_first: bool
+) -> None:
+    """Of two reads that fail together, the publisher gets `CorruptObject`."""
+    errors: list[Exception] = [ConnectionError("provider"), CorruptObject("content")]
+    if not provider_first:
+        errors.reverse()
+    release = asyncio.Event()
+    waiting: asyncio.Queue[str] = asyncio.Queue()
+
+    async def fail_together(open_reader: object) -> None:
+        """Hold each read until both are in flight, then fail with its own error."""
+        error = errors.pop(0)
+        waiting.put_nowait(str(error))
+        await release.wait()
+        raise error
+
+    monkeypatch.setattr(dataset_cas_generation_proofs, "verify_reader", fail_together)
+    media = _Media(2, width=2)
+    task = asyncio.create_task(
+        verify_carried_generations(
+            media, session_scope_for(session), media.sizes, media.carried
+        )
+    )
+    try:
+        await _get_readers(waiting, 2)
+        release.set()
+        with pytest.raises(CorruptObject) as raised:
+            await task
+        group = cast("ExceptionGroup", raised.value.__cause__)
+        assert len(group.exceptions) == 2
+        assert await media.proofs(session) == set()
+    finally:
+        task.cancel()
+        release.set()
+        await asyncio.gather(task, return_exceptions=True)
+
+
 async def test_activity_cancellation_closes_all_in_flight_readers(
     session: AsyncSession,
 ) -> None:
