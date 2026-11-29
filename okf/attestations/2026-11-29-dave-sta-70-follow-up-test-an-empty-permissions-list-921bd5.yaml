@@ -1,0 +1,7 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/dave/sta-70-follow-up-test-an-empty-permissions-list"
+  at: "2026-11-29T02:36:08.461290Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stored-keys passage of the paragraph 'Who may read a run is also written as keys' against services/user_permissions.py (the keys function, the refresh, the five tables' statement triggers, the delete lock) and viewer_run_keys in services/run_visibility.py; the rest of the note was not re-read."
+  details: "user_permissions.py gains a four-line review note above the refresh function and no SQL changes; the note's text stands, and its sentence 'an account holding no key gets none' is what the new test holds."
