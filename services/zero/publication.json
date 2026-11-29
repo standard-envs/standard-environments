@@ -162,6 +162,13 @@
       ]
     },
     {
+      "table": "run_group_keys",
+      "columns": [
+        "group_id",
+        "key"
+      ]
+    },
+    {
       "table": "run_group_review_events",
       "columns": [
         "group_id",

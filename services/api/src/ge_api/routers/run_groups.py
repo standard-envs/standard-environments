@@ -76,6 +76,7 @@ from ge_api.services.jobs import (
     submit_task_job,
 )
 from ge_api.services.owner_key_spend import may_spend_owner_keys
+from ge_api.services.run_group_keys import store_group_keys
 from ge_api.services.run_group_lanes import (
     lane_for,
     lane_readiness,
@@ -661,6 +662,7 @@ async def submit_group(
     )
     read = await read_run_group(session, group.group_id, principal)
     await store_run_group(session, group, read)
+    await store_group_keys(session, [group.group_id], created=True)
     return read
 
 
@@ -988,6 +990,7 @@ async def submit_comparison(
     )
     for group, read in zip(created, reads, strict=True):
         await store_run_group(session, group, read)
+    await store_group_keys(session, [group.group_id for group in created], created=True)
     return RunGroupComparisonRead(comparison_id=comparison_id, groups=reads)
 
 

@@ -429,7 +429,8 @@ decision bump it, in one statement, for every in-scope group that has the task, 
 one whose own launch captured no review, since its runs open the same round; the
 first bump creates each row. There are no
 triggers on core tables, so writes to tasks, trials and jobs do not depend on this
-feature. The `runGroups.reviewEvents` query uses the existing group grant, and the web
+feature. The `runGroups.reviewEvents` query opens a row by the group's stored keys
+(`run_group_keys`, [zero display sync](zero-display-sync.md)), and the web
 invalidates that group's review reads (an open reader, a run menu's shown line) when the
 revision changes, with no per-item timer. A group with no row simply has no events.
 

@@ -2,7 +2,7 @@ import {mustGetQuery} from '@rocicorp/zero';
 import {handleQueryRequest} from '@rocicorp/zero/server';
 import {z} from 'zod';
 import {publicQueries, publicSchema} from './public-schema.ts';
-import {KEYED_QUERIES, PAGE_QUERIES, SELECTION_QUERIES, evidenceArgs, pageKey, pageSelection, queries} from './queries.ts';
+import {KEYED_QUERIES, PAGE_QUERIES, evidenceArgs, pageKey, pageSelection, queries} from './queries.ts';
 import {schema, type SyncContext} from './schema.ts';
 import {readRequestBody} from './body.ts';
 import {READ_KINDS, type ReadKind} from './kinds.ts';
@@ -115,19 +115,11 @@ export async function handleRequest(request: Request, authorizationURL: string, 
   const pages = new Map<string, z.output<typeof pageSelection> & {includeBoard?: boolean}>();
   const evidence: z.output<typeof evidenceArgs>[] = [];
   const resources = new Map<string, {kind: string; id: string}>();
-  const selections: Record<string, Map<string, object>> = {group_lists: new Map()};
   for (const query of body.data[1]) {
     // Review finding (`in` reads the prototype chain, so `toString` is a 500) does not hold: `wireRequest` admits only
     // registered `namespace.query` names, which no object inherits; held by 'client ASTs and unknown query names'.
     if (query.name in KEYED_QUERIES) {
       if (!KEYED_QUERIES[query.name].safeParse(query.args[0]).success) return Response.json({error: 'Invalid query arguments'}, {status: 400});
-      continue;
-    }
-    if (query.name in SELECTION_QUERIES) {
-      const row = SELECTION_QUERIES[query.name];
-      const selection = row.select(query.args[0]);
-      if (!selection) return Response.json({error: 'Invalid list arguments'}, {status: 400});
-      selections[row.field].set(JSON.stringify(selection).toLowerCase(), selection);
       continue;
     }
     if (query.name in PAGE_QUERIES) {
@@ -163,15 +155,14 @@ export async function handleRequest(request: Request, authorizationURL: string, 
   // Every endpoint list starts empty, the endpoint's own answer to a request that names nothing.
   const context: Record<string, unknown> = {userId, keys, allowedLeaderboardPages: [], allowedEvidence: [],
     ...Object.fromEntries(served.kinds.map(row => [row.context, []]))};
-  const lists = Object.entries(selections).filter(([, held]) => held.size);
   // Review finding (a keyed batch skips the endpoint, so `GE_API_ZERO_ENABLED=false` does not stop it) shown invalid: the flag stops
   // minting, so the last token dies within `TOKEN_SECONDS` (300, `sync_reads.py`) and opens only rows the stored list still grants;
   // rollback turns Zero off by stopping `ge-zero.service` (`infra/zero/README.md`), which ends keyed reads at once.
-  if (resources.size || pages.size || lists.length) {
+  if (resources.size || pages.size) {
     const auth = await fetcher(new URL(authorizationURL), {method: 'POST',
       headers: {'Content-Type': 'application/json', Authorization: bearer},
-      body: JSON.stringify({resources: [...resources.values()], ...(pages.size ? {pages: [...pages.values()]} : {}),
-        ...Object.fromEntries(lists.map(([field, held]) => [field, [...held.values()]]))}), signal: AbortSignal.timeout(10000)}).catch(() => null);
+      body: JSON.stringify({resources: [...resources.values()], ...(pages.size ? {pages: [...pages.values()]} : {})}),
+      signal: AbortSignal.timeout(10000)}).catch(() => null);
     if (!auth) return Response.json({error: 'Authorization unavailable'}, {status: 503});
     if (!auth.ok) return Response.json({error: auth.status === 401 || auth.status === 403 ? 'Unauthorized' : 'Authorization unavailable'},
       {status: auth.status === 401 || auth.status === 403 ? auth.status : 503});
