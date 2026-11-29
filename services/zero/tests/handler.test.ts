@@ -110,6 +110,22 @@ test('a list read that fails answers 503, never an unfiltered query', async () =
   assert.deepEqual(await response.json(), {error: 'Authorization unavailable'});
 });
 
+/** The endpoint call this read replaced was bounded, so a read that never settles must not hold the request either. */
+test('a list read that outlasts its deadline answers 503', async () => {
+  const response = await handleRequest(request('runs.list', {}), 'https://api.example.test', noEndpoint, undefined,
+    {secret: SECRET, held: () => new Promise(() => {}), deadlineMs: 20});
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), {error: 'Authorization unavailable'});
+});
+
+/** A refused read is diagnosed from Zero's own log: the database's code and the error's name, and nothing of the request. */
+test('a failed list read logs the database code and the error name only', async t => {
+  const logged = t.mock.method(console, 'error', () => {});
+  const denied = Object.assign(new Error(`permission denied for ${TOKEN}`), {name: 'PostgresError', code: '42501'});
+  await handleRequest(request('runs.list', {}), 'https://api.example.test', noEndpoint, undefined, {secret: SECRET, held: async () => {throw denied;}});
+  assert.deepEqual(logged.mock.calls.map(call => call.arguments), [['permission read failed:', '42501', 'PostgresError']]);
+});
+
 test('review events require the group grant without publishing candidates', async () => {
   for (const allowed of [true, false]) {
     const response = await handleRequest(request('runGroups.reviewEvents', {groupId: taskId}),
@@ -654,12 +670,17 @@ test('a selection extractor that reads a field its schema lacks does not compile
 /** A scope narrows within what the viewer's keys open; it is no grant, so naming a benchmark widens nothing. */
 test('a custom benchmark or dataset scope narrows by its own key inside the viewer\'s keys', async () => {
   const scope = {customBenchmarkId: benchmarkId, grouped: false, taskId: deniedId};
-  const {asts} = await runsAsts([{name: 'runs.list', args: {scope}}, {name: 'runs.active', args: {scope}}], ['audience:public']);
-  for (const ast of asts) {
-    assert.deepEqual(requiredKeys(ast), [`cb:${benchmarkId}`]);
-    requireOpenTo(ast, ['audience:public']);
-    requireScalar(ast, 'task_id', '=', deniedId);
-    requireScalar(ast, 'grouped', '=', false);
+  // The benchmark's own key for a viewer whose list opens it or an operator, else the key only a published benchmark's runs hold.
+  for (const [held, key] of [[[`bench:${benchmarkId}`], `cb:${benchmarkId}`], [[`bench_owner:${benchmarkId}`], `cb:${benchmarkId}`],
+    [['audience:evidence'], `cb:${benchmarkId}`], [[], `cb:open:${benchmarkId}`], [[`bench:${deniedId}`, 'bench:open'], `cb:open:${benchmarkId}`]] as const) {
+    const keys = ['audience:public', ...held];
+    const {asts} = await runsAsts([{name: 'runs.list', args: {scope}}, {name: 'runs.active', args: {scope}}], keys);
+    for (const ast of asts) {
+      assert.deepEqual(requiredKeys(ast), [key], `holding ${held.join(', ') || 'no benchmark key'}`);
+      requireOpenTo(ast, keys);
+      requireScalar(ast, 'task_id', '=', deniedId);
+      requireScalar(ast, 'grouped', '=', false);
+    }
   }
   const {asts: [dataset]} = await runsAsts([{name: 'runs.list', args: {scope: {datasetId: taskId}}}]);
   assert.deepEqual(requiredKeys(dataset), [`dataset:${taskId}`]);
@@ -676,8 +697,9 @@ test('a client evaluating without the server keys keeps the rows the server sync
       {id: 'q2', name: 'jobs.viewport', args: [{jobIds: [taskId]}]}]],
     handler: (name, args) => mustGetQuery(queries, name).fn({args, ctx: {userId: 'verified-account'}})});
   const [ast, jobs] = (result as unknown as {queries: {ast: QueryAST}[]}).queries.map(query => query.ast);
-  assert.deepEqual(keyTests(ast, 'IN'), []);
-  assert.deepEqual(requiredKeys(ast), [`cb:${benchmarkId}`]);
+  // No viewer keys, so the one key test left is the scope's, under either key the server may have synced the row by.
+  assert.deepEqual(keyTests(ast, 'IN').map(condition => condition.related!.subquery.where!.right?.value), [[`cb:${benchmarkId}`, `cb:open:${benchmarkId}`]]);
+  assert.deepEqual(requiredKeys(ast), []);
   assert.deepEqual(keyTests(jobs, 'IN'), []);
 });
 

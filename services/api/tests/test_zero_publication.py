@@ -102,6 +102,19 @@ def test_the_login_reads_a_viewers_list_that_no_browser_is_sent(
     assert published["users"] == ["display_scrub_generation", "user_id"]
 
 
+def test_the_servers_own_read_is_granted_from_the_committed_list() -> None:
+    """The release converges only when publication.json changes (migrate-database.yml),
+    so the list read is granted from that file and from nowhere else."""
+    committed = zero_publication.load_document()
+    assert committed["server_reads"] == [
+        {"table": "users", "columns": ["user_id", "permissions"]}
+    ]
+    grant = 'GRANT SELECT ("user_id", "permissions") ON "users" TO "zero"'
+    assert grant in zero_publication.grant_statements(committed, "zero")
+    unlisted = {**committed, "server_reads": []}
+    assert grant not in zero_publication.grant_statements(unlisted, "zero")
+
+
 def test_published_columns_are_the_client_columns_only(zero_connection) -> None:
     """The projection tables were whole-table; only the client's columns stay."""
     zero_publication.converge(zero_connection, document())

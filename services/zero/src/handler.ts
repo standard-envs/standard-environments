@@ -11,8 +11,26 @@ import {tokenSubject} from './token.ts';
 /** One account's stored permission list (`users.permissions`); empty when no row holds the account. Declared here
  *  so the web's bridge test, which imports this file, needs no database client (`permissions.ts` has the reader). */
 export type PermissionsReader = (userId: string) => Promise<string[]>;
-/** How the handler knows a viewer: the secret its token is signed with and the reader of its stored permission list. */
-export type Access = {secret: string; held: PermissionsReader};
+/** How the handler knows a viewer: the secret its token is signed with, the reader of its stored permission list, and that read's deadline. */
+export type Access = {secret: string; held: PermissionsReader; deadlineMs?: number};
+/** How long the list read may take before the request answers 503: the bound the endpoint call it replaced had. */
+export const HELD_DEADLINE_MS = 10000;
+/** The viewer's stored list, or null when the read fails or outlasts its deadline; the log names the error and its database code, no token and no row. */
+async function heldKeys(access: Access, userId: string): Promise<string[] | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('permission read timed out')), access.deadlineMs ?? HELD_DEADLINE_MS);
+  });
+  try {
+    return await Promise.race([access.held(userId), late]);
+  } catch (error) {
+    const {name, message, code} = error as {name?: string; message?: string; code?: string};
+    console.error('permission read failed:', code ?? name ?? 'unknown', code ? name : message);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** Every query name a `defineQueries` tree holds, as `namespace.query`. */
 function queryNames(tree: typeof queries | typeof publicQueries): string[] {
@@ -137,7 +155,7 @@ export async function handleRequest(request: Request, authorizationURL: string, 
   // The token is the API's own, checked here with the secret both hold; the stored list is empty for no account or a deactivated one.
   const userId = tokenSubject(bearer, access.secret);
   if (!userId) return Response.json({error: 'Unauthorized'}, {status: 401});
-  const keys = await access.held(userId).catch(() => null);
+  const keys = await heldKeys(access, userId);
   if (!keys) return Response.json({error: 'Authorization unavailable'}, {status: 503});
   if (!keys.length) return Response.json({error: 'Unauthorized'}, {status: 401});
   // Every endpoint list starts empty, the endpoint's own answer to a request that names nothing.

@@ -2703,7 +2703,7 @@ An admin, or the starter while it fills or while nobody else has joined, may end
 
 ## Custom benchmark runs
 
-A benchmark's Runs tab (`BenchmarkRuns`) adds `submitted_by` for the viewer until they clear Only mine ([result presentation](run-outcome-classification.md#result-presentation), 2026-11-14). `GET /runs` and `GET /runs/active` take `custom_benchmark`, narrowing to the runs of that benchmark's member tasks. It narrows and never widens: the caller's `job_visible_to` rule still applies, so another user's run of a private member task is admitted only when that run is in a group `shared_group` admits: never owner-only evidence or an owner-only or draft-revision group, and an unapproved group (a generated task whose security review has not passed) only to the benchmark's owner. No handler branches on the execution lane (`docker`, `gke`, `gcpbatch`), so the rule holds for a run of any lane; the replica lane scopes by the `cb:<id>` keys the permission endpoint grants, and a benchmark it did not grant selects nothing, as REST answers it not found (`scopedRuns`, `services/zero/src/queries.ts`). The benchmark owner, an operator, a named benchmark recipient or, for a published live benchmark, any signed-in account may use it; other accounts get 404, visitors 401, and naming `dataset` as well is 422. A benchmark grant includes its ordinary execution jobs and retries, but never owner-only evidence or authority to cancel or retry another user's jobs.
+A benchmark's Runs tab (`BenchmarkRuns`) adds `submitted_by` for the viewer until they clear Only mine ([result presentation](run-outcome-classification.md#result-presentation), 2026-11-14). `GET /runs` and `GET /runs/active` take `custom_benchmark`, narrowing to the runs of that benchmark's member tasks. It narrows and never widens: the caller's `job_visible_to` rule still applies, so another user's run of a private member task is admitted only when that run is in a group `shared_group` admits: never owner-only evidence or an owner-only or draft-revision group, and an unapproved group (a generated task whose security review has not passed) only to the benchmark's owner. No handler branches on the execution lane (`docker`, `gke`, `gcpbatch`), so the rule holds for a run of any lane; the replica lane scopes by the benchmark's `cb:<id>` key for a viewer whose stored list holds `bench:<id>`, `bench_owner:<id>` or `audience:evidence`, and by `cb:open:<id>` for anyone else, so a benchmark the viewer may not read selects nothing, as REST answers it not found (`benchmarkRuns`, `services/zero/src/queries.ts`; [Zero display sync](zero-display-sync.md) says when a row holds `cb:open:<id>`). The benchmark owner, an operator, a named benchmark recipient or, for a published live benchmark, any signed-in account may use it; other accounts get 404, visitors 401, and naming `dataset` as well is 422. A benchmark grant includes its ordinary execution jobs and retries, but never owner-only evidence or authority to cancel or retry another user's jobs.
 
 Shared `GET /jobs/{id}` reads use the same operational-field boundary as run reads: environment selectors, rejected-selector names and process references remain owner/operator-only, while model arguments are fingerprinted. Published status, trial IDs, costs, diagnostics, sampling and quantization remain available to recipients.
 
@@ -4296,10 +4296,11 @@ from every run of the benchmark and leaves each row and its other keys' parts wh
 flooring them would add about 11,877 runs to every account's floors, where 702 runs were
 floored in all on 2026-11-28. Before `bench:open` an unpublish wrote no floor either. Readers
 match a run by `bench:open` since 2026-11-29 (STA-71: `viewer_run_keys` returns the stored list),
-so an unpublish closes a run to other accounts when its pass rewrites the row, and on a Zero
-replica when that row arrives; until then the row stored before the unpublish is still listed, on
-every lane
-(`test_an_unpublish_closes_a_run_to_other_accounts_once_its_row_is_rewritten`). A
+so on a Zero replica an unpublish closes a run to other accounts when its pass rewrites the row
+and that row arrives, and until then the replica lists the row stored before the unpublish
+(`test_an_unpublish_closes_a_run_to_other_accounts_once_its_row_is_rewritten`). `GET /runs`
+leaves the run out from the unpublish's own commit: its waiting ask withholds it from an account
+the live rule refuses (`withheld_runs`), on every lane. A
 narrowing of such a run still floors it under `bench:open`
 (`test_a_publication_adds_the_open_key_and_part_and_its_end_takes_them`).
 A floor never reaches a reader who held none of those keys

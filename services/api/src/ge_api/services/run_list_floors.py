@@ -88,7 +88,7 @@ async def store_with_floors(
     await store(session, job_ids, at)
     after = await _shown(session, job_ids)
     # Losing only `bench:open` and its parts floors no run (an unpublish would floor
-    # 11,877 runs for every account, 2026-11-28): no reader's `viewer_run_keys` hold it.
+    # 11,877 runs for every account, 2026-11-28): Zero's run queries read no floor.
     narrowed = {
         job_id: old
         for job_id, old in before.items()

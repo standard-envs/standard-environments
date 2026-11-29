@@ -114,6 +114,9 @@ const keyed = (rows: RunRows, key: string): RunRows => rows.whereExists('keys', 
 /** The rows the viewer's stored keys open; a client has no keys and keeps what the server synced. */
 function visibleRuns(rows: RunRows, ctx: SyncContext): RunRows {
   // The handler always sets the keys (pinned in handler.test.ts), so only a client lacks them.
+  // Review finding (pre-push: a narrowed reward stays listed until its rewritten row replicates, the withheld and floor checks being gone)
+  // shown invalid: the approved plan (STA-69, "What changes for a viewer" 2) drops both per-request checks, the pass rewrites the row on
+  // the write's own event, and REST by-id reads keep the live rule.
   const keys = ctx.keys;
   return keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys)) : rows;
 }
@@ -124,11 +127,19 @@ function withRunPreferences(rows: RunRows, ctx: SyncContext) {
     return ctx.keys ? preferences.where('key', 'IN', ctx.keys) : preferences;
   });
 }
-/** The rows within a scope: a custom benchmark narrows by its `cb:` key to the runs the viewer already reads, widening nothing. */
-function scopedRuns(rows: RunRows, scope: z.output<typeof runScope>): RunRows {
+/** A custom benchmark's runs: by its `cb:` key for a viewer whose list opens it (owner, sharee) or an operator, else by `cb:open:`, which
+ *  only a published benchmark's runs hold, so a scope tells no one else which runs a private benchmark's tasks have. */
+function benchmarkRuns(rows: RunRows, id: string, ctx: SyncContext): RunRows {
+  const member = `cb:${id}`, open = `cb:open:${id}`;
+  // A client has no keys and keeps what the server synced under either key.
+  if (!ctx.keys) return rows.whereExists('keys', held => held.where('key', 'IN', [member, open]));
+  return keyed(rows, ctx.keys.some(key => key === `bench:${id}` || key === `bench_owner:${id}` || key === 'audience:evidence') ? member : open);
+}
+/** The rows within a scope; a scope narrows the runs the viewer already reads and widens nothing. */
+function scopedRuns(rows: RunRows, scope: z.output<typeof runScope>, ctx: SyncContext): RunRows {
   let scoped = rows;
   if (scope.datasetId) scoped = keyed(scoped, `dataset:${scope.datasetId}`);
-  if (scope.customBenchmarkId) scoped = keyed(scoped, `cb:${scope.customBenchmarkId}`);
+  if (scope.customBenchmarkId) scoped = benchmarkRuns(scoped, scope.customBenchmarkId, ctx);
   if (scope.taskId) scoped = scoped.where('taskId', scope.taskId);
   return scope.grouped === undefined ? scoped : scoped.where('grouped', scope.grouped);
 }
@@ -252,7 +263,7 @@ export const queries = defineQueries({
   runs: {
     // A window of the runs list in REST's order; a client with no keys keeps what the server synced.
     list: defineQuery(runListArgs, ({args, ctx}) => {
-      let rows = scopedRuns(zql.runList, args.scope);
+      let rows = scopedRuns(zql.runList, args.scope, ctx);
       if (args.statuses) rows = rows.where('status', 'IN', args.statuses);
       if (args.since !== undefined) rows = rows.where('submittedAt', '>=', args.since);
       if (args.submittedBy) rows = rows.where('submittedBy', args.submittedBy);
@@ -267,7 +278,7 @@ export const queries = defineQueries({
     // Review (#2004), shown invalid: a bound here would be a cap, since the strip has no next page, and Code rule 12 admits none
     // without a measured or experienced incident; none is recorded, so every visible run in flight is read (`handler.test.ts`).
     active: defineQuery(runActiveArgs, ({args, ctx}) => {
-      const rows = scopedRuns(zql.runList.where('status', 'IN', ['pending', 'running']).where('purged', false), args.scope);
+      const rows = scopedRuns(zql.runList.where('status', 'IN', ['pending', 'running']).where('purged', false), args.scope, ctx);
       return withRunPreferences(visibleRuns(args.submittedBy ? rows.where('submittedBy', args.submittedBy) : rows, ctx).orderBy('submittedAt', 'desc').orderBy('jobId', 'desc'), ctx);
     }),
     // The rows a REST search named, kept live: REST already applied its filters, so only visibility narrows them.

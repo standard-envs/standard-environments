@@ -5,3 +5,87 @@
   status: unknown
   method: "Dependency-only: Searched the note for sync token, /sync/authorize, Zero, signing secret, permissions and replica: no match. It links security-threat-model.md only for repository imports and nested archives. The note was not read beyond those search results."
   details: "security-threat-model.md's Zero entry now says the Zero query server checks the sync token with the API's signing secret and reads users (user_id, permissions); nothing this note states depends on that entry."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-column-b"
+  at: "2026-11-29T06:04:22.942684Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for unpublish, bench:open, cb:, custom_benchmark=, withheld, server_reads, publication.json, HELD_DEADLINE, runs-list-waiting, ZERO_SIGNING_SECRET, users.permissions, sync/authorize and converge, and read every matching line; the rest of the note was not read."
+  details: "Review fixes changed: run-submission.md and custom-benchmarks.md now say GET /runs leaves an unpublished run out from the unpublish's commit while a Zero replica lists the stored row until the pass rewrites it; zero-display-sync.md gains the benchmark scope's key rule (cb:<id> for a reader of the benchmark or an operator, cb:open:<id> otherwise), the list read's ten-second deadline and log, and server_reads in publication.json; the runs guide's waiting paragraph was rewritten. No matching line in these notes states any of those facts: their unpublish mentions are about campaigns, tiles and listings, and their publication.json and converge mentions name the file and the Migrate step only."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-column-b"
+  at: "2026-11-29T06:04:22.942684Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for unpublish, bench:open, cb:, custom_benchmark=, withheld, server_reads, publication.json, HELD_DEADLINE, runs-list-waiting, ZERO_SIGNING_SECRET, users.permissions, sync/authorize and converge, and read every matching line; the rest of the note was not read."
+  details: "Review fixes changed: run-submission.md and custom-benchmarks.md now say GET /runs leaves an unpublished run out from the unpublish's commit while a Zero replica lists the stored row until the pass rewrites it; zero-display-sync.md gains the benchmark scope's key rule (cb:<id> for a reader of the benchmark or an operator, cb:open:<id> otherwise), the list read's ten-second deadline and log, and server_reads in publication.json; the runs guide's waiting paragraph was rewritten. No matching line in these notes states any of those facts: their unpublish mentions are about campaigns, tiles and listings, and their publication.json and converge mentions name the file and the Migrate step only."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-column-b"
+  at: "2026-11-29T06:04:22.942684Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for unpublish, bench:open, cb:, custom_benchmark=, withheld, server_reads, publication.json, HELD_DEADLINE, runs-list-waiting, ZERO_SIGNING_SECRET, users.permissions, sync/authorize and converge, and read every matching line; the rest of the note was not read."
+  details: "Review fixes changed: run-submission.md and custom-benchmarks.md now say GET /runs leaves an unpublished run out from the unpublish's commit while a Zero replica lists the stored row until the pass rewrites it; zero-display-sync.md gains the benchmark scope's key rule (cb:<id> for a reader of the benchmark or an operator, cb:open:<id> otherwise), the list read's ten-second deadline and log, and server_reads in publication.json; the runs guide's waiting paragraph was rewritten. No matching line in these notes states any of those facts: their unpublish mentions are about campaigns, tiles and listings, and their publication.json and converge mentions name the file and the Migrate step only."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-column-b"
+  at: "2026-11-29T06:04:22.942684Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for unpublish, bench:open, cb:, custom_benchmark=, withheld, server_reads, publication.json, HELD_DEADLINE, runs-list-waiting, ZERO_SIGNING_SECRET, users.permissions, sync/authorize and converge, and read every matching line; the rest of the note was not read."
+  details: "Review fixes changed: run-submission.md and custom-benchmarks.md now say GET /runs leaves an unpublished run out from the unpublish's commit while a Zero replica lists the stored row until the pass rewrites it; zero-display-sync.md gains the benchmark scope's key rule (cb:<id> for a reader of the benchmark or an operator, cb:open:<id> otherwise), the list read's ten-second deadline and log, and server_reads in publication.json; the runs guide's waiting paragraph was rewritten. No matching line in these notes states any of those facts: their unpublish mentions are about campaigns, tiles and listings, and their publication.json and converge mentions name the file and the Migrate step only."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-column-b"
+  at: "2026-11-29T06:04:22.942684Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for unpublish, bench:open, cb:, custom_benchmark=, withheld, server_reads, publication.json, HELD_DEADLINE, runs-list-waiting, ZERO_SIGNING_SECRET, users.permissions, sync/authorize and converge, and read every matching line; the rest of the note was not read."
+  details: "Review fixes changed: run-submission.md and custom-benchmarks.md now say GET /runs leaves an unpublished run out from the unpublish's commit while a Zero replica lists the stored row until the pass rewrites it; zero-display-sync.md gains the benchmark scope's key rule (cb:<id> for a reader of the benchmark or an operator, cb:open:<id> otherwise), the list read's ten-second deadline and log, and server_reads in publication.json; the runs guide's waiting paragraph was rewritten. No matching line in these notes states any of those facts: their unpublish mentions are about campaigns, tiles and listings, and their publication.json and converge mentions name the file and the Migrate step only."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-column-b"
+  at: "2026-11-29T06:04:22.942684Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for unpublish, bench:open, cb:, custom_benchmark=, withheld, server_reads, publication.json, HELD_DEADLINE, runs-list-waiting, ZERO_SIGNING_SECRET, users.permissions, sync/authorize and converge, and read every matching line; the rest of the note was not read."
+  details: "Review fixes changed: run-submission.md and custom-benchmarks.md now say GET /runs leaves an unpublished run out from the unpublish's commit while a Zero replica lists the stored row until the pass rewrites it; zero-display-sync.md gains the benchmark scope's key rule (cb:<id> for a reader of the benchmark or an operator, cb:open:<id> otherwise), the list read's ten-second deadline and log, and server_reads in publication.json; the runs guide's waiting paragraph was rewritten. No matching line in these notes states any of those facts: their unpublish mentions are about campaigns, tiles and listings, and their publication.json and converge mentions name the file and the Migrate step only."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-column-b"
+  at: "2026-11-29T06:04:22.942684Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for unpublish, bench:open, cb:, custom_benchmark=, withheld, server_reads, publication.json, HELD_DEADLINE, runs-list-waiting, ZERO_SIGNING_SECRET, users.permissions, sync/authorize and converge, and read every matching line; the rest of the note was not read."
+  details: "Review fixes changed: run-submission.md and custom-benchmarks.md now say GET /runs leaves an unpublished run out from the unpublish's commit while a Zero replica lists the stored row until the pass rewrites it; zero-display-sync.md gains the benchmark scope's key rule (cb:<id> for a reader of the benchmark or an operator, cb:open:<id> otherwise), the list read's ten-second deadline and log, and server_reads in publication.json; the runs guide's waiting paragraph was rewritten. No matching line in these notes states any of those facts: their unpublish mentions are about campaigns, tiles and listings, and their publication.json and converge mentions name the file and the Migrate step only."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-column-b"
+  at: "2026-11-29T06:04:22.942684Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for unpublish, bench:open, cb:, custom_benchmark=, withheld, server_reads, publication.json, HELD_DEADLINE, runs-list-waiting, ZERO_SIGNING_SECRET, users.permissions, sync/authorize and converge, and read every matching line; the rest of the note was not read."
+  details: "Review fixes changed: run-submission.md and custom-benchmarks.md now say GET /runs leaves an unpublished run out from the unpublish's commit while a Zero replica lists the stored row until the pass rewrites it; zero-display-sync.md gains the benchmark scope's key rule (cb:<id> for a reader of the benchmark or an operator, cb:open:<id> otherwise), the list read's ten-second deadline and log, and server_reads in publication.json; the runs guide's waiting paragraph was rewritten. No matching line in these notes states any of those facts: their unpublish mentions are about campaigns, tiles and listings, and their publication.json and converge mentions name the file and the Migrate step only."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-column-b"
+  at: "2026-11-29T06:04:22.942684Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for unpublish, bench:open, cb:, custom_benchmark=, withheld, server_reads, publication.json, HELD_DEADLINE, runs-list-waiting, ZERO_SIGNING_SECRET, users.permissions, sync/authorize and converge, and read every matching line; the rest of the note was not read."
+  details: "Review fixes changed: run-submission.md and custom-benchmarks.md now say GET /runs leaves an unpublished run out from the unpublish's commit while a Zero replica lists the stored row until the pass rewrites it; zero-display-sync.md gains the benchmark scope's key rule (cb:<id> for a reader of the benchmark or an operator, cb:open:<id> otherwise), the list read's ten-second deadline and log, and server_reads in publication.json; the runs guide's waiting paragraph was rewritten. No matching line in these notes states any of those facts: their unpublish mentions are about campaigns, tiles and listings, and their publication.json and converge mentions name the file and the Migrate step only."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-column-b"
+  at: "2026-11-29T06:04:22.942684Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for unpublish, bench:open, cb:, custom_benchmark=, withheld, server_reads, publication.json, HELD_DEADLINE, runs-list-waiting, ZERO_SIGNING_SECRET, users.permissions, sync/authorize and converge, and read every matching line; the rest of the note was not read."
+  details: "Review fixes changed: run-submission.md and custom-benchmarks.md now say GET /runs leaves an unpublished run out from the unpublish's commit while a Zero replica lists the stored row until the pass rewrites it; zero-display-sync.md gains the benchmark scope's key rule (cb:<id> for a reader of the benchmark or an operator, cb:open:<id> otherwise), the list read's ten-second deadline and log, and server_reads in publication.json; the runs guide's waiting paragraph was rewritten. No matching line in these notes states any of those facts: their unpublish mentions are about campaigns, tiles and listings, and their publication.json and converge mentions name the file and the Migrate step only."
+- note: "okf/architectures/live-events.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-column-b"
+  at: "2026-11-29T06:04:22.942684Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for unpublish, bench:open, cb:, custom_benchmark=, withheld, server_reads, publication.json, HELD_DEADLINE, runs-list-waiting, ZERO_SIGNING_SECRET, users.permissions, sync/authorize and converge, and read every matching line; the rest of the note was not read."
+  details: "Review fixes changed: run-submission.md and custom-benchmarks.md now say GET /runs leaves an unpublished run out from the unpublish's commit while a Zero replica lists the stored row until the pass rewrites it; zero-display-sync.md gains the benchmark scope's key rule (cb:<id> for a reader of the benchmark or an operator, cb:open:<id> otherwise), the list read's ten-second deadline and log, and server_reads in publication.json; the runs guide's waiting paragraph was rewritten. No matching line in these notes states any of those facts: their unpublish mentions are about campaigns, tiles and listings, and their publication.json and converge mentions name the file and the Migrate step only."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-column-b"
+  at: "2026-11-29T06:04:22.942684Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for unpublish, bench:open, cb:, custom_benchmark=, withheld, server_reads, publication.json, HELD_DEADLINE, runs-list-waiting, ZERO_SIGNING_SECRET, users.permissions, sync/authorize and converge, and read every matching line; the rest of the note was not read."
+  details: "Review fixes changed: run-submission.md and custom-benchmarks.md now say GET /runs leaves an unpublished run out from the unpublish's commit while a Zero replica lists the stored row until the pass rewrites it; zero-display-sync.md gains the benchmark scope's key rule (cb:<id> for a reader of the benchmark or an operator, cb:open:<id> otherwise), the list read's ten-second deadline and log, and server_reads in publication.json; the runs guide's waiting paragraph was rewritten. No matching line in these notes states any of those facts: their unpublish mentions are about campaigns, tiles and listings, and their publication.json and converge mentions name the file and the Migrate step only."

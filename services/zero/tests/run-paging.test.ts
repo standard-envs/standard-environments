@@ -117,12 +117,22 @@ test('an empty key list returns no run and no job from any query', async () => {
   assert.deepEqual(await viewport(delegate, EVERY, none), []);
 });
 
-/** A benchmark scope narrows within the viewer's keys, so naming a benchmark the viewer cannot read returns none of its hidden runs. */
-test('a custom benchmark scope returns only the runs of it that the viewer\'s keys open', async () => {
-  const delegate = replica([], [4], {4: [SHARED]});
+/** A scope must not tell a viewer which runs a benchmark's tasks have unless the benchmark is theirs to read or is published. */
+test('a custom benchmark scope lists its runs only to a reader of the benchmark, or to anyone once it is published', async () => {
   const scope = {customBenchmarkId: BENCHMARK};
-  assert.deepEqual((await listed(delegate, {scope}, ctx)).map(r => r.id), []);
-  assert.deepEqual((await listed(delegate, {scope}, {userId: 'u', keys: ['audience:public', SHARED]})).map(r => r.id), [job(4)]);
+  const reader = (...keys: string[]) => ({userId: 'u', keys: ['audience:public', ...keys]});
+  // Run 4 is a public run of a member task: everyone reads it, and only a reader of the benchmark finds it under the scope.
+  const unpublished = replica();
+  assert.deepEqual((await listed(unpublished, {scope})).map(r => r.id), []);
+  assert.deepEqual((await listed(unpublished, {scope}, reader(SHARED))).map(r => r.id), [], 'a reader of another benchmark');
+  for (const key of [`bench:${BENCHMARK}`, `bench_owner:${BENCHMARK}`, 'audience:evidence']) {
+    assert.deepEqual((await listed(unpublished, {scope}, reader(key))).map(r => r.id), [job(4)], key);
+  }
+  assert.deepEqual((await listed(replica([], [], {4: [`cb:open:${BENCHMARK}`]}), {scope})).map(r => r.id), [job(4)]);
+  // The scope opens nothing: a run no key of the viewer's opens stays out, published benchmark or not.
+  const hidden = replica([], [4], {4: [`cb:open:${BENCHMARK}`]});
+  assert.deepEqual((await listed(hidden, {scope})).map(r => r.id), []);
+  assert.deepEqual((await listed(hidden, {scope}, reader(`bench:${BENCHMARK}`))).map(r => r.id), []);
 });
 
 /** A job the page names stays only while a key of its run matches; the ids narrow, they never open. */
@@ -141,7 +151,7 @@ test('runs.byIds returns exactly the visible runs it is asked for, not every vis
 
 /** REST parses a UUID in any case, so an upper-case one must find the runs stored under its lower-case form. */
 test('a task, dataset or custom benchmark written in upper case scopes the list as its lower-case form does', async () => {
-  const delegate = replica();
+  const delegate = replica([], [], {4: [`cb:open:${BENCHMARK}`]});
   for (const [scope, expected] of [[{taskId: TASK}, [2, 1]], [{datasetId: DATASET}, [3]], [{customBenchmarkId: BENCHMARK}, [4]]] as const) {
     const upper = Object.fromEntries(Object.entries(scope).map(([name, id]) => [name, id.toUpperCase()]));
     assert.deepEqual((await listed(delegate, {scope})).map(r => r.id), expected.map(job), `${JSON.stringify(scope)} as stored`);

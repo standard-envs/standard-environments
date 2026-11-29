@@ -11,7 +11,7 @@ import json
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TypedDict, cast
+from typing import NotRequired, TypedDict, cast
 
 import sqlalchemy as sa
 
@@ -33,14 +33,15 @@ class PublicationDocument(TypedDict):
 
     publication: str
     zero_server_db_login: str
+    #: What the Zero server reads with its own login and no browser is sent
+    #: (`SERVER_READS` in `services/zero/src/publication.ts`); in no publication.
+    server_reads: NotRequired[list[PublishedTable]]
     tables: list[PublishedTable]
 
 
-#: What the Zero server reads with its own login and no browser is sent: a viewer's
-#: stored permission list (`services/zero/src/permissions.ts`).
-SERVER_READS: list[PublishedTable] = [
-    {"table": "users", "columns": ["user_id", "permissions"]}
-]
+def granted(document: PublicationDocument) -> list[PublishedTable]:
+    """Every table the login reads: the published ones and the server's own reads."""
+    return [*document["tables"], *document.get("server_reads", [])]
 
 
 def quote(name: str) -> str:
@@ -120,12 +121,11 @@ def publication_notifications(
 
 
 def grant_statements(document: PublicationDocument, login: str) -> list[str]:
-    """One column-level SELECT grant per listed table and `SERVER_READS` row, for
-    *login*."""
+    """One column-level SELECT grant per table *login* reads (`granted`)."""
     return [
         f"GRANT SELECT ({', '.join(map(quote, item['columns']))}) "
         f"ON {quote(item['table'])} TO {quote(login)}"
-        for item in [*document["tables"], *SERVER_READS]
+        for item in granted(document)
     ]
 
 
@@ -147,10 +147,9 @@ GRANTED_SELECTS = sa.text(
 def revoke_statements(
     connection: sa.Connection, document: PublicationDocument, login: str
 ) -> list[str]:
-    """REVOKEs for every SELECT *login* holds beyond the listed columns and
-    `SERVER_READS`."""
+    """REVOKEs for every SELECT *login* holds beyond the columns `granted` lists."""
     wanted: dict[str, set[str]] = {}
-    for item in [*document["tables"], *SERVER_READS]:
+    for item in granted(document):
         wanted.setdefault(item["table"], set()).update(item["columns"])
     extra: dict[str, set[str]] = {}
     statements = []
