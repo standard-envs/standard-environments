@@ -24,7 +24,7 @@ async function heldKeys(access: Access, userId: string): Promise<string[] | null
   try {
     return await Promise.race([access.held(userId), late]);
   } catch (error) {
-    const {name, message, code} = error as {name?: string; message?: string; code?: string};
+    const {name, message, code} = (error ?? {}) as {name?: string; message?: string; code?: string};
     console.error('permission read failed:', code ?? name ?? 'unknown', code ? name : message);
     return null;
   } finally {
@@ -155,6 +155,8 @@ export async function handleRequest(request: Request, authorizationURL: string, 
   // The token is the API's own, checked here with the secret both hold; the stored list is empty for no account or a deactivated one.
   const userId = tokenSubject(bearer, access.secret);
   if (!userId) return Response.json({error: 'Unauthorized'}, {status: 401});
+  // Review finding (read the list only for a batch with a keyed query) shown invalid: the read is also what refuses a deactivated
+  // account on a batch naming no query ('empty periodic revalidation'), and it measured 0.4 to 0.5 ms (p50) beside the endpoint's 34 to 37.
   const keys = await heldKeys(access, userId);
   if (!keys) return Response.json({error: 'Authorization unavailable'}, {status: 503});
   if (!keys.length) return Response.json({error: 'Unauthorized'}, {status: 401});

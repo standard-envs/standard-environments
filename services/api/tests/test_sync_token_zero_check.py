@@ -1,6 +1,8 @@
 """Zero checks the API's sync token itself (`services/zero/src/token.ts`), so it must
 accept exactly the tokens `sync_reads.token_subject` accepts."""
 
+import hashlib
+import hmac
 import json
 import subprocess
 from datetime import UTC, datetime, timedelta
@@ -9,6 +11,7 @@ from pathlib import Path
 import jwt
 import pytest
 from fastapi import HTTPException
+from jwt.utils import base64url_encode
 from pydantic import SecretStr
 
 from ge_api.services import signed_tokens
@@ -69,8 +72,20 @@ def _signed(route: str) -> str:
     return jwt.encode(claims, SECRET, algorithm="HS256")
 
 
+def _relabelled() -> str:
+    """An issued token's claims under a header naming HS384, signed with HMAC-SHA256
+    over that header: the case only the algorithm check refuses."""
+    body = _token("issued").split(".")[1]
+    head = base64url_encode(json.dumps({"alg": "HS384", "typ": "JWT"}).encode())
+    signed = f"{head.decode()}.{body}"
+    mac = hmac.new(SECRET.encode(), signed.encode(), hashlib.sha256).digest()
+    return f"{signed}.{base64url_encode(mac).decode()}"
+
+
 def _token(route: str) -> str:
     """A token the API would mint for `ACCOUNT`, or one differing as *route* names."""
+    if route == "another algorithm":
+        return _relabelled()
     if route in CLAIM_ROUTES:
         return _signed(route)
     if route == "no expiry":
@@ -89,12 +104,13 @@ def _token(route: str) -> str:
         ("another audience", None),
         ("expired", None),
         ("no expiry", None),
+        ("another algorithm", None),
         *((route, None) for route in CLAIM_ROUTES),
     ],
 )
 def test_zero_reads_the_account_the_api_reads_from_a_token(route, account) -> None:
     """Zero names the account of a token the API issued, and refuses each token the
-    API refuses: another secret, audience or issuer, expired, or missing a claim."""
+    API refuses: another secret, audience, issuer or algorithm, expired, or no claim."""
     header = f"Bearer {_token(route)}"
 
     assert _api_subject(header) == account

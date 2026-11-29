@@ -110,6 +110,12 @@ test('a list read that fails answers 503, never an unfiltered query', async () =
   assert.deepEqual(await response.json(), {error: 'Authorization unavailable'});
 });
 
+test('a list read that rejects with no error object answers 503 too', async () => {
+  const response = await handleRequest(request('runs.list', {}), 'https://api.example.test', noEndpoint, undefined,
+    {secret: SECRET, held: () => Promise.reject(null)});
+  assert.equal(response.status, 503);
+});
+
 /** The endpoint call this read replaced was bounded, so a read that never settles must not hold the request either. */
 test('a list read that outlasts its deadline answers 503', async () => {
   const response = await handleRequest(request('runs.list', {}), 'https://api.example.test', noEndpoint, undefined,
