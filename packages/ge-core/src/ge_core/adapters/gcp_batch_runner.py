@@ -3177,7 +3177,6 @@ class GcpBatchRunner:
                 continue
             if task is not None:
                 host_kernel_min = _max_kernel_min(host_kernel_min, task.host_kernel_min)
-            if task is not None:
                 declared = DeclaredTask(
                     cpus=max(declared.cpus, task.cpus),
                     memory_mib=max(declared.memory_mib, task.memory_mib),

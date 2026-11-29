@@ -637,7 +637,12 @@ class GcpBatchSettings(BaseModel):
                 raise ValueError(
                     f"duplicate gcpbatch.kernel_boot_images entry for kernel {key!r}"
                 )
-            normalized[key] = img
+            image = img.strip()
+            if not image:
+                raise ValueError(
+                    f"empty gcpbatch.kernel_boot_images boot image for kernel {key!r}"
+                )
+            normalized[key] = image
         return normalized
 
     def _kernel_boot_image(self, host_kernel_min: str) -> str | None:

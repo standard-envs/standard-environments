@@ -519,13 +519,8 @@ async def _resolve_sandbox(
             # unmet `[metadata.ge] host_kernel_min`.
             kernel_min: str | None = None
             readable = True
-            view = (
-                _admission(storage, task.archive_digest, GCPBATCH)
-                if hasattr(storage, "is_transient")
-                else admission_view(storage, task.archive_digest)
-            )
             try:
-                async with view as root:
+                async with _admission(storage, task.archive_digest, GCPBATCH) as root:
                     default_toml = root / "task.toml"
                     if default_toml.is_file():
                         text = await asyncio.to_thread(default_toml.read_text)
@@ -534,8 +529,6 @@ async def _resolve_sandbox(
                 JobSubmissionRefused,
                 TaskStorageUnreachable,
                 CorruptBundleObject,
-                LegacyTarballBundle,
-                TooLarge,
                 OSError,
                 UnicodeDecodeError,
                 tomllib.TOMLDecodeError,

@@ -70,6 +70,13 @@ def test_kernel_boot_images_rejects_duplicate_normalized_keys() -> None:
         )
 
 
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_kernel_boot_images_rejects_empty_values(blank: str) -> None:
+    """Empty or whitespace-only boot images in `kernel_boot_images` fail load."""
+    with pytest.raises(ValueError, match="empty"):
+        GcpBatchSettings(kernel_boot_images={"6.12": blank})
+
+
 def test_kernel_boot_images_uses_numeric_version_ordering() -> None:
     """Int-tuple comparison picks `"6.12"`, never `"6.9"` (unlike string order)."""
     settings = GcpBatchSettings(

@@ -41,6 +41,18 @@ def _settings(*, kernel_612: bool) -> Settings:
     return settings
 
 
+class _FakeStorage:
+    """Minimal storage stub matching `ObjectStorage.is_transient`."""
+
+    def __init__(self, *, transient: bool = False) -> None:
+        """Record whether storage failures should be treated as transient."""
+        self._transient = transient
+
+    def is_transient(self, _exc: BaseException) -> bool:
+        """Return whether *exc* is a transient storage failure."""
+        return self._transient
+
+
 def _mock_admission(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, toml: str) -> None:
     """Stub external admission boundaries to serve *toml* from *tmp_path*."""
     root = tmp_path / "bundle"
@@ -142,7 +154,7 @@ async def test_single_and_group_admission_enforce_host_kernel_min(
             await resolve_sandbox(
                 SELECTION,
                 settings=settings,
-                storage=object(),
+                storage=_FakeStorage(),
                 task=single_task,
                 session=AsyncMock(),
             )
@@ -152,13 +164,13 @@ async def test_single_and_group_admission_enforce_host_kernel_min(
                 settings=settings,
                 tasks=[indexed_group_task],
                 session=AsyncMock(),
-                storage=object(),  # type: ignore[arg-type]
+                storage=_FakeStorage(),  # type: ignore[arg-type]
             )
     else:
         env, single_kwargs = await resolve_sandbox(
             SELECTION,
             settings=settings,
-            storage=object(),
+            storage=_FakeStorage(),
             task=single_task,
             session=AsyncMock(),
         )
@@ -168,7 +180,7 @@ async def test_single_and_group_admission_enforce_host_kernel_min(
             settings=settings,
             tasks=[indexed_group_task],
             session=AsyncMock(),
-            storage=object(),  # type: ignore[arg-type]
+            storage=_FakeStorage(),  # type: ignore[arg-type]
         )
         assert len(resolved) == 1
         expected = "6.12" if "host_kernel_min" in toml else None
@@ -186,17 +198,6 @@ async def test_omitted_sandbox_checks_only_kernel_min(
     from ge_core.bundle import CorruptBundleObject, LegacyTarballBundle
     from ge_core.config import RunnerEnvironment
     from ge_core.storage_stream import TooLarge
-
-    class _FakeStorage:
-        """Minimal storage stub implementing `is_transient`."""
-
-        def __init__(self, *, transient: bool = False) -> None:
-            """Record whether storage failures should be treated as transient."""
-            self._transient = transient
-
-        def is_transient(self, _exc: BaseException) -> bool:
-            """Return whether *exc* is a transient storage failure."""
-            return self._transient
 
     storage = _FakeStorage()
     _mock_admission(
