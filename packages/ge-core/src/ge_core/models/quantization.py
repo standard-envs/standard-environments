@@ -60,6 +60,10 @@ def stated_quantization(value: object) -> tuple[str | None, str | None]:
     """The reviewed build a report states, and the digest of one it states and the
     vocabulary rejects; (None, None) when it states nothing."""
     build = parse_quantization(value)
+    # Review (PR 2994), shown invalid: a truthy non-string report (e.g. a numeric
+    # file-type code) still states a build the vocabulary cannot read; treating it as
+    # unstated would let a model of unknown format run with no build, so it is marked
+    # and the owner declares once.
     text = value.strip() if isinstance(value, str) else repr(value) if value else ""
     if build is not None or not text:
         return build, None

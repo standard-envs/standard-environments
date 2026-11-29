@@ -282,7 +282,8 @@ rows are never rewritten.
    recognized build clears it. **Declare** after the server stated the build is the
    owner's conscious override: it clears the mark so the declaration stands in, and
    clearing a declaration while the row holds a rejected digest marks it again. A route edit drops the mark and every judge certification; a refresh that
-   finds a different server (`kind_changed`) drops the mark, the digest and the stored
+   finds a different server (`kind_changed`, against the kind `_lock` re-read, so a
+   refresh that waited sees the committed one) drops the mark, the digest and the stored
    format on every stored model, those the new server no longer lists included, but voids
    a certification only when that model's served facts, effective build or mark change.
    llama.cpp reads as `openai_compatible` while its `/props` is down, so a move between

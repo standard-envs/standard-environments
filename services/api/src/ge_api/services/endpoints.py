@@ -871,6 +871,7 @@ async def _lock(
             "revoked_at",
             "last_seen_at",
             "slot",
+            "server_kind",
             "models",
             "label",
             "public_url",
@@ -1814,7 +1815,8 @@ async def declare_model_quantization(
     gateway_alias: str,
     value: str | None,
 ) -> EndpointModel:
-    """Record the owner's quantization for a model the server did not describe."""
+    """Record the owner's quantization; one made after a rejected report is the
+    override, and clearing it brings the mark back."""
     await _lock(session, endpoint)
     if endpoint.revoked_at is not None:
         raise EndpointRefused("endpoint is revoked")

@@ -10,7 +10,11 @@ import pytest
 from test_self_hosted_probe import LLAMA_CPP_PROPS
 
 from ge_core.adapters import self_hosted_probe
-from ge_core.models.quantization import parse_quantization, stated_quantization
+from ge_core.models.quantization import (
+    parse_quantization,
+    rejection_state,
+    stated_quantization,
+)
 
 
 def _openai_row(**fields: Any) -> bytes:
@@ -172,3 +176,14 @@ def test_a_build_is_marked_as_the_folder_s_only_when_nothing_else_stated_one(
     )
 
     assert model.quantization_from_folder is from_folder
+
+
+def test_a_declaration_before_the_first_rejection_does_not_cover_its_repeat() -> None:
+    """A declared row that a rejected report first marks stays marked when the same
+    text repeats; only a declaration made after the mark is the override."""
+    digest = stated_quantization("Q9_K_M - 9 bpw")[1]
+    first = rejection_state(None, digest, stored=(False, None), declared="Q4_K_M")
+    repeat = rejection_state(None, digest, stored=first, declared="Q4_K_M")
+
+    assert first == (True, digest)
+    assert repeat == (True, digest)

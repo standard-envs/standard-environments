@@ -19,3 +19,10 @@
   status: pass
   method: "Read the kind-change and rejected-build passages against services/endpoints.py (refresh_endpoint kind_changed, DETECTOR_FALLBACK_KINDS, disappeared-model loop); not read: the rest of the note."
   details: "A move between llama.cpp and openai_compatible is the detector falling back, so it resets neither the mark, the digest nor the format; a real server swap resets all three."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-2994-followup"
+  at: "2026-11-29T16:18:49.129733Z"
+  kind: reread
+  status: pass
+  method: "Read the kind-change passage and the lock re-read against services/endpoints.py (_lock refresh list, refresh_endpoint); not read: the rest of the note."
+  details: "Public refreshes re-read server_kind under the lock, so a refresh that waited compares against the committed kind."

@@ -2382,8 +2382,8 @@ export async function updateEndpoint(
   );
 }
 
-/** Declare (or clear, with null) the GGUF quantization of a model the server
-    did not describe; a probed value keeps precedence on the next refresh. */
+/** Declare (or clear, with null) a GGUF quantization; one made after a rejected
+    report is the override, and clearing it brings the mark back. */
 export async function declareEndpointModelQuantization(
   endpointId: string,
   gatewayAlias: string,

@@ -403,7 +403,7 @@ async def refresh_user_endpoint(
 @router.patch(
     "/{endpoint_id}/models/{gateway_alias}",
     response_model=EndpointModelRead,
-    summary="Declare a model's quantization when the server advertises none",
+    summary="Declare a model's quantization: the override after a rejected report",
 )
 async def declare_user_endpoint_model(
     endpoint_id: UUID,
