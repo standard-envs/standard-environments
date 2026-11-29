@@ -1,0 +1,42 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-71-permissions-27-run-rows-carry-open-scope-keys"
+  at: "2026-11-29T06:14:30.983618Z"
+  kind: reread
+  status: pass
+  method: "Read the stored-rows key sentence and the SHAPE paragraph against services/api/src/ge_api/services/run_list_rows.py (_keys, OPEN_SCOPE_KEY, CALCULATION_VERSION, the custom_benchmarks row of ASK_TABLES), run_list_floors.py (FILTER_KEYS) and run_list_reads.py (the REST cb: filter); the rest of the note was not reread."
+  details: "The key sentence now says a member run of a published live benchmark also holds cb:open:<benchmark id> and loses it at the pass after an unpublish, archive or deletion with no floor; the SHAPE paragraph gains version 4 and why it needs no migration."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/dave/sta-71-permissions-27-run-rows-carry-open-scope-keys"
+  at: "2026-11-29T06:14:32.116709Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for cb:, FILTER_KEYS, run_list_keys, CALCULATION_VERSION, OPEN_SCOPE and bench:open: no match in any. The notes were not read beyond that search."
+  details: "run-submission.md now says a published benchmark's member runs hold cb:open:<benchmark id> and that run-list calculation version 4 rebuilds every row; none of these notes names the run list's stored keys or its calculation version."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/dave/sta-71-permissions-27-run-rows-carry-open-scope-keys"
+  at: "2026-11-29T06:14:32.116709Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for cb:, FILTER_KEYS, run_list_keys, CALCULATION_VERSION, OPEN_SCOPE and bench:open: no match in any. The notes were not read beyond that search."
+  details: "run-submission.md now says a published benchmark's member runs hold cb:open:<benchmark id> and that run-list calculation version 4 rebuilds every row; none of these notes names the run list's stored keys or its calculation version."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/dave/sta-71-permissions-27-run-rows-carry-open-scope-keys"
+  at: "2026-11-29T06:14:32.116709Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for cb:, FILTER_KEYS, run_list_keys, CALCULATION_VERSION, OPEN_SCOPE and bench:open: no match in any. The notes were not read beyond that search."
+  details: "run-submission.md now says a published benchmark's member runs hold cb:open:<benchmark id> and that run-list calculation version 4 rebuilds every row; none of these notes names the run list's stored keys or its calculation version."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/dave/sta-71-permissions-27-run-rows-carry-open-scope-keys"
+  at: "2026-11-29T06:14:32.116709Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for cb:, FILTER_KEYS, run_list_keys, CALCULATION_VERSION, OPEN_SCOPE and bench:open: no match in any. The notes were not read beyond that search."
+  details: "run-submission.md now says a published benchmark's member runs hold cb:open:<benchmark id> and that run-list calculation version 4 rebuilds every row; none of these notes names the run list's stored keys or its calculation version."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/dave/sta-71-permissions-27-run-rows-carry-open-scope-keys"
+  at: "2026-11-29T06:14:32.116709Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for cb:, FILTER_KEYS, run_list_keys, CALCULATION_VERSION, OPEN_SCOPE and bench:open: no match in any. The notes were not read beyond that search."
+  details: "run-submission.md now says a published benchmark's member runs hold cb:open:<benchmark id> and that run-list calculation version 4 rebuilds every row; none of these notes names the run list's stored keys or its calculation version."

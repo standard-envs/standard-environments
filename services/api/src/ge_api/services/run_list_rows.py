@@ -19,6 +19,7 @@ from sqlalchemy.orm import QueryableAttribute
 from ge_api.db.base import in_arrays
 from ge_api.db.tables import (
     CanonicalDatasetTask,
+    CustomBenchmark,
     CustomBenchmarkTask,
     JobSubmission,
     RunGroupAttemptExecution,
@@ -60,6 +61,7 @@ from ge_api.services.runs import (
     trial_subset_evidence,
     visitor_run_rows,
 )
+from ge_api.services.task_access import public_benchmark
 from ge_api.services.trial_policy import (
     authoritative_trial,
     completed_graded_run,
@@ -73,7 +75,7 @@ logger = logging.getLogger(__name__)
 RUN_LIST_SUBJECT = "queue:run-list"
 #: Bump when what the calculator stores changes with no change to the read models, so
 #: worker start asks for every stored row again.
-CALCULATION_VERSION = 3
+CALCULATION_VERSION = 4
 # Review finding (pre-push, the bump sends every run-list read live until the rebuild)
 # shown invalid: the bump fills the new columns on existing rows, and live is what
 # those reads did before; "Member counts" (okf) gives the rebuild cost.
@@ -100,6 +102,9 @@ EVIDENCE_KEY = "audience:evidence"
 _REACH = ("audience:", "user:")
 #: The owner part's key, which no viewer holds: a run with no submitter has one too.
 OWNER_KEY = "owner"
+#: A published benchmark's member runs hold this with its id beside `cb:<id>`: Zero
+#: narrows a benchmark scope by it for a viewer whose list does not hold the benchmark.
+OPEN_SCOPE_KEY = "cb:open:"
 
 
 class Part(NamedTuple):
@@ -588,6 +593,17 @@ def _keys(job_ids: Collection[UUID]) -> sa.CompoundSelect:
         )
         .join(CustomBenchmarkTask, CustomBenchmarkTask.task_id == JobSubmission.task_id)
         .where(asked),
+        sa.select(
+            JobSubmission.job_id,
+            sa.literal(OPEN_SCOPE_KEY)
+            + sa.cast(CustomBenchmarkTask.benchmark_id, sa.Text),
+        )
+        .join(CustomBenchmarkTask, CustomBenchmarkTask.task_id == JobSubmission.task_id)
+        .join(
+            CustomBenchmark,
+            CustomBenchmark.benchmark_id == CustomBenchmarkTask.benchmark_id,
+        )
+        .where(asked, public_benchmark()),
         sa.select(
             JobSubmission.job_id,
             sa.literal("family:") + family.c.org + "/" + family.c.name,

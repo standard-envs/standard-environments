@@ -3908,7 +3908,12 @@ two fields matches nothing, as in `text_search`; the joined pattern ends in one 
 text alone could not tell. Then a `digest`, the `shape` and `computed_at`. `run_list_keys`
 holds each run's keys: its audiences, its submitter (none when the submitter is NULL), its
 shares, and each value of a filter a scalar column cannot hold (`dataset:`, `cb:`, `family:`,
-`agent:`). REST reads them (below, "REST reads"), and Zero's runs queries read
+`agent:`). A run of a member task of a published, live benchmark also holds
+`cb:open:<benchmark id>` (`OPEN_SCOPE_KEY`, written by `_keys`) beside its `cb:<benchmark id>`,
+whether or not one of the benchmark's groups launched it; an unpublish, archive or deletion
+takes the key at the next pass and floors no run, since `cb:` is in `FILTER_KEYS`. No REST
+read matches it: it is there for Zero's benchmark scope
+(`okf/architectures/zero-display-sync.md`). REST reads them (below, "REST reads"), and Zero's runs queries read
 `run_list_rows` and `run_list_keys` (the replica publishes them,
 `okf/architectures/zero-display-sync.md`). It also publishes the preference-only projection
 of `run_list_parts`, but neither the part bodies nor `run_list_asks`.
@@ -4035,6 +4040,9 @@ rewrites every account's list, so it locks `custom_benchmarks` before any accoun
 benchmark write does, and it asks for nothing itself, because Migrate
 runs before Deploy and the old worker would answer with the old keys. Until that pass
 finishes, `viewer_run_keys` still names each published benchmark, so no reader loses a run.
+Version 4 (2026-11-29) asks for every row once more so each member run of a published
+benchmark gains `cb:open:<benchmark id>`; it needs no migration, because the
+`custom_benchmarks` ask already names a benchmark's member-task runs.
 Both this consumer and `run_group_summaries` run one loop,
 `serve_asks` in `services/ask_consumer.py`: start ask, drain, failure-only backoff, and an idle
 wait with no timer; only the summaries pass a gap after a pass that did work.
