@@ -213,6 +213,9 @@ class ModelProvider:
     #: A CLI that lists one slug per tier (`<base>-<tier>`): the listing folds them
     #: into one base whose efforts are the tiers listed (agy, 2026-10-02).
     effort_suffix_pattern: str | None = None
+    #: The account sets the models, not the release (agy 1.5.5 ran Carbon, which its
+    #: stored list lacks, 2026-11-11), so admission also takes the current list.
+    models_follow_account: bool = False
     disabled_reason: str | None = None
     delivery: DeliveryMode = DeliveryMode.NATIVE
     #: Outer litellm-native provider this row's judge route wraps, when its
@@ -552,6 +555,7 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 effort_agent_kwarg="reasoning_effort",
                 catalog_option_bindings=(("reasoning_effort", "efforts"),),
                 effort_suffix_pattern=AGY_EFFORT_SUFFIX_PATTERN,
+                models_follow_account=True,
             ),
             ModelProvider(
                 id="grok",

@@ -3789,14 +3789,23 @@ async def _listed_for_admission(
     *,
     version: str | None,
 ) -> ModelCatalog:
-    """The launching credential's group's stored list at `version`; a missing or failed
-    list is refused naming the CLI, version and credential, and no listing is queued."""
+    """The launching credential's group's stored list at `version`, plus the current
+    one when the account sets the models; a missing or failed list is refused."""
     try:
         catalog = await user_listed_catalog(session, row, credential, version=version)
     except ListingVersionRefused as exc:
         raise JobSubmissionRefused(str(exc)) from exc
     if catalog.freshness is CatalogFreshness.FRESH:
-        return catalog
+        if not row.models_follow_account or version is None:
+            return catalog
+        # The pinned release's list plus the current one: the account sets the models.
+        current = await user_listed_catalog(session, row, credential, version=None)
+        if current.freshness is not CatalogFreshness.FRESH:
+            return catalog
+        held = {model.provider_model_id for model in catalog.models}
+        added = tuple(m for m in current.models if m.provider_model_id not in held)
+        models = catalog.models + added
+        return replace(catalog, models=models, provider_total=len(models))
     what = f"{catalog.endpoint} models for credential {credential.label!r}"
     if catalog.reason is CatalogUnavailableReason.LISTING:
         raise JobSubmissionRefused(

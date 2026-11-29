@@ -862,7 +862,11 @@ CLI rows (`codex`, `claude-code`, `agy`, 2026-10-02; `muse` since 2026-11-28, un
 when a `meta/<slug>` was admitted by shape) admission reads the list of the
 launching sign-in's group (its user, CLI and credential kind, since 2026-11-17) at each
 agent's frozen release (`_listed_for_admission`). A release with no good list reads the
-group's newest list, as the launcher does. A group with no list yet is refused as being
+group's newest list, as the launcher does. Since 2026-11-28 a row whose account sets its
+models (`models_follow_account`, only `agy`) admits the frozen release's list plus the
+group's current list: a campaign round pinned to agy 1.5.5 had run Carbon, but the
+2026-11-17 regroup kept the other sign-in's 1.5.5 list, which lacked it. `codex`,
+`claude-code` and `muse` still admit only the frozen release's list. A group with no list yet is refused as being
 listed on the main VM. A failed list, or a sign-in whose own listing was refused
 (`credential_unusable`), is refused with its reason. Either refusal names the sign-in
 `credential '<label>'` since 2026-11-12, as an API key is listed the same way, and the
