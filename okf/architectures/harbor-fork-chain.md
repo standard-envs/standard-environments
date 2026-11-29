@@ -995,3 +995,13 @@ wheel does not ship. RewardKit and every other harness are unchanged.
   headers.
 - `test_pinned_harbor_muse_code_accepts_a_task_s_mcp_servers` in
   `packages/ge-core/tests/test_harbor_pin.py` fails on `326c62a9` and passes on `766a95a2`.
+
+Review finding shown invalid: a review of #2986 asked GE to refuse a Muse sign-in on a task
+with MCP servers, since a task's stdio MCP process runs while `MUSE_AUTH_PATH` holds the
+sign-in. The capability check this pin clears was a feature check: it refused every MCP task,
+with or without a sign-in. The pinned Codex harness (`CODEX_AUTH_JSON_PATH`) and Cursor harness
+(`CURSOR_AUTH_JSON_PATH`) already set `mcp_servers` and run a task's MCP servers beside a
+sign-in file, and GE refuses neither combination. Task code that runs while the CLI runs can
+already read the sign-in file. TM-05 in `security-threat-model.md` records that as an accepted
+residual, which closes only once model traffic goes through a proxy and the sign-in never enters
+the sandbox (TM-30's open item). Muse now matches Codex and Cursor and adds no new exposure.
