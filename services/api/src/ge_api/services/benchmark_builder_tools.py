@@ -451,7 +451,10 @@ class BuilderTools:
         capabilities = _strings(args.get("capabilities"))
         found = []
         for label, descriptions in described.items():
-            # One label at a time: a task in two benchmarks counts under one only.
+            # Review (Gitar, PR 3001): one search for every label gives each task one home,
+            # so a member of two Community benchmarks would count in only one of them
+            # (test_a_member_of_two_community_benchmarks_counts_in_each). One label is
+            # published (2026-11-29), so a search per label stays.
             matching = (
                 await self._counted(
                     CatalogFilters(
