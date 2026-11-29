@@ -1146,8 +1146,8 @@ async def _answer_batch(
         logger.exception("run list pass failed runs=%d", len(by_job))
     else:
         return False
-    # A run that keeps failing shares a batch only with runs asked since, which go
-    # one at a time here; other batches commit alone, so it holds none of them up.
+    # A run that keeps failing shares a batch only with runs asked during the pass,
+    # which go one at a time here; the backlog's batches commit without it.
     failed = False
     for job_id in sorted(by_job):
         try:
@@ -1168,24 +1168,28 @@ async def drain_run_asks(
     factory: async_sessionmaker[AsyncSession],
 ) -> tuple[bool, bool]:
     """Answer the asks present in commits of `RUN_BATCH` runs, oldest first, those
-    committed meanwhile going next; returns whether a run was asked and one failed."""
+    asked meanwhile next in their own; returns whether one was asked, one failed."""
     read: set[int] = set()
     waiting = await _unread(factory, read)
+    late: dict[UUID, list[tuple[int, UUID]]] = {}
     asked, failed = bool(waiting), False
-    while waiting:
-        batch = {job_id: waiting.pop(job_id) for job_id in list(waiting)[:RUN_BATCH]}
+    while late or waiting:
+        # Never both in one commit: a run that fails each time it is asked for would
+        # send every batch of the backlog to one-at-a-time commits.
+        queue = late or waiting
+        batch = {job_id: queue.pop(job_id) for job_id in list(queue)[:RUN_BATCH]}
         failed |= await _answer_batch(factory, batch)
-        if waiting:
+        if late or waiting:
             # Zero lists a run by its stored keys alone, so a run made private while
             # batches wait is rewritten in the next commit, not after them.
             # Review finding (late asks can starve the backlog) shown invalid: it needs
             # `RUN_BATCH` new runs asked per commit without end, which no order drains
             # (production stored 19,331 rows in under 6 minutes on 2026-11-29), and a
             # bound on late batches would be a cap with no incident behind it.
-            late = await _unread(factory, read)
-            for job_id, asks in late.items():
-                late[job_id] = waiting.pop(job_id, []) + asks
-            waiting = {**late, **waiting}
+            newer = await _unread(factory, read)
+            for job_id, asks in newer.items():
+                newer[job_id] = late.pop(job_id, []) + waiting.pop(job_id, []) + asks
+            late = {**newer, **late}
     # Once per pass, one with no asks too so a failed write is retried: unbuilt, it
     # scans every listed run.
     # Review finding (no test drains the pass) shown invalid: the consumer test in

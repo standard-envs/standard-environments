@@ -180,6 +180,29 @@ async def test_a_launch_stores_its_groups_keys_with_no_pass(
     assert await _keys(session, group_id) == {f"user:{USER}", "audience:evidence"}
 
 
+async def _keys_locks(session) -> int:
+    """How many keys locks (advisory class 1527) this transaction holds."""
+    held = await session.scalar(
+        sa.text(
+            "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'"
+            " AND classid = 1527 AND pid = pg_backend_pid()"
+        )
+    )
+    return int(held)
+
+
+async def test_a_launch_keys_its_new_group_without_the_keys_lock(
+    client, session, users
+) -> None:
+    """A launch's transaction goes on to its join and commit hooks holding no keys
+    lock, which the write of an already stored group takes."""
+    group_id, _job = await _launched(client, session, "keys-launch-lock")
+
+    assert await _keys_locks(session) == 0
+    await store_group_keys(session, [group_id])
+    assert await _keys_locks(session) == 1
+
+
 async def test_a_comparison_launch_stores_every_groups_keys(
     client, session, users
 ) -> None:
@@ -369,18 +392,22 @@ async def test_a_group_closed_during_a_pass_is_keyed_before_the_next_summary(
     assert await _asked(session, group.group_id) >= 1
 
 
-async def test_worker_start_asks_for_a_group_that_holds_no_key(
+async def test_worker_start_makes_every_groups_keys_the_calculated_ones(
     client, session, users
 ) -> None:
-    """The table is created empty, so worker start asks for every group never keyed and
-    for none that is."""
+    """Worker start keys a group never keyed and drops a key an older worker's pass
+    left behind, asking for neither: their summaries are current."""
     source = await _task_set(session, count=2)
     unkeyed, _job = await _launched(client, session, "keys-start-unkeyed", source)
-    keyed, _job = await _launched(client, session, "keys-start-keyed", source)
+    stale, _job = await _launched(client, session, "keys-start-stale", source)
     await drain_group_asks(session)
     await session.execute(sa.delete(RunGroupKey).where(RunGroupKey.group_id == unkeyed))
+    await session.execute(
+        sa.insert(RunGroupKey).values(group_id=stale, key="bench:open")
+    )
 
     await summaries.ask_for_stale_rows(worker_sessions(session))
 
-    assert await _asked(session, unkeyed) == 1
-    assert await _asked(session, keyed) == 0
+    for group_id in (unkeyed, stale):
+        assert await _keys(session, group_id) == {f"user:{USER}", "audience:evidence"}
+        assert await _asked(session, group_id) == 0

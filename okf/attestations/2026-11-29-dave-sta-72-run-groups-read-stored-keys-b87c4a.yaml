@@ -68,3 +68,22 @@
   status: unknown
   method: "Dependency-only: named because zero-display-sync.md or custom-benchmarks.md changed. Searched each with rg -i for group_lists, run_group_list, listedGroups, ownGroups, withheldGroupLists, group grant, run_group_keys, SELECTION_QUERIES, runGroups., sync/authorize and run group list; read the three matching lines (campaigns.md 196, analyze-board.md 585 and 1465). The notes were not otherwise read."
   details: "No change: campaigns.md says runGroups.ownForSource syncs only the viewer's own groups, which still holds; the two analyze-board lines are about stored pages, which this change does not touch."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys"
+  at: "2026-11-29T11:45:57.039053Z"
+  kind: reread
+  status: pass
+  method: "Reread the Zero paragraph of the pilot-boundary section (sync tokens, the stored permission list, what a compromised Zero VM can read) against services/zero/src/queries.ts KEYED_QUERIES and services/api run_group_keys.py; the rest of the note was not reread."
+  details: "Run group rows now follow the stored permission list beside run and job rows: a group whose access narrowed leaves when its rewritten keys reach the replica, with no call to /sync/authorize."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys"
+  at: "2026-11-29T11:45:58.113604Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because security-threat-model.md and routers/run_groups.py changed. Searched the body for run group, permission list, sync/authorize, stored list and zero: its run-group passages describe launch sandboxes and lanes, which the key write at the end of a launch does not change. Not reread otherwise."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys"
+  at: "2026-11-29T11:45:59.206152Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because docs_seed/runs.json changed. Searched the body for run group, runs.json, runs-list-waiting and stored access: no match; the change adds one sentence to an existing paragraph block and no block, target or seed rule. Not reread otherwise."

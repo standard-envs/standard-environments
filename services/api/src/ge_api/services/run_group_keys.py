@@ -21,7 +21,7 @@ from ge_api.services.benchmark_access import private_group, unapproved_group
 from ge_api.services.run_visibility import EVIDENCE_KEY, OPEN_BENCHMARK_KEY
 from ge_api.services.task_access import public_benchmark
 
-#: Advisory lock class: one writer of group keys at a time, a commit's last lock.
+#: Advisory lock class: one writer of stored groups' keys at a time, taken last.
 _LOCK_CLASS = 1527
 
 
@@ -60,18 +60,31 @@ def group_keys() -> sa.CompoundSelect[Any]:
     )
 
 
-async def store_group_keys(session: AsyncSession, group_ids: Collection[UUID]) -> None:
-    """Make the stored keys of *group_ids* the calculated ones, writing only the rows
-    that differ, so a group whose keys did not move sends Zero nothing."""
-    if not group_ids:
+async def store_group_keys(
+    session: AsyncSession,
+    group_ids: Collection[UUID] | None = None,
+    *,
+    created: bool = False,
+) -> None:
+    """Make the stored keys of *group_ids*, every group when None, the calculated ones,
+    writing only rows that differ; *created* names groups this transaction made."""
+    if group_ids is not None and not group_ids:
         return
-    # The statements after the lock read what every earlier writer committed.
-    await session.execute(sa.select(sa.func.pg_advisory_xact_lock(_LOCK_CLASS, 0)))
+    # A launch's groups are unseen until its commit, so it takes no lock to hold through
+    # its join; under the lock, each statement reads what earlier writers committed.
+    if not created:
+        await session.execute(sa.select(sa.func.pg_advisory_xact_lock(_LOCK_CLASS, 0)))
     want = group_keys().subquery("want")
-    ids = uuid_array(group_ids)
+
+    def named(column: Any) -> sa.ColumnElement[bool]:
+        """Whether *column* is one of the groups asked for."""
+        if group_ids is None:
+            return sa.true()
+        return column == sa.any_(uuid_array(group_ids))
+
     await session.execute(
         sa.delete(RunGroupKey).where(
-            RunGroupKey.group_id == sa.any_(ids),
+            named(RunGroupKey.group_id),
             ~sa.exists().where(
                 want.c.group_id == RunGroupKey.group_id, want.c.key == RunGroupKey.key
             ),
@@ -81,9 +94,7 @@ async def store_group_keys(session: AsyncSession, group_ids: Collection[UUID]) -
         insert(RunGroupKey)
         .from_select(
             ["group_id", "key"],
-            sa.select(want.c.group_id, want.c.key).where(
-                want.c.group_id == sa.any_(ids)
-            ),
+            sa.select(want.c.group_id, want.c.key).where(named(want.c.group_id)),
         )
         .on_conflict_do_nothing()
     )
