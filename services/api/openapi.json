@@ -11991,6 +11991,7 @@
         "type": "object"
       },
       "EndpointModelRead": {
+        "description": "One model of a self-hosted endpoint as the settings read returns it.",
         "properties": {
           "context_length": {
             "anyOf": [
@@ -54180,7 +54181,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Declare a model's quantization when the server advertises none",
+        "summary": "Declare a model's quantization: the override after a rejected report",
         "tags": [
           "settings"
         ]
