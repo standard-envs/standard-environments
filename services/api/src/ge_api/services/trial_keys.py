@@ -128,8 +128,14 @@ async def store_trial_keys(
 
 
 async def drop_trial_keys(session: AsyncSession, job_ids: Collection[UUID]) -> None:
-    """Drop the stored keys of the trials of *job_ids* and of every trial no job holds,
-    so Zero serves none of their documents until a pass stores the keys again."""
-    # A trial that left one of these jobs names none, as in the rewrite that failed.
-    of_jobs = sa.select(Trial.trial_id).where(_named(Trial.job_id, job_ids))
-    await session.execute(sa.delete(TrialKey).where(TrialKey.trial_id.in_(of_jobs)))
+    """Drop the stored keys of the trials of *job_ids*, and each key but its submitter's
+    of every trial no job holds, until a pass stores the keys again."""
+    # A trial that left one of these jobs names none and may hold that run's share keys;
+    # its submitter's key is the rule's for any trial with no job, so that row stays.
+    own = sa.literal("user:") + Trial.submitted_by
+    dropped = sa.exists().where(
+        Trial.trial_id == TrialKey.trial_id,
+        _named(Trial.job_id, job_ids),
+        sa.or_(Trial.job_id.is_not(None), TrialKey.key.is_distinct_from(own)),
+    )
+    await session.execute(sa.delete(TrialKey).where(dropped))

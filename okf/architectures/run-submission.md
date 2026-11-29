@@ -3844,10 +3844,11 @@ for each trial whose job row is gone, which holds its submitter's key alone. A s
 the `run_list_keys` rows that commit wrote, and calculated only for asked runs with no
 stored row. `_withhold` drops a run's trial keys with its stored row
 (`test_a_run_that_cannot_be_rewritten_loses_its_trials_keys_until_it_is_stored`), and
-with them the keys of every trial whose job row is gone, since a trial that left the
-failed run names no job and would otherwise keep the run's share keys
-(`test_a_trial_whose_job_is_gone_loses_its_keys_when_the_pass_fails`); the next pass that
-commits stores each such trial's submitter key again. A key write that fails in the pass
+with them every key but its submitter's of each trial whose job row is gone, since a
+trial that left the failed run names no job and would otherwise keep the run's share
+keys; the submitter's key is the rule's for any trial with no job, so that row stays as
+it was and a failed pass rewrites no other such trial
+(`test_a_failed_pass_leaves_a_jobless_trial_only_its_submitters_key`). A key write that fails in the pass
 commits no rewritten row: the run is withheld the same way and its ask stays for the pass
 that succeeds
 (`test_a_pass_whose_trial_key_write_fails_commits_no_row_and_keeps_its_ask`). At

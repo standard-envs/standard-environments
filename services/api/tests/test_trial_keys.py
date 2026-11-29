@@ -297,17 +297,23 @@ async def test_a_run_that_cannot_be_rewritten_loses_its_trials_keys_until_it_is_
     assert await _written(session) == held
 
 
-async def test_a_trial_whose_job_is_gone_loses_its_keys_when_the_pass_fails(
+async def test_a_failed_pass_leaves_a_jobless_trial_only_its_submitters_key(
     session, users, monkeypatch
 ) -> None:
-    """A trial that outlived its job is named by no job, so a pass that fails drops its
-    keys with the failed run's, and the next pass stores its submitter's key alone."""
+    """A trial that outlived its job is named by no job, so a pass that fails drops the
+    keys it held from the failed run and leaves its submitter's key row as it was."""
     job, trial, _task = await _private_task_run(session)
     factory = worker_sessions(session)
     await drain_queued(factory)
     await stored.drain_run_asks(factory)
     own = (trial.trial_id, f"user:{OWNER}")
     assert await _written(session) > {own}
+    version = sa.text(
+        "SELECT xmin::text, ctid::text FROM trial_keys"
+        " WHERE trial_id = :trial AND key = :key"
+    )
+    named = {"trial": trial.trial_id, "key": own[1]}
+    before = (await session.execute(version, named)).one()
     # Losing its job asks for the run it left, through the trials trigger.
     await session.execute(
         sa.update(Trial).where(Trial.trial_id == trial.trial_id).values(job_id=None)
@@ -322,11 +328,12 @@ async def test_a_trial_whose_job_is_gone_loses_its_keys_when_the_pass_fails(
 
     monkeypatch.setattr(stored, "calculate_runs", breaks)
     assert await stored.drain_run_asks(factory) == (True, True)
-    assert await _written(session) == set()
+    assert await _written(session) == {own}
 
     monkeypatch.setattr(stored, "calculate_runs", calculate)
     assert await stored.drain_run_asks(factory) == (True, False)
     assert await _written(session) == {own}
+    assert (await session.execute(version, named)).one() == before
 
 
 async def test_a_pass_whose_trial_key_write_fails_commits_no_row_and_keeps_its_ask(
