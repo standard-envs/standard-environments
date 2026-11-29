@@ -1,0 +1,21 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys-round-5-follow-up"
+  at: "2026-11-29T20:16:52.012979Z"
+  kind: reread
+  status: pass
+  method: "Read the Task documents sentence naming the trigger tests against test_closing_a_live_benchmark_alone_rewrites_the_members in services/api/tests/test_task_keys.py and the custom_benchmarks row of the watched columns in services/api/migrations/versions/20261129_task_keys.py; ran the test file on a fresh ge_test database (20 passed) and with archived_at, then deletion_started_at, taken out of the watched columns (the new case for that column failed each time). The rest of the note was not re-read."
+  details: "The sentence now names the test for archiving or deleting a published benchmark alone; no behaviour changed."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys-round-5-follow-up"
+  at: "2026-11-29T20:18:42.785216Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched each with rg -i for task_keys, TaskKey, task key, tasks.display, task document, archived_at, deletion_started_at and test_task_keys; no match in either. The notes were not read."
+  details: "No change: the diff adds a test and a sentence naming it, and neither note describes task keys or their triggers."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys-round-5-follow-up"
+  at: "2026-11-29T20:18:42.785216Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched each with rg -i for task_keys, TaskKey, task key, tasks.display, task document, archived_at, deletion_started_at and test_task_keys; no match in either. The notes were not read."
+  details: "No change: the diff adds a test and a sentence naming it, and neither note describes task keys or their triggers."
