@@ -22,7 +22,7 @@ from ge_api.services.identity_lifecycle import (
 )
 from ge_api.services.public_benchmarks import STRANGER
 from ge_api.services.run_visibility import viewer_run_keys
-from ge_core.ports.identity import ADMIN_ROLES, Role
+from ge_core.ports.identity import ADMIN_ROLES, Principal, Role
 
 OWNER, READER = "permissions-owner", "permissions-reader"
 PROVIDER = "permissions-provider"
@@ -327,6 +327,35 @@ async def test_a_reader_with_no_account_holds_its_audiences_and_its_own_key(
     """The public listing's reader is stored nowhere and reads as a signed-in
     stranger."""
     assert await viewer_run_keys(session, STRANGER) == _account_keys(STRANGER.user_id)
+
+
+@pytest.mark.parametrize("closed", ["deactivated", "tombstoned"])
+async def test_an_account_holding_nothing_reads_no_published_benchmark(
+    session, closed
+) -> None:
+    """An account whose stored list is empty gets no key from a published benchmark
+    that an active account reads."""
+    await _accounts(session)
+    benchmark = await session.get(CustomBenchmark, await _benchmark(session))
+    benchmark.visibility, benchmark.published_at = "public", datetime.now(UTC)
+    if closed == "deactivated":
+        await session.execute(
+            sa.update(User).where(User.user_id == OWNER).values(is_active=False)
+        )
+    else:
+        gone = {"provider": "workos:test", "subject": "user_gone"}
+        session.add(Identity(**gone, user_id=OWNER))
+        await session.flush()
+        session.add(
+            IdentityDeletion(**gone, event_id="event_01", deleted_at=datetime.now(UTC))
+        )
+    await session.flush()
+    owner, reader = (
+        Principal(user_id=user_id, role=Role.CONTRIBUTOR) for user_id in (OWNER, READER)
+    )
+
+    assert await viewer_run_keys(session, owner) == []
+    assert f"bench:{benchmark.benchmark_id}" in await viewer_run_keys(session, reader)
 
 
 # Review (Codex #2983, polling) invalid: PostgreSQL emits no lock-wait event, so this

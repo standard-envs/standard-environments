@@ -65,6 +65,10 @@ $$"""
 
 #: Rewrites the named accounts' keys and adds one to each changed list's generation,
 #: locking the rows first in id order so its snapshot holds grants committed meanwhile.
+# Review (Codex security #2983, rewrite the changed key only) invalid: PostgreSQL writes
+# a changed array whole either way, and one create measured 84 ms at 10,000 owned
+# benchmarks (0.72 MB), where each read cost 38 ms before the list was stored; a cap on
+# benchmarks per account needs a measured incident (Code rule 12).
 _REFRESH = """CREATE FUNCTION refresh_user_permissions(targets text[]) RETURNS void
 LANGUAGE plpgsql AS $$
 BEGIN
