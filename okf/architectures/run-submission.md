@@ -3908,15 +3908,16 @@ two fields matches nothing, as in `text_search`; the joined pattern ends in one 
 text alone could not tell. Then a `digest`, the `shape` and `computed_at`. `run_list_keys`
 holds each run's keys: its audiences, its submitter (none when the submitter is NULL), its
 shares, and each value of a filter a scalar column cannot hold (`dataset:`, `cb:`, `family:`,
-`agent:`). A run of a member task of a published, live benchmark also holds
-`cb:open:<benchmark id>` (`OPEN_SCOPE_KEY`, written by `_keys`) beside its `cb:<benchmark id>`,
-whether or not one of the benchmark's groups launched it; an unpublish, archive or deletion
-takes the key at the next pass and floors no run, since `cb:` is in `FILTER_KEYS`. No REST
-read matches it: it is there for Zero's benchmark scope
-(`okf/architectures/zero-display-sync.md`). REST reads them (below, "REST reads"), and Zero's runs queries read
+`agent:`). REST reads them (below, "REST reads"), and Zero's runs queries read
 `run_list_rows` and `run_list_keys` (the replica publishes them,
 `okf/architectures/zero-display-sync.md`). It also publishes the preference-only projection
-of `run_list_parts`, but neither the part bodies nor `run_list_asks`.
+of `run_list_parts`, but neither the part bodies nor `run_list_asks`. A run of a member task
+of a published, live benchmark also holds `cb:open:<benchmark id>` (`OPEN_SCOPE_KEY`, written
+by `_keys`) beside its `cb:<benchmark id>`, whether or not one of the benchmark's groups
+launched it; an unpublish, archive or deletion takes the key at the next pass and floors no
+run, since `cb:` is in `FILTER_KEYS`. No REST or Zero read matches `cb:open:` yet: it is
+stored so Zero's benchmark scope can narrow by it once Zero stops asking the permission
+endpoint for that scope (STA-71's Zero change), which must use it before dropping that check.
 
 `run_list_parts` holds what some viewers read on top of `row`, one row per key that unlocks it:
 
@@ -3987,7 +3988,8 @@ runs (`TWIN_KEYS`; no other asked table's positions are ever rewritten). The
 `custom_benchmarks` row (revision `c8e4a17b93d6`, 2026-11-29) asks when a benchmark's
 `visibility`, `archived_at` or `deletion_started_at` moves, the columns `public_benchmark`
 reads: for the runs of its groups, which gain or lose `bench:open`, and for the runs of its
-member tasks, since a share crosses to a member of any published benchmark. Publishing or
+member tasks: each gains or loses `cb:open:<benchmark id>`, and a share crosses to a member
+of any published benchmark. Publishing or
 unpublishing production's published benchmark asks for about 11,877 runs, answered in
 commits of `RUN_BATCH`. The runs reached are
 walked through retries, regrades and their sources, and the reward map's sources: dataset

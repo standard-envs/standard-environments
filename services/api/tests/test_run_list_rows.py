@@ -1453,6 +1453,7 @@ async def test_a_publication_gives_member_runs_the_open_scope_key_and_its_end_ta
         factory, CustomBenchmark, chosen, archived_at=archived, updated_at=archived
     )
     assert await scopes() == [{member}, {member}]
+    assert (await session.scalars(floored)).all() == []
 
 
 @pytest.mark.parametrize("viewer", ["grant-less account", "published-benchmark reader"])

@@ -40,3 +40,38 @@
   status: unknown
   method: "Dependency-only: searched each note for cb:, FILTER_KEYS, run_list_keys, CALCULATION_VERSION, OPEN_SCOPE and bench:open: no match in any. The notes were not read beyond that search."
   details: "run-submission.md now says a published benchmark's member runs hold cb:open:<benchmark id> and that run-list calculation version 4 rebuilds every row; none of these notes names the run list's stored keys or its calculation version."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/dave/sta-71-permissions-27-run-rows-carry-open-scope-keys"
+  at: "2026-11-29T06:26:25.716819Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on what a publication, its end, an archive or a delete start rebuilds against the custom_benchmarks row of ASK_TABLES and _keys in services/api/src/ge_api/services/run_list_rows.py; the rest of the note was not reread."
+  details: "That sentence now says the member tasks' runs also gain or lose the scope key cb:open:<benchmark id>."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave/sta-71-permissions-27-run-rows-carry-open-scope-keys"
+  at: "2026-11-29T06:26:26.939212Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for cb:, run_list_keys, ASK_TABLES, bench:open, OPEN_SCOPE and member-task runs: no match in any. The notes were not read beyond that search."
+  details: "custom-benchmarks.md now says a publication change also moves cb:open:<benchmark id> on member-task runs; none of these notes names the run list's stored keys or its asks."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/dave/sta-71-permissions-27-run-rows-carry-open-scope-keys"
+  at: "2026-11-29T06:26:26.939212Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for cb:, run_list_keys, ASK_TABLES, bench:open, OPEN_SCOPE and member-task runs: no match in any. The notes were not read beyond that search."
+  details: "custom-benchmarks.md now says a publication change also moves cb:open:<benchmark id> on member-task runs; none of these notes names the run list's stored keys or its asks."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/dave/sta-71-permissions-27-run-rows-carry-open-scope-keys"
+  at: "2026-11-29T06:26:26.939212Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for cb:, run_list_keys, ASK_TABLES, bench:open, OPEN_SCOPE and member-task runs: no match in any. The notes were not read beyond that search."
+  details: "custom-benchmarks.md now says a publication change also moves cb:open:<benchmark id> on member-task runs; none of these notes names the run list's stored keys or its asks."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-71-permissions-27-run-rows-carry-open-scope-keys"
+  at: "2026-11-29T06:26:28.153195Z"
+  kind: reread
+  status: pass
+  method: "Reread the stored-keys paragraph, the custom_benchmarks ask sentence and the SHAPE paragraph against run_list_rows.py (_keys, OPEN_SCOPE_KEY, ASK_TABLES, CALCULATION_VERSION) and services/zero/src/queries.ts on main (scopedRuns still narrows by cb:<id> behind runBenchmarkFilters); the rest of the note was not reread."
+  details: "The cb:open: sentences now follow the REST and Zero reads sentence and say no read matches the key yet; the ask sentence says member-task runs gain or lose it; the SHAPE paragraph has version 4."

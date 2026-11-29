@@ -102,8 +102,8 @@ EVIDENCE_KEY = "audience:evidence"
 _REACH = ("audience:", "user:")
 #: The owner part's key, which no viewer holds: a run with no submitter has one too.
 OWNER_KEY = "owner"
-#: A published benchmark's member runs hold this with its id beside `cb:<id>`: Zero
-#: narrows a benchmark scope by it for a viewer whose list does not hold the benchmark.
+#: A published benchmark's member runs hold this with its id beside `cb:<id>`, so a
+#: scope can be narrowed to a published benchmark's runs and never to a private one's.
 OPEN_SCOPE_KEY = "cb:open:"
 
 
@@ -344,8 +344,8 @@ ASK_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ),
     (
         "custom_benchmarks",
-        # A publication moves `bench:open` on its groups' runs, and decides whether a
-        # share crosses to another version of its tasks (`run_audience_keys`).
+        # A publication moves `bench:open` on its groups' runs, `cb:open:` on its member
+        # tasks' runs, and whether a share crosses task versions (`run_audience_keys`).
         f"""SELECT g.job_id FROM run_groups held
         CROSS JOIN LATERAL ({_GROUP_JOBS.format(group="held.group_id")}) g
         WHERE held.custom_benchmark_id = {{r}}.benchmark_id
