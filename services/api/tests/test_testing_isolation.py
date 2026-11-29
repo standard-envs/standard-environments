@@ -841,6 +841,7 @@ async def test_lock_wait_check_surfaces_the_request_failure() -> None:
     """A request that fails before waiting raises its own error, not SetupStop."""
 
     async def fails() -> None:
+        """Fail the request before it waits on a lock."""
         raise _InterruptedTest("request failed")
 
     pending = asyncio.ensure_future(fails())
