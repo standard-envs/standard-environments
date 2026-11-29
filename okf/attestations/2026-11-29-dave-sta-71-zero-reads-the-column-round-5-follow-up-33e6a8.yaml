@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: Searched the note for runs.json, runs-row-updates and runs-list (no match); the note was not re-read."
   details: "One paragraph of the Runs guide (runs-row-updates-p-3) now says which lists read live data and which show the stored row; no seed format, target or block id changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-71-zero-reads-the-column-round-5-follow-up"
+  at: "2026-11-29T17:22:24.930492Z"
+  kind: reread
+  status: pass
+  method: "Review round after the rebase: read the one reworded clause of Stored run rows against _withhold and _answer_batch in services/api/src/ge_api/services/run_list_rows.py. The rest of the note was not re-read."
+  details: "The clause now separates a drop that succeeds (no Zero list shows the run until a pass stores it) from a drop that fails (the run keeps its old row and keys, which Zero still lists it by, until a later pass rewrites or drops it)."
