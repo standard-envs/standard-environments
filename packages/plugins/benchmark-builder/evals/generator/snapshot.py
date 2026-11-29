@@ -91,7 +91,7 @@ create table meta(key text primary key, value text not null);
 
 async def sampled(session: AsyncSession, per_benchmark: int, seed: str) -> list[UUID]:
     """A fixed sample of each current dataset benchmark, chosen by a hash of the id and
-    *seed*; the frozen world holds no Community benchmark."""
+    *seed*; dataset names are free text, so membership, not a label, keeps Community out."""
     names = tuple(
         await session.scalars(sa.select(Publication.name).where(Publication.dataset_id.in_(current_publication_ids())))
     )
@@ -100,7 +100,10 @@ async def sampled(session: AsyncSession, per_benchmark: int, seed: str) -> list[
     hits = _members(CatalogFilters(include_not_runnable=True, benchmarks=names)).subquery()
     rank = sa.func.md5(sa.func.concat(sa.cast(hits.c.task_id, sa.Text), seed))
     position = sa.func.row_number().over(partition_by=hits.c.benchmark, order_by=rank)
-    numbered = sa.select(hits.c.task_id, position.label("position")).subquery()
+    dataset_members = sa.select(Membership.task_id).where(Membership.dataset_id.in_(current_publication_ids()))
+    numbered = (
+        sa.select(hits.c.task_id, position.label("position")).where(hits.c.task_id.in_(dataset_members)).subquery()
+    )
     rows = await session.scalars(sa.select(numbered.c.task_id).where(numbered.c.position <= per_benchmark))
     return sorted(rows)
 

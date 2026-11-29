@@ -74,3 +74,10 @@
   status: pass
   method: "Re-read the search_benchmarks row, catalog search paragraph and Rules users see against benchmark_builder_tools._community/_counted/_stale, and What it holds against catalog_search_build.task_rows and CatalogIndex.page."
   details: "Review fixes: per-label Community counts on the first page, null matches when unfiltered, same-name labels summed on both paths, admitted successors only, public-only dataset membership, superseded members left out."
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "claude/sta-91-community-benchmarks-in-builder"
+  at: "2026-11-29T21:38:10.943004Z"
+  kind: reread
+  status: pass
+  method: "Re-read The frozen catalog against snapshot.sampled, which now filters on current dataset membership; test_benchmark_builder_eval_world.py covers a dataset named like a Community label."
+  details: "Snapshot keys on dataset membership, not names."

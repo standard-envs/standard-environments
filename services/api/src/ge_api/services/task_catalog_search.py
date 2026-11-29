@@ -231,6 +231,9 @@ def _members(filters: CatalogFilters) -> sa.Select[tuple[UUID, str]]:
         # One array parameter: a list past 32,767 ids would break one bind per id.
         ids = sa.bindparam("ids", list(filters.task_ids), type_=ARRAY(sa.Uuid))
         conditions.append(Task.task_id == sa.any_(ids))
+    # Review (Greptile, PR 3001): a dataset named `X (Community)` would share a label
+    # with Community `X` and count with it, as same-named Community benchmarks do; 0 of
+    # 537 publication names hold a space or parenthesis (production, 2026-11-29).
     community = sa.func.concat(CustomBenchmark.name, COMMUNITY_SUFFIX)
     named = (
         (Publication.name.in_(filters.benchmarks), community.in_(filters.benchmarks))

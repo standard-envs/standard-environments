@@ -26,7 +26,7 @@ from test_benchmark_builder_tools import (
     _parents,
     _turn,
 )
-from test_dataset_reads_api import _classify, _digest
+from test_dataset_reads_api import _classify, _digest, _publication
 from test_task_catalog_search import community, describe
 
 from ge_api.db.tables import CanonicalDatasetPublication as Publication
@@ -150,7 +150,32 @@ async def test_a_published_community_benchmark_stays_out_of_the_snapshot(
 
     names = {row["name"] for row in world.db.execute("select name from tasks")}
 
-    assert names and not any(name.startswith("fork-") for name in names)
+    assert names and not any("/fork-" in name for name in names)
+
+
+async def test_a_dataset_named_like_a_community_label_freezes_no_community_member(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """Dataset names are free text, so the sample keys on dataset membership."""
+    rows = await _catalog(session, bundle_storage, tmp_path)
+    await _publication(session, name="RandomBench (Community)", seed="rc", task_count=0)
+    await _also_in(session, "RandomBench (Community)", rows["p"][1])
+    await community(session, 2)
+    await session.flush()
+    path = tmp_path / "catalog.sqlite"
+    await snapshot.freeze(
+        session, bundle_storage, path, per_benchmark=100, seed="freeze"
+    )
+
+    names = {
+        row["name"]
+        for row in catalog.World(path, _config("s")).db.execute(
+            "select name from tasks"
+        )
+    }
+
+    assert rows["p"][1].qualified_name in names
+    assert not any("/fork-" in name for name in names)
 
 
 async def _app(tools: BuilderTools, operation: str, args: dict[str, Any]) -> Any:
