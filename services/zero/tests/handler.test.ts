@@ -133,6 +133,7 @@ test('review events open by the group\'s stored keys without publishing candidat
   assert.doesNotMatch(JSON.stringify(ast), /candidate|reviewer|configuration|documents/);
 });
 
+/** A task's document is matched to the viewer's stored keys through `task_keys`, with no endpoint answer behind it. */
 test('a task document opens by the task\'s stored keys and its supported version, with no call to the endpoint', async () => {
   const response = await handleRequest(request('tasks.display', {taskId}), 'https://api.example.test', noEndpoint);
   assert.equal(response.status, 200);

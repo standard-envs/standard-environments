@@ -217,7 +217,7 @@ export const queries = defineQueries({
     // Review finding (an ended task share closes when the key row's delete replicates, with no check on the primary) stands
     // as approved (STA-69 plan, "What changes for a viewer" 2), as for run rows: the share's own transaction deletes the
     // key row, where the endpoint's answer was re-read every five seconds, and REST task reads keep the live rule.
-    display: defineQuery(taskId, ({args, ctx}) => {
+    display: defineQuery(taskId, /** A task's ready document, when the task holds one of the viewer's keys. */ ({args, ctx}) => {
       const keys = ctx.keys;
       const rows = zql.taskDisplay.where('state', 'ready').where('projectorVersion', 1).where('taskId', args.taskId);
       return (keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys)) : rows).one();
