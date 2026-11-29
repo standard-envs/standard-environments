@@ -1164,6 +1164,74 @@ async def test_a_stored_run_whose_rewrite_fails_loses_its_stored_row_until_it_is
     assert not set(await session.scalars(sa.select(RunListAsk.job_id)))
 
 
+async def test_a_run_whose_rewrite_committed_before_it_failed_keeps_the_row_stored(
+    session, users, monkeypatch
+) -> None:
+    """A rewrite that commits and then fails, as a lost reply does, has stored the run
+    and cleared its asks: the row stays, since a drop would leave no row and no ask."""
+    (lost, _), (other, _) = await _runs(session, 2)
+    factory = worker_sessions(session)
+    # A worker commit drains queued score refreshes, whose writes ask for runs too.
+    await drain_queued(factory)
+    await _asked(session)
+    for job in (lost, other):
+        session.add(RunListAsk(job_id=job.job_id))
+    await session.flush()
+    answer = stored._answer
+
+    async def reply_lost(sessions, asked):
+        """Fail the pass over both runs outright, and the lost run's own after it
+        commits."""
+        runs = {job_id for _ask, job_id in asked}
+        if runs != {lost.job_id, other.job_id}:
+            await answer(sessions, asked)
+        if lost.job_id in runs:
+            raise ConnectionError("the commit's reply never arrived")
+
+    monkeypatch.setattr(stored, "_answer", reply_lost)
+    assert await stored.drain_run_asks(factory) == (True, True)
+
+    held, _parts = await _contents(session, lost.job_id)
+    assert f"user:{lost.submitted_by}" in held
+    stored_runs = set(await session.scalars(sa.select(RunListRow.job_id)))
+    assert stored_runs == {lost.job_id, other.job_id}
+    assert not set(await session.scalars(sa.select(RunListAsk.job_id)))
+
+
+async def test_a_run_that_cannot_be_withheld_holds_up_no_run_after_it(
+    session, users, monkeypatch
+) -> None:
+    """When a run's rewrite fails and dropping its row fails too, the pass still answers
+    the runs after it, and the run keeps its ask for the next pass."""
+    broken, healthy = sorted(
+        (job for job, _trial in await _runs(session, 2)), key=lambda job: job.job_id
+    )
+    factory = worker_sessions(session)
+    # A worker commit drains queued score refreshes, whose writes ask for runs too.
+    await drain_queued(factory)
+    assert await stored.drain_run_asks(factory) == (True, False)
+    for job in (broken, healthy):
+        session.add(RunListAsk(job_id=job.job_id))
+    await session.flush()
+    calculate = stored.calculate_runs
+
+    async def breaks_one(db, job_ids):
+        """Fail every pass that includes the broken run."""
+        if broken.job_id in job_ids:
+            raise RuntimeError("the pass broke")
+        return await calculate(db, job_ids)
+
+    async def drop_fails(db, job_ids, at=None):
+        """Fail the drop of the broken run's row."""
+        raise RuntimeError("the drop broke")
+
+    monkeypatch.setattr(stored, "calculate_runs", breaks_one)
+    monkeypatch.setattr(stored, "_drop", drop_fails)
+    assert await stored.drain_run_asks(factory) == (True, True)
+
+    assert set(await session.scalars(sa.select(RunListAsk.job_id))) == {broken.job_id}
+
+
 async def test_an_ask_committed_during_a_pass_outlives_it_and_the_next_answers_it(
     session, users, monkeypatch
 ) -> None:

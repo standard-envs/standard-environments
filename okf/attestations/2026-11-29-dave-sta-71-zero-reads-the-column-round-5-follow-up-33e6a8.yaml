@@ -12,3 +12,10 @@
   status: unknown
   method: "Dependency-only: Searched both notes for GE_API_ZERO_ENABLED, TOKEN_SECONDS, minting and ge-zero.service (no match) and read each line that links zero-display-sync.md; neither note was re-read in full."
   details: "zero-display-sync.md gained one sentence: a sync token minted before GE_API_ZERO_ENABLED is set false still opens keyed queries until it expires. Neither note states anything about the flag or the token's lifetime."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/dave/sta-71-zero-reads-the-column-round-5-follow-up"
+  at: "2026-11-29T10:23:36.826196Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for runs.json, runs-row-updates and runs-list (no match); the note was not re-read."
+  details: "One paragraph of the Runs guide (runs-row-updates-p-3) now says which lists read live data and which show the stored row; no seed format, target or block id changed."
