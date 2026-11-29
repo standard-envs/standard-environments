@@ -227,8 +227,8 @@ async def test_stored_keys_open_each_task_to_the_accounts_the_rule_does(
 async def test_a_task_every_account_reads_holds_one_key_and_a_private_one_its_readers(
     session,
 ) -> None:
-    """A task every account reads holds `audience:signed_in` alone; any other holds
-    operators, its author, and each share and benchmark that opens it."""
+    """Every task holds the operators' key; one every account reads adds only
+    `audience:signed_in`, any other its author and each share and benchmark."""
     world = await _world(session)
     benchmark = await session.scalar(
         sa.select(CustomBenchmarkTask.benchmark_id).where(
@@ -236,8 +236,9 @@ async def test_a_task_every_account_reads_holds_one_key_and_a_private_one_its_re
         )
     )
 
+    opened = {"audience:evidence", "audience:signed_in"}
     for name in ("curated", "listed", "published", "fork"):
-        assert await _keys(session, world[name]) == {"audience:signed_in"}, name
+        assert await _keys(session, world[name]) == opened, name
     private = {"audience:evidence", f"user:{AUTHOR}"}
     for name in ("private", "unshared", "unapproved", "orphan", "hidden"):
         assert await _keys(session, world[name]) == private, name
@@ -507,3 +508,71 @@ async def test_a_share_granted_while_the_task_goes_private_leaves_no_key(
             await first.rollback()
 
     assert keys == {"audience:evidence", f"user:{AUTHOR}"}
+
+
+async def test_two_appends_holding_a_task_shared_both_add_it_to_a_benchmark(
+    isolated_engine,
+) -> None:
+    """Two appends that each hold the task `FOR SHARE`, as `_owned_versions` takes it,
+    both finish: a refresh waits on the task's key row and never on the task's own."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as setup:
+        await _accounts(setup)
+        task = await _task(setup)
+        boards = [await _benchmark(setup), await _benchmark(setup)]
+        await setup.commit()
+    held = sa.select(Task.task_id).where(Task.task_id == task.task_id)
+    pending = None
+    async with factory() as first, factory() as second, factory() as observer:
+        try:
+            await first.execute(held.with_for_update(read=True))
+            await second.execute(held.with_for_update(read=True))
+            await asyncio.wait_for(_join(first, boards[0], task), 5)
+            pid = await second.scalar(sa.text("SELECT pg_backend_pid()"))
+            pending = asyncio.create_task(_join(second, boards[1], task))
+            await _wait_locked(observer, pid, pending)
+            await first.commit()
+            await asyncio.wait_for(pending, 5)
+            await second.commit()
+
+            keys = await _keys(observer, task.task_id)
+        finally:
+            if pending is not None and not pending.done():
+                pending.cancel()
+                with suppress(asyncio.CancelledError):
+                    await pending
+            await second.rollback()
+            await first.rollback()
+
+    assert keys == {
+        "audience:evidence",
+        f"user:{AUTHOR}",
+        *(f"bench:{board}" for board in boards),
+    }
+
+
+async def test_an_unpublish_finishes_while_a_draft_save_holds_a_member(
+    isolated_engine,
+) -> None:
+    """An unpublish rewrites a member's keys while another request holds that task
+    `FOR NO KEY UPDATE`, as a draft save does, so neither can wait on the other."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as setup:
+        await _accounts(setup)
+        task = await _task(setup)
+        board = await _benchmark(setup, task, **PUBLIC)
+        await setup.commit()
+    held = sa.select(Task.task_id).where(Task.task_id == task.task_id)
+    unpublish = (
+        sa.update(CustomBenchmark)
+        .where(CustomBenchmark.benchmark_id == board)
+        .values(**UNPUBLISHED)
+    )
+    async with factory() as holder, factory() as writer:
+        await holder.execute(held.with_for_update(key_share=True))
+        await asyncio.wait_for(writer.execute(unpublish), 5)
+        await writer.commit()
+        keys = await _keys(writer, task.task_id)
+        await holder.rollback()
+
+    assert keys == {"audience:evidence", f"user:{AUTHOR}", f"bench:{board}"}

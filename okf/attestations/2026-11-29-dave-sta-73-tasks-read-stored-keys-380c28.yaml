@@ -33,3 +33,10 @@
   status: unknown
   method: "Dependency-only: Searched the note for tasks, task_keys, TaskKey, tables/tasks and index; every match of tasks is about proxy tasks or other text, none about the contents of services/api/src/ge_api/db/tables/tasks.py. The note was not read beyond those matches."
   details: "The diff adds the TaskKey table class to db/tables/tasks.py, which the note covers by path and does not describe."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T14:21:13.220076Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Task documents paragraph after the lock change against refresh_task_keys and _keys_select in services/api/src/ge_api/services/task_keys.py, migration 20261129_task_keys.py, CUSTOM_BENCHMARK_MEMBER_LIMIT in custom_benchmark_limits.py and the three two-session tests in services/api/tests/test_task_keys.py; the lock table settings and the derivation timings were read from the shared database read-only on 2026-11-29. The rest of the note was not re-read."
+  details: "Every task holds audience:evidence; a refresh locks that key row instead of the task's own row, with the reason an advisory lock was not used; derivation timings and row count re-measured for the new key set."

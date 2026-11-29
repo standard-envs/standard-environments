@@ -55,8 +55,8 @@ KEYS = f"""SELECT t.task_id, held.key
                 AND b.archived_at IS NULL AND b.deletion_started_at IS NULL))
         AS signed_in) audience
     CROSS JOIN LATERAL (
-        SELECT 'audience:signed_in' WHERE audience.signed_in
-        UNION SELECT 'audience:evidence' WHERE NOT audience.signed_in
+        SELECT 'audience:evidence'
+        UNION SELECT 'audience:signed_in' WHERE audience.signed_in
         UNION SELECT 'user:' || t.contributor_id WHERE NOT audience.signed_in
         UNION SELECT 'user:' || s.user_id FROM task_shares s
             WHERE NOT audience.signed_in AND t.visibility IN ('collaborative', 'rfq_submitted', 'shared')
@@ -76,8 +76,9 @@ BEGIN
     IF cardinality(targets) = 0 THEN
         RETURN;
     END IF;
-    PERFORM 1 FROM tasks WHERE task_id = ANY(targets)
-        ORDER BY task_id FOR NO KEY UPDATE;
+    PERFORM 1 FROM task_keys
+        WHERE task_id = ANY(targets) AND key = 'audience:evidence'
+        ORDER BY task_id FOR UPDATE;
     DELETE FROM task_keys k WHERE k.task_id = ANY(targets) AND NOT EXISTS (
         SELECT 1 FROM task_key_rows(targets) w
         WHERE w.task_id = k.task_id AND w.key = k.key);

@@ -15,9 +15,9 @@ const SHARED = 'abcdef00-0000-4000-8000-000000000013';
 const MEMBER = 'abcdef00-0000-4000-8000-000000000014';
 const CLOSED = 'abcdef00-0000-4000-8000-000000000015';
 const UNKEYED = 'abcdef00-0000-4000-8000-000000000016';
-/** Each task's stored keys, as `task_keys.py` writes them: one audience key, or the operators', the author's, each share's and each benchmark's. */
+/** Each task's stored keys, as `task_keys.py` writes them: the operators' always, then the signed-in key, or the author's, each share's and each benchmark's. */
 const HELD: Record<string, string[]> = {
-  [OPEN]: ['audience:signed_in'],
+  [OPEN]: ['audience:evidence', 'audience:signed_in'],
   [OWN]: ['audience:evidence', 'user:viewer'],
   [SHARED]: ['audience:evidence', 'user:stranger', 'user:viewer'],
   [MEMBER]: ['audience:evidence', 'user:stranger', `bench:${BENCHMARK}`],

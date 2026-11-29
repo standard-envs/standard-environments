@@ -36,8 +36,12 @@ SOURCES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
 
 
 def _keys_select(named: str) -> str:
-    """The keys of the tasks *named* matches, one row each: `audience:signed_in` alone
-    when every account reads the task, else operators, author, shares and benchmarks."""
+    """The keys of the tasks *named* matches, one row each: the operators' key always,
+    then `audience:signed_in` when every account reads the task, else its readers."""
+    # Review finding (`bench:<id>` opens a member to its benchmark's owner, whom
+    # `visible_to` asks for a share) stands as decided: access follows the benchmark
+    # with no per-viewer exception, and a member is only ever its owner's own task
+    # (`test_a_benchmark_owner_who_is_not_the_author_opens_its_members`).
     curated, listed = TaskVisibility.BENCHMARK.value, TaskVisibility.LISTED.value
     scoped = ", ".join(f"'{value}'" for value in sorted(v.value for v in SHARE_SCOPED))
     approved = f"t.generated_origin IS DISTINCT FROM '{GENERATED_ORIGIN_UNAPPROVED}'"
@@ -55,8 +59,8 @@ def _keys_select(named: str) -> str:
                 AND b.archived_at IS NULL AND b.deletion_started_at IS NULL))
         AS signed_in) audience
     CROSS JOIN LATERAL (
-        SELECT '{SIGNED_IN_KEY}' WHERE audience.signed_in
-        UNION SELECT '{EVIDENCE_KEY}' WHERE NOT audience.signed_in
+        SELECT '{EVIDENCE_KEY}'
+        UNION SELECT '{SIGNED_IN_KEY}' WHERE audience.signed_in
         UNION SELECT 'user:' || t.contributor_id WHERE NOT audience.signed_in
         UNION SELECT 'user:' || s.user_id FROM task_shares s
             WHERE NOT audience.signed_in AND t.visibility IN ({scoped})
@@ -76,16 +80,17 @@ LANGUAGE sql STABLE AS $$
 $$"""
 
 
-#: Rewrites the named tasks' keys, locking their rows first in id order so each
-#: statement's snapshot holds what another writer of the same task committed meanwhile.
-_REFRESH = """CREATE FUNCTION refresh_task_keys(targets uuid[]) RETURNS void
+#: Rewrites the named tasks' keys, first locking each one's operator key row in id
+#: order: a refresh waits out another writer of the task there, and no request locks it.
+_REFRESH = f"""CREATE FUNCTION refresh_task_keys(targets uuid[]) RETURNS void
 LANGUAGE plpgsql AS $$
 BEGIN
     IF cardinality(targets) = 0 THEN
         RETURN;
     END IF;
-    PERFORM 1 FROM tasks WHERE task_id = ANY(targets)
-        ORDER BY task_id FOR NO KEY UPDATE;
+    PERFORM 1 FROM task_keys
+        WHERE task_id = ANY(targets) AND key = '{EVIDENCE_KEY}'
+        ORDER BY task_id FOR UPDATE;
     DELETE FROM task_keys k WHERE k.task_id = ANY(targets) AND NOT EXISTS (
         SELECT 1 FROM task_key_rows(targets) w
         WHERE w.task_id = k.task_id AND w.key = k.key);
