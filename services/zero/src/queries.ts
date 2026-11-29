@@ -151,7 +151,8 @@ const analysisPage = z.object({analysisId: z.uuid(), after: z.string().min(1).ma
 /** Files a page holds, as `GET /analyses/{id}/files` returns at most. */
 export const ANALYSIS_FILE_PAGE = 1000;
 
-// A `KEYED_QUERIES` root ends in a match on `ctx.keys`; every other ends in `IN ctx.allowedX`, the permission endpoint's lists. Revocation lands at the next retransform.
+// A `KEYED_QUERIES` root ends in a match on `ctx.keys`, or on the token's own `ctx.userId` (`viewer.generation`); every other ends in `IN ctx.allowedX`,
+// the permission endpoint's lists. Revocation lands at the next retransform.
 export const queries = defineQueries({
   analyses: {
     // Narrative files for every reader of the analysis; evidence only when the endpoint allowed it.
