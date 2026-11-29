@@ -597,6 +597,9 @@ def _keys(job_ids: Collection[UUID]) -> sa.CompoundSelect:
         )
         .join(CustomBenchmarkTask, CustomBenchmarkTask.task_id == JobSubmission.task_id)
         .where(asked),
+        # Review finding (no reader matches `cb:open:` yet) shown invalid: its reader is
+        # Zero's `benchmarkRuns` (#2990), which merges only once these rows hold the
+        # key, so the writer ships first; REST keeps `cb:<id>` behind its scope check.
         sa.select(
             JobSubmission.job_id,
             sa.literal(OPEN_SCOPE_KEY)
