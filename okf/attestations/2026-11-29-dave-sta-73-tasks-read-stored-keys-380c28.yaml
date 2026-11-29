@@ -47,3 +47,10 @@
   status: pass
   method: "Read the two sentences added to the Task documents paragraph (no foreign key on task_keys; the migration's BACKFILL constant) against services/api/src/ge_api/db/tables/tasks.py (TaskKey), migration 20261129_task_keys.py, _locked_task in services/api/src/ge_api/services/visibility.py and the three tests they name in services/api/tests/test_task_keys.py. The rest of the note was not re-read."
   details: "task_keys has no foreign key to tasks, so a refresh takes no lock on a task row and the tasks delete trigger drops a deleted task's keys; the backfill test runs the migration's own statement."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T18:12:50.681080Z"
+  kind: reread
+  status: pass
+  method: "Round 3: read the Task documents sentences on the migration against upgrade(), BACKFILL and CATCH_UP in services/api/migrations/versions/20261129_task_keys.py and the catch-up test in services/api/tests/test_task_keys.py (run on a freshly created test database, and against a catch-up with its delete and then its insert switched off: both failed); the timings are from two psql scripts over temp tables of 685,565 rows on a local test database. The rest of the note was not re-read."
+  details: "The migration now writes the keys and builds the index before creating the triggers and catches up after them, so writers wait for the catch-up alone; the insert, index build and catch-up compare are timed at production's row count on a laptop, not on production."

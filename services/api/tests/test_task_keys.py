@@ -459,6 +459,29 @@ async def test_the_backfill_writes_the_rows_the_triggers_kept(session) -> None:
     assert set((await session.execute(rows)).tuples()) == kept
 
 
+async def test_the_catch_up_repairs_rows_a_write_changed_after_the_backfill(
+    session,
+) -> None:
+    """Backfilled rows a later write made stale (a key lost, a key gained, a task
+    deleted) become the rows the triggers kept once the catch-up runs."""
+    world = await _world(session)
+    rows = sa.select(TaskKey.task_id, TaskKey.key)
+    kept = set((await session.execute(rows)).tuples())
+    await session.execute(sa.delete(TaskKey).where(TaskKey.task_id == world["shared"]))
+    session.add_all(
+        [
+            TaskKey(task_id=world["private"], key="audience:signed_in"),
+            TaskKey(task_id=uuid4(), key="audience:evidence"),
+        ]
+    )
+    await session.flush()
+    assert set((await session.execute(rows)).tuples()) != kept
+
+    await session.execute(sa.text(MIGRATION.CATCH_UP))
+
+    assert set((await session.execute(rows)).tuples()) == kept
+
+
 async def test_the_database_holds_the_functions_and_triggers_this_module_states(
     session,
 ) -> None:

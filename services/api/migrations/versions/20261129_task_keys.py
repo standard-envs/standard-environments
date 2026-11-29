@@ -90,6 +90,14 @@ $$"""
 # Every task's keys in one statement, which
 # `test_the_backfill_writes_the_rows_the_triggers_kept` runs over stored tasks.
 BACKFILL = f"INSERT INTO task_keys (task_id, key)\n    {KEYS}true"
+# The backfill's rows made what the tasks hold now, run once the triggers hold writers
+# off: it writes only what a write committed since the backfill's read changed.
+CATCH_UP = f"""WITH want AS MATERIALIZED ({KEYS}true),
+gone AS (DELETE FROM task_keys k WHERE NOT EXISTS (
+    SELECT 1 FROM want w WHERE w.task_id = k.task_id AND w.key = k.key))
+INSERT INTO task_keys (task_id, key)
+    SELECT w.task_id, w.key FROM want w WHERE NOT EXISTS (
+        SELECT 1 FROM task_keys k WHERE k.task_id = w.task_id AND k.key = w.key)"""
 
 
 def _refresh(rows: str, named: str) -> str:
@@ -126,8 +134,8 @@ $$"""
 
 
 def upgrade() -> None:
-    """Create `task_keys`, install the functions and triggers, then write every task's
-    keys: each `CREATE TRIGGER` holds writers off its table until this commits."""
+    """Create `task_keys` and write every task's keys, then install the triggers and
+    catch up: a `CREATE TRIGGER` holds writers off its table until this commits."""
     # No foreign key to `tasks`: its check would take a lock on the task's row from
     # inside a refresh, and the `tasks` delete trigger already drops a task's keys.
     op.create_table(
@@ -137,6 +145,10 @@ def upgrade() -> None:
     )
     op.execute(ROWS)
     op.execute(REFRESH)
+    # Before the triggers, so no writer waits through the full write and index build.
+    op.execute(BACKFILL)
+    # After the rows, so the backfill builds the index once.
+    op.create_index("ix_task_keys_key", "task_keys", ["key", "task_id"])
     for table, named, columns in SOURCES:
         op.execute(_function(table, named, columns))
         for event, rows in EVENTS:
@@ -145,9 +157,7 @@ def upgrade() -> None:
                 f"    REFERENCING {rows}\n"
                 f"    FOR EACH STATEMENT EXECUTE FUNCTION task_keys_{table}()"
             )
-    op.execute(BACKFILL)
-    # After the rows, so the backfill builds the index once.
-    op.create_index("ix_task_keys_key", "task_keys", ["key", "task_id"])
+    op.execute(CATCH_UP)
 
 
 def downgrade() -> None:
