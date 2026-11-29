@@ -31,6 +31,7 @@ from ge_api.db.tables import (
     JobSubmission,
     ModelEndpoint,
 )
+from ge_api.db.tables.endpoints import gguf_format
 from ge_api.services.credentials import lock_secret_registry
 from ge_api.services.relay_slots import (
     RELAY_LIVE,
@@ -1280,12 +1281,12 @@ async def refresh_endpoint(
         endpoint.status = EndpointStatus.CONNECTED
         endpoint.relay_lapsed_at = None
         endpoint.last_seen_at = now
-    # A mark another server earned says nothing about this one's report; the detector
-    # falling back between llama.cpp and generic (`/props` down) is not another server.
-    kind_changed = endpoint.server_kind not in (None, result.server_kind) and not {
-        endpoint.server_kind,
+    # A mark another server earned says nothing about this one's report; a generic read
+    # is each detector's fallback when its own route fails, so it proves no other one.
+    kind_changed = endpoint.server_kind not in (
+        None,
         result.server_kind,
-    } <= set(DETECTOR_FALLBACK_KINDS)
+    ) and ServerKind.OPENAI_COMPATIBLE not in (endpoint.server_kind, result.server_kind)
     endpoint.server_kind = result.server_kind
     endpoint.anthropic_dialect = result.anthropic_dialect
     existing = {model.model_id: model for model in endpoint.models}
@@ -1361,7 +1362,7 @@ async def refresh_endpoint(
             if probed.efforts is not None
             else row.default_reasoning_effort
         )
-        quant_before = row.effective_quantization
+        quant_before = (row.effective_quantization, row.build_refused)
         # Another server never earned the old format, as it never earned the mark.
         model_format = probed.model_format or (
             None if kind_changed else row.model_format
@@ -1476,7 +1477,7 @@ async def refresh_endpoint(
         if row.judge_certified_at is not None and (
             row.disappeared_at is not None
             or facts != served_before
-            or (row.effective_quantization, unrecognized) != (quant_before, stored[0])
+            or (row.effective_quantization, row.build_refused) != quant_before
         ):
             row.judge_certified_at = None
             row.judge_certification_reason = "the served model changed; certify again"
@@ -1506,7 +1507,7 @@ async def refresh_endpoint(
                 row,
                 taken,
                 held,
-                build_changed=row.effective_quantization != quant_before,
+                build_changed=row.effective_quantization != quant_before[0],
             )
             if rename is not None:
                 renames.append(rename)
@@ -1561,13 +1562,14 @@ async def refresh_endpoint(
         if model_id in seen:
             continue
         if kind_changed:
-            # A listed model not in this catalog loses the mark too, as the listed ones.
-            before = (row.effective_quantization, row.quantization_unrecognized)
+            # A listed model not in this catalog loses the mark and format too.
+            before = (row.effective_quantization, row.build_refused)
             row.quantization_unrecognized = False
             row.rejected_quantization_digest = None
+            row.model_format = None
             if row.judge_certified_at is not None and before != (
                 row.effective_quantization,
-                False,
+                row.build_refused,
             ):
                 row.judge_certified_at = None
                 row.judge_certification_reason = (
@@ -1702,8 +1704,6 @@ async def certify_endpoint_judge(
 #: Server kinds whose probe reports a lane count at all (415); every other
 #: kind's `parallel_slots` is always None and never gates submission.
 LANE_BEARING_SERVER_KINDS = (ServerKind.UNSLOTH_STUDIO, ServerKind.LLAMACPP)
-# llama.cpp reads as generic while its `/props` is down, so the pair is one server.
-DETECTOR_FALLBACK_KINDS = (ServerKind.LLAMACPP, ServerKind.OPENAI_COMPATIBLE)
 
 #: A run records the settings it copies, so a model over the budget cannot launch.
 OVER_COPIED_BUDGET_REFUSAL = (
@@ -1769,33 +1769,13 @@ def judge_admission_refusal(facts: SelfHostedAliasFacts) -> str | None:
     return None
 
 
-# Formats a probe or model id can name that are never GGUF builds.
-NON_GGUF_FORMATS = ("mlx", "safetensors")
-
-
-def gguf_format(model: EndpointModel) -> bool | None:
-    """The probed format decides; the model id is only a hint when it is absent.
-    True for GGUF, False for a known other format, None when nothing says."""
-    fmt = (model.model_format or "").casefold()
-    if fmt == "gguf":
-        return True
-    if fmt in NON_GGUF_FORMATS:
-        return False
-    name = model.model_id.casefold()
-    if "gguf" in name:
-        return True
-    if any(hint in name for hint in NON_GGUF_FORMATS):
-        return False
-    return None
-
-
 def model_reproducibility_refusal(model: EndpointModel) -> str | None:
     """Require exact quantization for GGUF models before execution; a server-stated
     build the vocabulary rejected also binds a model not known to be another format."""
     fmt = gguf_format(model)
     if model.effective_quantization:
         return None
-    if model.quantization_unrecognized and fmt is not False:
+    if model.build_refused:
         return (
             "the server stated a GGUF build this platform does not recognize; "
             "declare the build it serves before running"

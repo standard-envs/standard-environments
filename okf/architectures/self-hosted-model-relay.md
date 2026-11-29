@@ -285,14 +285,18 @@ rows are never rewritten.
    finds a different server (`kind_changed`, against the kind `_lock` re-read, so a
    refresh that waited sees the committed one) drops the mark, the digest and the stored
    format on every stored model, those the new server no longer lists included, but voids
-   a certification only when that model's served facts, effective build or mark change.
-   llama.cpp reads as `openai_compatible` while its `/props` is down, so a move between
-   those two (`DETECTOR_FALLBACK_KINDS`) is the detector falling back, not another server,
-   and resets nothing. The row keeps `rejected_quantization_digest`, the SHA-256 of the rejected text
+   a certification only when that model's served facts, effective build or refusal change.
+   Every detector reads as `openai_compatible` when its own route fails (llama.cpp's
+   `/props`, Studio's `/v1/status`, vLLM's `/version`), so a move to or from it is the
+   detector falling back, not another server, and resets nothing; a real swap to a server
+   that reads only as generic keeps the old mark and format, which errs toward refusing.
+   The row keeps `rejected_quantization_digest`, the SHA-256 of the rejected text
    (fixed size whatever the server sends, a recognized build clears it, a silent report
    leaves it): a rejected report with the same digest on a row declared since leaves the
    override standing, one with a different digest marks the row again and voids the
-   override and the certificate, on the refresh and the Studio merge alike; when a catalog
+   override and the certificate, on the refresh and the Studio merge alike (the merge reads
+   the status's raw `gguf_variant`, so a non-string is a rejected report as in the probe; a
+   mark on a known mlx or safetensors model refuses and voids nothing); when a catalog
    states both a rejected `ftype` and a rejected `quant` the digest covers both, so a
    change in either marks again (a rejected `ftype` is hashed whole, so a changed suffix
    after ` - ` shows), and a recognized `/props` folder name never clears a

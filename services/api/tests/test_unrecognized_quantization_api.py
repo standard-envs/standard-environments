@@ -26,6 +26,7 @@ from test_endpoints_api import (  # noqa: F401  (relay_services is an autouse fi
     _refresh_models,
     _studio_endpoint,
     _studio_server,
+    _with_quant,
     relay_services,
 )
 
@@ -240,6 +241,13 @@ async def _marked_llama_cpp_model(client, users, api_app) -> tuple[str, dict]:
     return endpoint_id, model
 
 
+async def _stored_as(session, endpoint_id: str, kind: ServerKind) -> None:
+    """Store `kind` on the endpoint, as the first refresh that saw this server did."""
+    endpoint = await session.get(ModelEndpoint, UUID(endpoint_id))
+    endpoint.server_kind = kind
+    await session.commit()
+
+
 async def test_a_declaration_after_the_server_stated_a_rejected_build_applies(
     client: httpx.AsyncClient, users: dict[str, str], api_app
 ) -> None:
@@ -351,6 +359,7 @@ async def test_a_refresh_that_finds_another_server_kind_clears_the_mark(
     the old kind earned does not carry, and a stated declaration stands again."""
     headers = as_user(users["contributor"])
     endpoint_id, model = await _marked_llama_cpp_model(client, users, api_app)
+    await _stored_as(session, endpoint_id, ServerKind.LLAMACPP)
     await session.execute(
         sa.update(EndpointModel)
         .where(EndpointModel.gateway_alias == model["gateway_alias"])
@@ -498,10 +507,15 @@ async def test_a_kind_change_clears_the_mark_on_a_model_the_new_catalog_omits(
     and a certificate proven under it is voided once its effective build changes."""
     headers = as_user(users["contributor"])
     endpoint_id, model = await _marked_llama_cpp_model(client, users, api_app)
+    await _stored_as(session, endpoint_id, ServerKind.LLAMACPP)
     await session.execute(
         sa.update(EndpointModel)
         .where(EndpointModel.gateway_alias == model["gateway_alias"])
-        .values(declared_quantization="Q4_K_M", judge_certified_at=datetime.now(UTC))
+        .values(
+            declared_quantization="Q4_K_M",
+            model_format="mlx",
+            judge_certified_at=datetime.now(UTC),
+        )
     )
     await session.commit()
     other = json.loads(json.dumps(RECORDED_STUDIO_MODELS))
@@ -518,6 +532,7 @@ async def test_a_kind_change_clears_the_mark_on_a_model_the_new_catalog_omits(
     assert row.disappeared_at is not None
     assert row.quantization_unrecognized is False
     assert row.rejected_quantization_digest is None
+    assert row.model_format is None
     assert row.judge_certified_at is None
 
 
@@ -608,19 +623,21 @@ async def test_a_kind_change_does_not_carry_the_old_format_onto_a_rejected_build
     """A format the old kind of server stated says nothing about this one's report, so
     a model that was mlx and now states a rejected GGUF build is marked, not hidden."""
     headers = as_user(users["contributor"])
-    endpoint_id, _ = await _marked_llama_cpp_model(client, users, api_app)
-    endpoint = await session.get(ModelEndpoint, UUID(endpoint_id))
-    endpoint.server_kind = ServerKind.UNSLOTH_STUDIO
+    alias = "unsloth/Qwen3.8-Flash-Next-GGUF"
+    endpoint_id = await _studio_endpoint(client, api_app, headers)
+    await _refresh_models(client, endpoint_id, headers)
+    await _stored_as(session, endpoint_id, ServerKind.LLAMACPP)
     row = await session.scalar(
-        sa.select(EndpointModel).where(EndpointModel.model_id == QWEN)
+        sa.select(EndpointModel).where(EndpointModel.model_id == alias)
     )
     row.model_format = "mlx"
     await session.commit()
+    api_app.state.endpoint_transport = _studio_server(_with_quant("Q9_K_M"))
 
     models = await _refresh_models(client, endpoint_id, headers)
 
-    assert models[QWEN]["model_format"] is None
-    assert models[QWEN]["quantization_unrecognized"] is True
+    assert models[alias]["model_format"] is None
+    assert models[alias]["quantization_unrecognized"] is True
 
 
 async def test_a_props_outage_reading_llama_cpp_as_generic_keeps_the_stored_rejection(
@@ -729,3 +746,61 @@ async def test_a_public_refresh_that_waited_on_the_lock_reads_the_committed_kind
             )
         )
     assert marked is True
+
+
+async def test_a_studio_status_outage_reading_it_as_generic_keeps_the_stored_rejection(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
+) -> None:
+    """Every detector falls back to a generic read when its own route fails, so a
+    silent catalog after a Studio `/v1/status` outage keeps the mark and declaration."""
+    headers = as_user(users["contributor"])
+    endpoint_id = await _studio_endpoint(
+        client, api_app, headers, _with_quant("Q9_K_M")
+    )
+    models = await _refresh_models(client, endpoint_id, headers)
+    alias = "unsloth/Qwen3.8-Flash-Next-GGUF"
+    assert models[alias]["quantization_unrecognized"] is True
+    row = await session.scalar(
+        sa.select(EndpointModel).where(EndpointModel.model_id == alias)
+    )
+    row.declared_quantization = "Q4_K_M"
+    await session.commit()
+    silent = json.loads(json.dumps(RECORDED_STUDIO_MODELS))
+    for entry in silent["data"]:
+        entry.pop("quant", None)
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (503, {}),
+            ("GET", "/v1/models"): (200, silent),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+
+    models = await _refresh_models(client, endpoint_id, headers)
+
+    assert models[alias]["quantization_unrecognized"] is True
+
+
+async def test_a_rejected_report_on_a_certified_mlx_model_keeps_its_certificate(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
+) -> None:
+    """An mlx model is never refused for a rejected build, so the report changes
+    nothing a certificate proves and it stands."""
+    headers = as_user(users["contributor"])
+    alias = "lmstudio-community/Qwen3.8-27B-MLX-4bit"
+    endpoint_id = await _studio_endpoint(client, api_app, headers)
+    await _refresh_models(client, endpoint_id, headers)
+    row = await session.scalar(
+        sa.select(EndpointModel).where(EndpointModel.model_id == alias)
+    )
+    row.judge_certified_at = datetime.now(UTC)
+    await session.commit()
+    stated = json.loads(json.dumps(RECORDED_STUDIO_MODELS))
+    for entry in stated["data"]:
+        if entry["id"] == alias:
+            entry["quant"] = "4bit"
+    api_app.state.endpoint_transport = _studio_server(stated)
+
+    models = await _refresh_models(client, endpoint_id, headers)
+
+    assert models[alias]["judge_certified"] is True

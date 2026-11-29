@@ -106,8 +106,9 @@ class StudioStatus:
     context_length: int | None
     native_context_length: int | None
     parallel_slots: int | None
-    #: The active model's GGUF build, when Studio reports one (PR 479).
-    gguf_variant: str | None = None
+    #: The active model's GGUF build as Studio reported it, unread, so a non-string is
+    #: a stated build the vocabulary rejects, as in the probe (PR 479).
+    gguf_variant: object = None
     #: The active model's load settings; None with no model or an unusable report.
     load_settings: LoadSettingValues | None = None
 
@@ -251,6 +252,6 @@ async def status(transport: EndpointTransport, target: ProbeTarget) -> StudioSta
         context_length=_stored_int(payload.get("context_length")),
         native_context_length=_stored_int(payload.get("native_context_length")),
         parallel_slots=_stored_int(payload.get("parallel_slots")),
-        gguf_variant=_clean_str(payload.get("gguf_variant")),
+        gguf_variant=payload.get("gguf_variant"),
         load_settings=reported_load_settings(payload) if active else None,
     )

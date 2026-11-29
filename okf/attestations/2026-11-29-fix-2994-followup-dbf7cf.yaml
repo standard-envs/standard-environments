@@ -26,3 +26,10 @@
   status: pass
   method: "Read the kind-change passage and the lock re-read against services/endpoints.py (_lock refresh list, refresh_endpoint); not read: the rest of the note."
   details: "Public refreshes re-read server_kind under the lock, so a refresh that waited compares against the committed kind."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-2994-followup"
+  at: "2026-11-29T16:35:08.389528Z"
+  kind: reread
+  status: pass
+  method: "Read the kind-change, rejected-build and Studio-merge passages against services/endpoints.py (kind_changed, disappeared loop, certificate predicate), db/tables/endpoints.py (build_refused, served_facts) and adapters/studio_control.py (status); not read: the rest of the note."
+  details: "Any generic read is a detector fallback, not a kind change; the disappeared loop drops the format too; the Studio status keeps the raw build; a mark on a known non-GGUF model refuses and voids nothing."
