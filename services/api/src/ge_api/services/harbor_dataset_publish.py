@@ -1506,8 +1506,6 @@ class PostgresDatasetPublisher:
         refusal decided before publication has no dataset to point at.
         """
         async with self._session_scope() as session:
-            if self._run_id is not None and report.status == "duplicate":
-                await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
             _record_attempt(session, report, dataset_id, self._principal.user_id)
             if self._run_id is not None and report.status == "duplicate":
                 await session.flush()
