@@ -101,12 +101,6 @@ END;
 $$"""
 
 
-def backfill_sql() -> str:
-    """The statement that writes every task's keys into an empty `task_keys`, with no
-    row locks: the migration's `CREATE TRIGGER`s hold writers off until it commits."""
-    return f"INSERT INTO task_keys (task_id, key)\n    {_keys_select('true')}"
-
-
 def task_key_sql() -> tuple[str, ...]:
     """Every statement that installs the stored keys: the two functions, then each
     source table's refresh function and triggers."""

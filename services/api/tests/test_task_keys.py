@@ -4,9 +4,11 @@ import asyncio
 import re
 from contextlib import suppress
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from run_group_summary_support import _migration
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_benchmark_sharing_authoring_locks import _wait_locked
 
@@ -38,6 +40,10 @@ PUBLIC = {"visibility": "public", "published_at": datetime(2026, 11, 1, tzinfo=U
 UNPUBLISHED = {"visibility": "private", "published_at": None}
 #: Every task the world below stores, by the name the tests use for it.
 World = dict[str, UUID]
+#: The revision that creates `task_keys`, for its own backfill statement.
+MIGRATION = _migration(
+    Path(__file__).parents[1] / "migrations/versions/20261129_task_keys.py"
+)
 
 
 async def _accounts(session: AsyncSession) -> None:
@@ -436,14 +442,14 @@ async def test_a_deleted_task_leaves_no_key(session) -> None:
 
 
 async def test_the_backfill_writes_the_rows_the_triggers_kept(session) -> None:
-    """The migration's one statement over every task gives the rows the triggers wrote
-    one write at a time."""
+    """The migration's own statement, run over tasks stored before it, gives the rows
+    the triggers wrote one write at a time."""
     await _world(session)
     rows = sa.select(TaskKey.task_id, TaskKey.key)
     kept = set((await session.execute(rows)).tuples())
 
     await session.execute(sa.delete(TaskKey))
-    await session.execute(sa.text(stored.backfill_sql()))
+    await session.execute(sa.text(MIGRATION.BACKFILL))
 
     assert kept
     assert set((await session.execute(rows)).tuples()) == kept

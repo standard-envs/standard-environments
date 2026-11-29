@@ -87,6 +87,9 @@ BEGIN
         ON CONFLICT DO NOTHING;
 END;
 $$"""
+# Every task's keys in one statement, which
+# `test_the_backfill_writes_the_rows_the_triggers_kept` runs over stored tasks.
+BACKFILL = f"INSERT INTO task_keys (task_id, key)\n    {KEYS}true"
 
 
 def _refresh(rows: str, named: str) -> str:
@@ -142,7 +145,7 @@ def upgrade() -> None:
                 f"    REFERENCING {rows}\n"
                 f"    FOR EACH STATEMENT EXECUTE FUNCTION task_keys_{table}()"
             )
-    op.execute(f"INSERT INTO task_keys (task_id, key)\n    {KEYS}true")
+    op.execute(BACKFILL)
     # After the rows, so the backfill builds the index once.
     op.create_index("ix_task_keys_key", "task_keys", ["key", "task_id"])
 

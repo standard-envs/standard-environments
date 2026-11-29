@@ -40,3 +40,10 @@
   status: pass
   method: "Re-read the Task documents paragraph after the lock change against refresh_task_keys and _keys_select in services/api/src/ge_api/services/task_keys.py, migration 20261129_task_keys.py, CUSTOM_BENCHMARK_MEMBER_LIMIT in custom_benchmark_limits.py and the three two-session tests in services/api/tests/test_task_keys.py; the lock table settings and the derivation timings were read from the shared database read-only on 2026-11-29. The rest of the note was not re-read."
   details: "Every task holds audience:evidence; a refresh locks that key row instead of the task's own row, with the reason an advisory lock was not used; derivation timings and row count re-measured for the new key set."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T16:08:40.518936Z"
+  kind: reread
+  status: pass
+  method: "Read the two sentences added to the Task documents paragraph (no foreign key on task_keys; the migration's BACKFILL constant) against services/api/src/ge_api/db/tables/tasks.py (TaskKey), migration 20261129_task_keys.py, _locked_task in services/api/src/ge_api/services/visibility.py and the three tests they name in services/api/tests/test_task_keys.py. The rest of the note was not re-read."
+  details: "task_keys has no foreign key to tasks, so a refresh takes no lock on a task row and the tasks delete trigger drops a deleted task's keys; the backfill test runs the migration's own statement."
