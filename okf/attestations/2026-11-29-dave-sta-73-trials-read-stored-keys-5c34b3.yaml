@@ -68,3 +68,10 @@
   status: pass
   method: "Read the trial keys paragraph's sentence on _withhold and trials with no job against drop_trial_keys and _named in services/api/src/ge_api/services/trial_keys.py, trial_keys' owned_by clause, and the renamed test in services/api/tests/test_trial_keys.py, run on a fresh ge_test database and again with the committed drop (it failed). The rest of the note was not re-read."
   details: "A failed pass now drops every key but its submitter's of a trial whose job row is gone, where it dropped all of them; the submitter's key row is left unwritten."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T20:03:02.654521Z"
+  kind: reread
+  status: pass
+  method: "Round 3: read the Trial documents sentence naming the parity tests against test_a_stored_list_alone_opens_the_trials_the_rule_admits and the new test_the_pass_after_a_state_change_stores_the_keys_each_list_opens in services/api/tests/test_trial_keys.py, run on a fresh ge_test database (54 passed) and again with the key statement deleting no stale row (three cases failed, the two closing paths among them). The rest of the note was not re-read."
+  details: "The sentence now names the test that holds the stored rows after each state change; no behaviour changed."

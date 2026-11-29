@@ -132,6 +132,50 @@ async def test_a_stored_list_alone_opens_the_trials_the_rule_admits(
     assert admitted - opened == lent
 
 
+#: Each state reached from the shared benchmark, and a published one that then closes.
+PATHS = [
+    *([state] for state in STATES),
+    ["published", "published, archived"],
+    ["published", "published, deleting"],
+]
+
+
+@pytest.mark.parametrize("path", PATHS, ids=" then ".join)
+async def test_the_pass_after_a_state_change_stores_the_keys_each_list_opens(
+    session, users, path
+) -> None:
+    """The rows Zero reads follow a share, publish, withdrawal or closing at the pass
+    its writes ask for: no key of the state before stays, each list opens the same."""
+    jobs, benchmark, successor = await _parity_corpus(session)
+    factory = worker_sessions(session)
+    # A worker commit drains queued score refreshes, whose writes ask for runs too.
+    await drain_score_queue(session, rebuild=False)
+    await stored.drain_run_asks(factory)
+    written = await _written(session)
+    assert written == await _calculated(session)
+
+    for state in path:
+        await _grant_state(session, benchmark, successor, state)
+        await session.flush()
+        await drain_score_queue(session, rebuild=False)
+        assert (await stored.drain_run_asks(factory))[1] is False
+        written = await _written(session)
+        assert written == await _calculated(session), state
+
+    for viewer in HOLDERS:
+        held = set(await _held(session, viewer))
+        opened = {trial for trial, key in written if key in held}
+        lent_runs = [jobs[name].job_id for name in LIVE_ONLY.get((viewer, state), ())]
+        lent = set(
+            await session.scalars(
+                sa.select(Trial.trial_id).where(Trial.job_id.in_(lent_runs))
+            )
+        )
+        admitted = await _admitted(session, viewer)
+        assert opened <= admitted, viewer
+        assert admitted - opened == lent, viewer
+
+
 async def test_an_owner_only_trial_holds_its_submitters_key_and_no_other(
     session, users
 ) -> None:
