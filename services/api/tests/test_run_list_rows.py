@@ -2106,7 +2106,8 @@ async def test_the_joined_text_never_narrows_the_per_field_match(
 
 
 async def test_run_list_ask_functions_disable_jit(session):
-    """Every run_list_ask_* function carries the function-level jit=off setting."""
+    """Every run_list_ask_* function carries jit=off; a later CREATE OR REPLACE
+    drops the setting, so it must restate it or this test fails at head."""
     rows = (
         await session.execute(
             sa.text(
@@ -2123,4 +2124,6 @@ async def test_run_list_ask_functions_disable_jit(session):
     assert len(rows) == 30
     for name, config in rows:
         assert config is not None, name
-        assert "jit=off" in config, name
+        assert "jit=off" in config, (
+            f"{name} lost jit=off; restate SET jit = off in CREATE OR REPLACE"
+        )
