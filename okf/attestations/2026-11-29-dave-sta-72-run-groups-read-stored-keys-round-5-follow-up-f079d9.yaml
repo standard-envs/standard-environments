@@ -54,3 +54,10 @@
   status: unknown
   method: "Dependency-only: zero-display-sync.md gained one sentence on a permission-list read being pipelined on a busy connection. Searched these notes for statement_timeout, permissionsReader, readerClient, HELD_DEADLINE and pipelined reads: no match. The notes were not re-read."
   details: "No text change in these notes."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys-round-5-follow-up"
+  at: "2026-11-29T18:50:59.637623Z"
+  kind: reread
+  status: pass
+  method: "Round 1: read the sentence on when a permission read waits unsent against handler() and cancel() in postgres 3.4.7's src/index.js and execute() and build() in its src/connection.js (lines 154-172, 233), and against the reworded comment in services/zero/src/permissions.ts. Nothing was run this round. The rest of the note was not re-read."
+  details: "The sentence now names every case in which the client holds a connection full and says a read whose request was already answered 503 still runs later; the comment in permissions.ts no longer calls the finding invalid. No code changed."
