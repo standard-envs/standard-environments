@@ -981,27 +981,15 @@ with two tests. RewardKit and every other harness are unchanged.
 
 ## 2026-11-29 pin move for Muse Code on tasks with MCP servers
 
-The pin moved from `326c62a9` to `766a95a2`, the head of `patched/v0.25.0` after
-harbor-patches#112. Upstream's base did not move. `git diff 326c62a9..766a95a2` touches
-`src/harbor/agents/installed/muse_code.py` and its unit test, plus the AlgoTune adapter's
-template, README and grader test under `adapters/algotune/` (#110, #111), which the Harbor
-wheel does not ship. RewardKit and every other harness are unchanged.
+The pin moved from `326c62a9` to `766a95a2` (harbor-patches#112); upstream's base did not move.
+Besides muse-code, the diff touches only `adapters/algotune/` (#110, #111), which the wheel does
+not ship. muse-code now sets `mcp_servers`: its config builder already wrote a task's stdio and
+streamable-http MCP servers, but `Trial._validate_agent_capabilities` refused every such trial
+before the agent started (a finqa fork run on dev, 2026-11-29). `mcp_http_headers` stays off, as
+the builder copies no headers. `test_pinned_harbor_muse_code_accepts_a_task_s_mcp_servers` in
+`packages/ge-core/tests/test_harbor_pin.py` fails on `326c62a9` and passes on `766a95a2`.
 
-- **#112.** muse-code's capabilities now set `mcp_servers`. Its config builder already merged a
-  task's stdio and streamable-http MCP servers into Muse's config, but
-  `Trial._validate_agent_capabilities` raised `ValueError: Agent 'muse-code' does not support MCP
-  servers` before the agent started, so every Muse Code trial on a task with MCP servers was
-  void (a finqa fork run on dev, 2026-11-29). `mcp_http_headers` stays off: the builder copies no
-  headers.
-- `test_pinned_harbor_muse_code_accepts_a_task_s_mcp_servers` in
-  `packages/ge-core/tests/test_harbor_pin.py` fails on `326c62a9` and passes on `766a95a2`.
-
-Review finding shown invalid: a review of #2986 asked GE to refuse a Muse sign-in on a task
-with MCP servers, since a task's stdio MCP process runs while `MUSE_AUTH_PATH` holds the
-sign-in. The capability check this pin clears was a feature check: it refused every MCP task,
-with or without a sign-in. The pinned Codex harness (`CODEX_AUTH_JSON_PATH`) and Cursor harness
-(`CURSOR_AUTH_JSON_PATH`) already set `mcp_servers` and run a task's MCP servers beside a
-sign-in file, and GE refuses neither combination. Task code that runs while the CLI runs can
-already read the sign-in file. TM-05 in `security-threat-model.md` records that as an accepted
-residual, which closes only once model traffic goes through a proxy and the sign-in never enters
-the sandbox (TM-30's open item). Muse now matches Codex and Cursor and adds no new exposure.
+Review finding shown invalid: #2986's reviews asked GE to refuse a Muse sign-in on MCP tasks. The
+cleared check refused every MCP task, sign-in or not. Codex and Cursor already run a task's MCP
+servers beside a sign-in file and GE refuses neither; TM-05 accepts that exposure until a model
+proxy keeps sign-ins out of the sandbox (TM-30's open item), so Muse adds none.
