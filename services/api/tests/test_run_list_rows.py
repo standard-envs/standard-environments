@@ -2103,3 +2103,29 @@ async def test_the_joined_text_never_narrows_the_per_field_match(
         )
         assert jobs["launched"].job_id in live, q
         assert found == live & set(rows), q
+
+
+async def test_run_list_ask_functions_disable_jit(session):
+    """Every run_list_ask_* function carries jit=off; a later CREATE OR REPLACE
+    drops the setting, so it must restate it or this test fails at head."""
+    rows = (
+        await session.execute(
+            sa.text(
+                """
+                SELECT p.proname, p.proconfig
+                FROM pg_proc p
+                WHERE p.proname ~ '^run_list_ask_'
+                  AND p.pronamespace = 'public'::regnamespace
+                ORDER BY p.proname
+                """
+            )
+        )
+    ).all()
+    assert {name for name, _ in rows} == {
+        f"run_list_ask_{table}" for table, _, _ in stored.ASK_TABLES
+    }
+    for name, config in rows:
+        assert config is not None, name
+        assert "jit=off" in config, (
+            f"{name} lost jit=off; restate SET jit = off in CREATE OR REPLACE"
+        )
