@@ -871,6 +871,8 @@ def _judge_rides_platform_gateway(selector: str | None) -> ModelProvider | None:
 def catalog_reasoning(model: CatalogModel | None) -> tuple[bool | None, str | None]:
     """Whether a catalog row takes an effort and the provider's default for it;
     a row that lists no efforts says nothing, so both stay unknown."""
+    # Review finding shown invalid: vendor catalogs are fixed endpoints no user can
+    # redirect; the copied-settings budget guards self-hosted. A cap needs an incident.
     if model is None or not model.efforts:
         return None, None
     return True, model.default_effort or None
