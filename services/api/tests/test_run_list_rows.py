@@ -1194,6 +1194,36 @@ async def test_a_pass_answers_the_queue_in_batches_of_runs_oldest_ask_first(
     assert not set(await session.scalars(sa.select(RunListAsk.job_id)))
 
 
+async def test_an_ask_committed_during_a_pass_is_answered_before_the_batches_left(
+    session, users, monkeypatch
+) -> None:
+    """A run asked for while a pass works through its batches is stored in the next
+    commit, ahead of the older asks left, so a narrowing never waits out a rebuild."""
+    made = [job.job_id for job, _trial in await _runs(session, 4)]
+    factory = worker_sessions(session)
+    await drain_queued(factory)
+    await _asked(session)
+    for job_id in made[:3]:
+        session.add(RunListAsk(job_id=job_id))
+        await session.flush()
+    store = stored.store_runs
+    batches: list[set[UUID]] = []
+
+    async def recorded(db, job_ids, at=None):
+        """Note each batch the pass stores, and ask for the last run in the first."""
+        if not batches:
+            await db.execute(sa.insert(RunListAsk).values(job_id=made[3]))
+        batches.append(set(job_ids))
+        return await store(db, job_ids, at)
+
+    monkeypatch.setattr(stored, "store_runs", recorded)
+    monkeypatch.setattr(stored, "RUN_BATCH", 1, raising=False)
+
+    assert await stored.drain_run_asks(factory) == (True, False)
+    assert batches == [{made[0]}, {made[3]}, {made[1]}, {made[2]}]
+    assert not set(await session.scalars(sa.select(RunListAsk.job_id)))
+
+
 async def test_a_run_that_leaves_the_listed_set_loses_its_row_keys_and_parts(
     session, users
 ) -> None:

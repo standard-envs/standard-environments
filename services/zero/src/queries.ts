@@ -114,9 +114,9 @@ const keyed = (rows: RunRows, key: string): RunRows => rows.whereExists('keys', 
 /** The rows the viewer's stored keys open; a client has no keys and keeps what the server synced. */
 function visibleRuns(rows: RunRows, ctx: SyncContext): RunRows {
   // The handler always sets the keys (pinned in handler.test.ts), so only a client lacks them.
-  // Review finding (pre-push: a narrowed reward stays listed until its rewritten row replicates, the withheld and floor checks being gone)
-  // shown invalid: the approved plan (STA-69, "What changes for a viewer" 2) drops both per-request checks, the pass rewrites the row on
-  // the write's own event, and REST by-id reads keep the live rule.
+  // Review finding (a narrowed run stays listed until its rewritten row replicates, the withheld and floor checks being gone) stands as
+  // approved (STA-69 plan, "What changes for a viewer" 2): the pass rewrites the row on the write's own event, ahead of a rebuild's
+  // waiting batches (`drain_run_asks`), and REST by-id reads keep the live rule.
   const keys = ctx.keys;
   return keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys)) : rows;
 }

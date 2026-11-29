@@ -1086,11 +1086,11 @@ async def _answer(
         )
 
 
-async def drain_run_asks(
-    factory: async_sessionmaker[AsyncSession],
-) -> tuple[bool, bool]:
-    """Answer the asks present in commits of `RUN_BATCH` runs, oldest ask first, and a
-    failing batch's runs each alone; returns whether a run was asked and one failed."""
+async def _unread(
+    factory: async_sessionmaker[AsyncSession], read: set[int]
+) -> dict[UUID, list[tuple[int, UUID]]]:
+    """The asks present that this pass has not read, by run and oldest ask first;
+    *read* gains them."""
     async with factory() as session:
         asked = (
             await session.execute(
@@ -1101,7 +1101,18 @@ async def drain_run_asks(
         ).all()
     by_job: dict[UUID, list[tuple[int, UUID]]] = {}
     for ask, job_id in asked:
-        by_job.setdefault(job_id, []).append((ask, job_id))
+        if ask not in read:
+            read.add(ask)
+            by_job.setdefault(job_id, []).append((ask, job_id))
+    return by_job
+
+
+async def _answer_runs(
+    factory: async_sessionmaker[AsyncSession],
+    by_job: dict[UUID, list[tuple[int, UUID]]],
+) -> bool:
+    """Answer *by_job*'s asks in commits of `RUN_BATCH` runs, and a failing batch's
+    runs each alone; returns whether a run failed."""
     runs = list(by_job)
     failed = False
     for start in range(0, len(runs), RUN_BATCH):
@@ -1119,6 +1130,25 @@ async def drain_run_asks(
             except Exception:  # noqa: BLE001 -- one run must not hold up the others
                 logger.exception("run list row failed job=%s", job_id)
                 failed = True
+    return failed
+
+
+async def drain_run_asks(
+    factory: async_sessionmaker[AsyncSession],
+) -> tuple[bool, bool]:
+    """Answer the asks present, oldest first, and any committed meanwhile before the
+    batches left (`_answer_runs`); returns whether a run was asked and one failed."""
+    read: set[int] = set()
+    by_job = await _unread(factory, read)
+    runs = list(by_job)
+    failed = False
+    for start in range(0, len(runs), RUN_BATCH):
+        if start:
+            # Zero lists a run by its stored keys alone, so a run made private while a
+            # rebuild's batches wait is rewritten now, not after them.
+            failed |= await _answer_runs(factory, await _unread(factory, read))
+        batch = runs[start : start + RUN_BATCH]
+        failed |= await _answer_runs(factory, {job: by_job[job] for job in batch})
     # Once per pass, one with no asks too so a failed write is retried: unbuilt, it
     # scans every listed run.
     # Review finding (no test drains the pass) shown invalid: the consumer test in

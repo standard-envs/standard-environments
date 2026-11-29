@@ -3,8 +3,10 @@ accept exactly the tokens `sync_reads.token_subject` accepts."""
 
 import json
 import subprocess
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import jwt
 import pytest
 from fastapi import HTTPException
 from pydantic import SecretStr
@@ -17,6 +19,8 @@ ZERO = Path(__file__).resolve().parents[3] / "services" / "zero"
 SECRET = "s" * 32
 OTHER_SECRET = "o" * 32
 ACCOUNT = "user_01PARITY"
+#: Tokens with a good signature that differ from the API's in one claim.
+CLAIM_ROUTES = ("another issuer", "no iat", "no jti", "no sub")
 CHECK = (
     "import {tokenSubject} from './src/token.ts';"
     "const [header, secret] = process.argv.slice(1);"
@@ -46,8 +50,29 @@ def _api_subject(header: str) -> str | None:
         return None
 
 
+def _signed(route: str) -> str:
+    """A token signed with `SECRET` and unexpired, with another issuer or without the
+    claim *route* names: the cases only a claim check refuses."""
+    now = datetime.now(UTC)
+    claims = {
+        "sub": ACCOUNT,
+        "aud": TOKEN_AUDIENCE,
+        "iss": signed_tokens.ISSUER,
+        "iat": now,
+        "exp": now + timedelta(seconds=TOKEN_SECONDS),
+        "jti": "parity",
+    }
+    if route == "another issuer":
+        claims["iss"] = "ge-other"
+    else:
+        del claims[route.removeprefix("no ")]
+    return jwt.encode(claims, SECRET, algorithm="HS256")
+
+
 def _token(route: str) -> str:
     """A token the API would mint for `ACCOUNT`, or one differing as *route* names."""
+    if route in CLAIM_ROUTES:
+        return _signed(route)
     if route == "no expiry":
         return signed_tokens.mint_without_expiry(ACCOUNT, TOKEN_AUDIENCE, SECRET, {})
     audience = "ge-blog-draft" if route == "another audience" else TOKEN_AUDIENCE
@@ -64,11 +89,12 @@ def _token(route: str) -> str:
         ("another audience", None),
         ("expired", None),
         ("no expiry", None),
+        *((route, None) for route in CLAIM_ROUTES),
     ],
 )
 def test_zero_reads_the_account_the_api_reads_from_a_token(route, account) -> None:
     """Zero names the account of a token the API issued, and refuses each token the
-    API refuses: another secret's or audience's, an expired one, one with no expiry."""
+    API refuses: another secret, audience or issuer, expired, or missing a claim."""
     header = f"Bearer {_token(route)}"
 
     assert _api_subject(header) == account

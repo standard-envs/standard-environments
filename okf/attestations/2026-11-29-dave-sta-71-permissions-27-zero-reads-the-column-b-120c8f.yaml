@@ -96,3 +96,17 @@
   status: pass
   method: "Read the list-read deadline sentences against services/zero/src/handler.ts (heldKeys, HELD_DEADLINE_MS), services/zero/src/permissions.ts (readerClient) and postgres 3.4.7's src/query.js and src/index.js (cancel); the rest of the note was not reread for this stamp."
   details: "The note now says the reader's connections carry the deadline as statement_timeout, why the client sends no cancel, and that a read on a dead socket is not ended this way."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-column-b"
+  at: "2026-11-29T06:55:13.342532Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences on how long a narrowed run stays listed against run_list_rows.drain_run_asks, _unread and _answer_runs, ran test_an_ask_committed_during_a_pass_is_answered_before_the_batches_left (failed before the change, passes after), and read production's run_list_state.built_at and the Deploy run of ed59244bb8 for the 20-minute bound; the rest of the note was not reread for this stamp."
+  details: "The note now says an ask committed during a pass is answered before the pass's remaining batches, and gives the measured wait it replaces."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-column-b"
+  at: "2026-11-29T06:55:14.372006Z"
+  kind: reread
+  status: pass
+  method: "Read the consumer paragraph of 'Stored run rows' against run_list_rows.drain_run_asks, _unread and _answer_runs and ran the two batch-order tests in test_run_list_rows.py; the rest of the note was not reread for this stamp."
+  details: "The consumer paragraph now says the pass answers asks committed since it read before each batch after the first."
