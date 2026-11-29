@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import subprocess
 import sys
@@ -823,3 +824,35 @@ def test_autovacuum_stats_reset_is_gated_on_server_version(
         else [testing._DISABLE_AUTOVACUUM_SQL]
     )
     assert executed == expected
+
+
+class _NoWaitObserver:
+    """An observer session that never sees a backend waiting on a lock."""
+
+    async def scalar(self, _statement):
+        """Report no waiting sessions."""
+        return 0
+
+    async def rollback(self) -> None:
+        """End the read transaction."""
+
+
+async def test_lock_wait_check_surfaces_the_request_failure() -> None:
+    """A request that fails before waiting raises its own error, not SetupStop."""
+
+    async def fails() -> None:
+        """Fail the request before it waits on a lock."""
+        raise _InterruptedTest("request failed")
+
+    pending = asyncio.ensure_future(fails())
+    await asyncio.sleep(0)
+    with pytest.raises(_InterruptedTest, match="request failed"):
+        await testing.some_lock_waits(_NoWaitObserver(), pending, holder=1)
+
+
+async def test_lock_wait_check_stops_setup_when_the_request_never_waits() -> None:
+    """A request that finishes cleanly without waiting still raises SetupStop."""
+    pending = asyncio.ensure_future(asyncio.sleep(0))
+    await asyncio.sleep(0.01)
+    with pytest.raises(testing.SetupStop):
+        await testing.some_lock_waits(_NoWaitObserver(), pending, holder=1)

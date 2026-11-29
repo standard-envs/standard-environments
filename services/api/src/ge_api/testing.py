@@ -23,6 +23,7 @@ cannot leave a row behind for the next one to trip over.
 
 from __future__ import annotations
 
+import asyncio
 import gc
 import hashlib
 import os
@@ -70,6 +71,35 @@ DEFAULT_TEST_DSN = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test"
 # Hang guard for awaited work, not a speed bound. The slowest measured
 # drain was 21.7s on 2026-11-24, in the d4c161759 hook run.
 HANG_GUARD_S = 60
+
+
+class SetupStop(AssertionError):
+    """The scene never reached its crossing, so no lock order was tested."""
+
+
+# No PostgreSQL event says a session began to wait on a lock, so a lock-order
+# test samples `pg_stat_activity`, bounded at 2 s. Only the api and worker test
+# suites import this module (both conftests do), and it reads no application
+# state; it lives here so both suites can import it.
+async def some_lock_waits(observer, pending: asyncio.Task, holder: int) -> None:
+    """Require a session waiting on a lock the paused backend `holder` holds."""
+    # polling-allowed: sampling some_lock_waits Postgres emits no lock-wait event
+    for _ in range(200):
+        waiting = await observer.scalar(
+            sa.text(
+                "SELECT count(*) FROM pg_stat_activity"
+                " WHERE :holder = ANY(pg_blocking_pids(pid))"
+            ).bindparams(holder=holder)
+        )
+        await observer.rollback()
+        if waiting:
+            return
+        if pending.done():
+            pending.result()  # a failed request raises its own error here
+            break
+        await asyncio.sleep(0.01)
+    raise SetupStop("the second request never waited on a PostgreSQL lock")
+
 
 API_ROOT = Path(__file__).resolve().parents[2]
 SHARED_TASK_BUNDLE_DIR = (

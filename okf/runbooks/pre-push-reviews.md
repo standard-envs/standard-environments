@@ -462,6 +462,11 @@ so a hook's exported index cannot hide the roots. It fails when git lists no wor
 whose workspace file pnpm cannot read. It skips only when git cannot list the checkout's files, or when the
 pinned pnpm cannot run at all.
 A developer's own `pnpm install` in a terminal no longer asks before recreating `node_modules` either.
+Each pytest testpath imports only modules its own folder holds, so the merge check's per-suite
+collection cannot fail on a test that imports another suite's module, as the worker suite did
+from #2920 until 2026-11-29. `services/worker/tests/test_suite_sibling_imports.py` reads every
+testpath's imports, function-local ones included, and its `SHARED_GUARD_INPUTS` row selects it for
+a service test or `pyproject.toml` change, not a package or cli test, which would add a worker lane. Helpers both suites use live in `ge_api.testing`.
 An unknown renamed-away Python source can
 use its present destination's confirmed reader, but generic fallbacks, copies,
 true deletions, test/document destinations and unlinked replacements supply no

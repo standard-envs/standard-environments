@@ -30,15 +30,12 @@ from ge_api.services import (
     owned_run_deletion,
 )
 from ge_api.services.bundles import archive_dir, ingest_bundle
-from ge_api.testing import as_user, write_bundle
+from ge_api.testing import SetupStop, as_user, write_bundle
+from ge_api.testing import some_lock_waits as _some_lock_waits
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal, Role
 
 _ACTOR: ContextVar[str | None] = ContextVar("delete_push_actor", default=None)
-
-
-class SetupStop(AssertionError):
-    """The scene never reached its crossing, so no lock order was tested."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,28 +124,6 @@ async def _confirm(http, scene: Scene) -> httpx.Response:
         )
     finally:
         _ACTOR.reset(token)
-
-
-# Review (headless Sonnet, this PR) invalid: no PostgreSQL event says a session
-# began to wait on a lock; this mirrors the repo's `_wait_locked` 2 s bounded check
-# (test_benchmark_sharing_authoring_locks.py), and `runtime_source` in
-# `scripts/polling_guard/common.py` excludes `tests/` from the polling rule.
-async def _some_lock_waits(observer, pending: asyncio.Task, holder: int) -> None:
-    """Require a session waiting on a lock the paused backend `holder` holds."""
-    for _ in range(200):
-        waiting = await observer.scalar(
-            sa.text(
-                "SELECT count(*) FROM pg_stat_activity"
-                " WHERE :holder = ANY(pg_blocking_pids(pid))"
-            ).bindparams(holder=holder)
-        )
-        await observer.rollback()
-        if waiting:
-            return
-        if pending.done():
-            break
-        await asyncio.sleep(0.01)
-    raise SetupStop("the second request never waited on a PostgreSQL lock")
 
 
 async def _backend(session) -> int:

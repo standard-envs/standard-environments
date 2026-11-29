@@ -143,6 +143,12 @@ SHARED_GUARD_INPUTS = {
         "web/*.test.*",
         "services/api/tests/test_*.py",
     ),
+    # Reads every testpath for imports; a service test or `testpaths` edit runs it, and
+    # a package or cli test edit does not, so it adds no worker lane to those.
+    "services/worker/tests/test_suite_sibling_imports.py": (
+        "services/*/tests/*.py",
+        "pyproject.toml",
+    ),
     "services/api/tests/test_migrations_report.py": (
         "services/api/migrations/versions/*",
     ),
