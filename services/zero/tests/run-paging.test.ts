@@ -120,7 +120,7 @@ test('an empty key list returns no run and no job from any query', async () => {
 /** A scope must not tell a viewer which runs a benchmark's tasks have unless the benchmark is theirs to read or is published. */
 test('a custom benchmark scope lists its runs only to a reader of the benchmark, or to anyone once it is published', async () => {
   const scope = {customBenchmarkId: BENCHMARK};
-  const reader = (...keys: string[]) => ({userId: 'u', keys: ['audience:public', ...keys]});
+  const reader = /** A viewer whose stored list holds `audience:public` and *keys*. */ (...keys: string[]) => ({userId: 'u', keys: ['audience:public', ...keys]});
   // Run 4 is a public run of a member task: everyone reads it, and only a reader of the benchmark finds it under the scope.
   const unpublished = replica();
   assert.deepEqual((await listed(unpublished, {scope})).map(r => r.id), []);

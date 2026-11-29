@@ -50,6 +50,21 @@ test('stopping a query server that already exited returns instead of waiting for
   await stopQueryServer(child);
 });
 
+for (const [state, secret] of [['unset', undefined], ['31 bytes long', 'x'.repeat(31)]] as const) test(`the query server exits at startup when its signing secret is ${state}`, {timeout: 5000}, /** Start the real
+ *  server without a usable secret; every other startup here uses one of exactly 32 bytes, the fewest accepted. */ async t => {
+  const env: NodeJS.ProcessEnv = {...process.env, GE_ZERO_QUERY_PORT: String(await availablePort()), GE_ZERO_AUTHORIZE_URL: 'http://127.0.0.1:1/never',
+    ZERO_UPSTREAM_DB: 'postgresql://127.0.0.1:1/never'};
+  delete env.GE_API_ZERO_SIGNING_SECRET;
+  if (secret) env.GE_API_ZERO_SIGNING_SECRET = secret;
+  const child = spawn(process.execPath, ['--experimental-strip-types', 'src/server.ts'], {cwd: new URL('..', import.meta.url), stdio: ['ignore', 'ignore', 'pipe'], env});
+  t.after(/** Stop a server that started when it should not have. */ () => stopQueryServer(child));
+  let printed = '';
+  child.stderr.on('data', /** Keep what the server printed. */ chunk => {printed += chunk;});
+  const [code] = await once(child, 'exit');
+  assert.notEqual(code, 0);
+  assert.match(printed, /GE_API_ZERO_SIGNING_SECRET of at least 32 bytes is required/);
+});
+
 for (const [caller, headers] of [['a signed-in', {Authorization: 'Bearer arbitrary'}], ['a signed-out', {}]] as const) test(`Node ingress rejects ${caller} unfinished chunked upload before reading the entire body`, /** Write 320 KiB into a request that never ends, then read the status the server answers with. */ async () => {
   const {port, child} = await startQueryServer();
   let upload: ReturnType<typeof request> | undefined;
