@@ -18,10 +18,12 @@ import sqlalchemy as sa
 from pydantic import ValidationError
 
 from ge_api.testing import as_user
+from ge_core.adapters import self_hosted_probe
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.adapters.self_hosted_probe import HttpResponse
 from ge_core.config import RelaySettings
+from ge_core.models.load_settings import over_copied_budget
 
 LMSTUDIO_V1 = {
     "models": [
@@ -4282,7 +4284,12 @@ async def test_an_over_budget_model_keeps_its_new_build_and_states_no_tiers(
     await session.commit()
     over = _recorded_status("v1_status_loaded.json")
     over["gguf_variant"] = "Q8_0"
-    over["reasoning_effort_levels"] = [f"level-{n}-" + "x" * 100 for n in range(400)]
+    # Distinct 99-character labels: each one parses, and together they pass the budget.
+    levels = [f"l{n:03d}" + "x" * 95 for n in range(400)]
+    over["reasoning_effort_levels"] = levels
+    parsed = self_hosted_probe._efforts(levels)
+    assert parsed is not None and len(parsed) == 400
+    assert over_copied_budget(parsed)
     api_app.state.endpoint_transport.routes[("GET", "/v1/status")] = (200, over)
 
     models = await _refresh_models(client, endpoint_id, headers)
@@ -4290,8 +4297,43 @@ async def test_an_over_budget_model_keeps_its_new_build_and_states_no_tiers(
     await session.refresh(row)
     assert row.quantization == "Q8_0"
     assert row.reasoning_efforts == []
+    assert row.copied_over_budget is True
     assert row.judge_certified_at is None
     assert models[QWEN]["reasoning_efforts"] == []
+
+
+async def test_a_report_grown_past_the_budget_clears_the_stored_settings_and_marks_it(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
+) -> None:
+    """A server whose arguments grew past the budget does not keep its older, smaller
+    stored settings; the row is cleared and marked, and a later in-budget report
+    stores its settings and clears the mark."""
+    from ge_api.db.tables import EndpointModel
+
+    headers = as_user(users["contributor"])
+    endpoint_id = await _studio_endpoint(client, api_app, headers)
+    status = _recorded_status("v1_status_loaded.json")
+    status.update(cache_type_kv="q8_0", requested_llama_extra_args=["--old"])
+    api_app.state.endpoint_transport = _studio_server(
+        RECORDED_STUDIO_MODELS, "v1_status_loaded.json"
+    )
+    api_app.state.endpoint_transport.routes[("GET", "/v1/status")] = (200, status)
+    await _refresh_models(client, endpoint_id, headers)
+    row = await session.get(EndpointModel, (UUID(endpoint_id), QWEN))
+    assert row is not None and row.copied_over_budget is False
+    assert row.load_settings["llama_extra_args"] == ("--old",)
+
+    status["requested_llama_extra_args"] = ["--x", "a" * 40_000]
+    await _refresh_models(client, endpoint_id, headers)
+    await session.refresh(row)
+    assert row.load_settings == {}
+    assert row.copied_over_budget is True
+
+    status["requested_llama_extra_args"] = ["--new"]
+    await _refresh_models(client, endpoint_id, headers)
+    await session.refresh(row)
+    assert row.load_settings["llama_extra_args"] == ("--new",)
+    assert row.copied_over_budget is False
 
 
 # -- Sampling set by the owner -----------------------------------------------

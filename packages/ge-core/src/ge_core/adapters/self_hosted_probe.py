@@ -164,6 +164,8 @@ class ProbedModel:
     load_settings: LoadSettingValues | None = None
     server_build: str | None = None
     llama_cpp_enriched: bool = False
+    #: The model's copied facts passed the byte budget and were cleared.
+    copied_over_budget: bool = False
 
 
 @dataclass(frozen=True)
@@ -222,6 +224,7 @@ def _within_copy_budget(model: ProbedModel) -> ProbedModel:
         reasoning_style=None,
         efforts=(),
         default_effort=None,
+        copied_over_budget=True,
     )
 
 
@@ -517,7 +520,7 @@ def _enrich_unsloth_status(
                     payload.get("parallel_slots"), maximum=_PG_INTEGER_MAX
                 ),
                 speculative_decoding=isinstance(payload.get("speculative_type"), str),
-                load_settings=reported_load_settings(payload),
+                load_settings=reported_load_settings(payload, within_budget=False),
                 server_build=_short_ascii(build),
             )
         )

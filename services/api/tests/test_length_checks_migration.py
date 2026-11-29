@@ -71,15 +71,18 @@ def _check(engine: sa.engine.Engine, table: str, name: str) -> tuple[str, bool] 
 
 
 def _model(endpoint_id: object, model_id: str, **fields: object) -> sa.Insert:
-    """An `endpoint_models` insert of *model_id* with the given extra *fields*."""
-    return sa.insert(EndpointModel).values(
-        endpoint_id=endpoint_id,
-        model_id=model_id,
-        display_name="model",
-        gateway_alias=f"sh-{str(endpoint_id)[:8]}-{uuid4().hex[:12]}",
-        seen_at=datetime.now(UTC),
+    """An `endpoint_models` insert of *model_id* with the given extra *fields*, naming
+    only these columns so it runs at any revision, before later columns exist."""
+    values = {
+        "endpoint_id": endpoint_id,
+        "model_id": model_id,
+        "display_name": "model",
+        "gateway_alias": f"sh-{str(endpoint_id)[:8]}-{uuid4().hex[:12]}",
+        "seen_at": datetime.now(UTC),
         **fields,
-    )
+    }
+    table = sa.table("endpoint_models", *(sa.column(name) for name in values))
+    return sa.insert(table).values(**values)
 
 
 def _endpoint(engine: sa.engine.Engine) -> object:

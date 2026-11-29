@@ -94,6 +94,7 @@ from ge_api.services.credentials import (
     select_credentials_for_job,
 )
 from ge_api.services.endpoints import (
+    OVER_COPIED_BUDGET_REFUSAL,
     SelfHostedAliasFacts,
     judge_sampling,
     owned_alias_facts,
@@ -993,6 +994,8 @@ def _platform_gateway_intent(
                     "self-hosted GGUF model quantization is unknown; "
                     "refresh the endpoint"
                 )
+            if facts[model].copied_over_budget:
+                raise JobSubmissionRefused(OVER_COPIED_BUDGET_REFUSAL)
             if not facts[model].has_lanes and not facts[model].worker_loadable:
                 raise JobSubmissionRefused(
                     f"load the model on {facts[model].endpoint_label} before launching"

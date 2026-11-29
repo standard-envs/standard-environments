@@ -912,11 +912,13 @@ async def test_a_model_past_the_copied_budget_keeps_its_listing() -> None:
 
     kept = await listed("a" * room)
     assert kept[active].load_settings["llama_extra_args"] == ("--x", "a" * room)
+    assert kept[active].copied_over_budget is False
 
     over = await listed("a" * (room + 1))
     assert set(over) == set(kept)
     assert over[active].loaded is True
     assert over[active].load_settings is None
+    assert over[active].copied_over_budget is True
     assert empty.quantization is not None
     assert over[active].quantization == empty.quantization
     assert over[active].reasoning_style is None and over[active].efforts == ()
