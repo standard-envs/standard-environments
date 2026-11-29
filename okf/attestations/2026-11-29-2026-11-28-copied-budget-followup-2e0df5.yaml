@@ -1,0 +1,14 @@
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/copied-budget-followup"
+  at: "2026-11-29T01:07:30.821117Z"
+  kind: reread
+  status: pass
+  method: "Read the changed budget sentences against self_hosted_probe.py (_within_copy_budget, copied_over_budget), load_settings.py (reported_load_settings within_budget), endpoints.py (refresh marker, _alias_facts, OVER_COPIED_BUDGET_REFUSAL) and jobs.py (the submission refusal). Not read: the rest of either note."
+  details: "Over the copied budget a model is listed, marked and cannot launch until a refresh finds it within the budget; the probe clears its settings so no run records stale ones."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/copied-budget-followup"
+  at: "2026-11-29T01:07:30.821117Z"
+  kind: reread
+  status: pass
+  method: "Read the changed budget sentences against self_hosted_probe.py (_within_copy_budget, copied_over_budget), load_settings.py (reported_load_settings within_budget), endpoints.py (refresh marker, _alias_facts, OVER_COPIED_BUDGET_REFUSAL) and jobs.py (the submission refusal). Not read: the rest of either note."
+  details: "Over the copied budget a model is listed, marked and cannot launch until a refresh finds it within the budget; the probe clears its settings so no run records stale ones."
