@@ -1201,8 +1201,8 @@ async def test_a_run_whose_rewrite_committed_before_it_failed_keeps_the_row_stor
 async def test_a_run_that_cannot_be_withheld_holds_up_no_run_after_it(
     session, users, monkeypatch
 ) -> None:
-    """When a run's rewrite fails and dropping its row fails too, the pass still answers
-    the runs after it, and the run keeps its ask for the next pass."""
+    """When a run's rewrite fails and dropping its row fails too, the pass still stores
+    the runs after it, and the run keeps its old row, its keys and its ask."""
     broken, healthy = sorted(
         (job for job, _trial in await _runs(session, 2)), key=lambda job: job.job_id
     )
@@ -1210,6 +1210,14 @@ async def test_a_run_that_cannot_be_withheld_holds_up_no_run_after_it(
     # A worker commit drains queued score refreshes, whose writes ask for runs too.
     await drain_queued(factory)
     assert await stored.drain_run_asks(factory) == (True, False)
+    # The healthy run's row is taken away, so only this pass storing it brings it back.
+    await session.execute(
+        sa.delete(RunListRow).where(RunListRow.job_id == healthy.job_id)
+    )
+    rows = sa.select(RunListRow.job_id)
+    assert set(await session.scalars(rows)) == {broken.job_id}
+    held_before = await _contents(session, broken.job_id)
+    assert f"user:{broken.submitted_by}" in held_before[0]
     for job in (broken, healthy):
         session.add(RunListAsk(job_id=job.job_id))
     await session.flush()
@@ -1230,6 +1238,10 @@ async def test_a_run_that_cannot_be_withheld_holds_up_no_run_after_it(
     assert await stored.drain_run_asks(factory) == (True, True)
 
     assert set(await session.scalars(sa.select(RunListAsk.job_id))) == {broken.job_id}
+    assert set(await session.scalars(rows)) == {broken.job_id, healthy.job_id}
+    assert await _contents(session, broken.job_id) == held_before
+    healthy_keys, _parts = await _contents(session, healthy.job_id)
+    assert f"user:{healthy.submitted_by}" in healthy_keys
 
 
 async def test_an_ask_committed_during_a_pass_outlives_it_and_the_next_answers_it(
