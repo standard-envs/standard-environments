@@ -1271,11 +1271,11 @@ async def _agy_sign_in(session, secret_store, users):
     )
 
 
-async def test_agy_admission_takes_the_current_list_beside_a_pinned_release(
+async def test_a_pinned_agy_release_reads_the_current_list_beside_its_own(
     session, secret_store, users
 ) -> None:
     """2026-11-28: a round pinned to agy 1.5.5 ran Carbon, which 1.5.5's stored list
-    lacks; agy's account sets its models, so admission adds the current list."""
+    lacks; agy's account sets its models, so roster and admission add the current."""
     from ge_api.services.jobs import _listed_for_admission
 
     agy = MODEL_PROVIDERS["agy"]
@@ -1287,7 +1287,7 @@ async def test_agy_admission_takes_the_current_list_beside_a_pinned_release(
         credential,
         harness="antigravity-cli",
         version="1.5.5",
-        slugs=[("gemini-4-argon", ["medium", "high", "low"])],
+        slugs=[("gemini-4-argon", ["medium", "high"])],
     )
     await seed_cli_listing(
         session,
@@ -1296,17 +1296,19 @@ async def test_agy_admission_takes_the_current_list_beside_a_pinned_release(
         version="1.5.19",
         slugs=[
             ("gemini-4-carbon", ["low", "medium", "high"]),
-            ("gemini-4-argon", ["medium", "high", "low"]),
+            ("gemini-4-argon", ["low", "medium", "high"]),
         ],
     )
 
-    catalog = await _listed_for_admission(session, agy, credential, version="1.5.5")
+    roster = await user_listed_catalog(session, agy, credential, version="1.5.5")
+    admitted = await _listed_for_admission(session, agy, credential, version="1.5.5")
 
-    assert catalog.listed_release == "1.5.5"
-    assert sorted(m.harbor_model_name for m in catalog.models) == [
-        "antigravity/gemini-4-argon",
-        "antigravity/gemini-4-carbon",
-    ]
+    for catalog in (roster, admitted):
+        assert catalog.listed_release == "1.5.5"
+        assert {m.harbor_model_name: m.efforts for m in catalog.models} == {
+            "antigravity/gemini-4-argon": ("medium", "high", "low"),
+            "antigravity/gemini-4-carbon": ("low", "medium", "high"),
+        }
 
 
 async def test_a_release_pinned_cli_admits_only_its_pinned_list(

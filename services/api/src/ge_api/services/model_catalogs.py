@@ -49,6 +49,7 @@ from ge_core.models.model_providers import (
 )
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
+    CatalogModel,
     CatalogUnavailableReason,
     FreshnessRequirement,
     ModelCatalog,
@@ -167,6 +168,56 @@ async def listed_catalog(
 ) -> ModelCatalog:
     """`user_listed_catalog` from the group row already read, so a caller that judged
     that row (its owner) answers from the same snapshot."""
+    catalog = await _release_catalog(
+        session, provider, credential, row, version=version
+    )
+    if (
+        not provider.models_follow_account
+        or version is None
+        or catalog.freshness is not CatalogFreshness.FRESH
+    ):
+        return catalog
+    current = await _release_catalog(session, provider, credential, row, version=None)
+    if current.freshness is not CatalogFreshness.FRESH:
+        return catalog
+    models = _with_current(catalog.models, current.models)
+    return replace(catalog, models=models, provider_total=len(models))
+
+
+def _with_current(
+    pinned: tuple[CatalogModel, ...], current: tuple[CatalogModel, ...]
+) -> tuple[CatalogModel, ...]:
+    """The pinned release's models with each current model and tier added, since the
+    account and not the release sets them (`models_follow_account`)."""
+    by_id = {model.provider_model_id: model for model in current}
+    merged = [
+        replace(
+            model,
+            efforts=model.efforts
+            + tuple(
+                tier
+                for tier in by_id[model.provider_model_id].efforts
+                if tier not in model.efforts
+            ),
+        )
+        if model.provider_model_id in by_id
+        else model
+        for model in pinned
+    ]
+    held = {model.provider_model_id for model in pinned}
+    return tuple(merged) + tuple(m for m in current if m.provider_model_id not in held)
+
+
+async def _release_catalog(
+    session: AsyncSession,
+    provider: ModelProvider,
+    credential: UserCredential,
+    row: UserCliModels | None,
+    *,
+    version: str | None,
+) -> ModelCatalog:
+    """The group's list at `version` alone, or its newest list when that release
+    has no good one."""
     harness = listing_provider_id(provider)
     key = await listing_key(session, provider, version)
     endpoint = f"{harness} {key}" if key is not None else harness
