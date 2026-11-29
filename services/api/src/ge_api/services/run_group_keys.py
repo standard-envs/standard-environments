@@ -71,6 +71,10 @@ async def store_group_keys(
     # its join; under the lock, each statement reads what earlier writers committed.
     if not created:
         await session.execute(sa.select(sa.func.pg_advisory_xact_lock(_LOCK_CLASS, 0)))
+    # Worker start writes the table whole: a launch's key in an empty table would make
+    # its source's list look complete with one group, so the pass keys that group.
+    elif not await session.scalar(sa.select(sa.exists(sa.select(RunGroupKey.key)))):
+        return
     want = group_keys().subquery("want")
 
     def named(column: Any) -> sa.ColumnElement[bool]:

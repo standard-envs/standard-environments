@@ -94,3 +94,10 @@
   status: pass
   method: "Read the rewritten sentences on the pass keying ahead of its summaries against drain_asks and _key_asked in services/api/src/ge_api/services/run_group_summaries.py, WorkerWakes.subscription and receive in services/api/src/ge_api/services/worker_wakes.py, the run_group_summary_asks_wake trigger in migration 20261106_run_group_summaries.py, and the three tests in services/api/tests/test_run_group_keys.py that hold each reread condition. The rest of the note was not re-read."
   details: "drain_asks subscribes to the summary wake before its first read of the asks and reads them again after a refresh only on a wake, a failed key commit or a listener that is down; a pass no ask joins reads them once."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys"
+  at: "2026-11-29T16:49:45.992160Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences on the keys lock's wait and on a launch into an empty key table against store_group_keys in services/api/src/ge_api/services/run_group_keys.py, openRunGroupList in web/src/lib/zero-reads.tsx, ask_for_stale_rows in services/api/src/ge_api/services/run_group_summaries.py and the two tests in services/api/tests/test_run_group_keys.py they name. The rest of the note was not re-read."
+  details: "A key write that waits on lock 1527 stores what the holder committed; a launch writes no key while run_group_keys is empty and its ask has the pass key the group."

@@ -3,6 +3,8 @@ rules open, and every writer of a group keeps its keys current."""
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import suppress
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -11,6 +13,8 @@ import sqlalchemy as sa
 from run_group_summary_support import _asked
 from run_groups_api_support import USER, _comparison, _versioned_codex_launch
 from run_groups_api_support import _benchmark as _task_set
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_benchmark_sharing_authoring_locks import _wait_locked
 from test_custom_benchmark_rounds_api import (
     ADMIN,
     OWNER,
@@ -43,7 +47,12 @@ from ge_api.services.run_group_keys import store_group_keys
 from ge_api.services.run_group_visibility import group_list_visibility
 from ge_api.services.run_groups import evidence_readable_group_ids
 from ge_api.services.worker_wakes import WorkerWakes
-from ge_api.testing import as_user, drain_group_asks, worker_sessions
+from ge_api.testing import (
+    as_user,
+    drain_group_asks,
+    seed_dev_users,
+    worker_sessions,
+)
 
 DEV = "dev-dev"
 #: Each viewer and the cases their account lists; `_cases` builds every case.
@@ -172,12 +181,36 @@ async def test_a_stored_permission_list_opens_the_groups_the_live_rules_open(
     assert {names[group_id] for group_id in read} == OPENED[viewer]
 
 
+async def _built(client, session) -> tuple[UUID, list[Task]]:
+    """Leave the key table holding an earlier group's key, as after worker start;
+    returns that group's task set for the caller's own launch."""
+    source = await _task_set(session, count=2)
+    first, _job = await _launched(client, session, "keys-built", source)
+    session.add(RunGroupKey(group_id=first, key=f"user:{USER}"))
+    await session.flush()
+    return source
+
+
 async def test_a_launch_stores_its_groups_keys_with_no_pass(
     client, session, users
 ) -> None:
     """A new group is listed from its launch commit: no pass has to key it first."""
-    group_id, _job = await _launched(client, session, "keys-launch")
+    source = await _built(client, session)
 
+    group_id, _job = await _launched(client, session, "keys-launch", source)
+
+    assert await _keys(session, group_id) == {f"user:{USER}", "audience:evidence"}
+
+
+async def test_a_launch_into_an_empty_key_table_leaves_its_group_for_the_pass(
+    client, session, users
+) -> None:
+    """Before worker start has keyed every group, a launch stores no key, so no list
+    holds that group alone; the pass its ask brings keys it."""
+    group_id, _job = await _launched(client, session, "keys-unbuilt")
+
+    assert await session.scalar(sa.select(sa.func.count(RunGroupKey.key))) == 0
+    await drain_group_asks(session)
     assert await _keys(session, group_id) == {f"user:{USER}", "audience:evidence"}
 
 
@@ -197,17 +230,64 @@ async def test_a_launch_keys_its_new_group_without_the_keys_lock(
 ) -> None:
     """A launch's transaction goes on to its join and commit hooks holding no keys
     lock, which the write of an already stored group takes."""
-    group_id, _job = await _launched(client, session, "keys-launch-lock")
+    source = await _built(client, session)
+    # The harness drains asks before each request, and that drain takes the keys lock.
+    session.info["score_projector"] = False
 
-    assert await _keys_locks(session) == 0
+    group_id, _job = await _launched(client, session, "keys-launch-lock", source)
+
+    assert await _keys(session, group_id) and await _keys_locks(session) == 0
     await store_group_keys(session, [group_id])
     assert await _keys_locks(session) == 1
+
+
+async def test_a_key_write_that_waited_on_the_lock_stores_what_was_committed_meanwhile(
+    isolated_engine,
+) -> None:
+    """A key write waits behind the lock's holder and calculates after the wait, so a
+    group turned owner-only meanwhile is stored without the operators' key."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as setup:
+        await seed_dev_users(setup)
+        benchmark, tasks = await _custom_benchmark(setup, count=1)
+        group_id = (await _custom_group(setup, benchmark, tasks)).group_id
+        await store_group_keys(setup, [group_id])
+        await setup.commit()
+    pending = None
+    async with factory() as holder, factory() as writer, factory() as observer:
+        try:
+            assert "audience:evidence" in await _keys(observer, group_id)
+            await observer.rollback()
+            await holder.execute(sa.select(sa.func.pg_advisory_xact_lock(1527, 0)))
+            await holder.execute(
+                sa.update(RunGroup)
+                .where(RunGroup.group_id == group_id)
+                .values(owner_only=True)
+            )
+            pid = await writer.scalar(sa.text("SELECT pg_backend_pid()"))
+            pending = asyncio.create_task(store_group_keys(writer, [group_id]))
+            await _wait_locked(observer, pid, pending)
+            await holder.commit()
+            await asyncio.wait_for(pending, 5)
+            await writer.commit()
+
+            keys = await _keys(observer, group_id)
+        finally:
+            if pending is not None and not pending.done():
+                pending.cancel()
+                with suppress(asyncio.CancelledError):
+                    await pending
+            await writer.rollback()
+            await holder.rollback()
+
+    assert keys == {f"user:{OWNER}"}
 
 
 async def test_a_comparison_launch_stores_every_groups_keys(
     client, session, users
 ) -> None:
     """Each compared group is keyed in the launch commit, as a single launch's is."""
+    await _published_group(session)
     request = await _versioned_codex_launch(client, session, None, enabled=True)
     body = _comparison(
         request,

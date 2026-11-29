@@ -3793,7 +3793,13 @@ row with `created=True` and take no lock: no other writer sees a group before it
 commit, and a launch goes on to its campaign join and commit-time projection, while a
 paused group's refresh takes owner locks (`plan_settled`) before it asks for 1527, so
 a launch holding 1527 could wait on a refresh that waits on it
-(`test_a_launch_keys_its_new_group_without_the_keys_lock`). `refresh_group` calls it as
+(`test_a_launch_keys_its_new_group_without_the_keys_lock`). The lock's wait is held by
+`test_a_key_write_that_waited_on_the_lock_stores_what_was_committed_meanwhile`: a write
+that waits stores what the holder committed. A launch writes no key while the table is
+empty, which it is from the migration until worker start: the web takes a source's list
+as complete when Zero's rows and ids agree, so one launch's key in an empty table would
+list that group alone. The launch's ask has the pass key it instead
+(`test_a_launch_into_an_empty_key_table_leaves_its_group_for_the_pass`). `refresh_group` calls it as
 its last statement, so a refresh commits a group's
 summary and keys together. `store_answer` writes no keys; the ask it leaves brings the
 pass. The pass also keys ahead of its summaries: `_key_asked` reads every ask it has not
