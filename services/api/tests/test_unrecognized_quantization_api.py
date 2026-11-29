@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -577,3 +577,76 @@ def test_a_marked_model_known_not_to_be_gguf_stays_admissible(
     )
 
     assert endpoints.model_reproducibility_refusal(row) is None
+
+
+async def test_a_build_only_the_props_folder_names_does_not_clear_a_stored_rejection(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
+) -> None:
+    """A later refresh whose catalog states nothing but whose `/props` folder names a
+    build is silent about the server's own report, so the stored rejection stands."""
+    headers = as_user(users["contributor"])
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    rejected = json.loads(json.dumps(LLAMA_CPP_MODELS))
+    rejected["data"][0]["meta"]["ftype"] = "Q9_K_M - 9 bpw"
+    routes = api_app.state.endpoint_transport.routes
+    routes[("GET", "/v1/models")] = (200, rejected)
+    models = await _refresh_models(client, endpoint_id, headers)
+    assert models[QWEN]["quantization_unrecognized"] is True
+    silent = json.loads(json.dumps(LLAMA_CPP_MODELS))
+    del silent["data"][0]["meta"]["ftype"]
+    routes[("GET", "/v1/models")] = (200, silent)
+
+    models = await _refresh_models(client, endpoint_id, headers)
+
+    assert models[QWEN]["quantization_unrecognized"] is True
+    assert models[QWEN]["quantization"] is None
+
+
+async def test_a_kind_change_does_not_carry_the_old_format_onto_a_rejected_build(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
+) -> None:
+    """A format the old kind of server stated says nothing about this one's report, so
+    a model that was mlx and now states a rejected GGUF build is marked, not hidden."""
+    headers = as_user(users["contributor"])
+    endpoint_id, _ = await _marked_llama_cpp_model(client, users, api_app)
+    endpoint = await session.get(ModelEndpoint, UUID(endpoint_id))
+    endpoint.server_kind = ServerKind.UNSLOTH_STUDIO
+    row = await session.scalar(
+        sa.select(EndpointModel).where(EndpointModel.model_id == QWEN)
+    )
+    row.model_format = "mlx"
+    await session.commit()
+
+    models = await _refresh_models(client, endpoint_id, headers)
+
+    assert models[QWEN]["model_format"] is None
+    assert models[QWEN]["quantization_unrecognized"] is True
+
+
+async def test_a_props_outage_reading_llama_cpp_as_generic_keeps_the_stored_rejection(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
+) -> None:
+    """With `/props` down llama.cpp reads as an OpenAI-compatible server, which is the
+    detector falling back, not another server, so a held rejection stays in force."""
+    headers = as_user(users["contributor"])
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    rejected = json.loads(json.dumps(LLAMA_CPP_MODELS))
+    rejected["data"][0]["meta"]["ftype"] = "Q9_K_M - 9 bpw"
+    routes = api_app.state.endpoint_transport.routes
+    routes[("GET", "/v1/models")] = (200, rejected)
+    models = await _refresh_models(client, endpoint_id, headers)
+    assert models[QWEN]["quantization_unrecognized"] is True
+    row = await session.scalar(
+        sa.select(EndpointModel).where(EndpointModel.model_id == QWEN)
+    )
+    row.declared_quantization = "Q4_K_M"
+    await session.commit()
+    silent = json.loads(json.dumps(LLAMA_CPP_MODELS))
+    del silent["data"][0]["meta"]["ftype"]
+    routes[("GET", "/v1/models")] = (200, silent)
+    routes[("GET", "/props")] = (503, {})
+
+    models = await _refresh_models(client, endpoint_id, headers)
+
+    assert models[QWEN]["quantization_unrecognized"] is True
+    assert models[QWEN]["quantization"] is None

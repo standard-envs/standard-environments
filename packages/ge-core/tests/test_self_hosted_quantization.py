@@ -138,3 +138,37 @@ def test_a_changed_second_rejected_field_changes_the_digest() -> None:
 
     assert a.rejected_quantization_digest != b.rejected_quantization_digest
     assert a.rejected_quantization_digest != only.rejected_quantization_digest
+
+
+def test_a_rejected_ftype_is_hashed_whole_so_a_changed_suffix_is_a_changed_report() -> (
+    None
+):
+    """The text after ` - ` is part of what the server stated, so two rejected ftypes
+    that differ only there are different reports."""
+    (a,) = self_hosted_probe.parse_openai_models(
+        _openai_row(ftype="unknown - custom-build-A")
+    )
+    (b,) = self_hosted_probe.parse_openai_models(
+        _openai_row(ftype="unknown - custom-build-B")
+    )
+
+    assert a.rejected_quantization_digest is not None
+    assert a.rejected_quantization_digest != b.rejected_quantization_digest
+
+
+@pytest.mark.parametrize(
+    ("fields", "from_folder"), [({}, True), ({"quant": "Q4_K_M"}, False)]
+)
+def test_a_build_is_marked_as_the_folder_s_only_when_nothing_else_stated_one(
+    fields: dict[str, Any], from_folder: bool
+) -> None:
+    """`/props` names a build by its folder; that counts as the server's statement only
+    in the catalog, so the flag says when the folder alone supplied it."""
+    (listed,) = self_hosted_probe.parse_openai_models(_openai_row(**fields))
+    props = {**LLAMA_CPP_PROPS, "model_alias": "m"}
+
+    (model,) = self_hosted_probe._enrich_llama_cpp(
+        (listed,), json.dumps(props).encode()
+    )
+
+    assert model.quantization_from_folder is from_folder

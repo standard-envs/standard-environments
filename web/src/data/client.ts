@@ -2203,6 +2203,7 @@ const endpointCreatedWireSchema = z.object({
   connector: connectorWireSchema.nullable(),
 });
 
+/** One endpoint read from the wire, its snake_case fields mapped to camelCase. */
 function endpointFromWire(
   wire: z.infer<typeof endpointWireSchema>,
 ): ModelEndpoint {

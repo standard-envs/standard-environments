@@ -255,3 +255,4 @@ async def test_an_uncertified_judge_with_a_rejected_build_gets_one_refusal(
     assert submitted.status_code == 409, submitted.text
     assert admitted is not None
     assert submitted.json()["detail"] == admitted
+    assert "declare it" in admitted

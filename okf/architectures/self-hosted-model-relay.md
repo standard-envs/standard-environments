@@ -282,18 +282,22 @@ rows are never rewritten.
    recognized build clears it. **Declare** after the server stated the build is the
    owner's conscious override: it clears the mark so the declaration stands in, and
    clearing a declaration while the row holds a rejected digest marks it again. A route edit drops the mark and every judge certification; a refresh that
-   finds another server kind drops the mark on every stored model, those the new server
-   no longer lists included, but voids a certification only when that model's served
-   facts, effective build or mark change, because llama.cpp reads as
-   `openai_compatible` while its `/props` is down, and
-   the row keeps `rejected_quantization_digest`, the SHA-256 of the rejected text
+   finds a different server (`kind_changed`) drops the mark, the digest and the stored
+   format on every stored model, those the new server no longer lists included, but voids
+   a certification only when that model's served facts, effective build or mark change.
+   llama.cpp reads as `openai_compatible` while its `/props` is down, so a move between
+   those two (`DETECTOR_FALLBACK_KINDS`) is the detector falling back, not another server,
+   and resets nothing. The row keeps `rejected_quantization_digest`, the SHA-256 of the rejected text
    (fixed size whatever the server sends, a recognized build clears it, a silent report
    leaves it): a rejected report with the same digest on a row declared since leaves the
    override standing, one with a different digest marks the row again and voids the
    override and the certificate, on the refresh and the Studio merge alike; when a catalog
    states both a rejected `ftype` and a rejected `quant` the digest covers both, so a
-   change in either marks again, and a recognized `/props` folder name never clears a
-   rejected catalog build
+   change in either marks again (a rejected `ftype` is hashed whole, so a changed suffix
+   after ` - ` shows), and a recognized `/props` folder name never clears a
+   rejected catalog build, in the same response or a later refresh whose catalog states
+   nothing (`quantization_from_folder` on the probe result); the format the old server stated is not carried
+   onto a new one, so a model that was mlx and now states a rejected GGUF build is marked
    (`rejection_state` in `ge_core/models/quantization.py`). llama.cpp's
    own spellings of a build are read as it (`all F32` as `F32`, `IQ3_S mix` as
    `IQ3_M`, `MXFP4 MoE` as `MXFP4_MOE`, a `(guessed) ` prefix dropped); the
@@ -835,7 +839,8 @@ and over it is refused the same way (`_alias_facts`). A judge carries the mark t
 `_gateway_judge_intent` refuses a marked judge at submission and on a regrade
 switch, and `self_hosted_route_refusal`, which retry and the worker's Studio
 admission share, refuses one beside an in-budget model; both ask the one pure
-`judge_admission_refusal` (certified, then a known build, then the budget), so the order
+`judge_admission_refusal` (a known build, then certified, then the budget, since
+certifying an unknown build is refused), so the order
 and messages match. Only Studio reports settings, so a refresh that finds the endpoint
 under another kind clears the row's settings
 and mark, since no later probe could replace them; the worker's status read

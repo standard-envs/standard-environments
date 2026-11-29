@@ -1,0 +1,21 @@
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-2994-followup"
+  at: "2026-11-29T15:52:35.859038Z"
+  kind: reread
+  status: pass
+  method: "Read the rejected-build and judge-admission passages against self_hosted_probe.py (parse_openai_models, _enrich_llama_cpp), services/endpoints.py (refresh_endpoint, judge_admission_refusal); not read: the rest of the note."
+  details: "Late round-four findings: a folder-only build clears no stored rejection, a rejected ftype is hashed whole, a kind change drops the stored format, and an unknown build is refused before an uncertified judge."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-2994-followup"
+  at: "2026-11-29T16:00:25.083894Z"
+  kind: reread
+  status: pass
+  method: "Read the rejected-build and judge-admission passages against self_hosted_probe.py (parse_openai_models, _enrich_llama_cpp) and services/endpoints.py (refresh_endpoint, judge_admission_refusal); not read: the rest of the note."
+  details: "Late round-four findings: a folder-only build clears no stored rejection, a rejected ftype is hashed whole, a kind change with a rejected GGUF build drops the stored format, and an unknown build is refused before an uncertified judge."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-2994-followup"
+  at: "2026-11-29T16:09:42.055423Z"
+  kind: reread
+  status: pass
+  method: "Read the kind-change and rejected-build passages against services/endpoints.py (refresh_endpoint kind_changed, DETECTOR_FALLBACK_KINDS, disappeared-model loop); not read: the rest of the note."
+  details: "A move between llama.cpp and openai_compatible is the detector falling back, so it resets neither the mark, the digest nor the format; a real server swap resets all three."

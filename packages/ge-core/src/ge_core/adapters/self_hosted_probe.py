@@ -139,6 +139,8 @@ class ProbeTarget:
 
 @dataclass(frozen=True)
 class ProbedModel:
+    """One model a probe found, with the facts the server stated about it."""
+
     model_id: str
     display_name: str
     supports_tools: bool | None = None
@@ -156,6 +158,8 @@ class ProbedModel:
     quantization: str | None = None
     #: Digest of a build the server stated and the vocabulary rejects; None when none.
     rejected_quantization_digest: str | None = None
+    #: The build comes only from a `/props` folder name, which states nothing itself.
+    quantization_from_folder: bool = False
     training_context_length: int | None = None
     parameter_count: int | None = None
     size_bytes: int | None = None
@@ -328,6 +332,9 @@ def parse_openai_models(body: bytes) -> tuple[ProbedModel, ...]:
         quantization, rejected = stated_quantization(
             ftype.split(" - ", 1)[0] if ftype else meta.get("ftype")
         )
+        if rejected is not None and ftype:
+            # The whole text is what the server stated, so a changed suffix shows.
+            rejected = stated_quantization(meta.get("ftype"))[1]
         if quantization is None:
             quantization, quant_rejected = stated_quantization(item.get("quant"))
             rejected = None if quantization else joined_digest(rejected, quant_rejected)
@@ -391,6 +398,8 @@ def _enrich_llama_cpp(
                 model,
                 model_format=model.model_format or model_format,
                 quantization=folder_build or model.quantization,
+                quantization_from_folder=folder_build is not None
+                and model.quantization is None,
                 supports_vision=_flag(modalities.get("vision")),
                 supports_tools=_flag(template_caps.get("supports_tools")),
                 supports_reasoning=_flag(

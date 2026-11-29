@@ -3579,6 +3579,8 @@ class SamplingFieldRead(BaseModel):
 
 
 class EndpointModelRead(BaseModel):
+    """One model of a self-hosted endpoint as the settings read returns it."""
+
     model_id: str
     display_name: str
     #: The slash-free gateway alias; also the run-surface provider model id.

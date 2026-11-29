@@ -1279,8 +1279,12 @@ async def refresh_endpoint(
         endpoint.status = EndpointStatus.CONNECTED
         endpoint.relay_lapsed_at = None
         endpoint.last_seen_at = now
-    # A mark a different kind of server earned says nothing about this one's report.
-    kind_changed = endpoint.server_kind not in (None, result.server_kind)
+    # A mark another server earned says nothing about this one's report; the detector
+    # falling back between llama.cpp and generic (`/props` down) is not another server.
+    kind_changed = endpoint.server_kind not in (None, result.server_kind) and not {
+        endpoint.server_kind,
+        result.server_kind,
+    } <= set(DETECTOR_FALLBACK_KINDS)
     endpoint.server_kind = result.server_kind
     endpoint.anthropic_dialect = result.anthropic_dialect
     existing = {model.model_id: model for model in endpoint.models}
@@ -1357,13 +1361,24 @@ async def refresh_endpoint(
             else row.default_reasoning_effort
         )
         quant_before = row.effective_quantization
-        model_format = probed.model_format or row.model_format
+        # Another server never earned the old format, as it never earned the mark.
+        model_format = probed.model_format or (
+            None if kind_changed else row.model_format
+        )
         quantization = probed.quantization or row.quantization
         # A rejected build is unknown unless the owner declared over this very text;
         # a silent report leaves the mark, which another server kind never earned.
         stored = (row.quantization_unrecognized, row.rejected_quantization_digest)
+        # A build only the `/props` folder names states nothing, so it clears nothing.
+        folder_only = (
+            probed.quantization_from_folder
+            and not kind_changed
+            and stored[1] is not None
+        )
+        if folder_only:
+            quantization = row.quantization
         unrecognized, digest = rejection_state(
-            probed.quantization,
+            None if folder_only else probed.quantization,
             probed.rejected_quantization_digest,
             stored=(False, None) if kind_changed else stored,
             declared=row.declared_quantization,
@@ -1686,6 +1701,8 @@ async def certify_endpoint_judge(
 #: Server kinds whose probe reports a lane count at all (415); every other
 #: kind's `parallel_slots` is always None and never gates submission.
 LANE_BEARING_SERVER_KINDS = (ServerKind.UNSLOTH_STUDIO, ServerKind.LLAMACPP)
+# llama.cpp reads as generic while its `/props` is down, so the pair is one server.
+DETECTOR_FALLBACK_KINDS = (ServerKind.LLAMACPP, ServerKind.OPENAI_COMPATIBLE)
 
 #: A run records the settings it copies, so a model over the budget cannot launch.
 OVER_COPIED_BUDGET_REFUSAL = (
@@ -1738,14 +1755,14 @@ class SelfHostedAliasFacts:
 
 def judge_admission_refusal(facts: SelfHostedAliasFacts) -> str | None:
     """Why a self-hosted judge may not grade, in the one order submission and route
-    admission share; None when it may."""
-    if not facts.judge_certified:
-        return "self-hosted judge model is not certified; run certify-judge first"
+    admission share; an unknown build first, as certifying one is refused."""
     if facts.requires_quantization:
         return (
             "self-hosted GGUF judge quantization is unknown; "
             "refresh the endpoint or declare it"
         )
+    if not facts.judge_certified:
+        return "self-hosted judge model is not certified; run certify-judge first"
     if facts.copied_over_budget:
         return OVER_COPIED_BUDGET_REFUSAL
     return None

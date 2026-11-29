@@ -74,6 +74,7 @@ def _sampling_fields(model: EndpointModel) -> list[SamplingFieldRead]:
 
 
 def _model_read(model: EndpointModel, endpoint: ModelEndpoint) -> EndpointModelRead:
+    """One model as the endpoint read shows it."""
     options = load_options_for(endpoint, model)
     return EndpointModelRead(
         model_id=model.model_id,
