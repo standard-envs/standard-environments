@@ -87,6 +87,8 @@ class User(Base):
         ARRAY(sa.Text), nullable=False, server_default="{}"
     )
     #: Raised by one each time `permissions` changes.
+    # Review (#2983, unused counter) invalid: STA-71 publishes this counter to Zero,
+    # whose viewer query mints the browser a fresh token when it moves.
     permissions_generation: Mapped[int] = mapped_column(
         sa.BigInteger, nullable=False, server_default="0"
     )

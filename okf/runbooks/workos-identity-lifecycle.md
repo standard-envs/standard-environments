@@ -305,7 +305,10 @@ reads runs with) and `users.permissions_generation`. Statement triggers on `user
 own transaction, so a tombstone now changes one thing on the account row: its stored
 list becomes empty and its generation rises by one, in the transaction that stores the tombstone,
 and an identity that joins an already tombstoned subject empties the account it joins.
-Setting `is_active` false empties the list the same way and setting it true restores it.
+The generation rises only when the list changes, so a tombstone on an account whose list
+is already empty (inactive, or tombstoned before) leaves its generation where it was.
+Setting `is_active` false empties the list the same way; setting it true restores it
+unless one of the account's identities is tombstoned, which keeps the list empty.
 `is_active`, roles, capabilities, owned data and mappings stay as they were. The rewrite
 locks the account row `FOR NO KEY UPDATE`, which does not wait on the key-share lock a
 principal read holds. The deletion feed therefore takes each mapped account
