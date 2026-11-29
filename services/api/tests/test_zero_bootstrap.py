@@ -14,6 +14,7 @@ from ge_api.db import zero_publication
 DOCUMENT = {
     "publication": "ge_display",
     "zero_server_db_login": "zero@example.iam",
+    "server_reads": [{"table": "users", "columns": ["user_id", "permissions"]}],
     "tables": [{"table": "tasks", "columns": ["id", "name"]}],
 }
 # Written out from bootstrap.sql and its generated block, not read back from the code.
@@ -31,6 +32,7 @@ PRODUCTION = "\n".join(
         " services/zero/publication.json (bootstrap.py).",
         'CREATE PUBLICATION "ge_display";',
         'GRANT SELECT ("id", "name") ON "tasks" TO "zero@example.iam";',
+        'GRANT SELECT ("user_id", "permissions") ON "users" TO "zero@example.iam";',
         'ALTER PUBLICATION "ge_display" SET TABLE "tasks" ("id", "name");',
         "GRANT SELECT (name, generation) ON public.zero_publication_revisions"
         ' TO "zero@example.iam";',

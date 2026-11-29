@@ -1,6 +1,15 @@
 {
   "publication": "ge_zero_display",
   "zero_server_db_login": "ge-dev-zero@general-envs-poc-20260824.iam",
+  "server_reads": [
+    {
+      "table": "users",
+      "columns": [
+        "user_id",
+        "permissions"
+      ]
+    }
+  ],
   "tables": [
     {
       "table": "analysis_files",

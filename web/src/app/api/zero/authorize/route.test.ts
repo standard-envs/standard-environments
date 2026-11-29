@@ -1,8 +1,20 @@
 // @vitest-environment node
+import { createHmac } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
+import { TOKEN_AUDIENCE, TOKEN_ISSUER } from "../../../../../../services/zero/src/token";
 import { POST } from "./route";
 
-const token = "Bearer header.payload.signature";
+const SECRET = "bridge-test-signing-secret-32-bytes!";
+/** A sync token as the API mints one, which the Zero handler verifies under SECRET. */
+function syncToken(): string {
+  const now = Math.floor(Date.now() / 1000);
+  const encode = /** One base64url JSON segment. */ (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const signing = `${encode({ alg: "HS256", typ: "JWT" })}.${encode({ sub: "alice", aud: TOKEN_AUDIENCE, iss: TOKEN_ISSUER, iat: now, exp: now + 300, jti: "test" })}`;
+  return `${signing}.${createHmac("sha256", SECRET).update(signing).digest("base64url")}`;
+}
+const token = `Bearer ${syncToken()}`;
+/** The viewer the handler is given: the secret its token verifies under and its stored list. */
+const viewer = { secret: SECRET, held: async () => ["audience:public"] };
 const resources = [{ kind: "task", id: "00000000-0000-4000-8000-000000000001" }];
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
@@ -46,7 +58,7 @@ it("passes the production Zero transform through the bridge with a bounded store
   vi.stubGlobal("fetch", fetch);
   const response = await handleRequest(new Request("https://zero.example/query", { method: "POST",
     headers: { Authorization: token }, body: JSON.stringify(["transform", [{ id: "q1", name: "leaderboards.page", args: [args] }]]) }),
-  "https://app.example/api/zero/authorize", async (url, init) => POST(new Request(url, init)));
+  "https://app.example/api/zero/authorize", viewer, async (url, init) => POST(new Request(url, init)));
   expect(response.status).toBe(200);
   expect((await response.json()).queries[0].ast.table).toBe("analyze_group_stats");
   expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:8001/sync/authorize", expect.objectContaining({
@@ -70,7 +82,7 @@ it.each([
   vi.stubGlobal("fetch", fetch);
   const response = await handleRequest(new Request("https://zero.example/query", { method: "POST", headers: { Authorization: token },
     body: JSON.stringify(["transform", [{ id: "q1", name: "leaderboards.evidence", args: [{page, pageId, boardId, part}] }]]) }),
-  "https://app.example/api/zero/authorize", async (url, init) => POST(new Request(url, init)));
+  "https://app.example/api/zero/authorize", viewer, async (url, init) => POST(new Request(url, init)));
   expect(response.status).toBe(200);
   expect((await response.json()).queries[0].ast.table).toBe("analyze_board_parts");
   expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:8001/sync/authorize", expect.objectContaining({
@@ -86,7 +98,7 @@ it("rejects includeBoard inside a Zero evidence query rather than widening its s
   const fetch = vi.fn();
   const response = await handleRequest(new Request("https://zero.example/query", {method: "POST", headers: {Authorization: token},
     body: JSON.stringify(["transform", [{id: "q1", name: "leaderboards.evidence", args: [{page, pageId, boardId, part: JSON.stringify(["pageEvidence", pageId, "row"])}]}]])}),
-  "https://app.example/api/zero/authorize", fetch);
+  "https://app.example/api/zero/authorize", viewer, fetch);
   expect(response.status).toBe(400);
   expect(fetch).not.toHaveBeenCalled();
 });
@@ -99,7 +111,7 @@ it("passes a source's run group list through the bridge, answered by the list gr
   vi.stubGlobal("fetch", fetch);
   const response = await handleRequest(new Request("https://zero.example/query", { method: "POST",
     headers: { Authorization: token }, body: JSON.stringify(["transform", [{ id: "q1", name: "runGroups.forSource", args: [{ datasetId }] }]]) }),
-  "https://app.example/api/zero/authorize", async (url, init) => POST(new Request(url, init)));
+  "https://app.example/api/zero/authorize", viewer, async (url, init) => POST(new Request(url, init)));
   expect(response.status).toBe(200);
   expect((await response.json()).queries[0].ast.table).toBe("run_group_summaries");
   expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:8001/sync/authorize", expect.objectContaining({
@@ -116,42 +128,12 @@ it("passes a viewer's own run group list through the bridge with own set, answer
   vi.stubGlobal("fetch", fetch);
   const response = await handleRequest(new Request("https://zero.example/query", { method: "POST",
     headers: { Authorization: token }, body: JSON.stringify(["transform", [{ id: "q1", name: "runGroups.ownForSource", args: [{ customBenchmarkId }] }]]) }),
-  "https://app.example/api/zero/authorize", async (url, init) => POST(new Request(url, init)));
+  "https://app.example/api/zero/authorize", viewer, async (url, init) => POST(new Request(url, init)));
   expect(response.status).toBe(200);
   expect((await response.json()).queries[0].ast.table).toBe("run_group_summaries");
   expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:8001/sync/authorize", expect.objectContaining({
     body: JSON.stringify({ resources: [], group_lists: [{ customBenchmarkId, own: true }] }),
   }));
-});
-
-/** The bridge keeps the handler's one-call batch, so a page's runs queries cost one Python authorization. */
-it("passes a batch of runs queries through the bridge as one call with each benchmark scope once", async () => {
-  vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
-  const { handleRequest } = await import("../../../../../../services/zero/src/handler");
-  const customBenchmarkId = resources[0].id;
-  const fetch = vi.fn(async () => Response.json({ user_id: "alice", pages: [], allowed: [], run_keys: ["audience:public"] }));
-  vi.stubGlobal("fetch", fetch);
-  const response = await handleRequest(new Request("https://zero.example/query", { method: "POST", headers: { Authorization: token },
-    body: JSON.stringify(["transform", [{ id: "q1", name: "runs.list", args: [{ scope: { customBenchmarkId } }] },
-      { id: "q2", name: "runs.active", args: [{ scope: { customBenchmarkId } }] }, { id: "q3", name: "runs.byIds", args: [{ jobIds: [customBenchmarkId] }] }]]) }),
-  "https://app.example/api/zero/authorize", async (url, init) => POST(new Request(url, init)));
-  expect(response.status).toBe(200);
-  expect((await response.json()).queries[0].ast.table).toBe("run_list_rows");
-  expect(fetch).toHaveBeenCalledTimes(1);
-  expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:8001/sync/authorize", expect.objectContaining({
-    body: JSON.stringify({ resources: [], run_lists: [{ customBenchmarkId }, {}] }),
-  }));
-});
-
-/** Code rule 12: the bridge adds no cap, so every runs selection reaches Python to be judged. */
-it("forwards every runs selection a request names: the bridge sets no count of its own", async () => {
-  vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
-  const fetch = vi.fn(async () => Response.json({ user_id: "alice", allowed: [], pages: [], run_keys: [] }));
-  vi.stubGlobal("fetch", fetch);
-  const body = JSON.stringify({ resources: [], run_lists: Array(101).fill({}) });
-  const response = await POST(new Request("https://app.example/api/zero/authorize", { method: "POST", headers: { Authorization: token }, body }));
-  expect(response.status).toBe(200);
-  expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:8001/sync/authorize", expect.objectContaining({ body }));
 });
 
 it("forwards every source list a Zero request names: the bridge sets no count of its own", async () => {
@@ -162,7 +144,7 @@ it("forwards every source list a Zero request names: the bridge sets no count of
   vi.stubGlobal("fetch", fetch);
   const response = await handleRequest(new Request("https://zero.example/query", { method: "POST", headers: { Authorization: token },
     body: JSON.stringify(["transform", sources.map((args, i) => ({ id: `q${i}`, name: "runGroups.forSource", args: [args] }))]) }),
-  "https://app.example/api/zero/authorize", async (url, init) => POST(new Request(url, init)));
+  "https://app.example/api/zero/authorize", viewer, async (url, init) => POST(new Request(url, init)));
   expect(response.status).toBe(200);
   expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:8001/sync/authorize", expect.objectContaining({
     body: JSON.stringify({ resources: [], group_lists: sources }),
@@ -173,7 +155,7 @@ it("forwards every resource kind a Zero query names, analyses included", async (
   vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
   const fetch = vi.fn(async () => Response.json({ user_id: "alice", allowed: [], pages: [] }));
   vi.stubGlobal("fetch", fetch);
-  const kinds = ["task", "trial", "job", "run_group", "analysis"];
+  const kinds = ["task", "trial", "run_group", "analysis"];
   const response = await POST(new Request("https://app.example/api/zero/authorize", { method: "POST", headers: { Authorization: token },
     body: JSON.stringify({ resources: kinds.map((kind) => ({ kind, id: resources[0].id })) }) }));
   expect(response.status).toBe(200);
@@ -193,8 +175,9 @@ it("rejects every malformed stored-page request without forwarding a partial aut
     { resources, comparisons: [selection] },
     { resources, group_lists: [{ datasetId: resources[0].id, customBenchmarkId: resources[0].id }] },
     { resources, group_lists: Array(101).fill({ datasetId: resources[0].id }) },
-    { resources, run_lists: [{ customBenchmarkId: "invalid" }] },
-    { resources, run_lists: [{ datasetId: resources[0].id }] },
+    // A runs query is answered from the viewer's stored list, so the bridge forwards no runs selection.
+    { resources, run_lists: [{}] },
+    { resources: [{ kind: "job", id: resources[0].id }] },
   ]) {
     expect((await POST(new Request("https://app.example/api/zero/authorize", { method: "POST", headers: { Authorization: token }, body: JSON.stringify(body) }))).status).toBe(400);
   }

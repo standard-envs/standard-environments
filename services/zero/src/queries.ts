@@ -84,12 +84,13 @@ export const runListArgs = z.object({scope: runScope.default({}), statuses: z.ar
 export const runActiveArgs = z.object({scope: runScope.default({}), submittedBy: z.string().min(1).optional()}).strict();
 /** The listed runs a search result names, so their rows stay live. */
 export const runByIdsArgs = z.object({jobIds: z.array(lowerUuid).min(1)}).strict();
-/** What a runs query asks the permission endpoint: the custom benchmark it filters to, when it names one. */
-export const runListSelection = z.object({customBenchmarkId: z.uuid().optional()}).strict();
-/** The selection a runs query scoped like `GET /runs` asks for: its custom benchmark, when it names one. */
-const runSelection = ({scope}: {scope: z.output<typeof runScope>}): object =>
-  scope.customBenchmarkId ? {customBenchmarkId: scope.customBenchmarkId} : {};
-type SelectionField = 'group_lists' | 'run_lists';
+/** The jobs a page lists, so each one's status stays live. */
+const jobViewportArgs = z.object({jobIds: z.array(z.uuid()).min(1).max(100)});
+/** Each query the viewer's stored keys answer, with its arguments: none asks the permission endpoint. */
+export const KEYED_QUERIES: Record<string, z.ZodType> = {
+  'runs.list': runListArgs, 'runs.active': runActiveArgs, 'runs.byIds': runByIdsArgs, 'jobs.viewport': jobViewportArgs,
+};
+type SelectionField = 'group_lists';
 /** A selection query's row, its schema and extractor typed together: `select` parses the raw arguments, undefined when invalid. */
 export const selectionQuery = <S extends z.ZodType>(args: S, field: SelectionField, pick: (parsed: z.output<S>) => object) => ({
   field, select: (raw: unknown): object | undefined => {
@@ -101,10 +102,6 @@ export const SELECTION_QUERIES: Record<string, {field: SelectionField; select: (
   'runGroups.forSource': selectionQuery(groupListArgs, 'group_lists', args => args),
   'runGroups.idsForSource': selectionQuery(groupListArgs, 'group_lists', args => args),
   'runGroups.ownForSource': selectionQuery(groupListArgs, 'group_lists', args => ({...args, own: true})),
-  'runs.list': selectionQuery(runListArgs, 'run_lists', runSelection),
-  'runs.active': selectionQuery(runActiveArgs, 'run_lists', runSelection),
-  // A by-id ask names its runs, so it selects no custom benchmark.
-  'runs.byIds': selectionQuery(runByIdsArgs, 'run_lists', () => ({})),
 };
 // Review finding (RUN_WINDOW is a cap with no incident) does not hold: a page size refuses nothing, and every later page starts after its cursor row.
 // `GET /runs` pages with `limit` the same way: default 50 and no server maximum (routers/runs.py); the Runs table asks for 50 (PAGE_SIZE in
@@ -114,34 +111,39 @@ export const RUN_WINDOW = 51;
 type RunRows = Query<'runList', Schema>;
 /** The rows holding one key, which is how a run is filtered by a value a column cannot hold. */
 const keyed = (rows: RunRows, key: string): RunRows => rows.whereExists('keys', held => held.where('key', key));
-/** The rows this viewer's keys open or whose id is a live share, less those withheld; a client has no keys and keeps what the server synced. */
+/** The rows the viewer's stored keys open; a client has no keys and keeps what the server synced. */
 function visibleRuns(rows: RunRows, ctx: SyncContext): RunRows {
-  // The server always sets the keys (the endpoint answer defaults them to [], pinned in handler.test.ts), so only a client lacks them.
-  const keys = ctx.runKeys;
-  // One term per narrowing pass, since a pass floors all its runs at one time; none when the viewer has no floor.
-  const passes = new Map<number, string[]>();
-  for (const {id, at} of ctx.runFloors ?? []) passes.set(at, [...passes.get(at) ?? [], id]);
-  return keys ? rows.where(({and, or, exists, cmp}) => and(
-    or(exists('keys', held => held.where('key', 'IN', keys)), cmp('jobId', 'IN', ctx.runExtras ?? [])),
-    cmp('jobId', 'NOT IN', ctx.runWithheld ?? []),
-    ...(passes.size ? [or(cmp('jobId', 'NOT IN', [...passes.values()].flat()),
-      ...[...passes].map(([at, ids]) => and(cmp('jobId', 'IN', ids), cmp('computedAt', '>=', at))))] : []))) : rows;
+  // The handler always sets the keys (pinned in handler.test.ts), so only a client lacks them.
+  // Review finding (a run read only through a per-reader live share leaves these lists) stands as decided: access follows the stored
+  // keys with no per-viewer exception, `GET /runs` still answers `shared_job`, and on production no non-operator account read a run
+  // only that way (2026-11-29, 79 crossing runs; `okf/architectures/zero-display-sync.md`).
+  // Review finding (a narrowed run stays listed until its rewritten row replicates, the withheld and floor checks being gone) stands as
+  // approved (STA-69 plan, "What changes for a viewer" 2): the pass rewrites the row on the write's own event, ahead of a rebuild's
+  // waiting batches (`drain_run_asks`), drops the row of a run it cannot rewrite (`_withhold`), and REST by-id reads keep the live
+  // rule.
+  const keys = ctx.keys;
+  return keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys)) : rows;
 }
-/** Attach only the preference parts this reader's ordinary and live-share keys open. */
+/** Attach only the preference parts this reader's keys open. */
 function withRunPreferences(rows: RunRows, ctx: SyncContext) {
   return rows.related('preferenceParts', parts => {
     const preferences = parts.where('hasPreference', true);
-    return ctx.runKeys ? preferences.where('key', 'IN', [...ctx.runKeys, ...[...(ctx.runExtras ?? []), ...(ctx.runPreferenceSources ?? [])].map(id => `live:${id}`)]) : preferences;
+    return ctx.keys ? preferences.where('key', 'IN', ctx.keys) : preferences;
   });
 }
-/** The rows within a scope; a custom benchmark the endpoint did not grant selects nothing, as REST answers it not found. */
+/** A custom benchmark's runs: by its `cb:` key for a viewer whose list opens it (owner, sharee) or an operator, else by `cb:open:`, which
+ *  only a published benchmark's runs hold, so a scope tells no one else which runs a private benchmark's tasks have. */
+function benchmarkRuns(rows: RunRows, id: string, ctx: SyncContext): RunRows {
+  const member = `cb:${id}`, open = `cb:open:${id}`;
+  // A client has no keys and keeps what the server synced under either key.
+  if (!ctx.keys) return rows.whereExists('keys', held => held.where('key', 'IN', [member, open]));
+  return keyed(rows, ctx.keys.some(key => key === `bench:${id}` || key === `bench_owner:${id}` || key === 'audience:evidence') ? member : open);
+}
+/** The rows within a scope; a scope narrows the runs the viewer already reads and widens nothing. */
 function scopedRuns(rows: RunRows, scope: z.output<typeof runScope>, ctx: SyncContext): RunRows {
   let scoped = rows;
   if (scope.datasetId) scoped = keyed(scoped, `dataset:${scope.datasetId}`);
-  if (scope.customBenchmarkId) {
-    const id = scope.customBenchmarkId;
-    scoped = ctx.runBenchmarkFilters && !ctx.runBenchmarkFilters.includes(id) ? scoped.where('jobId', 'IN', []) : keyed(scoped, `cb:${id}`);
-  }
+  if (scope.customBenchmarkId) scoped = benchmarkRuns(scoped, scope.customBenchmarkId, ctx);
   if (scope.taskId) scoped = scoped.where('taskId', scope.taskId);
   return scope.grouped === undefined ? scoped : scoped.where('grouped', scope.grouped);
 }
@@ -157,7 +159,7 @@ const analysisPage = z.object({analysisId: z.uuid(), after: z.string().min(1).ma
 /** Files a page holds, as `GET /analyses/{id}/files` returns at most. */
 export const ANALYSIS_FILE_PAGE = 1000;
 
-// Every root query ends in `IN ctx.allowedX`, the lists the permission endpoint answers; revocation lands at the next retransform.
+// A `KEYED_QUERIES` root ends in a match on `ctx.keys`; every other ends in `IN ctx.allowedX`, the permission endpoint's lists. Revocation lands at the next retransform.
 export const queries = defineQueries({
   analyses: {
     // Narrative files for every reader of the analysis; evidence only when the endpoint allowed it.
@@ -232,8 +234,12 @@ export const queries = defineQueries({
         .where(({or, cmp, exists}) => or(cmp('scrubOwnerId', 'IS', null), exists('currentScrubOwner'))).one()),
   },
   jobs: {
-    viewport: defineQuery(z.object({jobIds: z.array(z.uuid()).min(1).max(100)}), ({args, ctx}) => zql.jobs.where('jobId', 'IN', args.jobIds)
-      .where('jobId', 'IN', ctx.allowedJobs ?? args.jobIds).limit(100)),
+    // A job is read through its run's stored keys, as the runs list reads it; a client has no keys and keeps what the server synced.
+    viewport: defineQuery(jobViewportArgs, ({args, ctx}) => {
+      const keys = ctx.keys;
+      const rows = zql.jobs.where('jobId', 'IN', args.jobIds);
+      return (keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys)) : rows).limit(100);
+    }),
   },
   runGroups: {
     reviewEvents: defineQuery(z.object({groupId: z.uuid()}), ({args, ctx}) => zql.runGroupReviewEvents.where('groupId', args.groupId)

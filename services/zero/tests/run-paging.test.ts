@@ -7,7 +7,7 @@ import {schema} from '../src/schema.ts';
 
 /** A log context that drops every call, so the SQLite source runs without a logger. */
 const silent: any = new Proxy(function () {}, {get: (_target, name) => (name === 'withContext' ? () => silent : () => undefined), apply: () => undefined});
-const ctx = {userId: 'u', runKeys: ['audience:public'], runExtras: []};
+const ctx = {userId: 'u', keys: ['audience:public']};
 /** Runs by number: 1 and 4 and 2 hold a reward, 3 and 5 hold none, and 4 and 2 tie on it. */
 const RUNS: [number, number | null][] = [[1, 0.9], [2, 0.5], [3, null], [4, 0.5], [5, null]];
 
@@ -16,20 +16,25 @@ const job = (n: number) => `abcdef00-0000-4000-8000-${String(n).padStart(12, '0'
 /** The task runs 1 and 2 belong to, the dataset run 3 is keyed to and the custom benchmark run 4 is keyed to, each as stored (lower case). */
 const TASK = 'fedcba00-0000-4000-8000-000000000001', DATASET = 'fedcba00-0000-4000-8000-000000000002', BENCHMARK = 'fedcba00-0000-4000-8000-000000000003';
 
-/** An in-memory replica of the two run tables under the schema's own names, holding RUNS and their keys, the *running* ones in flight, each row computed at *computed* (else 0). */
-function replica(running: number[] = [], computed: Record<number, number> = {}, hidden: number[] = []): QueryDelegate {
+/** An in-memory replica of the run tables and their jobs under the schema's own names, holding RUNS and their keys, the *running* ones
+ *  in flight; a *hidden* run lacks the public key, and *held* names the keys a run holds beside it. Job 6 has no run row and no key. */
+function replica(running: number[] = [], hidden: number[] = [], held: Record<number, string[]> = {}): QueryDelegate {
   const db = new Database(silent, ':memory:');
   db.exec(`CREATE TABLE "runList" ("jobId" TEXT PRIMARY KEY, "row" TEXT, "submittedBy" TEXT, "submittedAt" REAL, "status" TEXT, "statusRank" REAL,
     "hasReward" INTEGER, "bestReward" REAL, "taskId" TEXT, "grouped" INTEGER, "graded" INTEGER, "purged" INTEGER, "computedAt" REAL)`);
   db.exec('CREATE TABLE "runListKeys" ("jobId" TEXT, "key" TEXT, PRIMARY KEY ("jobId", "key"))');
   db.exec('CREATE TABLE "runListParts" ("jobId" TEXT, "part" TEXT, "key" TEXT, "hasPreference" INTEGER, "preference" TEXT, PRIMARY KEY ("jobId", "part", "key"))');
+  db.exec('CREATE TABLE "jobs" ("jobId" TEXT PRIMARY KEY, "taskId" TEXT, "kind" TEXT, "status" TEXT, "submittedAt" REAL, "startedAt" REAL, "finishedAt" REAL)');
   for (const [n, reward] of RUNS) {
-    db.prepare(`INSERT INTO "runList" VALUES (?, '{}', NULL, ?, ?, 2, ?, ?, ?, 0, 0, 0, ?)`)
-      .run(job(n), 1000 + n, running.includes(n) ? 'running' : 'succeeded', reward === null ? 0 : 1, reward, n <= 2 ? TASK : null, computed[n] ?? 0);
-    for (const key of [...(hidden.includes(n) ? [] : ['audience:public']), ...(n === 3 ? [`dataset:${DATASET}`] : []), ...(n === 4 ? [`cb:${BENCHMARK}`] : [])]) {
+    const status = running.includes(n) ? 'running' : 'succeeded';
+    db.prepare(`INSERT INTO "runList" VALUES (?, '{}', NULL, ?, ?, 2, ?, ?, ?, 0, 0, 0, 0)`)
+      .run(job(n), 1000 + n, status, reward === null ? 0 : 1, reward, n <= 2 ? TASK : null);
+    db.prepare(`INSERT INTO "jobs" VALUES (?, NULL, 'harbor_run', ?, ?, NULL, NULL)`).run(job(n), status, 1000 + n);
+    for (const key of [...(hidden.includes(n) ? [] : ['audience:public']), ...(n === 3 ? [`dataset:${DATASET}`] : []), ...(n === 4 ? [`cb:${BENCHMARK}`] : []), ...(held[n] ?? [])]) {
       db.prepare('INSERT INTO "runListKeys" VALUES (?, ?)').run(job(n), key);
     }
   }
+  db.prepare(`INSERT INTO "jobs" VALUES (?, NULL, 'harbor_run', 'running', 1006, NULL, NULL)`).run(job(6));
   db.prepare('INSERT INTO "runListParts" VALUES (?, ?, ?, ?, ?)').run(job(1), 'submitter_part', 'user:alice', 1, JSON.stringify({human_preference: {preferred_count: 2}}));
   db.prepare('INSERT INTO "runListParts" VALUES (?, ?, ?, ?, ?)').run(job(1), 'submitter_part', 'user:bob', 1, JSON.stringify({human_preference: null}));
   db.prepare('INSERT INTO "runListParts" VALUES (?, ?, ?, ?, ?)').run(job(1), 'share_part', `live:${job(4)}`, 1, JSON.stringify({human_preference: {preferred_count: 7}}));
@@ -42,7 +47,7 @@ test('runs queries return only the viewer\'s preference parts, including an expl
   const delegate = replica([1]);
   for (const [name, args] of [['runs.list', {}], ['runs.active', {}], ['runs.byIds', {jobIds: [job(1)]}]] as const) {
     for (const [user, expected] of [['alice', {preferred_count: 2}], ['bob', null]] as const) {
-      const context = {userId: user, runKeys: ['audience:public', `user:${user}`], runExtras: []};
+      const context = {userId: user, keys: ['audience:public', `user:${user}`]};
       const rows = await delegate.run(mustGetQuery(queries, name).fn({args: args as any, ctx: context as any}) as any) as any[];
       const row = rows.find(item => item.jobId === job(1));
       assert.deepEqual(row.preferenceParts?.map((part: any) => part.preference), [{human_preference: expected}], `${name} for ${user}`);
@@ -50,25 +55,14 @@ test('runs queries return only the viewer\'s preference parts, including an expl
   }
 });
 
-/** A live source grant opens its preference only while the grant remains. */
-test('a live source grant opens its preference and removing the grant closes it', async () => {
+/** A part is delivered by its key alone, so a reader holding none of a run's part keys sees the run with no preference. */
+test('a viewer holding none of a run\'s part keys reads the run with no preference part', async () => {
   const delegate = replica();
-  /** The delivered preference parts for a reader with these live-source grants. */
-  const read = async (extras: string[]) => {
-    const rows = await delegate.run(mustGetQuery(queries, 'runs.byIds').fn({args: {jobIds: [job(1)]}, ctx: {userId: 'u', runKeys: ['audience:public'], runExtras: extras}}) as any) as any[];
-    return rows[0].preferenceParts.map((part: any) => part.preference);
-  };
-  assert.deepEqual(await read([job(4)]), [{human_preference: {preferred_count: 7}}]);
-  assert.deepEqual(await read([]), []);
-});
-
-/** A preference-only source grant does not open the source run itself. */
-test('a preference-source grant opens only its part, not a run', async () => {
-  const delegate = replica([], {}, [4]);
-  const context = {userId: 'u', runKeys: ['audience:public'], runExtras: [], runPreferenceSources: [job(4)]};
-  const rows = await delegate.run(mustGetQuery(queries, 'runs.byIds').fn({args: {jobIds: [job(1), job(4)]}, ctx: context}) as any) as any[];
-  assert.deepEqual(rows.map(row => row.jobId), [job(1)]);
-  assert.deepEqual(rows[0].preferenceParts.map((part: any) => part.preference), [{human_preference: {preferred_count: 7}}]);
+  for (const keys of [['audience:public'], ['audience:public', 'audience:evidence'], ['audience:public', 'user:carol']]) {
+    const rows = await delegate.run(mustGetQuery(queries, 'runs.byIds').fn({args: {jobIds: [job(1)]}, ctx: {userId: 'u', keys}}) as any) as any[];
+    assert.deepEqual(rows.map(row => row.jobId), [job(1)]);
+    assert.deepEqual(rows[0].preferenceParts, [], keys.join(' '));
+  }
 });
 
 /** The listed runs a `runs.list` query returns on the replica, as {id, cursor} pairs in order. */
@@ -90,73 +84,62 @@ async function active(delegate: QueryDelegate, context: object = ctx) {
   return rows.map(row => row.jobId as string);
 }
 
-/** Keys open runs 3 and 4, runs 1 and 5 are live shares, and runs 3 and 5 are withheld: one on each path, beside one shown on each. */
-const opened = {userId: 'u', runKeys: [`dataset:${DATASET}`, `cb:${BENCHMARK}`], runExtras: [job(1), job(5)]};
-const withheld = {...opened, runWithheld: [job(3), job(5)]};
+/** The jobs `jobs.viewport` returns on the replica for the ids asked, sorted so the order asserts nothing. */
+async function viewport(delegate: QueryDelegate, jobIds: string[], context: object = ctx) {
+  const rows = await delegate.run(mustGetQuery(queries, 'jobs.viewport').fn({args: {jobIds} as any, ctx: context as any}) as any) as any[];
+  return rows.map(row => row.jobId as string).sort();
+}
 
-/** The withheld list beats both grants, so a run awaiting its pass never shows from either. */
-test('a withheld run leaves runs.list whether a key or a live share opened it', async () => {
-  const delegate = replica();
-  assert.deepEqual((await listed(delegate, {}, opened)).map(r => r.id), [5, 4, 3, 1].map(job));
-  assert.deepEqual((await listed(delegate, {}, withheld)).map(r => r.id), [4, 1].map(job));
+const SHARED = 'bench:fedcba00-0000-4000-8000-000000000009';
+const EVERY = [1, 2, 3, 4, 5, 6].map(job);
+
+/** Runs 1, 3 and 4 are public, run 2 is open by a shared benchmark and run 5 by its submitter; each viewer's list opens only its own. */
+test('a viewer\'s keys open exactly the runs and jobs whose stored keys they match, on every query', async () => {
+  const delegate = replica([1, 2, 3, 4, 5], [2, 5], {2: [SHARED], 5: ['user:alice']});
+  for (const [keys, shown] of [[['audience:public'], [4, 3, 1]], [['audience:public', 'user:alice'], [5, 4, 3, 1]],
+    [['audience:public', 'user:bob', SHARED], [4, 3, 2, 1]], [['user:bob'], []], [[SHARED, 'user:alice'], [5, 2]]] as const) {
+    const context = {userId: 'u', keys};
+    const sorted = shown.map(job).sort();
+    assert.deepEqual((await listed(delegate, {}, context)).map(r => r.id), shown.map(job), `list for ${keys.join(' ')}`);
+    assert.deepEqual(await active(delegate, context), shown.map(job), `active for ${keys.join(' ')}`);
+    assert.deepEqual(await byIds(delegate, EVERY, context), sorted, `byIds for ${keys.join(' ')}`);
+    assert.deepEqual(await viewport(delegate, EVERY, context), sorted, `jobs for ${keys.join(' ')}`);
+  }
 });
 
-/** The same withholding on the in-flight strip, which has its own query. */
-test('a withheld run leaves runs.active whether a key or a live share opened it', async () => {
-  const delegate = replica([1, 3, 4, 5]);
-  assert.deepEqual(await active(delegate, opened), [5, 4, 3, 1].map(job));
-  assert.deepEqual(await active(delegate, withheld), [4, 1].map(job));
-});
-
-/** The same withholding when a caller names the run's id outright. */
-test('a withheld run leaves runs.byIds whether a key or a live share opened it', async () => {
-  const delegate = replica();
-  const asked = [1, 3, 4, 5].map(job);
-  assert.deepEqual(await byIds(delegate, asked, opened), asked);
-  assert.deepEqual(await byIds(delegate, asked, withheld), [job(1), job(4)]);
-});
-
-/** The server's context when the endpoint answered no run keys, run against real rows rather than only the query's AST. */
-test('an answer with no run keys and no live shares returns no run from any runs query', async () => {
+/** The handler refuses an empty list, and the queries hold the same line against real rows. */
+test('an empty key list returns no run and no job from any query', async () => {
   const delegate = replica([1, 2, 3, 4, 5]);
-  const none = {userId: 'u', runKeys: [], runExtras: []};
+  const none = {userId: 'u', keys: []};
   assert.deepEqual(await listed(delegate, {}, none), []);
   assert.deepEqual(await active(delegate, none), []);
-  assert.deepEqual(await byIds(delegate, [1, 2, 3, 4, 5].map(job), none), []);
+  assert.deepEqual(await byIds(delegate, EVERY, none), []);
+  assert.deepEqual(await viewport(delegate, EVERY, none), []);
 });
 
-/** A replica trailing the pass that narrowed a run holds a row computed before its floor, so no runs query serves it. */
-test('a run whose replica row is older than its floor leaves every runs query until the row reaches it', async () => {
-  const delegate = replica([1, 2, 3, 4, 5]);
-  const floored = (at: number) => ({...ctx, runFloors: [{id: job(1), at}, {id: job(2), at}]});
-  for (const [at, shown] of [[1, [5, 4, 3]], [0, [5, 4, 3, 2, 1]]] as const) {
-    assert.deepEqual((await listed(delegate, {}, floored(at))).map(r => r.id), shown.map(job), `list, floor ${at}`);
-    assert.deepEqual(await active(delegate, floored(at)), shown.map(job), `active, floor ${at}`);
-    assert.deepEqual(await byIds(delegate, [1, 2, 3].map(job), floored(at)), shown.filter(n => n <= 3).map(job).sort(), `byIds, floor ${at}`);
+/** A scope must not tell a viewer which runs a benchmark's tasks have unless the benchmark is theirs to read or is published. */
+test('a custom benchmark scope lists its runs only to a reader of the benchmark, or to anyone once it is published', async () => {
+  const scope = {customBenchmarkId: BENCHMARK};
+  const reader = /** A viewer whose stored list holds `audience:public` and *keys*. */ (...keys: string[]) => ({userId: 'u', keys: ['audience:public', ...keys]});
+  // Run 4 is a public run of a member task: everyone reads it, and only a reader of the benchmark finds it under the scope.
+  const unpublished = replica();
+  assert.deepEqual((await listed(unpublished, {scope})).map(r => r.id), []);
+  assert.deepEqual((await listed(unpublished, {scope}, reader(SHARED))).map(r => r.id), [], 'a reader of another benchmark');
+  for (const key of [`bench:${BENCHMARK}`, `bench_owner:${BENCHMARK}`, 'audience:evidence']) {
+    assert.deepEqual((await listed(unpublished, {scope}, reader(key))).map(r => r.id), [job(4)], key);
   }
+  assert.deepEqual((await listed(replica([], [], {4: [`cb:open:${BENCHMARK}`]}), {scope})).map(r => r.id), [job(4)]);
+  // The scope opens nothing: a run no key of the viewer's opens stays out, published benchmark or not.
+  const hidden = replica([], [4], {4: [`cb:open:${BENCHMARK}`]});
+  assert.deepEqual((await listed(hidden, {scope})).map(r => r.id), []);
+  assert.deepEqual((await listed(hidden, {scope}, reader(`bench:${BENCHMARK}`))).map(r => r.id), []);
 });
 
-/** Floors from separate passes carry their own times, so each run is held to its own floor, to the sub-millisecond. */
-test('two runs floored at different times each pass or fail only against their own floor', async () => {
-  const delegate = replica([1, 2, 3, 4, 5], {1: 1000.25, 2: 2000.5});
-  const floored = (one: number, two: number) => ({...ctx, runFloors: [{id: job(1), at: one}, {id: job(2), at: two}]});
-  for (const [one, two, shown] of [[1000.25, 2000.75, [5, 4, 3, 1]], [1000.5, 2000.5, [5, 4, 3, 2]], [1000, 2000, [5, 4, 3, 2, 1]], [2000.5, 1000.25, [5, 4, 3, 2]]] as const) {
-    const context = floored(one, two);
-    assert.deepEqual((await listed(delegate, {}, context)).map(r => r.id), shown.map(job), `list, floors ${one} and ${two}`);
-    assert.deepEqual(await active(delegate, context), shown.map(job), `active, floors ${one} and ${two}`);
-    assert.deepEqual(await byIds(delegate, [1, 2].map(job), context), shown.filter(n => n <= 2).map(job).sort(), `byIds, floors ${one} and ${two}`);
-  }
-});
-
-/** A reader holding no key reaches a run only as a live share, and that path is held to the run's floor too. */
-test('a live-share-only reader is held to the floor of the run it reaches by id', async () => {
-  const delegate = replica([1, 2, 3, 4, 5], {1: 1000.25});
-  const shared = (at: number) => ({userId: 'u', runKeys: [], runExtras: [job(1)], runFloors: [{id: job(1), at}]});
-  for (const [at, shown] of [[1000.5, []], [1000.25, [1]]] as const) {
-    assert.deepEqual((await listed(delegate, {}, shared(at))).map(r => r.id), shown.map(job), `list, floor ${at}`);
-    assert.deepEqual(await active(delegate, shared(at)), shown.map(job), `active, floor ${at}`);
-    assert.deepEqual(await byIds(delegate, [job(1)], shared(at)), shown.map(job), `byIds, floor ${at}`);
-  }
+/** A job the page names stays only while a key of its run matches; the ids narrow, they never open. */
+test('jobs.viewport returns exactly the visible jobs it is asked for', async () => {
+  const delegate = replica();
+  assert.deepEqual(await viewport(delegate, [job(2), job(4)]), [job(2), job(4)]);
+  assert.deepEqual(await viewport(delegate, [job(6)]), []);
 });
 
 /** The ids narrow the visible set, so a search page syncs only its own rows. */
@@ -168,7 +151,7 @@ test('runs.byIds returns exactly the visible runs it is asked for, not every vis
 
 /** REST parses a UUID in any case, so an upper-case one must find the runs stored under its lower-case form. */
 test('a task, dataset or custom benchmark written in upper case scopes the list as its lower-case form does', async () => {
-  const delegate = replica();
+  const delegate = replica([], [], {4: [`cb:open:${BENCHMARK}`]});
   for (const [scope, expected] of [[{taskId: TASK}, [2, 1]], [{datasetId: DATASET}, [3]], [{customBenchmarkId: BENCHMARK}, [4]]] as const) {
     const upper = Object.fromEntries(Object.entries(scope).map(([name, id]) => [name, id.toUpperCase()]));
     assert.deepEqual((await listed(delegate, {scope})).map(r => r.id), expected.map(job), `${JSON.stringify(scope)} as stored`);

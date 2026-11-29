@@ -63,7 +63,7 @@ from ge_api.services import run_list_rows as stored
 from ge_api.services.benchmark_access import shared_job
 from ge_api.services.custom_benchmarks import _rewrite_members
 from ge_api.services.jobs import task_job_config
-from ge_api.services.run_visibility import run_floors, viewer_run_keys
+from ge_api.services.run_visibility import viewer_run_keys
 from ge_api.services.runs import (
     RunFilters,
     list_runs,
@@ -1126,6 +1126,44 @@ async def test_a_failed_pass_answers_each_run_alone_and_keeps_the_failed_runs_as
     assert set(await session.scalars(sa.select(RunListRow.job_id))) == {healthy.job_id}
 
 
+async def test_a_stored_run_whose_rewrite_fails_loses_its_stored_row_until_it_is_stored(
+    session, users, monkeypatch
+) -> None:
+    """A stored run whose rewrite fails alone loses its row and keys, floored under its
+    submitter's key, and keeps its ask; the pass that succeeds stores them again."""
+    (broken, _), (healthy, _) = await _runs(session, 2)
+    factory = worker_sessions(session)
+    # A worker commit drains queued score refreshes, whose writes ask for runs too.
+    await drain_queued(factory)
+    assert await stored.drain_run_asks(factory) == (True, False)
+    held, _parts = await _contents(session, broken.job_id)
+    assert f"user:{broken.submitted_by}" in held
+    for job in (broken, healthy):
+        session.add(RunListAsk(job_id=job.job_id))
+    await session.flush()
+    calculate = stored.calculate_runs
+
+    async def breaks_one(db, job_ids):
+        """Fail every pass that includes the broken run."""
+        if broken.job_id in job_ids:
+            raise RuntimeError("the pass broke")
+        return await calculate(db, job_ids)
+
+    monkeypatch.setattr(stored, "calculate_runs", breaks_one)
+    assert await stored.drain_run_asks(factory) == (True, True)
+
+    assert set(await session.scalars(sa.select(RunListRow.job_id))) == {healthy.job_id}
+    assert await _contents(session, broken.job_id) == (set(), {})
+    floored = sa.select(RunListFloor.key).where(RunListFloor.job_id == broken.job_id)
+    assert f"user:{broken.submitted_by}" in set(await session.scalars(floored))
+    assert set(await session.scalars(sa.select(RunListAsk.job_id))) == {broken.job_id}
+
+    monkeypatch.setattr(stored, "calculate_runs", calculate)
+    assert await stored.drain_run_asks(factory) == (True, False)
+    assert (await _contents(session, broken.job_id))[0] == held
+    assert not set(await session.scalars(sa.select(RunListAsk.job_id)))
+
+
 async def test_an_ask_committed_during_a_pass_outlives_it_and_the_next_answers_it(
     session, users, monkeypatch
 ) -> None:
@@ -1191,6 +1229,41 @@ async def test_a_pass_answers_the_queue_in_batches_of_runs_oldest_ask_first(
     assert await stored.drain_run_asks(factory) == (True, False)
     assert batches == [{made[4], made[3]}, {made[2], made[1]}, {made[0]}]
     assert set(await session.scalars(sa.select(RunListRow.job_id))) == set(made)
+    assert not set(await session.scalars(sa.select(RunListAsk.job_id)))
+
+
+async def test_an_ask_committed_during_a_pass_is_answered_before_the_batches_left(
+    session, users, monkeypatch
+) -> None:
+    """A run asked for while a pass works through its batches is stored in the next
+    commit, ahead of every ask left, late ones too; a waiting run asked again, once."""
+    made = [job.job_id for job, _trial in await _runs(session, 5)]
+    factory = worker_sessions(session)
+    await drain_queued(factory)
+    await _asked(session)
+    for job_id in made[:3]:
+        session.add(RunListAsk(job_id=job_id))
+        await session.flush()
+    store = stored.store_runs
+    batches: list[set[UUID]] = []
+    # Asked during the first batch: a run already waiting last, then a new one; and
+    # during the batch after it, one more.
+    late = {0: [made[2], made[3]], 1: [made[4]]}
+
+    async def recorded(db, job_ids, at=None):
+        """Note each batch the pass stores, and ask for the runs due during it."""
+        # The test's sessions share one transaction; a second ask for a run names
+        # another, as a later commit's would.
+        for job_id in late.get(len(batches), []):
+            await db.execute(sa.insert(RunListAsk).values(job_id=job_id, asked_in=0))
+        batches.append(set(job_ids))
+        return await store(db, job_ids, at)
+
+    monkeypatch.setattr(stored, "store_runs", recorded)
+    monkeypatch.setattr(stored, "RUN_BATCH", 1, raising=False)
+
+    assert await stored.drain_run_asks(factory) == (True, False)
+    assert batches == [{made[0]}, {made[2]}, {made[4]}, {made[3]}, {made[1]}]
     assert not set(await session.scalars(sa.select(RunListAsk.job_id)))
 
 
@@ -1465,12 +1538,11 @@ async def test_a_publication_gives_member_runs_the_open_scope_key_and_its_end_ta
 
 
 @pytest.mark.parametrize("viewer", ["grant-less account", "published-benchmark reader"])
-async def test_an_unpublish_closes_a_trailing_replica_row_to_other_accounts(
+async def test_an_unpublish_closes_a_run_to_other_accounts_once_its_row_is_rewritten(
     session, users, viewer
 ) -> None:
-    """A replica still holding a run's published keys after the unpublish pass opens it
-    to no unrelated account: the account holds none of them, or a floor names the run.
-    """
+    """An unrelated account's keys match a published run's stored keys by `bench:open`
+    alone, and none of them once the unpublish pass has rewritten the row."""
     job, _task, factory = await _drained_run(session)
     benchmark_id = await session.scalar(
         sa.select(RunGroup.custom_benchmark_id)
@@ -1485,16 +1557,17 @@ async def test_an_unpublish_closes_a_trailing_replica_row_to_other_accounts(
         visibility="public",
         published_at=datetime.now(UTC),
     )
-    replica, _parts = await _contents(session, job.job_id)
-    assert replica & set(await viewer_run_keys(session, VIEWERS[viewer]))
+    published, _parts = await _contents(session, job.job_id)
+    assert published & set(await viewer_run_keys(session, VIEWERS[viewer])) == {
+        "bench:open"
+    }
 
     await _redrained(
         factory, CustomBenchmark, benchmark, visibility="private", published_at=None
     )
 
-    held = await viewer_run_keys(session, VIEWERS[viewer])
-    floored = {job_id for job_id, _at in await session.execute(run_floors(held, []))}
-    assert not replica & set(held) or job.job_id in floored
+    rewritten, _parts = await _contents(session, job.job_id)
+    assert not rewritten & set(await viewer_run_keys(session, VIEWERS[viewer]))
 
 
 async def _contents(

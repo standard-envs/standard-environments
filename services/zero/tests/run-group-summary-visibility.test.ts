@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {mustGetQuery} from '@rocicorp/zero';
 import {Database, QueryDelegate} from '@rocicorp/zero/zqlite';
-import {handleRequest} from '../src/handler.ts';
+import {TOKEN, handleRequest} from './access.ts';
 import {queries} from '../src/queries.ts';
 import {schema} from '../src/schema.ts';
 
@@ -21,7 +21,7 @@ test('forSource and idsForSource share one deduplicated group_lists authorizatio
   /** Verify transform deduplication and `ctx.listedGroups` scoping on `run_groups`. */ async () => {
     let forwarded: unknown;
     const request = new Request('http://localhost/query', {method: 'POST',
-      headers: {Authorization: 'Bearer scoped-token'},
+      headers: {Authorization: `Bearer ${TOKEN}`},
       body: JSON.stringify(['transform', [
         {id: 'q1', name: 'runGroups.forSource', args: [{datasetId: DATASET}]},
         {id: 'q2', name: 'runGroups.idsForSource', args: [{datasetId: DATASET}]},

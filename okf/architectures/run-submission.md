@@ -2704,7 +2704,7 @@ An admin, or the starter while it fills or while nobody else has joined, may end
 
 ## Custom benchmark runs
 
-A benchmark's Runs tab (`BenchmarkRuns`) adds `submitted_by` for the viewer until they clear Only mine ([result presentation](run-outcome-classification.md#result-presentation), 2026-11-14). `GET /runs` and `GET /runs/active` take `custom_benchmark`, narrowing to the runs of that benchmark's member tasks. It narrows and never widens: the caller's `job_visible_to` rule still applies, so another user's run of a private member task is admitted only when that run is in a group `shared_group` admits: never owner-only evidence or an owner-only or draft-revision group, and an unapproved group (a generated task whose security review has not passed) only to the benchmark's owner. No handler branches on the execution lane (`docker`, `gke`, `gcpbatch`), so the rule holds for a run of any lane; the replica lane scopes by the `cb:<id>` keys the permission endpoint grants, and a benchmark it did not grant selects nothing, as REST answers it not found (`scopedRuns`, `services/zero/src/queries.ts`). The benchmark owner, an operator, a named benchmark recipient or, for a published live benchmark, any signed-in account may use it; other accounts get 404, visitors 401, and naming `dataset` as well is 422. A benchmark grant includes its ordinary execution jobs and retries, but never owner-only evidence or authority to cancel or retry another user's jobs.
+A benchmark's Runs tab (`BenchmarkRuns`) adds `submitted_by` for the viewer until they clear Only mine ([result presentation](run-outcome-classification.md#result-presentation), 2026-11-14). `GET /runs` and `GET /runs/active` take `custom_benchmark`, narrowing to the runs of that benchmark's member tasks. It narrows and never widens: the caller's `job_visible_to` rule still applies, so another user's run of a private member task is admitted only when that run is in a group `shared_group` admits: never owner-only evidence or an owner-only or draft-revision group, and an unapproved group (a generated task whose security review has not passed) only to the benchmark's owner. No handler branches on the execution lane (`docker`, `gke`, `gcpbatch`), so the rule holds for a run of any lane; the replica lane scopes by the benchmark's `cb:<id>` key for a viewer whose stored list holds `bench:<id>`, `bench_owner:<id>` or `audience:evidence`, and by `cb:open:<id>` for anyone else, so a benchmark the viewer may not read selects nothing, as REST answers it not found (`benchmarkRuns`, `services/zero/src/queries.ts`; [Zero display sync](zero-display-sync.md) says when a row holds `cb:open:<id>`). The benchmark owner, an operator, a named benchmark recipient or, for a published live benchmark, any signed-in account may use it; other accounts get 404, visitors 401, and naming `dataset` as well is 422. A benchmark grant includes its ordinary execution jobs and retries, but never owner-only evidence or authority to cancel or retry another user's jobs.
 
 Shared `GET /jobs/{id}` reads use the same operational-field boundary as run reads: environment selectors, rejected-selector names and process references remain owner/operator-only, while model arguments are fingerprinted. Published status, trial IDs, costs, diagnostics, sampling and quantization remain available to recipients.
 
@@ -3916,9 +3916,9 @@ of `run_list_parts`, but neither the part bodies nor `run_list_asks`. A run of a
 of a published, live benchmark also holds `cb:open:<benchmark id>` (`OPEN_SCOPE_KEY`, written
 by `_keys`) beside its `cb:<benchmark id>`, whether or not one of the benchmark's groups
 launched it; an unpublish, archive or deletion takes the key at the next pass and floors no
-run, since `cb:` is in `FILTER_KEYS`. No REST or Zero read matches `cb:open:` yet: it is
-stored so Zero's benchmark scope can narrow by it once Zero stops asking the permission
-endpoint for that scope (STA-71's Zero change), which must use it before dropping that check.
+run, since `cb:` is in `FILTER_KEYS`. Zero's benchmark scope narrows by it for a viewer holding none of the benchmark's keys
+(`benchmarkRuns`, `services/zero/src/queries.ts`); REST's scope still matches `cb:<id>` behind
+its own benchmark check (`_require_custom_benchmark_scope`).
 
 `run_list_parts` holds what some viewers read on top of `row`, one row per key that unlocks it:
 
@@ -4016,7 +4016,9 @@ the graded-runs read refuses an unlisted job-column load.
 The consumer `run_list_rows` runs under the worker's control queue. At start it asks, in one
 statement, for every listed run with no row or a row of another shape (the backfill). A pass
 reads every ask present and answers them in commits of `RUN_BATCH` (500) runs, oldest ask
-first; each commit takes advisory lock class 1526, recalculates its runs, rewrites a run only
+first, and before each commit after the first it reads the asks committed since and answers them ahead of every ask left, so a
+run made private during a rebuild is rewritten within one commit and not after the rebuild
+(2026-11-29; Zero lists a run by its stored keys alone, `zero-display-sync.md`); a run whose rewrite fails alone has its stored row, keys and parts dropped and floored in its own commit (`_withhold`), on every lane, so no Zero list shows it until a later pass stores it, while REST lists it by the live rule, because a run whose ask waits with no stored row sends the read to the live queries (`_moving`, below), and it keeps its asks; each commit takes advisory lock class 1526, recalculates its runs, rewrites a run only
 when its digest moved (the digest covers the parts), and deletes the asks it read for them. A
 rewrite writes only the key and part rows that differ (`_store_changed`): it deletes the
 stored keys and parts the run no longer has, inserts the new ones, and updates a part whose
@@ -4041,8 +4043,9 @@ row again, so each published-benchmark run gains `bench:open` and each run a sha
 crosses to gains its benchmark key; the migration creates the ask's triggers before it
 rewrites every account's list, so it locks `custom_benchmarks` before any account row as a
 benchmark write does, and it asks for nothing itself, because Migrate
-runs before Deploy and the old worker would answer with the old keys. Until that pass
-finishes, `viewer_run_keys` still names each published benchmark, so no reader loses a run.
+runs before Deploy and the old worker would answer with the old keys. `viewer_run_keys`
+named each published benchmark until that pass had run; it now returns the stored list alone
+(2026-11-29, STA-71), so a row stored before version 3 is closed to other accounts until rebuilt.
 Version 4 (2026-11-29) asks for every row once more so each member run of a published
 benchmark gains `cb:open:<benchmark id>`; it needs no migration, because the
 `custom_benchmarks` ask already names a benchmark's member-task runs.
@@ -4063,8 +4066,7 @@ parent, not from the asked runs.
 `services/run_list_reads.py` (`read_runs`, `graded_runs_by_tasks`). `RunFilters` lives in
 `services/runs.py`, where `list_runs` and `run_conditions` take it whole; the router's
 `run_filters` builds it. A reader's keys come from `viewer_run_keys`
-(no statement for a visitor, one read of the account's stored `users.permissions`, and one
-more for the published benchmarks unless the reader is an operator;
+(no statement for a visitor and one read of the account's stored `users.permissions`;
 [custom benchmarks](../datasets/custom-benchmarks.md) says what writes that list). One
 `viewer_run_grants` statement finds both its live-shared runs and live preference-source keys,
 including sources without a stored run row; candidate ids come from live rows and preference
@@ -4295,11 +4297,13 @@ loses a key is floored too (`test_a_run_that_only_loses_a_key_floors_its_old_key
 except one that loses only `bench:open` and that key's parts: an unpublish takes that key
 from every run of the benchmark and leaves each row and its other keys' parts whole, and
 flooring them would add about 11,877 runs to every account's floors, where 702 runs were
-floored in all on 2026-11-28. Before `bench:open` an unpublish wrote no floor either. No
-reader matches a run by `bench:open` yet: `viewer_run_keys` leaves it out and names each
-published benchmark, so a replica trailing the unpublish pass opens the old row to no account
-the unpublish closed it to
-(`test_an_unpublish_closes_a_trailing_replica_row_to_other_accounts`). A
+floored in all on 2026-11-28. Before `bench:open` an unpublish wrote no floor either. Readers
+match a run by `bench:open` since 2026-11-29 (STA-71: `viewer_run_keys` returns the stored list),
+so on a Zero replica an unpublish closes a run to other accounts when its pass rewrites the row
+and that row arrives, and until then the replica lists the row stored before the unpublish
+(`test_an_unpublish_closes_a_run_to_other_accounts_once_its_row_is_rewritten`). `GET /runs`
+leaves the run out from the unpublish's own commit: its waiting ask withholds it from an account
+the live rule refuses (`withheld_runs`), on every lane. A
 narrowing of such a run still floors it under `bench:open`
 (`test_a_publication_adds_the_open_key_and_part_and_its_end_takes_them`).
 A floor never reaches a reader who held none of those keys

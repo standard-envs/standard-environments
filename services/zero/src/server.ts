@@ -1,11 +1,17 @@
 import {createServer} from 'node:http';
 import {MAX_REQUEST_BYTES} from './body.ts';
-import {handleRequest} from './handler.ts';
+import {handleRequest, type Access} from './handler.ts';
 import {QUERY_PATH, queryServerPort} from './config.ts';
+import {permissionsReader, readerClient} from './permissions.ts';
+import {signingSecret} from './token.ts';
 
 const authorizationURL = process.env.GE_ZERO_AUTHORIZE_URL;
 if (!authorizationURL) throw new Error('GE_ZERO_AUTHORIZE_URL is required');
-/** Serve health checks and bounded query requests through live API authorization. */
+const upstream = process.env.ZERO_UPSTREAM_DB;
+if (!upstream) throw new Error('ZERO_UPSTREAM_DB is required');
+// The database zero-cache replicates from, where the API's triggers keep each list; it connects at the first read.
+const access: Access = {secret: signingSecret(), held: permissionsReader(readerClient(upstream))};
+/** Serve health checks and bounded query requests, each filtered to its viewer's stored permission list. */
 const server = createServer(async (incoming, outgoing) => {
   try {
     if (incoming.url === '/health' && incoming.method === 'GET') {
@@ -36,7 +42,7 @@ const server = createServer(async (incoming, outgoing) => {
     const request = new Request(`http://localhost${incoming.url}`, {method: incoming.method, headers,
       body: incoming.method === 'GET' || incoming.method === 'HEAD' ? undefined : Buffer.concat(chunks, size),
       duplex: 'half'} as RequestInit);
-    const response = await handleRequest(request, authorizationURL);
+    const response = await handleRequest(request, authorizationURL, access);
     outgoing.writeHead(response.status, Object.fromEntries(response.headers));
     outgoing.end(Buffer.from(await response.arrayBuffer()));
   } catch (error) {

@@ -1086,11 +1086,32 @@ async def _answer(
         )
 
 
-async def drain_run_asks(
-    factory: async_sessionmaker[AsyncSession],
-) -> tuple[bool, bool]:
-    """Answer the asks present in commits of `RUN_BATCH` runs, oldest ask first, and a
-    failing batch's runs each alone; returns whether a run was asked and one failed."""
+async def _drop(
+    session: AsyncSession, job_ids: Collection[UUID], at: datetime | None = None
+) -> None:
+    """Drop the stored rows of *job_ids* with their keys and parts, as `store_runs`
+    drops an unlisted run's."""
+    await session.execute(
+        sa.delete(RunListRow).where(RunListRow.job_id == _bound(job_ids))
+    )
+
+
+async def _withhold(factory: async_sessionmaker[AsyncSession], job_id: UUID) -> None:
+    """Drop a run's stored row in its own commit, floored as a narrowing: a run whose
+    rewrite failed is in no Zero list until a pass stores it, and its asks stay."""
+    async with factory() as session, session.begin():
+        await session.execute(sa.select(sa.func.pg_advisory_xact_lock(_LOCK_CLASS, 0)))
+        await store_with_floors(session, {job_id}, _drop)
+
+
+async def _unread(
+    factory: async_sessionmaker[AsyncSession], read: set[int]
+) -> dict[UUID, list[tuple[int, UUID]]]:
+    """The asks present that this pass has not read, by run and oldest ask first;
+    *read* gains them."""
+    # Review finding (reread only the unseen asks) shown invalid: 38 rereads of a
+    # 19,331-ask backlog took 0.94 s in all (2026-11-29, test database), and a bound
+    # on `ask_id` would miss an ask committed after a later one was read.
     async with factory() as session:
         asked = (
             await session.execute(
@@ -1101,24 +1122,61 @@ async def drain_run_asks(
         ).all()
     by_job: dict[UUID, list[tuple[int, UUID]]] = {}
     for ask, job_id in asked:
-        by_job.setdefault(job_id, []).append((ask, job_id))
-    runs = list(by_job)
+        if ask not in read:
+            read.add(ask)
+            by_job.setdefault(job_id, []).append((ask, job_id))
+    return by_job
+
+
+async def _answer_batch(
+    factory: async_sessionmaker[AsyncSession],
+    by_job: dict[UUID, list[tuple[int, UUID]]],
+) -> bool:
+    """Answer *by_job*'s asks in one commit, and when that fails its runs each alone;
+    returns whether a run failed."""
+    try:
+        await _answer(factory, [ask for asks in by_job.values() for ask in asks])
+    except Exception:  # noqa: BLE001 -- fall back to this batch's runs one at a time
+        logger.exception("run list pass failed runs=%d", len(by_job))
+    else:
+        return False
+    # A run that keeps failing shares a batch only with runs asked since, which go
+    # one at a time here; other batches commit alone, so it holds none of them up.
     failed = False
-    for start in range(0, len(runs), RUN_BATCH):
-        batch = runs[start : start + RUN_BATCH]
+    for job_id in sorted(by_job):
         try:
-            await _answer(factory, [ask for job in batch for ask in by_job[job]])
-            continue
-        except Exception:  # noqa: BLE001 -- fall back to this batch's runs one at a time
-            logger.exception("run list pass failed runs=%d", len(batch))
-        # A run that keeps failing shares a batch only with runs asked since, which go
-        # one at a time here; other batches commit alone, so it holds none of them up.
-        for job_id in sorted(batch):
-            try:
-                await _answer(factory, by_job[job_id])
-            except Exception:  # noqa: BLE001 -- one run must not hold up the others
-                logger.exception("run list row failed job=%s", job_id)
-                failed = True
+            await _answer(factory, by_job[job_id])
+        except Exception:  # noqa: BLE001 -- one run must not hold up the others
+            logger.exception("run list row failed job=%s", job_id)
+            failed = True
+            # Zero lists a run by its stored keys alone, so a run that cannot be
+            # rewritten must not keep the keys its old row held.
+            await _withhold(factory, job_id)
+    return failed
+
+
+async def drain_run_asks(
+    factory: async_sessionmaker[AsyncSession],
+) -> tuple[bool, bool]:
+    """Answer the asks present in commits of `RUN_BATCH` runs, oldest first, those
+    committed meanwhile going next; returns whether a run was asked and one failed."""
+    read: set[int] = set()
+    waiting = await _unread(factory, read)
+    asked, failed = bool(waiting), False
+    while waiting:
+        batch = {job_id: waiting.pop(job_id) for job_id in list(waiting)[:RUN_BATCH]}
+        failed |= await _answer_batch(factory, batch)
+        if waiting:
+            # Zero lists a run by its stored keys alone, so a run made private while
+            # batches wait is rewritten in the next commit, not after them.
+            # Review finding (late asks can starve the backlog) shown invalid: it needs
+            # `RUN_BATCH` new runs asked per commit without end, which no order drains
+            # (production stored 19,331 rows in under 6 minutes on 2026-11-29), and a
+            # bound on late batches would be a cap with no incident behind it.
+            late = await _unread(factory, read)
+            for job_id, asks in late.items():
+                late[job_id] = waiting.pop(job_id, []) + asks
+            waiting = {**late, **waiting}
     # Once per pass, one with no asks too so a failed write is retried: unbuilt, it
     # scans every listed run.
     # Review finding (no test drains the pass) shown invalid: the consumer test in
@@ -1126,7 +1184,7 @@ async def drain_run_asks(
     async with factory() as session, session.begin():
         await session.execute(sa.select(sa.func.pg_advisory_xact_lock(_LOCK_CLASS, 0)))
         await record_built_shape(session)
-    return bool(runs), failed
+    return asked, failed
 
 
 def _stale_runs() -> sa.Select[Any]:
