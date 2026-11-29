@@ -42,6 +42,7 @@ from ge_api.services.identity import read_principals
 from ge_api.services.run_group_keys import store_group_keys
 from ge_api.services.run_group_visibility import group_list_visibility
 from ge_api.services.run_groups import evidence_readable_group_ids
+from ge_api.services.worker_wakes import WorkerWakes
 from ge_api.testing import as_user, drain_group_asks, worker_sessions
 
 DEV = "dev-dev"
@@ -357,8 +358,23 @@ async def test_a_group_whose_summary_fails_still_has_its_keys_rewritten(
     assert await _asked(session, group.group_id) >= 1
 
 
+def _wakes(monkeypatch, *, listening: bool) -> WorkerWakes:
+    """Give the pass its own wake registry, its listener subscribed or down."""
+    registry = WorkerWakes()
+    if listening:
+        registry.resync()
+    monkeypatch.setattr(summaries, "worker_wakes", registry)
+    return registry
+
+
+@pytest.fixture(params=[False, True], ids=["listener-down", "listening"])
+def wakes(request, monkeypatch) -> WorkerWakes:
+    """The pass's wake registry, under each state of its listener."""
+    return _wakes(monkeypatch, listening=request.param)
+
+
 async def test_a_failed_key_write_leaves_its_asks_for_the_next_key_write(
-    session, users, monkeypatch
+    session, users, monkeypatch, wakes
 ) -> None:
     """A key write that fails reads no ask: the pass reports it and keeps the asks, and
     the next key write, in that pass or a later one, takes the share keys away."""
@@ -393,11 +409,40 @@ async def test_a_failed_key_write_leaves_its_asks_for_the_next_key_write(
     assert await _asked(session, group.group_id) >= 1
 
 
-async def test_a_group_closed_during_a_pass_is_keyed_before_the_next_summary(
+async def test_a_pass_no_ask_joins_reads_the_asks_once(
     client, session, users, monkeypatch
 ) -> None:
-    """An ask committed while one group recalculates has its keys written in the next
-    commit; its summary waits for the next pass, its ask kept."""
+    """With its listener up and no wake, a pass reads the asks before its first group
+    and not again, however many groups it recalculates."""
+    _wakes(monkeypatch, listening=True)
+    source = await _task_set(session, count=2)
+    first, _job = await _launched(client, session, "keys-once-first", source)
+    second, _job = await _launched(client, session, "keys-once-second", source)
+    await drain_group_asks(session)
+    session.add_all(
+        [RunGroupSummaryAsk(group_id=first), RunGroupSummaryAsk(group_id=second)]
+    )
+    await session.flush()
+    reads: list[int] = []
+    key_asked = summaries._key_asked
+
+    async def counted(factory, read) -> bool:
+        """Note each read of the asks."""
+        reads.append(len(read))
+        return await key_asked(factory, read)
+
+    monkeypatch.setattr(summaries, "_key_asked", counted)
+
+    assert await summaries.drain_asks(worker_sessions(session)) == (True, False)
+
+    assert len(reads) == 1
+
+
+async def test_a_group_closed_during_a_pass_is_keyed_before_the_next_summary(
+    client, session, users, monkeypatch, wakes
+) -> None:
+    """An ask committed while one group recalculates, its wake delivered, has its keys
+    written in the next commit; its summary waits for the next pass, its ask kept."""
     factory = worker_sessions(session)
     group, held = await _published_group(session)
     source = await _task_set(session, count=2)
@@ -424,6 +469,10 @@ async def test_a_group_closed_during_a_pass_is_keyed_before_the_next_summary(
                     .where(RunGroup.group_id == group.group_id)
                     .values(owner_only=True)
                 )
+            # The ask's insert trigger notifies on commit; only a listener that is up
+            # hears it, and a pass whose listener is down reads the asks regardless.
+            if wakes.available:
+                wakes.receive(None, 0, "ge_live_changes", summaries.SUMMARY_SUBJECT)
         return await refresh(worker, group_id)
 
     monkeypatch.setattr(summaries, "refresh_group", recorded)

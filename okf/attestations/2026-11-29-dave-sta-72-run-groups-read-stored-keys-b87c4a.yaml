@@ -87,3 +87,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because docs_seed/runs.json changed. Searched the body for run group, runs.json, runs-list-waiting and stored access: no match; the change adds one sentence to an existing paragraph block and no block, target or seed rule. Not reread otherwise."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys"
+  at: "2026-11-29T16:38:17.178772Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten sentences on the pass keying ahead of its summaries against drain_asks and _key_asked in services/api/src/ge_api/services/run_group_summaries.py, WorkerWakes.subscription and receive in services/api/src/ge_api/services/worker_wakes.py, the run_group_summary_asks_wake trigger in migration 20261106_run_group_summaries.py, and the three tests in services/api/tests/test_run_group_keys.py that hold each reread condition. The rest of the note was not re-read."
+  details: "drain_asks subscribes to the summary wake before its first read of the asks and reads them again after a refresh only on a wake, a failed key commit or a listener that is down; a pass no ask joins reads them once."

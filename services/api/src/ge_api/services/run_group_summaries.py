@@ -41,6 +41,7 @@ from ge_api.services.run_groups import (
     evidence_readable_group_ids,
     stockout_read,
 )
+from ge_api.services.worker_wakes import worker_wakes
 from ge_core.gcp_batch.placement import STOCKOUT_TTL_SECONDS
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
@@ -264,17 +265,22 @@ async def drain_asks(
             await session.scalars(sa.select(RunGroupSummaryAsk.group_id).distinct())
         )
     read: set[int] = set()
-    failed = await _key_asked(factory, read)
-    for group_id in groups:
-        try:
-            async with factory() as session, session.begin():
-                await refresh_group(session, group_id)
-        except Exception:  # noqa: BLE001 -- one group must not hold up the others
-            logger.exception("run group summary pass failed group=%s", group_id)
-            failed = True
-        # Zero lists a group by its stored keys alone, so a group narrowed while
-        # summaries wait is keyed in the next commit, not after them.
-        failed |= await _key_asked(factory, read)
+    # Subscribed before the first read, so an ask committing after it sets `arrived`.
+    with worker_wakes.subscription([SUMMARY_SUBJECT]) as arrived:
+        unkeyed = failed = await _key_asked(factory, read)
+        for group_id in groups:
+            try:
+                async with factory() as session, session.begin():
+                    await refresh_group(session, group_id)
+            except Exception:  # noqa: BLE001 -- one group must not hold up the others
+                logger.exception("run group summary pass failed group=%s", group_id)
+                failed = True
+            # Zero lists a group by its stored keys alone, so an ask's wake, a failed
+            # key write or a listener that is down has the asks read before the next.
+            if unkeyed or arrived.is_set() or not worker_wakes.available:
+                arrived.clear()
+                unkeyed = await _key_asked(factory, read)
+                failed |= unkeyed
     return bool(groups), failed
 
 
@@ -284,9 +290,6 @@ async def _key_asked(factory: async_sessionmaker[AsyncSession], read: set[int]) 
     try:
         async with factory() as session, session.begin():
             # Every ask, not those past a bound: a lower id can commit after a higher.
-            # Review 2026-11-29 (rereads called quadratic): on the shared database a
-            # reread took 160 ms for 1, 100 or 607 asks alike: rows are not its cost;
-            # it stays because it keys a narrowed group ahead of the summaries queued.
             asked = (
                 await session.execute(
                     sa.select(RunGroupSummaryAsk.ask_id, RunGroupSummaryAsk.group_id)

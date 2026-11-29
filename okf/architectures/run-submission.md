@@ -3796,9 +3796,14 @@ a launch holding 1527 could wait on a refresh that waits on it
 (`test_a_launch_keys_its_new_group_without_the_keys_lock`). `refresh_group` calls it as
 its last statement, so a refresh commits a group's
 summary and keys together. `store_answer` writes no keys; the ask it leaves brings the
-pass. The pass also keys ahead of its summaries: before its first refresh and after each
-one, `_key_asked` reads every ask it has not read yet and rewrites those groups' keys in
-one commit that recalculates no summary. A group that turned owner-only, or whose
+pass. The pass also keys ahead of its summaries: `_key_asked` reads every ask it has not
+read yet and rewrites those groups' keys in one commit that recalculates no summary. It
+runs before the first refresh, and after a refresh only when an ask's wake arrived during
+the pass (`drain_asks` subscribes to `SUMMARY_SUBJECT` before its first read), when the
+last key commit failed, or when the wake listener is down, so a pass no ask joins reads
+the asks once (`test_a_pass_no_ask_joins_reads_the_asks_once`); one read took 155 to
+283 ms from a laptop on the shared database (2026-11-29), which a start pass over 608
+groups used to pay 608 times. A group that turned owner-only, or whose
 benchmark was unpublished, while other asks wait therefore leaves Zero's lists after one
 refresh at most (`test_a_group_closed_during_a_pass_is_keyed_before_the_next_summary`).
 A failed key commit counts as a failed group: its asks stay unread, and the pass rests
