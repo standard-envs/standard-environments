@@ -1,0 +1,35 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T13:52:23.319467Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages (the description, the KEYED_QUERIES sentence and the new Task documents paragraph) against services/api/src/ge_api/services/task_keys.py, key_triggers.py, task_access.py (visible_to), migration 20261129_task_keys.py, services/zero/src/queries.ts, schema.ts, kinds.ts, publication.json and the tests the paragraph names. The rest of the note was not re-read."
+  details: "Task documents are answered from task_keys matched against the stored permission list; states the key set, the triggers that write it, the owner-reads-member widening, the measured derivation times and the API kind left for STA-76."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T13:52:24.319433Z"
+  kind: reread
+  status: pass
+  method: "Read the one edited sentence against tasks.display in services/zero/src/queries.ts and refresh_task_keys in services/api/src/ge_api/services/task_keys.py. The rest of the note was not re-read."
+  details: "Task documents join the rows that follow the stored list; a task's narrowed access lands in the writer's own commit."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T13:52:25.331630Z"
+  kind: reread
+  status: pass
+  method: "Read the added source lines, the added sentence after benchmark_access.py and the edited user_permissions.py clause against services/api/src/ge_api/services/task_keys.py, key_triggers.py, user_permissions.py and task_access.py. The rest of the note was not re-read."
+  details: "Zero reads a task document through task_keys, the same rule with the owner-reads-member case; the trigger text is built by key_triggers.trigger_sql."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T13:52:26.312574Z"
+  kind: reread
+  status: pass
+  method: "Read the added Zero reads sentences against tasks.display and trials.display in services/zero/src/queries.ts and KEYED_QUERIES. The rest of the note was not re-read."
+  details: "The task document asks no endpoint since STA-73; the trial document still does."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T13:52:27.284192Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for tasks, task_keys, TaskKey, tables/tasks and index; every match of tasks is about proxy tasks or other text, none about the contents of services/api/src/ge_api/db/tables/tasks.py. The note was not read beyond those matches."
+  details: "The diff adds the TaskKey table class to db/tables/tasks.py, which the note covers by path and does not describe."

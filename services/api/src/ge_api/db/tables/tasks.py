@@ -440,6 +440,21 @@ class TaskShare(Base):
     granted_at: Mapped[datetime] = created_at()
 
 
+class TaskKey(Base):
+    """One key a task carries: every account, or operators, its author, a share or a
+    benchmark; an account reads the task when its stored permission list holds one."""
+
+    __tablename__ = "task_keys"
+    __table_args__ = (sa.Index("ix_task_keys_key", "key", "task_id"),)
+
+    task_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("tasks.task_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+
+
 class TaskOwnerTrust(Base):
     """An author's trust in one private version, admitting its on-demand builds.
 

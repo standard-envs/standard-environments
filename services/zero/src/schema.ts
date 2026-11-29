@@ -88,6 +88,10 @@ const runGroupSummaries = table('runGroupSummaries').from('run_group_summaries')
   trialDataVisible: boolean().from('trial_data_visible').optional(),
   summary: json(),
 }).primaryKey('groupId');
+// The keys a task is read through: every account, or operators, its author, its shares and its benchmarks.
+const taskKeys = table('taskKeys').from('task_keys').columns({
+  taskId: string().from('task_id'), key: string(),
+}).primaryKey('taskId', 'key');
 // The keys a run group is read through: its submitter, the operator audience and the benchmark shares that open it.
 const runGroupKeys = table('runGroupKeys').from('run_group_keys').columns({
   groupId: string().from('group_id'), key: string(),
@@ -114,6 +118,9 @@ const runListParts = table('runListParts').from('run_list_parts').columns({
 const trialDisplayRelations = relationships(trialDisplay, ({many}) => ({
   currentScrubOwner: many({sourceField: ['scrubOwnerId', 'scrubGeneration'], destField: ['userId', 'displayScrubGeneration'], destSchema: scrubOwners}),
 }));
+const taskDisplayRelations = relationships(taskDisplay, /** A task's display row is read through its task's keys. */ ({many}) => ({
+  keys: many({sourceField: ['taskId'], destField: ['taskId'], destSchema: taskKeys}),
+}));
 const runListRelations = relationships(runList, /** A run's keys: the `runListKeys` rows that share its job id. */ ({many}) => ({
   keys: many({sourceField: ['jobId'], destField: ['jobId'], destSchema: runListKeys}),
   preferenceParts: many({sourceField: ['jobId'], destField: ['jobId'], destSchema: runListParts}),
@@ -131,11 +138,11 @@ const runGroupReviewEventRelations = relationships(runGroupReviewEvents, /** A r
   keys: many({sourceField: ['groupId'], destField: ['groupId'], destSchema: runGroupKeys}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, taskDisplay, trialDisplay, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analysisFiles, analyzeBoardParts, campaigns, campaignTasks, improvementIssues, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
-  relationships: [trialDisplayRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations]});
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, taskDisplay, taskKeys, trialDisplay, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analysisFiles, analyzeBoardParts, campaigns, campaignTasks, improvementIssues, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
+  relationships: [taskDisplayRelations, trialDisplayRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations]});
 export type Schema = typeof schema;
 /** `keys` is the viewer's stored permission list (`users.permissions`); the `allowed` lists are the permission endpoint's answer. */
-export type SyncContext = {userId: string; keys?: string[]; allowedTasks?: string[]; allowedTrials?: string[]; allowedIssues?: string[]; allowedLeaderboardPages?: string[]; allowedEvidence?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedBoards?: string[]; allowedCampaigns?: string[]};
+export type SyncContext = {userId: string; keys?: string[]; allowedTrials?: string[]; allowedIssues?: string[]; allowedLeaderboardPages?: string[]; allowedEvidence?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedBoards?: string[]; allowedCampaigns?: string[]};
 export const zql = createBuilder(schema);
 
 declare module '@rocicorp/zero' {

@@ -141,6 +141,10 @@ queries are bounded by count, bytes and time, and keys include user and revision
 Zero is disabled unless both deployment configuration and the browser endpoint enable
 it. No database activation is needed: the permission endpoint writes nothing and no
 authorization trigger exists.
+Since 2026-11-29 (STA-73) the task document asks no endpoint: `tasks.display` gives a
+ready document when the task's stored keys (`task_keys`) hold one of the viewer's, on
+every lane ([zero display sync](zero-display-sync.md), Task documents). The trial
+document is still decided by the permission endpoint.
 The browser obtains a dedicated five-minute token through the existing authenticated
 API bridge. The token contains identity and expiry, with no provider credential or role.
 Browser replica storage is memory-only and closes on identity changes.

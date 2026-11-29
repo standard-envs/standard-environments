@@ -88,7 +88,7 @@ const jobViewportArgs = z.object({jobIds: z.array(z.uuid()).min(1).max(100)});
 export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'runs.list': runListArgs, 'runs.active': runActiveArgs, 'runs.byIds': runByIdsArgs, 'jobs.viewport': jobViewportArgs,
   'runGroups.reviewEvents': groupArgs, 'runGroups.forSource': groupListArgs, 'runGroups.idsForSource': groupListArgs,
-  'runGroups.ownForSource': groupListArgs,
+  'runGroups.ownForSource': groupListArgs, 'tasks.display': taskId,
 };
 // Review finding (RUN_WINDOW is a cap with no incident) does not hold: a page size refuses nothing, and every later page starts after its cursor row.
 // `GET /runs` pages with `limit` the same way: default 50 and no server maximum (routers/runs.py); the Runs table asks for 50 (PAGE_SIZE in
@@ -213,7 +213,12 @@ export const queries = defineQueries({
     }),
   },
   tasks: {
-    display: defineQuery(taskId, ({args, ctx}) => zql.taskDisplay.where('state', 'ready').where('projectorVersion', 1).where('taskId', args.taskId).where('taskId', 'IN', ctx.allowedTasks ?? [args.taskId]).one()),
+    // A task is read through its stored keys (`task_keys.py`); a client has no keys and keeps what the server synced.
+    display: defineQuery(taskId, ({args, ctx}) => {
+      const keys = ctx.keys;
+      const rows = zql.taskDisplay.where('state', 'ready').where('projectorVersion', 1).where('taskId', args.taskId);
+      return (keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys)) : rows).one();
+    }),
   },
   trials: {
     display: defineQuery(trialId.extend({artifactPath: z.string().max(300).default('agent/trajectory.json')}),

@@ -244,6 +244,13 @@
       ]
     },
     {
+      "table": "task_keys",
+      "columns": [
+        "key",
+        "task_id"
+      ]
+    },
+    {
       "table": "trial_display_projections",
       "columns": [
         "artifact_path",
