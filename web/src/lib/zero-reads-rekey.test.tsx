@@ -13,8 +13,8 @@ afterEach(() => { vi.useRealTimers(); resetSync(); });
 
 /** A mint reply: a token and the generation of the permission list it was minted under. */
 const minted = (token: string, generation: number) => Response.json({ token, expires_at: 9999999999, permissions_generation: generation });
-/** Deliver the viewer's own row, at list generation *generation*, to the provider's watch. */
-const showGeneration = (generation: number) => act(() => { sync.listeners[0]({ userId: "alice", displayScrubGeneration: 0, permissionsGeneration: generation }, "complete"); });
+/** Deliver the viewer's own row, at list generation *generation*, to the provider's *watch*th watch. */
+const showGeneration = (generation: number, watch = 0) => act(() => { sync.listeners[watch]({ userId: "alice", displayScrubGeneration: 0, permissionsGeneration: generation }, "complete"); });
 /** Mount the provider over a mint that answers each call with the next of *replies*, and wait for its replica. */
 async function mounted(...replies: (() => Response | Promise<Response>)[]) {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
@@ -66,6 +66,21 @@ it("lets a newer change take over a mint still in flight, and keeps one four-min
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
   await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
   expect(fetch).toHaveBeenCalledTimes(4);
+});
+
+it("drops the watch with a skewed client and starts one on the client that replaces it", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const { fetch } = await mounted(() => minted("first", 4), () => minted("retried", 4), () => minted("third", 5));
+  act(() => { (sync.options[0].onUpdateNeeded as (reason: { type: string; message: string }) => void)({ type: "SchemaVersionNotSupported", message: "schema skew" }); });
+  expect(sync.destroy).toHaveBeenCalledTimes(1);
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  await waitFor(() => expect(sync.options).toHaveLength(2));
+  await waitFor(() => expect(sync.queries).toEqual([{ viewer: {} }, { viewer: {} }]));
+  // The dropped client's watch asks for nothing; the replacement's mints again.
+  showGeneration(5);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  showGeneration(5, 1);
+  await waitFor(() => expect(sync.connect).toHaveBeenCalledWith({ auth: "third" }));
 });
 
 it("starts no watch under a token whose reply names no generation, and starts it once a refreshed token names one", async () => {
