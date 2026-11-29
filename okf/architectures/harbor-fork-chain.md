@@ -978,3 +978,20 @@ with two tests. RewardKit and every other harness are unchanged.
   the Muse test fails on the removal and the Cursor test on the preflight; both pass on `326c62a9`.
 - No real `muse login` file has run through Meta's CLI, so whether the CLI accepts one this way
   is unverified.
+
+## 2026-11-29 pin move for Muse Code on tasks with MCP servers
+
+The pin moved from `326c62a9` to `766a95a2`, the head of `patched/v0.25.0` after
+harbor-patches#112. Upstream's base did not move. `git diff 326c62a9..766a95a2` touches
+`src/harbor/agents/installed/muse_code.py` and its unit test, plus the AlgoTune adapter's
+template, README and grader test under `adapters/algotune/` (#110, #111), which the Harbor
+wheel does not ship. RewardKit and every other harness are unchanged.
+
+- **#112.** muse-code's capabilities now set `mcp_servers`. Its config builder already merged a
+  task's stdio and streamable-http MCP servers into Muse's config, but
+  `Trial._validate_agent_capabilities` raised `ValueError: Agent 'muse-code' does not support MCP
+  servers` before the agent started, so every Muse Code trial on a task with MCP servers was
+  void (a finqa fork run on dev, 2026-11-29). `mcp_http_headers` stays off: the builder copies no
+  headers.
+- `test_pinned_harbor_muse_code_accepts_a_task_s_mcp_servers` in
+  `packages/ge-core/tests/test_harbor_pin.py` fails on `326c62a9` and passes on `766a95a2`.
