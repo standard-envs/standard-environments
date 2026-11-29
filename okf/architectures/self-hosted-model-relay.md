@@ -277,7 +277,7 @@ rows are never rewritten.
    states nothing, or only blanks, leaves the mark and the stored build alone, and a
    recognized build clears it. **Declare** after the server stated the build is the
    owner's conscious override: it clears the mark so the declaration stands in, and
-   clearing a declaration leaves the mark as it is. A route edit, or a refresh that
+   clearing a declaration while the row holds a rejected digest marks it again. A route edit, or a refresh that
    finds another server kind, drops the mark as it drops a judge certification, and
    the row keeps `rejected_quantization_digest`, the SHA-256 of the rejected text
    (fixed size whatever the server sends, a recognized build clears it, a silent report

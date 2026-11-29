@@ -1792,6 +1792,9 @@ async def declare_model_quantization(
     if declared is not None:
         # The owner's word after the server's report is a conscious override.
         row.quantization_unrecognized = False
+    elif row.rejected_quantization_digest is not None:
+        # Clearing the override puts the server's rejected report back in force.
+        row.quantization_unrecognized = True
     if row.judge_certified_at is not None and row.effective_quantization != before:
         row.judge_certified_at = None
         row.judge_certification_reason = "the served model changed; certify again"

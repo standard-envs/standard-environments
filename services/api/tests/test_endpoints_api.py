@@ -5199,6 +5199,25 @@ async def test_a_declaration_after_the_server_stated_a_rejected_build_applies(
     assert declared.json()["quantization_source"] == "declared"
 
 
+async def test_clearing_an_override_puts_the_rejected_build_back_in_force(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """Clearing the declaration made over a rejected build marks the row again, so
+    nothing admits it with no build before the next probe re-states the report."""
+    headers = as_user(users["contributor"])
+    endpoint_id, model = await _marked_llama_cpp_model(client, users, api_app)
+    path = f"/settings/endpoints/{endpoint_id}/models/{model['gateway_alias']}"
+    await client.patch(path, json={"declared_quantization": "Q4_K_M"}, headers=headers)
+
+    cleared = await client.patch(
+        path, json={"declared_quantization": None}, headers=headers
+    )
+
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["quantization"] is None
+    assert cleared.json()["quantization_unrecognized"] is True
+
+
 async def test_a_declaration_made_while_marked_keeps_a_certificate_honest(
     client: httpx.AsyncClient, users: dict[str, str], api_app, session
 ) -> None:

@@ -124,3 +124,10 @@
   status: pass
   method: "Read the new sentence against rejection_state and stated_quantization (ge_core/models/quantization.py), StudioLaneFacts.merge (db/tables/endpoints.py), refresh_endpoint (services/endpoints.py), the probe's ProbedModel digest and migration a7e2c5d9b814, and the three new test groups. Not read: the rest of the note."
   details: "A declaration over a rejected build survives the same rejected text stated again; a different one marks the row again. The row keeps a SHA-256 digest of the rejected text."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-29T11:14:10.336593Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Re-read the rejected-build paragraph against declare_model_quantization in services/endpoints.py: clearing a declaration while rejected_quantization_digest is held now sets quantization_unrecognized again."
