@@ -433,6 +433,8 @@ class BuilderTools:
             "untrusted": UNTRUSTED,
         }
 
+    # Review (PR 3001): this is the Community half of `search_benchmarks`'s answer, so
+    # it stays beside the dataset half and its one caller, not in a module of its own.
     async def _community(self, args: dict[str, Any]) -> list[dict[str, Any]]:
         """Each live published Community label holding the words or a matching member,
         on the first page only; a label spans same-named benchmarks of other owners."""
@@ -451,10 +453,10 @@ class BuilderTools:
         capabilities = _strings(args.get("capabilities"))
         found = []
         for label, descriptions in described.items():
-            # Review (Gitar, PR 3001): one search for every label gives each task one
-            # home, so a member of two Community benchmarks would count in one of them
-            # (test_a_member_of_two_community_benchmarks_counts_in_each). One label is
-            # published (2026-11-29), so a search per label stays.
+            # Review (PR 3001): one search for all labels gives each task one home, so a
+            # shared member would count once (see test_a_member_of_two_community_...).
+            # A label count takes 95 ms warm in production with one label published
+            # (2026-11-29), so a search per label stays until there are more.
             matching = (
                 await self._counted(
                     CatalogFilters(

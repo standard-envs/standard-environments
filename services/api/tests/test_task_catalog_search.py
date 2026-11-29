@@ -19,6 +19,7 @@ from ge_api.db.tables import (
     TaskTaxonomyAssignment,
 )
 from ge_api.db.tables.task_metadata import SEARCH_LINES
+from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
 from ge_api.services.run_admission import admitted_by_columns, run_readiness
 from ge_api.services.task_catalog_search import (
     COMMUNITY_SUFFIX,
@@ -909,6 +910,24 @@ async def test_a_closed_community_benchmarks_members_stay_out(
 
     assert page.total == 0
     assert await catalog_tasks(session, [members[0].task_id]) == {}
+
+
+@pytest.mark.parametrize("q", ["", "fork"])
+async def test_an_unapproved_generated_member_stays_out(session, users, q) -> None:
+    """A generated member waits for its security review in both search paths, even
+    counting unrunnable members (the database keeps it unaccepted until then)."""
+    pending, reviewed = await community(session, 2)
+    pending.state = ReviewState.SUBMITTED
+    pending.generated_origin = GENERATED_ORIGIN_UNAPPROVED
+    everything = CatalogFilters(q=q, include_not_runnable=True)
+
+    page = await _search(session, everything)
+    found = await catalog_tasks(
+        session, [pending.task_id, reviewed.task_id], include_not_runnable=True
+    )
+
+    assert _names(page) == {reviewed.name}
+    assert set(found) == {reviewed.task_id}
 
 
 async def test_a_pick_from_a_community_benchmark_is_admitted(session, users) -> None:

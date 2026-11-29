@@ -309,6 +309,12 @@ _BENCHMARK_WRITES = {
         "UPDATE custom_benchmark_tasks SET task_id = task_id WHERE benchmark_id = $1"
     ),
     "member removal": "DELETE FROM custom_benchmark_tasks WHERE benchmark_id = $1",
+    "member insert": (
+        "INSERT INTO custom_benchmark_tasks"
+        " (benchmark_id, ordinal, task_id, task_digest)"
+        " SELECT $1, 1, task_id, task_digest FROM custom_benchmark_tasks"
+        " WHERE benchmark_id <> $1 LIMIT 1"
+    ),
 }
 
 
