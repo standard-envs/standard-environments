@@ -275,7 +275,7 @@ class EndpointModel(Base):
     )
     #: SHA-256 of the rejected text, so a declaration made over it survives its repeat.
     rejected_quantization_digest: Mapped[str | None] = mapped_column(sa.Text)
-    #: Typed by the owner when the server advertises none; a probe still wins.
+    #: Typed by the owner; a probe wins, but after a rejected report this overrides.
     declared_quantization: Mapped[str | None] = mapped_column(sa.Text)
     #: The owner's sampling, sent by the deployment when a request has none;
     #: one column per `SAMPLING_FIELDS` row, read whole through `sampling`.
