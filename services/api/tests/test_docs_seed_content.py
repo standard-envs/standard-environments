@@ -891,3 +891,19 @@ def test_tasks_guide_says_which_benchmarks_a_chat_refuses():
     assert "published, archived or being deleted" in text
     assert "refuses a new list or a build" in text
     assert "Forks that earlier calls of a build added stay" in text
+
+
+def test_self_hosted_guide_states_the_copied_settings_budget():
+    """The guide gives the byte budget a model's copied settings are held to, and what
+    a report or a model over it leaves in place."""
+    from ge_core.models.load_settings import MAX_COPIED_SETTINGS_BYTES
+
+    text = _text(
+        _block(
+            "settings-credentials", "settings-credentials-self-hosted-servers-budget"
+        )
+    )
+
+    assert f"{MAX_COPIED_SETTINGS_BYTES:,} bytes" in text
+    assert "unusable" in text and "last stored" in text
+    assert "no effort levels" in text and "build" in text

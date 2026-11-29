@@ -103,3 +103,10 @@
   status: pass
   method: "Read the changed sentences against self_hosted_probe.py (_within_copy_budget: efforts become (), quantization is neither counted nor cleared) and endpoints.py (probed.efforts and probed.quantization in the refresh merge). Not read: the rest of either note."
   details: "An over-budget model is listed with its build and states no effort tiers."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/drop-length-caps"
+  at: "2026-11-29T00:20:41.127377Z"
+  kind: reread
+  status: pass
+  method: "Searched the body for settings-credentials, self-hosted, source_refs and block conventions against the seed edit (one paragraph block with a fresh id in the self-hosted section, plus its content test); the note names neither the section nor any limit the paragraph states. Not read: the rest of the note."
+  details: "No text changes."
