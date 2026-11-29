@@ -422,12 +422,12 @@ async def test_a_stored_list_alone_names_the_runs_the_old_predicate_named(
     assert expected - keyed == LIVE_ONLY.get((viewer, state), set())
 
 
-@pytest.mark.parametrize("published", [False, True])
+@pytest.mark.parametrize("route", ["private member", "published member", "listed"])
 async def test_a_share_crosses_to_a_version_only_when_every_account_reads_it(
-    session, users, published
+    session, users, route
 ):
-    """A run on a later version of a shared run's task takes the benchmark's keys once
-    that version is a published benchmark's member, and none as a private one's."""
+    """A run on a later version of a shared run's task takes the benchmark's keys when
+    every account reads that version (a published member, a listing), and else none."""
     jobs, benchmark, successor = await _corpus(session)
     await _grant_state(session, benchmark, successor, "successor readable")
     crossing = [
@@ -439,9 +439,15 @@ async def test_a_share_crosses_to_a_version_only_when_every_account_reads_it(
     )
     assert (await session.execute(read)).all() == []
 
-    await _grant_state(session, benchmark, successor, "successor in benchmark")
     expected = set()
-    if published:
+    if route == "listed":
+        successor.visibility = TaskVisibility.LISTED
+        successor.state = ReviewState.ACCEPTED
+        await session.flush()
+        expected = {f"bench:{benchmark.benchmark_id}"}
+    else:
+        await _grant_state(session, benchmark, successor, "successor in benchmark")
+    if route == "published member":
         await _grant_state(session, benchmark, successor, "published")
         expected = {f"bench:{benchmark.benchmark_id}", "bench:open"}
     assert set((await session.execute(read)).tuples()) == {
