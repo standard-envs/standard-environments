@@ -332,8 +332,8 @@ async def viewer_run_keys(
 ) -> list[str]:
     """The keys *principal* holds: a visitor's audience, or the account's stored keys
     (`users.permissions`) and each benchmark it finds published (`shared_group`)."""
-    # A stored list reaches published runs by `OPEN_BENCHMARK_KEY`; a row stored before
-    # that key lacks it, so each published benchmark (1 on 2026-11-29) is named here.
+    # Each published benchmark (1 on 2026-11-29) is named here and `OPEN_BENCHMARK_KEY`
+    # left out: an unpublish ends the name at once, a trailing replica's open key never.
     if principal is None:
         return audience_keys(principal)
     stored = sa.select(User.permissions).where(User.user_id == principal.user_id)
@@ -341,9 +341,7 @@ async def viewer_run_keys(
     # A reader with no account (`public_benchmarks.STRANGER`) can be named by no grant.
     if held_keys is None:
         held_keys = [*audience_keys(principal), f"user:{principal.user_id}"]
-        if not principal.is_admin:
-            held_keys.append(OPEN_BENCHMARK_KEY)
-    keys = list(held_keys)
+    keys = [key for key in held_keys if key != OPEN_BENCHMARK_KEY]
     # An account holding nothing reads nothing; an operator reads by audience.
     if not keys or principal.is_admin:
         return keys

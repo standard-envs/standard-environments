@@ -332,8 +332,9 @@ async def test_a_reader_with_no_account_holds_its_audiences_and_its_own_key(
     session,
 ) -> None:
     """The public listing's reader is stored nowhere and reads as a signed-in
-    stranger."""
-    assert await viewer_run_keys(session, STRANGER) == _account_keys(STRANGER.user_id)
+    stranger, less the open key no reader matches by yet."""
+    held = await viewer_run_keys(session, STRANGER)
+    assert [*held, "bench:open"] == _account_keys(STRANGER.user_id)
 
 
 @pytest.mark.parametrize("closed", ["deactivated", "tombstoned"])

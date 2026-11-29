@@ -4284,7 +4284,11 @@ loses a key is floored too (`test_a_run_that_only_loses_a_key_floors_its_old_key
 except one that loses only `bench:open` and that key's parts: an unpublish takes that key
 from every run of the benchmark and leaves each row and its other keys' parts whole, and
 flooring them would add about 11,877 runs to every account's floors, where 702 runs were
-floored in all on 2026-11-28. Before `bench:open` an unpublish wrote no floor either. A
+floored in all on 2026-11-28. Before `bench:open` an unpublish wrote no floor either. No
+reader matches a run by `bench:open` yet: `viewer_run_keys` leaves it out and names each
+published benchmark, so a replica trailing the unpublish pass opens the old row to no account
+the unpublish closed it to
+(`test_an_unpublish_closes_a_trailing_replica_row_to_other_accounts`). A
 narrowing of such a run still floors it under `bench:open`
 (`test_a_publication_adds_the_open_key_and_part_and_its_end_takes_them`).
 A floor never reaches a reader who held none of those keys
