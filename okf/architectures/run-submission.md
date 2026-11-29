@@ -4034,7 +4034,9 @@ parent, not from the asked runs.
 `services/run_list_reads.py` (`read_runs`, `graded_runs_by_tasks`). `RunFilters` lives in
 `services/runs.py`, where `list_runs` and `run_conditions` take it whole; the router's
 `run_filters` builds it. A reader's keys come from `viewer_run_keys`
-(none for a visitor, two statements for a signed-in account, none for an operator). One
+(no statement for a visitor, one read of the account's stored `users.permissions`, and one
+more for the published benchmarks unless the reader is an operator;
+[custom benchmarks](../datasets/custom-benchmarks.md) says what writes that list). One
 `viewer_run_grants` statement finds both its live-shared runs and live preference-source keys,
 including sources without a stored run row; candidate ids come from live rows and preference
 parts. A partial index on preference-bearing part keys supports those candidate reads.
@@ -4046,7 +4048,7 @@ every run. `can_retry_agent` is computed per request for the reader's own runs
 (`retry_access`, one statement), so a grant downgrade needs no rewrite. A signed-out page
 reads no trial and no job total outside the checks over asked runs, because the row holds
 whether a run is graded. After the caller is authenticated a page sends two statements to a
-visitor, two to an operator (three when the page holds their own runs) and six to a signed-in
+visitor, three to an operator (four when the page holds their own runs) and six to a signed-in
 account (two for keys, one for live shares, the total, the page, retry access). By-tasks sends
 eleven to a signed-in account: those five less the total, one statement that reads the build
 and the asked runs, the two that pin its plan (`plan_as`, below), and the three of

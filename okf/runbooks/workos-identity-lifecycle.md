@@ -130,7 +130,8 @@ and leaves `users.email` and the profile-lookup claim as stored, so a changed em
 reaches the account on the next ordinary sign-in or identity-sync pass.
 Any tombstoned linked identity denies that GE account;
 recovery/linking requires a separate reviewed procedure. GE's `is_active`, roles,
-capabilities, owned data and mappings remain unchanged. Events cannot clear a local
+capabilities, owned data and mappings remain unchanged; its stored `users.permissions`
+is emptied ("Stored permissions" below). Events cannot clear a local
 suspension or grant privileges. Creation/profile events are deliberately not consumed,
 so reordered delivery cannot resurrect a deleted subject. Ordinary logout is unrelated
 to this deletion feed and does not change existing run authority.
@@ -294,3 +295,23 @@ Credential mutations increment this indexed counter so prepared transcript reade
 reject stale scrub material without scanning the owner's run history. The counter is
 internal display state; WorkOS subject mapping and deletion reconciliation keep their
 existing behavior. See [prepared reads](../architectures/prepared-display-reads.md).
+
+## Stored permissions (2026-11-28)
+
+Migration `f3a91c7d2e58` adds `users.permissions` (a `text[]` of the keys the account
+reads runs with) and `users.permissions_generation`. Statement triggers on `users`,
+`identities` and `identity_deletions` (and on the two benchmark tables, see
+[custom benchmarks](../datasets/custom-benchmarks.md)) rewrite the list in the writer's
+own transaction, so a tombstone now changes one thing on the account row: its stored
+list becomes empty and its generation rises by one, in the transaction that stores the tombstone,
+and an identity that joins an already tombstoned subject empties the account it joins.
+The generation rises only when the list changes, so a tombstone on an account whose list
+is already empty (inactive, or tombstoned before) leaves its generation where it was.
+Setting `is_active` false empties the list the same way; setting it true restores it
+unless one of the account's identities is tombstoned, which keeps the list empty.
+`is_active`, roles, capabilities, owned data and mappings stay as they were. The rewrite
+locks the account row `FOR NO KEY UPDATE`, which does not wait on the key-share lock a
+principal read holds. The deletion feed therefore takes each mapped account
+`FOR KEY SHARE` before its identity locks, the order `map_owners` holds them in, and
+stores a page's tombstones in one statement, so the page's accounts lock in id order.
+Downgrade drops the triggers, the functions and both columns.

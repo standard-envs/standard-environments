@@ -12,7 +12,6 @@ import sqlalchemy as sa
 from sqlalchemy.exc import NoResultFound
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.testing import ActivityEnvironment
-from test_benchmark_delete_push_lock_order import _some_lock_waits
 from test_plugin_run_activities import (
     ADMIN,
     EXECUTION,
@@ -30,6 +29,26 @@ from ge_api.services import benchmark_deletion
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.testing import HANG_GUARD_S
 from ge_worker.task_qa import TaskQaActivities
+
+
+# Kept in this folder: the worker suite is collected alone by the merge check, where
+# no API test module is on the path (#2920's import of one failed that collection).
+async def _some_lock_waits(observer, pending: asyncio.Task, holder: int) -> None:
+    """Require a session waiting on a lock the paused backend `holder` holds."""
+    for _ in range(200):
+        waiting = await observer.scalar(
+            sa.text(
+                "SELECT count(*) FROM pg_stat_activity"
+                " WHERE :holder = ANY(pg_blocking_pids(pid))"
+            ).bindparams(holder=holder)
+        )
+        await observer.rollback()
+        if waiting:
+            return
+        if pending.done():
+            break
+        await asyncio.sleep(0.01)
+    raise AssertionError("the deletion never waited on a PostgreSQL lock")
 
 
 async def _queued_chat_on_a_benchmark(sessions, store) -> tuple[UUID, UUID]:

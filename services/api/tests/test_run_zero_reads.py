@@ -177,7 +177,7 @@ async def test_a_runs_selection_costs_four_reads_and_one_more_for_any_named_benc
     session, users
 ) -> None:
     """Keys are two reads, extras one and withheld runs one; every custom benchmark
-    named adds one read together, and an operator reads only its withheld runs."""
+    named adds one read; an operator reads its stored keys and its withheld runs."""
     _, benchmark, _successor = await _corpus(session)
     own = RunListSelection(custom_benchmark_id=benchmark.benchmark_id)
     other = RunListSelection(custom_benchmark_id=UUID(int=1))
@@ -188,9 +188,9 @@ async def test_a_runs_selection_costs_four_reads_and_one_more_for_any_named_benc
         (grantee, [own, own, RunListSelection()], 5),
         (grantee, [own, other], 5),
         (grantee, [own, other, *many], 5),
-        (operator, [RunListSelection()], 1),
-        (operator, [own], 2),
-        (operator, [own, other, *many], 2),
+        (operator, [RunListSelection()], 2),
+        (operator, [own], 3),
+        (operator, [own, other, *many], 3),
     ):
         with statement_log(session) as statements:
             await readable_run_lists(session, viewer, asked)

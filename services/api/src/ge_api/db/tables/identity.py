@@ -27,6 +27,7 @@ from __future__ import annotations
 from datetime import datetime
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, created_at, pg_enum
@@ -79,6 +80,17 @@ class User(Base):
     follow_origin: Mapped[str | None] = mapped_column(sa.Text)
     display_scrub_generation: Mapped[int] = mapped_column(
         sa.BigInteger, nullable=False, default=0, server_default="0"
+    )
+    #: Every key this account reads with, rewritten by the database when a grant, owner,
+    #: role or account status changes (`services/user_permissions.py`); never set here.
+    permissions: Mapped[list[str]] = mapped_column(
+        ARRAY(sa.Text), nullable=False, server_default="{}"
+    )
+    #: Raised by one each time `permissions` changes.
+    # Review (#2983, unused counter) invalid: STA-71 publishes this counter to Zero,
+    # whose viewer query mints the browser a fresh token when it moves.
+    permissions_generation: Mapped[int] = mapped_column(
+        sa.BigInteger, nullable=False, server_default="0"
     )
     created_at: Mapped[datetime] = created_at()
 

@@ -158,24 +158,40 @@ class IdentityLifecycle:
             cursor = await session.get(IdentityEventCursor, self._provider)
             before = cursor.event_id if cursor else None
             rows = await fetch(before)
-            for row in sorted(rows, key=lambda row: row.data.id):
+            ordered = sorted(rows, key=lambda row: row.data.id)
+            deleted = sa.select(Identity.user_id).where(
+                Identity.provider == self._provider,
+                Identity.subject.in_([row.data.id for row in rows]),
+            )
+            if rows:
+                # Accounts before identities, as `map_owners` holds them: a tombstone
+                # rewrites its account's stored keys (`services/user_permissions.py`).
+                await session.execute(
+                    sa.select(User.user_id)
+                    .where(User.user_id.in_(deleted))
+                    .order_by(User.user_id)
+                    .with_for_update(read=True, key_share=True)
+                )
+            for row in ordered:
                 await identity_lock(session, f"{self._provider}\n{row.data.id}")
+            if rows:
+                # One statement, so its trigger locks the page's accounts in id order.
                 await session.execute(
                     insert(IdentityDeletion)
                     .values(
-                        provider=self._provider,
-                        subject=row.data.id,
-                        event_id=row.id,
-                        deleted_at=row.created_at,
+                        [
+                            {
+                                "provider": self._provider,
+                                "subject": row.data.id,
+                                "event_id": row.id,
+                                "deleted_at": row.created_at,
+                            }
+                            for row in ordered
+                        ]
                     )
                     .on_conflict_do_nothing()
                 )
-            if rows:
                 # A tombstone sends no event to the runs and chats its account is on.
-                deleted = sa.select(Identity.user_id).where(
-                    Identity.provider == self._provider,
-                    Identity.subject.in_([row.data.id for row in rows]),
-                )
                 await mark_access_looks(
                     session, runs=run_parties(deleted), chats=chat_parties(deleted)
                 )
