@@ -61,3 +61,10 @@
   status: pass
   method: "Round 1: read the sentence on when a permission read waits unsent against handler() and cancel() in postgres 3.4.7's src/index.js and execute() and build() in its src/connection.js (lines 154-172, 233), and against the reworded comment in services/zero/src/permissions.ts. Nothing was run this round. The rest of the note was not re-read."
   details: "The sentence now names every case in which the client holds a connection full and says a read whose request was already answered 503 still runs later; the comment in permissions.ts no longer calls the finding invalid. No code changed."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys-round-5-follow-up"
+  at: "2026-11-29T19:19:54.231135Z"
+  kind: reread
+  status: pass
+  method: "Read the run group lists sentences on launch and on the release against store_group_keys in services/api/src/ge_api/services/run_group_keys.py (the created guard on an empty table), test_a_launch_into_an_empty_key_table_leaves_its_group_for_the_pass and the matching paragraph of run-submission.md, which already said it. Nothing was run. The rest of the note was not re-read."
+  details: "The release sentence said Zero lists groups launched since the migration; a launch writes no key into an empty table, so Zero lists no group until worker start, and the sentence now says so."
