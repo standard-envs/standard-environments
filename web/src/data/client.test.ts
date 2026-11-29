@@ -3316,6 +3316,7 @@ describe("self-hosted endpoints (ticket 144)", () => {
             quantization: "UD-IQ1_M",
             declaredQuantization: null,
             quantizationSource: null,
+            quantizationUnrecognized: false,
             trainingContextLength: 262144,
             parameterCount: 176943899520,
             sizeBytes: 74527731200,

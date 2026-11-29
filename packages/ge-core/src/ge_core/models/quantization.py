@@ -20,6 +20,14 @@ _GGUF_QUANTIZATION = re.compile(
     r"|IQ[1-4]_(?:XXS|XS|S|M|NL)|TQ[12]_0|BF16|F16|F32|MXFP4(?:_MOE)?)",
     re.IGNORECASE,
 )
+#: llama.cpp's `llama_ftype_name` prints these builds under another name, and
+#: starts a name with this prefix when it inferred the type from the tensors.
+_GUESSED_PREFIX = "(guessed) "
+_LLAMA_CPP_SPELLING = {
+    "all f32": "F32",
+    "iq3_s mix": "IQ3_M",
+    "mxfp4 moe": "MXFP4_MOE",
+}
 
 
 def short_ascii(value: object, *, lower: bool = False) -> str | None:
@@ -35,15 +43,22 @@ def short_ascii(value: object, *, lower: bool = False) -> str | None:
 
 
 def parse_quantization(value: object) -> str | None:
-    """The reviewed GGUF quantization vocabulary, upper-cased; else None."""
+    """The reviewed GGUF quantization vocabulary, upper-cased; else None.
+
+    Reads the names `llama_ftype_name` prints for a few builds, and its guess prefix."""
     value = short_ascii(value)
-    return value.upper() if value and _GGUF_QUANTIZATION.fullmatch(value) else None
+    if value is None:
+        return None
+    value = value.removeprefix(_GUESSED_PREFIX).strip()
+    value = _LLAMA_CPP_SPELLING.get(value.casefold(), value)
+    return value.upper() if _GGUF_QUANTIZATION.fullmatch(value) else None
 
 
 def stated_quantization(value: object) -> tuple[str | None, bool]:
     """The reviewed build a report states, and whether it stated one that was rejected.
 
-    A report naming nothing is `(None, False)`; one the vocabulary rejects is
-    `(None, True)`, so a caller never lets a declaration stand in for it."""
+    A report naming nothing, or only blanks, is `(None, False)`; one the vocabulary
+    rejects is `(None, True)`, so a caller never lets a declaration stand in for it."""
     build = parse_quantization(value)
-    return build, build is None and bool(value)
+    stated = bool(value.strip()) if isinstance(value, str) else bool(value)
+    return build, build is None and stated

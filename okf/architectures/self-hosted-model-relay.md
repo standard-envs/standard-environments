@@ -268,11 +268,22 @@ rows are never rewritten.
    judge certification like any served-model change. A build the server states
    and the vocabulary rejects (a catalog `ftype` or `quant`, or Studio's
    `/v1/status` `gguf_variant`) is stored as `quantization_unrecognized` with no
-   build, on every server kind: the model's effective build is unknown, the
-   owner's declaration (kept as typed) does not stand in for it, the launch is
-   refused as an unknown build and a judge certification is voided; a report that
-   states nothing leaves the mark and the stored build alone, and a recognized
-   build clears it. The worker's live status
+   build, on every server kind: the model's effective build is unknown, a
+   declaration made earlier (kept as typed) does not stand in for it, the launch,
+   the judge submission, a judge regrade and a judge certification are refused as an
+   unknown build (also for a marked row whose format is unknown, unless it is
+   positively non-GGUF), and a standing judge certification is voided when the
+   effective build or another served fact changes, on the API refresh as on the worker's. A report that
+   states nothing, or only blanks, leaves the mark and the stored build alone, and a
+   recognized build clears it. **Declare** after the server stated the build is the
+   owner's conscious override: it clears the mark so the declaration stands in, and
+   clearing a declaration leaves the mark as it is. A route edit, or a refresh that
+   finds another server kind, drops the mark as it drops a judge certification, and
+   a probe that states the same rejected build again marks the row again. llama.cpp's
+   own spellings of a build are read as it (`all F32` as `F32`, `IQ3_S mix` as
+   `IQ3_M`, `MXFP4 MoE` as `MXFP4_MOE`, a `(guessed) ` prefix dropped); the
+   endpoint read carries the mark as `quantization_unrecognized` so the web UI offers
+   Declare for it. The worker's live status
    refresh does the same when it records a new context, native context or build
    (`StudioLaneFacts.served_facts` in `ge_api/db/tables/endpoints.py`, applied by the
    worker through `EndpointModel.apply_studio_lane_status`); a lane change alone does

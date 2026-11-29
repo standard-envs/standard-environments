@@ -223,9 +223,12 @@ export function isGgufModel(model: EndpointModel): boolean {
   return false;
 }
 
-/** A GGUF build the platform will not run until its quantization is known. */
+/** A model the platform will not run until its quantization is known: a GGUF build,
+ *  or one whose server stated a build the platform rejects. */
 export function needsQuantization(model: EndpointModel): boolean {
-  return !model.quantization && isGgufModel(model);
+  return (
+    !model.quantization && (isGgufModel(model) || model.quantizationUnrecognized === true)
+  );
 }
 
 /** The endpoint and model behind a run-surface alias, when it is a Studio

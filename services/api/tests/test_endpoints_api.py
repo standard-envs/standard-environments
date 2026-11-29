@@ -2466,6 +2466,7 @@ async def test_a_failed_secret_delete_is_retried_on_the_next_mutation(
 
 from datetime import UTC, datetime, timedelta  # noqa: E402
 
+from ge_api.db.tables import EndpointModel  # noqa: E402
 from ge_api.services.endpoints import read_endpoint  # noqa: E402
 from ge_core.models.self_hosted import EndpointStatus  # noqa: E402
 
@@ -5162,3 +5163,183 @@ async def test_a_studio_build_the_vocabulary_rejects_is_unknown_not_the_declarat
     assert models[QWEN]["quantization_source"] is None
     assert models[QWEN]["declared_quantization"] == "Q4_K_M"
     assert models[QWEN]["judge_certified"] is False
+
+
+async def _marked_llama_cpp_model(
+    client, users, api_app, **overrides
+) -> tuple[str, dict]:
+    """A llama.cpp endpoint whose model's server states the build Q9_K_M, rejected."""
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    rejected = json.loads(json.dumps(LLAMA_CPP_MODELS))
+    rejected["data"][0]["meta"]["ftype"] = "Q9_K_M - 9 bpw"
+    api_app.state.endpoint_transport.routes[("GET", "/v1/models")] = (200, rejected)
+    api_app.state.endpoint_transport.routes[("GET", "/props")] = (503, {})
+    models = await _refresh_models(client, endpoint_id, as_user(users["contributor"]))
+    model = models[QWEN]
+    assert model["quantization"] is None
+    return endpoint_id, model
+
+
+async def test_a_declaration_after_the_server_stated_a_rejected_build_applies(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """The mark guards a stale declaration; one the owner makes afterwards is a
+    conscious override, so it names the build and the Declare form goes away."""
+    headers = as_user(users["contributor"])
+    endpoint_id, model = await _marked_llama_cpp_model(client, users, api_app)
+
+    declared = await client.patch(
+        f"/settings/endpoints/{endpoint_id}/models/{model['gateway_alias']}",
+        json={"declared_quantization": "Q4_K_M"},
+        headers=headers,
+    )
+
+    assert declared.status_code == 200, declared.text
+    assert declared.json()["quantization"] == "Q4_K_M"
+    assert declared.json()["quantization_source"] == "declared"
+
+
+async def test_a_declaration_made_while_marked_keeps_a_certificate_honest(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
+) -> None:
+    """The declaration changes the effective build from unknown to a named one, so a
+    certificate proven on another build is voided, as for any effective-build change."""
+    headers = as_user(users["contributor"])
+    endpoint_id, model = await _marked_llama_cpp_model(client, users, api_app)
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == model["gateway_alias"])
+        .values(judge_certified_at=datetime.now(UTC))
+    )
+    await session.commit()
+
+    declared = await client.patch(
+        f"/settings/endpoints/{endpoint_id}/models/{model['gateway_alias']}",
+        json={"declared_quantization": "Q4_K_M"},
+        headers=headers,
+    )
+
+    assert declared.json()["judge_certified"] is False
+
+
+async def test_a_route_edit_clears_the_rejected_build_mark(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
+) -> None:
+    """A new URL is a different server, so a mark its predecessor earned is dropped
+    and the owner's declaration applies again, as a judge certification is dropped."""
+    headers = as_user(users["contributor"])
+    silent = json.loads(json.dumps(LLAMA_CPP_MODELS))
+    del silent["data"][0]["meta"]["ftype"]
+    endpoint_id, model = await _marked_llama_cpp_model(client, users, api_app)
+    api_app.state.endpoint_transport.routes[("GET", "/v1/models")] = (200, silent)
+    api_app.state.endpoint_resolver = FakeResolver(
+        {"models.example.com": ("1.1.1.1",), "other.example.com": ("1.1.1.2",)}
+    )
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == model["gateway_alias"])
+        .values(declared_quantization="Q4_K_M")
+    )
+    await session.commit()
+
+    edited = await client.patch(
+        f"/settings/endpoints/{endpoint_id}",
+        json={"public_url": "https://other.example.com"},
+        headers=headers,
+    )
+
+    assert edited.status_code == 200, edited.text
+    row = await session.scalar(
+        sa.select(EndpointModel)
+        .where(EndpointModel.model_id == QWEN)
+        .execution_options(populate_existing=True)
+    )
+    assert row.quantization_unrecognized is False
+    assert row.effective_quantization == "Q4_K_M"
+
+
+async def test_a_refresh_that_finds_another_server_kind_clears_the_mark(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
+) -> None:
+    """The same model id on a different kind of server is a different report: a mark
+    the old kind earned does not carry, and a stated declaration stands again."""
+    headers = as_user(users["contributor"])
+    endpoint_id, model = await _marked_llama_cpp_model(client, users, api_app)
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == model["gateway_alias"])
+        .values(declared_quantization="Q4_K_M")
+    )
+    await session.commit()
+    silent = json.loads(json.dumps(RECORDED_STUDIO_MODELS))
+    for row in silent["data"]:
+        row.pop("quant", None)
+    api_app.state.endpoint_transport = _studio_server(silent)
+
+    models = await _refresh_models(client, endpoint_id, headers)
+
+    assert QWEN in models, models.keys()
+    row = await session.scalar(
+        sa.select(EndpointModel)
+        .where(EndpointModel.model_id == QWEN)
+        .execution_options(populate_existing=True)
+    )
+    assert row.quantization_unrecognized is False
+    assert models[QWEN]["quantization"] == "Q4_K_M"
+
+
+async def test_a_rejected_build_on_an_unchanged_effective_build_keeps_the_certificate(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """A certified model with no known build whose server states a rejected one keeps
+    its certificate: the effective build stays unknown, as on the worker's read."""
+    headers = as_user(users["contributor"])
+    plain = json.loads(json.dumps(LLAMA_CPP_MODELS))
+    plain["data"][0]["id"] = "qwen3-plain"
+    del plain["data"][0]["meta"]["ftype"]
+    api_app.state.endpoint_resolver = FakeResolver({"models.example.com": ("1.1.1.1",)})
+    api_app.state.endpoint_transport = FakeServer(
+        {**LLAMA_CPP_ROUTES, ("GET", "/v1/models"): (200, plain)}
+    )
+    created = await client.post(
+        "/settings/endpoints",
+        json={
+            "label": "Plain",
+            "access": "public_url",
+            "public_url": "https://models.example.com",
+        },
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    models = await _refresh_models(client, endpoint_id, headers)
+    alias = models["qwen3-plain"]["gateway_alias"]
+    api_app.state.judge_transport = _PassingJudge()
+    certified = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/certify-judge",
+        headers=headers,
+    )
+    assert certified.json()["judge_certified"] is True, certified.text
+
+    plain["data"][0]["quant"] = "fp16-mixed"
+    models = await _refresh_models(client, endpoint_id, headers)
+
+    assert models["qwen3-plain"]["judge_certified"] is True
+
+
+async def test_a_judge_whose_build_is_unknown_cannot_be_certified(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """A certificate proves one build, so a GGUF model whose build is unknown is
+    refused certification, as the judge catalog already leaves it out."""
+    headers = as_user(users["contributor"])
+    endpoint_id, model = await _marked_llama_cpp_model(client, users, api_app)
+    api_app.state.judge_transport = _PassingJudge()
+
+    refused = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{model['gateway_alias']}"
+        "/certify-judge",
+        headers=headers,
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "declare the build" in refused.text

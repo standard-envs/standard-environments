@@ -35,6 +35,7 @@ from ge_api.services.endpoints import (
     detach_stale_deployments,
     edit_still_current,
     effective_status,
+    gguf_format,
     list_endpoints,
     read_endpoint,
     refresh_endpoint,
@@ -95,6 +96,9 @@ def _model_read(model: EndpointModel, endpoint: ModelEndpoint) -> EndpointModelR
             else "declared"
             if model.declared_quantization and not model.quantization_unrecognized
             else None
+        ),
+        quantization_unrecognized=(
+            model.quantization_unrecognized and gguf_format(model) is not False
         ),
         training_context_length=model.training_context_length,
         parameter_count=model.parameter_count,

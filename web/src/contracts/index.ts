@@ -314,6 +314,8 @@ export interface EndpointModel {
   readonly quantization: string | null;
   readonly declaredQuantization: string | null;
   readonly quantizationSource: "probed" | "declared" | null;
+  /** The server stated a build the platform rejects; the owner declares the real one. */
+  readonly quantizationUnrecognized?: boolean;
   readonly trainingContextLength: number | null;
   readonly parameterCount: number | null;
   readonly sizeBytes: number | null;

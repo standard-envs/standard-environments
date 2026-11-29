@@ -992,7 +992,7 @@ def _platform_gateway_intent(
             if facts[model].requires_quantization:
                 raise JobSubmissionRefused(
                     "self-hosted GGUF model quantization is unknown; "
-                    "refresh the endpoint"
+                    "refresh the endpoint or declare it"
                 )
             if facts[model].copied_over_budget:
                 raise JobSubmissionRefused(OVER_COPIED_BUDGET_REFUSAL)
@@ -1103,6 +1103,11 @@ def _gateway_judge_intent(
     if not judge_facts.judge_certified:
         raise JobSubmissionRefused(
             "self-hosted judge model is not certified; run certify-judge first"
+        )
+    if judge_facts.requires_quantization:
+        raise JobSubmissionRefused(
+            "self-hosted GGUF judge quantization is unknown; "
+            "refresh the endpoint or declare it"
         )
     if judge_facts.copied_over_budget:
         raise JobSubmissionRefused(OVER_COPIED_BUDGET_REFUSAL)

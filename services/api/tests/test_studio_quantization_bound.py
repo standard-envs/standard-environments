@@ -70,9 +70,8 @@ def test_a_stated_build_the_vocabulary_rejects_voids_the_judge_certification() -
 
 
 def test_a_rejected_stated_build_is_not_replaced_by_the_declaration() -> None:
-    """The server stated a build the vocabulary rejects: the owner's declaration of the
-    old build does not stand in, so the effective build is unknown and the
-    certificate is voided."""
+    """A rejected stated build leaves the effective build unknown, whatever was declared
+    before, and voids the certificate."""
     row = _row("Q4_K_M")
     row.declared_quantization = "Q4_K_M"
     row.judge_certified_at = datetime.now(UTC)

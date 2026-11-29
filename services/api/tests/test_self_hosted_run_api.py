@@ -2999,3 +2999,58 @@ async def test_route_admission_refuses_a_judge_marked_over_the_copied_budget(
     )
 
     assert refusal == OVER_COPIED_BUDGET_REFUSAL
+
+
+async def test_a_launch_is_refused_on_a_judge_whose_build_is_unknown(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """A GGUF judge with no known build would grade on an unpinned one, so a launch
+    naming it is refused even when its certificate was proven earlier."""
+    alias, judge = await _agent_and_judge_aliases(client, api_app)
+    await _mark_judge(session, judge, model_format="gguf", quantization=None)
+
+    refused = await _launch_with_judge(client, task, alias, judge)
+
+    assert refused.status_code == 409, refused.text
+    assert "judge quantization is unknown" in refused.text
+
+
+async def test_a_regrade_onto_a_judge_whose_build_is_unknown_is_refused(
+    client: httpx.AsyncClient, session, task, api_app, wired
+) -> None:
+    """The judge-only route would freeze no build for the judge it names."""
+    from ge_api.services.jobs import JobSubmissionRefused, _regrade_judge_route
+
+    _, judge = await _agent_and_judge_aliases(client, api_app)
+    await _mark_judge(session, judge, model_format="gguf", quantization=None)
+
+    with pytest.raises(JobSubmissionRefused, match="judge quantization is unknown"):
+        await _regrade_judge_route(
+            session,
+            None,
+            wired,
+            uuid4(),
+            user_id="dev-contributor",
+            judge_selector=f"openai/{judge}",
+            may_spend_owner_keys=False,
+        )
+
+
+async def test_a_launch_is_refused_on_a_marked_model_whose_format_is_unknown(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """Neither the format nor the id says GGUF, but the server stated a build that
+    was rejected: the run would record no build, so the launch is refused."""
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == alias)
+        .values(model_format=None, quantization=None, quantization_unrecognized=True)
+    )
+    await session.commit()
+
+    refused = await _launch(client, task, alias)
+
+    assert refused.status_code == 409, refused.text
+    assert "quantization is unknown" in refused.text

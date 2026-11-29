@@ -1073,6 +1073,11 @@ def _openai_row(**fields: Any) -> bytes:
         ({"quant": "Q9_K_M"}, None, True),
         ({"ftype": "Q9_K_M - 9 bpw", "quant": "q4_k_m"}, "Q4_K_M", False),
         ({"ftype": "Q4_K_M - 4.8 bpw"}, "Q4_K_M", False),
+        ({"ftype": "all F32"}, "F32", False),
+        ({"ftype": "IQ3_S mix - 3.66 bpw"}, "IQ3_M", False),
+        ({"ftype": "MXFP4 MoE"}, "MXFP4_MOE", False),
+        ({"ftype": "unknown, may not work"}, None, True),
+        ({"ftype": "  ", "quant": "  "}, None, False),
         ({"ftype": "", "quant": None}, None, False),
         ({}, None, False),
     ],
@@ -1104,3 +1109,15 @@ def test_studio_status_states_the_active_build_over_the_catalog(
 
     assert model.quantization == build
     assert model.quantization_unrecognized is unrecognized
+
+
+@pytest.mark.parametrize(
+    ("stated", "build"),
+    [("all F32", "F32"), ("(guessed) all F32", "F32"), ("Q4_K_M", "Q4_K_M")],
+)
+def test_the_spellings_llama_cpp_prints_for_a_build_parse_to_it(
+    stated: str, build: str
+) -> None:
+    """`llama_ftype_name` prints `all F32` for F32 and prefixes `(guessed) ` when the
+    type was inferred from the tensors, so the vocabulary reads both as the build."""
+    assert parse_quantization(stated) == build

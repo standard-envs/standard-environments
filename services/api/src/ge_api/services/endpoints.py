@@ -717,6 +717,7 @@ async def update_endpoint(
         # A new URL or token is a different server; a judge certified against
         # the old route must not keep grading through the new one.
         for model in endpoint.models:
+            model.quantization_unrecognized = False
             if model.judge_certified_at is not None:
                 model.judge_certified_at = None
                 model.judge_certification_reason = (
@@ -1270,6 +1271,8 @@ async def refresh_endpoint(
         endpoint.status = EndpointStatus.CONNECTED
         endpoint.relay_lapsed_at = None
         endpoint.last_seen_at = now
+    # A mark a different kind of server earned says nothing about this one's report.
+    kind_changed = endpoint.server_kind not in (None, result.server_kind)
     endpoint.server_kind = result.server_kind
     endpoint.anthropic_dialect = result.anthropic_dialect
     existing = {model.model_id: model for model in endpoint.models}
@@ -1350,7 +1353,9 @@ async def refresh_endpoint(
         quantization = probed.quantization or row.quantization
         # A stated build the vocabulary rejects is unknown; none stated leaves both.
         unrecognized = probed.quantization_unrecognized or (
-            row.quantization_unrecognized and probed.quantization is None
+            row.quantization_unrecognized
+            and not kind_changed
+            and probed.quantization is None
         )
         if probed.quantization_unrecognized:
             quantization = None
@@ -1391,7 +1396,6 @@ async def refresh_endpoint(
             context_length,
             model_format,
             quantization,
-            unrecognized,
             training_context_length,
             parameter_count,
             size_bytes,
@@ -1409,7 +1413,6 @@ async def refresh_endpoint(
             row.context_length,
             row.model_format,
             row.quantization,
-            row.quantization_unrecognized,
             row.training_context_length,
             row.parameter_count,
             row.size_bytes,
@@ -1417,11 +1420,6 @@ async def refresh_endpoint(
             row.speculative_decoding,
             row.server_build,
         )
-        if row.judge_certified_at is not None and (
-            row.disappeared_at is not None or facts != served_before
-        ):
-            row.judge_certified_at = None
-            row.judge_certification_reason = "the served model changed; certify again"
         # A newly stated switch re-registers the entry with its explicit value; the
         # model serves as before, so it does not undo a judge certification.
         if (
@@ -1444,6 +1442,14 @@ async def refresh_endpoint(
         row.model_format = model_format
         row.quantization = quantization
         row.quantization_unrecognized = unrecognized
+        # A certificate proves the effective build, so only a change in it voids one.
+        if row.judge_certified_at is not None and (
+            row.disappeared_at is not None
+            or facts != served_before
+            or row.effective_quantization != quant_before
+        ):
+            row.judge_certified_at = None
+            row.judge_certification_reason = "the served model changed; certify again"
         row.training_context_length = training_context_length
         row.parameter_count = parameter_count
         row.size_bytes = size_bytes
@@ -1622,6 +1628,8 @@ async def certify_endpoint_judge(
     )
     if row is None or row.disappeared_at is not None:
         raise EndpointNotFound(gateway_alias_value)
+    if (unknown_build := model_reproducibility_refusal(row)) is not None:
+        raise EndpointRefused(unknown_build)
     if proxy is None:
         raise EndpointRefused("the platform LiteLLM gateway is not configured")
     grant = await proxy.mint_scoped_key(
@@ -1722,8 +1730,17 @@ def gguf_format(model: EndpointModel) -> bool | None:
 
 
 def model_reproducibility_refusal(model: EndpointModel) -> str | None:
-    """Require exact quantization for GGUF models before execution."""
-    if gguf_format(model) is True and not model.effective_quantization:
+    """Require exact quantization for GGUF models before execution; a server-stated
+    build the vocabulary rejected also binds a model not known to be another format."""
+    fmt = gguf_format(model)
+    if model.effective_quantization:
+        return None
+    if model.quantization_unrecognized and fmt is not False:
+        return (
+            "the server stated a GGUF build this platform does not recognize; "
+            "declare the build it serves before running"
+        )
+    if fmt is True:
         return (
             "GGUF model quantization is unknown; refresh the endpoint or declare "
             "it before running"
@@ -1767,6 +1784,9 @@ async def declare_model_quantization(
             )
     before = row.effective_quantization
     row.declared_quantization = declared
+    if declared is not None:
+        # The owner's word after the server's report is a conscious override.
+        row.quantization_unrecognized = False
     if row.judge_certified_at is not None and row.effective_quantization != before:
         row.judge_certified_at = None
         row.judge_certification_reason = "the served model changed; certify again"
@@ -2105,7 +2125,10 @@ async def self_hosted_route_refusal(
             "self-hosted model is no longer served by one of your connected endpoints"
         )
     if is_self_hosted_alias(model) and facts[model].requires_quantization:
-        return "self-hosted GGUF model quantization is unknown; refresh the endpoint"
+        return (
+            "self-hosted GGUF model quantization is unknown; "
+            "refresh the endpoint or declare it"
+        )
     if is_self_hosted_alias(model) and facts[model].copied_over_budget:
         return OVER_COPIED_BUDGET_REFUSAL
     if (
@@ -2124,7 +2147,8 @@ async def self_hosted_route_refusal(
             )
         if facts[judge_model].requires_quantization:
             return (
-                "self-hosted GGUF judge quantization is unknown; refresh the endpoint"
+                "self-hosted GGUF judge quantization is unknown; "
+                "refresh the endpoint or declare it"
             )
         if not facts[judge_model].judge_certified:
             return (
