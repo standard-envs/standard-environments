@@ -306,7 +306,8 @@ every writer (worker, API, Temporal activities) is covered without being edited.
 table is one more registry row. A purge or owned-run delete stamps `job_submissions.purged_at`,
 which is watched, so open run lists drop the row at its commit. An owner's sampling or quantization
 edit (`sampling_*`, `quantization`, `declared_quantization` on `endpoint_models`) is watched
-too, so another tab's endpoint list re-reads it. A job's group is found through `run_group_jobs`
+too, so another tab's endpoint list re-reads it, as is `quantization_unrecognized`, which a
+worker's status read can flip alone (migration `20261129_watch_unrecognized_quantization`). A job's group is found through `run_group_jobs`
 or, for a retried slot, through `run_group_attempt_executions` (the replacement job has no
 `run_group_jobs` row), so a retry's job, trial and grade writes wake its group too. A
 cancel, pause, resume or reopen writes a watched `run_groups` column (`cancel_requested_at`,

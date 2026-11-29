@@ -96,6 +96,7 @@ from ge_api.services.credentials import (
 from ge_api.services.endpoints import (
     OVER_COPIED_BUDGET_REFUSAL,
     SelfHostedAliasFacts,
+    judge_admission_refusal,
     judge_sampling,
     owned_alias_facts,
     self_hosted_route_refusal,
@@ -992,7 +993,7 @@ def _platform_gateway_intent(
             if facts[model].requires_quantization:
                 raise JobSubmissionRefused(
                     "self-hosted GGUF model quantization is unknown; "
-                    "refresh the endpoint"
+                    "refresh the endpoint or declare it"
                 )
             if facts[model].copied_over_budget:
                 raise JobSubmissionRefused(OVER_COPIED_BUDGET_REFUSAL)
@@ -1100,10 +1101,8 @@ def _gateway_judge_intent(
         raise JobSubmissionRefused(
             "self-hosted judge is not served by one of your connected endpoints"
         )
-    if not judge_facts.judge_certified:
-        raise JobSubmissionRefused(
-            "self-hosted judge model is not certified; run certify-judge first"
-        )
+    if (refusal := judge_admission_refusal(judge_facts)) is not None:
+        raise JobSubmissionRefused(refusal)
     if not judge_facts.has_lanes and not judge_facts.worker_loadable:
         raise JobSubmissionRefused(
             f"load the judge model on {judge_facts.endpoint_label} before launching"

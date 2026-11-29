@@ -29,6 +29,7 @@ import ge_api.services.task_share_invalidation as invalidation_module
 from ge_api.db.tables import (
     AnalyzeGroupStats,
     CustomBenchmark,
+    EndpointModel,
     JobSubmission,
     ModelEndpoint,
     RelaySlot,
@@ -52,7 +53,12 @@ from ge_api.services.run_list_rows import RUN_LIST_SUBJECT, store_runs
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.testing import seed_dev_users
 from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
+from ge_core.models.self_hosted import (
+    EndpointAccess,
+    EndpointStatus,
+    ServerKind,
+    gateway_alias,
+)
 from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
 from ge_worker.schedules import housekeeping
@@ -1400,3 +1406,41 @@ async def test_a_platform_listing_refresh_wakes_every_viewers_pickers(
         assert viewer is not None
         allowed = await readable_subjects(session, viewer, ["platform_models"])
         assert allowed == {"platform_models"}, who
+
+
+async def test_an_unrecognized_build_mark_wakes_the_endpoint_list(
+    isolated_engine,
+) -> None:
+    """The worker's status read can flip only the mark; the list must hear it."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.flush()
+        endpoint = ModelEndpoint(
+            user_id="owner",
+            label="studio-mark",
+            access=EndpointAccess.PUBLIC_URL,
+            public_url="https://studio.example.com",
+            status=EndpointStatus.CONNECTED,
+            server_kind=ServerKind.UNSLOTH_STUDIO,
+        )
+        seed.add(endpoint)
+        await seed.flush()
+        seed.add(
+            EndpointModel(
+                endpoint_id=endpoint.endpoint_id,
+                model_id="m",
+                display_name="m",
+                gateway_alias=(alias := gateway_alias(endpoint.endpoint_id, "m", None)),
+                seen_at=datetime.now(UTC),
+                declared_quantization="Q4_K_M",
+            )
+        )
+        await seed.commit()
+    async with _heard(isolated_engine) as heard, factory() as writer:
+        await writer.execute(
+            sa.update(EndpointModel)
+            .where(EndpointModel.gateway_alias == alias)
+            .values(quantization_unrecognized=True)
+        )
+        assert await _sent(writer, heard) == ["endpoints:owner"]

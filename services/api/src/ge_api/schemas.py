@@ -3598,6 +3598,8 @@ class EndpointModelRead(BaseModel):
     quantization: str | None
     declared_quantization: str | None = None
     quantization_source: Literal["probed", "declared"] | None = None
+    #: The server stated a build the platform rejects: declare the build it serves.
+    quantization_unrecognized: bool = False
     training_context_length: int | None
     parameter_count: int | None
     size_bytes: int | None

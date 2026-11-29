@@ -3276,6 +3276,21 @@ describe("self-hosted endpoints (ticket 144)", () => {
     };
   }
 
+  it("keeps a model's rejected-build mark from the wire", async () => {
+    const [first] = endpointWire().models;
+    const wire = endpointWire({
+      models: [{ ...first, quantization: null, quantization_unrecognized: true }],
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response(JSON.stringify([wire]), { status: 200 })),
+    );
+
+    const [endpoint] = await client.fetchEndpoints();
+
+    expect(endpoint.models[0].quantizationUnrecognized).toBe(true);
+  });
+
   it("lists the caller's servers and drops disappeared models", async () => {
     const fetch = vi
       .fn()
@@ -3316,6 +3331,7 @@ describe("self-hosted endpoints (ticket 144)", () => {
             quantization: "UD-IQ1_M",
             declaredQuantization: null,
             quantizationSource: null,
+            quantizationUnrecognized: false,
             trainingContextLength: 262144,
             parameterCount: 176943899520,
             sizeBytes: 74527731200,

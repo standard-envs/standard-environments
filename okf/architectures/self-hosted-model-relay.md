@@ -137,7 +137,8 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
   `context_length`, `loaded`, `requested_load_options` (the explicit Studio load
   preference, retained on failure separately from observed facts; a validated
   upstream request document replayed whole, never queried into by SQL),
-  `model_format`, `quantization`, `declared_quantization` (owner-typed when
+  `model_format`, `quantization`, `quantization_unrecognized` (the server stated a
+  build the vocabulary rejects; the effective build is then unknown), `declared_quantization` (owner-typed when
   the server advertises none; a probed value wins; runs pin the effective
   one), `sampling_temperature`, `sampling_top_p`, `sampling_top_k` (the owner's
   sampling, null for the server's default; see Sampling per model),
@@ -264,7 +265,40 @@ rows are never rewritten.
    the same GGUF vocabulary the probe accepts, is refused (409) when the row
    is positively non-GGUF (`mlx`/`safetensors` format or id), a later probed
    value replaces it, and changing the effective quantization revokes the
-   judge certification like any served-model change. The worker's live status
+   judge certification like any served-model change. A build the server states
+   and the vocabulary rejects (a catalog `ftype` or `quant`, or Studio's
+   `/v1/status` `gguf_variant`) is stored as `quantization_unrecognized` with no
+   build, on every server kind: the model's effective build is unknown, a
+   declaration made earlier (kept as typed) does not stand in for it, the launch,
+   the judge submission, a judge regrade and a judge certification are refused as an
+   unknown build (also for a marked row whose format is unknown, unless it is
+   positively non-GGUF), and a standing judge certification is voided when the
+   effective build, the refusal mark or another served fact changes, on the API refresh
+   as on the worker's (`served_facts` compares the effective build and the mark, never the
+   raw reported build, so a server starting to report the build the owner declared keeps
+   the certificate, while a model left unknown that becomes refused loses it). A report that
+   states nothing, or only blanks (a `gguf_variant` empty after stripping included), leaves
+   the mark and the stored build alone, and a
+   recognized build clears it. **Declare** after the server stated the build is the
+   owner's conscious override: it clears the mark so the declaration stands in, and
+   clearing a declaration while the row holds a rejected digest marks it again. A route edit drops the mark and every judge certification; a refresh that
+   finds another server kind drops the mark on every stored model, those the new server
+   no longer lists included, but voids a certification only when that model's served
+   facts, effective build or mark change, because llama.cpp reads as
+   `openai_compatible` while its `/props` is down, and
+   the row keeps `rejected_quantization_digest`, the SHA-256 of the rejected text
+   (fixed size whatever the server sends, a recognized build clears it, a silent report
+   leaves it): a rejected report with the same digest on a row declared since leaves the
+   override standing, one with a different digest marks the row again and voids the
+   override and the certificate, on the refresh and the Studio merge alike; when a catalog
+   states both a rejected `ftype` and a rejected `quant` the digest covers both, so a
+   change in either marks again, and a recognized `/props` folder name never clears a
+   rejected catalog build
+   (`rejection_state` in `ge_core/models/quantization.py`). llama.cpp's
+   own spellings of a build are read as it (`all F32` as `F32`, `IQ3_S mix` as
+   `IQ3_M`, `MXFP4 MoE` as `MXFP4_MOE`, a `(guessed) ` prefix dropped); the
+   endpoint read carries the mark as `quantization_unrecognized` so the web UI offers
+   Declare for it. The worker's live status
    refresh does the same when it records a new context, native context or build
    (`StudioLaneFacts.served_facts` in `ge_api/db/tables/endpoints.py`, applied by the
    worker through `EndpointModel.apply_studio_lane_status`); a lane change alone does
@@ -427,9 +461,10 @@ rows are never rewritten.
    Studio's own UI is judged the same; the live refresh also persists the
    active context length, native context length and `gguf_variant` into the model row, so a Studio-side
    reload to another build is visible; a stated `gguf_variant` outside the reviewed GGUF
-   vocabulary is stored as an unknown build (null), as the probe stores it, so admission
-   refuses the model and a judge certification is voided, while a status naming no build
-   keeps the stored one (Codex review, 2026-11-28; `ge_core/models/quantization.py`). A changed quantization, changed sampling
+   vocabulary is stored as an unknown build (null) with `quantization_unrecognized` set,
+   as the probe stores it (see Declare), so admission refuses the model and a judge
+   certification is voided, while a status naming no build keeps the stored one
+   (Codex review, 2026-11-28; `ge_core/models/quantization.py`). A changed quantization, changed sampling
    or a cleared judge certification fails the job, non-retryable, naming the
    alias and both values. A failed load's task keeps its endpoint exclusive
    until its flag clear has landed (`begin_load`). The worker (`ge_worker/studio_admission.py`)
@@ -796,8 +831,13 @@ every job route copies them) is listed with its build; the probe clears its sett
 style, efforts and default effort and marks the row (`copied_over_budget`), and a
 launch on it is refused (`OVER_COPIED_BUDGET_REFUSAL`) until a refresh finds it within
 the budget, so no run records stale smaller settings. A row stored before the budget
-and over it is refused the same way (`_alias_facts`). Only Studio reports settings,
-so a refresh that finds the endpoint under another kind clears the row's settings
+and over it is refused the same way (`_alias_facts`). A judge carries the mark too:
+`_gateway_judge_intent` refuses a marked judge at submission and on a regrade
+switch, and `self_hosted_route_refusal`, which retry and the worker's Studio
+admission share, refuses one beside an in-budget model; both ask the one pure
+`judge_admission_refusal` (certified, then a known build, then the budget), so the order
+and messages match. Only Studio reports settings, so a refresh that finds the endpoint
+under another kind clears the row's settings
 and mark, since no later probe could replace them; the worker's status read
 (`studio_control.status`) still treats an over-budget report as unusable. The
 columns sit outside the served facts, so a changed setting neither re-registers

@@ -12160,6 +12160,11 @@
             ],
             "title": "Quantization Source"
           },
+          "quantization_unrecognized": {
+            "default": false,
+            "title": "Quantization Unrecognized",
+            "type": "boolean"
+          },
           "reasoning_efforts": {
             "anyOf": [
               {

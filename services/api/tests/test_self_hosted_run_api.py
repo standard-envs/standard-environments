@@ -1635,7 +1635,7 @@ async def test_retries_refuse_a_judge_alias_that_lost_its_certification(
 
     refused = await client.post(f"/jobs/{source.job_id}/retry-agent", headers=headers)
     assert refused.status_code == 409, refused.text
-    assert "no longer certified" in refused.text
+    assert "not certified" in refused.text
 
 
 def test_liveness_is_heartbeat_for_relay_and_probe_age_for_public() -> None:
@@ -1954,7 +1954,7 @@ async def test_grading_retry_refuses_a_judge_alias_that_lost_its_certification(
         f"/trials/{trial.trial_id}/retry-grading", headers=headers
     )
     assert refused.status_code == 409, refused.text
-    assert "no longer certified" in refused.text
+    assert "not certified" in refused.text
     assert (
         await session.scalar(
             sa.select(sa.func.count())

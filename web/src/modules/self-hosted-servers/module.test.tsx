@@ -633,6 +633,27 @@ describe("declared quantization and server kinds", () => {
     );
   });
 
+  it("offers the Declare form for a model whose server stated a rejected build", async () => {
+    const user = userEvent.setup();
+    renderModule([
+      endpoint({
+        models: [
+          ggufModel({
+            modelId: "qwen3",
+            displayName: "qwen3",
+            modelFormat: null,
+            quantizationUnrecognized: true,
+          }),
+        ],
+      }),
+    ]);
+    await user.click(screen.getByRole("button", { name: "Models" }));
+    expect(screen.getByText("quantization required to run")).toBeInTheDocument();
+    expect(
+      screen.getByRole("form", { name: "Declare quantization for qwen3" }),
+    ).toBeInTheDocument();
+  });
+
   it("shows a declared quantization as such and offers to clear it", async () => {
     const user = userEvent.setup();
     const { declare } = renderModule([
