@@ -22,6 +22,7 @@ from test_custom_benchmark_rounds_api import (
 from test_shared_job_walk_up import _lineage, _walked
 
 from ge_api.db.tables import (
+    CustomBenchmarkTask,
     DraftRevision,
     DraftRevisionRun,
     JobSubmission,
@@ -32,6 +33,8 @@ from ge_api.db.tables import (
     Task,
     TaskDraft,
     TaskShare,
+    Trial,
+    User,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.db.tables.task_run_returns import TaskRunReturn
@@ -299,7 +302,7 @@ async def _draft_slot_run(session, run, group: RunGroup, task: Task) -> None:
 
 async def _grant_state(session, benchmark, successor, state: str) -> None:
     """Move the shared benchmark into *state*: viewed, withdrawn, published (then
-    archived or deleting, as archive and delete stamp it), or successor readable."""
+    archived or deleting), or its successor task shared with the grantee or a member."""
     closed = ("published, archived", "published, deleting")
     if state in ("withdrawn", "published", *closed):
         await session.execute(
@@ -324,6 +327,26 @@ async def _grant_state(session, benchmark, successor, state: str) -> None:
                 can_edit=False,
             )
         )
+    if state == "another's successor in benchmark":
+        # A member the owner did not write, run by its author: the owner holds the
+        # benchmark's keys with no grant row, so only a grantee reads this version.
+        successor.contributor_id = ADMIN
+        for table in (JobSubmission, Trial):
+            await session.execute(
+                sa.update(table)
+                .where(table.task_id == successor.task_id)
+                .values(submitted_by=ADMIN)
+            )
+    if state.endswith("successor in benchmark"):
+        # As saving the benchmark on the task's newer version writes its member row.
+        session.add(
+            CustomBenchmarkTask(
+                benchmark_id=benchmark.benchmark_id,
+                ordinal=0,
+                task_id=successor.task_id,
+                task_digest=successor.digest,
+            )
+        )
     await session.flush()
 
 
@@ -341,6 +364,8 @@ STATES = [
     "published, archived",
     "published, deleting",
     "successor readable",
+    "successor in benchmark",
+    "another's successor in benchmark",
 ]
 
 
@@ -359,6 +384,75 @@ async def test_audience_keys_name_the_runs_the_old_predicate_named(
     assert (
         await _visible(session, jobs, keyed_runs_visible(principal, keys)) == expected
     )
+
+
+#: The viewers with an account row, so a stored list.
+STORED = ["benchmark owner", "benchmark grantee", "published-benchmark reader"]
+#: Per reader and state, the runs no stored key names and the live check lends: the
+#: reader reaches the later version's task by a grant of it or of its private benchmark.
+_CROSSED = {"changed version", "under changed version", "retry of legacy parent"}
+LIVE_ONLY = {
+    ("benchmark grantee", "successor readable"): _CROSSED,
+    ("benchmark grantee", "successor in benchmark"): _CROSSED,
+    ("benchmark grantee", "another's successor in benchmark"): _CROSSED,
+}
+
+
+@pytest.mark.parametrize("state", STATES)
+@pytest.mark.parametrize("viewer", [*STORED, "operator"])
+async def test_a_stored_list_alone_names_the_runs_the_old_predicate_named(
+    session, users, viewer, state
+):
+    """An account's `users.permissions`, with no read-time step, match the runs the old
+    predicate named, less the runs only the live per-reader check lends."""
+    jobs, benchmark, successor = await _corpus(session)
+    await _grant_state(session, benchmark, successor, state)
+    principal = VIEWERS[viewer]
+    expected = await _visible(session, jobs, _old_job_visible_to(principal))
+    held = await session.scalar(
+        sa.select(User.permissions).where(User.user_id == principal.user_id)
+    )
+    keys = run_audience_keys()
+    keyed = await _visible(
+        session,
+        jobs,
+        JobSubmission.job_id.in_(sa.select(keys.c.job_id).where(keys.c.key.in_(held))),
+    )
+    assert keyed <= expected
+    assert expected - keyed == LIVE_ONLY.get((viewer, state), set())
+
+
+@pytest.mark.parametrize("route", ["private member", "published member", "listed"])
+async def test_a_share_crosses_to_a_version_only_when_every_account_reads_it(
+    session, users, route
+):
+    """A run on a later version of a shared run's task takes the benchmark's keys when
+    every account reads that version (a published member, a listing), and else none."""
+    jobs, benchmark, successor = await _corpus(session)
+    await _grant_state(session, benchmark, successor, "successor readable")
+    crossing = [
+        jobs[name].job_id for name in ("changed version", "retry of legacy parent")
+    ]
+    keys = run_audience_keys()
+    read = sa.select(keys.c.job_id, keys.c.key).where(
+        keys.c.job_id.in_(crossing), keys.c.key.like("bench%")
+    )
+    assert (await session.execute(read)).all() == []
+
+    expected = set()
+    if route == "listed":
+        successor.visibility = TaskVisibility.LISTED
+        successor.state = ReviewState.ACCEPTED
+        await session.flush()
+        expected = {f"bench:{benchmark.benchmark_id}"}
+    else:
+        await _grant_state(session, benchmark, successor, "successor in benchmark")
+    if route == "published member":
+        await _grant_state(session, benchmark, successor, "published")
+        expected = {f"bench:{benchmark.benchmark_id}", "bench:open"}
+    assert set((await session.execute(read)).tuples()) == {
+        (job_id, key) for job_id in crossing for key in expected
+    }
 
 
 SEEN = {

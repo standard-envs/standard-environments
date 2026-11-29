@@ -32,7 +32,12 @@ PROVIDER = "permissions-provider"
 
 def _account_keys(user_id: str) -> list[str]:
     """What a signed-in account with no benchmark holds."""
-    return ["audience:public", "audience:signed_in", f"user:{user_id}"]
+    return [
+        "audience:public",
+        "audience:signed_in",
+        f"user:{user_id}",
+        "bench:open",
+    ]
 
 
 async def _accounts(session: AsyncSession) -> None:
@@ -158,7 +163,7 @@ async def test_an_operator_holds_the_evidence_audience_and_no_benchmark_key(
         "audience:evidence",
         f"user:{OWNER}",
     ]
-    assert f"bench:{benchmark}" in contributor
+    assert {"bench:open", f"bench:{benchmark}"} <= set(contributor)
     assert (await _held(session, OWNER))[0] == contributor
 
 
@@ -327,8 +332,9 @@ async def test_a_reader_with_no_account_holds_its_audiences_and_its_own_key(
     session,
 ) -> None:
     """The public listing's reader is stored nowhere and reads as a signed-in
-    stranger."""
-    assert await viewer_run_keys(session, STRANGER) == _account_keys(STRANGER.user_id)
+    stranger, less the open key no reader matches by yet."""
+    held = await viewer_run_keys(session, STRANGER)
+    assert [*held, "bench:open"] == _account_keys(STRANGER.user_id)
 
 
 @pytest.mark.parametrize("closed", ["deactivated", "tombstoned"])

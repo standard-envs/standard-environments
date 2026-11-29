@@ -3,7 +3,7 @@ account's list and the triggers that rewrite it in the writer's own transaction.
 
 from __future__ import annotations
 
-from ge_api.services.run_visibility import audience_keys
+from ge_api.services.run_visibility import OPEN_BENCHMARK_KEY, audience_keys
 from ge_core.ports.identity import ADMIN_ROLES, Principal, Role
 
 #: Each table whose write changes an account's keys: the accounts a row `r` names, and
@@ -26,8 +26,8 @@ _OLD, _NEW = "user_permissions_old_rows", "user_permissions_new_rows"
 
 
 def _keys_sql() -> str:
-    """The function that builds one account's keys as `viewer_run_keys` built them,
-    less the published benchmarks: nothing for an account that cannot sign in."""
+    """The function that builds one account's keys, the stored list `viewer_run_keys`
+    reads: nothing for an account that cannot sign in."""
     audiences = "\n".join(
         f"            WHEN '{role.value}' THEN ARRAY["
         + ", ".join(
@@ -50,6 +50,7 @@ LANGUAGE sql STABLE AS $$
             END
             || ('user:' || u.user_id)
             || CASE WHEN u.role IN ({operators}) THEN ARRAY[]::text[] ELSE
+                ARRAY['{OPEN_BENCHMARK_KEY}'] ||
                 ARRAY(SELECT 'bench_owner:' || b.benchmark_id FROM custom_benchmarks b
                     WHERE b.owner_id = u.user_id ORDER BY 1)
                 || ARRAY(SELECT 'bench:' || held.benchmark_id FROM (
@@ -66,7 +67,7 @@ $$"""
 #: Rewrites the named accounts' keys and adds one to each changed list's generation,
 #: locking the rows first in id order so its snapshot holds grants committed meanwhile.
 # Review (Codex security #2983, rewrite the changed key only) invalid: PostgreSQL writes
-# a changed array whole either way, and one create measured 84 ms at 10,000 owned
+# a changed array whole either way, and one create measured 47 ms at 10,000 owned
 # benchmarks (0.72 MB), where each read cost 38 ms before the list was stored; a cap on
 # benchmarks per account needs a measured incident (Code rule 12).
 _REFRESH = """CREATE FUNCTION refresh_user_permissions(targets text[]) RETURNS void
@@ -77,10 +78,12 @@ BEGIN
     END IF;
     PERFORM 1 FROM users WHERE user_id = ANY(targets)
         ORDER BY user_id FOR NO KEY UPDATE;
-    UPDATE users SET permissions = user_permission_keys(user_id),
-        permissions_generation = permissions_generation + 1
-    WHERE user_id = ANY(targets)
-        AND permissions IS DISTINCT FROM user_permission_keys(user_id);
+    -- OFFSET 0 keeps the subquery whole, so each account's keys are built once.
+    UPDATE users u SET permissions = built.keys,
+        permissions_generation = u.permissions_generation + 1
+    FROM (SELECT user_id, user_permission_keys(user_id) AS keys FROM users
+        WHERE user_id = ANY(targets) OFFSET 0) built
+    WHERE u.user_id = built.user_id AND u.permissions IS DISTINCT FROM built.keys;
 END;
 $$"""
 

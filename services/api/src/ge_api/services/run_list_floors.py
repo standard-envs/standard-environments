@@ -13,6 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import RunListFloor, RunListKey, RunListPart, RunListRow
+from ge_api.services.run_visibility import OPEN_BENCHMARK_KEY
 
 #: Keys `_keys` adds to filter a list by source or family; no viewer holds one.
 FILTER_KEYS = ("dataset:", "cb:", "family:")
@@ -29,8 +30,8 @@ def job_ids_bound(job_ids: Iterable[UUID]) -> sa.ColumnElement[Any]:
 async def _shown(
     session: AsyncSession, job_ids: Collection[UUID]
 ) -> dict[UUID, set[tuple[str, ...]]]:
-    """What each stored row of *job_ids* shows: its viewer keys (not `FILTER_KEYS`),
-    the trials whose reward its row and parts hold, and where its preference sits."""
+    """What each stored row of *job_ids* shows, as `(kind, key, value)`: viewer keys
+    (not `FILTER_KEYS`), rewards its row and parts hold, and its preference's place."""
     bound = RunListRow.job_id == job_ids_bound(job_ids)
     rewards = sa.func.jsonb_object_keys(RunListRow.row["trial_rewards"])
     part_rewards = sa.func.jsonb_object_keys(RunListPart.body["trial_rewards"])
@@ -38,15 +39,16 @@ async def _shown(
         RunListPart.job_id == RunListRow.job_id,
         RunListPart.body.has_key("human_preference"),
     )
+    none = sa.literal("")
     queries: list[sa.Select[Any]] = [
-        sa.select(RunListKey.job_id, sa.literal("key"), RunListKey.key).where(
+        sa.select(RunListKey.job_id, sa.literal("key"), RunListKey.key, none).where(
             RunListKey.job_id == job_ids_bound(job_ids),
             ~sa.or_(*(RunListKey.key.startswith(key) for key in FILTER_KEYS)),
         ),
-        sa.select(RunListRow.job_id, sa.literal("reward"), rewards).where(bound),
+        sa.select(RunListRow.job_id, sa.literal("reward"), none, rewards).where(bound),
         # A part holding a preference replaces the row's, as a regrade's does once its
         # source is hidden, so that swap drops this token and a new vote never does.
-        sa.select(RunListRow.job_id, sa.literal("preference"), sa.literal("")).where(
+        sa.select(RunListRow.job_id, sa.literal("preference"), none, none).where(
             bound,
             RunListRow.row["human_preference"].as_string().is_not(None),
             ~redirected,
@@ -54,12 +56,14 @@ async def _shown(
         sa.select(
             RunListPart.job_id,
             sa.literal("part"),
-            sa.func.concat_ws(" ", RunListPart.part, RunListPart.key, part_rewards),
+            RunListPart.key,
+            sa.func.concat_ws(" ", RunListPart.part, part_rewards),
         ).where(RunListPart.job_id == job_ids_bound(job_ids)),
         sa.select(
             RunListPart.job_id,
             sa.literal("part preference"),
-            sa.func.concat_ws(" ", RunListPart.part, RunListPart.key),
+            RunListPart.key,
+            RunListPart.part,
         ).where(
             RunListPart.job_id == job_ids_bound(job_ids),
             RunListPart.body.has_key("human_preference"),
@@ -67,8 +71,8 @@ async def _shown(
     ]
     shown: dict[UUID, set[tuple[str, ...]]] = {}
     for query in queries:
-        for job_id, kind, value in await session.execute(query):
-            shown.setdefault(job_id, set()).add((kind, value))
+        for job_id, *token in await session.execute(query):
+            shown.setdefault(job_id, set()).add(tuple(token))
     return shown
 
 
@@ -83,11 +87,19 @@ async def store_with_floors(
     before = await _shown(session, job_ids)
     await store(session, job_ids, at)
     after = await _shown(session, job_ids)
-    floors = [
-        {"job_id": job_id, "key": value, "floor_at": at}
+    # Losing only `bench:open` and its parts floors no run (an unpublish would floor
+    # 11,877 runs for every account, 2026-11-28): no reader's `viewer_run_keys` hold it.
+    narrowed = {
+        job_id: old
         for job_id, old in before.items()
-        if old - after.get(job_id, set())
-        for kind, value in old
+        if any(
+            key != OPEN_BENCHMARK_KEY for _, key, _ in old - after.get(job_id, set())
+        )
+    }
+    floors = [
+        {"job_id": job_id, "key": key, "floor_at": at}
+        for job_id, old in narrowed.items()
+        for kind, key, _value in old
         if kind == "key"
     ]
     if floors:

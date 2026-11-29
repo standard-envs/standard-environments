@@ -3928,7 +3928,7 @@ from someone who may read the row. `PARTS` in `services/run_list_rows.py` is the
 | Part | Key rule |
 |---|---|
 | `row` | none; every reader |
-| `share_part` | `bench:`, `bench_owner:`, or `live:<job>` |
+| `share_part` | `bench:` (a benchmark's id, or `bench:open`), `bench_owner:`, or `live:<job>` |
 | `submitter_part` | `user:<trial submitter>` |
 | `owner_part` | `owner`, which no viewer holds; laid over when `viewer_owns` holds |
 | `evidence_part` | `audience:evidence` |
@@ -3938,7 +3938,11 @@ public trial of an unpurged run goes in `row`. Otherwise its readers are: `audie
 when the trial is not `owner_only` and the run allows evidence, which covers an admin reading
 a purged run; the run's share keys as well when the run is also unpurged; and `user:<trial
 submitter>` when the run is unpurged and either allows evidence or was submitted by that
-person. A `live:<job>` key is unlocked by a reader that runs `shared_job(viewer, job)`. The
+person. A run of an approved group of a published benchmark holds two share keys,
+`bench:<id>` and `bench:open` (2026-11-29, [custom benchmarks](../datasets/custom-benchmarks.md)),
+and a part is stored once per key, so each of its share parts is two rows with one body
+(production held 11,877 runs keyed by its one published benchmark that day).
+A `live:<job>` key is unlocked by a reader that runs `shared_job(viewer, job)`. The
 trial-derived run fields (`DERIVED_RUN_FIELDS` in `services/runs.py`: `best_reward`, `solved`,
 `evaluation_configurations`, `evaluation_configuration_unresolved_count`,
 `evaluation_configuration_unrecorded`, `reasoning_efforts`, `retained_metrics`, and the
@@ -3974,7 +3978,13 @@ left and the run it joined, and a statement matching no row asks nothing. The ke
 primary key, except for `custom_benchmark_tasks`: one UPDATE permutes its deferrable
 (benchmark, ordinal) key (`_rewrite_members`), so its twins match on (benchmark, task) and a
 reorder asks nothing while a repoint (`repoint_members`) asks for the old and the new task's
-runs (`TWIN_KEYS`; no other asked table's positions are ever rewritten). The runs reached are
+runs (`TWIN_KEYS`; no other asked table's positions are ever rewritten). The
+`custom_benchmarks` row (revision `c8e4a17b93d6`, 2026-11-29) asks when a benchmark's
+`visibility`, `archived_at` or `deletion_started_at` moves, the columns `public_benchmark`
+reads: for the runs of its groups, which gain or lose `bench:open`, and for the runs of its
+member tasks, since a share crosses to a member of any published benchmark. Publishing or
+unpublishing production's published benchmark asks for about 11,877 runs, answered in
+commits of `RUN_BATCH`. The runs reached are
 walked through retries, regrades and their sources, and the reward map's sources: dataset
 publications, pipeline runs and definitions, and fork ancestors through
 `tasks.forked_from_digest`. A task's runs (`_TASK_RUNS`, stated once and used by the family,
@@ -3988,7 +3998,8 @@ A mark change addresses the task's existing runs and the groups holding it, the 
 scope as the retained origin ask. Both writes in a normal fork share one transaction.
 Production's widest reach is 62 runs for one task family, 460 for one run group and 2,948 for
 one dataset's pinned tasks. The migration copies the registry as it stood (frozen SQL, asking
-for nothing), and `test_run_list_rows.py` fails when either copy changes alone. Its guard test
+for nothing), and `test_run_list_rows.py` fails when either copy changes alone; the benchmark
+row's migration holds its own frozen copy under the same test module. Its guard test
 records every column the calculator reads, `row` and parts alike, and fails on one no ask covers.
 `RUN_JOB_COLUMNS` and `RUN_GATEWAY_COLUMNS` in `runs.py` name the job and route columns
 shared by the run read and this ask registry;
@@ -4017,7 +4028,14 @@ alone, and a failed run keeps its asks with a 1 to
 an 8 GB worker VM (2026-11-15), about 70 KB a run, so a batch of 500 holds about 35 MB for
 about 2 s, however many runs a write such as a member removal asks for. Nothing is refused or
 left out: the pass goes on until every ask it read is answered. `SHAPE` digests the read
-model and `CALCULATION_VERSION`. Both this consumer and `run_group_summaries` run one loop,
+model and `CALCULATION_VERSION`. Version 3 (2026-11-29) makes worker start ask for every
+row again, so each published-benchmark run gains `bench:open` and each run a share now
+crosses to gains its benchmark key; the migration creates the ask's triggers before it
+rewrites every account's list, so it locks `custom_benchmarks` before any account row as a
+benchmark write does, and it asks for nothing itself, because Migrate
+runs before Deploy and the old worker would answer with the old keys. Until that pass
+finishes, `viewer_run_keys` still names each published benchmark, so no reader loses a run.
+Both this consumer and `run_group_summaries` run one loop,
 `serve_asks` in `services/ask_consumer.py`: start ask, drain, failure-only backoff, and an idle
 wait with no timer; only the summaries pass a gap after a pass that did work.
 
@@ -4262,7 +4280,17 @@ and the rewritten row's `computed_at` share one `clock_timestamp()` read after t
 its lock, never the transaction's `now()`, which a pass that waited on the lock would date
 before the rows the last holder committed
 (`test_a_run_narrowed_again_gets_a_floor_past_the_row_it_reopened_with`). A run that only
-loses a key is floored too (`test_a_run_that_only_loses_a_key_floors_its_old_key_holders`).
+loses a key is floored too (`test_a_run_that_only_loses_a_key_floors_its_old_key_holders`),
+except one that loses only `bench:open` and that key's parts: an unpublish takes that key
+from every run of the benchmark and leaves each row and its other keys' parts whole, and
+flooring them would add about 11,877 runs to every account's floors, where 702 runs were
+floored in all on 2026-11-28. Before `bench:open` an unpublish wrote no floor either. No
+reader matches a run by `bench:open` yet: `viewer_run_keys` leaves it out and names each
+published benchmark, so a replica trailing the unpublish pass opens the old row to no account
+the unpublish closed it to
+(`test_an_unpublish_closes_a_trailing_replica_row_to_other_accounts`). A
+narrowing of such a run still floors it under `bench:open`
+(`test_a_publication_adds_the_open_key_and_part_and_its_end_takes_them`).
 A floor never reaches a reader who held none of those keys
 (`test_a_floor_reaches_no_reader_who_held_no_key_of_the_old_row`), and a pass that narrows
 nothing writes none (`test_a_pass_that_narrows_nothing_leaves_no_floor`). `authorize` also
