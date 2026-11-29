@@ -796,7 +796,9 @@ every job route copies them) is listed with its build; the probe clears its sett
 style, efforts and default effort and marks the row (`copied_over_budget`), and a
 launch on it is refused (`OVER_COPIED_BUDGET_REFUSAL`) until a refresh finds it within
 the budget, so no run records stale smaller settings. A row stored before the budget
-and over it is refused the same way (`_alias_facts`); the worker's status read
+and over it is refused the same way (`_alias_facts`). Only Studio reports settings,
+so a refresh that finds the endpoint under another kind clears the row's settings
+and mark, since no later probe could replace them; the worker's status read
 (`studio_control.status`) still treats an over-budget report as unusable. The
 columns sit outside the served facts, so a changed setting neither re-registers
 the gateway entry nor voids a judge certification.

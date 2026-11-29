@@ -61,3 +61,10 @@
   status: pass
   method: "Read the changed gguf_variant sentence, the probe-row text-limit sentence and the sources list against db/tables/endpoints.py (StudioLaneFacts.merge), models/quantization.py and self_hosted_probe.py imports; test_studio_quantization_bound.py fails on the old merge and passes on the new. Not read: the rest of the note."
   details: "A stated Studio build outside the reviewed vocabulary is stored as unknown (null) and a status naming no build keeps the stored one; the GGUF parser and its text rule moved to ge_core/models/quantization.py."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/copied-budget-followup"
+  at: "2026-11-29T09:02:56.171108Z"
+  kind: reread
+  status: pass
+  method: "Read the new sentence on refreshes under a kind without settings against services/endpoints.py refresh (the non-Studio branch clearing load_settings and copied_over_budget) and _alias_facts; test_a_kind_without_settings_drops_stored_settings_past_the_budget fails on the old branch and passes on the new. Not read: the rest of the note."
+  details: "A refresh that finds the endpoint under a kind other than Studio clears the row's stored settings and over-budget mark, since no later probe could replace them."

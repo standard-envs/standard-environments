@@ -747,6 +747,32 @@ async def test_a_refresh_within_the_budget_clears_a_mark_on_a_kind_without_setti
     assert (await _launch(client, task, alias)).status_code == 202
 
 
+async def test_a_kind_without_settings_drops_stored_settings_past_the_budget(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """Settings an earlier Studio kind stored past the budget cannot be reported again,
+    so a refresh on a kind without settings drops them and the launch is accepted."""
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    model = await session.scalar(
+        sa.select(EndpointModel).where(EndpointModel.gateway_alias == alias)
+    )
+    model.load_settings = {"llama_extra_args": ("--x", "a" * 40_000)}
+    await session.commit()
+    assert (await _launch(client, task, alias)).status_code == 409
+
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint['endpoint_id']}/refresh",
+        headers=as_user("dev-contributor"),
+    )
+    assert refreshed.status_code == 200, refreshed.text
+
+    await session.refresh(model)
+    assert model.load_settings == {}
+    assert model.copied_over_budget is False
+    assert (await _launch(client, task, alias)).status_code == 202
+
+
 async def test_a_retry_is_refused_once_the_model_passes_the_copied_budget(
     client: httpx.AsyncClient, session, task, api_app
 ) -> None:

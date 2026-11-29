@@ -1453,7 +1453,8 @@ async def refresh_endpoint(
             row.copied_over_budget = False
         elif endpoint.server_kind is not ServerKind.UNSLOTH_STUDIO:
             # Only Studio reports settings, so for any other kind a probe within the
-            # budget is the whole answer; a mark left by an earlier kind clears.
+            # budget is the whole answer; an earlier kind's settings and mark clear.
+            row.load_settings = {}
             row.copied_over_budget = False
         if existed:
             rename = _realias(
