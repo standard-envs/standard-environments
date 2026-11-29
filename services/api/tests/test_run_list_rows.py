@@ -90,7 +90,12 @@ IMMUTABLE_TABLES = [
 ]
 #: Tables whose seeds read child rows a delete cascades away and an insert precedes:
 #: their insert names no run, and each child's own insert asks.
-CHILD_SEEDED_TABLES = ["run_groups", "run_group_tasks", "run_group_attempt_slots"]
+CHILD_SEEDED_TABLES = [
+    "custom_benchmarks",
+    "run_groups",
+    "run_group_tasks",
+    "run_group_attempt_slots",
+]
 IMMUTABLE, POINTED_AT = "23514", ("23503", "23001")
 MIGRATION = (
     Path(__file__).resolve().parents[3]
@@ -1976,6 +1981,17 @@ async def test_every_asked_table_asks_from_a_real_write(
             found = (origin.task_id,)
         elif table == "tasks":
             found = (jobs["approved generated"].task_id,)
+        elif table == "custom_benchmarks":
+            # Rows come back in no order and a benchmark a group holds refuses its
+            # delete: name the one no group holds, so the delete asks its members' runs.
+            member = CustomBenchmarkTask.task_id == jobs["approved generated"].task_id
+            found = (
+                (
+                    await session.execute(
+                        sa.select(CustomBenchmarkTask.benchmark_id).where(member)
+                    )
+                ).scalar_one(),
+            )
         else:
             found = (
                 await session.execute(
