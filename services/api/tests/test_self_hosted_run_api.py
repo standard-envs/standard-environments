@@ -716,6 +716,36 @@ async def test_a_model_a_probe_marked_over_the_budget_refuses_until_it_is_clear(
     assert (await _launch(client, task, alias)).status_code == 202
 
 
+async def test_a_refresh_within_the_budget_clears_a_mark_on_a_kind_without_settings(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """Only Studio reports settings, so on any other kind a refresh within the budget
+    must itself clear a mark an earlier probe left; the launch is accepted again."""
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == alias)
+        .values(copied_over_budget=True)
+    )
+    await session.commit()
+    assert (await _launch(client, task, alias)).status_code == 409
+
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint['endpoint_id']}/refresh",
+        headers=as_user("dev-contributor"),
+    )
+    assert refreshed.status_code == 200, refreshed.text
+
+    model = await session.scalar(
+        sa.select(EndpointModel)
+        .where(EndpointModel.gateway_alias == alias)
+        .execution_options(populate_existing=True)
+    )
+    assert model.copied_over_budget is False
+    assert (await _launch(client, task, alias)).status_code == 202
+
+
 async def test_a_retry_is_refused_once_the_model_passes_the_copied_budget(
     client: httpx.AsyncClient, session, task, api_app
 ) -> None:
