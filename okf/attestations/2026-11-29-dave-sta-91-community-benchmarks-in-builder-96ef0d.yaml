@@ -1,0 +1,27 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-91-community-benchmarks-in-builder"
+  at: "2026-11-29T19:19:29.024721Z"
+  kind: reread
+  status: pass
+  method: "Read the operations table, Catalog search and Rules users see against task_catalog_search._members, public_catalog_task, COMMUNITY_SUFFIX and BuilderTools._community; tests in test_task_catalog_search.py and test_benchmark_builder_tools.py. The list, build and settings sections were not re-read."
+  details: "Catalog search, the search_benchmarks row and Rules users see now cover published Community benchmarks (STA-91)."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/sta-91-community-benchmarks-in-builder"
+  at: "2026-11-29T19:19:30.222531Z"
+  kind: reread
+  status: pass
+  method: "Read What it holds, the field table and Build against catalog_search_build.task_rows, current_publications, _facets, _add_rows and the migration; test_catalog_search_build.py and test_catalog_search_notices.py. Replica refresh and the manual rebuild runbook were not re-read."
+  details: "What it holds and Build now name Community members, flag:community and migration e1c7a4b92d53 (STA-91)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-91-community-benchmarks-in-builder"
+  at: "2026-11-29T19:19:31.312793Z"
+  kind: reread
+  status: pass
+  method: "Read the intro paragraph and the Publishing opening against the migration's custom_benchmarks and custom_benchmark_tasks triggers; the rest of the note was not re-read."
+  details: "The intro and Publishing say the builder searches a published benchmark and which writes ask for a new index (STA-91)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-91-community-benchmarks-in-builder"
+  at: "2026-11-29T19:19:32.391930Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because docs_seed/tasks.json changed: one sentence group in the Build with agent paragraph. Searched the note for tasks.json and the guide format; the guide's structure, ids and blocks did not change. The note was not re-read."
