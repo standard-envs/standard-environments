@@ -240,6 +240,8 @@ async def test_search_benchmarks_finds_a_benchmark_by_its_own_description(
     assert found["items"][0]["matching_task_count"] == 2
 
 
+# Review (PR 3001): Community cases sit beside the operation tests they extend, using
+# this module's helpers; splitting the 2,019-line module is its own change.
 async def test_search_benchmarks_lists_published_community_benchmarks(
     session, users, index_catalog
 ) -> None:

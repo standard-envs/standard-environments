@@ -26,6 +26,7 @@ from ge_api.services.task_catalog_search import (
     LIMIT_COLUMNS,
     CatalogFilters,
     catalog_tasks,
+    grep_catalog,
     matched_lines,
     pattern_match_set,
     pattern_problem,
@@ -781,6 +782,28 @@ async def test_a_pattern_can_end_at_the_end_of_a_field(session, users) -> None:
     page = await _search(session, CatalogFilters(patterns=(r"^difficulty: hard$",)))
 
     assert _names(page) == {hard.name}
+
+
+async def test_a_community_member_with_metadata_is_grepped(session, users) -> None:
+    """Once generated, a member's document is grepped like a catalog task's."""
+    (catalog,) = await _catalog(session, 1)
+    described, plain = await community(session, 2)
+    describe(session, catalog, summary="Tune Postgres indexes")
+    describe(session, described, summary="Migrate a Postgres schema")
+    plain.summary = "Migrate a Postgres schema"
+    await session.flush()
+
+    page = await grep_catalog(
+        session, CatalogFilters(patterns=("migrat",)), seed="s", limit=50, offset=0
+    )
+
+    assert [(hit.task.name, hit.benchmark, hit.matched) for hit in page.hits] == [
+        (
+            described.name,
+            "RandomBench" + COMMUNITY_SUFFIX,
+            ("summary: Migrate a Postgres schema",),
+        )
+    ]
 
 
 async def test_a_task_with_no_metadata_cannot_match_a_pattern(session, users) -> None:
