@@ -68,9 +68,9 @@ class ParkingPublisher(PostgresDatasetPublisher):
         self.release = release
         self.lock_window_ms: float | None = None
 
-    async def _require_run_unfinished(self, session: AsyncSession) -> None:
-        """Pause immediately after the final locking read and measure to commit."""
-        await super()._require_run_unfinished(session)
+    async def _take_run_write_fence(self, session: AsyncSession) -> None:
+        """Pause after the final locking read and measure the commit boundary."""
+        await super()._take_run_write_fence(session)
         locked_at = time.perf_counter()
 
         def committed(_session: Session) -> None:
@@ -212,6 +212,125 @@ async def test_live_run_can_publish(session, users, tmp_path: Path) -> None:
     report = await _publisher(session, users["admin"], run_id=run.run_id).publish(old)
 
     assert report.status == "accepted"
+
+
+@pytest.mark.parametrize("license_update", [False, True], ids=["publish", "license"])
+async def test_run_fence_read_is_last_sql_before_commit(
+    race_database: str,
+    tmp_path: Path,
+    license_update: bool,
+) -> None:
+    """Keep every run-bound write before the final locking read."""
+    engine = create_async_engine(race_database, poolclass=sa.pool.NullPool)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    user_id = f"t95-fence-order-{uuid4().hex[:10]}"
+    run_id = uuid4()
+    definition_id = uuid4()
+    fixture = write_unique_fixture(tmp_path / "source", uuid4().hex[:10])
+    validated = await validated_import(fixture, tmp_path / "keep")
+    storage = valid_storage()
+    post_fence_sql: list[str] = []
+    fence_reads = 0
+    commits = 0
+    try:
+        async with factory() as seed:
+            seed.add(User(user_id=user_id, role=Role.ADMIN, display_name="T95 test"))
+            await seed.flush()
+            seed.add(
+                DatasetPipelineDefinition(
+                    definition_id=definition_id,
+                    catalog_dataset_id=f"t95/{uuid4().hex}",
+                    dataset_root="t95",
+                    tasks_path="t95/tasks",
+                    manifest_path="t95/tasks/dataset.toml",
+                    task_index_path="t95/task-index.json",
+                    source_id="t95/source",
+                    source_revision="a" * 40,
+                    family="t95",
+                    readiness="runnable",
+                    task_count=1,
+                    adapter_name="t95",
+                    adapter_version="1",
+                    mapping_digest="sha256:" + "b" * 64,
+                    catalog_digest="sha256:" + "c" * 64,
+                    blocked_reasons=[],
+                )
+            )
+            await seed.flush()
+            seed.add(
+                DatasetPipelineRun(
+                    run_id=run_id,
+                    definition_id=definition_id,
+                    requested_by=user_id,
+                    status="running",
+                    stage="publish",
+                    conversion_identity="sha256:" + "d" * 64,
+                    started_at=sa.func.now(),
+                )
+            )
+            await seed.commit()
+
+        session_scope = committed_session_scope(engine)
+
+        def make_publisher(run_bound: bool) -> PostgresDatasetPublisher:
+            """Use real commits so the SQL watch ends at COMMIT."""
+            return PostgresDatasetPublisher(
+                principal=admin_principal(user_id),
+                storage=storage,
+                session_scope=session_scope,
+                allow_legacy_unclassified=True,
+                **({"run_id": run_id} if run_bound else {}),
+            )
+
+        if license_update:
+            first = await make_publisher(False).publish(validated)
+            assert first.status == "accepted"
+            validated = _revise_manifest(
+                validated,
+                provenance_update={
+                    "license_expression": "MIT",
+                    "license_source": "urn:ge:t95:license-fence-order",
+                },
+            )
+
+        after_fence: set[int] = set()
+
+        def capture_sql(connection, _cursor, statement, _params, _context, _many):
+            """Record any statement sent after FOR SHARE and before commit."""
+            nonlocal fence_reads
+            normalized = statement.upper()
+            connection_id = id(connection)
+            if "DATASET_PIPELINE_RUNS" in normalized and "FOR SHARE" in normalized:
+                fence_reads += 1
+                after_fence.add(connection_id)
+            elif connection_id in after_fence:
+                if not normalized.lstrip().startswith(("COMMIT", "ROLLBACK")):
+                    post_fence_sql.append(statement)
+
+        def end_transaction(connection) -> None:
+            """Stop observing this connection at its transaction boundary."""
+            nonlocal commits
+            connection_id = id(connection)
+            if connection_id in after_fence:
+                commits += 1
+                after_fence.remove(connection_id)
+
+        event_target = engine.sync_engine
+        event.listen(event_target, "before_cursor_execute", capture_sql)
+        event.listen(event_target, "commit", end_transaction)
+        event.listen(event_target, "rollback", end_transaction)
+        try:
+            report = await make_publisher(True).publish(validated)
+        finally:
+            event.remove(event_target, "before_cursor_execute", capture_sql)
+            event.remove(event_target, "commit", end_transaction)
+            event.remove(event_target, "rollback", end_transaction)
+    finally:
+        await engine.dispose()
+
+    assert report.status == "accepted"
+    assert (fence_reads, commits, after_fence) == (1, 1, set())
+    assert post_fence_sql == []
 
 
 async def test_missing_run_refuses_publication(session, users, tmp_path: Path) -> None:

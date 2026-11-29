@@ -88,6 +88,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import in_arrays, text_array
+from ge_api.db.session import schedule_run_write_fence
 from ge_api.db.tables import (
     CanonicalDatasetComponent,
     CanonicalDatasetPrivateComponent,
@@ -959,7 +960,18 @@ class PostgresDatasetPublisher:
         await self._read_run_unfinished(session, lock=False)
 
     async def _require_run_unfinished(self, session: AsyncSession) -> None:
-        """Take the row lock as the final statement before commit."""
+        """Schedule the row lock after all transaction commit hooks have run."""
+        if self._run_id is None:
+            return
+        await self._read_run_unfinished(session, lock=False)
+        if session.sync_session.in_nested_transaction():
+            await self._take_run_write_fence(session)
+        else:
+            schedule_run_write_fence(session, self._take_run_write_fence)
+
+    async def _take_run_write_fence(self, session: AsyncSession) -> None:
+        """Flush every pending write, then lock the run row through commit."""
+        await session.flush()
         await self._read_run_unfinished(session, lock=True)
 
     async def _read_run_unfinished(self, session: AsyncSession, *, lock: bool) -> None:
