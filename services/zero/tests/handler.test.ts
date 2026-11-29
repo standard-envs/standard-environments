@@ -3,7 +3,7 @@ import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
 import {isDeepStrictEqual} from 'node:util';
 import {MAX_REQUEST_BYTES} from '../src/body.ts';
-import {pageKey, queries, runByIdsArgs, selectionQuery} from '../src/queries.ts';
+import {KEYED_QUERIES, pageKey, queries, runByIdsArgs, selectionQuery} from '../src/queries.ts';
 import {ACCOUNT, KEYS, SECRET, TOKEN, access, handleRequest, signedToken} from './access.ts';
 
 const taskId = '00000000-0000-4000-8000-000000000001';
@@ -594,11 +594,11 @@ const runCursor = {jobId: deniedId, submittedAt: 5, statusRank: 1, hasReward: tr
 type RunAST = QueryAST & {orderBy?: [string, string][]; limit?: number; start?: {row: Record<string, unknown>; exclusive: boolean};
   related?: {subquery: QueryAST}[]};
 
-/** Transform queries the stored list answers, as Zero posts them for a viewer holding *keys*; any endpoint call fails the test. */
-async function runsAsts(asked: {name: string; args: unknown}[], keys: string[] = KEYS) {
+/** Transform queries the stored list answers, as Zero posts them for a viewer holding *keys* (or *viewer*); any endpoint call fails the test. */
+async function runsAsts(asked: {name: string; args: unknown}[], keys: string[] = KEYS, viewer = access(keys)) {
   const response = await handleRequest(new Request('http://localhost/query', {method: 'POST', headers: {Authorization: `Bearer ${TOKEN}`},
     body: JSON.stringify(['transform', asked.map(({name, args}, i) => ({id: `q${i}`, name, args: [args]}))])}), 'https://api.example.test',
-  noEndpoint, undefined, access(keys));
+  noEndpoint, undefined, viewer);
   assert.equal(response.status, 200);
   return {asts: (await response.json()).queries.map((query: {ast: RunAST}) => query.ast) as RunAST[]};
 }
@@ -628,6 +628,20 @@ test('a runs query is open to the viewer\'s stored keys and nothing else', async
     assert.equal(ast.table, 'run_list_rows');
     requireOpenTo(ast, keys);
   }
+});
+
+/** The list is read for every transform, so a transform that kept an earlier one's keys would leave a revoked share readable. */
+test('a key taken from the stored list between two transforms is gone from the second, for every keyed query', async () => {
+  const asked = [...everyRunsQuery, {name: 'jobs.viewport', args: {jobIds: [taskId]}}];
+  assert.deepEqual(asked.map(query => query.name).sort(), Object.keys(KEYED_QUERIES).sort());
+  const kept = ['audience:public', `user:${ACCOUNT}`];
+  let stored = [...kept, `bench:${benchmarkId}`];
+  const viewer = {secret: SECRET, held: /** The list as it is stored when a transform reads it. */ async () => stored};
+  const opened = /** The keys each keyed query opens its rows to, in one transform. */ async () =>
+    (await runsAsts(asked, undefined, viewer)).asts.map(ast => keyTests(ast, 'IN').map(condition => condition.related!.subquery.where!.right?.value));
+  assert.deepEqual(await opened(), asked.map(() => [stored]));
+  stored = kept;
+  assert.deepEqual(await opened(), asked.map(() => [kept]));
 });
 
 /** A preference part carries the key of the audience it was built for, so it attaches under the same list. */

@@ -1096,12 +1096,19 @@ async def _drop(
     )
 
 
-async def _withhold(factory: async_sessionmaker[AsyncSession], job_id: UUID) -> None:
-    """Drop a run's stored row in its own commit, floored as a narrowing: a run whose
-    rewrite failed is in no Zero list until a pass stores it, and its asks stay."""
+async def _withhold(
+    factory: async_sessionmaker[AsyncSession], asked: Sequence[tuple[int, UUID]]
+) -> None:
+    """Drop the stored row of the run *asked* names, floored as a narrowing, while one
+    of those asks is left: it is in no Zero list until a pass stores it, asks kept."""
+    asks = sa.literal([ask for ask, _job in asked], sa.ARRAY(sa.BigInteger))
     async with factory() as session, session.begin():
         await session.execute(sa.select(sa.func.pg_advisory_xact_lock(_LOCK_CLASS, 0)))
-        await store_with_floors(session, {job_id}, _drop)
+        # No ask left means a commit stored the run after all (its reply was lost, or
+        # another worker's pass took it), and a drop then would leave no row and no ask.
+        left = sa.select(RunListAsk.ask_id).where(RunListAsk.ask_id == sa.any_(asks))
+        if await session.scalar(left.limit(1)) is not None:
+            await store_with_floors(session, {job for _ask, job in asked}, _drop)
 
 
 async def _unread(
@@ -1151,7 +1158,10 @@ async def _answer_batch(
             failed = True
             # Zero lists a run by its stored keys alone, so a run that cannot be
             # rewritten must not keep the keys its old row held.
-            await _withhold(factory, job_id)
+            try:
+                await _withhold(factory, by_job[job_id])
+            except Exception:  # noqa: BLE001 -- the runs after it are still answered
+                logger.exception("run list row not withheld job=%s", job_id)
     return failed
 
 
