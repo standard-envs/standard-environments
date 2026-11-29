@@ -297,6 +297,38 @@ async def test_a_run_that_cannot_be_rewritten_loses_its_trials_keys_until_it_is_
     assert await _written(session) == held
 
 
+async def test_a_trial_whose_job_is_gone_loses_its_keys_when_the_pass_fails(
+    session, users, monkeypatch
+) -> None:
+    """A trial that outlived its job is named by no job, so a pass that fails drops its
+    keys with the failed run's, and the next pass stores its submitter's key alone."""
+    job, trial, _task = await _private_task_run(session)
+    factory = worker_sessions(session)
+    await drain_queued(factory)
+    await stored.drain_run_asks(factory)
+    own = (trial.trial_id, f"user:{OWNER}")
+    assert await _written(session) > {own}
+    # Losing its job asks for the run it left, through the trials trigger.
+    await session.execute(
+        sa.update(Trial).where(Trial.trial_id == trial.trial_id).values(job_id=None)
+    )
+    asked = sa.select(RunListAsk.job_id)
+    assert set(await session.scalars(asked)) == {job.job_id}
+    calculate = stored.calculate_runs
+
+    async def breaks(_db, _job_ids):
+        """Fail every pass."""
+        raise RuntimeError("the pass broke")
+
+    monkeypatch.setattr(stored, "calculate_runs", breaks)
+    assert await stored.drain_run_asks(factory) == (True, True)
+    assert await _written(session) == set()
+
+    monkeypatch.setattr(stored, "calculate_runs", calculate)
+    assert await stored.drain_run_asks(factory) == (True, False)
+    assert await _written(session) == {own}
+
+
 async def test_worker_start_writes_every_trials_keys(session, users) -> None:
     """The table starts empty and a pass answers only asked runs, so worker start makes
     every trial's keys the rule's, a trial with no job to ask for included."""

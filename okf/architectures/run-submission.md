@@ -3843,7 +3843,11 @@ for each trial whose job row is gone, which holds its submitter's key alone. A s
 `run_visibility.py`, the prefixes the `share_part` part also takes) are read back from
 the `run_list_keys` rows that commit wrote, and calculated only for asked runs with no
 stored row. `_withhold` drops a run's trial keys with its stored row
-(`test_a_run_that_cannot_be_rewritten_loses_its_trials_keys_until_it_is_stored`). At
+(`test_a_run_that_cannot_be_rewritten_loses_its_trials_keys_until_it_is_stored`), and
+with them the keys of every trial whose job row is gone, since a trial that left the
+failed run names no job and would otherwise keep the run's share keys
+(`test_a_trial_whose_job_is_gone_loses_its_keys_when_the_pass_fails`); the next pass that
+commits stores each such trial's submitter key again. At
 worker start `ask_for_stale_rows` writes every trial's keys from the rule under the same
 lock (`test_worker_start_writes_every_trials_keys`), in the commit that asks for stale
 runs, so a start whose key write fails commits no ask

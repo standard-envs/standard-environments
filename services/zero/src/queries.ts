@@ -228,6 +228,9 @@ export const queries = defineQueries({
   },
   trials: {
     // A trial is read through its stored keys (`trial_keys.py`); a client has no keys and keeps what the server synced.
+    // Review finding (a trial made private stays readable while the worker is stopped or rolled back) stands as approved
+    // (STA-69 plan, "What changes for a viewer" 2), as for run rows and groups: the pass that answers the write narrows
+    // the keys, a worker's start rewrites every trial's, and a rollback takes Zero back too (`infra/zero/README.md`).
     display: defineQuery(trialDisplayArgs, ({args, ctx}) => {
       const keys = ctx.keys;
       const rows = zql.trialDisplay.where('state', 'ready').where('projectorVersion', 2).where('scrubVersion', 2).where('trialId', args.trialId).where('artifactPath', args.artifactPath)

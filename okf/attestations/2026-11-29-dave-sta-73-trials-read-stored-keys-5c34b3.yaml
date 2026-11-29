@@ -47,3 +47,10 @@
   status: pass
   method: "Pre-push review fixes: read the two edited sentences of the trial_keys paragraph against trial_keys() in services/api/src/ge_api/services/trial_keys.py and ask_for_stale_rows in run_list_rows.py, and the test it names in services/api/tests/test_run_list_state.py. The rest of the note was not re-read."
   details: "A trial whose job row is gone holds its submitter's key alone, and the start pass writes every trial's keys in the commit that asks for stale runs, so a start whose key write fails commits no ask."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T18:34:29.958483Z"
+  kind: reread
+  status: pass
+  method: "Round 1: read the trial keys paragraph's sentences on _withhold against drop_trial_keys and _named in services/api/src/ge_api/services/trial_keys.py, _withhold in run_list_rows.py and the two tests they name in services/api/tests/test_trial_keys.py (the new one failed before the change with the old bench and audience keys left). The rest of the note was not re-read."
+  details: "A failed pass now drops the keys of every trial whose job row is gone along with the failed run's, and the next committed pass stores each such trial's submitter key again."
