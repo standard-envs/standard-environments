@@ -29,6 +29,7 @@ from ge_api.db.tables import (
     RunGroup,
     Task,
     Trial,
+    User,
 )
 from ge_api.schemas import require_one_task_source
 from ge_api.services import signed_tokens
@@ -218,6 +219,13 @@ def issue_token(principal: Principal, settings: ApiSettings) -> dict[str, str | 
     return signed_tokens.mint(
         principal.user_id, TOKEN_AUDIENCE, TOKEN_SECONDS, signing_key(settings)
     )
+
+
+async def permissions_generation(session: AsyncSession, user_id: str) -> int:
+    """The generation of the account's stored permission list, 0 for an id with no
+    account row; a transform under a token minted now reads a list at least this new."""
+    stored = sa.select(User.permissions_generation).where(User.user_id == user_id)
+    return (await session.execute(stored)).scalar_one_or_none() or 0
 
 
 def token_subject(authorization: str, settings: ApiSettings) -> str:

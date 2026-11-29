@@ -1320,7 +1320,12 @@ authorization and durable evidence rules.
   is ordinary reads and stays separate from the wait.
 - `services/zero/src/launcher.ts` sets Zero's authorization revalidation and query
   retransformation intervals to 5 s. Keep those checks until a server-side invalidation
-  hook proves revocation and token expiry take effect without client cooperation. The
+  hook proves revocation and token expiry take effect without client cooperation. A change
+  to an account's own stored permission list reaches its open tabs as an event (2026-11-29,
+  STA-71): the tab holds one Zero view of its own `permissions_generation` and mints a fresh
+  token when that passes its token's, which makes zero-cache re-run its queries. That is a
+  wait on a replicated row, with no timer, and it needs the tab's cooperation, so the 5 s
+  checks stay. The
   Analyze-board half of that condition is met (2026-11-14): a board's `["stale"]` mark, or a
   dirty `LeaderboardModelSettings` row for a setup-only owner, is the durable demand, written
   in the change's own commit, and only that write asks (2026-11-16). The shared recovery

@@ -1,8 +1,10 @@
 import {boolean, createBuilder, createSchema, definePermissions, json, number, relationships, string, table} from '@rocicorp/zero';
 import {publicBenchmarkParts} from './public-schema.ts';
 
+// The counter says an account's permission list changed; the list itself (`users.permissions`) is a server read, sent to no browser.
 const scrubOwners = table('scrubOwners').from('users').columns({
   userId: string().from('user_id'), displayScrubGeneration: number().from('display_scrub_generation'),
+  permissionsGeneration: number().from('permissions_generation'),
 }).primaryKey('userId');
 const taskDisplay = table('taskDisplay').from('task_display_projections').columns({
   taskId: string().from('task_id'), sourceDigest: string().from('source_digest'),

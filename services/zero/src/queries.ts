@@ -85,11 +85,13 @@ export const runActiveArgs = z.object({scope: runScope.default({}), submittedBy:
 export const runByIdsArgs = z.object({jobIds: z.array(lowerUuid).min(1)}).strict();
 /** The jobs a page lists, so each one's status stays live. */
 const jobViewportArgs = z.object({jobIds: z.array(z.uuid()).min(1).max(100)});
-/** Each query the viewer's stored keys answer, with its arguments: none asks the permission endpoint. */
+/** The viewer's own row takes no argument: the account is the token's, never one a client names. */
+const viewerArgs = z.strictObject({});
+/** Each query the viewer's stored keys or own id answer, with its arguments: none asks the permission endpoint. */
 export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'runs.list': runListArgs, 'runs.active': runActiveArgs, 'runs.byIds': runByIdsArgs, 'jobs.viewport': jobViewportArgs,
   'runGroups.reviewEvents': groupArgs, 'runGroups.forSource': groupListArgs, 'runGroups.idsForSource': groupListArgs,
-  'runGroups.ownForSource': groupListArgs, 'tasks.display': taskId, 'trials.display': trialDisplayArgs,
+  'runGroups.ownForSource': groupListArgs, 'tasks.display': taskId, 'trials.display': trialDisplayArgs, 'viewer.generation': viewerArgs,
 };
 // Review finding (RUN_WINDOW is a cap with no incident) does not hold: a page size refuses nothing, and every later page starts after its cursor row.
 // `GET /runs` pages with `limit` the same way: default 50 and no server maximum (routers/runs.py); the Runs table asks for 50 (PAGE_SIZE in
@@ -300,5 +302,9 @@ export const queries = defineQueries({
     }),
     // The rows a REST search named, kept live: REST already applied its filters, so only visibility narrows them.
     byIds: defineQuery(runByIdsArgs, ({args, ctx}) => withRunPreferences(visibleRuns(zql.runList.where('jobId', 'IN', args.jobIds), ctx), ctx)),
+  },
+  viewer: {
+    // The viewer's own counter row: `permissionsGeneration` moves when their stored list does, and the tab then asks for a fresh token.
+    generation: defineQuery(viewerArgs, ({ctx}) => zql.scrubOwners.where('userId', ctx.userId).one()),
   },
 });

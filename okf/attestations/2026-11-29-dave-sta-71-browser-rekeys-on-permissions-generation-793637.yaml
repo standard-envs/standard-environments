@@ -1,0 +1,63 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-71-browser-rekeys-on-permissions-generation"
+  at: "2026-11-29T21:44:37.832726Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences (the list-change event path after the five-second retransform sentence) against services/zero/src/schema.ts (scrubOwners), queries.ts (viewer.generation, KEYED_QUERIES), publication.json, services/api/src/ge_api/routers/sync_reads.py and services/sync_reads.py (permissions_generation), web/src/lib/zero-reads.tsx (ZeroReadProvider watch and connect) and Zero 1.11.5's connection.js, zero.js, connection-context-manager.js and view-syncer.js; the timings are from a worktree-stack run on 2026-11-29 with one real client. The rest of the note was not re-read."
+  details: "A change to the account's own list reaches an open tab as an event: the published generation, the token reply's generation, the viewer query, the re-mint over the open connection, the measured timings, and that the five-second timers stay until STA-76."
+- note: "okf/architectures/live-events.md"
+  by: "claude/dave/sta-71-browser-rekeys-on-permissions-generation"
+  at: "2026-11-29T21:44:38.725976Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences this PR adds to each note (the Zero timers entry in live-events, the two edits in the threat model's browser-access paragraph, the last line of Stored permissions) against web/src/lib/zero-reads.tsx, services/zero/src/schema.ts and queries.ts (scrubOwners, currentScrubOwner, viewer.generation), publication.json and services/zero/src/config.ts (the 5 s intervals, unchanged). The rest of each note was not re-read."
+  details: "The event path beside the 5 s checks, which stay; the published users row now carries permissions_generation, a counter and not the list."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/dave/sta-71-browser-rekeys-on-permissions-generation"
+  at: "2026-11-29T21:44:38.725976Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences this PR adds to each note (the Zero timers entry in live-events, the two edits in the threat model's browser-access paragraph, the last line of Stored permissions) against web/src/lib/zero-reads.tsx, services/zero/src/schema.ts and queries.ts (scrubOwners, currentScrubOwner, viewer.generation), publication.json and services/zero/src/config.ts (the 5 s intervals, unchanged). The rest of each note was not re-read."
+  details: "The event path beside the 5 s checks, which stay; the published users row now carries permissions_generation, a counter and not the list."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/dave/sta-71-browser-rekeys-on-permissions-generation"
+  at: "2026-11-29T21:44:38.725976Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences this PR adds to each note (the Zero timers entry in live-events, the two edits in the threat model's browser-access paragraph, the last line of Stored permissions) against web/src/lib/zero-reads.tsx, services/zero/src/schema.ts and queries.ts (scrubOwners, currentScrubOwner, viewer.generation), publication.json and services/zero/src/config.ts (the 5 s intervals, unchanged). The rest of each note was not re-read."
+  details: "The event path beside the 5 s checks, which stay; the published users row now carries permissions_generation, a counter and not the list."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/dave/sta-71-browser-rekeys-on-permissions-generation"
+  at: "2026-11-29T21:44:39.590608Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because live-events.md, security-threat-model.md, zero-display-sync.md or docs_seed/runs.json changed. Searched each with rg -i for sync/token, permissions_generation, retransform, five seconds, 5 s, sync token, scrubOwners and within about; read the one matching line (campaigns.md, the SPACING_SECONDS summary pass) and the research note's token, revoke and share lines. Nothing else in these notes was read."
+  details: "No change: the one match is the run-group summary pass's 5 s spacing, which this PR does not touch; none of the notes states how a share's start or end reaches an open tab."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/dave/sta-71-browser-rekeys-on-permissions-generation"
+  at: "2026-11-29T21:44:39.590608Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because live-events.md, security-threat-model.md, zero-display-sync.md or docs_seed/runs.json changed. Searched each with rg -i for sync/token, permissions_generation, retransform, five seconds, 5 s, sync token, scrubOwners and within about; read the one matching line (campaigns.md, the SPACING_SECONDS summary pass) and the research note's token, revoke and share lines. Nothing else in these notes was read."
+  details: "No change: the one match is the run-group summary pass's 5 s spacing, which this PR does not touch; none of the notes states how a share's start or end reaches an open tab."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/dave/sta-71-browser-rekeys-on-permissions-generation"
+  at: "2026-11-29T21:44:39.590608Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because live-events.md, security-threat-model.md, zero-display-sync.md or docs_seed/runs.json changed. Searched each with rg -i for sync/token, permissions_generation, retransform, five seconds, 5 s, sync token, scrubOwners and within about; read the one matching line (campaigns.md, the SPACING_SECONDS summary pass) and the research note's token, revoke and share lines. Nothing else in these notes was read."
+  details: "No change: the one match is the run-group summary pass's 5 s spacing, which this PR does not touch; none of the notes states how a share's start or end reaches an open tab."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/dave/sta-71-browser-rekeys-on-permissions-generation"
+  at: "2026-11-29T21:44:39.590608Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because live-events.md, security-threat-model.md, zero-display-sync.md or docs_seed/runs.json changed. Searched each with rg -i for sync/token, permissions_generation, retransform, five seconds, 5 s, sync token, scrubOwners and within about; read the one matching line (campaigns.md, the SPACING_SECONDS summary pass) and the research note's token, revoke and share lines. Nothing else in these notes was read."
+  details: "No change: the one match is the run-group summary pass's 5 s spacing, which this PR does not touch; none of the notes states how a share's start or end reaches an open tab."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/dave/sta-71-browser-rekeys-on-permissions-generation"
+  at: "2026-11-29T21:44:39.590608Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because live-events.md, security-threat-model.md, zero-display-sync.md or docs_seed/runs.json changed. Searched each with rg -i for sync/token, permissions_generation, retransform, five seconds, 5 s, sync token, scrubOwners and within about; read the one matching line (campaigns.md, the SPACING_SECONDS summary pass) and the research note's token, revoke and share lines. Nothing else in these notes was read."
+  details: "No change: the one match is the run-group summary pass's 5 s spacing, which this PR does not touch; none of the notes states how a share's start or end reaches an open tab."
