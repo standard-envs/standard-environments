@@ -28,7 +28,7 @@ The pinned postgres.js 3.4.7 driver, the exact version `@rocicorp/zero` depends 
 
 The production authorization URL is the web server’s narrow `/api/zero/authorize` bridge to its loopback Python API. The bridge forwards only the dedicated bearer token and resource body; it does not require or forward a WorkOS session. The API still validates the token and live principal.
 
-The query server reads `users.permissions` over the same socket, as the same database login: `infra/zero/bootstrap.py` and every migration's publication pass grant that login `SELECT` on `users (user_id, permissions)` (`SERVER_READS` in `services/api/src/ge_api/db/zero_publication.py`), and neither column of the list is published to a browser.
+The query server reads `users.permissions` over the same socket, as the same database login: `infra/zero/bootstrap.py` and every migration's publication pass grant that login `SELECT` on `users (user_id, permissions)` (`SERVER_READS` in `services/zero/src/publication.ts`). `permissions` is in no publication, so no browser is sent it; `user_id` stays published beside `display_scrub_generation`, as it was.
 
 The PostgreSQL REPLICATION role is privileged infrastructure: logical decoding can expose WAL beyond ordinary SELECT grants. The publication allowlist limits the configured cache payload, not the authority of a compromised replication credential. Production enablement requires explicit acceptance of that role and the logical-decoding restart.
 

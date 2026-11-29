@@ -4015,9 +4015,9 @@ the graded-runs read refuses an unlisted job-column load.
 The consumer `run_list_rows` runs under the worker's control queue. At start it asks, in one
 statement, for every listed run with no row or a row of another shape (the backfill). A pass
 reads every ask present and answers them in commits of `RUN_BATCH` (500) runs, oldest ask
-first, and before each batch after the first it answers the asks committed since it read, so a
+first, and before each commit after the first it reads the asks committed since and answers them ahead of every ask left, so a
 run made private during a rebuild is rewritten within one commit and not after the rebuild
-(2026-11-29; Zero lists a run by its stored keys alone, `zero-display-sync.md`); each commit takes advisory lock class 1526, recalculates its runs, rewrites a run only
+(2026-11-29; Zero lists a run by its stored keys alone, `zero-display-sync.md`); a run whose rewrite fails alone has its stored row, keys and parts dropped and floored in its own commit (`_withhold`), on every lane, so no list shows it until a later pass stores it, and it keeps its asks; each commit takes advisory lock class 1526, recalculates its runs, rewrites a run only
 when its digest moved (the digest covers the parts), and deletes the asks it read for them. A
 rewrite writes only the key and part rows that differ (`_store_changed`): it deletes the
 stored keys and parts the run no longer has, inserts the new ones, and updates a part whose

@@ -1126,6 +1126,44 @@ async def test_a_failed_pass_answers_each_run_alone_and_keeps_the_failed_runs_as
     assert set(await session.scalars(sa.select(RunListRow.job_id))) == {healthy.job_id}
 
 
+async def test_a_stored_run_whose_rewrite_fails_leaves_every_list_until_it_is_stored(
+    session, users, monkeypatch
+) -> None:
+    """A stored run whose rewrite fails alone loses its row and keys, floored under its
+    submitter's key, and keeps its ask; the pass that succeeds stores them again."""
+    (broken, _), (healthy, _) = await _runs(session, 2)
+    factory = worker_sessions(session)
+    # A worker commit drains queued score refreshes, whose writes ask for runs too.
+    await drain_queued(factory)
+    assert await stored.drain_run_asks(factory) == (True, False)
+    held, _parts = await _contents(session, broken.job_id)
+    assert f"user:{broken.submitted_by}" in held
+    for job in (broken, healthy):
+        session.add(RunListAsk(job_id=job.job_id))
+    await session.flush()
+    calculate = stored.calculate_runs
+
+    async def breaks_one(db, job_ids):
+        """Fail every pass that includes the broken run."""
+        if broken.job_id in job_ids:
+            raise RuntimeError("the pass broke")
+        return await calculate(db, job_ids)
+
+    monkeypatch.setattr(stored, "calculate_runs", breaks_one)
+    assert await stored.drain_run_asks(factory) == (True, True)
+
+    assert set(await session.scalars(sa.select(RunListRow.job_id))) == {healthy.job_id}
+    assert await _contents(session, broken.job_id) == (set(), {})
+    floored = sa.select(RunListFloor.key).where(RunListFloor.job_id == broken.job_id)
+    assert f"user:{broken.submitted_by}" in set(await session.scalars(floored))
+    assert set(await session.scalars(sa.select(RunListAsk.job_id))) == {broken.job_id}
+
+    monkeypatch.setattr(stored, "calculate_runs", calculate)
+    assert await stored.drain_run_asks(factory) == (True, False)
+    assert (await _contents(session, broken.job_id))[0] == held
+    assert not set(await session.scalars(sa.select(RunListAsk.job_id)))
+
+
 async def test_an_ask_committed_during_a_pass_outlives_it_and_the_next_answers_it(
     session, users, monkeypatch
 ) -> None:
@@ -1198,8 +1236,8 @@ async def test_an_ask_committed_during_a_pass_is_answered_before_the_batches_lef
     session, users, monkeypatch
 ) -> None:
     """A run asked for while a pass works through its batches is stored in the next
-    commit, ahead of the older asks left, so a narrowing never waits out a rebuild."""
-    made = [job.job_id for job, _trial in await _runs(session, 4)]
+    commit, ahead of every ask left, late ones too; a waiting run asked again, once."""
+    made = [job.job_id for job, _trial in await _runs(session, 5)]
     factory = worker_sessions(session)
     await drain_queued(factory)
     await _asked(session)
@@ -1208,11 +1246,16 @@ async def test_an_ask_committed_during_a_pass_is_answered_before_the_batches_lef
         await session.flush()
     store = stored.store_runs
     batches: list[set[UUID]] = []
+    # Asked during the first batch: a run already waiting last, then a new one; and
+    # during the batch after it, one more.
+    late = {0: [made[2], made[3]], 1: [made[4]]}
 
     async def recorded(db, job_ids, at=None):
-        """Note each batch the pass stores, and ask for the last run in the first."""
-        if not batches:
-            await db.execute(sa.insert(RunListAsk).values(job_id=made[3]))
+        """Note each batch the pass stores, and ask for the runs due during it."""
+        # The test's sessions share one transaction; a second ask for a run names
+        # another, as a later commit's would.
+        for job_id in late.get(len(batches), []):
+            await db.execute(sa.insert(RunListAsk).values(job_id=job_id, asked_in=0))
         batches.append(set(job_ids))
         return await store(db, job_ids, at)
 
@@ -1220,7 +1263,7 @@ async def test_an_ask_committed_during_a_pass_is_answered_before_the_batches_lef
     monkeypatch.setattr(stored, "RUN_BATCH", 1, raising=False)
 
     assert await stored.drain_run_asks(factory) == (True, False)
-    assert batches == [{made[0]}, {made[3]}, {made[1]}, {made[2]}]
+    assert batches == [{made[0]}, {made[2]}, {made[4]}, {made[3]}, {made[1]}]
     assert not set(await session.scalars(sa.select(RunListAsk.job_id)))
 
 

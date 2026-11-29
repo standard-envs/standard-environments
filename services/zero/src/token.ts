@@ -38,7 +38,9 @@ export function tokenSubject(authorization: string | null, secret: string, now: 
   const audience = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
   if (!audience.includes(TOKEN_AUDIENCE)) return undefined;
   if (typeof claims.exp !== 'number' || claims.exp * 1000 <= now) return undefined;
-  // `iat` is required but never compared with this host's clock, which is not the signer's.
+  // Review finding (a future `iat` or `nbf` passes here and not PyJWT) shown invalid: only the API signs these, with `iat` its own now
+  // and no `nbf` (`signed_tokens.py`), so none exists without the secret, and comparing `iat` with this host's clock, which is not the
+  // signer's, would refuse a fresh token whenever this clock trails.
   if (typeof claims.iat !== 'number' || typeof claims.jti !== 'string') return undefined;
   return typeof claims.sub === 'string' && claims.sub ? claims.sub : undefined;
 }

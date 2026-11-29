@@ -110,3 +110,17 @@
   status: pass
   method: "Read the consumer paragraph of 'Stored run rows' against run_list_rows.drain_run_asks, _unread and _answer_runs and ran the two batch-order tests in test_run_list_rows.py; the rest of the note was not reread for this stamp."
   details: "The consumer paragraph now says the pass answers asks committed since it read before each batch after the first."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-column-b"
+  at: "2026-11-29T07:36:00.233325Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences on a narrowed run's wait and on a run whose rewrite fails against run_list_rows.drain_run_asks, _answer_batch, _withhold and _drop and run_list_floors.store_with_floors; ran test_a_stored_run_whose_rewrite_fails_leaves_every_list_until_it_is_stored (fails with the _withhold call removed) and the strengthened late-ask test (fails on the pushed pass); counted waiting asks on production read-only at 07:26 UTC. The rest of the note was not reread for this stamp."
+  details: "The note now says late asks go ahead of every ask left, late ones included, and that a run whose rewrite fails loses its row, keys and parts on every lane until a pass stores it."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-column-b"
+  at: "2026-11-29T07:36:01.354113Z"
+  kind: reread
+  status: pass
+  method: "Read the consumer paragraph of 'Stored run rows' against run_list_rows.drain_run_asks, _answer_batch and _withhold and ran the batch-order and failing-rewrite tests in test_run_list_rows.py; the rest of the note was not reread for this stamp."
+  details: "The consumer paragraph now says late asks are answered ahead of every ask left, and that a run whose rewrite fails alone has its row, keys and parts dropped and floored."

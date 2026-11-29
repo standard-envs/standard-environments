@@ -114,9 +114,13 @@ const keyed = (rows: RunRows, key: string): RunRows => rows.whereExists('keys', 
 /** The rows the viewer's stored keys open; a client has no keys and keeps what the server synced. */
 function visibleRuns(rows: RunRows, ctx: SyncContext): RunRows {
   // The handler always sets the keys (pinned in handler.test.ts), so only a client lacks them.
+  // Review finding (a run read only through a per-reader live share leaves these lists) stands as decided: access follows the stored
+  // keys with no per-viewer exception, `GET /runs` still answers `shared_job`, and on production no non-operator account read a run
+  // only that way (2026-11-29, 79 crossing runs; `okf/architectures/zero-display-sync.md`).
   // Review finding (a narrowed run stays listed until its rewritten row replicates, the withheld and floor checks being gone) stands as
   // approved (STA-69 plan, "What changes for a viewer" 2): the pass rewrites the row on the write's own event, ahead of a rebuild's
-  // waiting batches (`drain_run_asks`), and REST by-id reads keep the live rule.
+  // waiting batches (`drain_run_asks`), drops the row of a run it cannot rewrite (`_withhold`), and REST by-id reads keep the live
+  // rule.
   const keys = ctx.keys;
   return keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys)) : rows;
 }
