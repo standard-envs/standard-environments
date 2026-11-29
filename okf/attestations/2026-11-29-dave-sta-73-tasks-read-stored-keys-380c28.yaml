@@ -68,3 +68,66 @@
   status: pass
   method: "Round 4, second part: timed read-only on the shared database (five runs each, counts and times only) the select that derives every task's keys and a statement that derives them twice and compares the sets both ways, and read the result against CATCH_UP and upgrade() in services/api/migrations/versions/20261129_task_keys.py; ran the new review-state test on a fresh ge_test database, and again with state removed from the columns the tasks trigger watches in the module and the migration (it failed). The catch-up itself was not run on production. The rest of the note was not re-read."
   details: "Added the production timings and the bound they give for the writers' wait, and named the test for a listed task's review decision."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T19:38:46.565725Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md or custom-benchmarks.md changed. Searched each with rg -i for task_keys, TaskKey, tasks.display, task document, key_triggers, refresh_task_keys, sync/authorize, tables/__init__, tables/tasks, task_access, visible_to and KEYED_QUERIES; no note had a match. The notes were not otherwise read."
+  details: "No change: none of the four mentions task documents, their stored keys or the permission endpoint's task kind."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T19:38:46.565725Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md or custom-benchmarks.md changed. Searched each with rg -i for task_keys, TaskKey, tasks.display, task document, key_triggers, refresh_task_keys, sync/authorize, tables/__init__, tables/tasks, task_access, visible_to and KEYED_QUERIES; no note had a match. The notes were not otherwise read."
+  details: "No change: none of the four mentions task documents, their stored keys or the permission endpoint's task kind."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T19:38:46.565725Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md or custom-benchmarks.md changed. Searched each with rg -i for task_keys, TaskKey, tasks.display, task document, key_triggers, refresh_task_keys, sync/authorize, tables/__init__, tables/tasks, task_access, visible_to and KEYED_QUERIES; no note had a match. The notes were not otherwise read."
+  details: "No change: none of the four mentions task documents, their stored keys or the permission endpoint's task kind."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T19:38:46.565725Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md or custom-benchmarks.md changed. Searched each with rg -i for task_keys, TaskKey, tasks.display, task document, key_triggers, refresh_task_keys, sync/authorize, tables/__init__, tables/tasks, task_access, visible_to and KEYED_QUERIES; no note had a match. The notes were not otherwise read."
+  details: "No change: none of the four mentions task documents, their stored keys or the permission endpoint's task kind."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T19:38:47.508037Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md changed. Searched with rg -i for task_keys, TaskKey, tasks.display, task document, key_triggers, refresh_task_keys, sync/authorize, tables/__init__, tables/tasks, task_access, visible_to and KEYED_QUERIES; read the matching lines (250, 340, 448, 585, 623, and the page.task_keys lines 641 to 1040). The note was not otherwise read."
+  details: "No change: the task_keys there is a field of the stored leaderboard page, not the new table; line 585 is about the dataset page kind of the permission endpoint, which this change leaves; the task_access.py lines describe benchmark_grant and visible_to, which this change does not edit."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T19:38:48.441375Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/db/tables/__init__.py changed (skill2env-authoring.md also because security-threat-model.md did). Searched each with rg -i for task_keys, TaskKey, tasks.display, task document, key_triggers, refresh_task_keys, sync/authorize, tables/__init__, tables/tasks, task_access, visible_to and KEYED_QUERIES; the matches are the source path lists that name tables/__init__.py, older ledger lines, and run-submission.md's job_visible_to and trial_visible_to passages (lines 1529 to 3990), which were read. The notes were not otherwise read."
+  details: "No change: the diff adds the TaskKey export to tables/__init__.py, which these notes cover by path and do not describe; the run and trial visibility rules they state are not edited."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T19:38:48.441375Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/db/tables/__init__.py changed (skill2env-authoring.md also because security-threat-model.md did). Searched each with rg -i for task_keys, TaskKey, tasks.display, task document, key_triggers, refresh_task_keys, sync/authorize, tables/__init__, tables/tasks, task_access, visible_to and KEYED_QUERIES; the matches are the source path lists that name tables/__init__.py, older ledger lines, and run-submission.md's job_visible_to and trial_visible_to passages (lines 1529 to 3990), which were read. The notes were not otherwise read."
+  details: "No change: the diff adds the TaskKey export to tables/__init__.py, which these notes cover by path and do not describe; the run and trial visibility rules they state are not edited."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T19:38:48.441375Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/db/tables/__init__.py changed (skill2env-authoring.md also because security-threat-model.md did). Searched each with rg -i for task_keys, TaskKey, tasks.display, task document, key_triggers, refresh_task_keys, sync/authorize, tables/__init__, tables/tasks, task_access, visible_to and KEYED_QUERIES; the matches are the source path lists that name tables/__init__.py, older ledger lines, and run-submission.md's job_visible_to and trial_visible_to passages (lines 1529 to 3990), which were read. The notes were not otherwise read."
+  details: "No change: the diff adds the TaskKey export to tables/__init__.py, which these notes cover by path and do not describe; the run and trial visibility rules they state are not edited."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T19:38:48.441375Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/db/tables/__init__.py changed (skill2env-authoring.md also because security-threat-model.md did). Searched each with rg -i for task_keys, TaskKey, tasks.display, task document, key_triggers, refresh_task_keys, sync/authorize, tables/__init__, tables/tasks, task_access, visible_to and KEYED_QUERIES; the matches are the source path lists that name tables/__init__.py, older ledger lines, and run-submission.md's job_visible_to and trial_visible_to passages (lines 1529 to 3990), which were read. The notes were not otherwise read."
+  details: "No change: the diff adds the TaskKey export to tables/__init__.py, which these notes cover by path and do not describe; the run and trial visibility rules they state are not edited."
