@@ -26,3 +26,10 @@
   status: pass
   method: "Review round after the rebase: read the one reworded clause of Stored run rows against _withhold and _answer_batch in services/api/src/ge_api/services/run_list_rows.py. The rest of the note was not re-read."
   details: "The clause now separates a drop that succeeds (no Zero list shows the run until a pass stores it) from a drop that fails (the run keeps its old row and keys, which Zero still lists it by, until a later pass rewrites or drops it)."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-71-zero-reads-the-column-round-5-follow-up"
+  at: "2026-11-29T18:25:08.910733Z"
+  kind: reread
+  status: pass
+  method: "Round 4: read the sentences on a run whose rewrite fails against _answer_batch and _withhold in services/api/src/ge_api/services/run_list_rows.py and the two tests they name in services/api/tests/test_run_list_rows.py. The rest of the note was not re-read."
+  details: "The note now says the old row is gone only once the drop commits, and that a failed drop leaves the old row and keys in Zero's lists until a later pass, with the log line, the kept ask and the test that holds it."
