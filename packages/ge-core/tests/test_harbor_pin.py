@@ -950,3 +950,11 @@ async def test_the_pinned_rewardkit_budgets_a_trajectory_for_a_gateway_judge(
     )
 
     assert budgets == [200_000 - 32_000]
+
+
+def test_pinned_harbor_muse_code_accepts_a_task_s_mcp_servers() -> None:
+    """Muse writes a task's MCP servers into its config; without the flag Harbor's
+    trial refused every such run before the agent started (harbor-patches#112)."""
+    from harbor.agents.installed.muse_code import MuseCode
+
+    assert MuseCode.capabilities.mcp_servers is True

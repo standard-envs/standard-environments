@@ -1,0 +1,37 @@
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-muse-mcp"
+  at: "2026-11-29T01:46:21.195312Z"
+  kind: reread
+  status: pass
+  method: "Re-read Changing the pin against the diff: the three pyproject pin lines and the five uv.lock entries; harbor:pin moved only harbor and harbor-rewardkit. git diff 326c62a9..766a95a2 in harbor-patches touches muse_code.py, its test and adapters/algotune only. Added the 2026-11-29 pin-move entry; the rest of the body was not re-read."
+  details: "pin 326c62a9 -> 766a95a2 for harbor-patches#112"
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/harbor-muse-mcp"
+  at: "2026-11-29T01:46:22.161029Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uv.lock changed only the harbor and harbor-rewardkit git revisions (326c62a9 -> 766a95a2); no other package moved, so none of these notes' dependency claims change. Not re-read."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/harbor-muse-mcp"
+  at: "2026-11-29T01:46:22.161029Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uv.lock changed only the harbor and harbor-rewardkit git revisions (326c62a9 -> 766a95a2); no other package moved, so none of these notes' dependency claims change. Not re-read."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/harbor-muse-mcp"
+  at: "2026-11-29T01:46:22.161029Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uv.lock changed only the harbor and harbor-rewardkit git revisions (326c62a9 -> 766a95a2); no other package moved, so none of these notes' dependency claims change. Not re-read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/harbor-muse-mcp"
+  at: "2026-11-29T01:46:22.161029Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uv.lock changed only the harbor and harbor-rewardkit git revisions (326c62a9 -> 766a95a2); no other package moved, so none of these notes' dependency claims change. Not re-read."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/harbor-muse-mcp"
+  at: "2026-11-29T01:46:22.161029Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uv.lock changed only the harbor and harbor-rewardkit git revisions (326c62a9 -> 766a95a2); no other package moved, so none of these notes' dependency claims change. Not re-read."

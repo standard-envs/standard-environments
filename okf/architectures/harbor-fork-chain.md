@@ -978,3 +978,18 @@ with two tests. RewardKit and every other harness are unchanged.
   the Muse test fails on the removal and the Cursor test on the preflight; both pass on `326c62a9`.
 - No real `muse login` file has run through Meta's CLI, so whether the CLI accepts one this way
   is unverified.
+
+## 2026-11-29 pin move for Muse Code on tasks with MCP servers
+
+The pin moved from `326c62a9` to `766a95a2` (harbor-patches#112); upstream's base did not move.
+Besides muse-code, the diff touches only `adapters/algotune/` (#110, #111), which the wheel does
+not ship. muse-code now sets `mcp_servers`: its config builder already wrote a task's stdio and
+streamable-http MCP servers, but `Trial._validate_agent_capabilities` refused every such trial
+before the agent started (a finqa fork run on dev, 2026-11-29). `mcp_http_headers` stays off, as
+the builder copies no headers. `test_pinned_harbor_muse_code_accepts_a_task_s_mcp_servers` in
+`packages/ge-core/tests/test_harbor_pin.py` fails on `326c62a9` and passes on `766a95a2`.
+
+Review finding shown invalid: #2986's reviews asked GE to refuse a Muse sign-in on MCP tasks. The
+cleared check refused every MCP task, sign-in or not. Codex and Cursor already run a task's MCP
+servers beside a sign-in file and GE refuses neither; TM-05 accepts that exposure until a model
+proxy keeps sign-ins out of the sandbox (TM-30's open item), so Muse adds none.
