@@ -1455,6 +1455,8 @@ async def refresh_endpoint(
         row.rejected_quantization_digest = digest
         # A certificate proves the effective build and that it is not refused, so a
         # change in either voids one; the raw reported build alone does not.
+        # Review (PR 2994), shown invalid: a kind change alone must not void it, since
+        # llama.cpp reads as openai_compatible while /props is down (same server).
         if row.judge_certified_at is not None and (
             row.disappeared_at is not None
             or facts != served_before
