@@ -15,11 +15,13 @@ from types import SimpleNamespace
 
 import asyncpg
 import pytest
+from pydantic import SecretStr
 
 from ge_api import testing
 
 LOCAL = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_eq_03"
 LOGIN = "ge-dev-zero@example.iam"
+SECRET = "a-stack-signing-secret-of-32-bytes"
 
 
 def _load_dev_zero():
@@ -74,6 +76,7 @@ def _start(dev_zero, calls: _Calls, tmp_path: Path, **values: object) -> int:
         "database_url": LOCAL,
         "web_port": 3090,
         "api_url": "http://localhost:8020",
+        "signing_secret": SECRET,
         **values,
     }
     return dev_zero.start(
@@ -228,6 +231,35 @@ def test_the_environment_names_its_own_replica_and_the_stacks_api(
         env["GE_ZERO_QUERY_PORT"],
     )
     assert ports == ("4938", "4939", "4940")
+
+
+def test_zero_checks_tokens_with_the_secret_the_stacks_api_signs_them_with(
+    tmp_path: Path,
+) -> None:
+    """The query server verifies a sync token itself, so it starts with the signing
+    secret this stack's API reads."""
+    dev_zero = _load_dev_zero()
+    calls = _Calls(dev_zero)
+
+    _start(dev_zero, calls, tmp_path)
+
+    assert calls.launched[0]["GE_API_ZERO_SIGNING_SECRET"] == SECRET
+
+
+@pytest.mark.parametrize("secret", [None, "", "x" * 31])
+def test_a_stack_with_no_usable_signing_secret_is_refused_before_any_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], secret: str | None
+) -> None:
+    """Without a secret of 32 bytes the query server could check no token, so the start
+    stops with the setting to add and reads no database."""
+    dev_zero = _load_dev_zero()
+    calls = _Calls(dev_zero)
+
+    code = _start(dev_zero, calls, tmp_path, signing_secret=secret)
+
+    assert code == 1
+    assert "GE_API_ZERO_SIGNING_SECRET" in capsys.readouterr().out
+    assert calls.launched == [] and calls.bootstrapped == []
 
 
 def test_each_start_gives_zero_cache_an_admin_password_of_its_own(
@@ -675,6 +707,7 @@ def test_a_drop_during_a_start_is_refused_and_names_the_start(
         database_url=LOCAL,
         web_port=3090,
         api_url="http://localhost:8020",
+        signing_secret=SECRET,
         read_server=calls.read_server,
         bootstrap=bootstrap,
         launch=calls.launch,
@@ -704,6 +737,7 @@ def test_a_second_start_is_refused_at_once_while_the_first_runs(
         database_url=LOCAL,
         web_port=3090,
         api_url="http://localhost:8020",
+        signing_secret=SECRET,
         read_server=calls.read_server,
         bootstrap=calls.bootstrap,
         launch=launch,
@@ -870,7 +904,9 @@ def test_the_start_command_hands_start_the_stacks_port_and_api(
     monkeypatch.setattr(
         dev_zero,
         "get_api_settings",
-        lambda: SimpleNamespace(required_database_url=lambda: LOCAL),
+        lambda: SimpleNamespace(
+            required_database_url=lambda: LOCAL, zero_signing_secret=SecretStr(SECRET)
+        ),
     )
     for name in ("PORT", "GE_API_INTERNAL_URL"):
         monkeypatch.delenv(name, raising=False)
@@ -880,7 +916,7 @@ def test_the_start_command_hands_start_the_stacks_port_and_api(
     dev_zero.main(["start"])
 
     values = {"database_url": LOCAL, "web_port": web_port, "api_url": api_url}
-    assert seen == [(dev_zero.ROOT, values)]
+    assert seen == [(dev_zero.ROOT, {**values, "signing_secret": SECRET})]
 
 
 @pytest.mark.parametrize("login_is_the_user", [True, False], ids=["exists", "missing"])

@@ -31,6 +31,7 @@ PRODUCTION = "\n".join(
         " services/zero/publication.json (bootstrap.py).",
         'CREATE PUBLICATION "ge_display";',
         'GRANT SELECT ("id", "name") ON "tasks" TO "zero@example.iam";',
+        'GRANT SELECT ("user_id", "permissions") ON "users" TO "zero@example.iam";',
         'ALTER PUBLICATION "ge_display" SET TABLE "tasks" ("id", "name");',
         "GRANT SELECT (name, generation) ON public.zero_publication_revisions"
         ' TO "zero@example.iam";',

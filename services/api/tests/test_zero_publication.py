@@ -81,6 +81,27 @@ def test_a_table_the_schema_gained_is_published_and_granted(zero_connection) -> 
     assert granted == set(published["analysis_files"])
 
 
+def test_the_login_reads_a_viewers_list_that_no_browser_is_sent(
+    zero_connection,
+) -> None:
+    """Converging grants the server's own read of `users.permissions` and keeps it on
+    a second run, publishes no such column, and leaves an email unreadable."""
+    for _ in range(2):
+        zero_publication.converge(zero_connection, document())
+        readable = {
+            column: zero_connection.scalar(
+                sa.text(
+                    "SELECT has_column_privilege(:login, 'users', :column, 'SELECT')"
+                ),
+                {"login": GRANTEE, "column": column},
+            )
+            for column in ("user_id", "permissions", "email")
+        }
+        assert readable == {"user_id": True, "permissions": True, "email": False}
+    published = zero_publication.published(zero_connection, PUBLICATION)
+    assert published["users"] == ["display_scrub_generation", "user_id"]
+
+
 def test_published_columns_are_the_client_columns_only(zero_connection) -> None:
     """The projection tables were whole-table; only the client's columns stay."""
     zero_publication.converge(zero_connection, document())

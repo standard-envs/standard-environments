@@ -63,7 +63,7 @@ from ge_api.services import run_list_rows as stored
 from ge_api.services.benchmark_access import shared_job
 from ge_api.services.custom_benchmarks import _rewrite_members
 from ge_api.services.jobs import task_job_config
-from ge_api.services.run_visibility import run_floors, viewer_run_keys
+from ge_api.services.run_visibility import viewer_run_keys
 from ge_api.services.runs import (
     RunFilters,
     list_runs,
@@ -1465,12 +1465,11 @@ async def test_a_publication_gives_member_runs_the_open_scope_key_and_its_end_ta
 
 
 @pytest.mark.parametrize("viewer", ["grant-less account", "published-benchmark reader"])
-async def test_an_unpublish_closes_a_trailing_replica_row_to_other_accounts(
+async def test_an_unpublish_closes_a_run_to_other_accounts_once_its_row_is_rewritten(
     session, users, viewer
 ) -> None:
-    """A replica still holding a run's published keys after the unpublish pass opens it
-    to no unrelated account: the account holds none of them, or a floor names the run.
-    """
+    """An unrelated account's keys match a published run's stored keys by `bench:open`
+    alone, and none of them once the unpublish pass has rewritten the row."""
     job, _task, factory = await _drained_run(session)
     benchmark_id = await session.scalar(
         sa.select(RunGroup.custom_benchmark_id)
@@ -1485,16 +1484,17 @@ async def test_an_unpublish_closes_a_trailing_replica_row_to_other_accounts(
         visibility="public",
         published_at=datetime.now(UTC),
     )
-    replica, _parts = await _contents(session, job.job_id)
-    assert replica & set(await viewer_run_keys(session, VIEWERS[viewer]))
+    published, _parts = await _contents(session, job.job_id)
+    assert published & set(await viewer_run_keys(session, VIEWERS[viewer])) == {
+        "bench:open"
+    }
 
     await _redrained(
         factory, CustomBenchmark, benchmark, visibility="private", published_at=None
     )
 
-    held = await viewer_run_keys(session, VIEWERS[viewer])
-    floored = {job_id for job_id, _at in await session.execute(run_floors(held, []))}
-    assert not replica & set(held) or job.job_id in floored
+    rewritten, _parts = await _contents(session, job.job_id)
+    assert not rewritten & set(await viewer_run_keys(session, VIEWERS[viewer]))
 
 
 async def _contents(

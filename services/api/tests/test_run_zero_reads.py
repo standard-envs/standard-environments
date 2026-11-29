@@ -173,21 +173,21 @@ async def test_a_benchmark_filter_is_granted_where_rest_finds_the_benchmark(
     assert granted == ({benchmark.benchmark_id} if found else set())
 
 
-async def test_a_runs_selection_costs_four_reads_and_one_more_for_any_named_benchmarks(
+async def test_a_runs_selection_costs_three_reads_and_one_more_for_any_named_benchmarks(
     session, users
 ) -> None:
-    """Keys are two reads, extras one and withheld runs one; every custom benchmark
-    named adds one read; an operator reads its stored keys and its withheld runs."""
+    """Keys, extras and withheld runs are one read each; every custom benchmark named
+    adds one read; an operator reads its stored keys and its withheld runs."""
     _, benchmark, _successor = await _corpus(session)
     own = RunListSelection(custom_benchmark_id=benchmark.benchmark_id)
     other = RunListSelection(custom_benchmark_id=UUID(int=1))
     many = [RunListSelection(custom_benchmark_id=UUID(int=n)) for n in range(2, 30)]
     grantee, operator = SIGNED_IN["benchmark grantee"], SIGNED_IN["operator"]
     for viewer, asked, reads in (
-        (grantee, [RunListSelection()], 4),
-        (grantee, [own, own, RunListSelection()], 5),
-        (grantee, [own, other], 5),
-        (grantee, [own, other, *many], 5),
+        (grantee, [RunListSelection()], 3),
+        (grantee, [own, own, RunListSelection()], 4),
+        (grantee, [own, other], 4),
+        (grantee, [own, other, *many], 4),
         (operator, [RunListSelection()], 2),
         (operator, [own], 3),
         (operator, [own, other, *many], 3),

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { READ_KINDS } from "../../../../../../services/zero/src/kinds";
-import { authorizationPageSelection, groupListSelection, runListSelection } from "../../../../../../services/zero/src/queries";
+import { authorizationPageSelection, groupListSelection } from "../../../../../../services/zero/src/queries";
 import { authConfiguration } from "@/lib/auth-config";
 import { readBoundedBody } from "@/lib/request-limits";
 
@@ -11,12 +11,10 @@ const requestSchema = z.object({
   pages: z.array(authorizationPageSelection).max(8).optional(),
   // A source's run group list, answered by the REST list's rule; Zero names at most 100 queries.
   group_lists: z.array(groupListSelection).max(100).optional(),
-  // A runs query's custom benchmark scope, if any.
-  run_lists: z.array(runListSelection).optional(),
 }).strict();
 const NO_STORE = { "Cache-Control": "no-store" };
 
-/** Forward only the dedicated sync token and bounded resource, stored-page, group-list and runs selections to Python's authoritative verifier. */
+/** Forward only the dedicated sync token and bounded resource, stored-page and group-list selections to Python's authoritative verifier. */
 export async function POST(request: Request): Promise<Response> {
   const authorization = request.headers.get("authorization");
   if (!authorization || authorization.length > 8192 || !/^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(authorization)) {

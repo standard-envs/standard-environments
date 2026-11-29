@@ -21,7 +21,9 @@ async function startQueryServer(): Promise<{port: number; child: ChildProcess}> 
   const port = await availablePort();
   const child = spawn(process.execPath, ['--experimental-strip-types', 'src/server.ts'], {
     cwd: new URL('..', import.meta.url), stdio: 'ignore',
-    env: {...process.env, GE_ZERO_QUERY_PORT: String(port), GE_ZERO_AUTHORIZE_URL: 'http://127.0.0.1:1/never'},
+    // The upstream database is named but never reached: the server connects at its first list read.
+    env: {...process.env, GE_ZERO_QUERY_PORT: String(port), GE_ZERO_AUTHORIZE_URL: 'http://127.0.0.1:1/never',
+      GE_API_ZERO_SIGNING_SECRET: 'ingress-test-secret-of-32-bytes!', ZERO_UPSTREAM_DB: 'postgresql://127.0.0.1:1/never'},
   });
   for (let attempt = 0; ; attempt++) {
     if (await fetch(`http://127.0.0.1:${port}/health`).then(r => r.ok, () => false)) return {port, child};

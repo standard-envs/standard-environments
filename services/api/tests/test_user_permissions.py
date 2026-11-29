@@ -22,7 +22,7 @@ from ge_api.services.identity_lifecycle import (
     identity_lock,
 )
 from ge_api.services.public_benchmarks import STRANGER
-from ge_api.services.run_visibility import viewer_run_keys
+from ge_api.services.run_visibility import OPEN_BENCHMARK_KEY, viewer_run_keys
 from ge_core.ports.identity import ADMIN_ROLES, Principal, Role
 
 OWNER, READER = "permissions-owner", "permissions-reader"
@@ -332,21 +332,20 @@ async def test_a_reader_with_no_account_holds_its_audiences_and_its_own_key(
     session,
 ) -> None:
     """The public listing's reader is stored nowhere and reads as a signed-in
-    stranger, less the open key no reader matches by yet."""
-    held = await viewer_run_keys(session, STRANGER)
-    assert [*held, "bench:open"] == _account_keys(STRANGER.user_id)
+    stranger."""
+    assert await viewer_run_keys(session, STRANGER) == _account_keys(STRANGER.user_id)
 
 
 @pytest.mark.parametrize("closed", ["deactivated", "tombstoned"])
 async def test_an_account_holding_nothing_reads_no_published_benchmark(
     session, closed
 ) -> None:
-    """An account whose stored list is empty gets no key from a published benchmark
-    that an active account reads."""
+    """An account whose stored list is empty lacks the key that opens a published
+    benchmark to an active account."""
     await _accounts(session)
     session.add(User(user_id=PUBLISHER, role=Role.ADMIN))
     await session.flush()
-    benchmark = await set_published(
+    await set_published(
         session,
         Principal(user_id=PUBLISHER, role=Role.ADMIN),
         await _benchmark(session),
@@ -369,7 +368,7 @@ async def test_an_account_holding_nothing_reads_no_published_benchmark(
     )
 
     assert await viewer_run_keys(session, owner) == []
-    assert f"bench:{benchmark.benchmark_id}" in await viewer_run_keys(session, reader)
+    assert OPEN_BENCHMARK_KEY in await viewer_run_keys(session, reader)
 
 
 # Review (Codex #2983, polling) invalid: PostgreSQL emits no lock-wait event, so this

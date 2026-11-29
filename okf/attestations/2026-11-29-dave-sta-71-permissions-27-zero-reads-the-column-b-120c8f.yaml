@@ -1,0 +1,7 @@
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-column-b"
+  at: "2026-11-29T05:33:27.366761Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for sync token, /sync/authorize, Zero, signing secret, permissions and replica: no match. It links security-threat-model.md only for repository imports and nested archives. The note was not read beyond those search results."
+  details: "security-threat-model.md's Zero entry now says the Zero query server checks the sync token with the API's signing secret and reads users (user_id, permissions); nothing this note states depends on that entry."

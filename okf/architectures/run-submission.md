@@ -4040,8 +4040,9 @@ row again, so each published-benchmark run gains `bench:open` and each run a sha
 crosses to gains its benchmark key; the migration creates the ask's triggers before it
 rewrites every account's list, so it locks `custom_benchmarks` before any account row as a
 benchmark write does, and it asks for nothing itself, because Migrate
-runs before Deploy and the old worker would answer with the old keys. Until that pass
-finishes, `viewer_run_keys` still names each published benchmark, so no reader loses a run.
+runs before Deploy and the old worker would answer with the old keys. `viewer_run_keys`
+named each published benchmark until that pass had run; it now returns the stored list alone
+(2026-11-29, STA-71), so a row stored before version 3 is closed to other accounts until rebuilt.
 Version 4 (2026-11-29) asks for every row once more so each member run of a published
 benchmark gains `cb:open:<benchmark id>`; it needs no migration, because the
 `custom_benchmarks` ask already names a benchmark's member-task runs.
@@ -4062,8 +4063,7 @@ parent, not from the asked runs.
 `services/run_list_reads.py` (`read_runs`, `graded_runs_by_tasks`). `RunFilters` lives in
 `services/runs.py`, where `list_runs` and `run_conditions` take it whole; the router's
 `run_filters` builds it. A reader's keys come from `viewer_run_keys`
-(no statement for a visitor, one read of the account's stored `users.permissions`, and one
-more for the published benchmarks unless the reader is an operator;
+(no statement for a visitor and one read of the account's stored `users.permissions`;
 [custom benchmarks](../datasets/custom-benchmarks.md) says what writes that list). One
 `viewer_run_grants` statement finds both its live-shared runs and live preference-source keys,
 including sources without a stored run row; candidate ids come from live rows and preference
@@ -4294,11 +4294,12 @@ loses a key is floored too (`test_a_run_that_only_loses_a_key_floors_its_old_key
 except one that loses only `bench:open` and that key's parts: an unpublish takes that key
 from every run of the benchmark and leaves each row and its other keys' parts whole, and
 flooring them would add about 11,877 runs to every account's floors, where 702 runs were
-floored in all on 2026-11-28. Before `bench:open` an unpublish wrote no floor either. No
-reader matches a run by `bench:open` yet: `viewer_run_keys` leaves it out and names each
-published benchmark, so a replica trailing the unpublish pass opens the old row to no account
-the unpublish closed it to
-(`test_an_unpublish_closes_a_trailing_replica_row_to_other_accounts`). A
+floored in all on 2026-11-28. Before `bench:open` an unpublish wrote no floor either. Readers
+match a run by `bench:open` since 2026-11-29 (STA-71: `viewer_run_keys` returns the stored list),
+so an unpublish closes a run to other accounts when its pass rewrites the row, and on a Zero
+replica when that row arrives; until then the row stored before the unpublish is still listed, on
+every lane
+(`test_an_unpublish_closes_a_run_to_other_accounts_once_its_row_is_rewritten`). A
 narrowing of such a run still floors it under `bench:open`
 (`test_a_publication_adds_the_open_key_and_part_and_its_end_takes_them`).
 A floor never reaches a reader who held none of those keys

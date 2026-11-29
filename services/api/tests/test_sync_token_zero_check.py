@@ -1,0 +1,83 @@
+"""Zero checks the API's sync token itself (`services/zero/src/token.ts`), so it must
+accept exactly the tokens `sync_reads.token_subject` accepts."""
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+from fastapi import HTTPException
+from pydantic import SecretStr
+
+from ge_api.services import signed_tokens
+from ge_api.services.sync_reads import TOKEN_AUDIENCE, TOKEN_SECONDS, token_subject
+from ge_api.settings import ApiSettings
+
+ZERO = Path(__file__).resolve().parents[3] / "services" / "zero"
+SECRET = "s" * 32
+OTHER_SECRET = "o" * 32
+ACCOUNT = "user_01PARITY"
+CHECK = (
+    "import {tokenSubject} from './src/token.ts';"
+    "const [header, secret] = process.argv.slice(1);"
+    "console.log(JSON.stringify(tokenSubject(header, secret) ?? null));"
+)
+
+
+def _zero_subject(header: str) -> str | None:
+    """The account Zero's own check reads from *header* under `SECRET`, or None."""
+    command = ["node", "--experimental-strip-types", "--input-type=module", "-e"]
+    done = subprocess.run(
+        [*command, CHECK, header, SECRET],
+        cwd=ZERO,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return json.loads(done.stdout)
+
+
+def _api_subject(header: str) -> str | None:
+    """The account the API's check reads from *header* under `SECRET`, or None."""
+    settings = ApiSettings(zero_enabled=True, zero_signing_secret=SecretStr(SECRET))
+    try:
+        return token_subject(header, settings)
+    except HTTPException:
+        return None
+
+
+def _token(route: str) -> str:
+    """A token the API would mint for `ACCOUNT`, or one differing as *route* names."""
+    if route == "no expiry":
+        return signed_tokens.mint_without_expiry(ACCOUNT, TOKEN_AUDIENCE, SECRET, {})
+    audience = "ge-blog-draft" if route == "another audience" else TOKEN_AUDIENCE
+    seconds = -1 if route == "expired" else TOKEN_SECONDS
+    key = OTHER_SECRET if route == "another secret" else SECRET
+    return str(signed_tokens.mint(ACCOUNT, audience, seconds, key)["token"])
+
+
+@pytest.mark.parametrize(
+    ("route", "account"),
+    [
+        ("issued", ACCOUNT),
+        ("another secret", None),
+        ("another audience", None),
+        ("expired", None),
+        ("no expiry", None),
+    ],
+)
+def test_zero_reads_the_account_the_api_reads_from_a_token(route, account) -> None:
+    """Zero names the account of a token the API issued, and refuses each token the
+    API refuses: another secret's or audience's, an expired one, one with no expiry."""
+    header = f"Bearer {_token(route)}"
+
+    assert _api_subject(header) == account
+    assert _zero_subject(header) == account
+
+
+def test_zero_refuses_a_token_under_another_scheme() -> None:
+    """Only a `Bearer` header names an account, as the API's check has it."""
+    header = f"Basic {_token('issued')}"
+
+    assert _api_subject(header) is None
+    assert _zero_subject(header) is None

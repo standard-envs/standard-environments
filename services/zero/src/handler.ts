@@ -2,10 +2,17 @@ import {mustGetQuery} from '@rocicorp/zero';
 import {handleQueryRequest} from '@rocicorp/zero/server';
 import {z} from 'zod';
 import {publicQueries, publicSchema} from './public-schema.ts';
-import {PAGE_QUERIES, SELECTION_QUERIES, evidenceArgs, pageKey, pageSelection, queries} from './queries.ts';
+import {KEYED_QUERIES, PAGE_QUERIES, SELECTION_QUERIES, evidenceArgs, pageKey, pageSelection, queries} from './queries.ts';
 import {schema, type SyncContext} from './schema.ts';
 import {readRequestBody} from './body.ts';
 import {READ_KINDS, type ReadKind} from './kinds.ts';
+import {tokenSubject} from './token.ts';
+
+/** One account's stored permission list (`users.permissions`); empty when no row holds the account. Declared here
+ *  so the web's bridge test, which imports this file, needs no database client (`permissions.ts` has the reader). */
+export type PermissionsReader = (userId: string) => Promise<string[]>;
+/** How the handler knows a viewer: the secret its token is signed with and the reader of its stored permission list. */
+export type Access = {secret: string; held: PermissionsReader};
 
 /** Every query name a `defineQueries` tree holds, as `namespace.query`. */
 function queryNames(tree: typeof queries | typeof publicQueries): string[] {
@@ -37,11 +44,7 @@ const allowedPage = z.union([
 ]);
 const authorization = z.object({user_id: z.string().min(1),
   // Unbounded: a list grant is server-built per source, and the request cap bounds the rest.
-  allowed: z.array(z.object({kind: z.string(), id: z.uuid()})), pages: z.array(allowedPage).max(8).default([]),
-  // The viewer's run keys: strings, so they cannot ride in `allowed`; empty when no runs query asked.
-  run_keys: z.array(z.string()).default([]),
-  // Each narrowed run's floor (`run_floors` in sync_reads.authorize); a number, so it cannot ride in `allowed` either.
-  run_floors: z.array(z.object({id: z.uuid(), at: z.number()})).default([])});
+  allowed: z.array(z.object({kind: z.string(), id: z.uuid()})), pages: z.array(allowedPage).max(8).default([])});
 
 /** The ids a resource query names in its kind's id fields; undefined when one is not a UUID or a bounded list of them. */
 function namedIds(fields: string[], args: unknown): string[] | undefined {
@@ -75,8 +78,9 @@ async function handlePublicRequest(request: Request): Promise<Response> {
   return Response.json(response, {headers: {'Cache-Control': 'no-store'}});
 }
 
-/** Ask Python's read policies what the viewer may read now, and answer the named queries filtered to that. */
-export async function handleRequest(request: Request, authorizationURL: string, fetcher: typeof fetch = fetch,
+/** Answer the named queries filtered to the viewer's stored permission list, asking Python's read
+    policies only for a kind whose rows hold no keys yet. */
+export async function handleRequest(request: Request, authorizationURL: string, access: Access, fetcher: typeof fetch = fetch,
   served: {queries: typeof queries; kinds: ReadKind[]} = {queries, kinds: READ_KINDS}): Promise<Response> {
   if (request.method !== 'POST') return new Response(null, {status: 405});
   const bearer = request.headers.get('authorization');
@@ -93,10 +97,14 @@ export async function handleRequest(request: Request, authorizationURL: string, 
   const pages = new Map<string, z.output<typeof pageSelection> & {includeBoard?: boolean}>();
   const evidence: z.output<typeof evidenceArgs>[] = [];
   const resources = new Map<string, {kind: string; id: string}>();
-  const selections: Record<string, Map<string, object>> = {group_lists: new Map(), run_lists: new Map()};
+  const selections: Record<string, Map<string, object>> = {group_lists: new Map()};
   for (const query of body.data[1]) {
     // Review finding (`in` reads the prototype chain, so `toString` is a 500) does not hold: `wireRequest` admits only
     // registered `namespace.query` names, which no object inherits; held by 'client ASTs and unknown query names'.
+    if (query.name in KEYED_QUERIES) {
+      if (!KEYED_QUERIES[query.name].safeParse(query.args[0]).success) return Response.json({error: 'Invalid query arguments'}, {status: 400});
+      continue;
+    }
     if (query.name in SELECTION_QUERIES) {
       const row = SELECTION_QUERIES[query.name];
       const selection = row.select(query.args[0]);
@@ -126,24 +134,35 @@ export async function handleRequest(request: Request, authorizationURL: string, 
     for (const id of ids) resources.set(`${row.kind}:${id}`, {kind: row.kind, id});
   }
   if (resources.size > 100 || pages.size > 8) return Response.json({error: 'Too many resources'}, {status: 400});
-  const auth = await fetcher(new URL(authorizationURL), {method: 'POST',
-    headers: {'Content-Type': 'application/json', Authorization: bearer},
-    body: JSON.stringify({resources: [...resources.values()], ...(pages.size ? {pages: [...pages.values()]} : {}),
-      ...Object.fromEntries(Object.entries(selections).filter(([, held]) => held.size).map(([field, held]) => [field, [...held.values()]]))}), signal: AbortSignal.timeout(10000)}).catch(() => null);
-  if (!auth) return Response.json({error: 'Authorization unavailable'}, {status: 503});
-  if (!auth.ok) return Response.json({error: auth.status === 401 || auth.status === 403 ? 'Unauthorized' : 'Authorization unavailable'},
-    {status: auth.status === 401 || auth.status === 403 ? auth.status : 503});
-  const result = authorization.parse(await auth.json());
-  const asked = new Set(pages.keys());
-  const context: Record<string, unknown> = {userId: result.user_id, runKeys: result.run_keys, runFloors: result.run_floors,
-    allowedLeaderboardPages: result.pages.filter(page => asked.has(pageKey(page))).map(page => page.page_id),
-    allowedEvidence: evidence.filter(item => result.pages.some(page => pageKey(page) === pageKey(item.page)
+  // The token is the API's own, checked here with the secret both hold; the stored list is empty for no account or a deactivated one.
+  const userId = tokenSubject(bearer, access.secret);
+  if (!userId) return Response.json({error: 'Unauthorized'}, {status: 401});
+  const keys = await access.held(userId).catch(() => null);
+  if (!keys) return Response.json({error: 'Authorization unavailable'}, {status: 503});
+  if (!keys.length) return Response.json({error: 'Unauthorized'}, {status: 401});
+  // Every endpoint list starts empty, the endpoint's own answer to a request that names nothing.
+  const context: Record<string, unknown> = {userId, keys, allowedLeaderboardPages: [], allowedEvidence: [],
+    ...Object.fromEntries(served.kinds.map(row => [row.context, []]))};
+  const lists = Object.entries(selections).filter(([, held]) => held.size);
+  if (resources.size || pages.size || lists.length) {
+    const auth = await fetcher(new URL(authorizationURL), {method: 'POST',
+      headers: {'Content-Type': 'application/json', Authorization: bearer},
+      body: JSON.stringify({resources: [...resources.values()], ...(pages.size ? {pages: [...pages.values()]} : {}),
+        ...Object.fromEntries(lists.map(([field, held]) => [field, [...held.values()]]))}), signal: AbortSignal.timeout(10000)}).catch(() => null);
+    if (!auth) return Response.json({error: 'Authorization unavailable'}, {status: 503});
+    if (!auth.ok) return Response.json({error: auth.status === 401 || auth.status === 403 ? 'Unauthorized' : 'Authorization unavailable'},
+      {status: auth.status === 401 || auth.status === 403 ? auth.status : 503});
+    const result = authorization.parse(await auth.json());
+    const asked = new Set(pages.keys());
+    context.allowedLeaderboardPages = result.pages.filter(page => asked.has(pageKey(page))).map(page => page.page_id);
+    context.allowedEvidence = evidence.filter(item => result.pages.some(page => pageKey(page) === pageKey(item.page)
       && page.page_id.toLowerCase() === item.pageId.toLowerCase() && page.board_id?.toLowerCase() === item.boardId.toLowerCase()))
-      .map(item => JSON.stringify([item.boardId.toLowerCase(), item.part]))};
-  // Review finding (PR 1260, unchecked context cast) does not hold: a registry key that names no
-  // query list fails 'each kind takes its list from the endpoint' in handler.test.ts.
-  for (const row of served.kinds) context[row.context] = result.allowed.filter(allowed => allowed.kind === row.kind).map(allowed => allowed.id);
-  const response = await handleQueryRequest({schema, userID: result.user_id,
+      .map(item => JSON.stringify([item.boardId.toLowerCase(), item.part]));
+    // Review finding (PR 1260, unchecked context cast) does not hold: a registry key that names no
+    // query list fails 'each kind takes its list from the endpoint' in handler.test.ts.
+    for (const row of served.kinds) context[row.context] = result.allowed.filter(allowed => allowed.kind === row.kind).map(allowed => allowed.id);
+  }
+  const response = await handleQueryRequest({schema, userID: userId,
     body: JSON.parse(text), query: new URL(request.url).searchParams,
     handler: (name, args) => mustGetQuery(served.queries, name).fn({args, ctx: context as SyncContext})});
   return Response.json(response, {headers: {'Cache-Control': 'no-store'}});

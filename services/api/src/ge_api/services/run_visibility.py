@@ -61,8 +61,8 @@ from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal
 
 HARBOR_RUN_KIND = "harbor_run"
-#: The key of every run a published benchmark shares; each non-operator account's
-#: stored list holds it (`user_permissions`), so that list never names such a benchmark.
+#: The key of every run a published benchmark shares; each active non-operator account's
+#: stored list holds it (`user_permissions`), so no list names such a benchmark.
 OPEN_BENCHMARK_KEY = "bench:open"
 #: Stands for the task of a task-less job in `run_lineage`: no task has this id.
 _NO_TASK = UUID(int=0)
@@ -331,26 +331,16 @@ async def viewer_run_keys(
     session: AsyncSession, principal: Principal | None
 ) -> list[str]:
     """The keys *principal* holds: a visitor's audience, or the account's stored keys
-    (`users.permissions`) and each benchmark it finds published (`shared_group`)."""
-    # Each published benchmark (1 on 2026-11-29) is named here and `OPEN_BENCHMARK_KEY`
-    # left out: an unpublish ends the name at once, a trailing replica's open key never.
+    (`users.permissions`), whose `OPEN_BENCHMARK_KEY` opens each published benchmark."""
     if principal is None:
         return audience_keys(principal)
     stored = sa.select(User.permissions).where(User.user_id == principal.user_id)
-    held_keys = (await session.execute(stored)).scalar_one_or_none()
+    held = (await session.execute(stored)).scalar_one_or_none()
+    if held is not None:
+        return list(held)
     # A reader with no account (`public_benchmarks.STRANGER`) can be named by no grant.
-    if held_keys is None:
-        held_keys = [*audience_keys(principal), f"user:{principal.user_id}"]
-    keys = [key for key in held_keys if key != OPEN_BENCHMARK_KEY]
-    # An account holding nothing reads nothing; an operator reads by audience.
-    if not keys or principal.is_admin:
-        return keys
-    published = await session.scalars(
-        sa.select(CustomBenchmark.benchmark_id).where(public_benchmark())
-    )
-    held = set(keys)
-    found = (f"bench:{benchmark}" for benchmark in sorted(published))
-    return keys + [key for key in found if key not in held]
+    keys = [*audience_keys(principal), f"user:{principal.user_id}"]
+    return keys if principal.is_admin else [*keys, OPEN_BENCHMARK_KEY]
 
 
 def keyed_runs_visible(

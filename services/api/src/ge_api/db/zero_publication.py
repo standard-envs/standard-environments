@@ -36,6 +36,13 @@ class PublicationDocument(TypedDict):
     tables: list[PublishedTable]
 
 
+#: What the Zero server reads with its own login and no browser is sent: a viewer's
+#: stored permission list (`services/zero/src/permissions.ts`).
+SERVER_READS: list[PublishedTable] = [
+    {"table": "users", "columns": ["user_id", "permissions"]}
+]
+
+
 def quote(name: str) -> str:
     """A PostgreSQL identifier, quoted."""
     return '"' + name.replace('"', '""') + '"'
@@ -113,11 +120,12 @@ def publication_notifications(
 
 
 def grant_statements(document: PublicationDocument, login: str) -> list[str]:
-    """One column-level SELECT grant per listed table, for *login*."""
+    """One column-level SELECT grant per listed table and `SERVER_READS` row, for
+    *login*."""
     return [
         f"GRANT SELECT ({', '.join(map(quote, item['columns']))}) "
         f"ON {quote(item['table'])} TO {quote(login)}"
-        for item in document["tables"]
+        for item in [*document["tables"], *SERVER_READS]
     ]
 
 
@@ -139,8 +147,11 @@ GRANTED_SELECTS = sa.text(
 def revoke_statements(
     connection: sa.Connection, document: PublicationDocument, login: str
 ) -> list[str]:
-    """REVOKEs for every SELECT *login* holds beyond the listed columns."""
-    wanted = {item["table"]: set(item["columns"]) for item in document["tables"]}
+    """REVOKEs for every SELECT *login* holds beyond the listed columns and
+    `SERVER_READS`."""
+    wanted: dict[str, set[str]] = {}
+    for item in [*document["tables"], *SERVER_READS]:
+        wanted.setdefault(item["table"], set()).update(item["columns"])
     extra: dict[str, set[str]] = {}
     statements = []
     for table, column in connection.execute(GRANTED_SELECTS, {"login": login}):
