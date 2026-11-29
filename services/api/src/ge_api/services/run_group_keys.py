@@ -75,10 +75,10 @@ async def store_group_keys(
     # its join; under the lock, each statement reads what earlier writers committed.
     if not created:
         await session.execute(sa.select(sa.func.pg_advisory_xact_lock(_LOCK_CLASS, 0)))
-    # Worker start writes the table whole: a launch's key in an empty table would make
-    # its source's list look complete with one group. Review finding (a launch past the
-    # start's write stays unkeyed) stands as built: its own ask has the pass key it
-    # (`test_a_launch_into_an_empty_key_table_leaves_its_group_for_the_pass`).
+    # Review finding (a launch past the start's write stays unkeyed) shown invalid: one
+    # key in an empty table would make its source's list look complete with one group,
+    # the table is empty only until worker start, and the launch's ask has the pass key
+    # it (`test_a_launch_into_an_empty_key_table_leaves_its_group_for_the_pass`).
     elif not await session.scalar(sa.select(sa.exists(sa.select(RunGroupKey.key)))):
         return
     want = group_keys().subquery("want")
