@@ -40,13 +40,6 @@
   status: unknown
   method: "Dependency-only: run-submission.md gained one sentence on a task's approval asking for a group with no trial yet. Searched these notes for run_group_keys, store_group_keys and group_keys: only worker-loop.md line 472 names the table, for the worker-start write this change does not touch. The notes were not re-read."
   details: "No text change in these notes."
-- note: "okf/runbooks/worker-loop.md"
-  by: "claude/dave/sta-72-run-groups-read-stored-keys-round-5-follow-up"
-  at: "2026-11-29T17:56:29.682459Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: run-submission.md gained one sentence on a task's approval asking for a group with no trial yet. Searched these notes for run_group_keys, store_group_keys and group_keys: only worker-loop.md line 472 names the table, for the worker-start write this change does not touch. The notes were not re-read."
-  details: "No text change in these notes."
 - note: "okf/architectures/campaigns.md"
   by: "claude/dave/sta-72-run-groups-read-stored-keys-round-5-follow-up"
   at: "2026-11-29T17:56:30.688173Z"
