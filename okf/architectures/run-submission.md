@@ -3839,13 +3839,15 @@ reads a trial's documents through, one row per trial and key;
 holds it. The run pass writes them: `_answer` calls `store_trial_keys`
 (`services/trial_keys.py`) after `store_runs`, in the same commit and under the same lock
 (class 1526), for the trials of every run it was asked for, a grading job's included, and
-for each trial whose job row is gone. A stored run's share keys (`SHARE_KEYS` in
+for each trial whose job row is gone, which holds its submitter's key alone. A stored run's share keys (`SHARE_KEYS` in
 `run_visibility.py`, the prefixes the `share_part` part also takes) are read back from
 the `run_list_keys` rows that commit wrote, and calculated only for asked runs with no
 stored row. `_withhold` drops a run's trial keys with its stored row
 (`test_a_run_that_cannot_be_rewritten_loses_its_trials_keys_until_it_is_stored`). At
-worker start `ask_for_stale_rows` then writes every trial's keys from the rule, in its own
-commit under the same lock (`test_worker_start_writes_every_trials_keys`).
+worker start `ask_for_stale_rows` writes every trial's keys from the rule under the same
+lock (`test_worker_start_writes_every_trials_keys`), in the commit that asks for stale
+runs, so a start whose key write fails commits no ask
+(`test_a_start_whose_key_write_fails_commits_none_of_its_asks`).
 
 A job on a task other than its slot's names it only to a reader who can view that version, on
 Docker, GKE and GCP Batch alike (`benchmark_access.slot_version_readable`; the

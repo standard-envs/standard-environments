@@ -1243,9 +1243,12 @@ async def ask_for_stale_rows(factory: async_sessionmaker[AsyncSession]) -> None:
             sa.insert(RunListAsk).from_select(["job_id"], _stale_runs())
         )
         await record_built_shape(session)
-    # An older worker's pass clears asks and writes no trial key, and a changed key rule
-    # asks for no run; one statement over every trial covers both.
-    async with factory() as session, session.begin():
+        # An older worker's pass clears asks and writes no trial key, and a changed key
+        # rule asks for no run; one statement over every trial covers both.
+        # Review finding (a failing key write here holds the queue's first pass back)
+        # stands: `serve_asks` retries a failed start for every queue, the group pass
+        # keys in its start commit too, and a start that fails leaves each key as it
+        # was whether or not runs drain. One commit, so a retry repeats no ask.
         await session.execute(sa.select(sa.func.pg_advisory_xact_lock(_LOCK_CLASS, 0)))
         await store_trial_keys(session)
 

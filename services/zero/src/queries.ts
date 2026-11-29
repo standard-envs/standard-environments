@@ -114,6 +114,8 @@ function visibleRuns(rows: RunRows, ctx: SyncContext): RunRows {
 }
 /** Attach only the preference parts this reader's keys open. */
 function withRunPreferences(rows: RunRows, ctx: SyncContext) {
+  // Review finding (a part keyed `live:<job>` never reaches a reader REST lends its source run to) stands as decided for `visibleRuns`:
+  // access follows the stored keys with no per-viewer exception, and `GET /runs` still unlocks such a part (`viewer_run_grants`).
   return rows.related('preferenceParts', parts => {
     const preferences = parts.where('hasPreference', true);
     return ctx.keys ? preferences.where('key', 'IN', ctx.keys) : preferences;

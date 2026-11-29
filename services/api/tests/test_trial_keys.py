@@ -169,22 +169,32 @@ async def test_an_added_grading_is_keyed_to_the_owner_of_the_run_it_grades(
         assert await _opened(session, viewer) == await _admitted(session, viewer)
 
 
-async def test_a_trial_whose_job_is_gone_keeps_the_operators_and_its_submitters_keys(
-    session, users
+@pytest.mark.parametrize(
+    "visibility", [TaskVisibility.PRIVATE, TaskVisibility.BENCHMARK]
+)
+async def test_a_trial_whose_job_is_gone_keeps_only_its_submitters_key(
+    session, users, visibility
 ) -> None:
-    """A trial outlives its job (`ON DELETE SET NULL`): no private run is left to hold
-    it back, no share reaches it, and each stored list opens what the rule admits."""
-    _job, trial, _task = await _private_task_run(session)
+    """A trial outlives its job (`ON DELETE SET NULL`) and no write asks for it again:
+    it holds the one key no write narrows, and the rule's other readers use REST."""
+    _job, trial, task = await _private_task_run(session)
+    task.visibility = visibility
     await session.execute(
         sa.update(Trial).where(Trial.trial_id == trial.trial_id).values(job_id=None)
     )
 
     assert {(t, k) for t, k in await _calculated(session) if t == trial.trial_id} == {
-        (trial.trial_id, "audience:evidence"),
         (trial.trial_id, f"user:{OWNER}"),
     }
+    assert trial.trial_id in await _admitted(session, "operator")
     for viewer in HOLDERS:
-        assert await _opened(session, viewer) == await _admitted(session, viewer)
+        opened = await _opened(session, viewer)
+        admitted = await _admitted(session, viewer)
+        # The submitter's own list still opens it; any other reader the rule admits
+        # is left to REST.
+        left_to_rest = set() if viewer == "benchmark owner" else {trial.trial_id}
+        assert opened <= admitted
+        assert admitted - opened <= left_to_rest
 
 
 async def test_a_private_runs_submitter_reads_anothers_trial_of_it_by_rest_alone(

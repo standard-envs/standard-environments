@@ -111,3 +111,23 @@ async def test_a_build_record_that_failed_is_written_by_the_next_pass_with_no_as
 
     assert await stored.drain_run_asks(factory) == (False, False)
     assert await session.scalar(state) == stored.SHAPE
+
+
+async def test_a_start_whose_key_write_fails_commits_none_of_its_asks(
+    session, users, monkeypatch
+) -> None:
+    """Worker start is one commit: when its trial key write fails, the stale runs it
+    asked for are not left for the retried start to ask for a second time."""
+    await _runs(session, 2)
+    factory = worker_sessions(session)
+    await _asked(session)
+
+    async def fails(db) -> None:
+        """Fail the key write, as a statement the database refuses would."""
+        raise RuntimeError("the key write was refused")
+
+    monkeypatch.setattr(stored, "store_trial_keys", fails)
+    with pytest.raises(RuntimeError):
+        await stored.ask_for_stale_rows(factory)
+
+    assert await _asked(session) == set()
