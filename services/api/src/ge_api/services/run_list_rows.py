@@ -1080,6 +1080,10 @@ async def _answer(
         await store_with_floors(session, jobs, store_runs)
         # Every asked job's trials, a grading job's too, which no stored row lists.
         await store_trial_keys(session, jobs)
+        # Review finding (a narrowing write leaves a trial its old keys until this
+        # pass) stands as planned (STA-69, "Narrowed run rows"): a run's keys wait the
+        # same way, REST applies the live rule, and dropping keys at each ask would
+        # blank a live run's trial documents until its pass.
         await session.execute(
             sa.delete(RunListAsk).where(
                 RunListAsk.ask_id

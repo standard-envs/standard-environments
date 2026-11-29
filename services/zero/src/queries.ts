@@ -231,7 +231,7 @@ export const queries = defineQueries({
     // Review finding (a trial made private stays readable while the worker is stopped or rolled back) stands as approved
     // (STA-69 plan, "What changes for a viewer" 2), as for run rows and groups: the pass that answers the write narrows
     // the keys, a worker's start rewrites every trial's, and a rollback takes Zero back too (`infra/zero/README.md`).
-    display: defineQuery(trialDisplayArgs, ({args, ctx}) => {
+    display: defineQuery(trialDisplayArgs, /** A trial's ready document, when the trial holds one of the viewer's keys. */ ({args, ctx}) => {
       const keys = ctx.keys;
       const rows = zql.trialDisplay.where('state', 'ready').where('projectorVersion', 2).where('scrubVersion', 2).where('trialId', args.trialId).where('artifactPath', args.artifactPath)
         .where(({or, cmp, exists}) => or(cmp('scrubOwnerId', 'IS', null), exists('currentScrubOwner')));

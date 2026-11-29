@@ -144,6 +144,7 @@ test('a task document opens by the task\'s stored keys and its supported version
   requireScalar(requireExists(ast, 'task_keys', ['task_id'], ['task_id']), 'key', 'IN', KEYS);
 });
 
+/** A trial's document is matched to the viewer's stored keys through `trial_keys`, with no endpoint answer behind it. */
 test('a trial document opens by the trial\'s stored keys, its supported versions and a current scrub, with no call to the endpoint', async () => {
   const response = await handleRequest(request('trials.display', {trialId: taskId}), 'https://api.example.test', noEndpoint);
   assert.equal(response.status, 200);
