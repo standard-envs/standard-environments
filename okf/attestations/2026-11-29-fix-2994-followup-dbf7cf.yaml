@@ -75,3 +75,10 @@
   status: unknown
   method: "Dependency-only: searched for EndpointModelRead, quantization, declaration and rejected build; its one quantization mention is a display-safe projected field, not the endpoint read. Not read otherwise."
   details: "Named only because schemas.py changed; the schemas.py change is a class docstring on EndpointModelRead and a reworded comment on its quantization field (a declaration after a rejected report is the override); no API field, type or route changed."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-29T17:08:04.636641Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for summary, quantization, settings/endpoints and declare; the note describes the inventory's row shape (method, path, tag, summary, kind, callers) and how it is generated, which this diff does not change. Not read otherwise."
+  details: "The inventory was regenerated because one row's summary changed (the PATCH declare route now reads 'Declare a model's quantization: the override after a rejected report'); the row shape, generator and check this note describes are unchanged."
