@@ -95,6 +95,7 @@ async def some_lock_waits(observer, pending: asyncio.Task, holder: int) -> None:
         if waiting:
             return
         if pending.done():
+            pending.result()  # a failed request raises its own error here
             break
         await asyncio.sleep(0.01)
     raise SetupStop("the second request never waited on a PostgreSQL lock")
