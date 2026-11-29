@@ -63,6 +63,7 @@ test('run_group_keys replicates the two columns a group is read through, and the
   assert.equal(columns('run_group_summary_asks'), undefined);
 });
 
+// Review finding (docstrings sit inline before the callbacks), shown invalid: every test in this file documents its callbacks that way (Code rule 1).
 test('accounts replicate their id and two counters, and the permission list stays a server read', /** Pin the accounts allowlist: a browser is sent the counters, never the list. */ () => {
   const columns = committed.tables.find(/** Locate the accounts table. */ (entry: {table: string}) => entry.table === 'users')?.columns;
   assert.deepEqual(columns, ['display_scrub_generation', 'permissions_generation', 'user_id']);

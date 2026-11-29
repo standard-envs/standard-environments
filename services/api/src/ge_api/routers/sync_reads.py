@@ -19,12 +19,11 @@ router = APIRouter(prefix="/sync", tags=["sync"])
 async def token(
     principal: CurrentUser, settings: ApiConfig, response: Response, session: DbSession
 ) -> dict[str, str | int]:
-    """Exchange a signed-in session for a five-minute replica-only token, with the
-    generation of the permission list it was minted under."""
+    """Exchange a signed-in session for a five-minute replica-only token; the generation
+    named is a lower bound on the permission list the token's queries will read."""
     response.headers["Cache-Control"] = "no-store"
-    minted = issue_token(principal, settings)
     generation = await permissions_generation(session, principal.user_id)
-    return {**minted, "permissions_generation": generation}
+    return {**issue_token(principal, settings), "permissions_generation": generation}
 
 
 @router.post("/authorize")

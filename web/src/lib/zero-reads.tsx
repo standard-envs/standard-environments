@@ -90,12 +90,17 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
     /** Watch the viewer's own row: a list generation past the token's takes over any mint in flight with a fresh one, and the new token makes Zero re-run every query. */
     const watch = (client: Zero<Schema>) => {
       const view = client.materialize(queries.viewer.generation({}), { ttl: 60 });
-      const unsubscribe = view.addListener((row) => {
+      // Review finding (a failed mint here sends a tab whose old token is still good to REST for 30 s), shown invalid: that is the one rule for a
+      // failed mint, the refresh's too, and after a list change REST is the read that checks access now; once the 5 s timers go, a kept client would hold the old answer.
+      // Review finding (a mint naming a generation below the row's would mint again on every delivery), shown invalid: the mint reads the primary
+      // after the replica showed the row, so it names that generation or a later one, and an id with no account row has no row to watch.
+      const unsubscribe = view.addListener(/** Mint again when the row shows a list newer than the token's. */ (row) => {
         if (!active || zero !== client || minted === undefined || !row || row.permissionsGeneration <= minted) return;
         attempt += 1;
         if (refresh) clearTimeout(refresh);
         void connect();
       });
+      /** Stop the watch and drop its view. */
       unwatch = () => { unwatch = undefined; unsubscribe(); view.destroy(); };
     };
     /** Refresh a dedicated sync credential through the server-owned authenticated bridge. */
