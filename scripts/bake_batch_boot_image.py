@@ -101,10 +101,12 @@ def startup_script(
 
 
 def run(args: list[str], **kw) -> subprocess.CompletedProcess:
+    """Run a gcloud subprocess capturing stdout/stderr and raising on failure."""
     return subprocess.run(args, check=True, text=True, capture_output=True, **kw)
 
 
 def main() -> int:
+    """Parse bake CLI options, run the bake VM, and snapshot its boot image."""
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--project", required=True)
     p.add_argument("--zone", required=True)

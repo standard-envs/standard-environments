@@ -226,6 +226,40 @@ def test_default_bake_installs_no_backports_kernel(monkeypatch):
     assert "linux-image-cloud-amd64" not in script
 
 
+def test_cli_requires_refs_unless_kernel_6_12(monkeypatch):
+    """Running main() without refs or --kernel-6-12 exits before any gcloud call."""
+    module = _load(monkeypatch)
+    called: list[list[str]] = []
+
+    def fail_if_called(args, **_kwargs):
+        """Record any unexpected gcloud call before argparse rejects empty refs."""
+        called.append(args)
+        raise AssertionError("gcloud must not run without refs or --kernel-6-12")
+
+    monkeypatch.setattr(module, "run", fail_if_called)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "bake",
+            "--project",
+            "p",
+            "--zone",
+            "us-east1-b",
+            "--subnetwork",
+            "s",
+            "--service-account",
+            "sa",
+            "--family",
+            "ge-batch-x",
+        ],
+    )
+    with pytest.raises(SystemExit) as exc:
+        module.main()
+    assert exc.value.code != 0
+    assert called == []
+
+
 @pytest.mark.parametrize(
     "fail_arg",
     ["bookworm-backports", "dkms="],
