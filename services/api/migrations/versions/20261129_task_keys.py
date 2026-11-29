@@ -149,6 +149,10 @@ def upgrade() -> None:
     op.execute(BACKFILL)
     # After the rows, so the backfill builds the index once.
     op.create_index("ix_task_keys_key", "task_keys", ["key", "task_id"])
+    # Review finding (a writer holding one of these tables and waiting on another can
+    # deadlock with the trigger locks) stands: no lock order here matches every
+    # writer's, Postgres ends one side within its deadlock timeout, and a migration it
+    # ends rolls back whole and is run again.
     for table, named, columns in SOURCES:
         op.execute(_function(table, named, columns))
         for event, rows in EVENTS:

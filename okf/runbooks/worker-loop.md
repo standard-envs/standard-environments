@@ -489,7 +489,11 @@ and the next ask on the books ends the wait at once.
 The control worker also runs the stored run row consumer (`run_list_rows`,
 `okf/architectures/run-submission.md` "Stored run rows") beside it, in the same `consumers`
 map. It subscribes to `queue:run-list` and at its first pass asks once for every listed run
-with no stored row or a row of another shape. That ask and every pass, one with no asks too,
+with no stored row or a row of another shape. In that ask's commit and under the pass's
+rewrite lock it makes every trial's stored keys the rule's (`trial_keys`, 2026-11-29;
+`store_trial_keys`, one statement that writes only rows that differ), so a start whose key
+write fails commits no ask, and each pass does the same for the trials of the runs it stores.
+That ask and every pass, one with no asks too,
 record the build in `run_list_state` once no listed run is stale (`record_built_shape`), and
 REST's run lists check it before they read the rows. After a pass it waits for the next ask, and asks
 that arrive during a pass start one more at once; a pass with a failed run rests one to 30

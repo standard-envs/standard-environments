@@ -1,0 +1,126 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T15:48:29.828225Z"
+  kind: reread
+  status: pass
+  method: "Read the edited description and the new Trial documents paragraph against services/api/src/ge_api/services/trial_keys.py, run_list_rows.py (_answer, _withhold, ask_for_stale_rows), visibility.py (trial_readable_to), run_visibility.py (SHARE_KEYS), migration 20261129_trial_keys.py, services/zero/src/queries.ts, schema.ts, kinds.ts, publication.json and the tests the paragraph names. The rest of the note was not re-read."
+  details: "Trial documents are answered from trial_keys matched against the stored permission list; states the key rule, the run pass that writes it under lock 1526, the stored-keys reuse and its measured cost, the start pass, the REST fallback, the two reads left to REST and the API kind left for STA-76."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T15:48:30.858548Z"
+  kind: reread
+  status: pass
+  method: "Read the replaced trial-document sentences against trials.display and KEYED_QUERIES in services/zero/src/queries.ts and trial_keys in services/api/src/ge_api/services/trial_keys.py. The rest of the note was not re-read."
+  details: "The trial document is given by trial_keys on every lane, with REST for a trial with no key row and the two named reads."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T15:48:31.823169Z"
+  kind: reread
+  status: pass
+  method: "Read the one edited sentence against trials.display in services/zero/src/queries.ts and store_trial_keys / drop_trial_keys in services/api/src/ge_api/services/trial_keys.py and their callers in run_list_rows.py. The rest of the note was not re-read."
+  details: "Trial documents join the rows that follow the stored list; a trial's keys are rewritten by the run pass that answers the write, and a run whose rewrite fails loses them."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T15:48:32.825253Z"
+  kind: reread
+  status: pass
+  method: "Read the new trial_keys paragraph and the two covers entries against services/api/src/ge_api/services/trial_keys.py, db/tables/harbor.py (TrialKey), migration 20261129_trial_keys.py, run_list_rows.py (_answer, _withhold, ask_for_stale_rows), run_visibility.py (SHARE_KEYS) and the two tests it names in services/api/tests/test_trial_keys.py. The rest of the note was not re-read."
+  details: "States where trial keys are stored, which pass writes and drops them, and that the start pass writes every trial's keys."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T17:25:25.212330Z"
+  kind: reread
+  status: pass
+  method: "Pre-push review fixes: read the three edited sentences of Trial documents against trial_keys() in services/api/src/ge_api/services/trial_keys.py (of_a_job), ask_for_stale_rows and serve_asks in run_list_rows.py, the rollback paragraph of infra/zero/README.md and the two tests the sentences name. The rest of the note was not re-read."
+  details: "A trial whose job row is gone holds only its submitter's key, which makes it the third read left to REST; worker start writes every trial's keys in the commit that asks for stale runs; a main VM rollback must take Zero back too."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T17:25:26.174342Z"
+  kind: reread
+  status: pass
+  method: "Pre-push review fixes: read the one changed count against the Trial documents paragraph of okf/architectures/zero-display-sync.md. The rest of the note was not re-read."
+  details: "The note now points at three reads left to REST, not two."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T17:25:27.174179Z"
+  kind: reread
+  status: pass
+  method: "Pre-push review fixes: read the two edited sentences of the trial_keys paragraph against trial_keys() in services/api/src/ge_api/services/trial_keys.py and ask_for_stale_rows in run_list_rows.py, and the test it names in services/api/tests/test_run_list_state.py. The rest of the note was not re-read."
+  details: "A trial whose job row is gone holds its submitter's key alone, and the start pass writes every trial's keys in the commit that asks for stale runs, so a start whose key write fails commits no ask."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T18:34:29.958483Z"
+  kind: reread
+  status: pass
+  method: "Round 1: read the trial keys paragraph's sentences on _withhold against drop_trial_keys and _named in services/api/src/ge_api/services/trial_keys.py, _withhold in run_list_rows.py and the two tests they name in services/api/tests/test_trial_keys.py (the new one failed before the change with the old bench and audience keys left). The rest of the note was not re-read."
+  details: "A failed pass now drops the keys of every trial whose job row is gone along with the failed run's, and the next committed pass stores each such trial's submitter key again."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T19:17:41.834023Z"
+  kind: reread
+  status: pass
+  method: "Round 2: read the trial keys paragraph's sentence on a failed key write against _answer, _answer_batch and _withhold in services/api/src/ge_api/services/run_list_rows.py and the new test in services/api/tests/test_trial_keys.py, run on a fresh ge_test database and again with the pass swallowing the key write's error (it failed). The rest of the note was not re-read."
+  details: "One sentence added: a trial key write that fails in the pass commits no rewritten row, the run is withheld and its ask stays. No code changed, one test added."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T19:46:47.283541Z"
+  kind: reread
+  status: pass
+  method: "Read the trial keys paragraph's sentence on _withhold and trials with no job against drop_trial_keys and _named in services/api/src/ge_api/services/trial_keys.py, trial_keys' owned_by clause, and the renamed test in services/api/tests/test_trial_keys.py, run on a fresh ge_test database and again with the committed drop (it failed). The rest of the note was not re-read."
+  details: "A failed pass now drops every key but its submitter's of a trial whose job row is gone, where it dropped all of them; the submitter's key row is left unwritten."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T20:03:02.654521Z"
+  kind: reread
+  status: pass
+  method: "Round 3: read the Trial documents sentence naming the parity tests against test_a_stored_list_alone_opens_the_trials_the_rule_admits and the new test_the_pass_after_a_state_change_stores_the_keys_each_list_opens in services/api/tests/test_trial_keys.py, run on a fresh ge_test database (54 passed) and again with the key statement deleting no stale row (three cases failed, the two closing paths among them). The rest of the note was not re-read."
+  details: "The sentence now names the test that holds the stored rows after each state change; no behaviour changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T20:08:42.659362Z"
+  kind: reread
+  status: pass
+  method: "Read the control worker's stored run row consumer paragraph and the run group summary paragraph above it against ask_for_stale_rows and _answer in services/api/src/ge_api/services/run_list_rows.py and store_trial_keys in services/api/src/ge_api/services/trial_keys.py. The rest of the note was not re-read."
+  details: "Added that the start ask's commit makes every trial's stored keys the rule's under the pass's lock, and that each pass does so for the trials of the runs it stores."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T20:08:43.536369Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md, security-threat-model.md and zero-display-sync.md changed. Searched each with rg -i for trial_keys, TrialKey, trial key, trials.display, trial_display_projections, trial document, trial_readable_to, store_trial_keys, drop_trial_keys, run_list_asks, drain_run_asks and /sync/authorize (no match in any), then for Zero, stored key, _keys, run pass, run list and withh, and read the lines those matched. The notes were not read in full."
+  details: "No change: none describes how a trial document is read through Zero, the trial key rows or the run pass that writes them."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T20:08:43.536369Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md, security-threat-model.md and zero-display-sync.md changed. Searched each with rg -i for trial_keys, TrialKey, trial key, trials.display, trial_display_projections, trial document, trial_readable_to, store_trial_keys, drop_trial_keys, run_list_asks, drain_run_asks and /sync/authorize (no match in any), then for Zero, stored key, _keys, run pass, run list and withh, and read the lines those matched. The notes were not read in full."
+  details: "No change: none describes how a trial document is read through Zero, the trial key rows or the run pass that writes them."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T20:08:43.536369Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md, security-threat-model.md and zero-display-sync.md changed. Searched each with rg -i for trial_keys, TrialKey, trial key, trials.display, trial_display_projections, trial document, trial_readable_to, store_trial_keys, drop_trial_keys, run_list_asks, drain_run_asks and /sync/authorize (no match in any), then for Zero, stored key, _keys, run pass, run list and withh, and read the lines those matched. The notes were not read in full."
+  details: "No change: none describes how a trial document is read through Zero, the trial key rows or the run pass that writes them."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T20:08:43.536369Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md, security-threat-model.md and zero-display-sync.md changed. Searched each with rg -i for trial_keys, TrialKey, trial key, trials.display, trial_display_projections, trial document, trial_readable_to, store_trial_keys, drop_trial_keys, run_list_asks, drain_run_asks and /sync/authorize (no match in any), then for Zero, stored key, _keys, run pass, run list and withh, and read the lines those matched. The notes were not read in full."
+  details: "No change: none describes how a trial document is read through Zero, the trial key rows or the run pass that writes them."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T20:08:43.536369Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md, security-threat-model.md and zero-display-sync.md changed. Searched each with rg -i for trial_keys, TrialKey, trial key, trials.display, trial_display_projections, trial document, trial_readable_to, store_trial_keys, drop_trial_keys, run_list_asks, drain_run_asks and /sync/authorize (no match in any), then for Zero, stored key, _keys, run pass, run list and withh, and read the lines those matched. The notes were not read in full."
+  details: "No change: none describes how a trial document is read through Zero, the trial key rows or the run pass that writes them."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T20:08:43.536369Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md, security-threat-model.md and zero-display-sync.md changed. Searched each with rg -i for trial_keys, TrialKey, trial key, trials.display, trial_display_projections, trial document, trial_readable_to, store_trial_keys, drop_trial_keys, run_list_asks, drain_run_asks and /sync/authorize (no match in any), then for Zero, stored key, _keys, run pass, run list and withh, and read the lines those matched. The notes were not read in full."
+  details: "No change: none describes how a trial document is read through Zero, the trial key rows or the run pass that writes them."

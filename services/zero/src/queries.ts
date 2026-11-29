@@ -3,7 +3,8 @@ import {z} from 'zod';
 import {zql, type Schema, type SyncContext} from './schema.ts';
 
 const taskId = z.object({taskId: z.uuid()});
-const trialId = z.object({trialId: z.uuid()});
+/** One artifact of a trial, the agent's trajectory unless another path is named. */
+const trialDisplayArgs = z.object({trialId: z.uuid(), artifactPath: z.string().max(300).default('agent/trajectory.json')});
 /** The Standard page a leaderboard read names: the benchmark, and a group and partition (the first group and its default partition when null). */
 export const leaderboardPageArgs = z.object({
   benchmarkId: z.uuid(), groupId: z.uuid().nullable().default(null), partitionId: z.string().max(256).nullable().default(null),
@@ -88,7 +89,7 @@ const jobViewportArgs = z.object({jobIds: z.array(z.uuid()).min(1).max(100)});
 export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'runs.list': runListArgs, 'runs.active': runActiveArgs, 'runs.byIds': runByIdsArgs, 'jobs.viewport': jobViewportArgs,
   'runGroups.reviewEvents': groupArgs, 'runGroups.forSource': groupListArgs, 'runGroups.idsForSource': groupListArgs,
-  'runGroups.ownForSource': groupListArgs, 'tasks.display': taskId,
+  'runGroups.ownForSource': groupListArgs, 'tasks.display': taskId, 'trials.display': trialDisplayArgs,
 };
 // Review finding (RUN_WINDOW is a cap with no incident) does not hold: a page size refuses nothing, and every later page starts after its cursor row.
 // `GET /runs` pages with `limit` the same way: default 50 and no server maximum (routers/runs.py); the Runs table asks for 50 (PAGE_SIZE in
@@ -113,6 +114,8 @@ function visibleRuns(rows: RunRows, ctx: SyncContext): RunRows {
 }
 /** Attach only the preference parts this reader's keys open. */
 function withRunPreferences(rows: RunRows, ctx: SyncContext) {
+  // Review finding (a part keyed `live:<job>` never reaches a reader REST lends its source run to) stands as decided for `visibleRuns`:
+  // access follows the stored keys with no per-viewer exception, and `GET /runs` still unlocks such a part (`viewer_run_grants`).
   return rows.related('preferenceParts', parts => {
     const preferences = parts.where('hasPreference', true);
     return ctx.keys ? preferences.where('key', 'IN', ctx.keys) : preferences;
@@ -217,16 +220,23 @@ export const queries = defineQueries({
     // Review finding (an ended task share closes when the key row's delete replicates, with no check on the primary) stands
     // as approved (STA-69 plan, "What changes for a viewer" 2), as for run rows: the share's own transaction deletes the
     // key row, where the endpoint's answer was re-read every five seconds, and REST task reads keep the live rule.
-    display: defineQuery(taskId, ({args, ctx}) => {
+    display: defineQuery(taskId, /** A task's ready document, when the task holds one of the viewer's keys. */ ({args, ctx}) => {
       const keys = ctx.keys;
       const rows = zql.taskDisplay.where('state', 'ready').where('projectorVersion', 1).where('taskId', args.taskId);
       return (keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys)) : rows).one();
     }),
   },
   trials: {
-    display: defineQuery(trialId.extend({artifactPath: z.string().max(300).default('agent/trajectory.json')}),
-      ({args, ctx}) => zql.trialDisplay.where('state', 'ready').where('projectorVersion', 2).where('scrubVersion', 2).where('trialId', args.trialId).where('trialId', 'IN', ctx.allowedTrials ?? [args.trialId]).where('artifactPath', args.artifactPath)
-        .where(({or, cmp, exists}) => or(cmp('scrubOwnerId', 'IS', null), exists('currentScrubOwner'))).one()),
+    // A trial is read through its stored keys (`trial_keys.py`); a client has no keys and keeps what the server synced.
+    // Review finding (a trial made private stays readable while the worker is stopped or rolled back) stands as approved
+    // (STA-69 plan, "What changes for a viewer" 2), as for run rows and groups: the pass that answers the write narrows
+    // the keys, a worker's start rewrites every trial's, and a rollback takes Zero back too (`infra/zero/README.md`).
+    display: defineQuery(trialDisplayArgs, /** A trial's ready document, when the trial holds one of the viewer's keys. */ ({args, ctx}) => {
+      const keys = ctx.keys;
+      const rows = zql.trialDisplay.where('state', 'ready').where('projectorVersion', 2).where('scrubVersion', 2).where('trialId', args.trialId).where('artifactPath', args.artifactPath)
+        .where(({or, cmp, exists}) => or(cmp('scrubOwnerId', 'IS', null), exists('currentScrubOwner')));
+      return (keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys)) : rows).one();
+    }),
   },
   jobs: {
     // A job is read through its run's stored keys, as the runs list reads it; a client has no keys and keeps what the server synced.

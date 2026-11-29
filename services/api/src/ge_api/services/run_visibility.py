@@ -66,6 +66,8 @@ HARBOR_RUN_KIND = "harbor_run"
 OPEN_BENCHMARK_KEY = "bench:open"
 #: The key an operator holds (`viewer_run_keys`).
 EVIDENCE_KEY = "audience:evidence"
+#: The prefixes of the keys a benchmark share gives a run (`run_audience_keys`).
+SHARE_KEYS = ("bench:", "bench_owner:")
 #: Stands for the task of a task-less job in `run_lineage`: no task has this id.
 _NO_TASK = UUID(int=0)
 

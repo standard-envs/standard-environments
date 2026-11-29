@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
+import pytest
 import sqlalchemy as sa
 from run_group_summary_support import _migration
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -355,6 +356,30 @@ async def test_publishing_unpublishing_and_archiving_rewrite_the_members(
     assert world["published"] in await _opened(session, STRANGER)
 
 
+@pytest.mark.parametrize("closing", ["archived_at", "deletion_started_at"])
+async def test_closing_a_live_benchmark_alone_rewrites_the_members(
+    session, closing
+) -> None:
+    """Archiving or deleting a published benchmark, with no other column changed,
+    closes its members to the accounts with no grant, and undoing it opens them."""
+    world = await _world(session)
+    benchmark = await session.scalar(
+        sa.select(CustomBenchmarkTask.benchmark_id).where(
+            CustomBenchmarkTask.task_id == world["published"]
+        )
+    )
+    assert world["published"] in await _opened(session, STRANGER)
+
+    for value, opens in ((datetime.now(UTC), False), (None, True)):
+        await session.execute(
+            sa.update(CustomBenchmark)
+            .where(CustomBenchmark.benchmark_id == benchmark)
+            .values({closing: value})
+        )
+        await _agree(session)
+        assert (world["published"] in await _opened(session, STRANGER)) is opens
+
+
 async def test_joining_and_leaving_a_benchmark_rewrite_the_task(session) -> None:
     """A member row's insert and delete each rewrite its task, as does the delete of
     the benchmark that held it."""
@@ -391,6 +416,23 @@ async def test_joining_and_leaving_a_benchmark_rewrite_the_task(session) -> None
     )
     await _agree(session)
     assert world["granted"] not in await _opened(session, GRANTEE)
+
+
+async def test_replacing_a_benchmark_member_rewrites_both_tasks(session) -> None:
+    """A member row moved to another task, as a fork update writes it, closes the old
+    task to the benchmark's readers and opens the new one."""
+    world = await _world(session)
+    private = await session.get(Task, world["private"])
+
+    await session.execute(
+        sa.update(CustomBenchmarkTask)
+        .where(CustomBenchmarkTask.task_id == world["granted"])
+        .values(task_id=private.task_id, task_digest=private.digest)
+    )
+    await _agree(session)
+    opened = await _opened(session, GRANTEE)
+    assert world["private"] in opened
+    assert world["granted"] not in opened
 
 
 async def test_a_returned_fork_follows_its_parent_and_its_return(session) -> None:
