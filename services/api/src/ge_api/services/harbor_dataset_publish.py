@@ -88,6 +88,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import in_arrays, text_array
+from ge_api.db.session import schedule_run_write_fence
 from ge_api.db.tables import (
     CanonicalDatasetComponent,
     CanonicalDatasetPrivateComponent,
@@ -95,6 +96,7 @@ from ge_api.db.tables import (
     CanonicalDatasetTask,
     CatalogApp,
     Dataset,
+    DatasetPipelineRun,
     DatasetPrivateApp,
     DatasetPrivateAppCredential,
     DatasetPrivateAppTool,
@@ -260,7 +262,9 @@ class PublicationRefused(RuntimeError):
         code: str,
         *,
         status: Literal["refused", "unsupported"] = "refused",
-        kind: Literal["dataset", "task", "app", "storage", "database"] = "dataset",
+        kind: Literal[
+            "dataset", "task", "app", "storage", "database", "run"
+        ] = "dataset",
         detail: str | None = None,
     ) -> None:
         self.code = code
@@ -928,10 +932,13 @@ class PostgresDatasetPublisher:
         taxonomy_report: Mapping[str, object] | None = None,
         taxonomy_report_digest: str | None = None,
         allow_legacy_unclassified: bool = False,
+        run_id: UUID | None = None,
     ) -> None:
+        """Bind publication to a pipeline run; omit for run-less callers."""
         self._principal = principal
         self._storage = storage
         self._session_scope = session_scope
+        self._run_id = run_id
         if (taxonomy_report is None) != (taxonomy_report_digest is None):
             raise ValueError("taxonomy report and digest must be provided together")
         if taxonomy_report is None and not allow_legacy_unclassified:
@@ -947,6 +954,40 @@ class PostgresDatasetPublisher:
         #: importer-stage refusal after the identity is parsed looks exactly
         #: like a publication refusal, so the shape cannot answer it.
         self.publish_reached = False
+
+    async def _check_run_unfinished(self, session: AsyncSession) -> None:
+        """Fail fast on an absent or finished run without taking the commit fence."""
+        await self._read_run_unfinished(session, lock=False)
+
+    async def _require_run_unfinished(self, session: AsyncSession) -> None:
+        """Schedule the row lock after all transaction commit hooks have run."""
+        if self._run_id is None:
+            return
+        await self._read_run_unfinished(session, lock=False)
+        if session.sync_session.in_nested_transaction():
+            await self._take_run_write_fence(session)
+        else:
+            schedule_run_write_fence(session, self._take_run_write_fence)
+
+    async def _take_run_write_fence(self, session: AsyncSession) -> None:
+        """Flush every pending write, then lock the run row through commit."""
+        await session.flush()
+        await self._read_run_unfinished(session, lock=True)
+
+    async def _read_run_unfinished(self, session: AsyncSession, *, lock: bool) -> None:
+        """Refuse an absent or finished run, optionally taking its read lock."""
+        if self._run_id is None:
+            return
+        statement = sa.select(
+            DatasetPipelineRun.run_id,
+            DatasetPipelineRun.finished_at,
+        ).where(DatasetPipelineRun.run_id == self._run_id)
+        if lock:
+            statement = statement.with_for_update(read=True)
+        result = await session.execute(statement)
+        run = result.one_or_none()
+        if run is None or run.finished_at is not None:
+            raise PublicationRefused("publication_run_finished", kind="run")
 
     async def precheck(self, validated: ValidatedDatasetImport) -> PublicationPrecheck:
         """Classify this import under the publication's own locks, writing nothing.
@@ -973,6 +1014,7 @@ class PostgresDatasetPublisher:
                 ) from exc
         async with self._session_scope() as session:
             await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
+            await self._check_run_unfinished(session)
             await _lock_publication_identities(session, validated)
             return await _classify_locked(session, validated, self._storage)
 
@@ -1413,6 +1455,8 @@ class PostgresDatasetPublisher:
                 private_app_total=final.private_app_total,
             )
             _record_attempt(session, report, dataset_id, self._principal.user_id)
+            await session.flush()
+            await self._require_run_unfinished(session)
         return report
 
     def _report(
@@ -1462,7 +1506,12 @@ class PostgresDatasetPublisher:
         refusal decided before publication has no dataset to point at.
         """
         async with self._session_scope() as session:
+            if self._run_id is not None and report.status == "duplicate":
+                await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
             _record_attempt(session, report, dataset_id, self._principal.user_id)
+            if self._run_id is not None and report.status == "duplicate":
+                await session.flush()
+                await self._require_run_unfinished(session)
         return report
 
     async def publish(self, validated: ValidatedDatasetImport) -> ImportReport:
@@ -1563,6 +1612,8 @@ class PostgresDatasetPublisher:
                     private_app_total=final.private_app_total,
                 )
                 _record_attempt(session, report, dataset_id, self._principal.user_id)
+                await session.flush()
+                await self._require_run_unfinished(session)
             return report
         except asyncio.CancelledError:
             raise

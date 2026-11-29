@@ -1187,6 +1187,7 @@ class DatasetActivities:
                 None if taxonomy_report is None else taxonomy_report.digest
             ),
             allow_legacy_unclassified=taxonomy_report is None,
+            run_id=UUID(run_id),
         )
         # Snapshot copies go next to the envelopes on the big disk, never the
         # quota'd tmpfs tempfile picks by default (apex-agents-v1.1, 2026-09-10:

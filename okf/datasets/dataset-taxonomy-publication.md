@@ -881,7 +881,7 @@ including evidence outside the saved filters, while preserving the unsaved rules
 Pooled dataset evidence links to its Trial page; its pool id is not a run-group id,
 so the view omits the Run link. Unavailable saved task scopes return 409.
 
-Outside `local`, only the owner starts a dataset pipeline: classification spends the owner's taxonomy OpenRouter key. `POST /dataset-pipelines/{id}/runs` answers 403 for anyone else, and the orchestrator's activity context refuses a queued run whose requester is not the owner (`dataset_requester_not_owner`).
+Outside `local`, only the owner starts a dataset pipeline. Classification spends the owner's taxonomy OpenRouter key. `POST /dataset-pipelines/{id}/runs` returns 202 when accepted, 403 without owner-key spend, 404 for an unknown definition, 409 when blocked or a run is unfinished (naming the run), and 503 when workflow dispatch fails. The orchestrator also refuses a queued run whose requester is not the owner (`dataset_requester_not_owner`).
 
 A failed pipeline run records `error_code` and, when the failing activity's message says more than its code, `error_detail`; both appear in the run response and on the settings page (a full-admission refusal names the offending task there).
 

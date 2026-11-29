@@ -26,6 +26,7 @@ from sqlalchemy import event, inspect, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
+    async_session,
     async_sessionmaker,
     create_async_engine,
 )
@@ -45,6 +46,14 @@ _sessionmaker: async_sessionmaker[AsyncSession] | None = None
 _waker: Callable[[], Awaitable[None]] | None = None
 _WAKE_KEY = "ge_wake_job_dispatcher"
 _FAILED_KEY = "ge_failed_job_lines"
+_RUN_WRITE_FENCE_KEY = "ge_dataset_run_write_fence"
+
+
+def schedule_run_write_fence(
+    session: AsyncSession, fence: Callable[[AsyncSession], Awaitable[None]]
+) -> None:
+    """Run a dataset pipeline row fence after the commit's other SQL hooks."""
+    session.sync_session.info[_RUN_WRITE_FENCE_KEY] = fence
 
 
 def set_dispatcher_waker(waker: Callable[[], Awaitable[None]] | None) -> None:
@@ -261,6 +270,22 @@ def _start_rebuilds_after_commit(session: Session) -> None:
         log_rebuild_frame(frame)
         if frame.owners:
             start_rebuilds(frame.owners, frame.run_finished)
+
+
+# The publication row lock is deliberately last: the score projector above can
+# still issue SQL in `before_commit`, even after the publisher flushed its receipt.
+@event.listens_for(Session, "before_commit")
+def _fence_dataset_run_writes(session: Session) -> None:
+    """Take a pending publisher's run lock after every other commit hook."""
+    fence = session.info.pop(_RUN_WRITE_FENCE_KEY, None)
+    if fence is None:
+        return
+    active = async_session(session)
+    if active is None:  # pragma: no cover -- scheduled only by AsyncSession writers
+        raise RuntimeError("dataset run write fence requires an AsyncSession")
+    from sqlalchemy.util.concurrency import await_only
+
+    await_only(fence(active))
 
 
 @event.listens_for(Session, "after_transaction_end")

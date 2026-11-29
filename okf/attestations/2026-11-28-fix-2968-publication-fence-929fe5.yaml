@@ -1,0 +1,126 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-28T21:23:47.769750Z"
+  kind: reread
+  status: pass
+  method: "Read the Stage 5 publish row and commit-fence paragraph against harbor_dataset_publish.py (_require_run_unfinished, publish, _publish_license_update), dataset_activities.py (_publish_once, _update), dataset_pipelines.py (request_cancel, _write_cancel_run), and the focused tests; read the Import Module atomic-commit and fail-closed paragraphs against the publisher and cancel path. The rest of each note was not re-read."
+  details: "Run-bound publication holds its run row through commit; finished or missing runs refuse, while the CLI remains run-less and cancel waits are bounded."
+- note: "okf/architectures/conversion-import-boundary.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-28T21:23:47.769750Z"
+  kind: reread
+  status: pass
+  method: "Read the Stage 5 publish row and commit-fence paragraph against harbor_dataset_publish.py (_require_run_unfinished, publish, _publish_license_update), dataset_activities.py (_publish_once, _update), dataset_pipelines.py (request_cancel, _write_cancel_run), and the focused tests; read the Import Module atomic-commit and fail-closed paragraphs against the publisher and cancel path. The rest of each note was not re-read."
+  details: "Run-bound publication holds its run row through commit; finished or missing runs refuse, while the CLI remains run-less and cancel waits are bounded."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-28T21:26:51.498068Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for dataset publish, DatasetPublishWorkflow, publication refusal, run-row and cancel behavior; the linked dataset-loading note alone records the relational commit fence. The referenced Temporal workflow scheduling and activity contracts do not change; the rest of this note was not re-read."
+  details: "Dataset-loading documents the publication fence; no Temporal scheduling or workflow contract changed."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-28T21:26:52.631713Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the Execution and evidence integrity sparse-publication paragraph and searched for dataset_pipeline_runs, run_id, publisher and cancellation; the paragraph\u2019s object verification claims are unchanged. The run-bound commit fence changes relational ordering, not the sparse-object verification model; the rest of this note was not re-read."
+  details: "Dataset publication now holds its run row through commit; sparse-object verification claims are unchanged."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-28T21:34:45.374032Z"
+  kind: reread
+  status: pass
+  method: "Reread the Stage 5 publish row, Publication commit fence paragraph and Stage 5 cancel bullet against _require_run_unfinished, publisher commit transactions, request_cancel, _write_cancel_run and the row-lock race and timeout tests. Confirmed a late publish cannot commit after the API finishes the run row; if the publisher takes FOR SHARE first, the cancel write is bounded to 30 seconds. The rest of this note was not re-read."
+  details: "The cancel bullet now states the publication fence and bounded wait; the note describes the merged run-start and finish behavior."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-28T21:46:34.994953Z"
+  kind: reread
+  status: pass
+  method: "Reread the Stage 5 publish row, Publication commit fence paragraph and cancel bullet against _require_run_unfinished, both publisher commit transactions, request_cancel, _write_cancel_run, _finish_closed_run and the row-lock and lock-timeout tests. Confirmed a late publish cannot commit after the API finishes the run row; if publish takes FOR SHARE first, cancel waits at most 30 seconds. The rest of this note was not re-read."
+  details: "The cancel bullet now states that the publication fence blocks late commits and bounds the finishing update."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-28T23:18:03Z"
+  kind: reread
+  status: pass
+  method: "Reread Stage 5 publish, commit-fence and cancel passages against the final publisher flow. The unlocked fail-fast read runs in precheck; both canonical publication and license-only paths flush all writes and the accepted receipt before _require_run_unfinished as their final SQL statement. The PostgreSQL race test parks after that locking read, proves FOR UPDATE NOWAIT fails with 55P03, observes the finishing UPDATE sent, and measures 49.33 ms from the final read response to after_commit while the controlled probe/update are active. The rest of this note was not re-read."
+  details: "The row lock spans only the final commit boundary. A 14,042-task/139-minute transaction is a pre-batching historical duration; it is not the row-lock window."
+- note: "okf/architectures/conversion-import-boundary.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-28T23:18:03Z"
+  kind: reread
+  status: pass
+  method: "Reread the Idempotent Atomic Commits and Fail-Closed Behavior paragraphs against the final publisher. Verified the unlocked early check is not the fence, and the final FOR SHARE read follows publication writes and the flushed accepted receipt in both commit transactions. The rest of this note was not re-read."
+  details: "Registered publication refuses a missing or finished run at its final commit fence; run-less CLI publishing remains unchanged."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-28T23:29:31.801934Z"
+  kind: reread
+  status: pass
+  method: "Reread the publication and cancel passages against the final publisher transactions, request_cancel, _write_cancel_run and the row-lock and lock-timeout tests; the rest of each note was not re-read."
+  details: "Both canonical and license-only transactions flush all writes and the accepted receipt before the final FOR SHARE read; cancel waits only across commit, and finished runs refuse publication."
+- note: "okf/architectures/conversion-import-boundary.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-28T23:29:31.801934Z"
+  kind: reread
+  status: pass
+  method: "Reread the publication and cancel passages against the final publisher transactions, request_cancel, _write_cancel_run and the row-lock and lock-timeout tests; the rest of each note was not re-read."
+  details: "Both canonical and license-only transactions flush all writes and the accepted receipt before the final FOR SHARE read; cancel waits only across commit, and finished runs refuse publication."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-28T23:31:17.838277Z"
+  kind: reread
+  status: pass
+  method: "Reread the Initial guides summary for Admin settings and checked its publication-cancel and finished-run claims against settings-admin.json, request_cancel and the publisher commit fence; the rest of this note was not re-read."
+  details: "The Admin guide summary now includes the cancel timeout and finished-run publication refusal."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-29T00:21:03.746817Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the dataset-pipeline start path and compared its inventory contract; no claim depends on the changed response description. The rest of the note was not re-read."
+  details: "OpenAPI response prose changed for the existing start route; inventory fields and route classification do not change."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-29T00:21:04.921801Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the dataset-pipeline endpoint and DatasetPublishWorkflow; no matching claim describes them. The OpenAPI diff changes only response description. The rest of the note was not re-read."
+  details: "Dataset pipeline response prose does not change trial outcome classification or run-group partitions."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-29T00:21:06.190000Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the dataset-pipeline endpoint and create_dataset_pipeline_run; no matching claim describes it. The OpenAPI diff changes only response description. The rest of the note was not re-read."
+  details: "The dataset pipeline start response description does not change run-group or evaluation submission semantics."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-29T00:21:07.399264Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the Skill2Env tombstone for the dataset-pipeline endpoint and operation name; no matching claim was found. The OpenAPI diff adds no route or schema. The rest of the note was not re-read."
+  details: "The OpenAPI response-description change does not alter the retired Skill2Env routes."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-29T00:21:08.570958Z"
+  kind: reread
+  status: pass
+  method: "Reread the outside-local ownership paragraph against create_dataset_pipeline_run and the regenerated operation description. Added the 202, 403, 404, 409 and 503 outcomes from the route; the requester owner check is unchanged. The rest of this note was not re-read."
+  details: "The dataset pipeline API paragraph lists the accepted and error responses; the owner-key rule and worker owner check remain accurate."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-29T00:31:58.498906Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the runbook for the dataset-pipeline endpoint and operation name; no matching claim was found. The OpenAPI diff changes only response description. The rest of this runbook was not re-read."
+  details: "Dataset pipeline response prose does not change WorkOS login, session bridge or identity route contracts."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-29T00:31:59.724977Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for /dataset-pipelines and create_dataset_pipeline_run; no matching claim was found. The OpenAPI diff changes only an unrelated operation description and no roster schema. The rest of this note was not re-read."
+  details: "Dataset pipeline response prose does not change the /agents roster schema or harness metadata."

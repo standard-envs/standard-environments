@@ -11,6 +11,7 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, defer
 
@@ -532,6 +533,24 @@ async def _write_run(
     return getattr(result, "rowcount", None) == 1
 
 
+async def _write_cancel_run(
+    session: AsyncSession,
+    run: DatasetPipelineRun,
+    *,
+    unstarted_only: bool = False,
+    **values: object,
+) -> bool:
+    """Set a 30-second cancel-write lock timeout and map expiry to the existing 503."""
+    try:
+        await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
+        return await _write_run(session, run, unstarted_only=unstarted_only, **values)
+    except DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) != "55P03":
+            raise
+        await session.rollback()
+        raise PipelineCancellationDispatchFailed from exc
+
+
 async def request_cancel(
     session: AsyncSession,
     workflow: DatasetWorkflowClient,
@@ -547,7 +566,7 @@ async def request_cancel(
         raise PipelineRunTerminal(run.status)
     # Intent precedes the fallible network dispatch. A process crash therefore
     # leaves an observable, retryable state rather than losing the request.
-    if not await _write_run(
+    if not await _write_cancel_run(
         session, run, status="cancel_requested", error_code=None, error_detail=None
     ):
         raise PipelineRunTerminal(run.status)
@@ -572,7 +591,7 @@ async def request_cancel(
             session, workflow, run, workflow_id, snapshot
         ):
             return run
-        if not await _write_run(
+        if not await _write_cancel_run(
             session,
             run,
             status="cancel_requested",
@@ -591,10 +610,10 @@ async def _finish_closed_run(
 ) -> None:
     """Finish a run whose execution closed, which writes no more, as Temporal closed it;
     `run_write_rule` leaves a run finished meanwhile alone."""
-    # A terminated execution's publish can still commit after this frees the definition;
-    # older content committed after a newer version reads as latest until #2968's fence.
+    # A late publish cannot commit after this finishes the run row.
+    # Its transaction takes FOR SHARE and refuses a finished run.
     if closed == "canceled":
-        await _write_run(
+        await _write_cancel_run(
             session,
             run,
             stage="complete",
@@ -604,7 +623,7 @@ async def _finish_closed_run(
             error_detail=None,
         )
         return
-    await _write_run(
+    await _write_cancel_run(
         session,
         run,
         status="failed",
@@ -629,7 +648,7 @@ async def _cancel_missing_workflow(
         )
     except PipelineWorkflowRefused:
         # A never-started run ends here; a started one has an execution to cancel below.
-        if await _write_run(
+        if await _write_cancel_run(
             session,
             run,
             unstarted_only=True,
@@ -639,7 +658,7 @@ async def _cancel_missing_workflow(
             return True
     except PipelineWorkflowClosed:
         # The execution closed without finishing the row, so no other writer remains.
-        await _write_run(
+        await _write_cancel_run(
             session,
             run,
             status="cancelled",

@@ -23,6 +23,7 @@ sources:
     resource: "https://github.com/huggingface/Repo2RLEnv/blob/HEAD/docs/concepts/rewards.mdx"
   - id: plugin-mean-reward-tests
     resource: "https://github.com/davidbzyk/plugins/blob/master/plugins/archipelago-to-harbor/tests/test_reward_is_a_mean_graders.py"
+verified:
 ---
 
 # Reward scoring survey: converted graders and their source benchmarks
