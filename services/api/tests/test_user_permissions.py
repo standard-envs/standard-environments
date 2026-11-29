@@ -14,6 +14,7 @@ from test_benchmark_sharing_authoring_locks import _wait_locked
 from ge_api.db.tables import CustomBenchmark, Identity, IdentityDeletion, User
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services import user_permissions as stored
+from ge_api.services.benchmark_publishing import set_published
 from ge_api.services.identity_lifecycle import (
     DeletionEvent,
     IdentityLifecycle,
@@ -25,6 +26,7 @@ from ge_api.services.run_visibility import viewer_run_keys
 from ge_core.ports.identity import ADMIN_ROLES, Principal, Role
 
 OWNER, READER = "permissions-owner", "permissions-reader"
+PUBLISHER = "permissions-publisher"
 PROVIDER = "permissions-provider"
 
 
@@ -336,8 +338,14 @@ async def test_an_account_holding_nothing_reads_no_published_benchmark(
     """An account whose stored list is empty gets no key from a published benchmark
     that an active account reads."""
     await _accounts(session)
-    benchmark = await session.get(CustomBenchmark, await _benchmark(session))
-    benchmark.visibility, benchmark.published_at = "public", datetime.now(UTC)
+    session.add(User(user_id=PUBLISHER, role=Role.ADMIN))
+    await session.flush()
+    benchmark = await set_published(
+        session,
+        Principal(user_id=PUBLISHER, role=Role.ADMIN),
+        await _benchmark(session),
+        published=True,
+    )
     if closed == "deactivated":
         await session.execute(
             sa.update(User).where(User.user_id == OWNER).values(is_active=False)
