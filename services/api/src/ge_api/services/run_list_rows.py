@@ -19,6 +19,7 @@ from sqlalchemy.orm import QueryableAttribute
 from ge_api.db.base import in_arrays
 from ge_api.db.tables import (
     CanonicalDatasetTask,
+    CustomBenchmark,
     CustomBenchmarkTask,
     JobSubmission,
     RunGroupAttemptExecution,
@@ -60,6 +61,7 @@ from ge_api.services.runs import (
     trial_subset_evidence,
     visitor_run_rows,
 )
+from ge_api.services.task_access import public_benchmark
 from ge_api.services.trial_policy import (
     authoritative_trial,
     completed_graded_run,
@@ -73,7 +75,11 @@ logger = logging.getLogger(__name__)
 RUN_LIST_SUBJECT = "queue:run-list"
 #: Bump when what the calculator stores changes with no change to the read models, so
 #: worker start asks for every stored row again.
-CALCULATION_VERSION = 3
+CALCULATION_VERSION = 4
+# Review finding (no test backfills `cb:open:` onto rows stored before it) shown
+# invalid: the start-ask test in `test_run_list_rows.py` holds that a row of another
+# shape is asked, and `store_runs` rewrites an asked run whose digest, which covers
+# its keys, moved.
 # Review finding (pre-push, the bump sends every run-list read live until the rebuild)
 # shown invalid: the bump fills the new columns on existing rows, and live is what
 # those reads did before; "Member counts" (okf) gives the rebuild cost.
@@ -100,6 +106,9 @@ EVIDENCE_KEY = "audience:evidence"
 _REACH = ("audience:", "user:")
 #: The owner part's key, which no viewer holds: a run with no submitter has one too.
 OWNER_KEY = "owner"
+#: A published benchmark's member runs hold this with its id beside `cb:<id>`, so a
+#: scope can be narrowed to a published benchmark's runs and never to a private one's.
+OPEN_SCOPE_KEY = "cb:open:"
 
 
 class Part(NamedTuple):
@@ -339,8 +348,8 @@ ASK_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ),
     (
         "custom_benchmarks",
-        # A publication moves `bench:open` on its groups' runs, and decides whether a
-        # share crosses to another version of its tasks (`run_audience_keys`).
+        # A publication moves `bench:open` on its groups' runs, `cb:open:` on its member
+        # tasks' runs, and whether a share crosses task versions (`run_audience_keys`).
         f"""SELECT g.job_id FROM run_groups held
         CROSS JOIN LATERAL ({_GROUP_JOBS.format(group="held.group_id")}) g
         WHERE held.custom_benchmark_id = {{r}}.benchmark_id
@@ -588,6 +597,20 @@ def _keys(job_ids: Collection[UUID]) -> sa.CompoundSelect:
         )
         .join(CustomBenchmarkTask, CustomBenchmarkTask.task_id == JobSubmission.task_id)
         .where(asked),
+        # Review finding (no reader matches `cb:open:` yet) shown invalid: its reader is
+        # Zero's `benchmarkRuns` (#2990), which merges only once these rows hold the
+        # key, so the writer ships first; REST keeps `cb:<id>` behind its scope check.
+        sa.select(
+            JobSubmission.job_id,
+            sa.literal(OPEN_SCOPE_KEY)
+            + sa.cast(CustomBenchmarkTask.benchmark_id, sa.Text),
+        )
+        .join(CustomBenchmarkTask, CustomBenchmarkTask.task_id == JobSubmission.task_id)
+        .join(
+            CustomBenchmark,
+            CustomBenchmark.benchmark_id == CustomBenchmarkTask.benchmark_id,
+        )
+        .where(asked, public_benchmark()),
         sa.select(
             JobSubmission.job_id,
             sa.literal("family:") + family.c.org + "/" + family.c.name,

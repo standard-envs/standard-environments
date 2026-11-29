@@ -1407,6 +1407,63 @@ async def test_a_publication_adds_the_open_key_and_part_and_its_end_takes_them(
     assert (await session.scalars(floored)).all() == []
 
 
+async def test_a_publication_gives_member_runs_the_open_scope_key_and_its_end_takes_it(
+    session, users
+) -> None:
+    """A published live benchmark's member-task runs, in its group or not, hold
+    `cb:open:<id>` beside `cb:<id>`; unpublishing, archiving or deleting takes it."""
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _group(session, benchmark, tasks)
+    launched, _ = await _graded_trial(session, group, tasks[0])
+    alone, _ = await _graded_trial(session, group, tasks[0], member=False)
+    await session.flush()
+    factory = worker_sessions(session)
+    await drain_queued(factory)
+    await stored.drain_run_asks(factory)
+    member = f"cb:{benchmark.benchmark_id}"
+    # Spelled out, not read from `OPEN_SCOPE_KEY`: Zero's `benchmarkRuns` names it too.
+    opened = {member, f"cb:open:{benchmark.benchmark_id}"}
+    chosen = CustomBenchmark.benchmark_id == benchmark.benchmark_id
+
+    async def scopes() -> list[set[str]]:
+        """Each run's stored `cb:` keys, the group's run first."""
+        held = [await _contents(session, job.job_id) for job in (launched, alone)]
+        return [{key for key in keys if key.startswith("cb:")} for keys, _parts in held]
+
+    async def publish() -> None:
+        """Publish the benchmark as its route writes it, and drain."""
+        published = {"visibility": "public", "published_at": datetime.now(UTC)}
+        await _redrained(factory, CustomBenchmark, chosen, **published)
+
+    assert await scopes() == [{member}, {member}]
+    await publish()
+    assert await scopes() == [opened, opened]
+
+    await _redrained(
+        factory, CustomBenchmark, chosen, visibility="private", published_at=None
+    )
+    assert await scopes() == [{member}, {member}]
+    floored = sa.select(RunListFloor.job_id).where(
+        RunListFloor.job_id.in_([launched.job_id, alone.job_id])
+    )
+    assert (await session.scalars(floored)).all() == []
+
+    await publish()
+    archived = datetime.now(UTC)
+    await _redrained(
+        factory, CustomBenchmark, chosen, archived_at=archived, updated_at=archived
+    )
+    assert await scopes() == [{member}, {member}]
+    assert (await session.scalars(floored)).all() == []
+
+    await _redrained(factory, CustomBenchmark, chosen, archived_at=None)
+    assert await scopes() == [opened, opened]
+    started = {"deletion_started_at": datetime.now(UTC)}
+    await _redrained(factory, CustomBenchmark, chosen, **started)
+    assert await scopes() == [{member}, {member}]
+    assert (await session.scalars(floored)).all() == []
+
+
 @pytest.mark.parametrize("viewer", ["grant-less account", "published-benchmark reader"])
 async def test_an_unpublish_closes_a_trailing_replica_row_to_other_accounts(
     session, users, viewer

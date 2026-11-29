@@ -3911,7 +3911,13 @@ shares, and each value of a filter a scalar column cannot hold (`dataset:`, `cb:
 `agent:`). REST reads them (below, "REST reads"), and Zero's runs queries read
 `run_list_rows` and `run_list_keys` (the replica publishes them,
 `okf/architectures/zero-display-sync.md`). It also publishes the preference-only projection
-of `run_list_parts`, but neither the part bodies nor `run_list_asks`.
+of `run_list_parts`, but neither the part bodies nor `run_list_asks`. A run of a member task
+of a published, live benchmark also holds `cb:open:<benchmark id>` (`OPEN_SCOPE_KEY`, written
+by `_keys`) beside its `cb:<benchmark id>`, whether or not one of the benchmark's groups
+launched it; an unpublish, archive or deletion takes the key at the next pass and floors no
+run, since `cb:` is in `FILTER_KEYS`. No REST or Zero read matches `cb:open:` yet: it is
+stored so Zero's benchmark scope can narrow by it once Zero stops asking the permission
+endpoint for that scope (STA-71's Zero change), which must use it before dropping that check.
 
 `run_list_parts` holds what some viewers read on top of `row`, one row per key that unlocks it:
 
@@ -3982,7 +3988,8 @@ runs (`TWIN_KEYS`; no other asked table's positions are ever rewritten). The
 `custom_benchmarks` row (revision `c8e4a17b93d6`, 2026-11-29) asks when a benchmark's
 `visibility`, `archived_at` or `deletion_started_at` moves, the columns `public_benchmark`
 reads: for the runs of its groups, which gain or lose `bench:open`, and for the runs of its
-member tasks, since a share crosses to a member of any published benchmark. Publishing or
+member tasks: each gains or loses `cb:open:<benchmark id>`, and a share crosses to a member
+of any published benchmark. Publishing or
 unpublishing production's published benchmark asks for about 11,877 runs, answered in
 commits of `RUN_BATCH`. The runs reached are
 walked through retries, regrades and their sources, and the reward map's sources: dataset
@@ -4035,6 +4042,9 @@ rewrites every account's list, so it locks `custom_benchmarks` before any accoun
 benchmark write does, and it asks for nothing itself, because Migrate
 runs before Deploy and the old worker would answer with the old keys. Until that pass
 finishes, `viewer_run_keys` still names each published benchmark, so no reader loses a run.
+Version 4 (2026-11-29) asks for every row once more so each member run of a published
+benchmark gains `cb:open:<benchmark id>`; it needs no migration, because the
+`custom_benchmarks` ask already names a benchmark's member-task runs.
 Both this consumer and `run_group_summaries` run one loop,
 `serve_asks` in `services/ask_consumer.py`: start ask, drain, failure-only backoff, and an idle
 wait with no timer; only the summaries pass a gap after a pass that did work.
