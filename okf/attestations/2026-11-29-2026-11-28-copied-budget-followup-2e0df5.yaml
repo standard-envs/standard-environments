@@ -19,3 +19,38 @@
   status: pass
   method: "Read the changed gguf_variant sentence against db/tables/endpoints.py (StudioLaneFacts.merge, parse_quantization). Not read: the rest of the note."
   details: "A Studio status build outside the reviewed vocabulary is read as no build."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/copied-budget-followup"
+  at: "2026-11-29T06:23:09.216833Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because jobs.py gained one refusal (OVER_COPIED_BUDGET_REFUSAL in _platform_gateway_intent). Searched the note for self-hosted, quantization, refus*, budget and copied; no passage covers self-hosted admission refusals. Not re-read otherwise."
+  details: "Nothing this note describes changes."
+- note: "okf/architectures/muse-code-harness.md"
+  by: "claude/copied-budget-followup"
+  at: "2026-11-29T06:23:10.365490Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because jobs.py changed; the change is one self-hosted refusal in _platform_gateway_intent. Searched the note for self-hosted, budget and copied; its refusals concern meta/<slug> models and Muse effort only. Not re-read otherwise."
+  details: "Nothing this note describes changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/copied-budget-followup"
+  at: "2026-11-29T06:23:11.501561Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because security-threat-model.md changed one sentence (an over-budget self-hosted model cannot launch). Searched the note for self-hosted, endpoint and budget; Skill2Env generation does not launch on self-hosted aliases in any passage. Not re-read otherwise."
+  details: "Nothing this note describes changes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/copied-budget-followup"
+  at: "2026-11-29T06:23:12.545720Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because settings-credentials.json and test_docs_seed_content.py changed (the self-hosted guide now says an over-budget model is refused a run). Searched the note for self-hosted, settings-credentials, copied and budget; no passage describes that guide's budget text. Not re-read otherwise."
+  details: "Nothing this note describes changes."
+- note: "okf/research/local-model-server-facts.md"
+  by: "claude/copied-budget-followup"
+  at: "2026-11-29T06:23:13.588518Z"
+  kind: reread
+  status: pass
+  method: "Re-read the GET /v1/status and /v1/models rows (lines ~85-95) against self_hosted_probe._enrich_unsloth_status (reported_load_settings within_budget=False) and StudioLaneFacts.merge (parse_quantization on gguf_variant). Not read: the rest of the note."
+  details: "The status row still names the fields read and that the last four are load settings; budget and build-vocabulary handling are described in self-hosted-model-relay.md."
