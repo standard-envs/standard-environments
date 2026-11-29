@@ -109,6 +109,39 @@ def _engine(url: str) -> sa.engine.Engine:
     return sa.create_engine(url.replace("+asyncpg", "+psycopg"))
 
 
+def _store_a_route(engine: sa.engine.Engine, long_text: str) -> None:
+    """A job route copying a default effort and a load-setting text past the old
+    100-character bound is stored whole."""
+    job_id = uuid4()
+    with engine.begin() as connection:
+        connection.execute(
+            sa.text(
+                "INSERT INTO job_submissions "
+                "(job_id,submitted_by,status,harbor_job_config) "
+                "VALUES (:j,'length-owner','pending','{}'::jsonb)"
+            ),
+            {"j": job_id},
+        )
+        connection.execute(
+            sa.text(
+                "INSERT INTO job_gateway_routes "
+                "(job_id,gateway_id,key_alias,model,protocol,secret_ref,"
+                "model_default_reasoning_effort,model_load_cache_type_kv) "
+                "VALUES (:j,'litellm-primary','ge-job-' || :j,'m','openai_compatible',"
+                "'file:opaque',:text,:text)"
+            ),
+            {"j": job_id, "text": long_text},
+        )
+        stored = connection.execute(
+            sa.text(
+                "SELECT model_default_reasoning_effort, model_load_cache_type_kv "
+                "FROM job_gateway_routes WHERE job_id = :j"
+            ),
+            {"j": job_id},
+        ).one()
+    assert tuple(stored) == (long_text, long_text)
+
+
 def test_listed_values_past_the_old_lengths_store_and_the_id_keeps_its_byte_bound(
     database_url: str,
 ) -> None:
@@ -146,6 +179,8 @@ def test_listed_values_past_the_old_lengths_store_and_the_id_keeps_its_byte_boun
                         user_id="cli-owner", harness="h" * 101
                     )
                 )
+
+            _store_a_route(engine, long_text)
 
             for oversize in ("m" * (MODEL_ID_MAX_BYTES + 1), "é" * 1301):
                 with (

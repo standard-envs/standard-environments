@@ -150,6 +150,8 @@ class _Tolerant(BaseModel):
     model_config = ConfigDict(extra="ignore", strict=True)
 
 
+# Review finding shown invalid: a fixed vendor endpoint no user redirects; a byte bound
+# on vendor output needs a dated incident (Code rule 12).
 _Text = Annotated[str, Field(min_length=1)]
 
 
