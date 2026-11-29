@@ -1411,7 +1411,7 @@ async def test_a_publication_gives_member_runs_the_open_scope_key_and_its_end_ta
     session, users
 ) -> None:
     """A published live benchmark's member-task runs, in its group or not, hold
-    `cb:open:<id>` beside `cb:<id>`; an unpublish or archive takes it, flooring none."""
+    `cb:open:<id>` beside `cb:<id>`; unpublishing, archiving or deleting takes it."""
     benchmark, tasks = await _benchmark(session, 1)
     group = await _group(session, benchmark, tasks)
     launched, _ = await _graded_trial(session, group, tasks[0])
@@ -1421,7 +1421,8 @@ async def test_a_publication_gives_member_runs_the_open_scope_key_and_its_end_ta
     await drain_queued(factory)
     await stored.drain_run_asks(factory)
     member = f"cb:{benchmark.benchmark_id}"
-    opened = {member, f"{stored.OPEN_SCOPE_KEY}{benchmark.benchmark_id}"}
+    # Spelled out, not read from `OPEN_SCOPE_KEY`: Zero's `benchmarkRuns` names it too.
+    opened = {member, f"cb:open:{benchmark.benchmark_id}"}
     chosen = CustomBenchmark.benchmark_id == benchmark.benchmark_id
 
     async def scopes() -> list[set[str]]:
@@ -1452,6 +1453,13 @@ async def test_a_publication_gives_member_runs_the_open_scope_key_and_its_end_ta
     await _redrained(
         factory, CustomBenchmark, chosen, archived_at=archived, updated_at=archived
     )
+    assert await scopes() == [{member}, {member}]
+    assert (await session.scalars(floored)).all() == []
+
+    await _redrained(factory, CustomBenchmark, chosen, archived_at=None)
+    assert await scopes() == [opened, opened]
+    started = {"deletion_started_at": datetime.now(UTC)}
+    await _redrained(factory, CustomBenchmark, chosen, **started)
     assert await scopes() == [{member}, {member}]
     assert (await session.scalars(floored)).all() == []
 

@@ -76,6 +76,10 @@ RUN_LIST_SUBJECT = "queue:run-list"
 #: Bump when what the calculator stores changes with no change to the read models, so
 #: worker start asks for every stored row again.
 CALCULATION_VERSION = 4
+# Review finding (no test backfills `cb:open:` onto rows stored before it) shown
+# invalid: the start-ask test in `test_run_list_rows.py` holds that a row of another
+# shape is asked, and `store_runs` rewrites an asked run whose digest, which covers
+# its keys, moved.
 # Review finding (pre-push, the bump sends every run-list read live until the rebuild)
 # shown invalid: the bump fills the new columns on existing rows, and live is what
 # those reads did before; "Member counts" (okf) gives the rebuild cost.
