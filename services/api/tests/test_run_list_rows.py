@@ -24,11 +24,19 @@ from test_dataset_reads_api import _digest as _dataset_digest
 from test_dataset_reads_api import _publication
 from test_human_review_results import _save, _trial_of
 from test_human_reviews import OWNER, _cohort, _open
-from test_run_audience_keys import STATES, VIEWERS, _corpus, _grant_state
+from test_run_audience_keys import (
+    OWN_GRANT,
+    STATES,
+    STORED,
+    VIEWERS,
+    _corpus,
+    _grant_state,
+)
 
 from ge_api.db.base import Base
 from ge_api.db.tables import (
     CanonicalDatasetTask,
+    CustomBenchmark,
     CustomBenchmarkTask,
     DatasetPipelineDefinition,
     DatasetPipelineRun,
@@ -47,6 +55,7 @@ from ge_api.db.tables import (
     Task,
     Trial,
     TrialReward,
+    User,
 )
 from ge_api.db.tables.jobs import ADDITIONAL_GRADING, REPLACE_GRADING
 from ge_api.services import run_list_rows as stored
@@ -87,6 +96,7 @@ MIGRATION = (
     / "services/api/migrations/versions/20261114_run_list_rows.py"
 )
 MARK_MIGRATION = MIGRATION.with_name("20261123_stamp_generated_origin.py")
+BENCHMARK_MIGRATION = MIGRATION.with_name("20261129_open_benchmark_key.py")
 
 
 async def _reviewed_regrade(
@@ -197,7 +207,8 @@ def _migration(path: Path = MIGRATION) -> Any:
 
 
 def _unmarked_registry() -> tuple[tuple[str, str, tuple[str, ...]], ...]:
-    """The live registry before the tasks ask started tracking the mark."""
+    """The live registry as its first migration installed it: no benchmark ask, and
+    the tasks ask before it tracked the mark."""
     return tuple(
         (
             table,
@@ -207,6 +218,7 @@ def _unmarked_registry() -> tuple[tuple[str, str, tuple[str, ...]], ...]:
         if table == "tasks"
         else (table, seeds, columns)
         for table, seeds, columns in stored.ASK_TABLES
+        if table != "custom_benchmarks"
     )
 
 
@@ -252,6 +264,27 @@ def test_the_origin_migration_replaces_only_the_tasks_ask(
     ]
 
 
+def test_the_benchmark_migration_installs_the_live_ask(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The benchmark migration's ask function and triggers are the live `ask_sql` of
+    the registry's `custom_benchmarks` row, whole statements in order."""
+    installed = _migration(BENCHMARK_MIGRATION)
+    steps = MagicMock()
+    monkeypatch.setattr(installed, "op", steps)
+    installed.upgrade()
+
+    table, seeds, columns = next(
+        row for row in stored.ASK_TABLES if row[0] == "custom_benchmarks"
+    )
+    asks = [
+        args[0]
+        for name, args, _kwargs in steps.mock_calls
+        if name == "execute" and "run_list_ask_" in args[0]
+    ]
+    assert asks == list(stored.ask_sql(table, stored.ask_key(table), seeds, columns))
+
+
 #: Rows written per asked table over 18 days in production (sample of 2026-11-15);
 #: every other asked table wrote under 12,000.
 PRODUCTION_WRITES = {
@@ -288,7 +321,7 @@ def test_upgrade_locks_the_busiest_tables_last_and_before_it_makes_its_tables(
                 order.append(found[1])
         made_tables = made_tables or name == "create_table"
 
-    assert set(order) == {table for table, _seeds, _columns in stored.ASK_TABLES}
+    assert set(order) == {table for table, _seeds, _columns in _unmarked_registry()}
     writes = [PRODUCTION_WRITES.get(table, 0) for table in order]
     assert writes == sorted(writes), order
 
@@ -409,19 +442,60 @@ async def test_each_viewer_reads_its_row_and_unlocked_parts_as_rest_reads_the_ru
     names = {job.job_id: name for name, job in jobs.items()}
     assert rest
     for row in rest:
-        job_id = row.job.job_id
-        expected = run_read(row, principal).model_dump(mode="json")
-        bodies = [
-            part.body
-            for part in parts.get(job_id, [])
-            if part.part != "owner_part" and part.key in keys
-        ]
-        if viewer_owns(row.job, principal):
-            bodies += [p.body for p in parts[job_id] if p.part == "owner_part"]
-        assembled = stored.assemble_run(rows[job_id], bodies)
-        # The one per-viewer field never stored; the reader computes it per request.
-        assembled["can_retry_agent"] = expected["can_retry_agent"]
-        assert assembled == expected, names.get(job_id, job_id)
+        _assert_assembles_as_rest(row, principal, rows, parts, keys, names)
+
+
+def _assert_assembles_as_rest(row, principal, rows, parts, keys, names) -> None:
+    """The stored row with the parts *keys* unlock, and the owner part where
+    *principal* owns the run, is the `RunRead` REST sends for *row*."""
+    job_id = row.job.job_id
+    expected = run_read(row, principal).model_dump(mode="json")
+    bodies = [
+        part.body
+        for part in parts.get(job_id, [])
+        if part.part != "owner_part" and part.key in keys
+    ]
+    if viewer_owns(row.job, principal):
+        bodies += [p.body for p in parts[job_id] if p.part == "owner_part"]
+    assembled = stored.assemble_run(rows[job_id], bodies)
+    # The one per-viewer field never stored; the reader computes it per request.
+    assembled["can_retry_agent"] = expected["can_retry_agent"]
+    assert assembled == expected, names.get(job_id, job_id)
+
+
+@pytest.mark.parametrize("state", STATES)
+@pytest.mark.parametrize("viewer", STORED)
+async def test_a_stored_list_alone_reads_each_run_it_keys_as_rest_reads_it(
+    session, users, viewer, state
+) -> None:
+    """With only `users.permissions` (no read-time key, no live check) the list keys
+    every run REST lists but those the reader's own task grant lends, read as REST's."""
+    jobs, benchmark, successor = await _parity_corpus(session)
+    await _grant_state(session, benchmark, successor, state)
+    principal = VIEWERS[viewer]
+    rest, _total = await list_runs(
+        session, principal, RunFilters(include_purged=True), limit=500, offset=0
+    )
+    rows, parts = await _stored(session)
+    keys = set(
+        await session.scalar(
+            sa.select(User.permissions).where(User.user_id == principal.user_id)
+        )
+    )
+    keyed = set(
+        await session.scalars(
+            sa.select(RunListKey.job_id).where(RunListKey.key.in_(keys))
+        )
+    )
+    names = {job.job_id: name for name, job in jobs.items()}
+    listed = {row.job.job_id for row in rest}
+    assert keyed <= listed
+    assert {names[job_id] for job_id in listed - keyed} == OWN_GRANT.get(
+        (viewer, state), set()
+    )
+    for row in rest:
+        if row.job.job_id in keyed:
+            _assert_assembles_as_rest(row, principal, rows, parts, keys, names)
 
 
 async def test_the_parity_corpus_stores_each_kind_of_part(session, users) -> None:
@@ -604,10 +678,11 @@ async def test_the_stored_keys_name_each_viewers_runs_and_each_runs_filters(
 def test_every_key_a_trial_reader_set_holds_is_taken_by_a_part() -> None:
     """Over each combination of the facts `_readers` reads, every key it emits maps to
     the part its prefix names; a prefix missing from `PARTS` fails here."""
-    shares = {"bench:b", "bench_owner:b", "live:j"}
+    shares = {"bench:b", "bench:open", "bench_owner:b", "live:j"}
     expected = {
         stored.EVIDENCE_KEY: "evidence_part",
         "bench:b": "share_part",
+        "bench:open": "share_part",
         "bench_owner:b": "share_part",
         "live:j": "share_part",
         "user:u": "submitter_part",
@@ -1270,6 +1345,51 @@ async def test_a_visibility_change_moves_only_its_key_and_ends_as_a_full_rebuild
         )
         assert await stored.store_runs(writer, [job.job_id]) == 1
     assert await _contents(session, job.job_id) == diffed
+
+
+async def test_a_publication_adds_the_open_key_and_part_and_its_end_takes_them(
+    session, users
+) -> None:
+    """Publishing a benchmark adds `bench:open` and that key's share part to its
+    groups' stored runs; unpublishing leaves the benchmark's own key alone."""
+    job, _task, factory = await _drained_run(session)
+    benchmark_id = await session.scalar(
+        sa.select(RunGroup.custom_benchmark_id)
+        .join(RunGroupJob, RunGroupJob.group_id == RunGroup.group_id)
+        .where(RunGroupJob.job_id == job.job_id)
+    )
+    own, benchmark = (
+        f"bench:{benchmark_id}",
+        CustomBenchmark.benchmark_id == benchmark_id,
+    )
+
+    async def shares() -> set[tuple[str, ...]]:
+        """The run's stored benchmark keys and share parts, by name."""
+        return {
+            name
+            for name in await _row_versions(session, job.job_id)
+            if name[-1].startswith("bench")
+        }
+
+    private = {("key", own), ("part", "share_part", own)}
+    assert await shares() == private
+
+    await _redrained(
+        factory,
+        CustomBenchmark,
+        benchmark,
+        visibility="public",
+        published_at=datetime.now(UTC),
+    )
+    assert await shares() == private | {
+        ("key", "bench:open"),
+        ("part", "share_part", "bench:open"),
+    }
+
+    await _redrained(
+        factory, CustomBenchmark, benchmark, visibility="private", published_at=None
+    )
+    assert await shares() == private
 
 
 async def _contents(

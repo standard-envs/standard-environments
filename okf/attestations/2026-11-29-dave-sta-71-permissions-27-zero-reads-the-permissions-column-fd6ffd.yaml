@@ -1,0 +1,70 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-permissions-column"
+  at: "2026-11-29T03:27:21.552882Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for bench:open, bench_owner, bench:, viewer_run_keys, run_audience_keys, run_lineage, run_live_checks, users.permissions, run_list_keys, run_list_parts, share_part, ASK_TABLES, CALCULATION_VERSION, run_list_asks, same_task_step and shared_job. Only analyze-board.md matched (shared_job, in its share-viewer timing paragraph, lines 1788-1797), and that paragraph was read; the rest of each note was not read."
+  details: "Run rows gain the bench:open key and a benchmark ask, a share crosses to a later task version the benchmark's audience reads, and CALCULATION_VERSION is 3. shared_job itself is unchanged, so analyze-board's timings stand; the other notes name none of these."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-permissions-column"
+  at: "2026-11-29T03:27:21.552882Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for bench:open, bench_owner, bench:, viewer_run_keys, run_audience_keys, run_lineage, run_live_checks, users.permissions, run_list_keys, run_list_parts, share_part, ASK_TABLES, CALCULATION_VERSION, run_list_asks, same_task_step and shared_job. Only analyze-board.md matched (shared_job, in its share-viewer timing paragraph, lines 1788-1797), and that paragraph was read; the rest of each note was not read."
+  details: "Run rows gain the bench:open key and a benchmark ask, a share crosses to a later task version the benchmark's audience reads, and CALCULATION_VERSION is 3. shared_job itself is unchanged, so analyze-board's timings stand; the other notes name none of these."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-permissions-column"
+  at: "2026-11-29T03:27:21.552882Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for bench:open, bench_owner, bench:, viewer_run_keys, run_audience_keys, run_lineage, run_live_checks, users.permissions, run_list_keys, run_list_parts, share_part, ASK_TABLES, CALCULATION_VERSION, run_list_asks, same_task_step and shared_job. Only analyze-board.md matched (shared_job, in its share-viewer timing paragraph, lines 1788-1797), and that paragraph was read; the rest of each note was not read."
+  details: "Run rows gain the bench:open key and a benchmark ask, a share crosses to a later task version the benchmark's audience reads, and CALCULATION_VERSION is 3. shared_job itself is unchanged, so analyze-board's timings stand; the other notes name none of these."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-permissions-column"
+  at: "2026-11-29T03:27:21.552882Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for bench:open, bench_owner, bench:, viewer_run_keys, run_audience_keys, run_lineage, run_live_checks, users.permissions, run_list_keys, run_list_parts, share_part, ASK_TABLES, CALCULATION_VERSION, run_list_asks, same_task_step and shared_job. Only analyze-board.md matched (shared_job, in its share-viewer timing paragraph, lines 1788-1797), and that paragraph was read; the rest of each note was not read."
+  details: "Run rows gain the bench:open key and a benchmark ask, a share crosses to a later task version the benchmark's audience reads, and CALCULATION_VERSION is 3. shared_job itself is unchanged, so analyze-board's timings stand; the other notes name none of these."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-permissions-column"
+  at: "2026-11-29T03:27:21.552882Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for bench:open, bench_owner, bench:, viewer_run_keys, run_audience_keys, run_lineage, run_live_checks, users.permissions, run_list_keys, run_list_parts, share_part, ASK_TABLES, CALCULATION_VERSION, run_list_asks, same_task_step and shared_job. Only analyze-board.md matched (shared_job, in its share-viewer timing paragraph, lines 1788-1797), and that paragraph was read; the rest of each note was not read."
+  details: "Run rows gain the bench:open key and a benchmark ask, a share crosses to a later task version the benchmark's audience reads, and CALCULATION_VERSION is 3. shared_job itself is unchanged, so analyze-board's timings stand; the other notes name none of these."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-permissions-column"
+  at: "2026-11-29T03:27:21.552882Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for bench:open, bench_owner, bench:, viewer_run_keys, run_audience_keys, run_lineage, run_live_checks, users.permissions, run_list_keys, run_list_parts, share_part, ASK_TABLES, CALCULATION_VERSION, run_list_asks, same_task_step and shared_job. Only analyze-board.md matched (shared_job, in its share-viewer timing paragraph, lines 1788-1797), and that paragraph was read; the rest of each note was not read."
+  details: "Run rows gain the bench:open key and a benchmark ask, a share crosses to a later task version the benchmark's audience reads, and CALCULATION_VERSION is 3. shared_job itself is unchanged, so analyze-board's timings stand; the other notes name none of these."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-permissions-column"
+  at: "2026-11-29T03:27:21.552882Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for bench:open, bench_owner, bench:, viewer_run_keys, run_audience_keys, run_lineage, run_live_checks, users.permissions, run_list_keys, run_list_parts, share_part, ASK_TABLES, CALCULATION_VERSION, run_list_asks, same_task_step and shared_job. Only analyze-board.md matched (shared_job, in its share-viewer timing paragraph, lines 1788-1797), and that paragraph was read; the rest of each note was not read."
+  details: "Run rows gain the bench:open key and a benchmark ask, a share crosses to a later task version the benchmark's audience reads, and CALCULATION_VERSION is 3. shared_job itself is unchanged, so analyze-board's timings stand; the other notes name none of these."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-permissions-column"
+  at: "2026-11-29T03:27:21.552882Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for bench:open, bench_owner, bench:, viewer_run_keys, run_audience_keys, run_lineage, run_live_checks, users.permissions, run_list_keys, run_list_parts, share_part, ASK_TABLES, CALCULATION_VERSION, run_list_asks, same_task_step and shared_job. Only analyze-board.md matched (shared_job, in its share-viewer timing paragraph, lines 1788-1797), and that paragraph was read; the rest of each note was not read."
+  details: "Run rows gain the bench:open key and a benchmark ask, a share crosses to a later task version the benchmark's audience reads, and CALCULATION_VERSION is 3. shared_job itself is unchanged, so analyze-board's timings stand; the other notes name none of these."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-permissions-column"
+  at: "2026-11-29T03:27:24.975831Z"
+  kind: reread
+  status: pass
+  method: "Re-read custom-benchmarks.md's paragraph 'Who may read a run is also written as keys' against run_lineage, run_audience_keys, run_live_checks and viewer_run_keys in services/run_visibility.py, the keys function in services/user_permissions.py and visible_to in services/task_access.py; re-read run-submission.md's 'Stored run rows' section from its start through the REST reads paragraph against ASK_TABLES, CALCULATION_VERSION, PARTS and _readers in services/run_list_rows.py and migration c8e4a17b93d6. The rest of both notes was not re-read."
+  details: "Both notes now state the bench:open key on run rows and stored lists, the share that crosses to a later task version only when the benchmark's audience reads it (per-reader grants stay on REST's live check), the custom_benchmarks ask row, the second share part row per published run, and the version-3 rebuild at worker start."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-permissions-column"
+  at: "2026-11-29T03:27:24.975831Z"
+  kind: reread
+  status: pass
+  method: "Re-read custom-benchmarks.md's paragraph 'Who may read a run is also written as keys' against run_lineage, run_audience_keys, run_live_checks and viewer_run_keys in services/run_visibility.py, the keys function in services/user_permissions.py and visible_to in services/task_access.py; re-read run-submission.md's 'Stored run rows' section from its start through the REST reads paragraph against ASK_TABLES, CALCULATION_VERSION, PARTS and _readers in services/run_list_rows.py and migration c8e4a17b93d6. The rest of both notes was not re-read."
+  details: "Both notes now state the bench:open key on run rows and stored lists, the share that crosses to a later task version only when the benchmark's audience reads it (per-reader grants stay on REST's live check), the custom_benchmarks ask row, the second share part row per published run, and the version-3 rebuild at worker start."

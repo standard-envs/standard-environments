@@ -73,7 +73,7 @@ logger = logging.getLogger(__name__)
 RUN_LIST_SUBJECT = "queue:run-list"
 #: Bump when what the calculator stores changes with no change to the read models, so
 #: worker start asks for every stored row again.
-CALCULATION_VERSION = 2
+CALCULATION_VERSION = 3
 # Review finding (pre-push, the bump sends every run-list read live until the rebuild)
 # shown invalid: the bump fills the new columns on existing rows, and live is what
 # those reads did before; "Member counts" (okf) gives the rebuild cost.
@@ -336,6 +336,18 @@ ASK_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             _MEMBER_RUNS.format(dataset="pr.publication_dataset_id")
         }) x WHERE pr.definition_id = {{r}}.definition_id""",
         ("catalog_dataset_id", "family"),
+    ),
+    (
+        "custom_benchmarks",
+        # A publication moves `bench:open` on its groups' runs, and decides whether a
+        # share crosses to another version of its tasks (`run_audience_keys`).
+        f"""SELECT g.job_id FROM run_groups held
+        CROSS JOIN LATERAL ({_GROUP_JOBS.format(group="held.group_id")}) g
+        WHERE held.custom_benchmark_id = {{r}}.benchmark_id
+        UNION SELECT x.job_id FROM custom_benchmark_tasks m
+        CROSS JOIN LATERAL ({_TASK_RUNS.format(task="m.task_id")}) x
+        WHERE m.benchmark_id = {{r}}.benchmark_id""",
+        ("archived_at", "deletion_started_at", "visibility"),
     ),
     ("custom_benchmark_tasks", _TASK_RUNS.format(task="{r}.task_id"), ("task_id",)),
     ("skill2env_task_origins", _ORIGIN_RUNS, ("security_approved_at",)),

@@ -11,6 +11,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -42,7 +43,7 @@ from ge_api.services.benchmark_access import (
     shared_job,
     unapproved_group,
 )
-from ge_api.services.task_access import public_benchmark
+from ge_api.services.task_access import public_benchmark, visible_to
 from ge_api.services.trial_policy import (
     authoritative_trial,
     completed_graded_run,
@@ -60,6 +61,11 @@ from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal
 
 HARBOR_RUN_KIND = "harbor_run"
+#: The key of every run a published benchmark shares; each non-operator account's
+#: stored list holds it (`user_permissions`), so that list never names such a benchmark.
+OPEN_BENCHMARK_KEY = "bench:open"
+#: Stands for the task of a task-less job in `run_lineage`: no task has this id.
+_NO_TASK = UUID(int=0)
 
 
 def _on_task(*clauses: sa.ColumnElement[bool]) -> sa.ColumnElement[bool]:
@@ -159,8 +165,8 @@ def run_audience() -> sa.ColumnElement[str]:
 
 
 def run_lineage() -> sa.CTE:
-    """Each job naming a parent and every job its lineage reaches (`lineage_parent`),
-    with `changed` set once a step leaves the task, after which shares are live."""
+    """Each job naming a parent and every job its lineage reaches (`lineage_parent`);
+    `crossed` holds the task of each job a step left for another or an unknown task."""
     first, parent = aliased(JobSubmission), aliased(JobSubmission)
     source_trial = aliased(Trial)
     # As in `shared_job`, only a job naming a parent starts a walk (532 jobs on
@@ -173,7 +179,7 @@ def run_lineage() -> sa.CTE:
             first.retry_of_job_id,
             first.source_agent_job_id,
             first.retry_of_trial_id,
-            sa.false().label("changed"),
+            sa.cast(sa.literal_column("'{}'"), ARRAY(sa.Uuid)).label("crossed"),
         )
         .where(
             sa.or_(
@@ -185,6 +191,7 @@ def run_lineage() -> sa.CTE:
         .cte("run_lineage", recursive=True)
     )
     step = same_task_step(walk.c, parent, source_trial)
+    left = sa.func.coalesce(walk.c.task_id, _NO_TASK)
     return walk.union(
         sa.select(
             walk.c.root,
@@ -193,9 +200,15 @@ def run_lineage() -> sa.CTE:
             parent.retry_of_job_id,
             parent.source_agent_job_id,
             parent.retry_of_trial_id,
-            # IS NOT TRUE: a step to a task-less parent with no source trial is unknown,
-            # and `shared_job` follows it only for a reader of the task, so it is live.
-            sa.or_(walk.c.changed, step.is_not(True)),
+            # IS TRUE: a step to a task-less parent with no source trial is unknown, and
+            # `shared_job` follows it only for a reader of the task, so it crosses too.
+            sa.case(
+                (
+                    sa.or_(step.is_(True), left == sa.any_(walk.c.crossed)),
+                    walk.c.crossed,
+                ),
+                else_=sa.func.array_append(walk.c.crossed, left),
+            ),
         )
         .select_from(walk)
         .outerjoin(source_trial, source_trial.trial_id == walk.c.retry_of_trial_id)
@@ -204,14 +217,14 @@ def run_lineage() -> sa.CTE:
 
 
 def run_audience_keys(lineage: sa.CTE | None = None) -> sa.CTE:
-    """Every job's audience keys, one row each: `audience:<name>`, `user:<submitter>`,
-    and `bench:<id>` (`bench_owner:<id>` for an unapproved group) per shared run."""
+    """Every job's keys, one row each: `audience:<name>`, `user:<submitter>`, and per
+    shared run `bench:<id>` (`bench_owner:<id>` unapproved), `bench:open` published."""
     # Review finding (pre-push, stored keys go stale) shown invalid: `store_runs` in
     # services/run_list_rows.py writes these keys to `run_list_keys`, and rewrites a
     # run's keys after any commit that changes a row or column its `ASK_TABLES` lists.
     walk = run_lineage() if lineage is None else lineage
-    # A slot job on another task than its slot's gives no benchmark key: its live check
-    # (`run_live_checks`) has `shared_job` ask each reader about that version.
+    # A slot job on another task than its slot's gives no benchmark key of its own: it
+    # is shared through the job it names, when that step is one the audience reads.
     executed = (
         sa.select(RunGroupAttemptExecution.job_id, RunGroupAttemptExecution.group_id)
         .join(JobSubmission, JobSubmission.job_id == RunGroupAttemptExecution.job_id)
@@ -222,14 +235,59 @@ def run_audience_keys(lineage: sa.CTE | None = None) -> sa.CTE:
     member = sa.union(
         sa.select(RunGroupJob.job_id, RunGroupJob.group_id), executed
     ).subquery("run_membership")
-    # The runs a job counts in: its own, and those its task-keeping lineage reaches.
+    # The runs a job counts in: its own, and those its lineage reaches (with `crossed`).
     held_by = sa.union(
-        sa.select(member.c.job_id.label("root"), member.c.group_id),
-        sa.select(walk.c.root, member.c.group_id)
-        .join(member, member.c.job_id == walk.c.job_id)
-        .where(walk.c.changed.is_(False)),
+        sa.select(
+            member.c.job_id.label("root"),
+            member.c.group_id,
+            sa.cast(sa.literal_column("'{}'"), ARRAY(sa.Uuid)).label("crossed"),
+        ),
+        sa.select(walk.c.root, member.c.group_id, walk.c.crossed).join(
+            member, member.c.job_id == walk.c.job_id
+        ),
     ).subquery("held_by")
     benchmark = sa.cast(RunGroup.custom_benchmark_id, sa.Text)
+    # A share crosses a step only when the benchmark's own audience reads the task it
+    # left (`visible_to`); a reader's own grant of that task is `run_live_checks`' case.
+    left = (
+        sa.func.unnest(held_by.c.crossed)
+        .table_valued("task_id")
+        .render_derived(name="left_task")
+    )
+    viewed = (
+        sa.exists()
+        .where(
+            Task.task_id == left.c.task_id,
+            visible_to(None, benchmark_id=RunGroup.custom_benchmark_id),
+        )
+        .correlate_except(Task)
+    )
+    unviewed = sa.exists(sa.select(1).select_from(left).where(~viewed))
+    published = (
+        sa.exists()
+        .where(
+            CustomBenchmark.benchmark_id == RunGroup.custom_benchmark_id,
+            public_benchmark(),
+        )
+        .correlate_except(CustomBenchmark)
+    )
+
+    def shared(key: Any, *clauses: sa.ColumnElement[bool]) -> sa.Select:
+        """Each job with *key* per evidence-open run it counts in that is shared and
+        meets *clauses*."""
+        return (
+            sa.select(JobSubmission.job_id, key.label("key"))
+            .join(held_by, held_by.c.root == JobSubmission.job_id)
+            .join(RunGroup, RunGroup.group_id == held_by.c.group_id)
+            .where(
+                RunGroup.custom_benchmark_id.is_not(None),
+                ~private_group(),
+                AUDIENCES["evidence"](),
+                ~unviewed,
+                *clauses,
+            )
+        )
+
     reached = sa.select(
         JobSubmission.job_id, run_audience().label("audience")
     ).subquery()
@@ -242,29 +300,22 @@ def run_audience_keys(lineage: sa.CTE | None = None) -> sa.CTE:
             JobSubmission.job_id,
             (sa.literal("user:") + JobSubmission.submitted_by).label("key"),
         ).where(JobSubmission.submitted_by.is_not(None)),
-        # Shares reached through task-keeping steps; `run_live_checks` has the rest.
-        sa.select(
-            JobSubmission.job_id,
+        shared(
             sa.case(
                 (unapproved_group(), sa.literal("bench_owner:") + benchmark),
                 else_=sa.literal("bench:") + benchmark,
-            ).label("key"),
-        )
-        .join(held_by, held_by.c.root == JobSubmission.job_id)
-        .join(RunGroup, RunGroup.group_id == held_by.c.group_id)
-        .where(
-            RunGroup.custom_benchmark_id.is_not(None),
-            ~private_group(),
-            AUDIENCES["evidence"](),
+            )
         ),
+        shared(sa.literal(OPEN_BENCHMARK_KEY), ~unapproved_group(), published),
     ).cte()
 
 
 def run_live_checks(lineage: sa.CTE | None = None) -> sa.Select:
     """Jobs whose lineage leaves their task, where `shared_job` asks per reader whether
-    they may read the task: their share is answered live, not by key."""
+    they may read the task: a reader with their own grant of it is answered live."""
     walk = run_lineage() if lineage is None else lineage
-    return sa.select(walk.c.root).where(walk.c.changed.is_(True)).distinct()
+    crossed = sa.func.cardinality(walk.c.crossed) > 0
+    return sa.select(walk.c.root).where(crossed).distinct()
 
 
 def audience_keys(principal: Principal | None) -> list[str]:
@@ -279,10 +330,8 @@ async def viewer_run_keys(
 ) -> list[str]:
     """The keys *principal* holds: a visitor's audience, or the account's stored keys
     (`users.permissions`) and each benchmark it finds published (`shared_group`)."""
-    # Review finding (pre-push, the list grows with published benchmarks) shown invalid:
-    # a publication or archive rebuilds no run (runs plan §5.2), so it is a viewer key.
-    # The test corpus publishes at most 1 of 4; the plan's M8 found 1 in production on
-    # 2026-11-14 (under about 35 keys a viewer), not re-measured here.
+    # A stored list reaches published runs by `OPEN_BENCHMARK_KEY`; a row stored before
+    # that key lacks it, so each published benchmark (1 on 2026-11-29) is named here.
     if principal is None:
         return audience_keys(principal)
     stored = sa.select(User.permissions).where(User.user_id == principal.user_id)
@@ -290,6 +339,8 @@ async def viewer_run_keys(
     # A reader with no account (`public_benchmarks.STRANGER`) can be named by no grant.
     if held_keys is None:
         held_keys = [*audience_keys(principal), f"user:{principal.user_id}"]
+        if not principal.is_admin:
+            held_keys.append(OPEN_BENCHMARK_KEY)
     keys = list(held_keys)
     # An account holding nothing reads nothing; an operator reads by audience.
     if not keys or principal.is_admin:

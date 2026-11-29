@@ -32,7 +32,12 @@ PROVIDER = "permissions-provider"
 
 def _account_keys(user_id: str) -> list[str]:
     """What a signed-in account with no benchmark holds."""
-    return ["audience:public", "audience:signed_in", f"user:{user_id}"]
+    return [
+        "audience:public",
+        "audience:signed_in",
+        f"user:{user_id}",
+        "bench:open",
+    ]
 
 
 async def _accounts(session: AsyncSession) -> None:
@@ -158,7 +163,7 @@ async def test_an_operator_holds_the_evidence_audience_and_no_benchmark_key(
         "audience:evidence",
         f"user:{OWNER}",
     ]
-    assert f"bench:{benchmark}" in contributor
+    assert {"bench:open", f"bench:{benchmark}"} <= set(contributor)
     assert (await _held(session, OWNER))[0] == contributor
 
 
