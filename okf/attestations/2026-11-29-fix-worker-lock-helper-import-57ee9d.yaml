@@ -11,3 +11,45 @@
   kind: reread
   status: pass
   method: "Read the benchmark-delete paragraph (lines 900-910) against test_task_qa_benchmark_deletion.py; only its helper import moved to ge_api.testing, behavior unchanged."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/fix-worker-lock-helper-import"
+  at: "2026-11-29T02:06:32.488538Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/openapi.json was regenerated; the diff drops four maxLength:200 entries (cache_type_kv, gguf_variant, gpu_memory_mode, speculative_type) that #2980 removed from code. Searched all seven notes for maxLength, max_length, 200-character limits and those field names; no note states these caps (run-submission.md:2914 names the columns without a limit). Notes not re-read otherwise."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-worker-lock-helper-import"
+  at: "2026-11-29T02:06:32.488538Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/openapi.json was regenerated; the diff drops four maxLength:200 entries (cache_type_kv, gguf_variant, gpu_memory_mode, speculative_type) that #2980 removed from code. Searched all seven notes for maxLength, max_length, 200-character limits and those field names; no note states these caps (run-submission.md:2914 names the columns without a limit). Notes not re-read otherwise."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-worker-lock-helper-import"
+  at: "2026-11-29T02:06:32.488538Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/openapi.json was regenerated; the diff drops four maxLength:200 entries (cache_type_kv, gguf_variant, gpu_memory_mode, speculative_type) that #2980 removed from code. Searched all seven notes for maxLength, max_length, 200-character limits and those field names; no note states these caps (run-submission.md:2914 names the columns without a limit). Notes not re-read otherwise."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-worker-lock-helper-import"
+  at: "2026-11-29T02:06:32.488538Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/openapi.json was regenerated; the diff drops four maxLength:200 entries (cache_type_kv, gguf_variant, gpu_memory_mode, speculative_type) that #2980 removed from code. Searched all seven notes for maxLength, max_length, 200-character limits and those field names; no note states these caps (run-submission.md:2914 names the columns without a limit). Notes not re-read otherwise."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fix-worker-lock-helper-import"
+  at: "2026-11-29T02:06:32.488538Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/openapi.json was regenerated; the diff drops four maxLength:200 entries (cache_type_kv, gguf_variant, gpu_memory_mode, speculative_type) that #2980 removed from code. Searched all seven notes for maxLength, max_length, 200-character limits and those field names; no note states these caps (run-submission.md:2914 names the columns without a limit). Notes not re-read otherwise."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/fix-worker-lock-helper-import"
+  at: "2026-11-29T02:06:32.488538Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/openapi.json was regenerated; the diff drops four maxLength:200 entries (cache_type_kv, gguf_variant, gpu_memory_mode, speculative_type) that #2980 removed from code. Searched all seven notes for maxLength, max_length, 200-character limits and those field names; no note states these caps (run-submission.md:2914 names the columns without a limit). Notes not re-read otherwise."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/fix-worker-lock-helper-import"
+  at: "2026-11-29T02:06:32.488538Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/openapi.json was regenerated; the diff drops four maxLength:200 entries (cache_type_kv, gguf_variant, gpu_memory_mode, speculative_type) that #2980 removed from code. Searched all seven notes for maxLength, max_length, 200-character limits and those field names; no note states these caps (run-submission.md:2914 names the columns without a limit). Notes not re-read otherwise."
