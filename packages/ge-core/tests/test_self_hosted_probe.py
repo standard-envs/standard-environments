@@ -921,6 +921,8 @@ async def test_a_model_past_the_copied_budget_keeps_its_listing() -> None:
     assert over[active].copied_over_budget is True
     assert empty.quantization is not None
     assert over[active].quantization == empty.quantization
+    assert empty.server_build is not None
+    assert over[active].server_build == empty.server_build
     assert over[active].reasoning_style is None and over[active].efforts == ()
     assert (
         over["lmstudio-community/Qwen3.8-27B-MLX-4bit"]

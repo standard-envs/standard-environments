@@ -425,7 +425,8 @@ rows are never rewritten.
    registry, so a restarted worker, a sibling worker, or a reload from
    Studio's own UI is judged the same; the live refresh also persists the
    active context length, native context length and `gguf_variant` into the model row, so a Studio-side
-   reload to another build is visible. A changed quantization, changed sampling
+   reload to another build is visible; a `gguf_variant` outside the reviewed GGUF
+   vocabulary is read as no build, as the probe reads it (Codex review, 2026-11-28). A changed quantization, changed sampling
    or a cleared judge certification fails the job, non-retryable, naming the
    alias and both values. A failed load's task keeps its endpoint exclusive
    until its flag clear has landed (`begin_load`). The worker (`ge_worker/studio_admission.py`)
