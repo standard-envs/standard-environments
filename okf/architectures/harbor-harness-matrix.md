@@ -262,7 +262,11 @@ listing serves all of a user's keys of one kind (2026-11-17). A read at the pick
 release (default the newest) takes that release's group entry, and a release with no
 good entry reads the group's newest list
 (`max(listed_at)`), labelled with the release it was listed at, because the main
-VM lists only the CLI its image bakes. A group with no list at all reads
+VM lists only the CLI its image bakes. For `agy` (`models_follow_account`, 2026-11-28)
+a read at a picked release, on a card or at admission, adds each model and tier of the
+group's current list, since the account and not the release sets agy's models
+([run submission](run-submission.md)).
+A group with no list at all reads
 `listing` until a listing that a new or replaced sign-in, Refresh models or the
 consumer's start pass queued is stored; since 2026-11-17 no read queues one. When the newest
 entry failed it reads that reason, or `listing` while the group has a request queued.

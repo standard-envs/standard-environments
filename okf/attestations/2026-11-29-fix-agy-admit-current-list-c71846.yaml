@@ -1,0 +1,74 @@
+- note: "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md"
+  by: "claude/fix-agy-admit-current-list"
+  at: "2026-11-29T00:06:31.202723Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because model_providers.py or jobs.py changed. Searched each note for _listed_for_admission, frozen release and stored-list admission: none describes it. The diff adds one ModelProvider field (models_follow_account, set on agy) and widens agy admission in _listed_for_admission. Bodies not re-read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/fix-agy-admit-current-list"
+  at: "2026-11-29T00:06:31.202723Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because model_providers.py or jobs.py changed. Searched each note for _listed_for_admission, frozen release and stored-list admission: none describes it. The diff adds one ModelProvider field (models_follow_account, set on agy) and widens agy admission in _listed_for_admission. Bodies not re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-agy-admit-current-list"
+  at: "2026-11-29T00:06:31.202723Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because model_providers.py or jobs.py changed. Searched each note for _listed_for_admission, frozen release and stored-list admission: none describes it. The diff adds one ModelProvider field (models_follow_account, set on agy) and widens agy admission in _listed_for_admission. Bodies not re-read."
+- note: "okf/architectures/muse-code-harness.md"
+  by: "claude/fix-agy-admit-current-list"
+  at: "2026-11-29T00:07:30.083845Z"
+  kind: reread
+  status: pass
+  method: "Read the admission sentence (lines 70-71) against _listed_for_admission: muse sets no models_follow_account, so it still admits only its stored list at the frozen release. The rest of the note was not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-agy-admit-current-list"
+  at: "2026-11-29T00:07:31.520151Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for _listed_for_admission, models_follow_account and frozen release: no hits (campaigns.md line 190 names a CLI version pick on Convert to Campaign, not admission). Bodies not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/fix-agy-admit-current-list"
+  at: "2026-11-29T00:07:31.520151Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for _listed_for_admission, models_follow_account and frozen release: no hits (campaigns.md line 190 names a CLI version pick on Convert to Campaign, not admission). Bodies not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-agy-admit-current-list"
+  at: "2026-11-29T00:07:31.520151Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for _listed_for_admission, models_follow_account and frozen release: no hits (campaigns.md line 190 names a CLI version pick on Convert to Campaign, not admission). Bodies not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-agy-admit-current-list"
+  at: "2026-11-29T00:07:31.520151Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for _listed_for_admission, models_follow_account and frozen release: no hits (campaigns.md line 190 names a CLI version pick on Convert to Campaign, not admission). Bodies not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-agy-admit-current-list"
+  at: "2026-11-29T00:07:31.520151Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for _listed_for_admission, models_follow_account and frozen release: no hits (campaigns.md line 190 names a CLI version pick on Convert to Campaign, not admission). Bodies not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-agy-admit-current-list"
+  at: "2026-11-29T00:15:37.844834Z"
+  kind: reread
+  status: pass
+  method: "Read the stored-list paragraphs against listed_catalog, _release_catalog, _with_current, _listed_for_admission, the roster read in agents.py and the agy row in model_providers.py. test_a_pinned_agy_release_reads_the_current_list_beside_its_own fails on main's model_catalogs.py and passes after; test_a_release_pinned_cli_admits_only_its_pinned_list passes before and after, a codex regression guard. The rest of each note was not re-read."
+  details: "For agy (models_follow_account) a read at a pinned release, roster and admission alike, adds each model and tier of the group's current list; codex, claude-code and muse are unchanged."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/fix-agy-admit-current-list"
+  at: "2026-11-29T00:15:37.844834Z"
+  kind: reread
+  status: pass
+  method: "Read the stored-list paragraphs against listed_catalog, _release_catalog, _with_current, _listed_for_admission, the roster read in agents.py and the agy row in model_providers.py. test_a_pinned_agy_release_reads_the_current_list_beside_its_own fails on main's model_catalogs.py and passes after; test_a_release_pinned_cli_admits_only_its_pinned_list passes before and after, a codex regression guard. The rest of each note was not re-read."
+  details: "For agy (models_follow_account) a read at a pinned release, roster and admission alike, adds each model and tier of the group's current list; codex, claude-code and muse are unchanged."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-agy-admit-current-list"
+  at: "2026-11-29T00:15:38.891562Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because docs_seed/run-setup.json and settings-credentials.json changed. Searched docs-authoring.md for Antigravity, older release and model list: one hit (line 198, the Task format network row, unrelated); the note governs how guides are written, and each edit is one added sentence in an existing paragraph block. Body not re-read."
