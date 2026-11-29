@@ -1311,6 +1311,55 @@ async def test_a_pinned_agy_release_reads_the_current_list_beside_its_own(
         }
 
 
+@pytest.mark.parametrize("reason", ["invalid_response", LISTING_TIMED_OUT])
+async def test_a_failed_agy_relist_keeps_the_current_list_a_pinned_read_adds(
+    session, secret_store, users, reason: str
+) -> None:
+    """A failed relist of agy's current release hides none of its listed models from a
+    pinned read: the roster and admission still add them."""
+    from ge_api.services.jobs import _listed_for_admission
+
+    agy = MODEL_PROVIDERS["agy"]
+    credential = await _agy_sign_in(session, secret_store, users)
+    await _release(session, "antigravity-cli", "1.5.5", age=17)
+    await _release(session, "antigravity-cli", "1.5.19", age=1)
+    await seed_cli_listing(
+        session,
+        credential,
+        harness="antigravity-cli",
+        version="1.5.5",
+        slugs=[("gemini-4-argon", ["medium", "high"])],
+    )
+    await seed_cli_listing(
+        session,
+        credential,
+        harness="antigravity-cli",
+        version="1.5.19",
+        slugs=[("gemini-4-carbon", ["low", "high"])],
+    )
+    await seed_cli_listing(
+        session,
+        credential,
+        harness="antigravity-cli",
+        version="1.5.19",
+        slugs=[],
+        reason=reason,
+    )
+
+    roster = await user_listed_catalog(session, agy, credential, version="1.5.5")
+    admitted = await _listed_for_admission(session, agy, credential, version="1.5.5")
+
+    for catalog in (roster, admitted):
+        assert (catalog.freshness, catalog.listed_release) == (
+            CatalogFreshness.FRESH,
+            "1.5.5",
+        )
+        assert {m.harbor_model_name: m.efforts for m in catalog.models} == {
+            "antigravity/gemini-4-argon": ("medium", "high"),
+            "antigravity/gemini-4-carbon": ("low", "high"),
+        }
+
+
 async def test_a_release_pinned_cli_admits_only_its_pinned_list(
     session, secret_store, users
 ) -> None:

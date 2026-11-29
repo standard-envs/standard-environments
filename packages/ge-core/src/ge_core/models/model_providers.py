@@ -213,8 +213,8 @@ class ModelProvider:
     #: A CLI that lists one slug per tier (`<base>-<tier>`): the listing folds them
     #: into one base whose efforts are the tiers listed (agy, 2026-10-02).
     effort_suffix_pattern: str | None = None
-    #: The account sets the models, not the release (agy 1.5.5 ran Carbon, which its
-    #: stored list lacks, 2026-11-11), so a pinned read adds the current list.
+    #: The account sets the models, not the release, so a pinned read adds the
+    #: current list.
     models_follow_account: bool = False
     disabled_reason: str | None = None
     delivery: DeliveryMode = DeliveryMode.NATIVE
