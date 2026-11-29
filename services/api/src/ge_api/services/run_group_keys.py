@@ -45,6 +45,10 @@ def group_keys() -> sa.CompoundSelect[Any]:
     return sa.union_all(
         keyed(sa.literal("user:") + RunGroup.submitted_by),
         keyed(sa.literal(EVIDENCE_KEY), RunGroup.owner_only.is_(False)),
+        # Review finding (approving a task leaves a queued, trial-less group owner-only)
+        # shown invalid: a launch writes an execution for every group task, by which
+        # `ask_run_groups_for_task` finds a job with no trial (`75f64c52890d`); held by
+        # `test_approving_a_generated_task_rekeys_a_group_that_has_no_trial_yet`.
         keyed(
             sa.case(
                 (unapproved_group(), sa.literal("bench_owner:") + benchmark),
@@ -72,7 +76,9 @@ async def store_group_keys(
     if not created:
         await session.execute(sa.select(sa.func.pg_advisory_xact_lock(_LOCK_CLASS, 0)))
     # Worker start writes the table whole: a launch's key in an empty table would make
-    # its source's list look complete with one group, so the pass keys that group.
+    # its source's list look complete with one group. Review finding (a launch past the
+    # start's write stays unkeyed) stands as built: its own ask has the pass key it
+    # (`test_a_launch_into_an_empty_key_table_leaves_its_group_for_the_pass`).
     elif not await session.scalar(sa.select(sa.exists(sa.select(RunGroupKey.key)))):
         return
     want = group_keys().subquery("want")

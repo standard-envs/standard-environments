@@ -242,9 +242,8 @@ export const queries = defineQueries({
     // case-sensitively against lowercase replica UUIDs, so mixed-case args return zero
     // rows rather than an incomplete list; completeness is checked against `idsForSource`.
     // The handler always sets the keys (pinned in handler.test.ts), so only a client lacks them.
-    // Review finding (an unpublish closes a group when the pass rewrites its keys, not in the unpublish's commit) stands as
-    // decided (STA-69 plan, item 2), as for run rows: the write's own event wakes the pass, which keys the asked groups in a
-    // commit ahead of their summaries, and REST keeps the live rule.
+    // An unpublish closes a group when the pass rewrites its keys, not in its own commit (STA-69 plan, item 2), as for run rows:
+    // the write's event wakes the pass, which keys the asked groups in a commit ahead of their summaries, and REST keeps the live rule.
     forSource: defineQuery(groupListArgs, ({args, ctx}) => sourceRows(args, ctx.keys)),
     // Every listed group id of a source so the browser knows when a summary row is missing.
     idsForSource: defineQuery(groupListArgs, /** The ids of a source's groups that hold one of the viewer's keys. */ ({args, ctx}) => {
