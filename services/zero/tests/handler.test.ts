@@ -122,6 +122,7 @@ test('a failed list read logs the database code and the error name only', async 
   assert.deepEqual(logged.mock.calls.map(call => call.arguments), [['permission read failed:', '42501', 'PostgresError']]);
 });
 
+/** A group's review counter is matched to the viewer's stored keys through `run_group_keys`, with no endpoint list behind it. */
 test('review events open by the group\'s stored keys without publishing candidates, with no call to the endpoint', async () => {
   const response = await handleRequest(request('runGroups.reviewEvents', {groupId: taskId}), 'https://api.example.test', noEndpoint);
   assert.equal(response.status, 200);
@@ -492,6 +493,7 @@ for (const [query, owner, table] of [['leaderboards.modelPage', 'benchmark', 'an
   });
 }
 
+/** Both source queries filter their own table by the source and join `run_group_keys` on the viewer's stored keys. */
 test('a source list and its id list open by the groups\' stored keys, with no call to the endpoint', async () => {
   const datasetId = '00000000-0000-4000-8000-0000000000aa';
   for (const [name, table] of [['runGroups.forSource', 'run_group_summaries'], ['runGroups.idsForSource', 'run_groups']] as const) {

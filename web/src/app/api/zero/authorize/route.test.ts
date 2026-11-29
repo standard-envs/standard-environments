@@ -103,6 +103,7 @@ it("rejects includeBoard inside a Zero evidence query rather than widening its s
   expect(fetch).not.toHaveBeenCalled();
 });
 
+/** The real Zero handler is run on each run group query with a fetch that must stay unused. */
 it("answers every run group query from the viewer's stored keys, so the bridge is never called for one", async () => {
   const { handleRequest } = await import("../../../../../../services/zero/src/handler");
   const id = resources[0].id;

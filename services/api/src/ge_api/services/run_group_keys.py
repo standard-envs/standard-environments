@@ -1,8 +1,5 @@
-"""Each run group's stored keys: who lists a group, as rows a permission list matches.
-
-An account reads a group when its `users.permissions` holds one of the group's keys, the
-rule `group_list_visibility` and `can_read_run_group` answer per request.
-"""
+"""Each run group's stored keys: an account lists a group when `users.permissions` holds
+one, the rule `group_list_visibility` and `can_read_run_group` answer per request."""
 
 from __future__ import annotations
 

@@ -1172,20 +1172,18 @@ async def drain_run_asks(
     read: set[int] = set()
     waiting = await _unread(factory, read)
     late: dict[UUID, list[tuple[int, UUID]]] = {}
-    asked, failed = bool(waiting), False
+    asked, failed, after_late = bool(waiting), False, False
     while late or waiting:
         # Never both in one commit: a run that fails each time it is asked for would
         # send every batch of the backlog to one-at-a-time commits.
-        queue = late or waiting
+        queue = late if late and not (after_late and waiting) else waiting
+        # A backlog batch follows each late one, so one ask per commit cannot hold it.
+        after_late = queue is late
         batch = {job_id: queue.pop(job_id) for job_id in list(queue)[:RUN_BATCH]}
         failed |= await _answer_batch(factory, batch)
         if late or waiting:
             # Zero lists a run by its stored keys alone, so a run made private while
-            # batches wait is rewritten in the next commit, not after them.
-            # Review finding (late asks can starve the backlog) shown invalid: it needs
-            # `RUN_BATCH` new runs asked per commit without end, which no order drains
-            # (production stored 19,331 rows in under 6 minutes on 2026-11-29), and a
-            # bound on late batches would be a cap with no incident behind it.
+            # batches wait is rewritten within two commits, not after the backlog.
             newer = await _unread(factory, read)
             for job_id, asks in newer.items():
                 newer[job_id] = late.pop(job_id, []) + waiting.pop(job_id, []) + asks

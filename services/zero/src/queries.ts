@@ -54,7 +54,9 @@ export const groupListArgs = z.union([z.object({datasetId: z.uuid()}).strict(), 
 /** One group, named by its id. */
 const groupArgs = z.object({groupId: z.uuid()});
 /** A source's stored group rows that hold one of *keys*, in the REST list's order; a client has no keys and keeps what the server synced. */
-const sourceRows = (args: z.output<typeof groupListArgs>, keys: string[] | undefined) => {
+// Review finding (a summary syncs trial-derived values until its scrub lands) is not this query's: the endpoint's lists stopped
+// withholding on 2026-11-28 (#2971), and the summary pass scrubs the stored row itself (`trial_data_visible: false`).
+const sourceRows =(args: z.output<typeof groupListArgs>, keys: string[] | undefined) => {
   const rows = zql.runGroupSummaries.where(({cmp}) => 'datasetId' in args ? cmp('datasetId', args.datasetId)
     : cmp('customBenchmarkId', args.customBenchmarkId)).orderBy('createdAt', 'desc').orderBy('groupId', 'desc');
   return keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys)) : rows;
@@ -240,7 +242,10 @@ export const queries = defineQueries({
     // case-sensitively against lowercase replica UUIDs, so mixed-case args return zero
     // rows rather than an incomplete list; completeness is checked against `idsForSource`.
     // The handler always sets the keys (pinned in handler.test.ts), so only a client lacks them.
-    forSource: defineQuery(groupListArgs, ({args, ctx}) => sourceRows(args, ctx.keys)),
+    // Review finding (an unpublish closes a group when the pass rewrites its keys, not in the unpublish's commit) stands as
+    // decided (STA-69 plan, item 2), as for run rows: the write's own event wakes the pass, which keys the asked groups in a
+    // commit ahead of their summaries, and REST keeps the live rule.
+    forSource:defineQuery(groupListArgs, ({args, ctx}) => sourceRows(args, ctx.keys)),
     // Every listed group id of a source so the browser knows when a summary row is missing.
     idsForSource: defineQuery(groupListArgs, /** The ids of a source's groups that hold one of the viewer's keys. */ ({args, ctx}) => {
       const keys = ctx.keys;

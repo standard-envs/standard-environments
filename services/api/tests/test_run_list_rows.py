@@ -1321,7 +1321,7 @@ async def test_an_ask_committed_during_a_pass_is_answered_before_the_batches_lef
     session, users, monkeypatch
 ) -> None:
     """A run asked for while a pass works through its batches is stored in the next
-    commit, ahead of every ask left, late ones too; a waiting run asked again, once."""
+    commit, newest first, a waiting batch after each; one asked again is stored once."""
     made = [job.job_id for job, _trial in await _runs(session, 5)]
     factory = worker_sessions(session)
     await drain_queued(factory)
@@ -1348,7 +1348,40 @@ async def test_an_ask_committed_during_a_pass_is_answered_before_the_batches_lef
     monkeypatch.setattr(stored, "RUN_BATCH", 1, raising=False)
 
     assert await stored.drain_run_asks(factory) == (True, False)
-    assert batches == [{made[0]}, {made[2]}, {made[4]}, {made[3]}, {made[1]}]
+    assert batches == [{made[0]}, {made[2]}, {made[1]}, {made[4]}, {made[3]}]
+    assert not set(await session.scalars(sa.select(RunListAsk.job_id)))
+
+
+async def test_a_run_asked_for_during_every_commit_does_not_hold_the_waiting_runs(
+    session, users, monkeypatch
+) -> None:
+    """A waiting batch follows each late one, so a run asked for again during every
+    commit takes each other commit and the runs that waited are all stored meanwhile."""
+    made = [job.job_id for job, _trial in await _runs(session, 4)]
+    factory = worker_sessions(session)
+    await drain_queued(factory)
+    await _asked(session)
+    for job_id in made[:3]:
+        session.add(RunListAsk(job_id=job_id))
+        await session.flush()
+    store = stored.store_runs
+    batches: list[set[UUID]] = []
+
+    async def recorded(db, job_ids, at=None):
+        """Note each batch stored, asking for the last run during the first five."""
+        if len(batches) < 5:
+            # Each ask names its own commit, as the trigger's transaction id does.
+            asked = {"job_id": made[3], "asked_in": len(batches)}
+            await db.execute(sa.insert(RunListAsk).values(**asked))
+        batches.append(set(job_ids))
+        return await store(db, job_ids, at)
+
+    monkeypatch.setattr(stored, "store_runs", recorded)
+    monkeypatch.setattr(stored, "RUN_BATCH", 1, raising=False)
+
+    assert await stored.drain_run_asks(factory) == (True, False)
+    late = {made[3]}
+    assert batches == [{made[0]}, late, {made[1]}, late, {made[2]}, late]
     assert not set(await session.scalars(sa.select(RunListAsk.job_id)))
 
 
