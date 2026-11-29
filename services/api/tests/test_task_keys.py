@@ -307,6 +307,20 @@ async def test_a_change_of_visibility_or_approval_rewrites_the_task(session) -> 
     assert world["unapproved"] in await _opened(session, GRANTEE)
 
 
+async def test_a_review_decision_on_a_listed_task_rewrites_it(session) -> None:
+    """A listed task's review state moves its keys: accepted opens it to every account,
+    and a later rejection leaves it to its author again."""
+    world = await _world(session)
+    assert world["awaiting"] not in await _opened(session, STRANGER)
+
+    for state, opens in ((ReviewState.ACCEPTED, True), (ReviewState.REJECTED, False)):
+        await session.execute(
+            sa.update(Task).where(Task.task_id == world["awaiting"]).values(state=state)
+        )
+        await _agree(session)
+        assert (world["awaiting"] in await _opened(session, STRANGER)) is opens, state
+
+
 async def test_publishing_unpublishing_and_archiving_rewrite_the_members(
     session,
 ) -> None:

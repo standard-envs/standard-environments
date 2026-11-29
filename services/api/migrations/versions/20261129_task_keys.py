@@ -157,6 +157,9 @@ def upgrade() -> None:
                 f"    REFERENCING {rows}\n"
                 f"    FOR EACH STATEMENT EXECUTE FUNCTION task_keys_{table}()"
             )
+    # Review finding (writers wait through the catch-up's full scan) stands as measured:
+    # read-only on production it is under 9.4 s (2026-11-29, `zero-display-sync.md`),
+    # the triggers' locks stop writers of five tables and no read, and it runs once.
     op.execute(CATCH_UP)
 
 

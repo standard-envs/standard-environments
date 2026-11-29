@@ -54,3 +54,17 @@
   status: pass
   method: "Round 3: read the Task documents sentences on the migration against upgrade(), BACKFILL and CATCH_UP in services/api/migrations/versions/20261129_task_keys.py and the catch-up test in services/api/tests/test_task_keys.py (run on a freshly created test database, and against a catch-up with its delete and then its insert switched off: both failed); the timings are from two psql scripts over temp tables of 685,565 rows on a local test database. The rest of the note was not re-read."
   details: "The migration now writes the keys and builds the index before creating the triggers and catches up after them, so writers wait for the catch-up alone; the insert, index build and catch-up compare are timed at production's row count on a laptop, not on production."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T18:39:06.754402Z"
+  kind: reread
+  status: pass
+  method: "Round 4: read both Task documents sentences on the migration's order against upgrade() in services/api/migrations/versions/20261129_task_keys.py; searched the note and run-submission.md for every other mention of BACKFILL or the backfill and found none about this migration. The rest of the note was not re-read."
+  details: "The earlier sentence said the migration creates the triggers and then backfills; it now says the backfill runs before the triggers, matching the later sentence and the code."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys"
+  at: "2026-11-29T19:14:35.226074Z"
+  kind: reread
+  status: pass
+  method: "Round 4, second part: timed read-only on the shared database (five runs each, counts and times only) the select that derives every task's keys and a statement that derives them twice and compares the sets both ways, and read the result against CATCH_UP and upgrade() in services/api/migrations/versions/20261129_task_keys.py; ran the new review-state test on a fresh ge_test database, and again with state removed from the columns the tasks trigger watches in the module and the migration (it failed). The catch-up itself was not run on production. The rest of the note was not re-read."
+  details: "Added the production timings and the bound they give for the writers' wait, and named the test for a listed task's review decision."
