@@ -97,6 +97,16 @@ variable "datasets" {
   default = {}
 }
 
+# Neutral kernel-requirement boot images (e.g. "6.12" -> ge-batch-kernel-6-12),
+# selected when task.toml sets [metadata.ge] host_kernel_min.
+variable "kernel_boot_images" {
+  type = map(object({
+    boot_image_family  = string
+    boot_image_project = optional(string)
+  }))
+  default = {}
+}
+
 # One pull subscription per name, which is the stack's `Settings.deployment`
 # (GE_DEPLOYMENT_NAME, else GE_ENVIRONMENT_NAME). Production runs as `prod`.
 variable "event_deployments" {

@@ -42,13 +42,33 @@ systemctl is-active sysbox-fs
 docker info --format '{{{{json .Runtimes}}}}' | grep '"sysbox-runc"' >/dev/null
 """
 
-STARTUP = """#!/bin/bash
+KERNEL_6_12_INSTALL = """export DEBIAN_FRONTEND=noninteractive
+LINE='deb http://deb.debian.org/debian bookworm-backports main'
+echo "$LINE" >/etc/apt/sources.list.d/backports.list
+apt-get update -qq
+PKGS=(
+  linux-image-cloud-amd64=6.12.95-1~bpo12+1
+  linux-headers-cloud-amd64=6.12.95-1~bpo12+1
+)
+apt-get install -y -qq -t bookworm-backports "${PKGS[@]}"
+apt-get install -y -qq \\
+  gcc=4:12.2.0-3 \\
+  make=4.3-4.1 \\
+  dkms=3.0.10-8+deb12u1 \\
+  ca-certificates=20250419~deb12u2 \\
+  curl=7.88.1-10+deb12u15
+update-grub
+"""
+
+PREAMBLE = """#!/bin/bash
 set -euo pipefail
-HOST=%(host)s
 MD=http://metadata.google.internal/computeMetadata/v1
 trap 'curl -sf -X PUT -H "Metadata-Flavor: Google" -d failed \
   "$MD/instance/guest-attributes/ge-bake/status" || true; shutdown -h now' ERR
-%(sysbox)sTOKEN=$(curl -sf -H 'Metadata-Flavor: Google' \
+%(sysbox)s"""
+
+DOCKER_PULL = """HOST=%(host)s
+TOKEN=$(curl -sf -H 'Metadata-Flavor: Google' \
   "$MD/instance/service-accounts/default/token" \
   | python3 -c 'import json,sys;print(json.load(sys.stdin)["access_token"])')
 echo "$TOKEN" | docker login -u oauth2accesstoken --password-stdin "https://$HOST"
@@ -56,18 +76,37 @@ for ref in %(refs)s; do docker pull --quiet "$ref"; done
 docker logout "https://$HOST" || true
 rm -rf /root/.docker
 docker image ls --digests
-sync
+"""
+
+EPILOGUE = """sync
 curl -sf -X PUT -H 'Metadata-Flavor: Google' -d ok \
   "$MD/instance/guest-attributes/ge-bake/status"
 shutdown -h now
 """
 
 
+def startup_script(
+    *,
+    host: str,
+    refs: list[str] | tuple[str, ...] = (),
+    sysbox: bool = False,
+    kernel_6_12: bool = False,
+) -> str:
+    """Assemble the bake VM startup script for optional layers and registry refs."""
+    extras = (KERNEL_6_12_INSTALL if kernel_6_12 else "") + (
+        SYSBOX_INSTALL if sysbox else ""
+    )
+    pull = DOCKER_PULL % {"host": host, "refs": " ".join(refs)} if refs else ""
+    return (PREAMBLE % {"sysbox": extras}) + pull + EPILOGUE
+
+
 def run(args: list[str], **kw) -> subprocess.CompletedProcess:
+    """Run a gcloud subprocess capturing stdout/stderr and raising on failure."""
     return subprocess.run(args, check=True, text=True, capture_output=True, **kw)
 
 
 def main() -> int:
+    """Parse bake CLI options, run the bake VM, and snapshot its boot image."""
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--project", required=True)
     p.add_argument("--zone", required=True)
@@ -83,8 +122,15 @@ def main() -> int:
         action="store_true",
         help=f"also install the Sysbox runtime {SYSBOX_VERSION} (runtime: sysbox-runc)",
     )
-    p.add_argument("refs", nargs="+", help="registry refs, digest-pinned")
+    p.add_argument(
+        "--kernel-6-12",
+        action="store_true",
+        help="install bookworm-backports 6.12 kernel, headers, and gcc/make/dkms",
+    )
+    p.add_argument("refs", nargs="*", help="registry refs, digest-pinned")
     a = p.parse_args()
+    if not a.refs and not a.kernel_6_12:
+        p.error("refs required unless --kernel-6-12 is set")
     bad = [r for r in a.refs if "@sha256:" not in r]
     if bad:
         sys.exit(f"refs must be digest-pinned: {bad}")
@@ -92,11 +138,12 @@ def main() -> int:
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     vm = f"ge-bake-{stamp}"
     image = f"{a.family}-{stamp}"
-    script = STARTUP % {
-        "host": a.registry_host,
-        "refs": " ".join(a.refs),
-        "sysbox": SYSBOX_INSTALL if a.sysbox else "",
-    }
+    script = startup_script(
+        host=a.registry_host,
+        refs=a.refs,
+        sysbox=a.sysbox,
+        kernel_6_12=a.kernel_6_12,
+    )
     g = ["gcloud", "--project", a.project, "--quiet"]
     print(f"creating bake VM {vm}", flush=True)
     run(

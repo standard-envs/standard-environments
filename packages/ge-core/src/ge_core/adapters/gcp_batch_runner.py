@@ -114,9 +114,12 @@ from ge_core.gcp_batch.registry import (
 )
 from ge_core.gcp_batch.shape import (
     DeclaredTask,
+    InvalidHostKernelMin,
     LaunchNeed,
     at_once_of,
     declared_task,
+    parse_host_kernel_min,
+    parse_kernel_version,
     run_seconds,
     sized_from_peak,
     sizes,
@@ -292,6 +295,10 @@ def preflight_reasons(
         )
     reasons.extend(_machine_type_reasons(settings, environment_kwargs))
     reasons.extend(_boot_disk_reasons(settings, environment_kwargs))
+    if kernel_reason := settings.host_kernel_reason(
+        environment_kwargs.get("host_kernel_min")
+    ):
+        reasons.append(kernel_reason)
     reasons.extend(gpu_reasons(settings, environment_kwargs))
     return reasons
 
@@ -3096,6 +3103,11 @@ class GcpBatchRunner:
             gpu=frozenset(gpu_shapes),
             boot_disk_gb=int(kwargs.get("disk_gb") or s.boot_disk_gb),
         )
+        host_kernel_min = _max_kernel_min(
+            derived.host_kernel_min, kwargs.get("host_kernel_min")
+        )
+        if reason := s.host_kernel_reason(host_kernel_min):
+            raise GcpBatchRefused(reason)
         return _SubmitShape(
             machine_type=machine_type,
             machine_type_requested=requested,
@@ -3103,7 +3115,10 @@ class GcpBatchRunner:
             grader_machine_type=grader,
             # A GPU grader keeps its shape's own size, so no limit is lowered for it.
             grader_limits=None if "grader" in gpu_shapes else derived.grader_limits,
-            boot_image=s.boot_image_for(str(dataset) if dataset else None),
+            boot_image=s.boot_image_for(
+                str(dataset) if dataset else None,
+                host_kernel_min=host_kernel_min,
+            ),
             boot_disk_gb=boot_disk_gb,
             provisioning_model=provisioning_model,
             gpu_shapes=gpu_shapes,
@@ -3142,6 +3157,7 @@ class GcpBatchRunner:
         # task's declaration, but all 6,591 gcpbatch jobs of the 60 days to 2026-11-01
         # carried one task, as launches create one child job per task; a one-task job
         # never aggregates, so no unsized task meets a sized sibling here.
+        host_kernel_min: str | None = None
         for digest in digests:
             try:
                 files = await _read_task_files(clients.tree_cas, digest, agent_runs)
@@ -3153,11 +3169,14 @@ class GcpBatchRunner:
                     # Parsing a worst-case admitted Compose takes about a second, so it
                     # runs off the loop the worker dispatches on.
                     task = await asyncio.to_thread(_with_compose, task, files)
+            except InvalidHostKernelMin as exc:
+                raise GcpBatchRefused(str(exc)) from exc
             except (FileNotFoundError, ValueError):
                 logger.warning("task %s unreadable; default VM shape kept", digest)
                 read = False
                 continue
             if task is not None:
+                host_kernel_min = _max_kernel_min(host_kernel_min, task.host_kernel_min)
                 declared = DeclaredTask(
                     cpus=max(declared.cpus, task.cpus),
                     memory_mib=max(declared.memory_mib, task.memory_mib),
@@ -3319,6 +3338,7 @@ class GcpBatchRunner:
             run_seconds=run,
             agent_need=agent_need,
             read=read,
+            host_kernel_min=host_kernel_min,
         )
 
     def _shapes(self, kwargs: dict[str, Any]) -> tuple[str, bool, dict[str, list[str]]]:
@@ -4732,6 +4752,19 @@ class _SubmitShape:
     need_read: bool = True
 
 
+def _max_kernel_min(first: str | None, second: object) -> str | None:
+    """Return the higher valid `MAJOR.MINOR` floor between *first* and *second*."""
+    try:
+        parsed = parse_host_kernel_min(second)
+    except InvalidHostKernelMin as exc:
+        raise GcpBatchRefused(str(exc)) from exc
+    if parsed is None:
+        return first
+    if first is None or parse_kernel_version(parsed) > parse_kernel_version(first):
+        return parsed
+    return first
+
+
 @dataclass(frozen=True)
 class _DerivedShape:
     """What a job's tasks declare for the VM: type, disk and run limits."""
@@ -4746,6 +4779,7 @@ class _DerivedShape:
     agent_need: LaunchNeed = LaunchNeed()
     #: False when a task file or image size went unread and its default was kept.
     read: bool = True
+    host_kernel_min: str | None = None
 
 
 def _gpu_types(shapes: list[str]) -> str:

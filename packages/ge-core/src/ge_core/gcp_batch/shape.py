@@ -67,6 +67,50 @@ _TYPE = re.compile(
 )
 
 
+class InvalidHostKernelMin(ValueError):
+    """Raised when `[metadata.ge] host_kernel_min` is malformed or unparseable."""
+
+
+def parse_kernel_version(raw: object) -> tuple[int, int]:
+    """Parse strict `'MAJOR.MINOR'` into an int tuple."""
+    if not isinstance(raw, str):
+        raise InvalidHostKernelMin(
+            f"invalid [metadata.ge] host_kernel_min {raw!r}: expected 'MAJOR.MINOR'"
+        )
+    parts = raw.split(".")
+    if len(parts) != 2 or not all(p.isascii() and p.isdigit() for p in parts):
+        raise InvalidHostKernelMin(
+            f"invalid [metadata.ge] host_kernel_min {raw!r}: expected 'MAJOR.MINOR'"
+        )
+    try:
+        version = (int(parts[0]), int(parts[1]))
+    except ValueError as exc:
+        raise InvalidHostKernelMin(
+            f"invalid [metadata.ge] host_kernel_min {raw!r}: expected 'MAJOR.MINOR'"
+        ) from exc
+    if version <= (0, 0):
+        raise InvalidHostKernelMin(
+            f"invalid [metadata.ge] host_kernel_min {raw!r}: must be > 0.0"
+        )
+    return version
+
+
+def parse_host_kernel_min(raw: object) -> str | None:
+    """Validate optional `[metadata.ge] host_kernel_min`."""
+    if raw is None:
+        return None
+    major, minor = parse_kernel_version(raw)
+    return f"{major}.{minor}"
+
+
+def raw_host_kernel_min(source: Mapping[str, Any] | str) -> object:
+    """Return raw `[metadata.ge] host_kernel_min` from *source*, if present."""
+    data = tomllib.loads(source) if isinstance(source, str) else source
+    meta = data.get("metadata") if isinstance(data, Mapping) else None
+    ge = meta.get("ge") if isinstance(meta, Mapping) else None
+    return ge.get("host_kernel_min") if isinstance(ge, Mapping) else None
+
+
 @dataclass(frozen=True)
 class DeclaredTask:
     """What one task.toml declares for a phase's machine and clocks."""
@@ -91,6 +135,7 @@ class DeclaredTask:
     #: What the task environment's Compose services add up to; never below task_*.
     compose_cpus: int = 0
     compose_memory_mib: int = 0
+    host_kernel_min: str | None = None
 
 
 def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
@@ -177,7 +222,9 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
         """The environment one verify pass runs in: its separate one, else the task."""
         return env if (found := separate(step)) is None else found
 
-    on_demand = table("metadata", "ge").get("image_policy") == IMAGE_POLICY_ON_DEMAND
+    ge = table("metadata", "ge")
+    on_demand = ge.get("image_policy") == IMAGE_POLICY_ON_DEMAND
+    host_kernel_min = parse_host_kernel_min(ge.get("host_kernel_min"))
     # on demand every separate pass builds (docker_image aliases tests/Dockerfile)
     each: list[Mapping[str, Any] | None] = [*steps] if steps else [None]
     built = [
@@ -213,6 +260,7 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
         agent_sec=agent_sec,
         verifier_sec=verifier_sec,
         verifier_build_sec=verifier_build,
+        host_kernel_min=host_kernel_min,
     )
 
 

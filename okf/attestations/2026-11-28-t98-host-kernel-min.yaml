@@ -1,0 +1,91 @@
+- note: "okf/schemas/task-toml.md"
+  by: "codex/t98-host-kernel-min"
+  at: "2026-11-29T00:18:00Z"
+  kind: reread
+  status: pass
+  method: "Read the Host kernel floor section against InvalidHostKernelMin, parse_kernel_version, parse_host_kernel_min, DeclaredTask.host_kernel_min in packages/ge-core/src/ge_core/gcp_batch/shape.py, GcpBatchSettings.{kernel_boot_images,host_kernel_reason} in config.py, parse_bundle in bundles.py (checked before validate_task_compose), sandbox.py, and _derived_shape/_submit_shape in gcp_batch_runner.py; verified with pytest tests in test_host_kernel_boot_images.py and test_host_kernel_admission.py. The rest of the note was not re-read."
+  details: "Documented [metadata.ge] host_kernel_min = \"MAJOR.MINOR\" syntax (no hardcoded digit cap), syntax-only publish check before compose validation, and fail-closed admission/launch enforcement."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/t98-host-kernel-min"
+  at: "2026-11-29T00:18:00Z"
+  kind: reread
+  status: pass
+  method: "Read the Neutral kernel images bullet against scripts/bake_batch_boot_image.py (--kernel-6-12 pinned versions, startup_script builder), infra/gcpbatch/{variables,main,outputs}.tf + poc.auto.tfvars, GcpBatchSettings.{_validate_kernel_boot_images,kernel_boot_images,host_kernel_reason,boot_image_for}, and GcpBatchRunner.{_derived_shape,_submit_shape}; verified with pytest."
+  details: "Documented bake --kernel-6-12 pinned Debian bookworm-backports packages, startup_script single assembly, duplicate normalized key rejection at settings load, and numeric (major, minor) selection."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/t98-host-kernel-min"
+  at: "2026-11-29T00:55:00Z"
+  kind: reread
+  status: pass
+  method: "Read the updated host_kernel_min paragraph against parse_bundle in bundles.py, _gcpbatch_toml_admission / _task_step_facts / _resolve_sandbox (omitted sandbox _admission kernel-only path returning (environment, {}) on keyless or unreadable/legacy/oversize bundles) / resolve_run_group_sandboxes in sandbox.py, run_group_lanes.py per_task_kwargs, routers/run_groups.py _resolve_sandboxes, GcpBatchSettings.host_kernel_reason, _derived_shape / _submit_shape / preflight_reasons in gcp_batch_runner.py; verified with test_host_kernel_admission.py, test_sandbox_preflight.py, and test_bundles.py."
+  details: "Documented syntax-only pre-compose parse_bundle check, kernel-only omitted sandbox check via _admission (preserving main behavior on unreadable/legacy/oversize bundles), mixed-floor _resolve_sandboxes via per_task_kwargs, and per-child Batch launch."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/t98-host-kernel-min"
+  at: "2026-11-29T00:18:00Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence after the Task format guide paragraph against the [metadata.ge] host_kernel_min row in services/api/src/ge_api/docs_seed/task-format.json and verified with test_docs_seed.py and test_docs_seed_content.py. The rest of the note was not re-read."
+  details: "Updated [metadata.ge] host_kernel_min guide note to distinguish syntax-only publish checks from admission/launch unmet-floor refusals."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/t98-host-kernel-min"
+  at: "2026-11-28T22:13:00Z"
+  kind: reread
+  status: pass
+  method: "Read Configuration Reference rows for GcpBatchSettings.{dataset_boot_images,kernel_boot_images} against GcpBatchSettings in packages/ge-core/src/ge_core/config.py and test_host_kernel_boot_images.py. The rest of the note was not re-read."
+  details: "Added GcpBatchSettings.kernel_boot_images (GE_GCPBATCH__KERNEL_BOOT_IMAGES) row: {} by default, required only when a task sets [metadata.ge] host_kernel_min."
+- note: "okf/architectures/live-events.md"
+  by: "codex/t98-host-kernel-min"
+  at: "2026-11-28T22:13:00Z"
+  kind: reread
+  status: pass
+  method: "Read only the GCE image bake VM status polling claim (every 20 s) against scripts/bake_batch_boot_image.py: --kernel-6-12 runs once inside the VM startup script and does not alter the controller loop. The rest of the note was not re-read."
+  details: "Bake polling interval and completion guest-attribute protocol unchanged."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/t98-host-kernel-min"
+  at: "2026-11-28T22:13:00Z"
+  kind: reread
+  status: pass
+  method: "Read the HOST_CA_REFRESH claim for batch-debian-12-official against scripts/bake_batch_boot_image.py and GcpBatchSettings; --kernel-6-12 still bases on batch-debian-12-official and refreshes ca-certificates and leaves HOST_CA_REFRESH intact. The rest of the note was not re-read."
+  details: "HOST_CA_REFRESH behavior and Debian 12 base image claim unaffected by optional backports 6.12 kernel."
+- note: "okf/architectures/network-topology.md"
+  by: "codex/t98-host-kernel-min"
+  at: "2026-11-28T22:13:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: required by infra/gcpbatch/main.tf change (data.google_compute_image.kernel). Searched for boot_image, kernel_boot_images, host_kernel_min, and bake_batch_boot_image: zero matches. Not re-read in full."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/t98-host-kernel-min"
+  at: "2026-11-28T22:13:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: required by infra/gcpbatch/main.tf and run-submission.md. Searched for boot_image, kernel_boot_images, host_kernel_min, and bake_batch_boot_image: zero matches. Not re-read in full."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/t98-host-kernel-min"
+  at: "2026-11-28T22:13:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: required because run-submission.md and dataset-loading-pipeline.md changed. Searched for boot_image, kernel_boot_images, host_kernel_min, and bake_batch_boot_image: zero matches. Not re-read in full."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/t98-host-kernel-min"
+  at: "2026-11-28T22:13:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: required because run-submission.md changed. Searched for boot_image, kernel_boot_images, host_kernel_min, and bake_batch_boot_image: zero matches. Not re-read in full."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/t98-host-kernel-min"
+  at: "2026-11-28T22:13:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: required because run-submission.md changed. Searched for boot_image, kernel_boot_images, host_kernel_min, and bake_batch_boot_image: zero matches. Not re-read in full."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/t98-host-kernel-min"
+  at: "2026-11-28T22:13:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: required because sandbox.py and run-submission.md changed. Searched for boot_image, kernel_boot_images, host_kernel_min, and bake_batch_boot_image: zero matches. Not re-read in full."
+- note: "okf/architectures/task-orgs.md"
+  by: "codex/t98-host-kernel-min"
+  at: "2026-11-28T22:13:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: required because bundles.py changed. Searched for boot_image, kernel_boot_images, host_kernel_min, and bake_batch_boot_image: zero matches. Not re-read in full."

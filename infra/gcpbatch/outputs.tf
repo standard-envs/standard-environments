@@ -21,6 +21,12 @@ output "dataset_boot_images" {
     k => "projects/${coalesce(d.boot_image_project, var.project_id)}/global/images/family/${d.boot_image_family}"
   }
 }
+output "kernel_boot_images" {
+  value = {
+    for k, d in var.kernel_boot_images :
+    k => "projects/${coalesce(d.boot_image_project, var.project_id)}/global/images/family/${d.boot_image_family}"
+  }
+}
 output "registry" { value = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.ge.repository_id}" }
 # Notification topic every Batch job names, and each deployment's pull subscription.
 output "batch_events_topic" { value = google_pubsub_topic.batch_events.id }

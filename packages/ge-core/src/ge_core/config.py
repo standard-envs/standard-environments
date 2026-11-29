@@ -42,6 +42,11 @@ from ge_core.gcp_batch.placement import (
     DEFAULT_US_ZONES,
     PlacementCandidate,
 )
+from ge_core.gcp_batch.shape import (
+    InvalidHostKernelMin,
+    parse_host_kernel_min,
+    parse_kernel_version,
+)
 from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE
 from ge_core.relay.connector_config import RELAY_HOST_PATTERN
 from ge_core.storage_stream import (
@@ -527,6 +532,8 @@ class GcpBatchSettings(BaseModel):
     #: Dataset org -> baked boot image family with that dataset's images
     #: (`scripts/bake_batch_boot_image.py`). Unlisted datasets use `boot_image`.
     dataset_boot_images: dict[str, str] = {}
+    #: Boot images by minimum host kernel (`"MAJOR.MINOR"` -> image self-link).
+    kernel_boot_images: dict[str, str] = {}
     #: Per-VM pd-balanced boot disk unless the launch names `disk_gb` (415);
     #: Google's stock Batch image is 30 GB, apex worlds ask 20 GB more.
     boot_disk_gb: int = 50
@@ -618,10 +625,62 @@ class GcpBatchSettings(BaseModel):
             }
         )
 
-    def boot_image_for(self, dataset: str | None) -> str:
-        if dataset and dataset in self.dataset_boot_images:
-            return self.dataset_boot_images[dataset]
-        return self.boot_image
+    @field_validator("kernel_boot_images")
+    @classmethod
+    def _validate_kernel_boot_images(cls, value: dict[str, str]) -> dict[str, str]:
+        """Validate and canonicalize `kernel_boot_images` version keys."""
+        normalized: dict[str, str] = {}
+        for k, img in value.items():
+            major, minor = parse_kernel_version(k)
+            key = f"{major}.{minor}"
+            if key in normalized:
+                raise ValueError(
+                    f"duplicate gcpbatch.kernel_boot_images entry for kernel {key!r}"
+                )
+            image = img.strip()
+            if not image:
+                raise ValueError(
+                    f"empty gcpbatch.kernel_boot_images boot image for kernel {key!r}"
+                )
+            normalized[key] = image
+        return normalized
+
+    def _kernel_boot_image(self, host_kernel_min: str) -> str | None:
+        """Pick the lowest configured boot image satisfying *host_kernel_min*."""
+        required = parse_kernel_version(host_kernel_min)
+        candidates = sorted(
+            (parse_kernel_version(k), img) for k, img in self.kernel_boot_images.items()
+        )
+        return next((img for ver, img in candidates if ver >= required), None)
+
+    def host_kernel_reason(self, host_kernel_min: object) -> str | None:
+        """Return a refusal reason if *host_kernel_min* is invalid or unsatisfied."""
+        try:
+            normalized = parse_host_kernel_min(host_kernel_min)
+        except InvalidHostKernelMin as exc:
+            return str(exc)
+        if normalized is not None and self._kernel_boot_image(normalized) is None:
+            return (
+                "no gcpbatch.kernel_boot_images entry satisfies "
+                f"host_kernel_min >= {normalized!r}"
+            )
+        return None
+
+    def boot_image_for(
+        self, dataset: str | None, *, host_kernel_min: str | None = None
+    ) -> str:
+        """Return the Batch boot image for *dataset* or *host_kernel_min* floor."""
+        if host_kernel_min is not None:
+            if (image := self._kernel_boot_image(host_kernel_min)) is None:
+                raise InvalidHostKernelMin(
+                    self.host_kernel_reason(host_kernel_min) or ""
+                )
+            return image
+        return (
+            self.dataset_boot_images[dataset]
+            if dataset and dataset in self.dataset_boot_images
+            else self.boot_image
+        )
 
     def missing(self) -> list[str]:
         """Setting names still unset, spelled as their environment variables."""
