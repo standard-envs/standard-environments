@@ -89,3 +89,10 @@
   status: unknown
   method: "Dependency-only: searched the note for unpublish, bench:open, cb:, custom_benchmark=, withheld, server_reads, publication.json, HELD_DEADLINE, runs-list-waiting, ZERO_SIGNING_SECRET, users.permissions, sync/authorize and converge, and read every matching line; the rest of the note was not read."
   details: "Review fixes changed: run-submission.md and custom-benchmarks.md now say GET /runs leaves an unpublished run out from the unpublish's commit while a Zero replica lists the stored row until the pass rewrites it; zero-display-sync.md gains the benchmark scope's key rule (cb:<id> for a reader of the benchmark or an operator, cb:open:<id> otherwise), the list read's ten-second deadline and log, and server_reads in publication.json; the runs guide's waiting paragraph was rewritten. No matching line in these notes states any of those facts: their unpublish mentions are about campaigns, tiles and listings, and their publication.json and converge mentions name the file and the Migrate step only."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-column-b"
+  at: "2026-11-29T06:31:43.359057Z"
+  kind: reread
+  status: pass
+  method: "Read the list-read deadline sentences against services/zero/src/handler.ts (heldKeys, HELD_DEADLINE_MS), services/zero/src/permissions.ts (readerClient) and postgres 3.4.7's src/query.js and src/index.js (cancel); the rest of the note was not reread for this stamp."
+  details: "The note now says the reader's connections carry the deadline as statement_timeout, why the client sends no cancel, and that a read on a dead socket is not ended this way."

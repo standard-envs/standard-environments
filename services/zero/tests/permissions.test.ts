@@ -1,7 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import postgres from 'postgres';
-import {permissionsReader} from '../src/permissions.ts';
+import {permissionsReader, readerClient} from '../src/permissions.ts';
+
+test('the server ends a read that outlasts the deadline, and the client reads on', /** Run a two-second read under a
+ *  50 ms deadline; without the bound it would run to its end holding its connection. */ async t => {
+  const url = process.env.ZERO_TEST_DATABASE_URL;
+  if (!url) {t.skip('ZERO_TEST_DATABASE_URL must name an owned ge_test database'); return;}
+  assert.match(new URL(url).pathname, /^\/ge_test/);
+  const base = readerClient(url, 50);
+  t.after(/** Close the bounded client. */ () => base.end({timeout: 1}));
+  const [bound] = await base<{statement_timeout: string}[]>`SHOW statement_timeout`;
+  assert.equal(bound.statement_timeout, '50ms');
+  await assert.rejects(base`SELECT pg_sleep(2)`, {code: '57014'});
+  assert.deepEqual(await permissionsReader(base)(`zero-permissions-none-${process.pid}`), []);
+});
 
 test('the reader returns the list the database stores for an account, and an empty one for an inactive or unknown account', /** Write an account
  *  through the migrated schema, whose own triggers store its list, then read it as the query server does. */ async t => {
