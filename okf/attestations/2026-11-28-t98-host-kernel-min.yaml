@@ -14,11 +14,11 @@
   details: "Documented bake --kernel-6-12 pinned Debian bookworm-backports packages, startup_script single assembly, duplicate normalized key rejection at settings load, and numeric (major, minor) selection."
 - note: "okf/architectures/run-submission.md"
   by: "codex/t98-host-kernel-min"
-  at: "2026-11-29T00:18:00Z"
+  at: "2026-11-29T00:55:00Z"
   kind: reread
   status: pass
-  method: "Read the updated host_kernel_min paragraph against parse_bundle in bundles.py, _gcpbatch_toml_admission / _task_step_facts / _resolve_sandbox (omitted sandbox kernel-only path) / resolve_run_group_sandboxes in sandbox.py, run_group_lanes.py per_task_kwargs, routers/run_groups.py _resolve_sandboxes, GcpBatchSettings.host_kernel_reason, _derived_shape / _submit_shape / preflight_reasons in gcp_batch_runner.py; verified with test_host_kernel_admission.py mixed-floor group + Batch launch integration test."
-  details: "Documented syntax-only pre-compose parse_bundle check, kernel-only omitted sandbox check, mixed-floor _resolve_sandboxes via per_task_kwargs, and per-child Batch launch."
+  method: "Read the updated host_kernel_min paragraph against parse_bundle in bundles.py, _gcpbatch_toml_admission / _task_step_facts / _resolve_sandbox (omitted sandbox _admission kernel-only path returning (environment, {}) on keyless or unreadable/legacy/oversize bundles) / resolve_run_group_sandboxes in sandbox.py, run_group_lanes.py per_task_kwargs, routers/run_groups.py _resolve_sandboxes, GcpBatchSettings.host_kernel_reason, _derived_shape / _submit_shape / preflight_reasons in gcp_batch_runner.py; verified with test_host_kernel_admission.py, test_sandbox_preflight.py, and test_bundles.py."
+  details: "Documented syntax-only pre-compose parse_bundle check, kernel-only omitted sandbox check via _admission (preserving main behavior on unreadable/legacy/oversize bundles), mixed-floor _resolve_sandboxes via per_task_kwargs, and per-child Batch launch."
 - note: "okf/architectures/docs-authoring.md"
   by: "codex/t98-host-kernel-min"
   at: "2026-11-29T00:18:00Z"

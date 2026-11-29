@@ -182,9 +182,23 @@ async def test_omitted_sandbox_checks_only_kernel_min(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """Omitted sandbox checks only `host_kernel_min`; keyless tasks stay unchanged."""
+    """Omitted sandbox checks `host_kernel_min`; keyless/unreadable keep main path."""
+    from ge_core.bundle import CorruptBundleObject, LegacyTarballBundle
     from ge_core.config import RunnerEnvironment
+    from ge_core.storage_stream import TooLarge
 
+    class _FakeStorage:
+        """Minimal storage stub implementing `is_transient`."""
+
+        def __init__(self, *, transient: bool = False) -> None:
+            """Record whether storage failures should be treated as transient."""
+            self._transient = transient
+
+        def is_transient(self, _exc: BaseException) -> bool:
+            """Return whether *exc* is a transient storage failure."""
+            return self._transient
+
+    storage = _FakeStorage()
     _mock_admission(
         monkeypatch, tmp_path, BASE_TOML + '\n[metadata.ge]\nhost_kernel_min = "6.12"\n'
     )
@@ -195,7 +209,7 @@ async def test_omitted_sandbox_checks_only_kernel_min(
         await resolve_sandbox(
             None,
             settings=unmet,
-            storage=object(),
+            storage=storage,
             task=single_task,
             session=AsyncMock(),
         )
@@ -205,7 +219,7 @@ async def test_omitted_sandbox_checks_only_kernel_min(
     env, omitted_kwargs = await resolve_sandbox(
         None,
         settings=met,
-        storage=object(),
+        storage=storage,
         task=single_task,
         session=AsyncMock(),
     )
@@ -221,10 +235,33 @@ async def test_omitted_sandbox_checks_only_kernel_min(
     assert await resolve_sandbox(
         None,
         settings=unmet,
-        storage=object(),
+        storage=storage,
         task=single_task,
         session=AsyncMock(),
     ) == ("gcpbatch", {})
+
+    # Unreadable storage, legacy tarball, or oversize bundle keeps main's (env, {}).
+    for exc, transient in (
+        (OSError("temporary store timeout"), True),
+        (CorruptBundleObject("bad object", "sha256:a"), False),
+        (LegacyTarballBundle("legacy tarball archive"), False),
+        (TooLarge("over 100 MiB"), False),
+    ):
+
+        @asynccontextmanager
+        async def failing_view(_storage, _digest, _exc=exc):
+            """Raise the simulated bundle read failure on omitted-sandbox lookup."""
+            raise _exc
+            yield tmp_path
+
+        monkeypatch.setattr("ge_api.services.sandbox.admission_view", failing_view)
+        assert await resolve_sandbox(
+            None,
+            settings=met,
+            storage=_FakeStorage(transient=transient),
+            task=single_task,
+            session=AsyncMock(),
+        ) == ("gcpbatch", {})
 
 
 async def test_mixed_kernel_floor_run_group_launches_each_child_on_its_own_image(

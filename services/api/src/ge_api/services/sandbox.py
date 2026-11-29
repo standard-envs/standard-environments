@@ -58,7 +58,7 @@ from ge_api.services.task_runtime import (
 )
 from ge_api.services.task_storage import TaskStorageUnreachable, task_storage_reachable
 from ge_core.adapters.gcp_batch_runner import gpu_reasons, preflight_reasons
-from ge_core.bundle import LegacyTarballBundle, admission_view
+from ge_core.bundle import CorruptBundleObject, LegacyTarballBundle, admission_view
 from ge_core.config import MeterSettings, RunnerEnvironment, Settings, StorageBackend
 from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.gcp_batch.gpus import task_gpu_requests
@@ -513,28 +513,42 @@ async def _resolve_sandbox(
         # A request that names no sandbox runs on the configured runner; when
         # that runner is Docker it freezes exactly like an explicit selection.
         environment = settings.runner.environment.value
-        if environment == RunnerEnvironment.GCPBATCH.value and task.archive_digest:
-            async with admission_view(storage, task.archive_digest) as root:
-                default_toml = root / "task.toml"
-                if default_toml.is_file():
-                    try:
+        if environment == GCPBATCH and task.archive_digest:
+            # Main never read storage here; map storage/legacy/oversize errors back to
+            # `(environment, {})` and refuse only readable tasks with an invalid or
+            # unmet `[metadata.ge] host_kernel_min`.
+            kernel_min: str | None = None
+            readable = True
+            view = (
+                _admission(storage, task.archive_digest, GCPBATCH)
+                if hasattr(storage, "is_transient")
+                else admission_view(storage, task.archive_digest)
+            )
+            try:
+                async with view as root:
+                    default_toml = root / "task.toml"
+                    if default_toml.is_file():
                         text = await asyncio.to_thread(default_toml.read_text)
                         kernel_min = parse_host_kernel_min(raw_host_kernel_min(text))
-                    except tomllib.TOMLDecodeError:
-                        kernel_min = None
-                    except InvalidHostKernelMin as exc:
-                        raise JobSubmissionRefused(
-                            f"gcpbatch refused at submit: {exc}"
-                        ) from exc
-                    if reason := settings.gcpbatch.host_kernel_reason(kernel_min):
-                        raise JobSubmissionRefused(
-                            f"gcpbatch refused at submit: {reason}"
-                        )
-                    return environment, (
-                        {"host_kernel_min": kernel_min}
-                        if kernel_min is not None
-                        else {}
-                    )
+            except (
+                JobSubmissionRefused,
+                TaskStorageUnreachable,
+                CorruptBundleObject,
+                LegacyTarballBundle,
+                TooLarge,
+                OSError,
+                UnicodeDecodeError,
+                tomllib.TOMLDecodeError,
+            ):
+                readable = False
+            except InvalidHostKernelMin as exc:
+                raise JobSubmissionRefused(
+                    f"gcpbatch refused at submit: {exc}"
+                ) from exc
+            if readable and kernel_min is not None:
+                if reason := settings.gcpbatch.host_kernel_reason(kernel_min):
+                    raise JobSubmissionRefused(f"gcpbatch refused at submit: {reason}")
+                return environment, {"host_kernel_min": kernel_min}
         if environment != RunnerEnvironment.DOCKER.value:
             return environment, {}
         return environment, await _docker_or_hold(
