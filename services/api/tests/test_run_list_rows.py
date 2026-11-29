@@ -2121,7 +2121,9 @@ async def test_run_list_ask_functions_disable_jit(session):
             )
         )
     ).all()
-    assert len(rows) == 30
+    assert {name for name, _ in rows} == {
+        f"run_list_ask_{table}" for table, _, _ in stored.ASK_TABLES
+    }
     for name, config in rows:
         assert config is not None, name
         assert "jit=off" in config, (

@@ -1,6 +1,7 @@
 """Disable JIT on the run_list_ask_* trigger functions.
 
-The 30 functions are FOR EACH STATEMENT triggers; the production EXPLAIN measured 125-250 ms of JIT per statement.
+They are FOR EACH STATEMENT triggers; the production EXPLAIN measured 125-250 ms
+of JIT per statement.
 """
 
 from collections.abc import Sequence
