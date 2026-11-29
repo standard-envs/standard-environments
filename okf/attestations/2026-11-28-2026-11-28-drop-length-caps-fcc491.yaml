@@ -124,3 +124,10 @@
   status: pass
   method: "Read the changed probe-text sentences against self_hosted_probe.py (_MAX_REPORTED_TEXT, _short_ascii and its callers: _display_name, build_info, ftype, format, reasoning_style, effort labels). Not read: the rest of either note."
   details: "Reported name, build, format, reasoning style and effort text are kept to 100 ASCII characters (dated 2026-11-28); a name falls back to the model id."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/drop-length-caps"
+  at: "2026-11-29T00:41:10.587445Z"
+  kind: reread
+  status: pass
+  method: "Read the changed route-copy sentence against endpoints.py (_alias_facts, owned_alias_facts) and load_settings.py (over_copied_budget). Not read: the rest of the note."
+  details: "A stored row over the copied budget copies no settings or default effort onto a route."

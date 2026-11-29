@@ -13,9 +13,8 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 
 from ge_core.models.load_settings import (
-    MAX_COPIED_SETTINGS_BYTES,
     LoadSettingValues,
-    copied_settings_bytes,
+    over_copied_budget,
     reported_load_settings,
 )
 from ge_core.models.self_hosted import MODEL_ID_MAX_BYTES, ServerKind
@@ -208,16 +207,14 @@ def _model_ids_unique(models: list[ProbedModel]) -> tuple[ProbedModel, ...]:
 
 
 def _within_copy_budget(model: ProbedModel) -> ProbedModel:
-    """*model*, its facts a job route copies cleared when they pass the byte budget.
-    The build is never cleared or counted: it is a reviewed GGUF name, so it is small,
-    and a refresh keeps the old build when told none; no tiers is `()`, not None."""
-    size = copied_settings_bytes(
+    """*model*, with the facts a route copies cleared when over budget (no tiers is
+    `()`); `quantization`, a reviewed GGUF name, is never counted or cleared."""
+    if not over_copied_budget(
         model.load_settings,
         model.reasoning_style,
         model.efforts,
         model.default_effort,
-    )
-    if size <= MAX_COPIED_SETTINGS_BYTES:
+    ):
         return model
     return replace(
         model,

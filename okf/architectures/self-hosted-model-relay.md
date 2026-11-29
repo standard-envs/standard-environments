@@ -787,7 +787,9 @@ reports is cleared, and every other row keeps what its own last load reported. A
 report whose settings serialize past 32,768 UTF-8 bytes (`MAX_COPIED_SETTINGS_BYTES`,
 because every job route copies them), or whose argument list holds a control
 character, is unusable as a whole and the row keeps what it had: Postgres refuses a
-NUL in text, and the worker stores these inside a tick every user's jobs share. The
+NUL in text, and the worker stores these inside a tick every user's jobs share. A row
+stored before the budget and over it copies no settings or default effort onto a route
+(`_alias_facts`). The
 columns sit outside the served facts, so a changed setting neither re-registers
 the gateway entry nor voids a judge certification.
 

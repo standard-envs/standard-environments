@@ -30,6 +30,10 @@ from ge_core.adapters.self_hosted_probe import (
     parse_openai_models,
     probe_endpoint,
 )
+from ge_core.models.load_settings import (
+    MAX_COPIED_SETTINGS_BYTES,
+    copied_settings_bytes,
+)
 from ge_core.models.self_hosted import (
     MODEL_ID_MAX_BYTES,
     ServerKind,
@@ -898,13 +902,13 @@ async def test_a_model_past_the_copied_budget_keeps_its_listing() -> None:
 
     active = "unsloth/Qwen3.8-Flash-Next-GGUF"
     empty = (await listed(""))[active]
-    size = self_hosted_probe.copied_settings_bytes(
+    size = copied_settings_bytes(
         empty.load_settings,
         empty.reasoning_style,
         empty.efforts,
         empty.default_effort,
     )
-    room = self_hosted_probe.MAX_COPIED_SETTINGS_BYTES - size
+    room = MAX_COPIED_SETTINGS_BYTES - size
 
     kept = await listed("a" * room)
     assert kept[active].load_settings["llama_extra_args"] == ("--x", "a" * room)

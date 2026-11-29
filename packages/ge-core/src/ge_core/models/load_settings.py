@@ -18,6 +18,7 @@ __all__ = [
     "copied_settings_bytes",
     "describe_load_setting",
     "load_request_fields",
+    "over_copied_budget",
     "reported_load_settings",
 ]
 
@@ -32,6 +33,11 @@ MAX_COPIED_SETTINGS_BYTES = 32_768
 def copied_settings_bytes(*facts: object) -> int:
     """The UTF-8 bytes of *facts* serialized, the size a job route copies of a model."""
     return len(json.dumps(facts, ensure_ascii=False).encode())
+
+
+def over_copied_budget(*facts: object) -> bool:
+    """Whether *facts* together pass `MAX_COPIED_SETTINGS_BYTES`."""
+    return copied_settings_bytes(*facts) > MAX_COPIED_SETTINGS_BYTES
 
 
 @dataclass(frozen=True)
@@ -123,7 +129,7 @@ def reported_load_settings(status: Mapping[str, object]) -> LoadSettingValues | 
             return None
         if tokens:
             values[setting.name] = tokens
-    if copied_settings_bytes(values) > MAX_COPIED_SETTINGS_BYTES:
+    if over_copied_budget(values):
         return None
     return values
 

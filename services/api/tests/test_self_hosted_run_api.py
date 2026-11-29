@@ -634,10 +634,18 @@ async def test_a_route_freezes_and_a_retry_copies_a_budget_sized_argument_list(
     endpoint = await _connected_endpoint(client, api_app)
     alias = endpoint["models"][0]["gateway_alias"]
     headers = as_user("dev-contributor")
+    model = await session.scalar(
+        sa.select(EndpointModel).where(EndpointModel.gateway_alias == alias)
+    )
+    others = (
+        model.reasoning_style,
+        model.reasoning_efforts,
+        model.default_reasoning_effort,
+    )
     settings = {"llama_extra_args": ("--x", "")}
-    room = MAX_COPIED_SETTINGS_BYTES - copied_settings_bytes(settings)
+    room = MAX_COPIED_SETTINGS_BYTES - copied_settings_bytes(settings, *others)
     settings = {"llama_extra_args": ("--x", "a" * room)}
-    assert copied_settings_bytes(settings) == MAX_COPIED_SETTINGS_BYTES
+    assert copied_settings_bytes(settings, *others) == MAX_COPIED_SETTINGS_BYTES
     await _state_last_load(session, alias, lanes=2, **settings)
 
     source = await _failed_self_hosted_job(client, session, task, alias)
@@ -647,6 +655,28 @@ async def test_a_route_freezes_and_a_retry_copies_a_budget_sized_argument_list(
     assert retried.status_code == 202, retried.text
     clone = await session.get(JobGatewayRoute, UUID(retried.json()["job_id"]))
     assert clone is not None and clone.model_load_settings == settings
+
+
+async def test_a_stored_row_over_the_copied_budget_copies_none_of_it_onto_a_route(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """Codex security review (2026-11-28): a row saved under the old 32,768-character
+    cap can hold ~128 KiB; a route copies none of it."""
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    await _state_last_load(session, alias, llama_extra_args=("\U0001f600" * 32_767,))
+    model = await session.scalar(
+        sa.select(EndpointModel).where(EndpointModel.gateway_alias == alias)
+    )
+    model.default_reasoning_effort = "high"
+    model.reasoning_efforts = ["low", "high"]
+    await session.commit()
+    assert copied_settings_bytes(model.load_settings) > MAX_COPIED_SETTINGS_BYTES
+
+    source = await _failed_self_hosted_job(client, session, task, alias)
+
+    assert source.gateway_route.model_load_settings == {}
+    assert source.gateway_route.model_default_reasoning_effort is None
 
 
 async def test_a_retry_admits_a_speed_only_change_and_refuses_a_changed_kv_cache_type(
