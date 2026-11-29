@@ -329,6 +329,43 @@ async def test_a_trial_whose_job_is_gone_loses_its_keys_when_the_pass_fails(
     assert await _written(session) == {own}
 
 
+async def test_a_pass_whose_trial_key_write_fails_commits_no_row_and_keeps_its_ask(
+    session, users, monkeypatch
+) -> None:
+    """The run's rows and its trials' keys are one commit: a key write that fails stores
+    no rewritten row, withholds the run and leaves its ask for a pass that succeeds."""
+    job, trial, _task = await _private_task_run(session)
+    factory = worker_sessions(session)
+    await drain_queued(factory)
+    await stored.drain_run_asks(factory)
+    listed, asked = sa.select(RunListRow.job_id), sa.select(RunListAsk.job_id)
+    assert job.job_id in set(await session.scalars(listed))
+    async with factory() as writer, writer.begin():
+        await writer.execute(
+            sa.update(Trial)
+            .where(Trial.trial_id == trial.trial_id)
+            .values(owner_only=True)
+        )
+    await drain_queued(factory)
+    store = stored.store_trial_keys
+
+    async def breaks(_db, _job_ids=None):
+        """Fail every key write."""
+        raise RuntimeError("the key write broke")
+
+    monkeypatch.setattr(stored, "store_trial_keys", breaks)
+    assert await stored.drain_run_asks(factory) == (True, True)
+    assert await _written(session) == set()
+    assert job.job_id not in set(await session.scalars(listed))
+    assert job.job_id in set(await session.scalars(asked))
+
+    monkeypatch.setattr(stored, "store_trial_keys", store)
+    assert await stored.drain_run_asks(factory) == (True, False)
+    assert await _written(session) == {(trial.trial_id, f"user:{OWNER}")}
+    assert job.job_id in set(await session.scalars(listed))
+    assert job.job_id not in set(await session.scalars(asked))
+
+
 async def test_worker_start_writes_every_trials_keys(session, users) -> None:
     """The table starts empty and a pass answers only asked runs, so worker start makes
     every trial's keys the rule's, a trial with no job to ask for included."""

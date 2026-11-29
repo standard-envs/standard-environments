@@ -3847,7 +3847,10 @@ stored row. `_withhold` drops a run's trial keys with its stored row
 with them the keys of every trial whose job row is gone, since a trial that left the
 failed run names no job and would otherwise keep the run's share keys
 (`test_a_trial_whose_job_is_gone_loses_its_keys_when_the_pass_fails`); the next pass that
-commits stores each such trial's submitter key again. At
+commits stores each such trial's submitter key again. A key write that fails in the pass
+commits no rewritten row: the run is withheld the same way and its ask stays for the pass
+that succeeds
+(`test_a_pass_whose_trial_key_write_fails_commits_no_row_and_keeps_its_ask`). At
 worker start `ask_for_stale_rows` writes every trial's keys from the rule under the same
 lock (`test_worker_start_writes_every_trials_keys`), in the commit that asks for stale
 runs, so a start whose key write fails commits no ask

@@ -54,3 +54,10 @@
   status: pass
   method: "Round 1: read the trial keys paragraph's sentences on _withhold against drop_trial_keys and _named in services/api/src/ge_api/services/trial_keys.py, _withhold in run_list_rows.py and the two tests they name in services/api/tests/test_trial_keys.py (the new one failed before the change with the old bench and audience keys left). The rest of the note was not re-read."
   details: "A failed pass now drops the keys of every trial whose job row is gone along with the failed run's, and the next committed pass stores each such trial's submitter key again."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T19:17:41.834023Z"
+  kind: reread
+  status: pass
+  method: "Round 2: read the trial keys paragraph's sentence on a failed key write against _answer, _answer_batch and _withhold in services/api/src/ge_api/services/run_list_rows.py and the new test in services/api/tests/test_trial_keys.py, run on a fresh ge_test database and again with the pass swallowing the key write's error (it failed). The rest of the note was not re-read."
+  details: "One sentence added: a trial key write that fails in the pass commits no rewritten row, the run is withheld and its ask stays. No code changed, one test added."
