@@ -4030,7 +4030,9 @@ about 2 s, however many runs a write such as a member removal asks for. Nothing 
 left out: the pass goes on until every ask it read is answered. `SHAPE` digests the read
 model and `CALCULATION_VERSION`. Version 3 (2026-11-29) makes worker start ask for every
 row again, so each published-benchmark run gains `bench:open` and each run a share now
-crosses to gains its benchmark key; the migration asks for nothing itself, because Migrate
+crosses to gains its benchmark key; the migration creates the ask's triggers before it
+rewrites every account's list, so it locks `custom_benchmarks` before any account row as a
+benchmark write does, and it asks for nothing itself, because Migrate
 runs before Deploy and the old worker would answer with the old keys. Until that pass
 finishes, `viewer_run_keys` still names each published benchmark, so no reader loses a run.
 Both this consumer and `run_group_summaries` run one loop,
@@ -4278,7 +4280,13 @@ and the rewritten row's `computed_at` share one `clock_timestamp()` read after t
 its lock, never the transaction's `now()`, which a pass that waited on the lock would date
 before the rows the last holder committed
 (`test_a_run_narrowed_again_gets_a_floor_past_the_row_it_reopened_with`). A run that only
-loses a key is floored too (`test_a_run_that_only_loses_a_key_floors_its_old_key_holders`).
+loses a key is floored too (`test_a_run_that_only_loses_a_key_floors_its_old_key_holders`),
+except one that loses only `bench:open` and that key's parts: an unpublish takes that key
+from every run of the benchmark and leaves each row and its other keys' parts whole, and
+flooring them would add about 11,877 runs to every account's floors, where 702 runs were
+floored in all on 2026-11-28. Before `bench:open` an unpublish wrote no floor either. A
+narrowing of such a run still floors it under `bench:open`
+(`test_a_publication_adds_the_open_key_and_part_and_its_end_takes_them`).
 A floor never reaches a reader who held none of those keys
 (`test_a_floor_reaches_no_reader_who_held_no_key_of_the_old_row`), and a pass that narrows
 nothing writes none (`test_a_pass_that_narrows_nothing_leaves_no_floor`). `authorize` also

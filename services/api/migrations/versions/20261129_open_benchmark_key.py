@@ -165,13 +165,15 @@ $$""",
 
 
 def upgrade() -> None:
-    """Install the key and the one-build refresh, rewrite every account's keys, and
-    add the benchmark ask."""
+    """Add the benchmark ask, install the key and the one-build refresh, then rewrite
+    every account's keys."""
+    # The triggers lock `custom_benchmarks` first: a benchmark write holding that table
+    # waits in its refresh for account rows, so locking those rows first can deadlock.
+    for statement in ask_sql():
+        op.execute(statement)
     op.execute(KEYS)
     op.execute(REFRESH)
     op.execute(_EVERY_ACCOUNT)
-    for statement in ask_sql():
-        op.execute(statement)
 
 
 def downgrade() -> None:

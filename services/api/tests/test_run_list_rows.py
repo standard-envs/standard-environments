@@ -25,7 +25,7 @@ from test_dataset_reads_api import _publication
 from test_human_review_results import _save, _trial_of
 from test_human_reviews import OWNER, _cohort, _open
 from test_run_audience_keys import (
-    OWN_GRANT,
+    LIVE_ONLY,
     STATES,
     STORED,
     VIEWERS,
@@ -48,6 +48,7 @@ from ge_api.db.tables import (
     RunGroupJob,
     RunGroupTask,
     RunListAsk,
+    RunListFloor,
     RunListKey,
     RunListPart,
     RunListRow,
@@ -283,6 +284,10 @@ def test_the_benchmark_migration_installs_the_live_ask(
         if name == "execute" and "run_list_ask_" in args[0]
     ]
     assert asks == list(stored.ask_sql(table, stored.ask_key(table), seeds, columns))
+    # A benchmark write holds its table and then waits for account rows, so the
+    # migration takes the table (its triggers) before it locks every account.
+    ran = [args[0] for name, args, _kwargs in steps.mock_calls if name == "execute"]
+    assert max(map(ran.index, asks)) < ran.index(installed._EVERY_ACCOUNT)
 
 
 #: Rows written per asked table over 18 days in production (sample of 2026-11-15);
@@ -469,7 +474,7 @@ async def test_a_stored_list_alone_reads_each_run_it_keys_as_rest_reads_it(
     session, users, viewer, state
 ) -> None:
     """With only `users.permissions` (no read-time key, no live check) the list keys
-    every run REST lists but those the reader's own task grant lends, read as REST's."""
+    every run REST lists but those only the live check lends, each read as REST's."""
     jobs, benchmark, successor = await _parity_corpus(session)
     await _grant_state(session, benchmark, successor, state)
     principal = VIEWERS[viewer]
@@ -490,7 +495,7 @@ async def test_a_stored_list_alone_reads_each_run_it_keys_as_rest_reads_it(
     names = {job.job_id: name for name, job in jobs.items()}
     listed = {row.job.job_id for row in rest}
     assert keyed <= listed
-    assert {names[job_id] for job_id in listed - keyed} == OWN_GRANT.get(
+    assert {names[job_id] for job_id in listed - keyed} == LIVE_ONLY.get(
         (viewer, state), set()
     )
     for row in rest:
@@ -1351,7 +1356,7 @@ async def test_a_publication_adds_the_open_key_and_part_and_its_end_takes_them(
     session, users
 ) -> None:
     """Publishing a benchmark adds `bench:open` and that key's share part to its
-    groups' stored runs; unpublishing leaves the benchmark's own key alone."""
+    groups' stored runs; unpublishing takes only those, and floors no run for it."""
     job, _task, factory = await _drained_run(session)
     benchmark_id = await session.scalar(
         sa.select(RunGroup.custom_benchmark_id)
@@ -1386,10 +1391,20 @@ async def test_a_publication_adds_the_open_key_and_part_and_its_end_takes_them(
         ("part", "share_part", "bench:open"),
     }
 
+    floored = sa.select(RunListFloor.key).where(RunListFloor.job_id == job.job_id)
+    # A narrowing while published still floors the holders of `bench:open`.
+    narrowed = Trial.job_id == job.job_id
+    await _redrained(factory, Trial, narrowed, owner_only=True)
+    assert "bench:open" in set(await session.scalars(floored))
+    await _redrained(factory, Trial, narrowed, owner_only=False)
+    async with factory() as writer, writer.begin():
+        await writer.execute(sa.delete(RunListFloor))
+
     await _redrained(
         factory, CustomBenchmark, benchmark, visibility="private", published_at=None
     )
     assert await shares() == private
+    assert (await session.scalars(floored)).all() == []
 
 
 async def _contents(

@@ -247,18 +247,20 @@ def run_audience_keys(lineage: sa.CTE | None = None) -> sa.CTE:
         ),
     ).subquery("held_by")
     benchmark = sa.cast(RunGroup.custom_benchmark_id, sa.Text)
-    # A share crosses a step only when the benchmark's own audience reads the task it
-    # left (`visible_to`); a reader's own grant of that task is `run_live_checks`' case.
+    # A share crosses a step only when every account reads the task it left; a reader's
+    # own reach of it (author, grant, private benchmark member) is `run_live_checks`'.
     left = (
         sa.func.unnest(held_by.c.crossed)
         .table_valued("task_id")
         .render_derived(name="left_task")
     )
+    # The NULL names no private benchmark: an owner holds these keys with no grant row,
+    # and `shared_task` reads a member by grant alone, so its owner may not read one.
     viewed = (
         sa.exists()
         .where(
             Task.task_id == left.c.task_id,
-            visible_to(None, benchmark_id=RunGroup.custom_benchmark_id),
+            visible_to(None, benchmark_id=sa.null()),
         )
         .correlate_except(Task)
     )
