@@ -53,6 +53,8 @@ async def _readable(
         )
     )
     read = await evidence_readable_group_ids(session, list(groups), principal)
+    # Review (2026-11-28): a pair's row keeps its stored Holm value. Withholding a whole
+    # measure for one unreadable sibling was #2927's, removed by the principal's order.
     return {pair for pair in pairs if set(pair) <= read}
 
 

@@ -1522,6 +1522,8 @@ async def read_run_group(
     )
     if group is None or group_id not in readable:
         raise RunGroupNotFound(f"no run group {group_id}")
+    # Review (2026-11-28): one access lookup, before the values are read. The recheck
+    # after calculation was #2927's and #2944's, removed by the principal's order.
     reads = await _run_group_reads(
         session, (group,), principal=principal, trial_data_visible=readable
     )
@@ -1672,6 +1674,8 @@ async def read_run_group_cohort(
         )
         .join(RunGroup, RunGroup.group_id == current_jobs.c.group_id)
         .where(
+            # Review (2026-11-28): no per-trial check on a member, by the principal's
+            # order; a member is listed by its group's own share.
             readable_member,
             RunGroup.comparison_fingerprint_version
             == anchor.comparison_fingerprint_version,
