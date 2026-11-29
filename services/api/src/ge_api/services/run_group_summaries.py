@@ -284,6 +284,9 @@ async def _key_asked(factory: async_sessionmaker[AsyncSession], read: set[int]) 
     try:
         async with factory() as session, session.begin():
             # Every ask, not those past a bound: a lower id can commit after a higher.
+            # Review 2026-11-29 (rereads called quadratic): on the shared database a
+            # reread took 160 ms for 1, 100 or 607 asks alike: rows are not its cost;
+            # it stays because it keys a narrowed group ahead of the summaries queued.
             asked = (
                 await session.execute(
                     sa.select(RunGroupSummaryAsk.ask_id, RunGroupSummaryAsk.group_id)

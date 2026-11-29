@@ -357,6 +357,42 @@ async def test_a_group_whose_summary_fails_still_has_its_keys_rewritten(
     assert await _asked(session, group.group_id) >= 1
 
 
+async def test_a_failed_key_write_leaves_its_asks_for_the_next_key_write(
+    session, users, monkeypatch
+) -> None:
+    """A key write that fails reads no ask: the pass reports it and keeps the asks, and
+    the next key write, in that pass or a later one, takes the share keys away."""
+    group, held = await _published_group(session)
+    lost = await _own_credentials(session, group)
+    await session.flush()
+    store = summaries.store_group_keys
+    failures = {"left": -1}
+
+    async def broken(_session, _group_id) -> bool:
+        """A summary recalculation that fails, so only the key pass keys the group."""
+        raise RuntimeError("summary unavailable")
+
+    async def flaky(worker, group_ids) -> None:
+        """A key write that fails while failures are left; below zero, every time."""
+        if failures["left"]:
+            failures["left"] -= 1
+            raise RuntimeError("keys unavailable")
+        await store(worker, group_ids)
+
+    monkeypatch.setattr(summaries, "refresh_group", broken)
+    monkeypatch.setattr(summaries, "store_group_keys", flaky)
+
+    assert await summaries.drain_asks(worker_sessions(session)) == (True, True)
+    assert await _keys(session, group.group_id) == held
+    assert await _asked(session, group.group_id) >= 1
+
+    # Only the pass's first key write fails; the one after the group must still see it.
+    failures["left"] = 1
+    assert await summaries.drain_asks(worker_sessions(session)) == (True, True)
+    assert await _keys(session, group.group_id) == held - lost
+    assert await _asked(session, group.group_id) >= 1
+
+
 async def test_a_group_closed_during_a_pass_is_keyed_before_the_next_summary(
     client, session, users, monkeypatch
 ) -> None:
