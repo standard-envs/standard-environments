@@ -12,6 +12,8 @@ from test_dataset_reads_api import CURATOR, _classify, _digest, _member, _public
 from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
+    CustomBenchmark,
+    CustomBenchmarkTask,
     Task,
     TaskMetadataDocument,
     TaskTaxonomyAssignment,
@@ -19,8 +21,10 @@ from ge_api.db.tables import (
 from ge_api.db.tables.task_metadata import SEARCH_LINES
 from ge_api.services.run_admission import admitted_by_columns, run_readiness
 from ge_api.services.task_catalog_search import (
+    COMMUNITY_SUFFIX,
     LIMIT_COLUMNS,
     CatalogFilters,
+    catalog_tasks,
     matched_lines,
     pattern_match_set,
     pattern_problem,
@@ -76,6 +80,58 @@ async def _catalog(session, tasks: int, *, name="bench-a", seed="a") -> list[Tas
         _admit(await _member(session, dataset, ordinal=ordinal, seed=seed))
         for ordinal in range(tasks)
     ]
+
+
+#: A published benchmark's columns, as an admin's publish writes them.
+PUBLISHED_STATE = {"visibility": "public", "published_by": CURATOR}
+
+
+async def community(
+    session, tasks: int, *, name="RandomBench", seed="c", **state
+) -> list[Task]:
+    """A Community benchmark of private forks, published unless *state* says not."""
+    benchmark = CustomBenchmark(
+        owner_id=CURATOR,
+        name=name,
+        description=f"Picks sampled for {name}",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+        published_at=(
+            datetime.now(UTC) if state.get("visibility", "public") == "public" else None
+        ),
+        **{**PUBLISHED_STATE, **state},
+    )
+    session.add(benchmark)
+    await session.flush()
+    members = []
+    for ordinal in range(tasks):
+        task = Task(
+            org="harbor",
+            name=f"fork-{seed}-{ordinal}",
+            version=1,
+            digest=_digest(f"fork-{seed}-{ordinal}"),
+            archive_digest=_digest(f"fork-{seed}-a-{ordinal}"),
+            contributor_id=CURATOR,
+            title=f"Fork {seed}{ordinal}",
+            domain="office",
+            state=ReviewState.ACCEPTED,
+            provenance=TaskProvenance.CONTRIBUTED,
+        )
+        task.visibility = TaskVisibility.PRIVATE
+        session.add(task)
+        await session.flush()
+        session.add(
+            CustomBenchmarkTask(
+                benchmark_id=benchmark.benchmark_id,
+                ordinal=ordinal,
+                task_id=task.task_id,
+                task_digest=task.digest,
+            )
+        )
+        members.append(_admit(task))
+    await session.flush()
+    return members
 
 
 async def test_a_private_task_never_appears(session, users) -> None:
@@ -798,3 +854,69 @@ async def test_a_broken_pattern_is_named_and_leaves_the_session_usable(
 
     assert "(unclosed" in problem and "parentheses" in problem
     assert (await _search(session)).total == 1
+
+
+async def test_a_published_community_benchmarks_members_are_found(
+    session, users
+) -> None:
+    """Its members count under its own label, beside the catalog's benchmarks."""
+    catalog = await _catalog(session, 1)
+    members = await community(session, 2)
+    await community(session, 0, name="Empty", seed="e")
+    label = "RandomBench" + COMMUNITY_SUFFIX
+
+    page = await _search(session)
+    only = await _search(session, CatalogFilters(benchmarks=(label,)))
+
+    assert _names(page) == {catalog[0].name, *(task.name for task in members)}
+    assert page.by_benchmark == {"bench-a": 1, label: 2}
+    assert _names(only) == {task.name for task in members}
+    assert {row.benchmark for row in only.rows} == {label}
+
+
+async def test_a_community_member_is_found_by_its_words(session, users) -> None:
+    """A text search reads the index, which holds the member under its label."""
+    await _catalog(session, 1)
+    match, other = await community(session, 2)
+    match.title = "Quarterly reconciliation"
+
+    page = await _search(session, CatalogFilters(q="quarterly"))
+
+    assert [(row.task.name, row.benchmark) for row in page.rows] == [
+        (match.name, "RandomBench" + COMMUNITY_SUFFIX)
+    ]
+    assert other.name not in _names(page)
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        pytest.param({"visibility": "private", "published_by": None}, id="unpublished"),
+        pytest.param({"archived_at": datetime(2026, 11, 1, tzinfo=UTC)}, id="archived"),
+        pytest.param(
+            {"deletion_started_at": datetime(2026, 11, 1, tzinfo=UTC)}, id="deleting"
+        ),
+    ],
+)
+@pytest.mark.parametrize("q", ["", "fork"])
+async def test_a_closed_community_benchmarks_members_stay_out(
+    session, users, state, q
+) -> None:
+    """Only a live published benchmark opens its members to the builder."""
+    members = await community(session, 1, **state)
+
+    page = await _search(session, CatalogFilters(q=q))
+
+    assert page.total == 0
+    assert await catalog_tasks(session, [members[0].task_id]) == {}
+
+
+async def test_a_pick_from_a_community_benchmark_is_admitted(session, users) -> None:
+    """`show_picks`, `read_task` and the build re-check a pick through this read."""
+    (member,) = await community(session, 1)
+
+    found = await catalog_tasks(session, [member.task_id])
+
+    assert {key: name for key, (_, name) in found.items()} == {
+        member.task_id: "RandomBench" + COMMUNITY_SUFFIX
+    }

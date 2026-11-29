@@ -52,8 +52,9 @@ from ge_api.services.dataset_reads import list_publications
 from ge_api.services.fork_lineage import unedited_forks
 from ge_api.services.forks import ForkRefused, fork_for_user, fork_names
 from ge_api.services.score_projection import project_before_locks
-from ge_api.services.task_access import is_published
+from ge_api.services.task_access import is_published, public_benchmark
 from ge_api.services.task_catalog_search import (
+    COMMUNITY_SUFFIX,
     LIMIT_COLUMNS,
     CatalogFilters,
     CatalogRow,
@@ -398,7 +399,8 @@ class BuilderTools:
         }
 
     async def search_benchmarks(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Current public benchmarks, with how many of their tasks match."""
+        """Current public benchmarks, then published Community ones, with how many of
+        their tasks match."""
         offset = args.get("offset", 0)
         listing = await list_publications(
             self.db,
@@ -427,8 +429,53 @@ class BuilderTools:
             ],
             "total": listing.total,
             "next_offset": _next_offset(offset, listing.total),
+            "community": await self._community(args),
             "untrusted": UNTRUSTED,
         }
+
+    async def _community(self, args: dict[str, Any]) -> list[dict[str, Any]]:
+        """Each live published Community benchmark that holds the words or a matching
+        member, under its label, counting members as `search_tasks` would."""
+        rows = (
+            await self.db.execute(
+                sa.select(CustomBenchmark.name, CustomBenchmark.description)
+                .where(public_benchmark())
+                .order_by(CustomBenchmark.name)
+            )
+        ).all()
+        if not rows:
+            return []
+        labels = tuple(name + COMMUNITY_SUFFIX for name, _ in rows)
+        q = args.get("q", "").strip()
+        domains = _strings(args.get("domains"))
+        capabilities = _strings(args.get("capabilities"))
+        members, matching = [
+            (
+                await search_catalog(self.db, filters, seed="", limit=0, offset=0)
+            ).by_benchmark
+            for filters in (
+                CatalogFilters(benchmarks=labels, include_not_runnable=True),
+                CatalogFilters(
+                    q=q, domains=domains, capabilities=capabilities, benchmarks=labels
+                ),
+            )
+        ]
+        found = []
+        for label, (name, description) in zip(labels, rows, strict=True):
+            text = f"{name}\n{description}".lower()
+            named = not (domains or capabilities) and all(
+                word in text for word in q.lower().split()
+            )
+            if matching.get(label) or named:
+                found.append(
+                    {
+                        "name": label,
+                        "description": description,
+                        "task_count": members.get(label, 0),
+                        "matching_task_count": matching.get(label, 0),
+                    }
+                )
+        return found
 
     async def search_tasks(self, args: dict[str, Any]) -> dict[str, Any]:
         """One page of matching public tasks, in an order the session's seed fixes."""

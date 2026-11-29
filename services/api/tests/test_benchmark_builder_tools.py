@@ -10,7 +10,7 @@ import pytest
 import sqlalchemy as sa
 from fastapi import HTTPException
 from test_dataset_reads_api import _classify, _digest, _member, _publication
-from test_task_catalog_search import describe
+from test_task_catalog_search import PUBLISHED_STATE, community, describe
 
 from ge_api.db.tables import (
     AnalyzeGroupStats,
@@ -238,6 +238,46 @@ async def test_search_benchmarks_finds_a_benchmark_by_its_own_description(
 
     assert [row["name"] for row in found["items"]] == ["ledgers"]
     assert found["items"][0]["matching_task_count"] == 2
+
+
+async def test_search_benchmarks_lists_published_community_benchmarks(
+    session, users, index_catalog
+) -> None:
+    """Each live one comes under its label, with its members and those that match."""
+    match, _other = await community(session, 2)
+    match.title = "Quarterly reconciliation"
+    await community(session, 1, name="Draft picks", seed="d", visibility="private")
+    await session.flush()
+    await index_catalog(session)
+    tools = _tools(session)
+
+    every = await tools.call("search_benchmarks", {})
+    words = await tools.call("search_benchmarks", {"q": "quarterly"})
+    none = await tools.call("search_benchmarks", {"q": "nowhere"})
+
+    listed = {
+        "name": "RandomBench (Community)",
+        "description": "Picks sampled for RandomBench",
+        "task_count": 2,
+        "matching_task_count": 2,
+    }
+    assert every["community"] == [listed]
+    assert words["community"] == [{**listed, "matching_task_count": 1}]
+    assert none["community"] == []
+
+
+async def test_search_benchmarks_finds_a_community_benchmark_by_its_text(
+    session, users, index_catalog
+) -> None:
+    """Its own name or description holds the words, as a dataset's does."""
+    await community(session, 1)
+    await session.flush()
+    await index_catalog(session)
+
+    found = await _tools(session).call("search_benchmarks", {"q": "sampled"})
+
+    assert [row["name"] for row in found["community"]] == ["RandomBench (Community)"]
+    assert found["community"][0]["matching_task_count"] == 0
 
 
 async def test_read_task_marks_its_text_untrusted(session, users) -> None:
@@ -773,6 +813,56 @@ async def test_a_build_naming_an_older_list_is_refused(
 
     assert built == {"status": "refused", "reason": "replaced", "latest": latest}
     assert await _forks_held(session) == []
+
+
+async def test_a_build_forks_a_published_community_benchmarks_member(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A Community member is picked as itself, edits included, and forked like any."""
+    member = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            CURATOR,
+            write_bundle(tmp_path / "picked", name="acme/picked"),
+            layered=True,
+        )
+    ).task
+    member.state = ReviewState.ACCEPTED
+    benchmark = CustomBenchmark(
+        owner_id=CURATOR.user_id,
+        name="RandomBench",
+        domain_keys=[DOMAIN],
+        capability_keys=[CAPABILITY],
+        taxonomy_version="v1",
+        published_at=datetime.now(UTC),
+        **{**PUBLISHED_STATE, "published_by": CURATOR.user_id},
+    )
+    session.add(benchmark)
+    await session.flush()
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=benchmark.benchmark_id,
+            ordinal=0,
+            task_id=member.task_id,
+            task_digest=member.digest,
+        )
+    )
+    chat = await _chat(session)
+    tools, list_id = await _replied(session, bundle_storage, chat, [member])
+
+    built = await tools.call("build_benchmark", {"list_id": list_id})
+
+    assert built["status"] == "built"
+    forked = await session.scalar(
+        sa.select(Task)
+        .join(CustomBenchmarkTask, CustomBenchmarkTask.task_id == Task.task_id)
+        .where(CustomBenchmarkTask.benchmark_id == chat.built_benchmark_id)
+    )
+    assert (forked.contributor_id, forked.forked_from_digest) == (
+        OWNER.user_id,
+        member.digest,
+    )
 
 
 async def test_a_repeated_build_forks_only_what_is_missing(

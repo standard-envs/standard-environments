@@ -43,10 +43,12 @@ _DOC_FIELD = "doc"
 _FACET_FIELD = "facet"
 NAMES, BODY, META, BENCH = "names", "body", "meta", "bench"
 
-#: Filter terms every task may carry beside its taxonomy and benchmark terms.
-CURRENT, PUBLISHED, ADMITTED, NO_KEYS = (
+#: Filter terms every task may carry beside its taxonomy and benchmark terms; only a
+#: published Community benchmark's member carries COMMUNITY, which `/datasets` skips.
+CURRENT, PUBLISHED, COMMUNITY, ADMITTED, NO_KEYS = (
     "flag:current",
     "flag:published",
+    "flag:community",
     "flag:admitted",
     "flag:no_keys",
 )

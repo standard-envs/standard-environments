@@ -24,10 +24,12 @@ from ge_api.db.tables import (
     TaskMetadataDocument,
     TaskTaxonomyAssignment,
 )
+from ge_api.db.tables.custom_benchmarks import CustomBenchmark, CustomBenchmarkTask
 from ge_api.services.catalog_search import (
     ADMITTED,
     BENCH,
     BODY,
+    COMMUNITY,
     CURRENT,
     META,
     NAMES,
@@ -43,7 +45,12 @@ from ge_api.services.dataset_filters import (
     current_publication_ids,
 )
 from ge_api.services.run_admission import admitted_by_columns
-from ge_api.services.task_catalog_search import LIMIT_COLUMNS
+from ge_api.services.task_access import (
+    public_benchmark,
+    public_member,
+    unapproved_origin,
+)
+from ge_api.services.task_catalog_search import COMMUNITY_SUFFIX, LIMIT_COLUMNS
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.storage import ObjectStorage
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
@@ -59,7 +66,8 @@ _LINE_NAME = re.compile(r"^[a-z_]+: ", re.MULTILINE)
 
 
 def task_rows() -> sa.Select[Any]:
-    """One row per public task with everything the index holds about it."""
+    """One row per public task or published Community member with everything the
+    index holds about it."""
     members = (
         sa.select(
             Membership.task_id,
@@ -74,6 +82,26 @@ def task_rows() -> sa.Select[Any]:
         )
         .where(Membership.dataset_id.in_(current_publication_ids()))
         .group_by(Membership.task_id)
+        .subquery()
+    )
+    community = (
+        sa.select(
+            CustomBenchmarkTask.task_id,
+            sa.func.array_agg(CustomBenchmarkTask.benchmark_id).label("community_ids"),
+        )
+        .join(
+            Task,
+            sa.and_(
+                Task.task_id == CustomBenchmarkTask.task_id,
+                Task.digest == CustomBenchmarkTask.task_digest,
+            ),
+        )
+        .join(
+            CustomBenchmark,
+            CustomBenchmark.benchmark_id == CustomBenchmarkTask.benchmark_id,
+        )
+        .where(public_benchmark(), ~unapproved_origin(CustomBenchmarkTask.task_id))
+        .group_by(CustomBenchmarkTask.task_id)
         .subquery()
     )
     assignments = (
@@ -104,25 +132,38 @@ def task_rows() -> sa.Select[Any]:
             *[column.label(name) for name, column in LIMIT_COLUMNS.items()],
             TaskMetadataDocument.search_text,
             members.c.dataset_ids,
+            community.c.community_ids,
             assignments.c.assigned,
         )
         .outerjoin(TaskMetadataDocument, TaskMetadataDocument.task_id == Task.task_id)
         .outerjoin(members, members.c.task_id == Task.task_id)
+        .outerjoin(community, community.c.task_id == Task.task_id)
         .outerjoin(assignments, assignments.c.task_id == Task.task_id)
-        .where(Task.visibility == TaskVisibility.BENCHMARK)
+        .where(sa.or_(Task.visibility == TaskVisibility.BENCHMARK, public_member()))
     )
 
 
 def current_publications() -> sa.Select[Any]:
-    """Each current benchmark and the text that describes it, in name order."""
-    return (
+    """Each current benchmark and its text, then each published Community benchmark
+    under its label with none, in name order: Postgres orders both search paths."""
+    datasets = (
         sa.select(
-            Publication.dataset_id, Publication.name, Dataset.org, Dataset.description
+            Publication.dataset_id,
+            Publication.name,
+            Dataset.org,
+            Dataset.description,
         )
         .join(Dataset, Dataset.dataset_id == Publication.dataset_id)
         .where(Publication.dataset_id.in_(current_publication_ids()))
-        .order_by(Publication.name)
     )
+    community = sa.select(
+        CustomBenchmark.benchmark_id,
+        sa.func.concat(CustomBenchmark.name, COMMUNITY_SUFFIX),
+        sa.null(),
+        sa.null(),
+    ).where(public_benchmark())
+    both = sa.union_all(datasets, community).subquery()
+    return sa.select(both).order_by(both.c.name)
 
 
 def _facets(
@@ -132,7 +173,8 @@ def _facets(
     legacy column, as `taxonomy_match` does."""
     flags = (
         (row.current, CURRENT),
-        (bool(benchmarks), PUBLISHED),
+        (bool(row.dataset_ids), PUBLISHED),
+        (bool(row.community_ids), COMMUNITY),
         (row.admitted, ADMITTED),
         (row.no_keys, NO_KEYS),
     )
@@ -158,7 +200,10 @@ def _add_rows(
     # either. Production has none: 170,969 memberships across 170,969 distinct tasks in
     # 365 current benchmarks (2026-11-09).
     for row in rows:
-        members = sorted(positions[key] for key in row.dataset_ids or ())
+        published = [positions[key] for key in row.dataset_ids or ()]
+        members = sorted(
+            [*published, *(positions[key] for key in row.community_ids or ())]
+        )
         assigned: dict[str, list[str]] = {}
         for pair in row.assigned or ():
             axis, _, key = pair.partition(":")
@@ -182,7 +227,9 @@ def _add_rows(
                 NAMES: "\n".join(part for part in (row.name, row.title) if part),
                 BODY: "\n".join(part for part in body if part),
                 META: _LINE_NAME.sub("", row.search_text or ""),
-                BENCH: "\n".join(descriptions[position] for position in members),
+                BENCH: "\n".join(
+                    descriptions[position] for position in sorted(published)
+                ),
             },
             _facets(row, assigned, [names[position] for position in members]),
             {name: getattr(row, name) for name in LIMIT_COLUMNS},
