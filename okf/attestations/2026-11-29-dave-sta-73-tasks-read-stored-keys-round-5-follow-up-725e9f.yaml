@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: named because zero-display-sync.md changed. Searched each with rg -i for task_keys, TaskKey, task key, tasks.display, task document, archived_at, deletion_started_at and test_task_keys; no match in either. The notes were not read."
   details: "No change: the diff adds a test and a sentence naming it, and neither note describes task keys or their triggers."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/dave/sta-73-tasks-read-stored-keys-round-5-follow-up"
+  at: "2026-11-29T22:43:27.271910Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/migrations/versions/20261129_task_keys.py changed (a four-line comment on why a deadlock finding stands). Searched with rg -i for deadlock, trigger lock, CREATE TRIGGER, SHARE ROW EXCLUSIVE, TaskKey, refresh_task_keys and task_keys, and read the one sentence on a task's stored keys (line 316). The note was not read in full."
+  details: "No change: the sentence states who a task's stored keys open it to, and nothing in the note describes how the migration creates its triggers."
