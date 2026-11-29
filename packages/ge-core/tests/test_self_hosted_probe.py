@@ -877,7 +877,8 @@ async def test_unsloth_studio_status_enriches_only_the_loaded_model() -> None:
 
 async def test_a_model_past_the_copied_budget_keeps_its_listing() -> None:
     """What a job route copies of a model stays within 32,768 UTF-8 bytes; a model over
-    it is still listed, with those facts unknown, and the others are untouched."""
+    it is still listed with its build, states no effort tiers, and the others are
+    untouched."""
     studio_status = json.loads(json.dumps(UNSLOTH_STUDIO_STATUS_LOADED))
 
     async def listed(pad: str) -> dict[str, Any]:
@@ -900,20 +901,19 @@ async def test_a_model_past_the_copied_budget_keeps_its_listing() -> None:
         empty.reasoning_style,
         empty.efforts,
         empty.default_effort,
-        empty.quantization,
     )
     room = self_hosted_probe.MAX_COPIED_SETTINGS_BYTES - size
 
     kept = await listed("a" * room)
     assert kept[active].load_settings["llama_extra_args"] == ("--x", "a" * room)
-    assert kept[active].quantization == empty.quantization
 
     over = await listed("a" * (room + 1))
     assert set(over) == set(kept)
     assert over[active].loaded is True
     assert over[active].load_settings is None
-    assert over[active].quantization is None
-    assert over[active].reasoning_style is None and over[active].efforts is None
+    assert empty.quantization is not None
+    assert over[active].quantization == empty.quantization
+    assert over[active].reasoning_style is None and over[active].efforts == ()
     assert (
         over["lmstudio-community/Qwen3.8-27B-MLX-4bit"]
         == kept["lmstudio-community/Qwen3.8-27B-MLX-4bit"]

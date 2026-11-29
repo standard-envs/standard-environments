@@ -208,13 +208,14 @@ def _model_ids_unique(models: list[ProbedModel]) -> tuple[ProbedModel, ...]:
 
 
 def _within_copy_budget(model: ProbedModel) -> ProbedModel:
-    """*model*, its facts a job route copies cleared when they pass the byte budget."""
+    """*model*, its facts a job route copies cleared when they pass the byte budget.
+    The build is never cleared or counted: it is a reviewed GGUF name, so it is small,
+    and a refresh keeps the old build when told none; no tiers is `()`, not None."""
     size = copied_settings_bytes(
         model.load_settings,
         model.reasoning_style,
         model.efforts,
         model.default_effort,
-        model.quantization,
     )
     if size <= MAX_COPIED_SETTINGS_BYTES:
         return model
@@ -222,9 +223,8 @@ def _within_copy_budget(model: ProbedModel) -> ProbedModel:
         model,
         load_settings=None,
         reasoning_style=None,
-        efforts=None,
+        efforts=(),
         default_effort=None,
-        quantization=None,
     )
 
 
