@@ -75,3 +75,52 @@
   status: pass
   method: "Round 3: read the Trial documents sentence naming the parity tests against test_a_stored_list_alone_opens_the_trials_the_rule_admits and the new test_the_pass_after_a_state_change_stores_the_keys_each_list_opens in services/api/tests/test_trial_keys.py, run on a fresh ge_test database (54 passed) and again with the key statement deleting no stale row (three cases failed, the two closing paths among them). The rest of the note was not re-read."
   details: "The sentence now names the test that holds the stored rows after each state change; no behaviour changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T20:08:42.659362Z"
+  kind: reread
+  status: pass
+  method: "Read the control worker's stored run row consumer paragraph and the run group summary paragraph above it against ask_for_stale_rows and _answer in services/api/src/ge_api/services/run_list_rows.py and store_trial_keys in services/api/src/ge_api/services/trial_keys.py. The rest of the note was not re-read."
+  details: "Added that the start ask's commit makes every trial's stored keys the rule's under the pass's lock, and that each pass does so for the trials of the runs it stores."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T20:08:43.536369Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md, security-threat-model.md and zero-display-sync.md changed. Searched each with rg -i for trial_keys, TrialKey, trial key, trials.display, trial_display_projections, trial document, trial_readable_to, store_trial_keys, drop_trial_keys, run_list_asks, drain_run_asks and /sync/authorize (no match in any), then for Zero, stored key, _keys, run pass, run list and withh, and read the lines those matched. The notes were not read in full."
+  details: "No change: none describes how a trial document is read through Zero, the trial key rows or the run pass that writes them."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T20:08:43.536369Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md, security-threat-model.md and zero-display-sync.md changed. Searched each with rg -i for trial_keys, TrialKey, trial key, trials.display, trial_display_projections, trial document, trial_readable_to, store_trial_keys, drop_trial_keys, run_list_asks, drain_run_asks and /sync/authorize (no match in any), then for Zero, stored key, _keys, run pass, run list and withh, and read the lines those matched. The notes were not read in full."
+  details: "No change: none describes how a trial document is read through Zero, the trial key rows or the run pass that writes them."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T20:08:43.536369Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md, security-threat-model.md and zero-display-sync.md changed. Searched each with rg -i for trial_keys, TrialKey, trial key, trials.display, trial_display_projections, trial document, trial_readable_to, store_trial_keys, drop_trial_keys, run_list_asks, drain_run_asks and /sync/authorize (no match in any), then for Zero, stored key, _keys, run pass, run list and withh, and read the lines those matched. The notes were not read in full."
+  details: "No change: none describes how a trial document is read through Zero, the trial key rows or the run pass that writes them."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T20:08:43.536369Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md, security-threat-model.md and zero-display-sync.md changed. Searched each with rg -i for trial_keys, TrialKey, trial key, trials.display, trial_display_projections, trial document, trial_readable_to, store_trial_keys, drop_trial_keys, run_list_asks, drain_run_asks and /sync/authorize (no match in any), then for Zero, stored key, _keys, run pass, run list and withh, and read the lines those matched. The notes were not read in full."
+  details: "No change: none describes how a trial document is read through Zero, the trial key rows or the run pass that writes them."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T20:08:43.536369Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md, security-threat-model.md and zero-display-sync.md changed. Searched each with rg -i for trial_keys, TrialKey, trial key, trials.display, trial_display_projections, trial document, trial_readable_to, store_trial_keys, drop_trial_keys, run_list_asks, drain_run_asks and /sync/authorize (no match in any), then for Zero, stored key, _keys, run pass, run list and withh, and read the lines those matched. The notes were not read in full."
+  details: "No change: none describes how a trial document is read through Zero, the trial key rows or the run pass that writes them."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T20:08:43.536369Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md, security-threat-model.md and zero-display-sync.md changed. Searched each with rg -i for trial_keys, TrialKey, trial key, trials.display, trial_display_projections, trial document, trial_readable_to, store_trial_keys, drop_trial_keys, run_list_asks, drain_run_asks and /sync/authorize (no match in any), then for Zero, stored key, _keys, run pass, run list and withh, and read the lines those matched. The notes were not read in full."
+  details: "No change: none describes how a trial document is read through Zero, the trial key rows or the run pass that writes them."
