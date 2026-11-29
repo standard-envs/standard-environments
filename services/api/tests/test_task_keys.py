@@ -140,6 +140,9 @@ async def _world(session: AsyncSession) -> World:
     listed = await _task(
         session, visibility=TaskVisibility.LISTED, state=ReviewState.ACCEPTED
     )
+    awaiting = await _task(
+        session, visibility=TaskVisibility.LISTED, state=ReviewState.SUBMITTED
+    )
     shared = await _task(session, visibility=TaskVisibility.SHARED)
     unshared = await _task(session)
     for task in (shared, unshared):
@@ -157,6 +160,7 @@ async def _world(session: AsyncSession) -> World:
         "private": await _task(session),
         "curated": curated,
         "listed": listed,
+        "awaiting": awaiting,
         "shared": shared,
         "unshared": unshared,
         "granted": granted,
@@ -246,7 +250,7 @@ async def test_a_task_every_account_reads_holds_one_key_and_a_private_one_its_re
     for name in ("curated", "listed", "published", "fork"):
         assert await _keys(session, world[name]) == opened, name
     private = {"audience:evidence", f"user:{AUTHOR}"}
-    for name in ("private", "unshared", "unapproved", "orphan", "hidden"):
+    for name in ("private", "awaiting", "unshared", "unapproved", "orphan", "hidden"):
         assert await _keys(session, world[name]) == private, name
     assert await _keys(session, world["shared"]) == private | {f"user:{SHAREE}"}
     assert await _keys(session, world["granted"]) == private | {f"bench:{benchmark}"}
