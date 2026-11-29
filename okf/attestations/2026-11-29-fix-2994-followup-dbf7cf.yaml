@@ -33,3 +33,45 @@
   status: pass
   method: "Read the kind-change, rejected-build and Studio-merge passages against services/endpoints.py (kind_changed, disappeared loop, certificate predicate), db/tables/endpoints.py (build_refused, served_facts) and adapters/studio_control.py (status); not read: the rest of the note."
   details: "Any generic read is a detector fallback, not a kind change; the disappeared loop drops the format too; the Studio status keeps the raw build; a mark on a known non-GGUF model refuses and voids nothing."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-29T16:45:51.344960Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for settings-credentials, rejected build, quantization and self-hosted; the note describes how guides are authored and bound (it names only the expiry paragraph), not the rejected-build paragraph whose wording changed. Not read otherwise."
+  details: "One sentence of the settings-credentials rejected-build paragraph changed (a generic read of any server is a detector fallback, not another server kind); the authoring and binding rules this note states are unchanged."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-29T16:45:52.342318Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for EndpointModelRead, quantization, declaration, rejected build and self-hosted; no match. Not read otherwise."
+  details: "Named only because schemas.py changed; the schemas.py change is a class docstring on EndpointModelRead and a reworded comment on its quantization field (a declaration after a rejected report is the override); no API field, type or route changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-29T16:45:53.398583Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for EndpointModelRead, quantization, declaration and rejected build; its quantization passages (explicit quantization verified before launch, model_quantization frozen on the route) do not describe the declaration contract or the endpoint read. Not read otherwise."
+  details: "Named only because schemas.py changed; the schemas.py change is a class docstring on EndpointModelRead and a reworded comment on its quantization field (a declaration after a rejected report is the override); no API field, type or route changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-29T16:45:54.587421Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for EndpointModelRead, quantization, rejected build and settings-credentials; its one guide mention is the expiry paragraph, and none names the endpoint read. Not read otherwise."
+  details: "Named only because schemas.py changed; the schemas.py change is a class docstring on EndpointModelRead and a reworded comment on its quantization field (a declaration after a rejected report is the override); no API field, type or route changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-29T16:45:55.595740Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for EndpointModelRead, quantization, declaration and rejected build; its quantization mentions are run-detail display fields, not the endpoint read or declaration contract. Not read otherwise."
+  details: "Named only because schemas.py changed; the schemas.py change is a class docstring on EndpointModelRead and a reworded comment on its quantization field (a declaration after a rejected report is the override); no API field, type or route changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-29T16:45:56.592781Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for EndpointModelRead, quantization, declaration and rejected build; its one quantization mention is a display-safe projected field, not the endpoint read. Not read otherwise."
+  details: "Named only because schemas.py changed; the schemas.py change is a class docstring on EndpointModelRead and a reworded comment on its quantization field (a declaration after a rejected report is the override); no API field, type or route changed."
