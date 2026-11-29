@@ -31,6 +31,7 @@ from test_harbor_dataset_license_update import _revise_manifest
 
 from ge_api.db.tables import (
     CanonicalDatasetPublication,
+    Dataset,
     DatasetPipelineDefinition,
     DatasetPipelineRun,
     User,
@@ -107,6 +108,51 @@ async def _versions(tmp_path: Path):
         await validated_import(old_fixture, tmp_path / "keep-old"),
         await validated_import(new_fixture, tmp_path / "keep-new"),
     )
+
+
+async def _seed_running_run(
+    factory: async_sessionmaker[AsyncSession], user_id: str
+) -> UUID:
+    """Create an admin, pipeline definition, and running row in a real database."""
+    run_id = uuid4()
+    definition_id = uuid4()
+    async with factory() as seed:
+        seed.add(User(user_id=user_id, role=Role.ADMIN, display_name="T95 test"))
+        await seed.flush()
+        seed.add(
+            DatasetPipelineDefinition(
+                definition_id=definition_id,
+                catalog_dataset_id=f"t95/{uuid4().hex}",
+                dataset_root="t95",
+                tasks_path="t95/tasks",
+                manifest_path="t95/tasks/dataset.toml",
+                task_index_path="t95/task-index.json",
+                source_id="t95/source",
+                source_revision="a" * 40,
+                family="t95",
+                readiness="runnable",
+                task_count=1,
+                adapter_name="t95",
+                adapter_version="1",
+                mapping_digest="sha256:" + "b" * 64,
+                catalog_digest="sha256:" + "c" * 64,
+                blocked_reasons=[],
+            )
+        )
+        await seed.flush()
+        seed.add(
+            DatasetPipelineRun(
+                run_id=run_id,
+                definition_id=definition_id,
+                requested_by=user_id,
+                status="running",
+                stage="publish",
+                conversion_identity="sha256:" + "d" * 64,
+                started_at=sa.func.now(),
+            )
+        )
+        await seed.commit()
+    return run_id
 
 
 async def test_finished_run_cannot_publish_older_content_or_block_a_later_attempt(
@@ -224,8 +270,7 @@ async def test_run_fence_read_is_last_sql_before_commit(
     engine = create_async_engine(race_database, poolclass=sa.pool.NullPool)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     user_id = f"t95-fence-order-{uuid4().hex[:10]}"
-    run_id = uuid4()
-    definition_id = uuid4()
+    run_id = await _seed_running_run(factory, user_id)
     fixture = write_unique_fixture(tmp_path / "source", uuid4().hex[:10])
     validated = await validated_import(fixture, tmp_path / "keep")
     storage = valid_storage()
@@ -233,43 +278,6 @@ async def test_run_fence_read_is_last_sql_before_commit(
     fence_reads = 0
     commits = 0
     try:
-        async with factory() as seed:
-            seed.add(User(user_id=user_id, role=Role.ADMIN, display_name="T95 test"))
-            await seed.flush()
-            seed.add(
-                DatasetPipelineDefinition(
-                    definition_id=definition_id,
-                    catalog_dataset_id=f"t95/{uuid4().hex}",
-                    dataset_root="t95",
-                    tasks_path="t95/tasks",
-                    manifest_path="t95/tasks/dataset.toml",
-                    task_index_path="t95/task-index.json",
-                    source_id="t95/source",
-                    source_revision="a" * 40,
-                    family="t95",
-                    readiness="runnable",
-                    task_count=1,
-                    adapter_name="t95",
-                    adapter_version="1",
-                    mapping_digest="sha256:" + "b" * 64,
-                    catalog_digest="sha256:" + "c" * 64,
-                    blocked_reasons=[],
-                )
-            )
-            await seed.flush()
-            seed.add(
-                DatasetPipelineRun(
-                    run_id=run_id,
-                    definition_id=definition_id,
-                    requested_by=user_id,
-                    status="running",
-                    stage="publish",
-                    conversion_identity="sha256:" + "d" * 64,
-                    started_at=sa.func.now(),
-                )
-            )
-            await seed.commit()
-
         session_scope = committed_session_scope(engine)
 
         def make_publisher(run_bound: bool) -> PostgresDatasetPublisher:
@@ -331,6 +339,71 @@ async def test_run_fence_read_is_last_sql_before_commit(
     assert report.status == "accepted"
     assert (fence_reads, commits, after_fence) == (1, 1, set())
     assert post_fence_sql == []
+
+
+async def test_run_finishing_before_canonical_commit_refuses_and_rolls_back(
+    race_database: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rollback canonical rows when cancellation wins just before the final fence."""
+    engine = create_async_engine(race_database, poolclass=sa.pool.NullPool)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    user_id = f"t95-fence-cancel-{uuid4().hex[:10]}"
+    run_id = await _seed_running_run(factory, user_id)
+    fixture = write_unique_fixture(tmp_path / "source", uuid4().hex[:10])
+    validated = await validated_import(fixture, tmp_path / "keep")
+    publisher = PostgresDatasetPublisher(
+        principal=admin_principal(user_id),
+        storage=valid_storage(),
+        session_scope=committed_session_scope(engine),
+        allow_legacy_unclassified=True,
+        run_id=run_id,
+    )
+    real_take_fence = publisher._take_run_write_fence
+    finished = False
+
+    async def finish_before_fence(session: AsyncSession) -> None:
+        """Commit cancellation after publication writes but before the row lock."""
+        nonlocal finished
+        async with factory() as finisher:
+            await _finish_run(finisher, run_id, status="cancelled", stage="complete")
+        finished = True
+        await real_take_fence(session)
+
+    monkeypatch.setattr(publisher, "_take_run_write_fence", finish_before_fence)
+    try:
+        report = await publisher.publish(validated)
+        async with factory() as check:
+            run = await check.get(DatasetPipelineRun, run_id)
+            publication = await check.scalar(
+                sa.select(CanonicalDatasetPublication).where(
+                    CanonicalDatasetPublication.name == validated.manifest.dataset.name,
+                    CanonicalDatasetPublication.version
+                    == validated.manifest.dataset.version,
+                )
+            )
+            dataset = await check.scalar(
+                sa.select(Dataset).where(
+                    Dataset.name == validated.manifest.dataset.name,
+                    Dataset.version == validated.manifest.dataset.version,
+                )
+            )
+            task = await check.scalar(
+                sa.select(TaskRow).where(
+                    TaskRow.digest == validated.tasks[0].record.bundle_digest
+                )
+            )
+            attempts = await read_import_attempts(check, validated.manifest_digest)
+    finally:
+        await engine.dispose()
+
+    assert finished
+    assert run is not None and run.status == "cancelled" and run.finished_at is not None
+    assert report.status == "refused"
+    assert [item.code for item in report.diagnostics] == ["publication_run_finished"]
+    assert publication is dataset is task is None
+    assert [attempt.status for attempt in attempts] == ["refused"]
 
 
 async def test_missing_run_refuses_publication(session, users, tmp_path: Path) -> None:
