@@ -642,6 +642,11 @@ async def _cancel_missing_workflow(
         try:
             closed = await workflow.closed_status(workflow_id=workflow_id)
         except Exception:
+            logger.warning(
+                "dataset run %s: the closed execution could not be described",
+                run.run_id,
+                exc_info=True,
+            )
             closed = None
         if closed is None:
             return False

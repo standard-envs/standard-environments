@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -23,7 +25,12 @@ from harbor_dataset_test_support import canonical_fixture as canonical_fixture
 from harbor_dataset_test_support import canonical_import as canonical_import
 from sqlalchemy import event
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 from sqlalchemy.orm import Session
 from test_dataset_pipelines_api import _finish_run, _started_run
 from test_dataset_sparse_publication import _version
@@ -39,6 +46,7 @@ from ge_api.db.tables import (
 from ge_api.db.tables import (
     Task as TaskRow,
 )
+from ge_api.services.dataset_pipelines import request_cancel
 from ge_api.services.harbor_dataset_publish import (
     ImportReport,
     PostgresDatasetPublisher,
@@ -532,3 +540,99 @@ async def test_finishing_update_waits_for_the_publication_commit(
         if publication is not None:
             await asyncio.gather(publication, return_exceptions=True)
         await engine.dispose()
+
+
+@contextmanager
+def _watched_sql(engine: AsyncEngine) -> Iterator[list[str]]:
+    """Collect every statement the engine sends while the block runs."""
+    statements: list[str] = []
+
+    def capture(_connection, _cursor, statement, _params, _context, _many) -> None:
+        """Record one statement as it is sent."""
+        statements.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", capture)
+    try:
+        yield statements
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", capture)
+
+
+async def test_cancel_writes_set_no_lock_timeout(race_database: str) -> None:
+    """A cancel and the close it finds write the run row with no lock timeout."""
+    engine = create_async_engine(race_database, poolclass=sa.pool.NullPool)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    run_id = await _seed_running_run(factory, f"t95-nolock-{uuid4().hex[:10]}")
+
+    class ClosedWorkflow:
+        """Accept the cancel and report the execution closed cancelled."""
+
+        async def cancel(self, *, workflow_id: str) -> None:
+            """Accept the cancellation."""
+
+        async def closed_status(self, *, workflow_id: str) -> str:
+            """Report the execution closed cancelled."""
+            return "canceled"
+
+    try:
+        with _watched_sql(engine) as statements:
+            async with factory() as session:
+                run = await request_cancel(session, ClosedWorkflow(), run_id=run_id)
+    finally:
+        await engine.dispose()
+
+    run_updates = [
+        statement
+        for statement in statements
+        if statement.lstrip().upper().startswith("UPDATE DATASET_PIPELINE_RUNS")
+    ]
+    assert run.status == "cancelled"
+    assert len(run_updates) == 2
+    assert not [s for s in statements if "lock_timeout" in s.lower()]
+
+
+async def test_run_bound_duplicate_receipt_sets_no_lock_timeout(
+    race_database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The receipt a run-bound publisher writes for a duplicate sets no lock timeout."""
+    engine = create_async_engine(race_database, poolclass=sa.pool.NullPool)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    user_id = f"t95-nolock-dup-{uuid4().hex[:10]}"
+    run_id = await _seed_running_run(factory, user_id)
+    validated = await validated_import(
+        write_unique_fixture(tmp_path / "source", uuid4().hex[:10]), tmp_path / "keep"
+    )
+    receipt_sql: list[str] = []
+
+    def publisher_for(**kwargs: object) -> PostgresDatasetPublisher:
+        """A publisher on real commits for the seeded principal."""
+        return PostgresDatasetPublisher(
+            principal=admin_principal(user_id),
+            storage=valid_storage(),
+            session_scope=committed_session_scope(engine),
+            allow_legacy_unclassified=True,
+            **kwargs,  # type: ignore[arg-type]
+        )
+
+    try:
+        assert (await publisher_for().publish(validated)).status == "accepted"
+        publisher = publisher_for(run_id=run_id)
+        record_terminal = publisher.record_terminal
+
+        async def watched_record_terminal(
+            report: ImportReport, dataset_id: UUID | None = None
+        ) -> ImportReport:
+            """Collect the SQL of the receipt write alone."""
+            with _watched_sql(engine) as statements:
+                result = await record_terminal(report, dataset_id)
+            receipt_sql.extend(statements)
+            return result
+
+        monkeypatch.setattr(publisher, "record_terminal", watched_record_terminal)
+        report = await publisher.publish(validated)
+    finally:
+        await engine.dispose()
+
+    assert report.status == "duplicate"
+    assert any("import_attempts" in statement.lower() for statement in receipt_sql)
+    assert not [s for s in receipt_sql if "lock_timeout" in s.lower()]

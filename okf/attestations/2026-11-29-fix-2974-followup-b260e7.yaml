@@ -1,17 +1,3 @@
-- note: "okf/architectures/dataset-loading-pipeline.md"
-  by: "claude/fix-2974-followup"
-  at: "2026-11-29T06:25:38.889893Z"
-  kind: reread
-  status: pass
-  method: "Reread the Stage 5 cancel bullet and Publication commit fence paragraph (dataset-loading-pipeline) and the Idempotent Atomic Commits bullet (conversion-import-boundary) against dataset_pipelines.py request_cancel, _finish_closed_run, _cancel_missing_workflow and the start-cancel tests; confirmed the cancel write carries no lock timeout and a closed execution is finished from its closed_status. The rest of each note was not re-read."
-  details: "Removed the 30-second cancel lock timeout text; a closed execution found by the cancel's start now finishes as Temporal closed it."
-- note: "okf/architectures/conversion-import-boundary.md"
-  by: "claude/fix-2974-followup"
-  at: "2026-11-29T06:25:38.889893Z"
-  kind: reread
-  status: pass
-  method: "Reread the Stage 5 cancel bullet and Publication commit fence paragraph (dataset-loading-pipeline) and the Idempotent Atomic Commits bullet (conversion-import-boundary) against dataset_pipelines.py request_cancel, _finish_closed_run, _cancel_missing_workflow and the start-cancel tests; confirmed the cancel write carries no lock timeout and a closed execution is finished from its closed_status. The rest of each note was not re-read."
-  details: "Removed the 30-second cancel lock timeout text; a closed execution found by the cancel's start now finishes as Temporal closed it."
 - note: "okf/architectures/docs-authoring.md"
   by: "claude/fix-2974-followup"
   at: "2026-11-29T06:25:39.881804Z"
@@ -25,3 +11,23 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because dataset-loading-pipeline.md changed. Searched it for 30-second, lock_timeout, closed_status, PipelineWorkflowClosed and cancel; it names no dataset-run cancel lock timeout or closed-execution finish, so the change moves no claim here. The body was not read."
+- note: "okf/architectures/conversion-import-boundary.md"
+  by: "claude/fix-2974-followup"
+  at: "2026-11-29T06:32:32.960064Z"
+  kind: reread
+  status: pass
+  method: "Reread the Idempotent Atomic Commits bullet against dataset_pipelines.py request_cancel and _finish_closed_run, which set no lock timeout on a cancel write. The rest of the note was not re-read."
+  details: "Replaced the sentence about a 30-second cancel lock timeout with one saying a cancellation write meeting the publication lock waits through the commit with no lock timeout."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/fix-2974-followup"
+  at: "2026-11-29T06:32:34.111872Z"
+  kind: reread
+  status: pass
+  method: "Reread the Stage 5 cancel bullet and Publication commit fence paragraph against dataset_pipelines.py (request_cancel, _finish_closed_run, _cancel_missing_workflow), harbor_dataset_publish.py record_terminal, the start-cancel tests and the no-lock-timeout tests in test_dataset_publication_fence.py. The rest of the note was not re-read."
+  details: "Cancel writes and a run-bound duplicate's receipt write set no lock timeout; a start that finds a closed execution finishes the run from closed_status."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/fix-2974-followup"
+  at: "2026-11-29T06:33:26.660213Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because harbor_dataset_publish.py changed. Searched it for lock_timeout, lock timeout, record_terminal and duplicate; none concern the run-bound duplicate receipt's lock timeout, so the removal moves no claim here. The body was not read."
