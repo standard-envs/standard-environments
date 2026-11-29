@@ -124,3 +124,17 @@
   status: pass
   method: "Read the consumer paragraph of 'Stored run rows' against run_list_rows.drain_run_asks, _answer_batch and _withhold and ran the batch-order and failing-rewrite tests in test_run_list_rows.py; the rest of the note was not reread for this stamp."
   details: "The consumer paragraph now says late asks are answered ahead of every ask left, and that a run whose rewrite fails alone has its row, keys and parts dropped and floored."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-column-b"
+  at: "2026-11-29T08:32:21.778508Z"
+  kind: reread
+  status: pass
+  method: "After rebasing onto f0ed096a2e, read the sentence on which rows hold cb:open:<id> against OPEN_SCOPE_KEY and _keys in run_list_rows.py (CALCULATION_VERSION 4) and benchmarkRuns in services/zero/src/queries.ts. The rest of the note was not reread for this stamp."
+  details: "The note now says the run pass writes cb:open:<id> (merged in #2992) and that a row stored before version 4 holds it once worker start has rebuilt it."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-71-permissions-27-zero-reads-the-column-b"
+  at: "2026-11-29T08:32:22.779195Z"
+  kind: reread
+  status: pass
+  method: "After rebasing onto f0ed096a2e, read the 'Stored run rows' sentence on who reads cb:open: against benchmarkRuns in services/zero/src/queries.ts and _require_custom_benchmark_scope in routers/runs.py, and the version 3 and 4 sentences joined in the rebase. The rest of the note was not reread for this stamp."
+  details: "The note now names Zero's benchmark scope as the key's reader and says REST's scope still matches cb:<id> behind its own benchmark check."

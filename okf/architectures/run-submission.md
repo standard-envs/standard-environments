@@ -3915,9 +3915,9 @@ of `run_list_parts`, but neither the part bodies nor `run_list_asks`. A run of a
 of a published, live benchmark also holds `cb:open:<benchmark id>` (`OPEN_SCOPE_KEY`, written
 by `_keys`) beside its `cb:<benchmark id>`, whether or not one of the benchmark's groups
 launched it; an unpublish, archive or deletion takes the key at the next pass and floors no
-run, since `cb:` is in `FILTER_KEYS`. No REST or Zero read matches `cb:open:` yet: it is
-stored so Zero's benchmark scope can narrow by it once Zero stops asking the permission
-endpoint for that scope (STA-71's Zero change), which must use it before dropping that check.
+run, since `cb:` is in `FILTER_KEYS`. Zero's benchmark scope narrows by it for a viewer holding none of the benchmark's keys
+(`benchmarkRuns`, `services/zero/src/queries.ts`); REST's scope still matches `cb:<id>` behind
+its own benchmark check (`_require_custom_benchmark_scope`).
 
 `run_list_parts` holds what some viewers read on top of `row`, one row per key that unlocks it:
 
