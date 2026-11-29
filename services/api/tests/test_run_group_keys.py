@@ -260,6 +260,13 @@ async def _archive(session, group: RunGroup) -> set[str]:
     return {"bench:open"}
 
 
+async def _start_deletion(session, group: RunGroup) -> set[str]:
+    """Start the benchmark's deletion as its delete writes it; returns the keys lost."""
+    benchmark = await session.get_one(CustomBenchmark, group.custom_benchmark_id)
+    benchmark.deletion_started_at = datetime.now(UTC)
+    return {"bench:open"}
+
+
 async def _draft_slot(session, group: RunGroup) -> set[str]:
     """Record a draft revision in one of the group's slots; returns the keys lost."""
     task_id = await session.scalar(
@@ -270,7 +277,7 @@ async def _draft_slot(session, group: RunGroup) -> set[str]:
 
 
 @pytest.mark.parametrize(
-    "narrow", [_own_credentials, _unpublish, _archive, _draft_slot]
+    "narrow", [_own_credentials, _unpublish, _archive, _start_deletion, _draft_slot]
 )
 async def test_a_write_that_closes_a_group_asks_and_the_pass_drops_its_keys(
     session, users, narrow
