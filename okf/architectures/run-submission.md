@@ -3781,6 +3781,53 @@ slot's Regrade), and deleting that version clears it on the job; lineage then re
 execution with no `job_task_id`. The runs table opens a job that names no task from the Runs
 list, found by job id, because a task page refuses another task's job.
 
+`run_group_keys` (`RunGroupKey`, revision `a4d2f6b81c37`, 2026-11-29, STA-72) holds the
+keys Zero reads a group through, one row per group and key;
+[zero display sync](zero-display-sync.md) says what each key is and who holds it.
+`store_group_keys` (`services/run_group_keys.py`) makes the named groups' rows what
+`group_keys` derives, deleting the stale and inserting the missing, so a group whose
+keys did not move writes nothing. A write of stored groups first takes one
+transaction-level advisory lock (class 1527), so each writer derives from what the
+writer before it committed. Launch and comparison call it after their first summary
+row with `created=True` and take no lock: no other writer sees a group before its
+commit, and a launch goes on to its campaign join and commit-time projection, while a
+paused group's refresh takes owner locks (`plan_settled`) before it asks for 1527, so
+a launch holding 1527 could wait on a refresh that waits on it
+(`test_a_launch_keys_its_new_group_without_the_keys_lock`). The lock's wait is held by
+`test_a_key_write_that_waited_on_the_lock_stores_what_was_committed_meanwhile`: a write
+that waits stores what the holder committed. A launch writes no key while the table is
+empty, which it is from the migration until worker start: the web takes a source's list
+as complete when Zero's rows and ids agree, so one launch's key in an empty table would
+list that group alone. The launch's ask has the pass key it instead
+(`test_a_launch_into_an_empty_key_table_leaves_its_group_for_the_pass`). `refresh_group` calls it as
+its last statement, so a refresh commits a group's
+summary and keys together. `store_answer` writes no keys; the ask it leaves brings the
+pass. The pass also keys ahead of its summaries: `_key_asked` reads every ask it has not
+read yet and rewrites those groups' keys in one commit that recalculates no summary. It
+runs before the first refresh, and after a refresh only when an ask's wake arrived during
+the pass (`drain_asks` subscribes to `SUMMARY_SUBJECT` before its first read), when the
+last key commit failed, or when the wake listener is down, so a pass no ask joins reads
+the asks once (`test_a_pass_no_ask_joins_reads_the_asks_once`); one read took 155 to
+283 ms from a laptop on the shared database (2026-11-29), which a start pass over 608
+groups used to pay 608 times. A group that turned owner-only, or whose
+benchmark was unpublished, while other asks wait therefore leaves Zero's lists after one
+refresh at most (`test_a_group_closed_during_a_pass_is_keyed_before_the_next_summary`).
+A failed key commit counts as a failed group: its asks stay unread, and the pass rests
+and retries as it does for a summary. A group whose rewrite fails keeps its stored
+summary and keys until one succeeds, on every lane; the run pass instead drops a run's
+stored row (`_withhold` in `run_list_rows.py`), which the group pass does not do.
+Every input of a key already asked for its group before this table: `owner_only` and
+`submitted_by` on `run_groups`, a benchmark's `visibility`, `archived_at` and
+`deletion_started_at`, a task's `generated_origin`, and a draft revision row. The
+migration creates the table empty. At worker start `ask_for_stale_rows` calls
+`store_group_keys` for every group, in the commit that asks for stale summaries: one
+statement that writes only the rows that differ and recalculates no summary (deriving
+all 607 production groups' keys took 42 to 46 ms on 2026-11-29). It fills the table at
+the release that adds it, and it corrects keys an older worker left after a rollback
+(its pass clears asks and writes no key) or a later change to `group_keys`, neither of
+which asks for a group
+(`test_worker_start_makes_every_groups_keys_the_calculated_ones`).
+
 A job on a task other than its slot's names it only to a reader who can view that version, on
 Docker, GKE and GCP Batch alike (`benchmark_access.slot_version_readable`; the
 shared-job check reaches such a job only through the lineage walk of `shared_job`,
@@ -4016,8 +4063,8 @@ the graded-runs read refuses an unlisted job-column load.
 The consumer `run_list_rows` runs under the worker's control queue. At start it asks, in one
 statement, for every listed run with no row or a row of another shape (the backfill). A pass
 reads every ask present and answers them in commits of `RUN_BATCH` (500) runs, oldest ask
-first, and before each commit after the first it reads the asks committed since and answers them ahead of every ask left, so a
-run made private during a rebuild is rewritten within one commit and not after the rebuild
+first, and before each commit after the first it reads the asks committed since and answers them next, in commits that hold no run of the backlog (a run that fails whenever it is asked for would otherwise send each batch of a rebuild to one-at-a-time commits; `test_a_run_asked_during_a_pass_shares_its_commit_with_no_waiting_run`), and one batch of the backlog follows each such commit, so a run asked for again during every commit cannot hold a rebuild (`test_a_run_asked_for_during_every_commit_does_not_hold_the_waiting_runs`), and a
+run made private during a rebuild is rewritten within two commits and not after the rebuild
 (2026-11-29; Zero lists a run by its stored keys alone, `zero-display-sync.md`); a run whose rewrite fails alone has its stored row, keys and parts dropped and floored in its own commit (`_withhold`), on every lane, while one of the asks the pass read for it is left (none left means a commit stored the run after all, its reply lost or another worker's, so the row stays), so no Zero list shows a dropped run until a later pass stores it, while REST lists it by the live rule, because a run whose ask waits with no stored row sends the read to the live queries (`_moving`, below), and it keeps its asks; a drop that fails is logged and holds up no run after it, and that run keeps its old row and keys, which Zero still lists it by, until a later pass rewrites or drops it from the asks it kept; each commit takes advisory lock class 1526, recalculates its runs, rewrites a run only
 when its digest moved (the digest covers the parts), and deletes the asks it read for them. A
 rewrite writes only the key and part rows that differ (`_store_changed`): it deletes the

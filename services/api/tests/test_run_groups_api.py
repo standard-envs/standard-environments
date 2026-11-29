@@ -63,7 +63,7 @@ from ge_api.services.run_groups import (
     canonical_run_group_digest,
 )
 from ge_api.services.runs import retained_trial_cost_totals
-from ge_api.testing import as_user, drain_score_queue
+from ge_api.testing import as_user, drain_group_asks, drain_score_queue
 from ge_core.config import Settings
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.catalog import ImageDigestSource, ImageOrigin
@@ -1286,8 +1286,10 @@ async def test_operator_retry_can_replace_an_eligible_slot_after_automatic_exhau
         session, now=datetime.now(UTC), limit=10
     )
     assert automatic == AutomaticRetryBatchResult(4, 0, 4, 0)
-    # The next request first rebuilds the boards these runs marked; count the route.
+    # The next request first rebuilds the boards these runs marked and refreshes the
+    # groups they asked for, which takes the keys lock; count the route.
     await drain_score_queue(session)
+    await drain_group_asks(session)
 
     advisory_calls: list[str] = []
 

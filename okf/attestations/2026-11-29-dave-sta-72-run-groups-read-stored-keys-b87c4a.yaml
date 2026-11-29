@@ -1,0 +1,103 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys"
+  at: "2026-11-29T11:25:23.214922Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages (the description, Human-review invalidation, the Run group lists paragraph, the KEYED_QUERIES sentence and the Run group trial data paragraph) against services/zero/src/queries.ts, schema.ts, handler.ts, kinds.ts, services/api/src/ge_api/services/run_group_keys.py, run_group_summaries.py, run_group_visibility.py and web/src/app/api/zero/authorize/route.ts; the timing is one read-only run of group_keys on production, 2026-11-29. The rest of the note was not re-read."
+  details: "Run group lists and review counters are answered from run_group_keys matched against the stored permission list; the endpoint group lists, ctx.listedGroups, ctx.ownGroups, ctx.withheldGroupLists and SELECTION_QUERIES are gone from Zero; states the key set, the empty-table window after the release and the API kinds left for STA-76."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys"
+  at: "2026-11-29T11:25:24.294330Z"
+  kind: reread
+  status: pass
+  method: "Read the added run_group_keys paragraph and the edited first-pass sentence against services/api/src/ge_api/services/run_group_keys.py, run_group_summaries.py (refresh_group, drain_asks, _key_asked, ask_for_stale_rows), routers/run_groups.py, migration 20261129_run_group_keys.py and the ask column lists in migrations 20261106_run_group_summaries.py and 20261127_run_group_trial_visibility.py. The rest of each note was not re-read."
+  details: "Adds the run_group_keys table, its writers, its lock and the key-ahead-of-summaries step; worker start also asks for a group with no key row."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys"
+  at: "2026-11-29T11:25:24.294330Z"
+  kind: reread
+  status: pass
+  method: "Read the added run_group_keys paragraph and the edited first-pass sentence against services/api/src/ge_api/services/run_group_keys.py, run_group_summaries.py (refresh_group, drain_asks, _key_asked, ask_for_stale_rows), routers/run_groups.py, migration 20261129_run_group_keys.py and the ask column lists in migrations 20261106_run_group_summaries.py and 20261127_run_group_trial_visibility.py. The rest of each note was not re-read."
+  details: "Adds the run_group_keys table, its writers, its lock and the key-ahead-of-summaries step; worker start also asks for a group with no key row."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys"
+  at: "2026-11-29T11:25:25.383746Z"
+  kind: reread
+  status: pass
+  method: "Read the one edited sentence in each note against runGroups.reviewEvents in services/zero/src/queries.ts and group_keys in services/api/src/ge_api/services/run_group_keys.py. The rest of each note was not re-read."
+  details: "The review counter and the Run Groups list reader are named by the group's stored keys instead of the endpoint's group grant."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys"
+  at: "2026-11-29T11:25:25.383746Z"
+  kind: reread
+  status: pass
+  method: "Read the one edited sentence in each note against runGroups.reviewEvents in services/zero/src/queries.ts and group_keys in services/api/src/ge_api/services/run_group_keys.py. The rest of each note was not re-read."
+  details: "The review counter and the Run Groups list reader are named by the group's stored keys instead of the endpoint's group grant."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys"
+  at: "2026-11-29T11:25:26.478116Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md or custom-benchmarks.md changed. Searched each with rg -i for group_lists, run_group_list, listedGroups, ownGroups, withheldGroupLists, group grant, run_group_keys, SELECTION_QUERIES, runGroups., sync/authorize and run group list; read the three matching lines (campaigns.md 196, analyze-board.md 585 and 1465). The notes were not otherwise read."
+  details: "No change: campaigns.md says runGroups.ownForSource syncs only the viewer's own groups, which still holds; the two analyze-board lines are about stored pages, which this change does not touch."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys"
+  at: "2026-11-29T11:25:26.478116Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md or custom-benchmarks.md changed. Searched each with rg -i for group_lists, run_group_list, listedGroups, ownGroups, withheldGroupLists, group grant, run_group_keys, SELECTION_QUERIES, runGroups., sync/authorize and run group list; read the three matching lines (campaigns.md 196, analyze-board.md 585 and 1465). The notes were not otherwise read."
+  details: "No change: campaigns.md says runGroups.ownForSource syncs only the viewer's own groups, which still holds; the two analyze-board lines are about stored pages, which this change does not touch."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys"
+  at: "2026-11-29T11:25:26.478116Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md or custom-benchmarks.md changed. Searched each with rg -i for group_lists, run_group_list, listedGroups, ownGroups, withheldGroupLists, group grant, run_group_keys, SELECTION_QUERIES, runGroups., sync/authorize and run group list; read the three matching lines (campaigns.md 196, analyze-board.md 585 and 1465). The notes were not otherwise read."
+  details: "No change: campaigns.md says runGroups.ownForSource syncs only the viewer's own groups, which still holds; the two analyze-board lines are about stored pages, which this change does not touch."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys"
+  at: "2026-11-29T11:25:26.478116Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md or custom-benchmarks.md changed. Searched each with rg -i for group_lists, run_group_list, listedGroups, ownGroups, withheldGroupLists, group grant, run_group_keys, SELECTION_QUERIES, runGroups., sync/authorize and run group list; read the three matching lines (campaigns.md 196, analyze-board.md 585 and 1465). The notes were not otherwise read."
+  details: "No change: campaigns.md says runGroups.ownForSource syncs only the viewer's own groups, which still holds; the two analyze-board lines are about stored pages, which this change does not touch."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys"
+  at: "2026-11-29T11:25:26.478116Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md or custom-benchmarks.md changed. Searched each with rg -i for group_lists, run_group_list, listedGroups, ownGroups, withheldGroupLists, group grant, run_group_keys, SELECTION_QUERIES, runGroups., sync/authorize and run group list; read the three matching lines (campaigns.md 196, analyze-board.md 585 and 1465). The notes were not otherwise read."
+  details: "No change: campaigns.md says runGroups.ownForSource syncs only the viewer's own groups, which still holds; the two analyze-board lines are about stored pages, which this change does not touch."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys"
+  at: "2026-11-29T11:45:57.039053Z"
+  kind: reread
+  status: pass
+  method: "Reread the Zero paragraph of the pilot-boundary section (sync tokens, the stored permission list, what a compromised Zero VM can read) against services/zero/src/queries.ts KEYED_QUERIES and services/api run_group_keys.py; the rest of the note was not reread."
+  details: "Run group rows now follow the stored permission list beside run and job rows: a group whose access narrowed leaves when its rewritten keys reach the replica, with no call to /sync/authorize."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys"
+  at: "2026-11-29T11:45:58.113604Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because security-threat-model.md and routers/run_groups.py changed. Searched the body for run group, permission list, sync/authorize, stored list and zero: its run-group passages describe launch sandboxes and lanes, which the key write at the end of a launch does not change. Not reread otherwise."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys"
+  at: "2026-11-29T11:45:59.206152Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because docs_seed/runs.json changed. Searched the body for run group, runs.json, runs-list-waiting and stored access: no match; the change adds one sentence to an existing paragraph block and no block, target or seed rule. Not reread otherwise."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys"
+  at: "2026-11-29T16:38:17.178772Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten sentences on the pass keying ahead of its summaries against drain_asks and _key_asked in services/api/src/ge_api/services/run_group_summaries.py, WorkerWakes.subscription and receive in services/api/src/ge_api/services/worker_wakes.py, the run_group_summary_asks_wake trigger in migration 20261106_run_group_summaries.py, and the three tests in services/api/tests/test_run_group_keys.py that hold each reread condition. The rest of the note was not re-read."
+  details: "drain_asks subscribes to the summary wake before its first read of the asks and reads them again after a refresh only on a wake, a failed key commit or a listener that is down; a pass no ask joins reads them once."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-72-run-groups-read-stored-keys"
+  at: "2026-11-29T16:49:45.992160Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences on the keys lock's wait and on a launch into an empty key table against store_group_keys in services/api/src/ge_api/services/run_group_keys.py, openRunGroupList in web/src/lib/zero-reads.tsx, ask_for_stale_rows in services/api/src/ge_api/services/run_group_summaries.py and the two tests in services/api/tests/test_run_group_keys.py they name. The rest of the note was not re-read."
+  details: "A key write that waits on lock 1527 stores what the holder committed; a launch writes no key while run_group_keys is empty and its ask has the pass key the group."
