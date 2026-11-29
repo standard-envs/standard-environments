@@ -2404,10 +2404,11 @@ does (`publish_org`): from its `ValidityGateRun` (task, or draft revision's draf
 Harbor checks failed with `unknown or invalid runtime name: sysbox-runc`).
 
 Tasks needing a newer host kernel declare `[metadata.ge] host_kernel_min = "6.12"`
-(`MAJOR.MINOR`). Bundle ingest (`bundles.parse_bundle` via `inspect_task_runtime` ->
-`BundleError`), explicit GCP Batch admission (`sandbox._gcpbatch_toml_admission`), omitted
-`sandbox` on default `GE_RUNNER__ENVIRONMENT=gcpbatch` (which checks only `host_kernel_min`
-so keyless tasks stay unchanged), run-group admission (`sandbox._task_step_facts` /
+(`MAJOR.MINOR`). Bundle ingest (`bundles.parse_bundle` before `validate_task_compose`
+and via `inspect_task_runtime` -> `BundleError`, syntax-only), explicit GCP Batch
+admission (`sandbox._gcpbatch_toml_admission`), omitted `sandbox` on default
+`GE_RUNNER__ENVIRONMENT=gcpbatch` (which checks only `host_kernel_min` so keyless
+tasks stay unchanged), run-group admission (`sandbox._task_step_facts` /
 `resolve_run_group_sandboxes`), and the Batch runner (`_derived_shape` / `_submit_shape` /
 `preflight_reasons`) all enforce the declaration fail-closed: malformed values or missing
 `GcpBatchSettings.kernel_boot_images` (`GE_GCPBATCH__KERNEL_BOOT_IMAGES`) entries refuse

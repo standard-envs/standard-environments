@@ -629,11 +629,16 @@ class GcpBatchSettings(BaseModel):
     @classmethod
     def _validate_kernel_boot_images(cls, value: dict[str, str]) -> dict[str, str]:
         """Validate and canonicalize `kernel_boot_images` version keys."""
-        return {
-            f"{major}.{minor}": img
-            for k, img in value.items()
-            for major, minor in [parse_kernel_version(k)]
-        }
+        normalized: dict[str, str] = {}
+        for k, img in value.items():
+            major, minor = parse_kernel_version(k)
+            key = f"{major}.{minor}"
+            if key in normalized:
+                raise ValueError(
+                    f"duplicate gcpbatch.kernel_boot_images entry for kernel {key!r}"
+                )
+            normalized[key] = img
+        return normalized
 
     def _kernel_boot_image(self, host_kernel_min: str) -> str | None:
         """Pick the lowest configured boot image satisfying *host_kernel_min*."""

@@ -46,9 +46,17 @@ KERNEL_6_12_INSTALL = """export DEBIAN_FRONTEND=noninteractive
 LINE='deb http://deb.debian.org/debian bookworm-backports main'
 echo "$LINE" >/etc/apt/sources.list.d/backports.list
 apt-get update -qq
-PKGS="linux-image-cloud-amd64 linux-headers-cloud-amd64"
-apt-get install -y -qq -t bookworm-backports $PKGS
-apt-get install -y -qq gcc make dkms ca-certificates curl
+PKGS=(
+  linux-image-cloud-amd64=6.12.95-1~bpo12+1
+  linux-headers-cloud-amd64=6.12.95-1~bpo12+1
+)
+apt-get install -y -qq -t bookworm-backports "${PKGS[@]}"
+apt-get install -y -qq \\
+  gcc=4:12.2.0-3 \\
+  make=4.3-4.1 \\
+  dkms=3.0.10-8+deb12u1 \\
+  ca-certificates=20250419~deb12u2 \\
+  curl=7.88.1-10+deb12u15
 update-grub
 """
 
@@ -76,7 +84,20 @@ curl -sf -X PUT -H 'Metadata-Flavor: Google' -d ok \
 shutdown -h now
 """
 
-STARTUP = PREAMBLE + DOCKER_PULL + EPILOGUE
+
+def startup_script(
+    *,
+    host: str,
+    refs: list[str] | tuple[str, ...] = (),
+    sysbox: bool = False,
+    kernel_6_12: bool = False,
+) -> str:
+    """Assemble the bake VM startup script for optional layers and registry refs."""
+    extras = (KERNEL_6_12_INSTALL if kernel_6_12 else "") + (
+        SYSBOX_INSTALL if sysbox else ""
+    )
+    pull = DOCKER_PULL % {"host": host, "refs": " ".join(refs)} if refs else ""
+    return (PREAMBLE % {"sysbox": extras}) + pull + EPILOGUE
 
 
 def run(args: list[str], **kw) -> subprocess.CompletedProcess:
@@ -115,15 +136,12 @@ def main() -> int:
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     vm = f"ge-bake-{stamp}"
     image = f"{a.family}-{stamp}"
-    extras = (KERNEL_6_12_INSTALL if a.kernel_6_12 else "") + (
-        SYSBOX_INSTALL if a.sysbox else ""
+    script = startup_script(
+        host=a.registry_host,
+        refs=a.refs,
+        sysbox=a.sysbox,
+        kernel_6_12=a.kernel_6_12,
     )
-    pull = (
-        DOCKER_PULL % {"host": a.registry_host, "refs": " ".join(a.refs)}
-        if a.refs
-        else ""
-    )
-    script = (PREAMBLE % {"sysbox": extras}) + pull + EPILOGUE
     g = ["gcloud", "--project", a.project, "--quiet"]
     print(f"creating bake VM {vm}", flush=True)
     run(

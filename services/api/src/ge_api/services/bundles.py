@@ -84,7 +84,11 @@ from ge_api.services.task_taxonomy import (
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import REQUIRED_TASK_FILES
 from ge_core.file_digest import sha256_file
-from ge_core.gcp_batch.shape import InvalidHostKernelMin
+from ge_core.gcp_batch.shape import (
+    InvalidHostKernelMin,
+    parse_host_kernel_min,
+    raw_host_kernel_min,
+)
 from ge_core.harbor.image_sources import ImageReferenceBudgetError, ImageSourceError
 from ge_core.harbor.scaffold import instruction_has_canary
 from ge_core.harbor.task_compose import validate_task_compose
@@ -415,6 +419,11 @@ def parse_bundle(
         if path.is_file()
     }
     taxonomy = extract_taxonomy(raw, dataset, readmes, dataset_id)
+
+    try:
+        parse_host_kernel_min(raw_host_kernel_min(raw))
+    except InvalidHostKernelMin as exc:
+        raise BundleError(str(exc)) from exc
 
     # The runtime's own check, so a task that could never start is never published.
     try:

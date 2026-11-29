@@ -1,31 +1,31 @@
 - note: "okf/schemas/task-toml.md"
   by: "codex/t98-host-kernel-min"
-  at: "2026-11-28T22:13:00Z"
+  at: "2026-11-29T00:18:00Z"
   kind: reread
   status: pass
-  method: "Read the new Host kernel floor section against InvalidHostKernelMin, parse_kernel_version, parse_host_kernel_min, DeclaredTask.host_kernel_min in packages/ge-core/src/ge_core/gcp_batch/shape.py, GcpBatchSettings.host_kernel_reason in config.py, parse_bundle in bundles.py, sandbox.py, and _derived_shape/_submit_shape in gcp_batch_runner.py; verified with pytest tests in test_host_kernel_boot_images.py and test_host_kernel_admission.py. The rest of the note was not re-read."
-  details: "Documented [metadata.ge] host_kernel_min = \"MAJOR.MINOR\" syntax, strict validation, and fail-closed enforcement across publish, admission, and Batch runner shape derivation."
+  method: "Read the Host kernel floor section against InvalidHostKernelMin, parse_kernel_version, parse_host_kernel_min, DeclaredTask.host_kernel_min in packages/ge-core/src/ge_core/gcp_batch/shape.py, GcpBatchSettings.{kernel_boot_images,host_kernel_reason} in config.py, parse_bundle in bundles.py (checked before validate_task_compose), sandbox.py, and _derived_shape/_submit_shape in gcp_batch_runner.py; verified with pytest tests in test_host_kernel_boot_images.py and test_host_kernel_admission.py. The rest of the note was not re-read."
+  details: "Documented [metadata.ge] host_kernel_min = \"MAJOR.MINOR\" syntax (no hardcoded digit cap), syntax-only publish check before compose validation, and fail-closed admission/launch enforcement."
 - note: "okf/architectures/two-vm-gcp-batch.md"
   by: "codex/t98-host-kernel-min"
-  at: "2026-11-28T22:13:00Z"
+  at: "2026-11-29T00:18:00Z"
   kind: reread
   status: pass
-  method: "Read the Resident Boot Disk Image Baking bullets (Golden Image Family, Pre-cached Layers, Warm Start, Sysbox, Neutral kernel images) against scripts/bake_batch_boot_image.py (--kernel-6-12), infra/gcpbatch/{variables,main,outputs}.tf + poc.auto.tfvars, GcpBatchSettings.{kernel_boot_images,host_kernel_reason,boot_image_for}, and GcpBatchRunner.{_derived_shape,_submit_shape}; verified with pytest and terraform test."
-  details: "Documented bake --kernel-6-12, infra/gcpbatch kernel_boot_images, numeric (major, minor) selection overriding dataset_boot_images, and fail-closed GcpBatchRefused."
+  method: "Read the Neutral kernel images bullet against scripts/bake_batch_boot_image.py (--kernel-6-12 pinned versions, startup_script builder), infra/gcpbatch/{variables,main,outputs}.tf + poc.auto.tfvars, GcpBatchSettings.{_validate_kernel_boot_images,kernel_boot_images,host_kernel_reason,boot_image_for}, and GcpBatchRunner.{_derived_shape,_submit_shape}; verified with pytest."
+  details: "Documented bake --kernel-6-12 pinned Debian bookworm-backports packages, startup_script single assembly, duplicate normalized key rejection at settings load, and numeric (major, minor) selection."
 - note: "okf/architectures/run-submission.md"
   by: "codex/t98-host-kernel-min"
-  at: "2026-11-28T23:52:00Z"
+  at: "2026-11-29T00:18:00Z"
   kind: reread
   status: pass
-  method: "Read the updated host_kernel_min paragraph against parse_bundle in bundles.py, _gcpbatch_toml_admission / _task_step_facts / _resolve_sandbox (omitted sandbox kernel-only path) / resolve_run_group_sandboxes in sandbox.py, run_group_lanes.py per_task_kwargs, routers/run_groups.py _resolve_sandboxes, GcpBatchSettings.host_kernel_reason, _derived_shape / _submit_shape / preflight_reasons in gcp_batch_runner.py, and fork_task in forks.py; verified with test_host_kernel_admission.py. The rest of the note was not re-read."
-  details: "Documented fail-closed host_kernel_min validation across publish, kernel-only omitted sandbox check, explicit/group admission, mixed-floor _resolve_sandboxes via per_task_kwargs, and Batch launch/preflight."
+  method: "Read the updated host_kernel_min paragraph against parse_bundle in bundles.py, _gcpbatch_toml_admission / _task_step_facts / _resolve_sandbox (omitted sandbox kernel-only path) / resolve_run_group_sandboxes in sandbox.py, run_group_lanes.py per_task_kwargs, routers/run_groups.py _resolve_sandboxes, GcpBatchSettings.host_kernel_reason, _derived_shape / _submit_shape / preflight_reasons in gcp_batch_runner.py; verified with test_host_kernel_admission.py mixed-floor group + Batch launch integration test."
+  details: "Documented syntax-only pre-compose parse_bundle check, kernel-only omitted sandbox check, mixed-floor _resolve_sandboxes via per_task_kwargs, and per-child Batch launch."
 - note: "okf/architectures/docs-authoring.md"
   by: "codex/t98-host-kernel-min"
-  at: "2026-11-28T23:32:00Z"
+  at: "2026-11-29T00:18:00Z"
   kind: reread
   status: pass
-  method: "Read the added sentence after the Task format guide paragraph against the new [metadata.ge] host_kernel_min row in services/api/src/ge_api/docs_seed/task-format.json and verified with test_docs_seed.py and test_docs_seed_content.py. The rest of the note was not re-read."
-  details: "Documented the [metadata.ge] host_kernel_min table row added to the task-format in-app guide."
+  method: "Read the added sentence after the Task format guide paragraph against the [metadata.ge] host_kernel_min row in services/api/src/ge_api/docs_seed/task-format.json and verified with test_docs_seed.py and test_docs_seed_content.py. The rest of the note was not re-read."
+  details: "Updated [metadata.ge] host_kernel_min guide note to distinguish syntax-only publish checks from admission/launch unmet-floor refusals."
 - note: "okf/architectures/dataset-loading-pipeline.md"
   by: "codex/t98-host-kernel-min"
   at: "2026-11-28T22:13:00Z"

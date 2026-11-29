@@ -42,29 +42,36 @@ def _settings(*, kernel_612: bool) -> Settings:
 
 
 def _mock_admission(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, toml: str) -> None:
+    """Stub external admission boundaries to serve *toml* from *tmp_path*."""
     root = tmp_path / "bundle"
     root.mkdir(parents=True, exist_ok=True)
     (root / "task.toml").write_text(toml, encoding="utf-8")
 
     @asynccontextmanager
     async def materialised(_storage, _digest):
+        """Yield the fake bundle root for any digest."""
         yield root
 
     async def mapped(_session, references):
+        """Resolve every reference to a deterministic fake digest-pinned target."""
         return {ref: f"reg.example/{ref}@sha256:{'a' * 64}" for ref in references}, []
 
     async def live(mapping, _liveness):
+        """Treat every fake mapped target as live."""
         return mapping, []
+
+    def no_preflight(*_args, **_kwargs):
+        """Report zero global preflight refusals for fake settings."""
+        return []
 
     monkeypatch.setattr("ge_api.services.sandbox.admission_view", materialised)
     monkeypatch.setattr("ge_api.services.sandbox.registry_image_map", mapped)
     monkeypatch.setattr("ge_api.services.sandbox._demote_stale", live)
-    monkeypatch.setattr(
-        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
-    )
+    monkeypatch.setattr("ge_api.services.sandbox.preflight_reasons", no_preflight)
 
 
 def _write_kernel_bundle(root: Path, host_kernel_min: str) -> Path:
+    """Write a minimal valid bundle plus `[metadata.ge] host_kernel_min`."""
     write_bundle(root)
     existing = (root / "task.toml").read_text()
     (root / "task.toml").write_text(
@@ -82,7 +89,21 @@ def test_publish_refuses_malformed_host_kernel_min(tmp_path: Path, bad: str) -> 
         parse_bundle(root)
 
 
+def test_publish_validates_host_kernel_min_before_compose(tmp_path: Path) -> None:
+    """Malformed `host_kernel_min` fails with `BundleError` even with bad Compose."""
+    root = _write_kernel_bundle(tmp_path / "bad-kernel-and-compose", '"bad"')
+    compose_dir = root / "environment"
+    compose_dir.mkdir(exist_ok=True)
+    (compose_dir / "docker-compose.yaml").write_text(
+        "services:\n  agent:\n    privileged: true\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(BundleError, match="host_kernel_min"):
+        parse_bundle(root)
+
+
 def test_publish_accepts_valid_host_kernel_min(tmp_path: Path) -> None:
+    """`parse_bundle` accepts a valid `"6.12"` kernel floor."""
     root = _write_kernel_bundle(tmp_path / "good-kernel", '"6.12"')
     assert parse_bundle(root).qualified_name == "acme/widget"
 
@@ -157,12 +178,11 @@ async def test_single_and_group_admission_enforce_host_kernel_min(
         assert group_kwargs.get("host_kernel_min") == expected
 
 
-async def test_omitted_sandbox_enforces_kernel_min_and_group_allows_mixed_floors(
+async def test_omitted_sandbox_checks_only_kernel_min(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """Omitted sandbox enforces `host_kernel_min` and mixed run groups agree."""
-    from ge_api.services.run_group_lanes import lane_for
+    """Omitted sandbox checks only `host_kernel_min`; keyless tasks stay unchanged."""
     from ge_core.config import RunnerEnvironment
 
     _mock_admission(
@@ -191,7 +211,6 @@ async def test_omitted_sandbox_enforces_kernel_min_and_group_allows_mixed_floors
     )
     assert env == "gcpbatch"
     assert omitted_kwargs == {"host_kernel_min": "6.12"}
-    assert "host_kernel_min" in lane_for("gcpbatch").per_task_kwargs
 
     # Keyless or malformed-unrelated task on omitted sandbox returns ("gcpbatch", {}).
     _mock_admission(
@@ -207,27 +226,117 @@ async def test_omitted_sandbox_enforces_kernel_min_and_group_allows_mixed_floors
         session=AsyncMock(),
     ) == ("gcpbatch", {})
 
-    # Mixed-floor run group passes the router's uniform-plan check via per_task_kwargs.
+
+async def test_mixed_kernel_floor_run_group_launches_each_child_on_its_own_image(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Mixed floors (`6.8`, `6.12`, keyless) admit and boot per-child images."""
     from ge_api.routers.run_groups import _resolve_sandboxes
+    from ge_api.services.run_group_lanes import lane_for
+    from ge_core.bundle import task_reference
+    from ge_core.gcp_batch.testing import Harness, batch_settings
+    from ge_core.ports.runner import RunStatus
 
-    async def fake_group_sandboxes(*_args, **_kwargs):
-        return [("gcpbatch", {"host_kernel_min": "6.12"}), ("gcpbatch", {})]
+    img_6_9 = "projects/p/global/images/family/ge-batch-kernel-6-9"
+    img_6_12 = "projects/p/global/images/family/ge-batch-kernel-6-12"
+    img_6_18 = "projects/p/global/images/family/ge-batch-kernel-6-18"
+    batch_cfg = batch_settings(
+        kernel_boot_images={"6.9": img_6_9, "6.12": img_6_12, "6.18": img_6_18}
+    )
+    harness = Harness(tmp_path / "batch", settings=batch_cfg)
 
-    monkeypatch.setattr(
-        "ge_api.routers.run_groups.resolve_run_group_sandboxes", fake_group_sandboxes
+    async def stage(name: str, toml: str) -> str:
+        """Store a real task bundle in *harness* CAS and return its digest."""
+        task_dir = tmp_path / "bundles" / name
+        task_dir.mkdir(parents=True)
+        (task_dir / "task.toml").write_text(toml, encoding="utf-8")
+        (task_dir / "instruction.md").write_text("hi\n", encoding="utf-8")
+        return (await harness.tree_cas.put_dir_layered(task_dir)).digest
+
+    digest_68 = await stage(
+        "task-68",
+        BASE_TOML + '\n[metadata.ge]\nhost_kernel_min = "6.8"\n',
+    )
+    digest_612 = await stage(
+        "task-612",
+        BASE_TOML + '\n[metadata.ge]\nhost_kernel_min = "6.12"\n',
+    )
+    digest_plain = await stage("task-plain", BASE_TOML)
+
+    def subject(digest: str) -> SimpleNamespace:
+        """Build a `StoredRunSubject`-shaped row pointing at *digest* in CAS."""
+        return SimpleNamespace(
+            task_id=None,
+            org="org",
+            archive_digest=digest,
+            runtime_verifier_environment_mode="separate",
+            runtime_has_explicit_steps=False,
+            runtime_image_references=[],
+        )
+
+    def no_preflight(*_args, **_kwargs):
+        """Bypass external GCP preflight probes while keeping CAS admission real."""
+        return []
+
+    async def empty_map(_session, _references):
+        """Return empty image map when child tasks have no external image refs."""
+        return {}, []
+
+    monkeypatch.setattr("ge_api.services.sandbox.preflight_reasons", no_preflight)
+    monkeypatch.setattr("ge_api.services.sandbox.registry_image_map", empty_map)
+
+    assert "host_kernel_min" in lane_for("gcpbatch").per_task_kwargs
+    api_settings = Settings(gcpbatch=batch_cfg)
+    selection = SandboxSelection(
+        provider="gcpbatch", project_id=batch_cfg.project, region=batch_cfg.region
     )
     plans = await _resolve_sandboxes(
         session=AsyncMock(),
         principal=SimpleNamespace(is_admin=False),
-        services=SimpleNamespace(settings=met, storage=object()),
+        services=SimpleNamespace(settings=api_settings, storage=harness.tree_cas),
         image_publisher=None,
         image_liveness=None,
-        run=SimpleNamespace(sandbox=SELECTION, gateway=None),
+        run=SimpleNamespace(sandbox=selection, gateway=None),
         prepared=SimpleNamespace(
             tasks=[
-                SimpleNamespace(ran=single_task),
-                SimpleNamespace(ran=SimpleNamespace(task_id=None)),
+                SimpleNamespace(ran=subject(digest_68)),
+                SimpleNamespace(ran=subject(digest_612)),
+                SimpleNamespace(ran=subject(digest_plain)),
             ]
         ),
     )
-    assert plans == [("gcpbatch", {"host_kernel_min": "6.12"}), ("gcpbatch", {})]
+    assert plans == [
+        (
+            "gcpbatch",
+            {
+                "project_id": batch_cfg.project,
+                "region": batch_cfg.region,
+                "host_kernel_min": "6.8",
+            },
+        ),
+        (
+            "gcpbatch",
+            {
+                "project_id": batch_cfg.project,
+                "region": batch_cfg.region,
+                "host_kernel_min": "6.12",
+            },
+        ),
+        ("gcpbatch", {"project_id": batch_cfg.project, "region": batch_cfg.region}),
+    ]
+
+    for digest, (env, plan_kwargs) in zip(
+        (digest_68, digest_612, digest_plain), plans, strict=True
+    ):
+        spec = harness.spec(dataset="frontiercs-2")
+        spec.harbor_job_config["tasks"] = [{"path": task_reference(digest)}]
+        spec.environment = env
+        spec.environment_kwargs = dict(plan_kwargs)
+        handle = await harness.launch(spec)
+        assert handle.status is RunStatus.RUNNING
+
+    assert len(harness.batch.requests) == 3
+    assert harness.batch.requests[0].boot_image == img_6_9
+    assert harness.batch.requests[1].boot_image == img_6_12
+    assert harness.batch.requests[2].boot_image == batch_cfg.boot_image

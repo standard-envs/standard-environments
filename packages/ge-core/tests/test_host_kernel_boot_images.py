@@ -59,6 +59,17 @@ def test_invalid_host_kernel_min_raises(bad_value: str) -> None:
         declared_task(f"{BASE_TOML}\n[metadata.ge]\nhost_kernel_min = {bad_value}\n")
 
 
+def test_kernel_boot_images_rejects_duplicate_normalized_keys() -> None:
+    """Equivalent version keys such as `'06.12'` and `'6.12'` fail settings load."""
+    with pytest.raises(ValueError, match="duplicate"):
+        GcpBatchSettings(
+            kernel_boot_images={
+                "06.12": "projects/p/global/images/family/a",
+                "6.12": "projects/p/global/images/family/b",
+            }
+        )
+
+
 def test_kernel_boot_images_uses_numeric_version_ordering() -> None:
     """Int-tuple comparison picks `"6.12"`, never `"6.9"` (unlike string order)."""
     settings = GcpBatchSettings(
