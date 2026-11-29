@@ -29080,7 +29080,6 @@
           "cache_type_kv": {
             "anyOf": [
               {
-                "maxLength": 200,
                 "type": "string"
               },
               {
@@ -29097,7 +29096,6 @@
           "gguf_variant": {
             "anyOf": [
               {
-                "maxLength": 200,
                 "type": "string"
               },
               {
@@ -29109,7 +29107,6 @@
           "gpu_memory_mode": {
             "anyOf": [
               {
-                "maxLength": 200,
                 "type": "string"
               },
               {
@@ -29135,7 +29132,6 @@
           "speculative_type": {
             "anyOf": [
               {
-                "maxLength": 200,
                 "type": "string"
               },
               {
