@@ -235,7 +235,7 @@ export const queries = defineQueries({
       const keys = ctx.keys;
       const rows = zql.trialDisplay.where('state', 'ready').where('projectorVersion', 2).where('scrubVersion', 2).where('trialId', args.trialId).where('artifactPath', args.artifactPath)
         .where(({or, cmp, exists}) => or(cmp('scrubOwnerId', 'IS', null), exists('currentScrubOwner')));
-      return (keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys)) : rows).one();
+      return (keys ? rows.whereExists('keys', /** The trial's key rows the viewer holds. */ held => held.where('key', 'IN', keys)) : rows).one();
     }),
   },
   jobs: {
