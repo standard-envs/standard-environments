@@ -24,5 +24,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Drop the marker; a launch is refused again once a probe finds it over."""
+    """Drop the marker, returning to the code that predates it.
+
+    Review (2026-11-29): a downgrade pairs only with that earlier code, which never
+    read the mark, and production never rolls the schema back (After merge rule 3),
+    so no fail-closed signal is kept past it."""
     op.drop_column("endpoint_models", "copied_over_budget")
