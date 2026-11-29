@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 import httpx
+import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.orm import selectinload
@@ -558,3 +559,21 @@ async def test_a_declared_build_the_server_starts_reporting_keeps_the_certificat
     (listed,) = models.values()
     assert listed["quantization_source"] == "probed"
     assert listed["judge_certified"] is True
+
+
+@pytest.mark.parametrize("model_format", ["safetensors", "mlx"])
+def test_a_marked_model_known_not_to_be_gguf_stays_admissible(
+    model_format: str,
+) -> None:
+    """The mark binds a model not known to be another format, so a non-GGUF model whose
+    server stated a rejected build, with no declaration, is not refused for it."""
+    row = EndpointModel(
+        endpoint_id=uuid4(),
+        model_id="org/Model",
+        display_name="Model",
+        model_format=model_format,
+        quantization_unrecognized=True,
+        rejected_quantization_digest="d" * 64,
+    )
+
+    assert endpoints.model_reproducibility_refusal(row) is None
