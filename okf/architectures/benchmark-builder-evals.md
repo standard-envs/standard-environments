@@ -54,7 +54,7 @@ it has no deletes, archives, publishes, task versions or taken names, so those r
 
 ## The frozen catalog
 
-`snapshot.py` freezes a fixed sample of each current benchmark through the app's reads: rows from
+`snapshot.py` freezes a fixed sample of each current dataset benchmark through the app's reads: rows from
 `search_catalog`, taxonomy matches from `taxonomy_match`, admission from `admitted_by_columns`, text
 from the files `read_task` opens, and each task's metadata document and grep text. The grep text comes
 from the column's own expression over the document. The world runs grep patterns in Python's `re`
@@ -63,6 +63,8 @@ own engine's words. Every `read_task` needs its text and a task bundle is capped
 file holds a sample, not the catalog: benchmark counts are the sample's, and a task outside it reads as
 not public. Five task names such as `world227-sk-task06-ad8e3628` end in an `-sk-` run that meets the title beside it in SQLite's records; the import's credential scan passes it because a token shape does not start right after a `-` (`okf/architectures/run-submission.md`), so `se.toml` has no `[scan] allow`. The file sits in the content store behind `snapshot.cas.toml`, which import turns into
 `environment/world/snapshot/`. This `snapshot.py` is loaded by path, not as the bare name `snapshot`.
+
+It samples dataset publications only, so the frozen world holds no published Community benchmark and its `search_benchmarks` answers an empty `community` list, which `test_benchmark_builder_eval_world.py` checks against the app.
 
 ## The grade
 

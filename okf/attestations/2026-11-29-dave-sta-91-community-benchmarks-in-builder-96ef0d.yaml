@@ -25,3 +25,52 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because docs_seed/tasks.json changed: one sentence group in the Build with agent paragraph. Searched the note for tasks.json and the guide format; the guide's structure, ids and blocks did not change. The note was not re-read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-91-community-benchmarks-in-builder"
+  at: "2026-11-29T20:07:28.584122Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because comments changed in routers/tasks.py (text search lookup) and dataset_filters.py (with_text_counts). Grepped each note for index, private member, non-public and public-task claims; none describe what the index holds. Not re-read otherwise."
+  details: "Comment-only edits: the index now also holds published Community members."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-91-community-benchmarks-in-builder"
+  at: "2026-11-29T20:07:28.584122Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because comments changed in routers/tasks.py (text search lookup) and dataset_filters.py (with_text_counts). Grepped each note for index, private member, non-public and public-task claims; none describe what the index holds. Not re-read otherwise."
+  details: "Comment-only edits: the index now also holds published Community members."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-91-community-benchmarks-in-builder"
+  at: "2026-11-29T20:07:28.584122Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because comments changed in routers/tasks.py (text search lookup) and dataset_filters.py (with_text_counts). Grepped each note for index, private member, non-public and public-task claims; none describe what the index holds. Not re-read otherwise."
+  details: "Comment-only edits: the index now also holds published Community members."
+- note: "okf/research/catalog-search-bakeoff-2026-11-09.md"
+  by: "claude/sta-91-community-benchmarks-in-builder"
+  at: "2026-11-29T20:07:28.584122Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because comments changed in routers/tasks.py (text search lookup) and dataset_filters.py (with_text_counts). Grepped each note for index, private member, non-public and public-task claims; none describe what the index holds. Not re-read otherwise."
+  details: "Comment-only edits: the index now also holds published Community members."
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "claude/sta-91-community-benchmarks-in-builder"
+  at: "2026-11-29T20:07:29.624760Z"
+  kind: reread
+  status: pass
+  method: "Read The frozen catalog against snapshot.sampled (dataset publications only) and world/catalog.search_benchmarks (empty community list); test_benchmark_builder_eval_world.py covers both."
+  details: "Snapshot samples dataset publications only; the world answers an empty community list."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-91-community-benchmarks-in-builder"
+  at: "2026-11-29T20:07:30.685076Z"
+  kind: reread
+  status: pass
+  method: "Re-read the search_benchmarks row, catalog search paragraph and Rules users see against benchmark_builder_tools._community/_counted/_stale, and What it holds against catalog_search_build.task_rows and CatalogIndex.page."
+  details: "Review fixes: per-label Community counts on the first page, null matches when unfiltered, same-name labels summed on both paths, admitted successors only, public-only dataset membership, superseded members left out."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/sta-91-community-benchmarks-in-builder"
+  at: "2026-11-29T20:07:30.685076Z"
+  kind: reread
+  status: pass
+  method: "Re-read the search_benchmarks row, catalog search paragraph and Rules users see against benchmark_builder_tools._community/_counted/_stale, and What it holds against catalog_search_build.task_rows and CatalogIndex.page."
+  details: "Review fixes: per-label Community counts on the first page, null matches when unfiltered, same-name labels summed on both paths, admitted successors only, public-only dataset membership, superseded members left out."

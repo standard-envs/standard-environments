@@ -38,6 +38,9 @@ private (STA-91, 2026-11-29; RandomBench's 362 members that day). Such a member 
 `flag:community` instead of `flag:published` and the benchmark's facet under `<name> (Community)`,
 and it adds nothing to `bench`. The Benchmarks page requires `flag:published`, so it counts no
 member and `/datasets` still lists no Community benchmark; builder task searches take either flag.
+Only a public task carries a dataset's membership, so a private dataset member a Community
+benchmark holds is indexed for that benchmark alone. `CatalogIndex.page` sums counts by name,
+because same-named Community benchmarks of different owners share one label, as on the SQL path.
 The task list's lookup reads no flag, so it gets a member's ID from the index; its own `visible_to`
 condition still applies, and that already admits a published member for every signed-in account.
 Any other private task stays in Postgres: production has 1,055, from one contributor, and none is

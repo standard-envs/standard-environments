@@ -237,31 +237,21 @@ def _members(filters: CatalogFilters) -> sa.Select[tuple[UUID, str]]:
         if filters.benchmarks
         else (sa.true(), sa.true())
     )
-    published = (
-        sa.select(Task.task_id, Publication.name.label("benchmark"))
-        .join(
-            Membership,
-            sa.and_(
-                Membership.task_id == Task.task_id,
-                Membership.task_digest == Task.digest,
-            ),
+    # The memberships are unioned first, so each task condition runs once.
+    both = sa.union_all(
+        sa.select(
+            Membership.task_id,
+            Membership.task_digest.label("digest"),
+            Publication.name.label("benchmark"),
+            sa.true().label("published"),
         )
         .join(Publication, Publication.dataset_id == Membership.dataset_id)
-        .where(
-            Task.visibility == TaskVisibility.BENCHMARK,
-            Publication.dataset_id.in_(current_publication_ids()),
-            named[0],
-            *conditions,
-        )
-    )
-    shared = (
-        sa.select(Task.task_id, community.label("benchmark"))
-        .join(
-            CustomBenchmarkTask,
-            sa.and_(
-                CustomBenchmarkTask.task_id == Task.task_id,
-                CustomBenchmarkTask.task_digest == Task.digest,
-            ),
+        .where(Publication.dataset_id.in_(current_publication_ids()), named[0]),
+        sa.select(
+            CustomBenchmarkTask.task_id,
+            CustomBenchmarkTask.task_digest,
+            community,
+            sa.false(),
         )
         .join(
             CustomBenchmark,
@@ -269,16 +259,22 @@ def _members(filters: CatalogFilters) -> sa.Select[tuple[UUID, str]]:
         )
         .where(
             public_benchmark(),
-            ~unapproved_origin(Task.task_id),
+            ~unapproved_origin(CustomBenchmarkTask.task_id),
             named[1],
+        ),
+    ).subquery()
+    return (
+        sa.select(Task.task_id, both.c.benchmark)
+        .join(
+            both,
+            sa.and_(both.c.task_id == Task.task_id, both.c.digest == Task.digest),
+        )
+        .where(
+            sa.or_(~both.c.published, Task.visibility == TaskVisibility.BENCHMARK),
             *conditions,
         )
-    )
-    both = sa.union_all(published, shared).subquery()
-    return (
-        sa.select(both.c.task_id, both.c.benchmark)
-        .distinct(both.c.task_id)
-        .order_by(both.c.task_id, both.c.benchmark)
+        .distinct(Task.task_id)
+        .order_by(Task.task_id, both.c.benchmark)
     )
 
 

@@ -27,7 +27,7 @@ from test_benchmark_builder_tools import (
     _turn,
 )
 from test_dataset_reads_api import _classify, _digest
-from test_task_catalog_search import describe
+from test_task_catalog_search import community, describe
 
 from ge_api.db.tables import CanonicalDatasetPublication as Publication
 from ge_api.db.tables import CanonicalDatasetTask, Dataset
@@ -138,6 +138,19 @@ async def _worlds(session, storage, tmp_path, **overrides: Any):
     await snapshot.freeze(session, storage, path, per_benchmark=100, seed="freeze")
     world = catalog.World(path, _config(str(chat.session_id), **overrides))
     return rows, chat, world
+
+
+async def test_a_published_community_benchmark_stays_out_of_the_snapshot(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """The frozen world holds dataset benchmarks only, so a Community one is skipped."""
+    await community(session, 2)
+    await session.flush()
+    _, _, world = await _worlds(session, bundle_storage, tmp_path)
+
+    names = {row["name"] for row in world.db.execute("select name from tasks")}
+
+    assert names and not any(name.startswith("fork-") for name in names)
 
 
 async def _app(tools: BuilderTools, operation: str, args: dict[str, Any]) -> Any:

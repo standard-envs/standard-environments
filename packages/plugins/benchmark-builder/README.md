@@ -1,7 +1,8 @@
 # Benchmark builder
 
 A conversational GE plugin, not a Harbor task. It interviews a user about what they want to
-measure, picks tasks from the public catalog, and once they confirm the list builds a private
+measure, picks tasks from the public catalog and published Community benchmarks, and once they
+confirm the list builds a private
 custom benchmark of forks. It never launches anything. Admins choose the harness, model and credential in
 Settings → Plugins.
 

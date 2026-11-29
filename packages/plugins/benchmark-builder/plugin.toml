@@ -1,7 +1,7 @@
 name = "benchmark-builder"
 title = "Benchmark builder"
 version = "0.2.0"
-description = "Interview a user about what they want to measure, pick tasks from the public catalog, and build a private custom benchmark."
+description = "Interview a user about what they want to measure, pick tasks from the public catalog and published Community benchmarks, and build a private custom benchmark."
 conversational = true
 agent_timeout_sec = 3600
 
@@ -18,9 +18,12 @@ operations = [
   "chat_state",
 ]
 tool_description = """\
-Find public catalog tasks and build a private custom benchmark. \
+Find public catalog tasks and published Community benchmark members, and build \
+a private custom benchmark. \
 taxonomy returns the keys the filters and a benchmark's fields take. \
-search_benchmarks takes q, domains, capabilities and offset. \
+search_benchmarks takes q, domains, capabilities and offset; its first page \
+also lists matching Community benchmarks under community, each named \
+<name> (Community), which benchmarks takes like any other. \
 search_tasks also takes environments, benchmarks, max_agent_timeout_sec, \
 max_cpus, max_memory_mb, max_gpus, max_mcp_servers, max_instruction_bytes, \
 no_required_keys, include_not_runnable and seed; it returns one page, a \

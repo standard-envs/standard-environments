@@ -304,11 +304,13 @@ class CatalogIndex:
         docs, datasets = docs[first], datasets[first]
         counts = np.bincount(datasets, minlength=len(self._dataset_names))
         order = self._in_order(docs, seed)[offset : offset + limit]
+        # Community names are unique per owner only, so one label may span positions.
+        by_name: dict[str, int] = {}
+        for position in np.flatnonzero(counts):
+            name = self._dataset_names[position]
+            by_name[name] = by_name.get(name, 0) + int(counts[position])
         return (
-            {
-                self._dataset_names[position]: int(counts[position])
-                for position in np.flatnonzero(counts)
-            },
+            by_name,
             {
                 UUID(bytes=self._task_ids[docs[position]].tobytes()): (
                     self._dataset_names[datasets[position]]

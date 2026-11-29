@@ -259,7 +259,7 @@ async def test_search_benchmarks_lists_published_community_benchmarks(
         "name": "RandomBench (Community)",
         "description": "Picks sampled for RandomBench",
         "task_count": 2,
-        "matching_task_count": 2,
+        "matching_task_count": None,
     }
     assert every["community"] == [listed]
     assert words["community"] == [{**listed, "matching_task_count": 1}]
@@ -278,6 +278,67 @@ async def test_search_benchmarks_finds_a_community_benchmark_by_its_text(
 
     assert [row["name"] for row in found["community"]] == ["RandomBench (Community)"]
     assert found["community"][0]["matching_task_count"] == 0
+
+
+async def test_a_member_of_two_community_benchmarks_counts_in_each(
+    session, users, index_catalog
+) -> None:
+    """Each benchmark counts its own members, though search gives a task one home."""
+    shared = await community(session, 2, name="Alpha")
+    await community(session, 0, name="Beta")
+    beta = await session.scalar(
+        sa.select(CustomBenchmark.benchmark_id).where(CustomBenchmark.name == "Beta")
+    )
+    for ordinal, task in enumerate(shared):
+        session.add(
+            CustomBenchmarkTask(
+                benchmark_id=beta,
+                ordinal=ordinal,
+                task_id=task.task_id,
+                task_digest=task.digest,
+            )
+        )
+    await session.flush()
+    await index_catalog(session)
+
+    found = await _tools(session).call("search_benchmarks", {"q": "fork"})
+
+    assert [
+        (row["name"], row["task_count"], row["matching_task_count"])
+        for row in found["community"]
+    ] == [("Alpha (Community)", 2, 2), ("Beta (Community)", 2, 2)]
+
+
+async def test_community_benchmarks_come_on_the_first_page_only(session, users) -> None:
+    """A later page of datasets does not repeat them."""
+    await community(session, 1)
+    await session.flush()
+
+    later = await _tools(session).call("search_benchmarks", {"offset": 20})
+
+    assert later["community"] == []
+
+
+async def test_same_named_community_benchmarks_are_listed_once(
+    session, users, index_catalog
+) -> None:
+    """Names are unique per owner only, so two owners' benchmarks share a label."""
+    await community(session, 2, seed="c")
+    await community(session, 1, seed="d", owner=OWNER.user_id)
+    await session.flush()
+    await index_catalog(session)
+
+    found = await _tools(session).call("search_benchmarks", {})
+
+    assert found["community"] == [
+        {
+            "name": "RandomBench (Community)",
+            "description": "Picks sampled for RandomBench\n\n"
+            "Picks sampled for RandomBench",
+            "task_count": 3,
+            "matching_task_count": None,
+        }
+    ]
 
 
 async def test_read_task_marks_its_text_untrusted(session, users) -> None:
@@ -1827,6 +1888,24 @@ async def test_a_superseded_pick_comes_back_stale_naming_its_successor(
     stale = built["stale"][str(parents[0].task_id)]
     assert stale["successor_id"] == str(parents[2].task_id)
     assert stale["successor"] == parents[2].qualified_name
+
+
+async def test_a_stale_pick_names_no_successor_the_catalog_refuses(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A private successor, such as a Community member's private edit, is not named."""
+    parents = await _parents(session, bundle_storage, tmp_path, 3)
+    chat = await _chat(session)
+    tools, list_id = await _replied(session, bundle_storage, chat, parents[:2])
+    parents[0].superseded_by_task_id = parents[2].task_id
+    parents[2].provenance = TaskProvenance.CONTRIBUTED
+    parents[2].visibility = TaskVisibility.PRIVATE
+    await session.flush()
+
+    built = await tools.call("build_benchmark", {"list_id": list_id})
+
+    stale = built["stale"][str(parents[0].task_id)]
+    assert (stale["successor_id"], stale["successor"]) == (None, None)
 
 
 async def _named_like(session, storage, tmp_path, task: Task, org: str) -> Task:

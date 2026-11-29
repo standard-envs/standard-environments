@@ -87,11 +87,11 @@ PUBLISHED_STATE = {"visibility": "public", "published_by": CURATOR}
 
 
 async def community(
-    session, tasks: int, *, name="RandomBench", seed="c", **state
+    session, tasks: int, *, name="RandomBench", seed="c", owner=CURATOR, **state
 ) -> list[Task]:
     """A Community benchmark of private forks, published unless *state* says not."""
     benchmark = CustomBenchmark(
-        owner_id=CURATOR,
+        owner_id=owner,
         name=name,
         description=f"Picks sampled for {name}",
         domain_keys=["software_computing"],

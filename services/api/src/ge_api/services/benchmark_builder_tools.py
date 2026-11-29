@@ -434,48 +434,61 @@ class BuilderTools:
         }
 
     async def _community(self, args: dict[str, Any]) -> list[dict[str, Any]]:
-        """Each live published Community benchmark that holds the words or a matching
-        member, under its label, counting members as `search_tasks` would."""
-        rows = (
-            await self.db.execute(
-                sa.select(CustomBenchmark.name, CustomBenchmark.description)
-                .where(public_benchmark())
-                .order_by(CustomBenchmark.name)
-            )
-        ).all()
-        if not rows:
+        """Each live published Community label holding the words or a matching member,
+        on the first page only; a label spans same-named benchmarks of other owners."""
+        if args.get("offset", 0):
             return []
-        labels = tuple(name + COMMUNITY_SUFFIX for name, _ in rows)
+        rows = await self.db.execute(
+            sa.select(CustomBenchmark.name, CustomBenchmark.description)
+            .where(public_benchmark())
+            .order_by(CustomBenchmark.name)
+        )
+        described: dict[str, list[str]] = {}
+        for name, description in rows.tuples():
+            described.setdefault(name + COMMUNITY_SUFFIX, []).append(description or "")
         q = args.get("q", "").strip()
         domains = _strings(args.get("domains"))
         capabilities = _strings(args.get("capabilities"))
-        members, matching = [
-            (
-                await search_catalog(self.db, filters, seed="", limit=0, offset=0)
-            ).by_benchmark
-            for filters in (
-                CatalogFilters(benchmarks=labels, include_not_runnable=True),
-                CatalogFilters(
-                    q=q, domains=domains, capabilities=capabilities, benchmarks=labels
-                ),
-            )
-        ]
         found = []
-        for label, (name, description) in zip(labels, rows, strict=True):
-            text = f"{name}\n{description}".lower()
+        for label, descriptions in described.items():
+            # One label at a time: a task in two benchmarks counts under one only.
+            matching = (
+                await self._counted(
+                    CatalogFilters(
+                        q=q,
+                        domains=domains,
+                        capabilities=capabilities,
+                        benchmarks=(label,),
+                    ),
+                    label,
+                )
+                if q or domains or capabilities
+                else None
+            )
+            text = "\n".join([label, *descriptions]).lower()
             named = not (domains or capabilities) and all(
                 word in text for word in q.lower().split()
             )
-            if matching.get(label) or named:
+            if matching or named:
                 found.append(
                     {
                         "name": label,
-                        "description": description,
-                        "task_count": members.get(label, 0),
-                        "matching_task_count": matching.get(label, 0),
+                        "description": "\n\n".join(filter(None, descriptions)) or None,
+                        "task_count": await self._counted(
+                            CatalogFilters(
+                                benchmarks=(label,), include_not_runnable=True
+                            ),
+                            label,
+                        ),
+                        "matching_task_count": matching,
                     }
                 )
         return found
+
+    async def _counted(self, filters: CatalogFilters, label: str) -> int:
+        """How many tasks *filters* finds under *label*."""
+        page = await search_catalog(self.db, filters, seed="", limit=0, offset=0)
+        return page.by_benchmark.get(label, 0)
 
     async def search_tasks(self, args: dict[str, Any]) -> dict[str, Any]:
         """One page of matching public tasks, in an order the session's seed fixes."""
@@ -720,8 +733,8 @@ class BuilderTools:
         }
 
     async def _stale(self, task_ids: list[UUID]) -> dict[str, dict[str, Any]]:
-        """Picks that left the catalog, each naming the version at the end of its chain,
-        the only one a list accepts; `union` ends the walk on a corrupt cycle."""
+        """Picks that left the catalog, each naming the version at the end of its chain
+        when the catalog admits it; `union` ends the walk on a corrupt cycle."""
         chain = (
             sa.select(
                 Task.task_id.label("pick"), Task.superseded_by_task_id.label("next")
@@ -744,7 +757,9 @@ class BuilderTools:
             .join(successor, successor.task_id == chain.c.next)
             .where(successor.superseded_by_task_id.is_(None))
         )
-        replaced = {row.pick: row for row in rows}
+        ends = rows.all()
+        admitted = await catalog_tasks(self.db, [row.successor_id for row in ends])
+        replaced = {row.pick: row for row in ends if row.successor_id in admitted}
         return {
             str(task_id): {
                 "status": "stale",

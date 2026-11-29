@@ -80,7 +80,10 @@ def task_rows() -> sa.Select[Any]:
                 Task.digest == Membership.task_digest,
             ),
         )
-        .where(Membership.dataset_id.in_(current_publication_ids()))
+        .where(
+            Membership.dataset_id.in_(current_publication_ids()),
+            Task.visibility == TaskVisibility.BENCHMARK,
+        )
         .group_by(Membership.task_id)
         .subquery()
     )

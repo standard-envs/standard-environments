@@ -90,8 +90,14 @@ create table meta(key text primary key, value text not null);
 
 
 async def sampled(session: AsyncSession, per_benchmark: int, seed: str) -> list[UUID]:
-    """A fixed sample of each current benchmark, chosen by a hash of the id and *seed*."""
-    hits = _members(CatalogFilters(include_not_runnable=True)).subquery()
+    """A fixed sample of each current dataset benchmark, chosen by a hash of the id and
+    *seed*; the frozen world holds no Community benchmark."""
+    names = tuple(
+        await session.scalars(sa.select(Publication.name).where(Publication.dataset_id.in_(current_publication_ids())))
+    )
+    if not names:
+        return []
+    hits = _members(CatalogFilters(include_not_runnable=True, benchmarks=names)).subquery()
     rank = sa.func.md5(sa.func.concat(sa.cast(hits.c.task_id, sa.Text), seed))
     position = sa.func.row_number().over(partition_by=hits.c.benchmark, order_by=rank)
     numbered = sa.select(hits.c.task_id, position.label("position")).subquery()
