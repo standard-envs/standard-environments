@@ -593,22 +593,89 @@ async def test_a_mostly_dropped_refresh_keeps_serving_the_last_good_catalog() ->
     assert len(second.models) == 20
 
 
-def _deeply_nested(payload: dict) -> None:
+def _nested(depth: int) -> object:
+    """A catalog value nested *depth* objects deep."""
     nested: object = "leaf"
-    for _ in range(40):
+    for _ in range(depth):
         nested = {"benchmark": nested}
-    payload["data"][0]["benchmarks"] = nested
+    return nested
 
 
-def _oversized_ignored_string(payload: dict) -> None:
-    payload["data"][0]["knowledge_cutoff"] = "x" * 16_385
+def _set(row_key: str, value: object):
+    """A mutation that sets the first row's *row_key* to *value*."""
+
+    def mutate(payload: dict) -> None:
+        """Set the key on the first row."""
+        payload["data"][0][row_key] = value
+
+    mutate.__name__ = f"set_{row_key}"
+    return mutate
 
 
-@pytest.mark.parametrize("mutate", [_deeply_nested, _oversized_ignored_string])
-async def test_structural_bounds_still_trip_on_ignored_extras(mutate) -> None:
+def _set_in(row_key: str, inner: str, value: object):
+    """A mutation that sets *inner* inside the first row's *row_key*."""
+
+    def mutate(payload: dict) -> None:
+        """Set the inner key on the first row."""
+        payload["data"][0][row_key][inner] = value
+
+    mutate.__name__ = f"set_{row_key}_{inner}"
+    return mutate
+
+
+_PAST_THE_OLD_BOUND = [
+    pytest.param(_set("name", "n" * 301), id="name-301"),
+    pytest.param(_set("description", "d" * 16_385), id="description-16385"),
+    pytest.param(_set("context_length", 100_000_001), id="context-over-100m"),
+    pytest.param(_set("canonical_slug", "s" * 4097), id="canonical-slug-4097"),
+    pytest.param(_set("hugging_face_id", "h" * 4097), id="hugging-face-id-4097"),
+    pytest.param(_set("expiration_date", "e" * 4097), id="expiration-date-4097"),
+    pytest.param(_set_in("architecture", "tokenizer", "t" * 4097), id="tokenizer-4097"),
+    pytest.param(_set("supported_parameters", ["p" * 4097]), id="parameter-4097"),
+    pytest.param(_set("knowledge_cutoff", "x" * 16_385), id="ignored-string-16385"),
+    pytest.param(_set("benchmarks", {"k" * 4097: "v"}), id="ignored-key-4097"),
+    pytest.param(_set("benchmarks", _nested(40)), id="ignored-depth-40"),
+]
+
+
+@pytest.mark.parametrize("mutate", _PAST_THE_OLD_BOUND)
+async def test_a_value_past_each_old_length_bound_still_lists(mutate) -> None:
+    """No undated cap (Code rule 12): one past each old bound, the row lists."""
     module = _gateway_module()
+    payload = _evolved_payload()
+    mutate(payload)
+    expected = payload["data"][0]
 
-    catalog = await _list_models(_mutate(mutate))
+    catalog = await _list_models(json.dumps(payload).encode())
+
+    assert catalog.freshness is module.CatalogFreshness.FRESH
+    listed = {model.provider_model_id: model for model in catalog.models}
+    assert expected["id"] in listed
+    assert listed[expected["id"]].display_name == expected["name"]
+    assert listed[expected["id"]].context_length == expected["context_length"]
+
+
+async def test_a_201_character_id_is_left_to_the_reviewed_routing_shape() -> None:
+    """The envelope states no id length; the reviewed shape skips the row alone."""
+    module = _gateway_module()
+    payload = _evolved_payload()
+    payload["data"][0]["id"] = "example/" + "i" * 193
+
+    catalog = await _list_models(json.dumps(payload).encode())
+
+    assert catalog.freshness is module.CatalogFreshness.FRESH
+    listed = {model.provider_model_id for model in catalog.models}
+    assert "example/reasoner-mini" in listed
+    assert payload["data"][0]["id"] not in listed
+
+
+async def test_a_body_nested_past_the_recursion_limit_fails_closed() -> None:
+    """Depth is no cap, but the parser's own recursion limit is a real one: a body
+    nested past it is an invalid response, not a crash."""
+    module = _gateway_module()
+    body = b'{"data": [], "x": ' + b"[" * 200_000 + b"]" * 200_000 + b"}"
+
+    catalog = await _list_models(body)
 
     assert catalog.reason is module.CatalogUnavailableReason.INVALID_RESPONSE
     assert catalog.models == ()

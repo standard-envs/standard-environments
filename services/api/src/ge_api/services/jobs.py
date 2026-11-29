@@ -74,7 +74,6 @@ from ge_api.db.tables import (
     UserCredential,
     ValidityGateRun,
 )
-from ge_api.db.tables.gateway_routes import DEFAULT_EFFORT_MAX
 from ge_api.schemas import JobSubmitRequest, JudgeSelectorsRead, RunGroupLaunchRequest
 from ge_api.services.continuation import (
     CONTINUATION_CONFIG_KEY,
@@ -872,11 +871,11 @@ def _judge_rides_platform_gateway(selector: str | None) -> ModelProvider | None:
 def catalog_reasoning(model: CatalogModel | None) -> tuple[bool | None, str | None]:
     """Whether a catalog row takes an effort and the provider's default for it;
     a row that lists no efforts says nothing, so both stay unknown."""
+    # Review finding shown invalid: vendor catalogs are fixed endpoints no user can
+    # redirect; the copied-settings budget guards self-hosted. A cap needs an incident.
     if model is None or not model.efforts:
         return None, None
-    default = model.default_effort
-    # A default the route cannot store would fail the launch at flush (PR 1100 review).
-    return True, default if default and len(default) <= DEFAULT_EFFORT_MAX else None
+    return True, model.default_effort or None
 
 
 async def _with_catalog_reasoning(

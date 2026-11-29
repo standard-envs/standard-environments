@@ -12,8 +12,12 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
-from ge_core.models.load_settings import LoadSettingValues, reported_load_settings
-from ge_core.models.self_hosted import ServerKind
+from ge_core.models.load_settings import (
+    LoadSettingValues,
+    over_copied_budget,
+    reported_load_settings,
+)
+from ge_core.models.self_hosted import MODEL_ID_MAX_BYTES, ServerKind
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 
 __all__ = [
@@ -31,6 +35,8 @@ __all__ = [
     "probe_endpoint",
 ]
 
+#: Headless review (2026-11-28): with no bound, a user-run server streaming forever or
+#: a gzip bomb fills the API process's memory in probe_now.
 _MAX_BODY = 2 * 1024 * 1024
 #: Each probe read's bound, and the whole bound of a snapshot read as quick.
 PROBE_TIMEOUT_SECONDS = 10.0
@@ -200,10 +206,29 @@ def _model_ids_unique(models: list[ProbedModel]) -> tuple[ProbedModel, ...]:
     return tuple(models[:_MAX_MODELS])
 
 
+def _within_copy_budget(model: ProbedModel) -> ProbedModel:
+    """*model*, with the facts a route copies cleared when over budget (no tiers is
+    `()`); `quantization`, a reviewed GGUF name, is never counted or cleared."""
+    if not over_copied_budget(
+        model.load_settings,
+        model.reasoning_style,
+        model.efforts,
+        model.default_effort,
+    ):
+        return model
+    return replace(
+        model,
+        load_settings=None,
+        reasoning_style=None,
+        efforts=(),
+        default_effort=None,
+    )
+
+
 def _clean_id(value: object) -> str | None:
     if not isinstance(value, str) or not value or not value.isascii():
         return None
-    return value if len(value) <= 500 else None
+    return value if len(value) <= MODEL_ID_MAX_BYTES else None  # ASCII: bytes = chars
 
 
 def _positive_int(value: object, *, maximum: int) -> int | None:
@@ -212,15 +237,18 @@ def _positive_int(value: object, *, maximum: int) -> int | None:
     return None
 
 
+#: Codex security review (2026-11-28): a server could return ~2 MiB names and
+#: builds, kept in endpoint_models across create → refresh → revoke.
+_MAX_REPORTED_TEXT = 100
+
+
 def _short_ascii(value: object, *, lower: bool = False) -> str | None:
     if not isinstance(value, str) or not value.isascii():
         return None
     value = value.strip()
-    if (
-        not value
-        or len(value) > 100
-        or any(ord(character) < 32 or ord(character) == 127 for character in value)
-    ):
+    if not value or len(value) > _MAX_REPORTED_TEXT:
+        return None
+    if any(ord(char) < 32 or ord(char) == 127 for char in value):
         return None
     return value.lower() if lower else value
 
@@ -614,7 +642,9 @@ async def probe_endpoint(
                     pass
             dialect = await call("POST", "/v1/messages", {})
             anthropic = dialect.status_code in (400, 422)
-            return ProbeResult(kind, models, anthropic)
+            return ProbeResult(
+                kind, tuple(_within_copy_budget(model) for model in models), anthropic
+            )
     except _Failure as failure:
         return ProbeResult(None, (), False, failure.reason)
     except httpx.TimeoutException:

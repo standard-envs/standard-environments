@@ -61,6 +61,7 @@ from ge_core.models.load_settings import (
     LOAD_SETTINGS,
     LoadSettingValues,
     describe_load_setting,
+    over_copied_budget,
 )
 from ge_core.models.model_shapes import is_self_hosted_alias
 from ge_core.models.sampling import (
@@ -1869,6 +1870,37 @@ async def _register_sampling(
         )
 
 
+def _alias_facts(
+    name: str, model: EndpointModel, endpoint: ModelEndpoint
+) -> SelfHostedAliasFacts:
+    """A route's copy of *model*: a row saved under the old 32,768-character cap can
+    hold ~128 KiB, so one over the copied budget copies no settings or default."""
+    over = over_copied_budget(
+        model.load_settings,
+        model.reasoning_style,
+        model.reasoning_efforts,
+        model.default_reasoning_effort,
+    )
+    return SelfHostedAliasFacts(
+        alias=name,
+        model_id=model.model_id,
+        endpoint_id=endpoint.endpoint_id,
+        endpoint_label=endpoint.label,
+        judge_certified=model.judge_certified_at is not None,
+        quantization=model.effective_quantization,
+        requires_quantization=model_reproducibility_refusal(model) is not None,
+        supports_reasoning=model.supports_reasoning,
+        default_reasoning_effort=None if over else model.default_reasoning_effort,
+        sampling=model.run_sampling,
+        context_length=model.context_length,
+        load_settings={} if over else model.load_settings,
+        parallel_slots=model.parallel_slots,
+        loaded=model.loaded,
+        lane_bearing=endpoint.server_kind in LANE_BEARING_SERVER_KINDS,
+        worker_loadable=endpoint.server_kind is ServerKind.UNSLOTH_STUDIO,
+    )
+
+
 async def owned_alias_facts(
     session: AsyncSession,
     *,
@@ -1919,24 +1951,7 @@ async def owned_alias_facts(
     now = datetime.now(UTC)
     # Keyed by the name asked for: a frozen route may name a row's legacy alias.
     return {
-        name: SelfHostedAliasFacts(
-            alias=name,
-            model_id=model.model_id,
-            endpoint_id=endpoint.endpoint_id,
-            endpoint_label=endpoint.label,
-            judge_certified=model.judge_certified_at is not None,
-            quantization=model.effective_quantization,
-            requires_quantization=model_reproducibility_refusal(model) is not None,
-            supports_reasoning=model.supports_reasoning,
-            default_reasoning_effort=model.default_reasoning_effort,
-            sampling=model.run_sampling,
-            context_length=model.context_length,
-            load_settings=model.load_settings,
-            parallel_slots=model.parallel_slots,
-            loaded=model.loaded,
-            lane_bearing=endpoint.server_kind in LANE_BEARING_SERVER_KINDS,
-            worker_loadable=endpoint.server_kind is ServerKind.UNSLOTH_STUDIO,
-        )
+        name: _alias_facts(name, model, endpoint)
         for model, endpoint in rows.all()
         if not require_live or endpoint_is_live(endpoint, now)
         for name in _deployment_names(model)

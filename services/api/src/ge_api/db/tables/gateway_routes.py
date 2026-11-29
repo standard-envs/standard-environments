@@ -18,17 +18,13 @@ from ge_api.db.gateway_routes_sql import render_funding_route_check
 from ge_api.db.load_setting_columns import read_load_settings, write_load_settings
 from ge_api.db.sampling_columns import read_sampling, write_sampling
 from ge_core.models.credential import CredentialProvider
-from ge_core.models.load_settings import MAX_ARGUMENT_CHARACTERS, LoadSettingValues
+from ge_core.models.load_settings import LoadSettingValues
 from ge_core.models.sampling import SamplingValues
 from ge_core.ports.gateway_route import GatewayProtocol
 from ge_core.run_plugins import DEFAULT_ROLE, role_route_id
 
 if TYPE_CHECKING:
     from ge_api.db.tables.jobs import JobSubmission
-
-
-#: The longest provider default effort a route stores (its check constraint).
-DEFAULT_EFFORT_MAX = 100
 
 
 class JobGatewayRoute(Base):
@@ -54,40 +50,34 @@ class JobGatewayRoute(Base):
             name="judge_model_bounded",
         ),
         sa.CheckConstraint(
-            "model_quantization IS NULL OR "
-            "length(model_quantization) BETWEEN 1 AND 100",
-            name="model_quantization_bounded",
+            "model_quantization IS NULL OR length(model_quantization) > 0",
+            name="model_quantization_not_empty",
         ),
         sa.CheckConstraint(
-            "judge_model_quantization IS NULL OR "
-            "length(judge_model_quantization) BETWEEN 1 AND 100",
-            name="judge_model_quantization_bounded",
+            "judge_model_quantization IS NULL OR length(judge_model_quantization) > 0",
+            name="judge_model_quantization_not_empty",
         ),
         sa.CheckConstraint(
             "model_default_reasoning_effort IS NULL OR "
-            "length(model_default_reasoning_effort) "
-            f"BETWEEN 1 AND {DEFAULT_EFFORT_MAX}",
-            name="model_default_reasoning_effort_bounded",
+            "length(model_default_reasoning_effort) > 0",
+            name="model_default_reasoning_effort_not_empty",
         ),
         sa.CheckConstraint(
             "(model_sampling_reasoning IS NULL OR "
-            "length(model_sampling_reasoning) BETWEEN 1 AND 100) AND "
+            "length(model_sampling_reasoning) > 0) AND "
             "(judge_model_sampling_reasoning IS NULL OR "
-            "length(judge_model_sampling_reasoning) BETWEEN 1 AND 100)",
-            name="sampling_reasoning_bounded",
+            "length(judge_model_sampling_reasoning) > 0)",
+            name="sampling_reasoning_not_empty",
         ),
         sa.CheckConstraint(
             "(model_load_cache_type_kv IS NULL OR "
-            "length(model_load_cache_type_kv) BETWEEN 1 AND 100) AND "
+            "length(model_load_cache_type_kv) > 0) AND "
             "(model_load_speculative_type IS NULL OR "
-            "length(model_load_speculative_type) BETWEEN 1 AND 100) AND "
+            "length(model_load_speculative_type) > 0) AND "
             "(model_load_gpu_memory_mode IS NULL OR "
-            "length(model_load_gpu_memory_mode) BETWEEN 1 AND 100) AND "
-            "(model_load_llama_extra_args IS NULL OR "
-            "length(array_to_string(model_load_llama_extra_args, '')) <= "
-            f"{MAX_ARGUMENT_CHARACTERS}) AND "
+            "length(model_load_gpu_memory_mode) > 0) AND "
             "(model_parallel_slots IS NULL OR model_parallel_slots > 0)",
-            name="model_load_settings_bounded",
+            name="model_load_settings_valid",
         ),
         sa.CheckConstraint(
             "protocol IN ('openai_compatible', 'anthropic_compatible')",

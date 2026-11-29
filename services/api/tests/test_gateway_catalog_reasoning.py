@@ -119,9 +119,8 @@ def test_a_row_without_efforts_says_nothing_about_reasoning() -> None:
     assert catalog_reasoning(None) == (None, None)
 
 
-def test_a_default_longer_than_the_route_column_is_not_frozen() -> None:
-    """Codex review (PR 1100): a provider default over the route's 100-character
-    limit would fail the launch at flush, so the route keeps only the support flag."""
+def test_a_default_past_the_old_hundred_characters_is_frozen_whole() -> None:
+    """No undated cap (Code rule 12): the route keeps a 101-character default."""
     long = "x" * 101
     row = CatalogModel(
         provider_model_id="m",
@@ -130,4 +129,4 @@ def test_a_default_longer_than_the_route_column_is_not_frozen() -> None:
         efforts=("high", long),
         default_effort=long,
     )
-    assert catalog_reasoning(row) == (True, None)
+    assert catalog_reasoning(row) == (True, long)

@@ -17,7 +17,6 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_studio_lane_admission import _endpoint, _job
 
@@ -719,11 +718,11 @@ async def test_a_failed_loads_stored_error_masks_an_argument_studio_echoes(
     assert "--lora-scaled" not in reason
 
 
-async def test_the_argument_columns_bound_total_characters_not_elements(
+async def test_the_argument_column_stores_past_the_old_total_character_bound(
     session, users
 ) -> None:
-    """Two arguments over the parser's 32,768-character bound are refused by the
-    table too, where a count of elements would have let them in."""
+    """No undated cap (Code rule 12): two arguments totalling 32,769 characters, one
+    past the old bound, are stored whole."""
     _endpoint_row, model = await _endpoint(
         session,
         users,
@@ -732,12 +731,11 @@ async def test_the_argument_columns_bound_total_characters_not_elements(
         parallel_slots=None,
         loaded=False,
     )
-    model.load_settings = {"llama_extra_args": ("a" * 16_384, "b" * 16_384)}
+    arguments = ("a" * 16_384, "b" * 16_385)
+    model.load_settings = {"llama_extra_args": arguments}
     await session.flush()
-    with pytest.raises(IntegrityError):
-        async with session.begin_nested():
-            model.load_settings = {"llama_extra_args": ("a" * 16_384, "b" * 16_385)}
-            await session.flush()
+    await session.refresh(model)
+    assert model.load_settings == {"llama_extra_args": arguments}
 
 
 async def test_an_expired_load_is_replaced_before_admitting_its_job(

@@ -30,7 +30,12 @@ from ge_core.adapters.self_hosted_probe import (
     parse_openai_models,
     probe_endpoint,
 )
+from ge_core.models.load_settings import (
+    MAX_COPIED_SETTINGS_BYTES,
+    copied_settings_bytes,
+)
 from ge_core.models.self_hosted import (
+    MODEL_ID_MAX_BYTES,
     ServerKind,
     address_is_public,
     validate_public_base_url,
@@ -469,6 +474,46 @@ def test_model_lists_are_truncated_at_five_hundred_and_twelve(count: int) -> Non
     assert [model.model_id for model in ollama] == sorted(ids)[: min(count, 512)]
 
 
+def test_a_model_id_is_kept_up_to_its_key_size_and_a_longer_one_is_skipped() -> None:
+    """Past the old 500 an id lists; one byte past the key bound skips its row."""
+    kept = "k" * MODEL_ID_MAX_BYTES
+    body = json.dumps(
+        {"data": [{"id": kept}, {"id": "k" * (MODEL_ID_MAX_BYTES + 1)}, {"id": "ok"}]}
+    ).encode()
+
+    assert [model.model_id for model in parse_openai_models(body)] == [kept, "ok"]
+
+
+def test_text_a_server_reports_is_kept_to_a_hundred_ascii_characters() -> None:
+    """Codex security review (2026-11-28): a name, build, style or effort label of 100
+    characters is kept; one of 101 is ignored, and a name falls back to the id."""
+    kept, over = "t" * 100, "t" * 101
+    lmstudio = {
+        "models": [
+            {"type": "llm", "key": "a", "display_name": kept, "loaded_instances": []},
+            {"type": "llm", "key": "b", "display_name": over, "loaded_instances": []},
+        ]
+    }
+    status = {
+        "llama_cpp_installed_tag": over,
+        "is_gguf": True,
+        "model_identifier": "m",
+        "reasoning_style": over,
+        "reasoning_effort_levels": [over, kept],
+    }
+
+    shown = self_hosted_probe.parse_lmstudio(json.dumps(lmstudio).encode())
+    enriched = self_hosted_probe._enrich_unsloth_status(
+        parse_openai_models(json.dumps({"data": [{"id": "m"}]}).encode()),
+        json.dumps(status).encode(),
+    )
+
+    assert [model.display_name for model in shown] == [kept, "b"]
+    assert enriched[0].reasoning_style is None
+    assert enriched[0].efforts == (kept,)
+    assert enriched[0].server_build is None
+
+
 # -- URL policy ----------------------------------------------------------------
 
 
@@ -834,6 +879,51 @@ async def test_unsloth_studio_status_enriches_only_the_loaded_model() -> None:
     assert other.loaded is False and other.parallel_slots is None
     assert other.load_settings is None
     assert other.reasoning_style is None and other.reasoning_always_on is None
+
+
+async def test_a_model_past_the_copied_budget_keeps_its_listing() -> None:
+    """What a job route copies of a model stays within 32,768 UTF-8 bytes; a model over
+    it is still listed with its build, states no effort tiers, and the others are
+    untouched."""
+    studio_status = json.loads(json.dumps(UNSLOTH_STUDIO_STATUS_LOADED))
+
+    async def listed(pad: str) -> dict[str, Any]:
+        studio_status["requested_llama_extra_args"] = ["--x", pad]
+        server = FakeServer(
+            {
+                ("GET", "/v1/status"): (200, studio_status),
+                ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+                ("POST", "/v1/messages"): (400, {}),
+            }
+        )
+        result = await probe_endpoint(TARGET, server)
+        assert result.ok
+        return {model.model_id: model for model in result.models}
+
+    active = "unsloth/Qwen3.8-Flash-Next-GGUF"
+    empty = (await listed(""))[active]
+    size = copied_settings_bytes(
+        empty.load_settings,
+        empty.reasoning_style,
+        empty.efforts,
+        empty.default_effort,
+    )
+    room = MAX_COPIED_SETTINGS_BYTES - size
+
+    kept = await listed("a" * room)
+    assert kept[active].load_settings["llama_extra_args"] == ("--x", "a" * room)
+
+    over = await listed("a" * (room + 1))
+    assert set(over) == set(kept)
+    assert over[active].loaded is True
+    assert over[active].load_settings is None
+    assert empty.quantization is not None
+    assert over[active].quantization == empty.quantization
+    assert over[active].reasoning_style is None and over[active].efforts == ()
+    assert (
+        over["lmstudio-community/Qwen3.8-27B-MLX-4bit"]
+        == kept["lmstudio-community/Qwen3.8-27B-MLX-4bit"]
+    )
 
 
 async def test_unsloth_studio_status_reports_the_active_models_load_settings() -> None:

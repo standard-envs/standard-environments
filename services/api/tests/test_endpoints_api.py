@@ -4203,6 +4203,37 @@ async def test_seventeen_stated_effort_levels_are_saved_whole(
     assert models[QWEN]["reasoning_efforts"] == levels
 
 
+async def test_a_probe_past_the_old_length_bounds_is_saved_whole(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
+) -> None:
+    """No undated cap (Code rule 12): a 2,600-character id and a 101-character load
+    setting, each past an old bound, go from the probe through the insert whole; the
+    status's arguments stay within the copied byte budget."""
+    from ge_api.db.tables import EndpointModel
+    from ge_core.models.self_hosted import MODEL_ID_MAX_BYTES
+
+    headers = as_user(users["contributor"])
+    endpoint_id = await _studio_endpoint(client, api_app, headers)
+    long_id = "m" * MODEL_ID_MAX_BYTES
+    models = json.loads(json.dumps(RECORDED_STUDIO_MODELS))
+    models["data"].append({"id": long_id, "object": "model"})
+    api_app.state.endpoint_transport = _studio_server(models, "v1_status_loaded.json")
+    status = _recorded_status("v1_status_loaded.json")
+    status.update(
+        cache_type_kv="k" * 101,
+        requested_llama_extra_args=["--x", "a" * 30_000],
+    )
+    api_app.state.endpoint_transport.routes[("GET", "/v1/status")] = (200, status)
+
+    saved = await _refresh_models(client, endpoint_id, headers)
+
+    assert long_id in saved
+    row = await session.get(EndpointModel, (UUID(endpoint_id), QWEN))
+    assert row is not None
+    assert row.load_settings["cache_type_kv"] == "k" * 101
+    assert row.load_settings["llama_extra_args"] == ("--x", "a" * 30_000)
+
+
 async def test_changed_effort_levels_void_judge_certification(
     client: httpx.AsyncClient, users: dict[str, str], api_app, session
 ) -> None:
@@ -4226,6 +4257,41 @@ async def test_changed_effort_levels_void_judge_certification(
     models = await _refresh_models(client, endpoint_id, headers)
     assert models[QWEN]["reasoning_efforts"] == ["low", "high"]
     assert models[QWEN]["judge_certified"] is False
+
+
+async def test_an_over_budget_model_keeps_its_new_build_and_states_no_tiers(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
+) -> None:
+    """A model whose copied facts pass the byte budget still reports its build, and
+    states no effort tiers, so a refresh moves the row and voids the certification."""
+    from datetime import UTC, datetime
+
+    from ge_api.db.tables import EndpointModel
+
+    headers = as_user(users["contributor"])
+    endpoint_id = await _studio_endpoint(client, api_app, headers)
+    api_app.state.endpoint_transport = _studio_server(
+        RECORDED_STUDIO_MODELS, "v1_status_loaded.json"
+    )
+    await _refresh_models(client, endpoint_id, headers)
+    row = await session.get(EndpointModel, (UUID(endpoint_id), QWEN))
+    assert row is not None
+    row.quantization = "Q4_K_M"
+    row.reasoning_efforts = ["low", "high"]
+    row.judge_certified_at = datetime.now(UTC)
+    await session.commit()
+    over = _recorded_status("v1_status_loaded.json")
+    over["gguf_variant"] = "Q8_0"
+    over["reasoning_effort_levels"] = [f"level-{n}-" + "x" * 100 for n in range(400)]
+    api_app.state.endpoint_transport.routes[("GET", "/v1/status")] = (200, over)
+
+    models = await _refresh_models(client, endpoint_id, headers)
+
+    await session.refresh(row)
+    assert row.quantization == "Q8_0"
+    assert row.reasoning_efforts == []
+    assert row.judge_certified_at is None
+    assert models[QWEN]["reasoning_efforts"] == []
 
 
 # -- Sampling set by the owner -----------------------------------------------

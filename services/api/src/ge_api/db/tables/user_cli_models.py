@@ -19,7 +19,7 @@ class UserCliModels(Base):
 
     __tablename__ = "user_cli_models"
     __table_args__ = (
-        sa.CheckConstraint("length(harness) BETWEEN 1 AND 100", name="harness_bounded"),
+        sa.CheckConstraint("length(harness) > 0", name="harness_not_empty"),
         sa.CheckConstraint(
             "jsonb_typeof(versions) = 'object'", name="versions_is_object"
         ),

@@ -102,21 +102,6 @@ async def test_wait_times_out_without_loading(monkeypatch) -> None:
         await control._wait_for_endpoint(factory, uuid4())
 
 
-@pytest.mark.parametrize(
-    "field", ["gguf_variant", "cache_type_kv", "speculative_type", "gpu_memory_mode"]
-)
-def test_load_setting_strings_are_bounded(field: str) -> None:
-    """Every persisted freeform setting rejects oversized input."""
-    from pydantic import ValidationError
-
-    from ge_api.schemas import StudioLoadRequest
-
-    with pytest.raises(ValidationError, match="200"):
-        StudioLoadRequest.model_validate(
-            {"context_length": 128000, "lanes": 1, field: "x" * 201}
-        )
-
-
 def test_total_persisted_load_settings_are_bounded() -> None:
     """Bound serialized JSON even when each Unicode argument fits its field cap."""
     from pydantic import ValidationError
@@ -163,3 +148,19 @@ def test_load_settings_reject_nul_before_they_are_stored(field: str, value) -> N
         StudioLoadRequest.model_validate(
             {"context_length": 128000, "lanes": 1, field: value}
         )
+
+
+@pytest.mark.parametrize(
+    "field", ["gguf_variant", "cache_type_kv", "speculative_type", "gpu_memory_mode"]
+)
+def test_a_reported_text_setting_past_the_old_bound_loads_without_a_422(
+    field: str,
+) -> None:
+    """No undated cap (Code rule 12): a 201-character value the server reported is
+    saved and prefilled, so the load request must accept it back."""
+    from ge_api.schemas import StudioLoadRequest
+
+    request = StudioLoadRequest.model_validate(
+        {"context_length": 128000, "lanes": 1, field: "v" * 201}
+    )
+    assert getattr(request, field) == "v" * 201
