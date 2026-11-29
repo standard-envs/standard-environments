@@ -329,6 +329,9 @@ async def test_a_reader_with_no_account_holds_its_audiences_and_its_own_key(
     assert await viewer_run_keys(session, STRANGER) == _account_keys(STRANGER.user_id)
 
 
+# Review (Codex #2983, polling) invalid: PostgreSQL emits no lock-wait event, so this
+# bounded 5 s check counts waiters as `_wait_locked` does for one, and `runtime_source`
+# in `scripts/polling_guard/common.py` excludes `tests/` from Code rule 10.
 async def _waiting(observer: AsyncSession, count: int, *settled: asyncio.Task) -> None:
     """Return once *count* of this database's sessions wait on a PostgreSQL lock, or
     every task in *settled* has ended."""
