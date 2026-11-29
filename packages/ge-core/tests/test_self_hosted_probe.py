@@ -1089,7 +1089,7 @@ def test_a_stated_build_the_vocabulary_rejects_is_marked_apart_from_none_stated(
     (model,) = self_hosted_probe.parse_openai_models(_openai_row(**fields))
 
     assert model.quantization == build
-    assert model.quantization_unrecognized is unrecognized
+    assert (model.rejected_quantization_digest is not None) is unrecognized
 
 
 @pytest.mark.parametrize(
@@ -1108,7 +1108,22 @@ def test_studio_status_states_the_active_build_over_the_catalog(
     )
 
     assert model.quantization == build
-    assert model.quantization_unrecognized is unrecognized
+    assert (model.rejected_quantization_digest is not None) is unrecognized
+
+
+def test_a_recognized_active_build_clears_a_rejected_catalog_quant() -> None:
+    """The status names the build actually loaded, so a catalog `quant` it replaces
+    leaves the model unmarked with no digest."""
+    (listed,) = self_hosted_probe.parse_openai_models(_openai_row(quant="Q9_K_M"))
+    assert listed.rejected_quantization_digest is not None
+    status = {"model_identifier": "m", "gguf_variant": "Q4_K_M", "is_gguf": True}
+
+    (model,) = self_hosted_probe._enrich_unsloth_status(
+        (listed,), json.dumps(status).encode()
+    )
+
+    assert model.quantization == "Q4_K_M"
+    assert model.rejected_quantization_digest is None
 
 
 @pytest.mark.parametrize(
@@ -1152,7 +1167,6 @@ def test_a_props_folder_build_does_not_clear_a_rejected_catalog_build() -> None:
     )
 
     assert model.quantization is None
-    assert model.quantization_unrecognized is True
     assert model.rejected_quantization_digest == listed.rejected_quantization_digest
     assert model.rejected_quantization_digest is not None
 

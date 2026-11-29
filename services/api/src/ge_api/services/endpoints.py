@@ -1368,7 +1368,7 @@ async def refresh_endpoint(
             stored=(False, None) if kind_changed else stored,
             declared=row.declared_quantization,
         )
-        if probed.quantization_unrecognized:
+        if probed.rejected_quantization_digest is not None:
             quantization = None
         if (
             existed

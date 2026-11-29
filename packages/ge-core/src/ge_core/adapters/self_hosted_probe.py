@@ -154,9 +154,7 @@ class ProbedModel:
     loaded: bool | None = None
     model_format: str | None = None
     quantization: str | None = None
-    #: The server stated a build the vocabulary rejects; None stated is False.
-    quantization_unrecognized: bool = False
-    #: Digest of the rejected text, so a repeated report is told from a changed one.
+    #: Digest of a build the server stated and the vocabulary rejects; None when none.
     rejected_quantization_digest: str | None = None
     training_context_length: int | None = None
     parameter_count: int | None = None
@@ -345,7 +343,6 @@ def parse_openai_models(body: bytes) -> tuple[ProbedModel, ...]:
                 loaded=_flag(item.get("loaded")),
                 model_format=short_ascii(details.get("format"), lower=True),
                 quantization=quantization,
-                quantization_unrecognized=rejected is not None,
                 rejected_quantization_digest=rejected,
                 training_context_length=_positive_int(
                     meta.get("n_ctx_train"), maximum=_PG_INTEGER_MAX
@@ -388,7 +385,7 @@ def _enrich_llama_cpp(
             enriched.append(model)
             continue
         # The folder name is a heuristic; the server's own rejected statement wins.
-        folder_build = None if model.quantization_unrecognized else quantization
+        folder_build = None if model.rejected_quantization_digest else quantization
         enriched.append(
             replace(
                 model,
@@ -489,8 +486,6 @@ def _enrich_unsloth_status(
                 model,
                 loaded=True,
                 quantization=variant or (None if rejected else model.quantization),
-                quantization_unrecognized=rejected is not None
-                or (model.quantization_unrecognized and variant is None),
                 rejected_quantization_digest=rejected
                 or (None if variant else model.rejected_quantization_digest),
                 context_length=_positive_int(
