@@ -480,20 +480,22 @@ def test_a_model_id_is_kept_up_to_its_key_size_and_a_longer_one_is_skipped() -> 
     assert [model.model_id for model in parse_openai_models(body)] == [kept, "ok"]
 
 
-def test_short_text_facts_past_the_old_hundred_characters_are_kept() -> None:
-    """No undated cap (Code rule 12): 101-character text from the server is kept."""
-    long = "t" * 101
+def test_text_a_server_reports_is_kept_to_a_hundred_ascii_characters() -> None:
+    """Codex security review (2026-11-28): a name, build, style or effort label of 100
+    characters is kept; one of 101 is ignored, and a name falls back to the id."""
+    kept, over = "t" * 100, "t" * 101
     lmstudio = {
         "models": [
-            {"type": "llm", "key": "m", "display_name": long, "loaded_instances": []}
+            {"type": "llm", "key": "a", "display_name": kept, "loaded_instances": []},
+            {"type": "llm", "key": "b", "display_name": over, "loaded_instances": []},
         ]
     }
     status = {
-        "llama_cpp_installed_tag": long,
+        "llama_cpp_installed_tag": over,
         "is_gguf": True,
         "model_identifier": "m",
-        "reasoning_style": long,
-        "reasoning_effort_levels": [long, "low"],
+        "reasoning_style": over,
+        "reasoning_effort_levels": [over, kept],
     }
 
     shown = self_hosted_probe.parse_lmstudio(json.dumps(lmstudio).encode())
@@ -502,10 +504,10 @@ def test_short_text_facts_past_the_old_hundred_characters_are_kept() -> None:
         json.dumps(status).encode(),
     )
 
-    assert shown[0].display_name == long
-    assert enriched[0].reasoning_style == long
-    assert enriched[0].efforts == (long, "low")
-    assert enriched[0].server_build == long
+    assert [model.display_name for model in shown] == [kept, "b"]
+    assert enriched[0].reasoning_style is None
+    assert enriched[0].efforts == (kept,)
+    assert enriched[0].server_build is None
 
 
 # -- URL policy ----------------------------------------------------------------

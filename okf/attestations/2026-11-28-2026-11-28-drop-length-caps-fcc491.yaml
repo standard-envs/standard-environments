@@ -110,3 +110,17 @@
   status: pass
   method: "Searched the body for settings-credentials, self-hosted, source_refs and block conventions against the seed edit (one paragraph block with a fresh id in the self-hosted section, plus its content test); the note names neither the section nor any limit the paragraph states. Not read: the rest of the note."
   details: "No text changes."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/drop-length-caps"
+  at: "2026-11-29T00:31:43.333647Z"
+  kind: reread
+  status: pass
+  method: "Read the changed probe-text sentences against self_hosted_probe.py (_MAX_REPORTED_TEXT, _short_ascii and its callers: _display_name, build_info, ftype, format, reasoning_style, effort labels). Not read: the rest of either note."
+  details: "Reported name, build, format, reasoning style and effort text are kept to 100 ASCII characters (dated 2026-11-28); a name falls back to the model id."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/drop-length-caps"
+  at: "2026-11-29T00:31:43.333647Z"
+  kind: reread
+  status: pass
+  method: "Read the changed probe-text sentences against self_hosted_probe.py (_MAX_REPORTED_TEXT, _short_ascii and its callers: _display_name, build_info, ftype, format, reasoning_style, effort labels). Not read: the rest of either note."
+  details: "Reported name, build, format, reasoning style and effort text are kept to 100 ASCII characters (dated 2026-11-28); a name falls back to the model id."

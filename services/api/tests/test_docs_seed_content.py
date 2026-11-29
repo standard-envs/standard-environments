@@ -907,3 +907,5 @@ def test_self_hosted_guide_states_the_copied_settings_budget():
     assert f"{MAX_COPIED_SETTINGS_BYTES:,} bytes" in text
     assert "unusable" in text and "last stored" in text
     assert "no effort levels" in text and "build" in text
+    assert "over 100 ASCII characters is ignored" in text
+    assert "falls back to the model id" in text

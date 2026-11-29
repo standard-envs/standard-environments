@@ -240,11 +240,18 @@ def _positive_int(value: object, *, maximum: int) -> int | None:
     return None
 
 
+#: Codex security review (2026-11-28): a server could return ~2 MiB names and
+#: builds, kept in endpoint_models across create → refresh → revoke.
+_MAX_REPORTED_TEXT = 100
+
+
 def _short_ascii(value: object, *, lower: bool = False) -> str | None:
     if not isinstance(value, str) or not value.isascii():
         return None
     value = value.strip()
-    if not value or any(ord(char) < 32 or ord(char) == 127 for char in value):
+    if not value or len(value) > _MAX_REPORTED_TEXT:
+        return None
+    if any(ord(char) < 32 or ord(char) == 127 for char in value):
         return None
     return value.lower() if lower else value
 
