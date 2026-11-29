@@ -39,10 +39,6 @@ from ge_api.db.tables import (
 from ge_api.db.tables import (
     Task as TaskRow,
 )
-from ge_api.services.dataset_pipelines import (
-    PipelineCancellationDispatchFailed,
-    request_cancel,
-)
 from ge_api.services.harbor_dataset_publish import (
     ImportReport,
     PostgresDatasetPublisher,
@@ -475,48 +471,11 @@ async def test_finishing_update_waits_for_the_publication_commit(
     parked = asyncio.Event()
     release = asyncio.Event()
     publication = None
+    factory = async_sessionmaker(engine, expire_on_commit=False)
     user_id = f"t95-fence-{uuid4().hex[:10]}"
-    run_id = uuid4()
-    definition_id = uuid4()
+    run_id = await _seed_running_run(factory, user_id)
     fixture = write_unique_fixture(tmp_path / "race", uuid4().hex[:10])
     old = await validated_import(fixture, tmp_path / "keep-race")
-
-    async with async_sessionmaker(engine, expire_on_commit=False)() as seed:
-        seed.add(User(user_id=user_id, role=Role.ADMIN, display_name="T95 test"))
-        await seed.flush()
-        seed.add(
-            DatasetPipelineDefinition(
-                definition_id=definition_id,
-                catalog_dataset_id=f"t95/{uuid4().hex}",
-                dataset_root="t95",
-                tasks_path="t95/tasks",
-                manifest_path="t95/tasks/dataset.toml",
-                task_index_path="t95/task-index.json",
-                source_id="t95/source",
-                source_revision="a" * 40,
-                family="t95",
-                readiness="runnable",
-                task_count=1,
-                adapter_name="t95",
-                adapter_version="1",
-                mapping_digest="sha256:" + "b" * 64,
-                catalog_digest="sha256:" + "c" * 64,
-                blocked_reasons=[],
-            )
-        )
-        await seed.flush()
-        seed.add(
-            DatasetPipelineRun(
-                run_id=run_id,
-                definition_id=definition_id,
-                requested_by=user_id,
-                status="running",
-                stage="publish",
-                conversion_identity="sha256:" + "d" * 64,
-                started_at=sa.func.now(),
-            )
-        )
-        await seed.commit()
 
     try:
         publisher = ParkingPublisher(
@@ -531,7 +490,7 @@ async def test_finishing_update_waits_for_the_publication_commit(
         publication = asyncio.create_task(publisher.publish(old))
         async with asyncio.timeout(60):
             await parked.wait()
-            async with async_sessionmaker(engine, expire_on_commit=False)() as probe:
+            async with factory() as probe:
                 with pytest.raises(DBAPIError) as caught:
                     await probe.execute(
                         sa.select(DatasetPipelineRun.run_id)
@@ -540,9 +499,7 @@ async def test_finishing_update_waits_for_the_publication_commit(
                     )
                 assert getattr(caught.value.orig, "sqlstate", None) == "55P03"
                 await probe.rollback()
-            async with async_sessionmaker(
-                engine, expire_on_commit=False
-            )() as finishing:
+            async with factory() as finishing:
                 await finishing.execute(sa.text("SET LOCAL lock_timeout = '100ms'"))
                 with pytest.raises(DBAPIError) as blocked:
                     await finishing.execute(
@@ -575,54 +532,3 @@ async def test_finishing_update_waits_for_the_publication_commit(
         if publication is not None:
             await asyncio.gather(publication, return_exceptions=True)
         await engine.dispose()
-
-
-async def test_cancel_lock_timeout_returns_existing_cancel_error(
-    session, users, monkeypatch
-) -> None:
-    """Map the existing PostgreSQL lock timeout to the cancel route error."""
-    from test_dataset_pipelines_api import _started_run
-
-    run = await _started_run(session, users["admin"])
-    real_execute = session.execute
-    statements: list[str] = []
-
-    class LockTimeout(Exception):
-        """Stand in for PostgreSQL's lock-not-available exception."""
-
-        sqlstate = "55P03"
-
-    async def timeout_on_run_update(statement, *args, **kwargs):
-        """Raise PostgreSQL's lock-timeout code for a run update."""
-        rendered = str(statement)
-        statements.append(rendered)
-        if (
-            rendered.lstrip().upper().startswith("UPDATE DATASET_PIPELINE_RUNS")
-            and "finished_at" in rendered.lower().split("where", 1)[0]
-        ):
-            raise DBAPIError(rendered, args, LockTimeout(), False)
-        return await real_execute(statement, *args, **kwargs)
-
-    monkeypatch.setattr(session, "execute", timeout_on_run_update)
-
-    class ClosedWorkflow:
-        """Represent a workflow whose cancellation closed its execution."""
-
-        async def cancel(self, *, workflow_id: str) -> None:
-            """Accept the cancellation for the supplied execution."""
-            assert workflow_id == run.workflow_id
-
-        async def closed_status(self, *, workflow_id: str) -> str:
-            """Report a terminal execution status after accepting cancellation."""
-            assert workflow_id == run.workflow_id
-            return "terminated"
-
-    with pytest.raises(PipelineCancellationDispatchFailed):
-        await request_cancel(session, ClosedWorkflow(), run_id=run.run_id)
-
-    assert statements.count("SET LOCAL lock_timeout = '30s'") == 2
-    assert any(
-        statement.lstrip().upper().startswith("UPDATE DATASET_PIPELINE_RUNS")
-        and "finished_at" in statement.lower().split("where", 1)[0]
-        for statement in statements
-    )

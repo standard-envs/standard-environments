@@ -105,9 +105,9 @@ The Admin settings guide's Dataset imports paragraph says a run keeps the result
 cancelling a finished import is refused, that a start which reported an error may still run (shown queued, then
 running) and a cancel stops it even before it starts, that a refused start shows failed and never runs, and that
 a dataset has one unfinished import: a retry re-sends a queued one, and any other refuses with its run id
-(`dataset-loading-pipeline.md`). It also says a cancel can wait up to 30 seconds during the final publication
-commit and return 503 `cancellation_dispatch_failed` if that wait expires, and that publication for a finished run
-is refused with `publication_run_finished`.
+(`dataset-loading-pipeline.md`). It also says a cancel that cannot read how the stopped workflow ended returns 503
+`cancellation_dispatch_failed` and can be retried, and that publication for a finished run is refused with
+`publication_run_finished`.
 `test_docs_seed.py` holds the import and update tests. `test_docs_seed_content.py` holds the checks of what
 the guides say and runs without the database. It checks the Round row, that the roles table has one row for each
 `Role`, every row of the readers table and the words of its rule (the audience rows widest first, the reverse of

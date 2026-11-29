@@ -570,24 +570,64 @@ async def test_the_finaliser_clears_a_cancel_dispatch_failure(
     assert (run.status, run.error_code, run.error_detail) == ("cancelled", None, None)
 
 
-async def test_a_cancel_of_a_run_whose_execution_closed_unfinished_finishes_it(
+async def test_a_cancel_of_a_run_whose_execution_was_cancelled_finishes_it_cancelled(
     session, users
 ) -> None:
-    """The run's one execution closed without finishing the row, so none ever will: the
-    cancel finishes the started run cancelled."""
+    """The run's one execution closed cancelled without finishing the row, so none ever
+    will: the cancel finishes the started run cancelled."""
     run_id = await _orphaned_queued_run(session, users)
     await _worker_starts(session, run_id)
-    client = ScriptedClient(starts=[_closed()], cancels=[_missing()])
+    client = ScriptedClient(
+        starts=[_closed()], cancels=[_missing()], closes=["canceled"]
+    )
 
     returned = await request_cancel(session, client, run_id=run_id)
 
-    assert client.calls == ["cancel", "start"]
+    assert client.calls == ["cancel", "start", "closed_status"]
     assert (returned.status, returned.stage, returned.error_code) == (
         "cancelled",
         "complete",
         None,
     )
     assert returned.finished_at is not None
+
+
+@pytest.mark.parametrize("closed", ["failed", "terminated", "timed_out", "completed"])
+async def test_a_cancel_of_a_run_whose_execution_closed_otherwise_finishes_it_failed(
+    session, users, closed: str
+) -> None:
+    """An execution that closed any way but cancelled, with the row unfinished, ends the
+    run failed with that close as its code, as after an accepted cancel."""
+    run_id = await _orphaned_queued_run(session, users)
+    await _worker_starts(session, run_id)
+    client = ScriptedClient(starts=[_closed()], cancels=[_missing()], closes=[closed])
+
+    returned = await request_cancel(session, client, run_id=run_id)
+
+    assert (returned.status, returned.error_code) == ("failed", f"workflow_{closed}")
+    assert returned.finished_at is not None
+    assert client.calls == ["cancel", "start", "closed_status"]
+
+
+@pytest.mark.parametrize("answer", [_lost(), None], ids=["describe-fails", "no-close"])
+async def test_a_cancel_whose_closed_execution_cannot_be_read_keeps_the_failure(
+    session, users, answer: Exception | None
+) -> None:
+    """A describe that fails or finds no close leaves the run `cancel_requested` with
+    the dispatch failure, so the cancel can be retried."""
+    run_id = await _orphaned_queued_run(session, users)
+    await _worker_starts(session, run_id)
+    client = ScriptedClient(starts=[_closed()], cancels=[_missing()], closes=[answer])
+
+    with pytest.raises(PipelineCancellationDispatchFailed):
+        await request_cancel(session, client, run_id=run_id)
+
+    assert client.calls == ["cancel", "start", "closed_status"]
+    run = await _only_run(session)
+    assert (run.status, run.error_code) == (
+        "cancel_requested",
+        "cancellation_dispatch_failed",
+    )
 
 
 async def test_a_cancel_outage_reads_no_definition(session, users, monkeypatch) -> None:

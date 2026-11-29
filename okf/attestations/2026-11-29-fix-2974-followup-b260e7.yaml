@@ -1,0 +1,27 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/fix-2974-followup"
+  at: "2026-11-29T06:25:38.889893Z"
+  kind: reread
+  status: pass
+  method: "Reread the Stage 5 cancel bullet and Publication commit fence paragraph (dataset-loading-pipeline) and the Idempotent Atomic Commits bullet (conversion-import-boundary) against dataset_pipelines.py request_cancel, _finish_closed_run, _cancel_missing_workflow and the start-cancel tests; confirmed the cancel write carries no lock timeout and a closed execution is finished from its closed_status. The rest of each note was not re-read."
+  details: "Removed the 30-second cancel lock timeout text; a closed execution found by the cancel's start now finishes as Temporal closed it."
+- note: "okf/architectures/conversion-import-boundary.md"
+  by: "claude/fix-2974-followup"
+  at: "2026-11-29T06:25:38.889893Z"
+  kind: reread
+  status: pass
+  method: "Reread the Stage 5 cancel bullet and Publication commit fence paragraph (dataset-loading-pipeline) and the Idempotent Atomic Commits bullet (conversion-import-boundary) against dataset_pipelines.py request_cancel, _finish_closed_run, _cancel_missing_workflow and the start-cancel tests; confirmed the cancel write carries no lock timeout and a closed execution is finished from its closed_status. The rest of each note was not re-read."
+  details: "Removed the 30-second cancel lock timeout text; a closed execution found by the cancel's start now finishes as Temporal closed it."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-2974-followup"
+  at: "2026-11-29T06:25:39.881804Z"
+  kind: reread
+  status: pass
+  method: "Reread the Admin settings guide Dataset imports passage against settings-admin.json after the 30-second cancel wait text was replaced by the 503 retry sentence. The rest of the note was not re-read."
+  details: "Dropped the cancel 30-second wait; names the 503 for an unreadable stopped workflow."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-2974-followup"
+  at: "2026-11-29T06:26:34.536482Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because dataset-loading-pipeline.md changed. Searched it for 30-second, lock_timeout, closed_status, PipelineWorkflowClosed and cancel; it names no dataset-run cancel lock timeout or closed-execution finish, so the change moves no claim here. The body was not read."
