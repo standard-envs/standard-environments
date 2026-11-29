@@ -419,6 +419,22 @@ async def test_a_benchmark_owner_who_is_not_the_author_opens_its_members(
     assert world["unapproved"] not in await _opened(session, STRANGER)
 
 
+async def test_a_deleted_task_leaves_no_key(session) -> None:
+    """`task_keys` has no foreign key to cascade through, so the delete's own trigger
+    drops the task's keys and leaves another task's alone."""
+    await _accounts(session)
+    gone, kept = await _task(session), await _task(session)
+    await _share(session, gone)
+
+    await session.execute(sa.delete(Task).where(Task.task_id == gone.task_id))
+
+    assert await _keys(session, gone.task_id) == set()
+    assert await _keys(session, kept.task_id) == {
+        "audience:evidence",
+        f"user:{AUTHOR}",
+    }
+
+
 async def test_the_backfill_writes_the_rows_the_triggers_kept(session) -> None:
     """The migration's one statement over every task gives the rows the triggers wrote
     one write at a time."""
@@ -574,5 +590,51 @@ async def test_an_unpublish_finishes_while_a_draft_save_holds_a_member(
         await writer.commit()
         keys = await _keys(writer, task.task_id)
         await holder.rollback()
+
+    assert keys == {"audience:evidence", f"user:{AUTHOR}", f"bench:{board}"}
+
+
+async def test_an_unpublish_and_a_visibility_change_of_its_member_both_finish(
+    isolated_engine,
+) -> None:
+    """A visibility change holds its task `FOR UPDATE` (`_locked_task`) while an
+    unpublish adds that member's keys, which waits on no task row, so both commit."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as setup:
+        await _accounts(setup)
+        task = await _task(setup)
+        board = await _benchmark(setup, task, **PUBLIC)
+        await setup.commit()
+    held = sa.select(Task.task_id).where(Task.task_id == task.task_id)
+    unpublish = (
+        sa.update(CustomBenchmark)
+        .where(CustomBenchmark.benchmark_id == board)
+        .values(**UNPUBLISHED)
+    )
+    shared = (
+        sa.update(Task)
+        .where(Task.task_id == task.task_id)
+        .values(visibility=TaskVisibility.SHARED)
+    )
+    pending = None
+    async with factory() as holder, factory() as writer, factory() as observer:
+        try:
+            await holder.execute(held.with_for_update())
+            await asyncio.wait_for(writer.execute(unpublish), 5)
+            pid = await holder.scalar(sa.text("SELECT pg_backend_pid()"))
+            pending = asyncio.create_task(holder.execute(shared))
+            await _wait_locked(observer, pid, pending)
+            await writer.commit()
+            await asyncio.wait_for(pending, 5)
+            await holder.commit()
+
+            keys = await _keys(observer, task.task_id)
+        finally:
+            if pending is not None and not pending.done():
+                pending.cancel()
+                with suppress(asyncio.CancelledError):
+                    await pending
+            await writer.rollback()
+            await holder.rollback()
 
     assert keys == {"audience:evidence", f"user:{AUTHOR}", f"bench:{board}"}

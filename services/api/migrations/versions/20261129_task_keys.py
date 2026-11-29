@@ -125,14 +125,11 @@ $$"""
 def upgrade() -> None:
     """Create `task_keys`, install the functions and triggers, then write every task's
     keys: each `CREATE TRIGGER` holds writers off its table until this commits."""
+    # No foreign key to `tasks`: its check would take a lock on the task's row from
+    # inside a refresh, and the `tasks` delete trigger already drops a task's keys.
     op.create_table(
         "task_keys",
-        sa.Column(
-            "task_id",
-            sa.Uuid(),
-            sa.ForeignKey("tasks.task_id", ondelete="CASCADE"),
-            primary_key=True,
-        ),
+        sa.Column("task_id", sa.Uuid(), primary_key=True),
         sa.Column("key", sa.Text(), primary_key=True),
     )
     op.execute(ROWS)

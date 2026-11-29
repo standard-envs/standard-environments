@@ -447,11 +447,9 @@ class TaskKey(Base):
     __tablename__ = "task_keys"
     __table_args__ = (sa.Index("ix_task_keys_key", "key", "task_id"),)
 
-    task_id: Mapped[UUID] = mapped_column(
-        sa.Uuid,
-        sa.ForeignKey("tasks.task_id", ondelete="CASCADE"),
-        primary_key=True,
-    )
+    # No foreign key: its check locks the task's row `FOR KEY SHARE` inside a refresh,
+    # which waits on a request holding it `FOR UPDATE`; the delete trigger drops keys.
+    task_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
     key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
 
 
