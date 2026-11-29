@@ -11,12 +11,14 @@ MODEL = "unsloth/Qwen3.8-Flash-Next-GGUF"
 
 
 def _row(quantization: str | None) -> EndpointModel:
+    """An unsaved model row holding the given build."""
     return EndpointModel(
         endpoint_id=uuid4(), model_id=MODEL, display_name="m", quantization=quantization
     )
 
 
 def _status(variant: str | None) -> StudioStatus:
+    """A Studio status reporting only the active model and its GGUF variant."""
     return StudioStatus(
         active_model=MODEL,
         context_length=None,

@@ -658,6 +658,7 @@ async def test_a_route_freezes_and_a_retry_copies_a_budget_sized_argument_list(
 
 
 async def _launch(client: httpx.AsyncClient, task, alias: str) -> httpx.Response:
+    """Submit one goose job on the self-hosted alias through the platform gateway."""
     return await client.post(
         "/jobs",
         json={
