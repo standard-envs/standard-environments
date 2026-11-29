@@ -110,13 +110,6 @@
   status: pass
   method: "Reread the outside-local ownership paragraph against create_dataset_pipeline_run and the regenerated operation description. Added the 202, 403, 404, 409 and 503 outcomes from the route; the requester owner check is unchanged. The rest of this note was not re-read."
   details: "The dataset pipeline API paragraph lists the accepted and error responses; the owner-key rule and worker owner check remain accurate."
-- note: "okf/research/reward-scoring-survey-2026-11-11.md"
-  by: "codex/t95-publication-fence"
-  at: "2026-11-29T00:31:57.340447Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched the research note for dataset-pipeline API or publication semantics; it describes reward scoring only. The OpenAPI response-prose change in its source note changes no claim here. The rest of this note was not re-read."
-  details: "The dataset pipeline response description is unrelated to the reward-score contract."
 - note: "okf/runbooks/workos-auth-foundation.md"
   by: "codex/t95-publication-fence"
   at: "2026-11-29T00:31:58.498906Z"
