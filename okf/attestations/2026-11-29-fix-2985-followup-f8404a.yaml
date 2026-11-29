@@ -1,0 +1,7 @@
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-2985-followup"
+  at: "2026-11-29T09:43:20.773411Z"
+  kind: reread
+  status: pass
+  method: "Read the new Declare sentence, the gguf_variant sentence and the endpoint_models column list against db/tables/endpoints.py (_effective_quantization, StudioLaneFacts.merge), services/endpoints.py refresh and self_hosted_probe.py (parse_openai_models, _enrich_unsloth_status); the new tests fail before and pass after. Not read: the rest of the note."
+  details: "A server-stated build the vocabulary rejects is stored as unknown with quantization_unrecognized, on every kind; the declaration no longer stands in for it."

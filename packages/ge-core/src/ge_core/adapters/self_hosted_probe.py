@@ -16,7 +16,11 @@ from ge_core.models.load_settings import (
     over_copied_budget,
     reported_load_settings,
 )
-from ge_core.models.quantization import parse_quantization, short_ascii
+from ge_core.models.quantization import (
+    parse_quantization,
+    short_ascii,
+    stated_quantization,
+)
 from ge_core.models.self_hosted import MODEL_ID_MAX_BYTES, ServerKind
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 
@@ -149,6 +153,8 @@ class ProbedModel:
     loaded: bool | None = None
     model_format: str | None = None
     quantization: str | None = None
+    #: The server stated a build the vocabulary rejects; None stated is False.
+    quantization_unrecognized: bool = False
     training_context_length: int | None = None
     parameter_count: int | None = None
     size_bytes: int | None = None
@@ -318,7 +324,12 @@ def parse_openai_models(body: bytes) -> tuple[ProbedModel, ...]:
         details = item.get("details")
         details = details if isinstance(details, dict) else {}
         ftype = short_ascii(meta.get("ftype"))
-        quantization = parse_quantization(ftype.split(" - ", 1)[0]) if ftype else None
+        quantization, rejected = stated_quantization(
+            ftype.split(" - ", 1)[0] if ftype else meta.get("ftype")
+        )
+        if quantization is None:
+            quantization, quant_rejected = stated_quantization(item.get("quant"))
+            rejected = rejected or quant_rejected
         models.append(
             ProbedModel(
                 model_id=model_id,
@@ -330,7 +341,8 @@ def parse_openai_models(body: bytes) -> tuple[ProbedModel, ...]:
                 ),
                 loaded=_flag(item.get("loaded")),
                 model_format=short_ascii(details.get("format"), lower=True),
-                quantization=quantization or parse_quantization(item.get("quant")),
+                quantization=quantization,
+                quantization_unrecognized=quantization is None and rejected,
                 training_context_length=_positive_int(
                     meta.get("n_ctx_train"), maximum=_PG_INTEGER_MAX
                 ),
@@ -376,6 +388,8 @@ def _enrich_llama_cpp(
                 model,
                 model_format=model.model_format or model_format,
                 quantization=quantization or model.quantization,
+                quantization_unrecognized=model.quantization_unrecognized
+                and not quantization,
                 supports_vision=_flag(modalities.get("vision")),
                 supports_tools=_flag(template_caps.get("supports_tools")),
                 supports_reasoning=_flag(
@@ -460,6 +474,7 @@ def _enrich_unsloth_status(
     if active is None:
         return models
     build = payload.get("llama_cpp_installed_tag") if payload.get("is_gguf") else None
+    variant, rejected = stated_quantization(payload.get("gguf_variant"))
     enriched: list[ProbedModel] = []
     for model in models:
         if model.model_id != active:
@@ -469,8 +484,9 @@ def _enrich_unsloth_status(
             replace(
                 model,
                 loaded=True,
-                quantization=parse_quantization(payload.get("gguf_variant"))
-                or model.quantization,
+                quantization=variant or (None if rejected else model.quantization),
+                quantization_unrecognized=rejected
+                or (model.quantization_unrecognized and variant is None),
                 context_length=_positive_int(
                     payload.get("context_length"), maximum=_PG_INTEGER_MAX
                 )

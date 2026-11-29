@@ -93,7 +93,7 @@ def _model_read(model: EndpointModel, endpoint: ModelEndpoint) -> EndpointModelR
             "probed"
             if model.quantization
             else "declared"
-            if model.declared_quantization
+            if model.declared_quantization and not model.quantization_unrecognized
             else None
         ),
         training_context_length=model.training_context_length,

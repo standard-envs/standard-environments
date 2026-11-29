@@ -2847,3 +2847,28 @@ async def test_judge_context_is_frozen_retried_and_checked_for_drift(
         f"self-hosted judge {judge_alias} context window changed from 128000 to 4096"
         in refused.text
     )
+
+
+async def test_a_launch_is_refused_on_a_model_whose_stated_build_was_rejected(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """The server stated a build outside the vocabulary: the owner's declaration does
+    not stand in for it, so the launch is refused as an unknown build."""
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == alias)
+        .values(
+            model_format="gguf",
+            quantization=None,
+            declared_quantization="Q4_K_M",
+            quantization_unrecognized=True,
+        )
+    )
+    await session.commit()
+
+    refused = await _launch(client, task, alias)
+
+    assert refused.status_code == 409, refused.text
+    assert "quantization is unknown" in refused.text

@@ -17,7 +17,7 @@ from ge_api.db.load_setting_columns import read_load_settings, write_load_settin
 from ge_api.db.sampling_columns import read_sampling, write_sampling
 from ge_core.models.load_settings import LoadSettingValues
 from ge_core.models.model_shapes import SELF_HOSTED_ALIAS_PATTERN
-from ge_core.models.quantization import parse_quantization
+from ge_core.models.quantization import stated_quantization
 from ge_core.models.sampling import (
     SamplingValues,
     effective_sampling,
@@ -34,9 +34,12 @@ if TYPE_CHECKING:
     from ge_core.adapters.studio_control import StudioStatus
 
 
-def _effective_quantization(observed: str | None, declared: str | None) -> str | None:
-    """Prefer the observed build, falling back to the owner's declaration."""
-    return observed or declared
+def _effective_quantization(
+    observed: str | None, declared: str | None, unrecognized: bool = False
+) -> str | None:
+    """Prefer the observed build, falling back to the owner's declaration, which
+    never stands in for a build the server stated and the vocabulary rejected."""
+    return None if unrecognized else observed or declared
 
 
 class ModelEndpoint(Base):
@@ -246,6 +249,10 @@ class EndpointModel(Base):
     #: Reproducibility facts advertised by the server; paths are never retained.
     model_format: Mapped[str | None] = mapped_column(sa.Text)
     quantization: Mapped[str | None] = mapped_column(sa.Text)
+    #: The last report stated a build the vocabulary rejects; a declaration is no cover.
+    quantization_unrecognized: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, default=False, server_default=sa.false()
+    )
     #: Typed by the owner when the server advertises none; a probe still wins.
     declared_quantization: Mapped[str | None] = mapped_column(sa.Text)
     #: The owner's sampling, sent by the deployment when a request has none;
@@ -286,8 +293,12 @@ class EndpointModel(Base):
 
     @property
     def effective_quantization(self) -> str | None:
-        """Return the observed build or the owner's declaration."""
-        return _effective_quantization(self.quantization, self.declared_quantization)
+        """Return the observed build or the owner's declaration; unknown if rejected."""
+        return _effective_quantization(
+            self.quantization,
+            self.declared_quantization,
+            self.quantization_unrecognized,
+        )
 
     @property
     def sampling(self) -> SamplingValues | None:
@@ -369,6 +380,7 @@ class StudioLaneFacts:
     quantization: str | None = field(
         metadata={"status": "gguf_variant", "missing": "empty"}
     )
+    quantization_unrecognized: bool
     judge_certified_at: datetime | None
     judge_certification_reason: str | None
 
@@ -395,8 +407,8 @@ class StudioLaneFacts:
                 continue
             if fact.name == "quantization":
                 # Codex security review (2026-11-28): a stated build outside the
-                # reviewed vocabulary is stored as unknown (None), as the probe does.
-                value = parse_quantization(value)
+                # vocabulary is unknown (None), and no declaration stands in for it.
+                value, updates["quantization_unrecognized"] = stated_quantization(value)
             updates[fact.name] = value
         merged = replace(self, **updates)
         if self.judge_certified_at is not None and self.served_facts(
@@ -413,5 +425,7 @@ class StudioLaneFacts:
         return (
             self.context_length,
             self.training_context_length,
-            _effective_quantization(self.quantization, declared_quantization),
+            _effective_quantization(
+                self.quantization, declared_quantization, self.quantization_unrecognized
+            ),
         )

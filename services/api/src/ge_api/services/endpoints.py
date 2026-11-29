@@ -1348,6 +1348,12 @@ async def refresh_endpoint(
         quant_before = row.effective_quantization
         model_format = probed.model_format or row.model_format
         quantization = probed.quantization or row.quantization
+        # A stated build the vocabulary rejects is unknown; none stated leaves both.
+        unrecognized = probed.quantization_unrecognized or (
+            row.quantization_unrecognized and probed.quantization is None
+        )
+        if probed.quantization_unrecognized:
+            quantization = None
         if (
             existed
             and not probed.llama_cpp_enriched
@@ -1385,6 +1391,7 @@ async def refresh_endpoint(
             context_length,
             model_format,
             quantization,
+            unrecognized,
             training_context_length,
             parameter_count,
             size_bytes,
@@ -1402,6 +1409,7 @@ async def refresh_endpoint(
             row.context_length,
             row.model_format,
             row.quantization,
+            row.quantization_unrecognized,
             row.training_context_length,
             row.parameter_count,
             row.size_bytes,
@@ -1435,6 +1443,7 @@ async def refresh_endpoint(
         row.loaded = loaded
         row.model_format = model_format
         row.quantization = quantization
+        row.quantization_unrecognized = unrecognized
         row.training_context_length = training_context_length
         row.parameter_count = parameter_count
         row.size_bytes = size_bytes

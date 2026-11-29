@@ -5,7 +5,12 @@ from __future__ import annotations
 
 import re
 
-__all__ = ["MAX_REPORTED_TEXT", "parse_quantization", "short_ascii"]
+__all__ = [
+    "MAX_REPORTED_TEXT",
+    "parse_quantization",
+    "short_ascii",
+    "stated_quantization",
+]
 
 #: Codex security review (2026-11-28): a server could return ~2 MiB names and
 #: builds, kept in endpoint_models across create → refresh → revoke.
@@ -33,3 +38,12 @@ def parse_quantization(value: object) -> str | None:
     """The reviewed GGUF quantization vocabulary, upper-cased; else None."""
     value = short_ascii(value)
     return value.upper() if value and _GGUF_QUANTIZATION.fullmatch(value) else None
+
+
+def stated_quantization(value: object) -> tuple[str | None, bool]:
+    """The reviewed build a report states, and whether it stated one that was rejected.
+
+    A report naming nothing is `(None, False)`; one the vocabulary rejects is
+    `(None, True)`, so a caller never lets a declaration stand in for it."""
+    build = parse_quantization(value)
+    return build, build is None and bool(value)

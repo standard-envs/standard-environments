@@ -1055,3 +1055,52 @@ def test_a_null_name_falls_back_to_display_name() -> None:
     }
     (model,) = parse_openai_models(json.dumps(payload).encode())
     assert model.display_name == "Qwen3.5-4B-GGUF"
+
+
+def _openai_row(**fields: Any) -> bytes:
+    """An OpenAI-shaped catalog of one model carrying the given `meta` and `quant`."""
+    meta = {"ftype": fields["ftype"]} if "ftype" in fields else {}
+    row: dict[str, Any] = {"id": "m", "meta": meta}
+    if "quant" in fields:
+        row["quant"] = fields["quant"]
+    return json.dumps({"data": [row]}).encode()
+
+
+@pytest.mark.parametrize(
+    ("fields", "build", "unrecognized"),
+    [
+        ({"ftype": "Q9_K_M - 9 bpw"}, None, True),
+        ({"quant": "Q9_K_M"}, None, True),
+        ({"ftype": "Q9_K_M - 9 bpw", "quant": "q4_k_m"}, "Q4_K_M", False),
+        ({"ftype": "Q4_K_M - 4.8 bpw"}, "Q4_K_M", False),
+        ({"ftype": "", "quant": None}, None, False),
+        ({}, None, False),
+    ],
+)
+def test_a_stated_build_the_vocabulary_rejects_is_marked_apart_from_none_stated(
+    fields: dict[str, Any], build: str | None, unrecognized: bool
+) -> None:
+    """A build stated and rejected is told apart from no build stated."""
+    (model,) = self_hosted_probe.parse_openai_models(_openai_row(**fields))
+
+    assert model.quantization == build
+    assert model.quantization_unrecognized is unrecognized
+
+
+@pytest.mark.parametrize(
+    ("variant", "build", "unrecognized"),
+    [("Q9_K_M", None, True), ("ud-iq1_m", "UD-IQ1_M", False), (None, "Q4_K_M", False)],
+)
+def test_studio_status_states_the_active_build_over_the_catalog(
+    variant: str | None, build: str | None, unrecognized: bool
+) -> None:
+    """The status's build replaces the catalog's; one it does not state leaves it."""
+    (listed,) = self_hosted_probe.parse_openai_models(_openai_row(quant="Q4_K_M"))
+    status = {"model_identifier": "m", "gguf_variant": variant, "is_gguf": True}
+
+    (model,) = self_hosted_probe._enrich_unsloth_status(
+        (listed,), json.dumps(status).encode()
+    )
+
+    assert model.quantization == build
+    assert model.quantization_unrecognized is unrecognized

@@ -5054,3 +5054,111 @@ async def test_an_owners_refresh_is_not_held_to_the_background_deadline(
     assert refreshed.status_code == 200, refreshed.text
     assert refreshed.json()["probe_reason"] is None, refreshed.text
     assert refreshed.json()["models"], refreshed.text
+
+
+class _PassingJudge:
+    """A judge transport that always answers the RewardKit-shaped pass."""
+
+    async def post(self, url, *, headers, json_body):
+        """Answer a pass verdict."""
+        content = '{"verdict": "pass", "reason": "READY"}'
+        return 200, json.dumps(
+            {"choices": [{"message": {"content": content}}]}
+        ).encode()
+
+
+async def _declare_and_certify(client, api_app, headers, endpoint_id, alias) -> None:
+    """Declare Q4_K_M on the model, then pass its judge certification."""
+    declared = await client.patch(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}",
+        json={"declared_quantization": "Q4_K_M"},
+        headers=headers,
+    )
+    assert declared.status_code == 200, declared.text
+    api_app.state.judge_transport = _PassingJudge()
+    certified = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/certify-judge",
+        headers=headers,
+    )
+    assert certified.json()["judge_certified"] is True, certified.text
+
+
+async def test_a_stated_build_the_vocabulary_rejects_is_unknown_not_the_declaration(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """A llama.cpp server that now states a build outside the vocabulary leaves the
+    model's build unknown, whatever the owner declared; a silent refresh keeps it so."""
+    api_app.state.endpoint_resolver = FakeResolver({"models.example.com": ("1.1.1.1",)})
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/models"): (200, LLAMA_CPP_MODELS),
+            ("GET", "/props"): (200, LLAMA_CPP_PROPS),
+            ("GET", "/slots"): (200, LLAMA_CPP_SLOTS),
+        }
+    )
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={
+            "label": "Unsloth",
+            "access": "public_url",
+            "public_url": "https://models.example.com",
+        },
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    (model,) = refreshed.json()["models"]
+    await _declare_and_certify(
+        client, api_app, headers, endpoint_id, model["gateway_alias"]
+    )
+
+    rejected = json.loads(json.dumps(LLAMA_CPP_MODELS))
+    rejected["data"][0]["meta"]["ftype"] = "Q9_K_M - 9 bpw"
+    api_app.state.endpoint_transport.routes[("GET", "/v1/models")] = (200, rejected)
+    api_app.state.endpoint_transport.routes[("GET", "/props")] = (503, {})
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    (model,) = refreshed.json()["models"]
+    assert model["quantization"] is None
+    assert model["quantization_source"] is None
+    assert model["declared_quantization"] == "Q4_K_M"
+    assert model["judge_certified"] is False
+
+    silent = json.loads(json.dumps(LLAMA_CPP_MODELS))
+    del silent["data"][0]["meta"]["ftype"]
+    api_app.state.endpoint_transport.routes[("GET", "/v1/models")] = (200, silent)
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    (model,) = refreshed.json()["models"]
+    assert model["quantization"] is None
+
+
+async def test_a_studio_build_the_vocabulary_rejects_is_unknown_not_the_declaration(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """Studio's active build is read from its status; one outside the vocabulary
+    leaves the build unknown, whatever the owner declared, and voids the certificate."""
+    headers = as_user(users["contributor"])
+    endpoint_id = await _studio_endpoint(client, api_app, headers)
+    api_app.state.endpoint_transport = _studio_server(
+        RECORDED_STUDIO_MODELS, "v1_status_loaded.json"
+    )
+    models = await _refresh_models(client, endpoint_id, headers)
+    alias = models[QWEN]["gateway_alias"]
+    assert models[QWEN]["quantization"] == "UD-IQ1_M"
+    await _declare_and_certify(client, api_app, headers, endpoint_id, alias)
+
+    status = _recorded_status("v1_status_loaded.json")
+    status["gguf_variant"] = "Q9_K_M"
+    api_app.state.endpoint_transport.routes[("GET", "/v1/status")] = (200, status)
+    models = await _refresh_models(client, endpoint_id, headers)
+
+    assert models[QWEN]["quantization"] is None
+    assert models[QWEN]["quantization_source"] is None
+    assert models[QWEN]["declared_quantization"] == "Q4_K_M"
+    assert models[QWEN]["judge_certified"] is False

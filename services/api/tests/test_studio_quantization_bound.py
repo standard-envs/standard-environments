@@ -67,3 +67,38 @@ def test_a_stated_build_the_vocabulary_rejects_voids_the_judge_certification() -
 
     assert row.quantization is None
     assert row.judge_certified_at is None
+
+
+def test_a_rejected_stated_build_is_not_replaced_by_the_declaration() -> None:
+    """The server stated a build the vocabulary rejects: the owner's declaration of the
+    old build does not stand in, so the effective build is unknown and the
+    certificate is voided."""
+    row = _row("Q4_K_M")
+    row.declared_quantization = "Q4_K_M"
+    row.judge_certified_at = datetime.now(UTC)
+
+    row.apply_studio_lane_status(_status("Q9_K_M"))
+
+    assert row.effective_quantization is None
+    assert row.judge_certified_at is None
+
+
+def test_a_recognized_build_after_a_rejected_one_restores_the_effective_build() -> None:
+    """The unknown mark lasts only until the server states a recognized build."""
+    row = _row("Q4_K_M")
+    row.declared_quantization = "Q5_K_M"
+    row.apply_studio_lane_status(_status("Q9_K_M"))
+
+    row.apply_studio_lane_status(_status("Q8_0"))
+
+    assert row.effective_quantization == "Q8_0"
+
+
+def test_an_absent_report_keeps_the_declaration_standing_in() -> None:
+    """A status naming no build says nothing, so a declared build still stands in."""
+    row = _row(None)
+    row.declared_quantization = "Q4_K_M"
+
+    row.apply_studio_lane_status(_status(None))
+
+    assert row.effective_quantization == "Q4_K_M"

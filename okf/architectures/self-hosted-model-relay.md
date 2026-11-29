@@ -137,7 +137,8 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
   `context_length`, `loaded`, `requested_load_options` (the explicit Studio load
   preference, retained on failure separately from observed facts; a validated
   upstream request document replayed whole, never queried into by SQL),
-  `model_format`, `quantization`, `declared_quantization` (owner-typed when
+  `model_format`, `quantization`, `quantization_unrecognized` (the server stated a
+  build the vocabulary rejects; the effective build is then unknown), `declared_quantization` (owner-typed when
   the server advertises none; a probed value wins; runs pin the effective
   one), `sampling_temperature`, `sampling_top_p`, `sampling_top_k` (the owner's
   sampling, null for the server's default; see Sampling per model),
@@ -264,7 +265,14 @@ rows are never rewritten.
    the same GGUF vocabulary the probe accepts, is refused (409) when the row
    is positively non-GGUF (`mlx`/`safetensors` format or id), a later probed
    value replaces it, and changing the effective quantization revokes the
-   judge certification like any served-model change. The worker's live status
+   judge certification like any served-model change. A build the server states
+   and the vocabulary rejects (a catalog `ftype` or `quant`, or Studio's
+   `/v1/status` `gguf_variant`) is stored as `quantization_unrecognized` with no
+   build, on every server kind: the model's effective build is unknown, the
+   owner's declaration (kept as typed) does not stand in for it, the launch is
+   refused as an unknown build and a judge certification is voided; a report that
+   states nothing leaves the mark and the stored build alone, and a recognized
+   build clears it. The worker's live status
    refresh does the same when it records a new context, native context or build
    (`StudioLaneFacts.served_facts` in `ge_api/db/tables/endpoints.py`, applied by the
    worker through `EndpointModel.apply_studio_lane_status`); a lane change alone does
@@ -427,9 +435,10 @@ rows are never rewritten.
    Studio's own UI is judged the same; the live refresh also persists the
    active context length, native context length and `gguf_variant` into the model row, so a Studio-side
    reload to another build is visible; a stated `gguf_variant` outside the reviewed GGUF
-   vocabulary is stored as an unknown build (null), as the probe stores it, so admission
-   refuses the model and a judge certification is voided, while a status naming no build
-   keeps the stored one (Codex review, 2026-11-28; `ge_core/models/quantization.py`). A changed quantization, changed sampling
+   vocabulary is stored as an unknown build (null) with `quantization_unrecognized` set,
+   as the probe stores it (see Declare), so admission refuses the model and a judge
+   certification is voided, while a status naming no build keeps the stored one
+   (Codex review, 2026-11-28; `ge_core/models/quantization.py`). A changed quantization, changed sampling
    or a cleared judge certification fails the job, non-retryable, naming the
    alias and both values. A failed load's task keeps its endpoint exclusive
    until its flag clear has landed (`begin_load`). The worker (`ge_worker/studio_admission.py`)
