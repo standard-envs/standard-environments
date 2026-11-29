@@ -304,6 +304,21 @@ class Trial(Base):
         return self.harbor_payload.get(RETAINED_METRICS_KEY)
 
 
+class TrialKey(Base):
+    """One key a trial carries: operators, every account, its submitter, a share of its
+    run or a graded run's owner; an account reads it when its stored list holds one."""
+
+    __tablename__ = "trial_keys"
+    __table_args__ = (sa.Index("ix_trial_keys_key", "key", "trial_id"),)
+
+    trial_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("trials.trial_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+
+
 class TrialAnalysis(Base):
     """One durable Harbor trajectory analysis of one retained trial."""
 
