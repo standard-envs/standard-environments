@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/dave/sta-71-zero-reads-the-column-round-5-follow-up"
+  at: "2026-11-29T10:06:13.081749Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for GE_API_ZERO_ENABLED, TOKEN_SECONDS, minting and ge-zero.service (no match) and read each line that links zero-display-sync.md; neither note was re-read in full."
+  details: "zero-display-sync.md gained one sentence: a sync token minted before GE_API_ZERO_ENABLED is set false still opens keyed queries until it expires. Neither note states anything about the flag or the token's lifetime."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/dave/sta-71-zero-reads-the-column-round-5-follow-up"
+  at: "2026-11-29T10:06:13.081749Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for GE_API_ZERO_ENABLED, TOKEN_SECONDS, minting and ge-zero.service (no match) and read each line that links zero-display-sync.md; neither note was re-read in full."
+  details: "zero-display-sync.md gained one sentence: a sync token minted before GE_API_ZERO_ENABLED is set false still opens keyed queries until it expires. Neither note states anything about the flag or the token's lifetime."

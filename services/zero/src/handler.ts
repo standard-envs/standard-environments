@@ -164,6 +164,9 @@ export async function handleRequest(request: Request, authorizationURL: string, 
   const context: Record<string, unknown> = {userId, keys, allowedLeaderboardPages: [], allowedEvidence: [],
     ...Object.fromEntries(served.kinds.map(row => [row.context, []]))};
   const lists = Object.entries(selections).filter(([, held]) => held.size);
+  // Review finding (a keyed batch skips the endpoint, so `GE_API_ZERO_ENABLED=false` does not stop it) shown invalid: the flag stops
+  // minting, so the last token dies within `TOKEN_SECONDS` (300, `sync_reads.py`) and opens only rows the stored list still grants;
+  // rollback turns Zero off by stopping `ge-zero.service` (`infra/zero/README.md`), which ends keyed reads at once.
   if (resources.size || pages.size || lists.length) {
     const auth = await fetcher(new URL(authorizationURL), {method: 'POST',
       headers: {'Content-Type': 'application/json', Authorization: bearer},
