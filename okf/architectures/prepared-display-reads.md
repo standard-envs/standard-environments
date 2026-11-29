@@ -144,7 +144,10 @@ authorization trigger exists.
 Since 2026-11-29 (STA-73) the task document asks no endpoint: `tasks.display` gives a
 ready document when the task's stored keys (`task_keys`) hold one of the viewer's, on
 every lane ([zero display sync](zero-display-sync.md), Task documents). The trial
-document is still decided by the permission endpoint.
+document follows the same day: `trials.display` gives a ready document when the trial's
+stored keys (`trial_keys`) hold one of the viewer's, on every lane. The run pass writes
+those keys, so a trial with no key row yet is read through REST, as are the two reads
+that note names under Trial documents.
 The browser obtains a dedicated five-minute token through the existing authenticated
 API bridge. The token contains identity and expiry, with no provider credential or role.
 Browser replica storage is memory-only and closes on identity changes.

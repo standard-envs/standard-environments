@@ -3,7 +3,8 @@ import {z} from 'zod';
 import {zql, type Schema, type SyncContext} from './schema.ts';
 
 const taskId = z.object({taskId: z.uuid()});
-const trialId = z.object({trialId: z.uuid()});
+/** One artifact of a trial, the agent's trajectory unless another path is named. */
+const trialDisplayArgs = z.object({trialId: z.uuid(), artifactPath: z.string().max(300).default('agent/trajectory.json')});
 /** The Standard page a leaderboard read names: the benchmark, and a group and partition (the first group and its default partition when null). */
 export const leaderboardPageArgs = z.object({
   benchmarkId: z.uuid(), groupId: z.uuid().nullable().default(null), partitionId: z.string().max(256).nullable().default(null),
@@ -88,7 +89,7 @@ const jobViewportArgs = z.object({jobIds: z.array(z.uuid()).min(1).max(100)});
 export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'runs.list': runListArgs, 'runs.active': runActiveArgs, 'runs.byIds': runByIdsArgs, 'jobs.viewport': jobViewportArgs,
   'runGroups.reviewEvents': groupArgs, 'runGroups.forSource': groupListArgs, 'runGroups.idsForSource': groupListArgs,
-  'runGroups.ownForSource': groupListArgs, 'tasks.display': taskId,
+  'runGroups.ownForSource': groupListArgs, 'tasks.display': taskId, 'trials.display': trialDisplayArgs,
 };
 // Review finding (RUN_WINDOW is a cap with no incident) does not hold: a page size refuses nothing, and every later page starts after its cursor row.
 // `GET /runs` pages with `limit` the same way: default 50 and no server maximum (routers/runs.py); the Runs table asks for 50 (PAGE_SIZE in
@@ -224,9 +225,13 @@ export const queries = defineQueries({
     }),
   },
   trials: {
-    display: defineQuery(trialId.extend({artifactPath: z.string().max(300).default('agent/trajectory.json')}),
-      ({args, ctx}) => zql.trialDisplay.where('state', 'ready').where('projectorVersion', 2).where('scrubVersion', 2).where('trialId', args.trialId).where('trialId', 'IN', ctx.allowedTrials ?? [args.trialId]).where('artifactPath', args.artifactPath)
-        .where(({or, cmp, exists}) => or(cmp('scrubOwnerId', 'IS', null), exists('currentScrubOwner'))).one()),
+    // A trial is read through its stored keys (`trial_keys.py`); a client has no keys and keeps what the server synced.
+    display: defineQuery(trialDisplayArgs, ({args, ctx}) => {
+      const keys = ctx.keys;
+      const rows = zql.trialDisplay.where('state', 'ready').where('projectorVersion', 2).where('scrubVersion', 2).where('trialId', args.trialId).where('artifactPath', args.artifactPath)
+        .where(({or, cmp, exists}) => or(cmp('scrubOwnerId', 'IS', null), exists('currentScrubOwner')));
+      return (keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys)) : rows).one();
+    }),
   },
   jobs: {
     // A job is read through its run's stored keys, as the runs list reads it; a client has no keys and keeps what the server synced.

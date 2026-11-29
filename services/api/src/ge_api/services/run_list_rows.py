@@ -43,6 +43,7 @@ from ge_api.services.run_list_floors import store_with_floors
 from ge_api.services.run_visibility import (
     EVIDENCE_KEY,
     HARBOR_RUN_KIND,
+    SHARE_KEYS,
     run_audience_keys,
     run_family,
     run_lineage,
@@ -63,6 +64,7 @@ from ge_api.services.runs import (
     visitor_run_rows,
 )
 from ge_api.services.task_access import public_benchmark
+from ge_api.services.trial_keys import drop_trial_keys, store_trial_keys
 from ge_api.services.trial_policy import (
     authoritative_trial,
     completed_graded_run,
@@ -122,7 +124,7 @@ PARTS = (
     # In `run_list_rows`: whoever holds any of the run's `run_list_keys`.
     Part("row", ()),
     # Trials a share opens; `live:<job>` once `shared_job` holds for the reader.
-    Part("share_part", ("bench:", "bench_owner:", "live:")),
+    Part("share_part", (*SHARE_KEYS, "live:")),
     # A trial submitter's keyed rewards, derived run fields and preference changes;
     # Zero publishes only the preference projection.
     Part("submitter_part", ("user:",)),
@@ -1074,7 +1076,10 @@ async def _answer(
     commits during the pass stays for the next one."""
     async with factory() as session, session.begin():
         await session.execute(sa.select(sa.func.pg_advisory_xact_lock(_LOCK_CLASS, 0)))
-        await store_with_floors(session, {job_id for _ask, job_id in asked}, store_runs)
+        jobs = {job_id for _ask, job_id in asked}
+        await store_with_floors(session, jobs, store_runs)
+        # Every asked job's trials, a grading job's too, which no stored row lists.
+        await store_trial_keys(session, jobs)
         await session.execute(
             sa.delete(RunListAsk).where(
                 RunListAsk.ask_id
@@ -1107,7 +1112,9 @@ async def _withhold(
         # another worker's pass took it), and a drop then would leave no row and no ask.
         left = sa.select(RunListAsk.ask_id).where(RunListAsk.ask_id == sa.any_(asks))
         if await session.scalar(left.limit(1)) is not None:
-            await store_with_floors(session, {job for _ask, job in asked}, _drop)
+            jobs = {job for _ask, job in asked}
+            await store_with_floors(session, jobs, _drop)
+            await drop_trial_keys(session, jobs)
 
 
 async def _unread(
@@ -1230,12 +1237,17 @@ async def record_built_shape(session: AsyncSession) -> None:
 
 async def ask_for_stale_rows(factory: async_sessionmaker[AsyncSession]) -> None:
     """Ask in one statement for every listed run with no row or an older shape's, and
-    record the build when none was stale; the consumer does the work."""
+    record the build when none was stale; then make every trial's keys the rule's."""
     async with factory() as session, session.begin():
         await session.execute(
             sa.insert(RunListAsk).from_select(["job_id"], _stale_runs())
         )
         await record_built_shape(session)
+    # An older worker's pass clears asks and writes no trial key, and a changed key rule
+    # asks for no run; one statement over every trial covers both.
+    async with factory() as session, session.begin():
+        await session.execute(sa.select(sa.func.pg_advisory_xact_lock(_LOCK_CLASS, 0)))
+        await store_trial_keys(session)
 
 
 async def run_list_rows(

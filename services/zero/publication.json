@@ -271,6 +271,13 @@
       ]
     },
     {
+      "table": "trial_keys",
+      "columns": [
+        "key",
+        "trial_id"
+      ]
+    },
+    {
       "table": "users",
       "columns": [
         "display_scrub_generation",

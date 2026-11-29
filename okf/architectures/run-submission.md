@@ -366,6 +366,8 @@ covers:
   - "services/api/migrations/versions/20261118_run_list_counted_trials.py"
   - "services/api/src/ge_api/services/run_list_reads.py"
   - "services/api/src/ge_api/services/run_visibility.py"
+  - "services/api/src/ge_api/services/trial_keys.py"
+  - "services/api/migrations/versions/20261129_trial_keys.py"
   - "services/api/src/ge_api/services/trial_records.py"
   - "services/api/src/ge_api/db/tables/trial_records.py"
   - "services/api/migrations/versions/20261101_trial_records.py"
@@ -3830,6 +3832,20 @@ the release that adds it, and it corrects keys an older worker left after a roll
 (its pass clears asks and writes no key) or a later change to `group_keys`, neither of
 which asks for a group
 (`test_worker_start_makes_every_groups_keys_the_calculated_ones`).
+
+`trial_keys` (`TrialKey`, revision `d8f2b5c6e471`, 2026-11-29, STA-73) holds the keys Zero
+reads a trial's documents through, one row per trial and key;
+[zero display sync](zero-display-sync.md), Trial documents, says what each key is and who
+holds it. The run pass writes them: `_answer` calls `store_trial_keys`
+(`services/trial_keys.py`) after `store_runs`, in the same commit and under the same lock
+(class 1526), for the trials of every run it was asked for, a grading job's included, and
+for each trial whose job row is gone. A stored run's share keys (`SHARE_KEYS` in
+`run_visibility.py`, the prefixes the `share_part` part also takes) are read back from
+the `run_list_keys` rows that commit wrote, and calculated only for asked runs with no
+stored row. `_withhold` drops a run's trial keys with its stored row
+(`test_a_run_that_cannot_be_rewritten_loses_its_trials_keys_until_it_is_stored`). At
+worker start `ask_for_stale_rows` then writes every trial's keys from the rule, in its own
+commit under the same lock (`test_worker_start_writes_every_trials_keys`).
 
 A job on a task other than its slot's names it only to a reader who can view that version, on
 Docker, GKE and GCP Batch alike (`benchmark_access.slot_version_readable`; the

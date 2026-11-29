@@ -1,0 +1,28 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T15:48:29.828225Z"
+  kind: reread
+  status: pass
+  method: "Read the edited description and the new Trial documents paragraph against services/api/src/ge_api/services/trial_keys.py, run_list_rows.py (_answer, _withhold, ask_for_stale_rows), visibility.py (trial_readable_to), run_visibility.py (SHARE_KEYS), migration 20261129_trial_keys.py, services/zero/src/queries.ts, schema.ts, kinds.ts, publication.json and the tests the paragraph names. The rest of the note was not re-read."
+  details: "Trial documents are answered from trial_keys matched against the stored permission list; states the key rule, the run pass that writes it under lock 1526, the stored-keys reuse and its measured cost, the start pass, the REST fallback, the two reads left to REST and the API kind left for STA-76."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T15:48:30.858548Z"
+  kind: reread
+  status: pass
+  method: "Read the replaced trial-document sentences against trials.display and KEYED_QUERIES in services/zero/src/queries.ts and trial_keys in services/api/src/ge_api/services/trial_keys.py. The rest of the note was not re-read."
+  details: "The trial document is given by trial_keys on every lane, with REST for a trial with no key row and the two named reads."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T15:48:31.823169Z"
+  kind: reread
+  status: pass
+  method: "Read the one edited sentence against trials.display in services/zero/src/queries.ts and store_trial_keys / drop_trial_keys in services/api/src/ge_api/services/trial_keys.py and their callers in run_list_rows.py. The rest of the note was not re-read."
+  details: "Trial documents join the rows that follow the stored list; a trial's keys are rewritten by the run pass that answers the write, and a run whose rewrite fails loses them."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys"
+  at: "2026-11-29T15:48:32.825253Z"
+  kind: reread
+  status: pass
+  method: "Read the new trial_keys paragraph and the two covers entries against services/api/src/ge_api/services/trial_keys.py, db/tables/harbor.py (TrialKey), migration 20261129_trial_keys.py, run_list_rows.py (_answer, _withhold, ask_for_stale_rows), run_visibility.py (SHARE_KEYS) and the two tests it names in services/api/tests/test_trial_keys.py. The rest of the note was not re-read."
+  details: "States where trial keys are stored, which pass writes and drops them, and that the start pass writes every trial's keys."
