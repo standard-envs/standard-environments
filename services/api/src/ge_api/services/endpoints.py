@@ -64,7 +64,7 @@ from ge_core.models.load_settings import (
     over_copied_budget,
 )
 from ge_core.models.model_shapes import is_self_hosted_alias
-from ge_core.models.quantization import parse_quantization
+from ge_core.models.quantization import parse_quantization, rejection_state
 from ge_core.models.sampling import (
     REASONING,
     SAMPLING_FIELDS,
@@ -718,6 +718,7 @@ async def update_endpoint(
         # the old route must not keep grading through the new one.
         for model in endpoint.models:
             model.quantization_unrecognized = False
+            model.rejected_quantization_digest = None
             if model.judge_certified_at is not None:
                 model.judge_certified_at = None
                 model.judge_certification_reason = (
@@ -1351,11 +1352,14 @@ async def refresh_endpoint(
         quant_before = row.effective_quantization
         model_format = probed.model_format or row.model_format
         quantization = probed.quantization or row.quantization
-        # A stated build the vocabulary rejects is unknown; none stated leaves both.
-        unrecognized = probed.quantization_unrecognized or (
-            row.quantization_unrecognized
-            and not kind_changed
-            and probed.quantization is None
+        # A rejected build is unknown unless the owner declared over this very text;
+        # a silent report leaves the mark, which another server kind never earned.
+        stored = (row.quantization_unrecognized, row.rejected_quantization_digest)
+        unrecognized, digest = rejection_state(
+            probed.quantization,
+            probed.rejected_quantization_digest,
+            stored=(False, None) if kind_changed else stored,
+            declared=row.declared_quantization,
         )
         if probed.quantization_unrecognized:
             quantization = None
@@ -1442,6 +1446,7 @@ async def refresh_endpoint(
         row.model_format = model_format
         row.quantization = quantization
         row.quantization_unrecognized = unrecognized
+        row.rejected_quantization_digest = digest
         # A certificate proves the effective build, so only a change in it voids one.
         if row.judge_certified_at is not None and (
             row.disappeared_at is not None

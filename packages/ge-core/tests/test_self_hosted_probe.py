@@ -34,7 +34,7 @@ from ge_core.models.load_settings import (
     MAX_COPIED_SETTINGS_BYTES,
     copied_settings_bytes,
 )
-from ge_core.models.quantization import parse_quantization
+from ge_core.models.quantization import parse_quantization, stated_quantization
 from ge_core.models.self_hosted import (
     MODEL_ID_MAX_BYTES,
     ServerKind,
@@ -1121,3 +1121,21 @@ def test_the_spellings_llama_cpp_prints_for_a_build_parse_to_it(
     """`llama_ftype_name` prints `all F32` for F32 and prefixes `(guessed) ` when the
     type was inferred from the tensors, so the vocabulary reads both as the build."""
     assert parse_quantization(stated) == build
+
+
+def test_a_rejected_report_is_kept_as_a_fixed_size_digest_of_its_text() -> None:
+    """The digest tells a repeated report from a changed one, and stays 64 characters
+    whatever size of text the server sends."""
+    _, first = stated_quantization(" Q9_K_M ")
+    _, same = stated_quantization("Q9_K_M")
+    _, other = stated_quantization("Q9_K_L")
+    _, huge = stated_quantization("x" * 2_000_000)
+
+    assert first == same != other
+    assert len(first) == len(other) == len(huge) == 64
+
+
+@pytest.mark.parametrize("stated", [None, "", "  ", "Q4_K_M"])
+def test_a_report_that_is_blank_or_recognized_has_no_rejected_digest(stated) -> None:
+    """Only a stated build the vocabulary rejects has a digest."""
+    assert stated_quantization(stated)[1] is None

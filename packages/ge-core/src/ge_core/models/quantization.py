@@ -3,11 +3,13 @@ rides on, with no transport, so the probe and the API tables read one parser."""
 
 from __future__ import annotations
 
+import hashlib
 import re
 
 __all__ = [
     "MAX_REPORTED_TEXT",
     "parse_quantization",
+    "rejection_state",
     "short_ascii",
     "stated_quantization",
 ]
@@ -54,11 +56,32 @@ def parse_quantization(value: object) -> str | None:
     return value.upper() if _GGUF_QUANTIZATION.fullmatch(value) else None
 
 
-def stated_quantization(value: object) -> tuple[str | None, bool]:
-    """The reviewed build a report states, and whether it stated one that was rejected.
+def stated_quantization(value: object) -> tuple[str | None, str | None]:
+    """The reviewed build a report states, and the digest of a stated build it rejects.
 
-    A report naming nothing, or only blanks, is `(None, False)`; one the vocabulary
-    rejects is `(None, True)`, so a caller never lets a declaration stand in for it."""
+    A report naming nothing, or only blanks, is `(None, None)`; one the vocabulary
+    rejects is `(None, digest)`, so a declaration never stands in for it unasked."""
     build = parse_quantization(value)
-    stated = bool(value.strip()) if isinstance(value, str) else bool(value)
-    return build, build is None and stated
+    text = value.strip() if isinstance(value, str) else repr(value) if value else ""
+    if build is not None or not text:
+        return build, None
+    return None, hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def rejection_state(
+    build: str | None,
+    digest: str | None,
+    *,
+    stored: tuple[bool, str | None],
+    declared: str | None,
+) -> tuple[bool, str | None]:
+    """The row's (unrecognized, digest) after a report that stated `build` or `digest`.
+
+    A recognized build clears both and a silent report leaves both. A rejected report
+    marks the row unless the owner declared over this very text, which stays valid."""
+    marked, held = stored
+    if build is not None:
+        return False, None
+    if digest is None:
+        return stored
+    return not (digest == held and declared is not None and not marked), digest

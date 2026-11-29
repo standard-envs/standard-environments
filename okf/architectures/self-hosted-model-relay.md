@@ -279,7 +279,12 @@ rows are never rewritten.
    owner's conscious override: it clears the mark so the declaration stands in, and
    clearing a declaration leaves the mark as it is. A route edit, or a refresh that
    finds another server kind, drops the mark as it drops a judge certification, and
-   a probe that states the same rejected build again marks the row again. llama.cpp's
+   the row keeps `rejected_quantization_digest`, the SHA-256 of the rejected text
+   (fixed size whatever the server sends, a recognized build clears it, a silent report
+   leaves it): a rejected report with the same digest on a row declared since leaves the
+   override standing, one with a different digest marks the row again and voids the
+   override and the certificate, on the refresh and the Studio merge alike
+   (`rejection_state` in `ge_core/models/quantization.py`). llama.cpp's
    own spellings of a build are read as it (`all F32` as `F32`, `IQ3_S mix` as
    `IQ3_M`, `MXFP4 MoE` as `MXFP4_MOE`, a `(guessed) ` prefix dropped); the
    endpoint read carries the mark as `quantization_unrecognized` so the web UI offers

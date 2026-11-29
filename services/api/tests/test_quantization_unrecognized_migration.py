@@ -1,4 +1,4 @@
-"""The unrecognized-build marker on a model: false for stored rows, gone on rollback."""
+"""The unrecognized-build marker and its digest: empty when stored, gone on rollback."""
 
 import sqlalchemy as sa
 from alembic import command
@@ -33,6 +33,7 @@ def test_a_stored_model_reads_as_recognized_and_a_rollback_drops_the_marker(
         try:
             command.downgrade(config, REVISION)
             assert "quantization_unrecognized" not in _columns(engine)
+            assert "rejected_quantization_digest" not in _columns(engine)
             endpoint_id = _endpoint(engine)
             with engine.begin() as connection:
                 connection.execute(_model(endpoint_id, "old"))
@@ -40,6 +41,7 @@ def test_a_stored_model_reads_as_recognized_and_a_rollback_drops_the_marker(
             command.upgrade(config, MARKED)
 
             assert _columns(engine)["quantization_unrecognized"] == ("NO", "false")
+            assert _columns(engine)["rejected_quantization_digest"] == ("YES", None)
             with engine.begin() as connection:
                 stored = connection.scalar(
                     sa.text(
@@ -50,5 +52,6 @@ def test_a_stored_model_reads_as_recognized_and_a_rollback_drops_the_marker(
             assert stored is False
             command.downgrade(config, REVISION)
             assert "quantization_unrecognized" not in _columns(engine)
+            assert "rejected_quantization_digest" not in _columns(engine)
         finally:
             engine.dispose()

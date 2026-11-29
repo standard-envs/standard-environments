@@ -5343,3 +5343,62 @@ async def test_a_judge_whose_build_is_unknown_cannot_be_certified(
 
     assert refused.status_code == 409, refused.text
     assert "declare the build" in refused.text
+
+
+async def test_a_declaration_survives_a_refresh_that_states_the_same_rejected_build(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
+) -> None:
+    """The owner declared after seeing this build, so the server stating it again is
+    no change: the declaration keeps standing in and a certificate holds."""
+    headers = as_user(users["contributor"])
+    endpoint_id, model = await _marked_llama_cpp_model(client, users, api_app)
+    alias = model["gateway_alias"]
+    declared = await client.patch(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}",
+        json={"declared_quantization": "Q4_K_M"},
+        headers=headers,
+    )
+    assert declared.status_code == 200, declared.text
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == alias)
+        .values(judge_certified_at=datetime.now(UTC))
+    )
+    await session.commit()
+
+    models = await _refresh_models(client, endpoint_id, headers)
+
+    assert models[QWEN]["quantization"] == "Q4_K_M"
+    assert models[QWEN]["quantization_source"] == "declared"
+    assert models[QWEN]["quantization_unrecognized"] is False
+    assert models[QWEN]["judge_certified"] is True
+
+
+async def test_a_refresh_that_states_another_rejected_build_voids_the_declaration(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
+) -> None:
+    """A different rejected build is a changed server: the override goes, the model is
+    unknown again and the certificate is voided."""
+    headers = as_user(users["contributor"])
+    endpoint_id, model = await _marked_llama_cpp_model(client, users, api_app)
+    alias = model["gateway_alias"]
+    await client.patch(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}",
+        json={"declared_quantization": "Q4_K_M"},
+        headers=headers,
+    )
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == alias)
+        .values(judge_certified_at=datetime.now(UTC))
+    )
+    await session.commit()
+    other = json.loads(json.dumps(LLAMA_CPP_MODELS))
+    other["data"][0]["meta"]["ftype"] = "Q9_K_L - 9 bpw"
+    api_app.state.endpoint_transport.routes[("GET", "/v1/models")] = (200, other)
+
+    models = await _refresh_models(client, endpoint_id, headers)
+
+    assert models[QWEN]["quantization"] is None
+    assert models[QWEN]["quantization_unrecognized"] is True
+    assert models[QWEN]["judge_certified"] is False

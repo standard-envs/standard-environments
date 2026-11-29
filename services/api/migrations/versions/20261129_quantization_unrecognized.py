@@ -1,5 +1,6 @@
-"""Mark a listed model whose server stated a build the vocabulary rejects, so the
-owner's declaration is no cover. Revision ID: a7e2c5d9b814. Revises: d4a7c1e9b3f6."""
+"""Mark a listed model whose server stated a build the vocabulary rejects, and keep a
+digest of that text so a declaration made over it survives its repeat.
+Revision ID: a7e2c5d9b814. Revises: d4a7c1e9b3f6."""
 
 import sqlalchemy as sa
 from alembic import op
@@ -11,7 +12,7 @@ depends_on = None
 
 
 def upgrade() -> None:
-    """Add the marker, false for every stored model."""
+    """Add the marker, false for every stored model, and the empty digest."""
     op.add_column(
         "endpoint_models",
         sa.Column(
@@ -21,8 +22,12 @@ def upgrade() -> None:
             server_default=sa.false(),
         ),
     )
+    op.add_column(
+        "endpoint_models", sa.Column("rejected_quantization_digest", sa.Text())
+    )
 
 
 def downgrade() -> None:
-    """Drop the marker, returning to the code that predates it."""
+    """Drop the marker and the digest, returning to the code that predates them."""
+    op.drop_column("endpoint_models", "rejected_quantization_digest")
     op.drop_column("endpoint_models", "quantization_unrecognized")

@@ -101,3 +101,47 @@ def test_an_absent_report_keeps_the_declaration_standing_in() -> None:
     row.apply_studio_lane_status(_status(None))
 
     assert row.effective_quantization == "Q4_K_M"
+
+
+def _declared_over_a_rejected_build(rejected: str) -> EndpointModel:
+    """A certified row whose server stated `rejected`, then the owner declared."""
+    row = _row(None)
+    row.apply_studio_lane_status(_status(rejected))
+    row.declared_quantization = "Q4_K_M"
+    row.quantization_unrecognized = False
+    row.judge_certified_at = datetime.now(UTC)
+    return row
+
+
+def test_a_declaration_survives_a_status_that_states_the_same_rejected_build() -> None:
+    """The owner declared after seeing this very build, so stating it again changes
+    nothing: the declaration stands in and the certificate holds."""
+    row = _declared_over_a_rejected_build("Q9_K_M")
+
+    row.apply_studio_lane_status(_status("Q9_K_M"))
+
+    assert row.effective_quantization == "Q4_K_M"
+    assert row.judge_certified_at is not None
+
+
+def test_a_status_stating_another_rejected_build_voids_the_declaration() -> None:
+    """A different rejected build is a changed server, so the override, the
+    certificate and admission all go."""
+    row = _declared_over_a_rejected_build("Q9_K_M")
+
+    row.apply_studio_lane_status(_status("Q9_K_L"))
+
+    assert row.effective_quantization is None
+    assert row.quantization_unrecognized is True
+    assert row.judge_certified_at is None
+
+
+def test_a_recognized_build_after_the_override_forgets_the_rejected_one() -> None:
+    """Once the server names a good build the old rejection is history, so the same
+    rejected text stated later is a new report and marks the row."""
+    row = _declared_over_a_rejected_build("Q9_K_M")
+    row.apply_studio_lane_status(_status("Q8_0"))
+
+    row.apply_studio_lane_status(_status("Q9_K_M"))
+
+    assert row.effective_quantization is None

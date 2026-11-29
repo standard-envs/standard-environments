@@ -155,6 +155,8 @@ class ProbedModel:
     quantization: str | None = None
     #: The server stated a build the vocabulary rejects; None stated is False.
     quantization_unrecognized: bool = False
+    #: Digest of the rejected text, so a repeated report is told from a changed one.
+    rejected_quantization_digest: str | None = None
     training_context_length: int | None = None
     parameter_count: int | None = None
     size_bytes: int | None = None
@@ -329,7 +331,7 @@ def parse_openai_models(body: bytes) -> tuple[ProbedModel, ...]:
         )
         if quantization is None:
             quantization, quant_rejected = stated_quantization(item.get("quant"))
-            rejected = rejected or quant_rejected
+            rejected = None if quantization else rejected or quant_rejected
         models.append(
             ProbedModel(
                 model_id=model_id,
@@ -342,7 +344,8 @@ def parse_openai_models(body: bytes) -> tuple[ProbedModel, ...]:
                 loaded=_flag(item.get("loaded")),
                 model_format=short_ascii(details.get("format"), lower=True),
                 quantization=quantization,
-                quantization_unrecognized=quantization is None and rejected,
+                quantization_unrecognized=rejected is not None,
+                rejected_quantization_digest=rejected,
                 training_context_length=_positive_int(
                     meta.get("n_ctx_train"), maximum=_PG_INTEGER_MAX
                 ),
@@ -390,6 +393,9 @@ def _enrich_llama_cpp(
                 quantization=quantization or model.quantization,
                 quantization_unrecognized=model.quantization_unrecognized
                 and not quantization,
+                rejected_quantization_digest=(
+                    None if quantization else model.rejected_quantization_digest
+                ),
                 supports_vision=_flag(modalities.get("vision")),
                 supports_tools=_flag(template_caps.get("supports_tools")),
                 supports_reasoning=_flag(
@@ -485,8 +491,10 @@ def _enrich_unsloth_status(
                 model,
                 loaded=True,
                 quantization=variant or (None if rejected else model.quantization),
-                quantization_unrecognized=rejected
+                quantization_unrecognized=rejected is not None
                 or (model.quantization_unrecognized and variant is None),
+                rejected_quantization_digest=rejected
+                or (None if variant else model.rejected_quantization_digest),
                 context_length=_positive_int(
                     payload.get("context_length"), maximum=_PG_INTEGER_MAX
                 )
