@@ -1139,3 +1139,32 @@ def test_a_rejected_report_is_kept_as_a_fixed_size_digest_of_its_text() -> None:
 def test_a_report_that_is_blank_or_recognized_has_no_rejected_digest(stated) -> None:
     """Only a stated build the vocabulary rejects has a digest."""
     assert stated_quantization(stated)[1] is None
+
+
+def test_a_props_folder_build_does_not_clear_a_rejected_catalog_build() -> None:
+    """An explicit rejected `ftype` wins over the `/props` folder name, which is only a
+    heuristic, so the model stays marked and keeps its digest."""
+    (listed,) = self_hosted_probe.parse_openai_models(_openai_row(ftype="Q9_K_M"))
+    props = {**LLAMA_CPP_PROPS, "model_alias": "m"}
+
+    (model,) = self_hosted_probe._enrich_llama_cpp(
+        (listed,), json.dumps(props).encode()
+    )
+
+    assert model.quantization is None
+    assert model.quantization_unrecognized is True
+    assert model.rejected_quantization_digest == listed.rejected_quantization_digest
+    assert model.rejected_quantization_digest is not None
+
+
+def test_a_changed_second_rejected_field_changes_the_digest() -> None:
+    """With `ftype` and `quant` both rejected the digest covers both, so a changed
+    `quant` is a changed report."""
+    first = _openai_row(ftype="Q9_K_M", quant="x-one")
+    second = _openai_row(ftype="Q9_K_M", quant="x-two")
+    (a,) = self_hosted_probe.parse_openai_models(first)
+    (b,) = self_hosted_probe.parse_openai_models(second)
+    (only,) = self_hosted_probe.parse_openai_models(_openai_row(ftype="Q9_K_M"))
+
+    assert a.rejected_quantization_digest != b.rejected_quantization_digest
+    assert a.rejected_quantization_digest != only.rejected_quantization_digest

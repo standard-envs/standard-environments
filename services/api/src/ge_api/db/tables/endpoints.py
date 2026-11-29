@@ -409,10 +409,11 @@ class StudioLaneFacts:
             ):
                 continue
             if fact.name == "quantization":
-                # Codex security review (2026-11-28): a stated build outside the
-                # vocabulary is unknown (None); a declaration made over this very
-                # text stands in, any other rejected text marks the row again.
+                # Codex security review (2026-11-28): a rejected build is unknown
+                # unless declared over; a blank report is absent, as in the refresh.
                 value, digest = stated_quantization(value)
+                if value is None and digest is None:
+                    continue
                 (
                     updates["quantization_unrecognized"],
                     updates["rejected_quantization_digest"],
@@ -437,11 +438,12 @@ class StudioLaneFacts:
         return updates
 
     def served_facts(self, declared_quantization: str | None) -> tuple[object, ...]:
-        """Context and effective build define certification, not slots or settings."""
+        """Context, effective build and refusal mark define certification, not slots."""
         return (
             self.context_length,
             self.training_context_length,
             _effective_quantization(
                 self.quantization, declared_quantization, self.quantization_unrecognized
             ),
+            self.quantization_unrecognized,
         )

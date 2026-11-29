@@ -1635,7 +1635,7 @@ async def test_retries_refuse_a_judge_alias_that_lost_its_certification(
 
     refused = await client.post(f"/jobs/{source.job_id}/retry-agent", headers=headers)
     assert refused.status_code == 409, refused.text
-    assert "no longer certified" in refused.text
+    assert "not certified" in refused.text
 
 
 def test_liveness_is_heartbeat_for_relay_and_probe_age_for_public() -> None:
@@ -1954,7 +1954,7 @@ async def test_grading_retry_refuses_a_judge_alias_that_lost_its_certification(
         f"/trials/{trial.trial_id}/retry-grading", headers=headers
     )
     assert refused.status_code == 409, refused.text
-    assert "no longer certified" in refused.text
+    assert "not certified" in refused.text
     assert (
         await session.scalar(
             sa.select(sa.func.count())
@@ -3054,3 +3054,31 @@ async def test_a_launch_is_refused_on_a_marked_model_whose_format_is_unknown(
 
     assert refused.status_code == 409, refused.text
     assert "quantization is unknown" in refused.text
+
+
+async def test_an_uncertified_judge_with_a_rejected_build_gets_one_refusal(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """Submission and route admission judge a self-hosted judge by one decision, so an
+    uncertified judge whose build is unknown is refused the same way by both."""
+    from ge_api.services.endpoints import self_hosted_route_refusal
+
+    alias, judge = await _agent_and_judge_aliases(client, api_app)
+    await _mark_judge(
+        session, judge, model_format="gguf", quantization_unrecognized=True
+    )
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == judge)
+        .values(judge_certified_at=None)
+    )
+    await session.commit()
+
+    submitted = await _launch_with_judge(client, task, alias, judge)
+    admitted = await self_hosted_route_refusal(
+        session, user_id="dev-contributor", model=alias, judge_model=judge
+    )
+
+    assert submitted.status_code == 409, submitted.text
+    assert admitted is not None
+    assert submitted.json()["detail"] == admitted

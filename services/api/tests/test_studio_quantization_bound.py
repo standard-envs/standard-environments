@@ -12,9 +12,13 @@ MODEL = "unsloth/Qwen3.8-Flash-Next-GGUF"
 
 
 def _row(quantization: str | None) -> EndpointModel:
-    """An unsaved model row holding the given build."""
+    """An unsaved model row holding the given build, unmarked as a stored row is."""
     return EndpointModel(
-        endpoint_id=uuid4(), model_id=MODEL, display_name="m", quantization=quantization
+        endpoint_id=uuid4(),
+        model_id=MODEL,
+        display_name="m",
+        quantization=quantization,
+        quantization_unrecognized=False,
     )
 
 
@@ -145,3 +149,39 @@ def test_a_recognized_build_after_the_override_forgets_the_rejected_one() -> Non
     row.apply_studio_lane_status(_status("Q9_K_M"))
 
     assert row.effective_quantization is None
+
+
+@pytest.mark.parametrize("variant", [" ", "\t\n"])
+def test_a_blank_variant_is_an_absent_report_that_keeps_the_stored_build(
+    variant: str,
+) -> None:
+    """A status naming only whitespace states nothing, as the API refresh reads it."""
+    row = _row("Q4_K_M")
+
+    row.apply_studio_lane_status(_status(variant))
+
+    assert row.quantization == "Q4_K_M"
+    assert not row.quantization_unrecognized
+
+
+def test_a_declared_build_the_status_starts_reporting_keeps_the_certificate() -> None:
+    """The effective build is the declared one before and after the server states it."""
+    row = _row(None)
+    row.declared_quantization = "Q4_K_M"
+    row.judge_certified_at = datetime.now(UTC)
+
+    row.apply_studio_lane_status(_status("Q4_K_M"))
+
+    assert row.judge_certified_at is not None
+
+
+def test_a_mark_flip_on_an_unknown_build_voids_the_certificate() -> None:
+    """The effective build is unknown before and after, but the row is now refused, so
+    the certificate no longer holds."""
+    row = _row(None)
+    row.judge_certified_at = datetime.now(UTC)
+
+    row.apply_studio_lane_status(_status("Q9_K_M"))
+
+    assert row.quantization_unrecognized is True
+    assert row.judge_certified_at is None

@@ -131,3 +131,10 @@
   status: pass
   method: "read against code"
   details: "Re-read the rejected-build paragraph against declare_model_quantization in services/endpoints.py: clearing a declaration while rejected_quantization_digest is held now sets quantization_unrecognized again."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-2985-followup"
+  at: "2026-11-29T12:21:30.745643Z"
+  kind: reread
+  status: pass
+  method: "Read the note's rejected-build, judge-admission and certificate sections against db/tables/endpoints.py served_facts and merge, services/endpoints.py refresh_endpoint and judge_admission_refusal, jobs.py _gateway_judge_intent, quantization.py rejection_state and joined_digest, and self_hosted_probe.py; not read: the rest of the note."
+  details: "Round two: a /props folder build never clears a rejected catalog build, the digest covers ftype and quant, a blank gguf_variant is absent, a kind change resets every stored model, the certificate voids on a change in (effective build, mark) on both paths (reversing the raw-flag reasoning), and one judge_admission_refusal serves submission and route admission."

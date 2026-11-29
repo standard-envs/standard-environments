@@ -1240,7 +1240,14 @@ async def refresh_endpoint(
     if endpoint.access is EndpointAccess.RELAY:
         await session.refresh(
             endpoint,
-            ["status", "last_seen_at", "relay_lapsed_at", "relay_run_id", "probed_at"],
+            [
+                "status",
+                "server_kind",
+                "last_seen_at",
+                "relay_lapsed_at",
+                "relay_run_id",
+                "probed_at",
+            ],
             with_for_update=True,
         )
         settled = endpoint.last_seen_at is not None and endpoint.last_seen_at > now
@@ -1399,7 +1406,6 @@ async def refresh_endpoint(
             default_effort,
             context_length,
             model_format,
-            quantization,
             training_context_length,
             parameter_count,
             size_bytes,
@@ -1416,7 +1422,6 @@ async def refresh_endpoint(
             row.default_reasoning_effort,
             row.context_length,
             row.model_format,
-            row.quantization,
             row.training_context_length,
             row.parameter_count,
             row.size_bytes,
@@ -1429,6 +1434,7 @@ async def refresh_endpoint(
         if (
             not existed
             or facts != served_before
+            or quantization != row.quantization
             or reasoning_switch != (row.reasoning_style, row.reasoning_always_on)
             or row.disappeared_at is not None
             or row.gateway_detached_at is not None
@@ -1447,11 +1453,12 @@ async def refresh_endpoint(
         row.quantization = quantization
         row.quantization_unrecognized = unrecognized
         row.rejected_quantization_digest = digest
-        # A certificate proves the effective build, so only a change in it voids one.
+        # A certificate proves the effective build and that it is not refused, so a
+        # change in either voids one; the raw reported build alone does not.
         if row.judge_certified_at is not None and (
             row.disappeared_at is not None
             or facts != served_before
-            or row.effective_quantization != quant_before
+            or (row.effective_quantization, unrecognized) != (quant_before, stored[0])
         ):
             row.judge_certified_at = None
             row.judge_certification_reason = "the served model changed; certify again"
@@ -1535,6 +1542,19 @@ async def refresh_endpoint(
     for model_id, row in existing.items():
         if model_id in seen:
             continue
+        if kind_changed:
+            # A listed model not in this catalog loses the mark too, as the listed ones.
+            before = (row.effective_quantization, row.quantization_unrecognized)
+            row.quantization_unrecognized = False
+            row.rejected_quantization_digest = None
+            if row.judge_certified_at is not None and before != (
+                row.effective_quantization,
+                False,
+            ):
+                row.judge_certified_at = None
+                row.judge_certification_reason = (
+                    "the served model changed; certify again"
+                )
         if row.disappeared_at is None:
             row.disappeared_at = now
         if row.gateway_detached_at is not None:
@@ -1712,6 +1732,21 @@ class SelfHostedAliasFacts:
         """Usable lane ceiling right now; False on a lane-bearing kind means
         the caller must load (or reload) before this alias can run."""
         return not self.lane_bearing or bool(self.loaded and self.parallel_slots)
+
+
+def judge_admission_refusal(facts: SelfHostedAliasFacts) -> str | None:
+    """Why a self-hosted judge may not grade, in the one order submission and route
+    admission share; None when it may."""
+    if not facts.judge_certified:
+        return "self-hosted judge model is not certified; run certify-judge first"
+    if facts.requires_quantization:
+        return (
+            "self-hosted GGUF judge quantization is unknown; "
+            "refresh the endpoint or declare it"
+        )
+    if facts.copied_over_budget:
+        return OVER_COPIED_BUDGET_REFUSAL
+    return None
 
 
 # Formats a probe or model id can name that are never GGUF builds.
@@ -2153,18 +2188,8 @@ async def self_hosted_route_refusal(
                 "self-hosted judge is no longer served by one of your connected "
                 "endpoints"
             )
-        if facts[judge_model].requires_quantization:
-            return (
-                "self-hosted GGUF judge quantization is unknown; "
-                "refresh the endpoint or declare it"
-            )
-        if not facts[judge_model].judge_certified:
-            return (
-                "self-hosted judge model is no longer certified; "
-                "run certify-judge first"
-            )
-        if facts[judge_model].copied_over_budget:
-            return OVER_COPIED_BUDGET_REFUSAL
+        if (refusal := judge_admission_refusal(facts[judge_model])) is not None:
+            return refusal
         if not facts[judge_model].has_lanes and not facts[judge_model].worker_loadable:
             return (
                 f"load the judge model on {facts[judge_model].endpoint_label} "

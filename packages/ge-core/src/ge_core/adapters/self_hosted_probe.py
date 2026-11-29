@@ -17,6 +17,7 @@ from ge_core.models.load_settings import (
     reported_load_settings,
 )
 from ge_core.models.quantization import (
+    joined_digest,
     parse_quantization,
     short_ascii,
     stated_quantization,
@@ -331,7 +332,7 @@ def parse_openai_models(body: bytes) -> tuple[ProbedModel, ...]:
         )
         if quantization is None:
             quantization, quant_rejected = stated_quantization(item.get("quant"))
-            rejected = None if quantization else rejected or quant_rejected
+            rejected = None if quantization else joined_digest(rejected, quant_rejected)
         models.append(
             ProbedModel(
                 model_id=model_id,
@@ -386,16 +387,13 @@ def _enrich_llama_cpp(
         if model.model_id != alias:
             enriched.append(model)
             continue
+        # The folder name is a heuristic; the server's own rejected statement wins.
+        folder_build = None if model.quantization_unrecognized else quantization
         enriched.append(
             replace(
                 model,
                 model_format=model.model_format or model_format,
-                quantization=quantization or model.quantization,
-                quantization_unrecognized=model.quantization_unrecognized
-                and not quantization,
-                rejected_quantization_digest=(
-                    None if quantization else model.rejected_quantization_digest
-                ),
+                quantization=folder_build or model.quantization,
                 supports_vision=_flag(modalities.get("vision")),
                 supports_tools=_flag(template_caps.get("supports_tools")),
                 supports_reasoning=_flag(

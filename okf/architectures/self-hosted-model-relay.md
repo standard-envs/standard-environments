@@ -273,17 +273,25 @@ rows are never rewritten.
    the judge submission, a judge regrade and a judge certification are refused as an
    unknown build (also for a marked row whose format is unknown, unless it is
    positively non-GGUF), and a standing judge certification is voided when the
-   effective build or another served fact changes, on the API refresh as on the worker's. A report that
-   states nothing, or only blanks, leaves the mark and the stored build alone, and a
+   effective build, the refusal mark or another served fact changes, on the API refresh
+   as on the worker's (`served_facts` compares the effective build and the mark, never the
+   raw reported build, so a server starting to report the build the owner declared keeps
+   the certificate, while a model left unknown that becomes refused loses it). A report that
+   states nothing, or only blanks (a `gguf_variant` empty after stripping included), leaves
+   the mark and the stored build alone, and a
    recognized build clears it. **Declare** after the server stated the build is the
    owner's conscious override: it clears the mark so the declaration stands in, and
    clearing a declaration while the row holds a rejected digest marks it again. A route edit, or a refresh that
-   finds another server kind, drops the mark as it drops a judge certification, and
+   finds another server kind, drops the mark as it drops a judge certification on every
+   stored model, those the new server no longer lists included, and
    the row keeps `rejected_quantization_digest`, the SHA-256 of the rejected text
    (fixed size whatever the server sends, a recognized build clears it, a silent report
    leaves it): a rejected report with the same digest on a row declared since leaves the
    override standing, one with a different digest marks the row again and voids the
-   override and the certificate, on the refresh and the Studio merge alike
+   override and the certificate, on the refresh and the Studio merge alike; when a catalog
+   states both a rejected `ftype` and a rejected `quant` the digest covers both, so a
+   change in either marks again, and a recognized `/props` folder name never clears a
+   rejected catalog build
    (`rejection_state` in `ge_core/models/quantization.py`). llama.cpp's
    own spellings of a build are read as it (`all F32` as `F32`, `IQ3_S mix` as
    `IQ3_M`, `MXFP4 MoE` as `MXFP4_MOE`, a `(guessed) ` prefix dropped); the
@@ -824,8 +832,10 @@ the budget, so no run records stale smaller settings. A row stored before the bu
 and over it is refused the same way (`_alias_facts`). A judge carries the mark too:
 `_gateway_judge_intent` refuses a marked judge at submission and on a regrade
 switch, and `self_hosted_route_refusal`, which retry and the worker's Studio
-admission share, refuses one beside an in-budget model. Only Studio reports settings,
-so a refresh that finds the endpoint under another kind clears the row's settings
+admission share, refuses one beside an in-budget model; both ask the one pure
+`judge_admission_refusal` (certified, then a known build, then the budget), so the order
+and messages match. Only Studio reports settings, so a refresh that finds the endpoint
+under another kind clears the row's settings
 and mark, since no later probe could replace them; the worker's status read
 (`studio_control.status`) still treats an over-budget report as unusable. The
 columns sit outside the served facts, so a changed setting neither re-registers

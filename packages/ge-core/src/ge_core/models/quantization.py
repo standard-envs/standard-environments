@@ -8,6 +8,7 @@ import re
 
 __all__ = [
     "MAX_REPORTED_TEXT",
+    "joined_digest",
     "parse_quantization",
     "rejection_state",
     "short_ascii",
@@ -45,9 +46,8 @@ def short_ascii(value: object, *, lower: bool = False) -> str | None:
 
 
 def parse_quantization(value: object) -> str | None:
-    """The reviewed GGUF quantization vocabulary, upper-cased; else None.
-
-    Reads the names `llama_ftype_name` prints for a few builds, and its guess prefix."""
+    """The reviewed GGUF build, upper-cased, as llama.cpp's own spellings name it;
+    else None."""
     value = short_ascii(value)
     if value is None:
         return None
@@ -57,15 +57,22 @@ def parse_quantization(value: object) -> str | None:
 
 
 def stated_quantization(value: object) -> tuple[str | None, str | None]:
-    """The reviewed build a report states, and the digest of a stated build it rejects.
-
-    A report naming nothing, or only blanks, is `(None, None)`; one the vocabulary
-    rejects is `(None, digest)`, so a declaration never stands in for it unasked."""
+    """The reviewed build a report states, and the digest of one it states and the
+    vocabulary rejects; (None, None) when it states nothing."""
     build = parse_quantization(value)
     text = value.strip() if isinstance(value, str) else repr(value) if value else ""
     if build is not None or not text:
         return build, None
     return None, hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def joined_digest(*digests: str | None) -> str | None:
+    """One digest of every rejected report given, so a change in any of them shows;
+    None when none was rejected."""
+    stated = [digest for digest in digests if digest is not None]
+    if len(stated) < 2:
+        return stated[0] if stated else None
+    return hashlib.sha256("\n".join(stated).encode()).hexdigest()
 
 
 def rejection_state(
@@ -75,10 +82,8 @@ def rejection_state(
     stored: tuple[bool, str | None],
     declared: str | None,
 ) -> tuple[bool, str | None]:
-    """The row's (unrecognized, digest) after a report that stated `build` or `digest`.
-
-    A recognized build clears both and a silent report leaves both. A rejected report
-    marks the row unless the owner declared over this very text, which stays valid."""
+    """The row's (unrecognized, digest) after a report: a recognized build clears both,
+    silence keeps both, a rejected one marks it unless declared over the same digest."""
     marked, held = stored
     if build is not None:
         return False, None
