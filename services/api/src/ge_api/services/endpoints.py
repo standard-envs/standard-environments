@@ -2131,6 +2131,8 @@ async def self_hosted_route_refusal(
                 "self-hosted judge model is no longer certified; "
                 "run certify-judge first"
             )
+        if facts[judge_model].copied_over_budget:
+            return OVER_COPIED_BUDGET_REFUSAL
         if not facts[judge_model].has_lanes and not facts[judge_model].worker_loadable:
             return (
                 f"load the judge model on {facts[judge_model].endpoint_label} "

@@ -1685,6 +1685,7 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   `extra_models` when the two aliases are equal. A credentialed judge gets no route,
   so an agent's self-hosted model need not be loaded to grade, and a gateway judge
   drops the source's judge credential. No gateway, an unserved or uncertified alias,
+  a judge over the copied settings budget,
   or a BYOK-funded source is refused; no path accepts a switch it cannot serve.
 
 ### Add a judge (2026-10-23)

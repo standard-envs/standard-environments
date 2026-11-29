@@ -1104,6 +1104,8 @@ def _gateway_judge_intent(
         raise JobSubmissionRefused(
             "self-hosted judge model is not certified; run certify-judge first"
         )
+    if judge_facts.copied_over_budget:
+        raise JobSubmissionRefused(OVER_COPIED_BUDGET_REFUSAL)
     if not judge_facts.has_lanes and not judge_facts.worker_loadable:
         raise JobSubmissionRefused(
             f"load the judge model on {judge_facts.endpoint_label} before launching"

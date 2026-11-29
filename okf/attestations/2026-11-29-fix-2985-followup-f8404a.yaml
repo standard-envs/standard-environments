@@ -5,3 +5,87 @@
   status: pass
   method: "Read the new Declare sentence, the gguf_variant sentence and the endpoint_models column list against db/tables/endpoints.py (_effective_quantization, StudioLaneFacts.merge), services/endpoints.py refresh and self_hosted_probe.py (parse_openai_models, _enrich_unsloth_status); the new tests fail before and pass after. Not read: the rest of the note."
   details: "A server-stated build the vocabulary rejects is stored as unknown with quantization_unrecognized, on every kind; the declaration no longer stands in for it."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-2985-followup"
+  at: "2026-11-29T09:49:03.490219Z"
+  kind: reread
+  status: pass
+  method: "Read the new judge-mark sentence in the over-budget paragraph against jobs.py (_gateway_judge_intent) and services/endpoints.py (self_hosted_route_refusal, its judge branch), and against studio_admission._frozen_route_refusal, which calls it. Not read: the rest of the note."
+  details: "A judge marked copied_over_budget is refused at submission, on a regrade switch, on retry and in the worker's admission."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/fix-2985-followup"
+  at: "2026-11-29T09:49:04.430960Z"
+  kind: reread
+  status: pass
+  method: "Read the OpenRouter catalog row's probe-text sentence and checked the cap name against packages/ge-core/src/ge_core/models/quantization.py (MAX_REPORTED_TEXT = 100) and its use in self_hosted_probe.py. Not read: the rest of the note."
+  details: "The constant is MAX_REPORTED_TEXT in ge_core/models/quantization.py, no longer _MAX_REPORTED_TEXT in the probe."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-2985-followup"
+  at: "2026-11-29T09:53:08.383875Z"
+  kind: reread
+  status: pass
+  method: "Read the regrade-switch bullet against _regrade_judge_route and _gateway_judge_intent in services/jobs.py (the new copied_over_budget refusal) and test_a_regrade_onto_a_judge_marked_over_the_copied_budget_is_refused. Not read: the rest of the note."
+  details: "A regrade switch to a judge over the copied settings budget is refused."
+- note: "okf/research/local-model-server-facts.md"
+  by: "claude/fix-2985-followup"
+  at: "2026-11-29T09:53:09.358107Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for ftype, gguf_variant, quantization, unrecognized and vocabulary; its Studio and llama.cpp rows state what the servers report, which this diff does not change (it changes what the probe does with a build outside the vocabulary). Not read otherwise."
+  details: "Probe handling of an unrecognized build changed; no server fact did."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-2985-followup"
+  at: "2026-11-29T09:53:10.301564Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for self-hosted, copied, budget and judge; the note describes how guides are authored and bound, not the settings-credentials budget paragraph, whose one sentence changed. Not read otherwise."
+  details: "One sentence of the settings-credentials guide changed; no authoring rule did."
+- note: "okf/architectures/muse-code-harness.md"
+  by: "claude/fix-2985-followup"
+  at: "2026-11-29T09:53:11.260613Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both for budget, copied, judge and self-hosted; neither describes the judge admission checks in services/jobs.py that changed. Not read otherwise."
+  details: "jobs.py gained a judge copied-budget refusal; nothing either note describes changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-2985-followup"
+  at: "2026-11-29T09:53:11.260613Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both for budget, copied, judge and self-hosted; neither describes the judge admission checks in services/jobs.py that changed. Not read otherwise."
+  details: "jobs.py gained a judge copied-budget refusal; nothing either note describes changed."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-2985-followup"
+  at: "2026-11-29T09:53:42.835399Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for copied budget, regrade switch, _gateway_judge_intent and _regrade_judge_route; none names them. Named only because run-submission.md changed. Not read otherwise."
+  details: "run-submission.md gained one clause (a regrade switch to a judge over the copied settings budget is refused); nothing these notes describe changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/fix-2985-followup"
+  at: "2026-11-29T09:53:42.835399Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for copied budget, regrade switch, _gateway_judge_intent and _regrade_judge_route; none names them. Named only because run-submission.md changed. Not read otherwise."
+  details: "run-submission.md gained one clause (a regrade switch to a judge over the copied settings budget is refused); nothing these notes describe changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-2985-followup"
+  at: "2026-11-29T09:53:42.835399Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for copied budget, regrade switch, _gateway_judge_intent and _regrade_judge_route; none names them. Named only because run-submission.md changed. Not read otherwise."
+  details: "run-submission.md gained one clause (a regrade switch to a judge over the copied settings budget is refused); nothing these notes describe changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-2985-followup"
+  at: "2026-11-29T09:53:42.835399Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for copied budget, regrade switch, _gateway_judge_intent and _regrade_judge_route; none names them. Named only because run-submission.md changed. Not read otherwise."
+  details: "run-submission.md gained one clause (a regrade switch to a judge over the copied settings budget is refused); nothing these notes describe changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-2985-followup"
+  at: "2026-11-29T09:53:42.835399Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for copied budget, regrade switch, _gateway_judge_intent and _regrade_judge_route; none names them. Named only because run-submission.md changed. Not read otherwise."
+  details: "run-submission.md gained one clause (a regrade switch to a judge over the copied settings budget is refused); nothing these notes describe changed."

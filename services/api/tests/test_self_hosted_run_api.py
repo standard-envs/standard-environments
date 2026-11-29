@@ -2872,3 +2872,130 @@ async def test_a_launch_is_refused_on_a_model_whose_stated_build_was_rejected(
 
     assert refused.status_code == 409, refused.text
     assert "quantization is unknown" in refused.text
+
+
+async def _mark_judge(session, judge_alias: str, **values: Any) -> None:
+    """Certify the judge alias and apply `values` to its model row."""
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == judge_alias)
+        .values(judge_certified_at=datetime.now(UTC), **values)
+    )
+    await session.commit()
+
+
+async def _launch_with_judge(client, task, alias: str, judge_alias: str):
+    """Submit one goose job on `alias`, graded by the self-hosted `judge_alias`."""
+    return await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": alias}],
+            "gateway": "litellm",
+            "env": {"REWARDKIT_JUDGE": f"openai/{judge_alias}"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+
+async def _agent_and_judge_aliases(client, api_app) -> tuple[str, str]:
+    """The connected endpoint's qwen alias (agent) and gemma alias (judge)."""
+    endpoint = await _connected_endpoint(client, api_app)
+    models = endpoint["models"]
+    alias = next(m["gateway_alias"] for m in models if m["model_id"].startswith("qwen"))
+    judge = next(m["gateway_alias"] for m in models if m["model_id"] == "gemma-4-2b")
+    return alias, judge
+
+
+async def test_a_launch_is_refused_on_a_judge_marked_over_the_copied_budget(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """A judge's settings are copied like a model's, so a mark on the judge refuses
+    the launch, and clearing the mark admits it again."""
+    alias, judge = await _agent_and_judge_aliases(client, api_app)
+    await _mark_judge(session, judge, copied_over_budget=True)
+
+    refused = await _launch_with_judge(client, task, alias, judge)
+    assert refused.status_code == 409, refused.text
+    assert "32,768-byte copied budget" in refused.text
+
+    await _mark_judge(session, judge, copied_over_budget=False)
+    assert (await _launch_with_judge(client, task, alias, judge)).status_code == 202
+
+
+async def test_a_regrade_onto_a_judge_marked_over_the_copied_budget_is_refused(
+    client: httpx.AsyncClient, session, task, api_app, wired
+) -> None:
+    """The judge-only route copies the judge's load settings; a mark on the judge
+    refuses the switch instead of freezing the cleared, empty settings."""
+    from ge_api.services.endpoints import OVER_COPIED_BUDGET_REFUSAL
+    from ge_api.services.jobs import JobSubmissionRefused, _regrade_judge_route
+
+    _, judge = await _agent_and_judge_aliases(client, api_app)
+    await _mark_judge(session, judge, copied_over_budget=True)
+
+    with pytest.raises(JobSubmissionRefused) as refused:
+        await _regrade_judge_route(
+            session,
+            None,
+            wired,
+            uuid4(),
+            user_id="dev-contributor",
+            judge_selector=f"openai/{judge}",
+            may_spend_owner_keys=False,
+        )
+
+    assert str(refused.value) == OVER_COPIED_BUDGET_REFUSAL
+
+
+async def test_a_retry_is_refused_once_its_judge_passes_the_copied_budget(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """A run graded by a judge that was in budget at launch is not retried once a
+    probe marks that judge over it, as with the agent model."""
+    alias, judge = await _agent_and_judge_aliases(client, api_app)
+    await _mark_judge(session, judge)
+    created = await _launch_with_judge(client, task, alias, judge)
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, UUID(created.json()["job_id"]))
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await _mark_judge(session, judge, copied_over_budget=True)
+
+    refused = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "32,768-byte copied budget" in refused.text
+
+
+async def test_route_admission_refuses_a_judge_marked_over_the_copied_budget(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """The one admission check every caller shares (retry, regrade, the worker's
+    Studio admission) refuses a marked judge beside an in-budget model."""
+    from ge_api.services.endpoints import (
+        OVER_COPIED_BUDGET_REFUSAL,
+        self_hosted_route_refusal,
+    )
+
+    alias, judge = await _agent_and_judge_aliases(client, api_app)
+    await _mark_judge(session, judge)
+    assert (
+        await self_hosted_route_refusal(
+            session, user_id="dev-contributor", model=alias, judge_model=judge
+        )
+        is None
+    )
+    await _mark_judge(session, judge, copied_over_budget=True)
+
+    refusal = await self_hosted_route_refusal(
+        session, user_id="dev-contributor", model=alias, judge_model=judge
+    )
+
+    assert refusal == OVER_COPIED_BUDGET_REFUSAL
