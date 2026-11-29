@@ -126,10 +126,6 @@ async def _confirm(http, scene: Scene) -> httpx.Response:
         _ACTOR.reset(token)
 
 
-# Review (headless Sonnet, this PR) invalid: no PostgreSQL event says a session
-# began to wait on a lock; this mirrors the repo's `_wait_locked` 2 s bounded check
-# (test_benchmark_sharing_authoring_locks.py), and `runtime_source` in
-# `scripts/polling_guard/common.py` excludes `tests/` from the polling rule.
 async def _backend(session) -> int:
     """The PostgreSQL backend pid serving `session`'s transaction."""
     return await session.scalar(sa.text("SELECT pg_backend_pid()"))

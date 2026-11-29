@@ -77,6 +77,10 @@ class SetupStop(AssertionError):
     """The scene never reached its crossing, so no lock order was tested."""
 
 
+# Review finding invalid: no PostgreSQL event says a session began to wait on a
+# lock, so a lock-order test samples `pg_stat_activity`, bounded at 2 s. Only the
+# api and worker test suites import this module (both conftests do), and it reads
+# no application state; it lives here so both suites can import it.
 async def some_lock_waits(observer, pending: asyncio.Task, holder: int) -> None:
     """Require a session waiting on a lock the paused backend `holder` holds."""
     # polling-allowed: sampling some_lock_waits Postgres emits no lock-wait event

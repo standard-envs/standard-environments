@@ -143,6 +143,14 @@ SHARED_GUARD_INPUTS = {
         "web/*.test.*",
         "services/api/tests/test_*.py",
     ),
+    # Reads every testpath's files for imports, and `testpaths` from pyproject, so a
+    # new cross-suite import, which no test names, still runs the guard.
+    "services/worker/tests/test_suite_sibling_imports.py": (
+        "services/*/tests/*.py",
+        "packages/*/tests/*.py",
+        "cli/tests/*.py",
+        "pyproject.toml",
+    ),
     "services/api/tests/test_migrations_report.py": (
         "services/api/migrations/versions/*",
     ),

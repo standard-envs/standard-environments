@@ -2492,6 +2492,22 @@ def test_a_workflow_edit_selects_the_timeout_guard(
         assert guard in gate._shared_guard_readers(workflow), workflow
 
 
+def test_a_test_edit_selects_the_suite_import_guard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Any test file edit runs the suite-import guard, which names no test it reads."""
+    monkeypatch.chdir(Path(__file__).resolve().parents[2])
+    guard = "services/worker/tests/test_suite_sibling_imports.py"
+    for test in (
+        "services/worker/tests/test_task_qa_benchmark_deletion.py",
+        "services/api/tests/test_new_lock_order.py",
+        "packages/ge-core/tests/test_storage_removal_guard.py",
+        "cli/tests/test_prepush_scope.py",
+        "pyproject.toml",
+    ):
+        assert guard in gate._shared_guard_readers(test), test
+
+
 def test_a_pnpm_workspace_edit_selects_the_purge_test(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -197,8 +197,8 @@ async def _hold_identity(session, name: str) -> int:
 
 
 # Review (headless Sonnet, this PR) invalid: no PostgreSQL event marks a held lock
-# another session waits on; this is `_some_lock_waits`' bounded check (its note in
-# test_benchmark_delete_push_lock_order.py), and `runtime_source` in
+# another session waits on; this is `some_lock_waits`' bounded check (its note in
+# `ge_api.testing`), and `runtime_source` in
 # `scripts/polling_guard/common.py` excludes `tests/` from the polling rule.
 async def _holds_first(observer, blocker: int, name: str, pending) -> int:
     """The backend holding `ORG/name`'s identity lock while it waits on `blocker`: a
@@ -304,8 +304,8 @@ async def test_a_dataset_ingest_and_a_run_delete_both_commit(
                         )
                         tasks.append(asyncio.create_task(second))
                         # Review finding (Codex P1) invalid: no PostgreSQL event marks
-                        # a lock wait; see the note on `_some_lock_waits` in
-                        # test_benchmark_delete_push_lock_order.py.
+                        # a lock wait; see the note on `some_lock_waits` in
+                        # `ge_api.testing`.
                         await _some_lock_waits(observer, tasks[1], holder)
                     await third.rollback()
                     done = await asyncio.wait_for(
