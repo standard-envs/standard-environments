@@ -1634,7 +1634,8 @@ reads each row the old callback wrote (`ended_at` and `trace_id` both NULL; ever
 #2396 carries `trace_id`, and `ended_at` whenever LiteLLM gives a numeric end time),
 downloads its object, builds the row with the callback's own `object_metadata` and the worker's
 `_call_record_row`, and sets only columns that are NULL. It also confirms unminted SE keys as
-`store_call_records` does. It is a dry run that rolls back unless given `--apply`, commits one
+`store_call_records` does, from rows that carry a start only: the backfill's run time is not
+a call's time, so an undated row confirms no key. It is a dry run that rolls back unless given `--apply`, commits one
 batch at a time, and a second run reads only rows whose object was missing, unreadable, or
 held neither field. A dry run writes its fills again in the session that counts trial links,
 so its count matches what `--apply` links, and rolls them back with that session.

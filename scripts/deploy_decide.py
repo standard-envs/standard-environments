@@ -84,7 +84,11 @@ def gateway_decision(
     def contains(newer: str, older: str) -> bool:
         """Whether `newer` has `older` in its history (or is it)."""
         ancestry = ["git", "merge-base", "--is-ancestor", older, newer]
-        return subprocess.run(ancestry, cwd=cwd, check=False).returncode == 0
+        done = subprocess.run(ancestry, cwd=cwd, check=False)
+        # Exit 1 is "not an ancestor"; above it (an unknown commit) is an error.
+        if done.returncode > 1:
+            raise subprocess.CalledProcessError(done.returncode, ancestry)
+        return done.returncode == 0
 
     if failed and contains(head, failed):
         return True, f"the newest gateway apply attempt, at {failed}, did not succeed"

@@ -80,7 +80,8 @@ successful one (`last-release.sh gateway-sha`). When the newest attempt did not 
 (`last-release.sh gateway-failed`), any later merge applies again even if its diff from
 the last success is empty, as after a revert of the failed change; a merge older than
 that attempt applies nothing, since the failure may have left the newer commit partly
-live, and one older than the last apply applies nothing either. When an older merge's job replaces a newer one
+live, and one older than the last apply applies nothing either. A failed attempt's commit
+that git does not know stops the decision with an error rather than skipping the retry. When an older merge's job replaces a newer one
 waiting in `gateway-apply`, beast's release healer dispatches the tip's chain once, so the tip
 is applied (`okf/runbooks/main-vm.md`). The job holds only
 `contents: read` and `deployments: write` (no OIDC grant, since beast's own gcloud login

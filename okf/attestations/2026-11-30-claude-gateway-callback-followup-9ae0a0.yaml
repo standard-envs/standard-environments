@@ -26,3 +26,31 @@
   status: pass
   method: "Read the two sentences naming ge_worker.call_record_backfill (confirm_se_keys caller, by-hand run) against the module at this branch's head; the rest of the note was not re-read."
   details: "Attestation only: the backfill's dry-run link count changed; nothing this note says about it changed."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/gateway-callback-followup"
+  at: "2026-11-30T23:17:27.636226Z"
+  kind: reread
+  status: pass
+  method: "Reread the Backfill paragraph against call_record_backfill (_fill cast, undated rows kept from confirm_se_keys) at this branch's head; the rest of the note was not re-read."
+  details: "Undated backfilled rows confirm no SE key."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/gateway-callback-followup"
+  at: "2026-11-30T23:17:28.810970Z"
+  kind: reread
+  status: pass
+  method: "Reread section 1 against deploy_decide.gateway_decision and deploy.yml's whole-root plan at this branch's head; the rest of the note was not re-read."
+  details: "An unknown failed-attempt commit now stops gateway_decision with an error; the whole-root plan's output reaches the run log."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/gateway-callback-followup"
+  at: "2026-11-30T23:17:30.007257Z"
+  kind: reread
+  status: pass
+  method: "Reread the healer's gateway sentence against release_healer.gateway_owes (now also catching OSError) at this branch's head; the rest of the note was not re-read."
+  details: "Attestation only: a failed read still counts as owing, now including a missing script."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/gateway-callback-followup"
+  at: "2026-11-30T23:17:31.224340Z"
+  kind: reread
+  status: pass
+  method: "Reread the two sentences naming ge_worker.call_record_backfill against the module at this branch's head; the rest of the note was not re-read."
+  details: "Attestation only: nothing this note says about the backfill changed."

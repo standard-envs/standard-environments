@@ -85,7 +85,13 @@ async def _fill(session: AsyncSession, rows: list[dict[str, Any]]) -> int:
                 )
             ),
         )
-        .values({n: sa.func.coalesce(table.c[n], source.c[n]) for n in FILLABLE})
+        # A column NULL in every row of a batch reads as text in VALUES; cast it back.
+        .values(
+            {
+                n: sa.func.coalesce(table.c[n], sa.cast(source.c[n], table.c[n].type))
+                for n in FILLABLE
+            }
+        )
     )
     return cast(CursorResult[Any], result).rowcount or 0
 
@@ -170,11 +176,14 @@ async def backfill_call_records(
                 rows.append(row)
         if not rows:
             continue
+        # Review finding declined (follow-up r1, staging memory): a per-batch count
+        # misses what apply links outside the walk; this is a by-hand run, not a worker.
         if not apply:
             staged.extend(rows)
         async with sessions() as session:
             report.filled += await _fill(session, rows)
-            await confirm_se_keys(session, rows)
+            # The run time is not a call's time, so an undated row confirms no key.
+            await confirm_se_keys(session, [row for row in rows if row["started_at"]])
             if apply:
                 await session.commit()
 

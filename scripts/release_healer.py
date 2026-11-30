@@ -360,7 +360,7 @@ def gateway_owes(repo: str, checkout: Path, tip: str) -> bool:
             ["git", "-C", str(checkout), "fetch", "--quiet", "origin"], check=True
         )
         return gateway_decision(since, tip, failed=failed, cwd=checkout)[0]
-    except subprocess.CalledProcessError as exc:
+    except (subprocess.CalledProcessError, OSError) as exc:
         print(f"release-healer: gateway check failed ({exc}); owing", flush=True)
         return True
 
@@ -438,6 +438,8 @@ def main(argv: list[str] | None = None) -> int:
         # in fetch() does, and the 5-minute timer runs the next one; nothing is sent.
         live=live_release(args.repo, args.checkout),
         dispatched=recorded(state, snap.tip),
+        # Review finding declined (follow-up r1, per-tick cost): fetch() above reads
+        # every chain run each tick, paused or not; two reads and a fetch match it.
         gateway_owed=gateway_owes(args.repo, args.checkout, snap.tip),
     )
 

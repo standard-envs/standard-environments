@@ -348,3 +348,26 @@ async def test_a_dry_run_counts_the_links_its_own_fills_make(
     assert (dry.trials_linked, applied.trials_linked) == (1, 1)
     assert (unchanged.started_at, unchanged.trial_id) == (None, None)
     assert (await _row(sessions)).trial_id == str(trial_id)
+
+
+async def test_a_backfilled_call_with_no_start_confirms_no_key(
+    sessions,  # noqa: ANN001
+) -> None:
+    """Review finding 2026-11-30: a record with no start stamped the backfill's own run
+    time as its SE key's minted_at, which the minted_at IS NULL guard then kept."""
+    record = {**_record(), "started_at": None}
+    await _seed(sessions, _old_row(record))
+
+    report = await backfill_call_records(
+        sessions,
+        {NAME: json.dumps(record).encode()}.get,
+        _callback_fields(),
+        apply=True,
+    )
+
+    assert report.filled == 1
+    async with sessions() as session:
+        minted = await session.scalar(
+            sa.select(SeKeyAccess.minted_at).where(SeKeyAccess.prefix == "fdf8c44318fa")
+        )
+    assert minted is None

@@ -638,3 +638,10 @@ def test_a_failed_gateway_read_counts_as_owing(tmp_path: Path, capsys) -> None:
 
     assert healer.gateway_owes(healer.REPO, tmp_path, HEALTHY) is True
     assert "gateway check failed" in capsys.readouterr().out
+
+
+def test_a_missing_release_script_counts_as_owing(tmp_path: Path, capsys) -> None:
+    """Review finding 2026-11-30: a missing last-release.sh raised OSError past the
+    handler, killing the tick before its chain repair was decided."""
+    assert healer.gateway_owes(healer.REPO, tmp_path, HEALTHY) is True
+    assert "gateway check failed" in capsys.readouterr().out

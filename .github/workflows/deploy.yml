@@ -629,7 +629,7 @@ jobs:
           # The whole root's plan names, as warnings, every change Deploy leaves for a hand apply;
           # it only warns, so its own failure never blocks the admitted apply.
           if ! terraform -chdir="$TF_ROOT" plan -input=false -no-color \
-              -out="$RUNNER_TEMP/gateway-all.tfplan" >/dev/null \
+              -out="$RUNNER_TEMP/gateway-all.tfplan" \
             || ! terraform -chdir="$TF_ROOT" show -json "$RUNNER_TEMP/gateway-all.tfplan" \
               | uv run --no-project python scripts/gateway_plan_guard.py --service "$SERVICE" --pending; then
             echo "::warning::the whole-root plan failed, so changes left for a hand apply are not listed"

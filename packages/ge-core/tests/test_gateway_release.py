@@ -283,6 +283,27 @@ def test_with_no_gateway_apply_on_record_the_answer_is_empty(
     assert done.stdout == ""
 
 
+def test_a_failed_attempt_git_does_not_know_stops_the_decision(repo: Path) -> None:
+    """Review finding 2026-11-30: an unknown commit (git exit 128) read as "not an
+    ancestor", so the retry was skipped and the decision fell through to the diff."""
+    mod = _load()
+    base = _git(repo, "rev-parse", "HEAD")
+    head = _commit(repo, "services/api/src/ge_api/main.py")
+
+    with pytest.raises(subprocess.CalledProcessError):
+        mod.gateway_decision(base, head, failed="f" * 40, cwd=repo)
+
+
+def test_the_whole_root_plan_shows_its_own_failure() -> None:
+    """Review finding 2026-11-30: the whole-root plan's output went to /dev/null, so a
+    state lock or auth error behind its warning never reached the run's log."""
+    plan = _workflow()["jobs"]["gateway"]["steps"]
+    run = next(s["run"] for s in plan if s.get("id") == "plan")
+    whole = run[run.index("if ! terraform") : run.index("--pending")]
+
+    assert "/dev/null" not in whole
+
+
 GATEWAY_TF = ROOT / "infra" / "litellm" / "gcp" / "main.tf"
 
 
