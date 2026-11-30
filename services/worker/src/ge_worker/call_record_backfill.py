@@ -133,6 +133,7 @@ async def backfill_call_records(
     """Walk rows the old callback wrote in object-name order, one commit per batch; a
     rerun reads only rows whose object was missing, unreadable or held neither field."""
     report = BackfillReport()
+    staged: list[dict[str, Any]] = []
     after = ""
     table = TABLE
     while True:
@@ -147,6 +148,10 @@ async def backfill_call_records(
             )
         if not names:
             async with sessions() as session:
+                # A dry run rolled each batch back, so its link count reads the fills
+                # again here (review finding 2026-11-30), and rolls them back with it.
+                for start in range(0, len(staged), batch_size):
+                    await _fill(session, staged[start : start + batch_size])
                 report.trials_linked = await link_trials(session)
                 if apply:
                     await session.commit()
@@ -165,6 +170,8 @@ async def backfill_call_records(
                 rows.append(row)
         if not rows:
             continue
+        if not apply:
+            staged.extend(rows)
         async with sessions() as session:
             report.filled += await _fill(session, rows)
             await confirm_se_keys(session, rows)

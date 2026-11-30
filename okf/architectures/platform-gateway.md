@@ -1636,7 +1636,8 @@ downloads its object, builds the row with the callback's own `object_metadata` a
 `_call_record_row`, and sets only columns that are NULL. It also confirms unminted SE keys as
 `store_call_records` does. It is a dry run that rolls back unless given `--apply`, commits one
 batch at a time, and a second run reads only rows whose object was missing, unreadable, or
-held neither field.
+held neither field. A dry run writes its fills again in the session that counts trial links,
+so its count matches what `--apply` links, and rolls them back with that session.
 
 No object names a trial: job keys are minted per job (`litellm_route_lifecycle.py`, with no
 trial id), and a 2026-11-30 sample of 360 objects found no `owner.trial_id` and no

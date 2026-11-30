@@ -536,6 +536,8 @@ jobs:
     needs: pending
     # A rollback re-releases images only; the gateway is applied only from merges.
     if: github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'
+    # An older merge's job can replace a newer one waiting here; the release healer then
+    # dispatches the tip's chain, since it counts the tip served only once this applies it.
     concurrency:
       group: gateway-apply
       cancel-in-progress: false

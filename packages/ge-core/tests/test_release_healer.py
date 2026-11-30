@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import json
 import sys
@@ -612,3 +613,28 @@ def test_a_failed_newest_release_attempt_leaves_nothing_live() -> None:
     assert healer.served_release(LIVE_1151, "failure") == ""
     assert healer.served_release(LIVE_1151, "in_progress") == ""
     assert healer.served_release("", "") == ""
+
+
+def test_a_live_tip_the_gateway_has_not_applied_is_dispatched_after_the_stall() -> None:
+    """Review finding 2026-11-30: an older merge's gateway job can replace a newer one
+    waiting in `gateway-apply`, so a live tip may still owe the gateway its apply."""
+    snap = dataclasses.replace(
+        _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED, live=HEALTHY),
+        gateway_owed=True,
+    )
+
+    decision = healer.chain_decision(snap, _at("2026-10-19T20:00:00Z"), _never)
+
+    assert decision.dispatch == healer.MIGRATE
+    assert decision.reason.startswith(f"the gateway has not applied {HEALTHY}")
+
+
+def test_a_failed_gateway_read_counts_as_owing(tmp_path: Path, capsys) -> None:
+    """A release record or git read that fails must not cost the tick its repair."""
+    script = tmp_path / "infra" / "main-vm" / "last-release.sh"
+    script.parent.mkdir(parents=True)
+    script.write_text("#!/usr/bin/env bash\nexit 1\n")
+    script.chmod(0o755)
+
+    assert healer.gateway_owes(healer.REPO, tmp_path, HEALTHY) is True
+    assert "gateway check failed" in capsys.readouterr().out

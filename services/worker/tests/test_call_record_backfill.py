@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -293,3 +293,58 @@ async def test_a_job_call_gets_the_one_trial_whose_agent_window_holds_it(
         "in-a-step": str(steps),
     }
     assert (report.trials_linked, again.trials_linked) == (2, 0)
+
+
+async def test_a_dry_run_counts_the_links_its_own_fills_make(
+    sessions,  # noqa: ANN001
+) -> None:
+    """Review finding 2026-11-30: a call whose start comes only from its object was
+    linked by an apply run but not counted by a dry run, which rolled the start back."""
+    record = _record()
+    old = _old_row(record)
+    start = old["started_at"]
+    job_id, trial_id = uuid4(), uuid4()
+    await _seed(
+        sessions,
+        {**old, "started_at": None, "key_kind": "job", "job_id": str(job_id)},
+    )
+    async with sessions() as session:
+        session.add(
+            JobSubmission(
+                job_id=job_id,
+                kind="harbor_run",
+                status=RunStatus.SUCCEEDED,
+                environment="gcpbatch",
+                harbor_job_config={"n_attempts": 1, "agents": [{"name": "codex"}]},
+                max_attempts=3,
+            )
+        )
+        await session.flush()
+        session.add(Job(job_id=job_id, harbor_payload={}, n_total_trials=1))
+        await session.flush()
+        session.add(
+            Trial(
+                trial_id=trial_id,
+                job_id=job_id,
+                trial_name=str(trial_id),
+                task_name="acme/widget",
+                agent_name="codex",
+                credential_source=CredentialSource.UNKNOWN,
+                harbor_payload=_window(
+                    (start - timedelta(minutes=1)).isoformat(),
+                    (start + timedelta(minutes=1)).isoformat(),
+                ),
+            )
+        )
+        await session.commit()
+    read = {NAME: json.dumps(record).encode()}.get
+
+    dry = await backfill_call_records(sessions, read, _callback_fields())
+    unchanged = await _row(sessions)
+    applied = await backfill_call_records(
+        sessions, read, _callback_fields(), apply=True
+    )
+
+    assert (dry.trials_linked, applied.trials_linked) == (1, 1)
+    assert (unchanged.started_at, unchanged.trial_id) == (None, None)
+    assert (await _row(sessions)).trial_id == str(trial_id)
