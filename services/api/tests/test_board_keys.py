@@ -597,32 +597,36 @@ async def test_a_write_lists_its_boards_once_a_build_storing_one_has_committed(
 
 
 @pytest.mark.parametrize(
-    "write",
+    ("write", "names"),
     [
-        "store_board_keys",
-        "store_covering_board_keys",
-        "store_job_board_keys",
-        "store_benchmark_board_keys",
-        "store_account_board_keys",
+        ("store_board_keys", "boards"),
+        ("store_board_keys", "every"),
+        ("store_covering_board_keys", "trials"),
+        ("store_job_board_keys", "jobs"),
+        ("store_benchmark_board_keys", "benchmark"),
+        ("store_account_board_keys", "account"),
     ],
 )
-async def test_a_key_write_locks_once_before_it_reads(session, users, write) -> None:
-    """Each entry point sends the lock statement once, held to its commit, and first,
-    so it lists its boards or trials only under the lock."""
+async def test_a_key_write_locks_once_before_it_reads(
+    session, users, write, names
+) -> None:
+    """Each entry point, a worker start's pass over every board too, sends the lock
+    statement once and first, so it lists its boards or trials only under the lock."""
     benchmark, _tasks, _group_row = await _scored(session)
     boards = await _benchmark_boards(session, benchmark)
     covered = (await session.execute(sa.select(Trial.trial_id, Trial.job_id))).all()
     named = {
-        "store_board_keys": boards,
-        "store_covering_board_keys": {trial for trial, _job in covered},
-        "store_job_board_keys": {job for _trial, job in covered},
-        "store_benchmark_board_keys": benchmark.benchmark_id,
-        "store_account_board_keys": OWNER,
+        "boards": boards,
+        "every": None,
+        "trials": {trial for trial, _job in covered},
+        "jobs": {job for _trial, job in covered},
+        "benchmark": benchmark.benchmark_id,
+        "account": OWNER,
     }
     await session.execute(sa.delete(AnalyzeBoardKey))
 
     with _statements(session) as seen:
-        await getattr(keys, write)(session, named[write])
+        await getattr(keys, write)(session, named[names])
 
     locks = [at for at, sent in enumerate(seen) if "pg_advisory_xact_lock" in sent]
     assert locks == [0]
