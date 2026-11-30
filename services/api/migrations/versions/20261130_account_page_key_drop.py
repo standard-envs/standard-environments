@@ -12,6 +12,10 @@ down_revision: str | Sequence[str] | None = "c4a7e2d9b136"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
+# Review finding (a key write that read the old list lands its key after this scan)
+# stands as an unlocked drop's bound: the trigger cannot wait for the key lock under
+# its caller's row locks (`drop_page_keys`), and its ask's pass takes that lock, so
+# the pass runs once that write has committed and removes the key.
 #: A list that lost a key drops the account's own page and board keys at once, skipping
 #: a row another write holds; its ask's pass, under the key lock, restores what holds.
 DROP = """CREATE OR REPLACE FUNCTION ask_analyze_page_keys_account() RETURNS trigger

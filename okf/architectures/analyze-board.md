@@ -1814,7 +1814,10 @@ its deletion (`drop_benchmark_board_keys`), and the rule is asked for
 every stored board at worker start (`ask_for_stale_rows`), which fills the table the
 migration creates empty and applies a changed rule. A role change asks the rule again,
 in its own commit, for the boards whose own account changed role (`set_role`,
-`store_account_board_keys`). An account whose stored list loses a key (a share revoked, a
+`store_account_board_keys`), and takes the key lock before it writes the role, as a deleted
+identity's page does before its tombstones (`IdentityLifecycle._page`): the trigger named next
+locks the account's key rows in that statement, rows a key write in flight may be about to
+delete. An account whose stored list loses a key (a share revoked, a
 benchmark it read deleted) loses its own `user:` key on every board of its own in that commit,
 by the `users` row trigger `analyze_page_keys_account` (revision `a5c9e1f3b7d2`), which takes no
 lock and skips a row another write holds; the ask that trigger stores has the worker ask the

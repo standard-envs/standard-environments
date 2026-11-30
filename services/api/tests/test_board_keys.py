@@ -3,7 +3,8 @@
 import asyncio
 from collections.abc import Collection
 from datetime import UTC, datetime
-from uuid import UUID
+from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -16,7 +17,8 @@ from test_analyze_judge_row_lock_order import _scene
 from test_custom_benchmark_delete_api import _confirm, _preview, _seeded
 from test_custom_benchmark_rounds_api import ADMIN, OWNER, STRANGER
 from test_leaderboard_model_lifetime import _setup
-from test_transaction_lock_order import _waits_on_a_lock
+from test_page_keys import _DELETED, PROVIDER
+from test_transaction_lock_order import _deadlocks, _waits_on_a_lock
 
 from ge_api.db.session import SESSION_AUTOFLUSH
 from ge_api.db.tables import (
@@ -24,7 +26,9 @@ from ge_api.db.tables import (
     AnalyzeDatasetJudgeStats,
     AnalyzeGroupStats,
     AnalyzeJudgeStats,
+    AnalyzePageKey,
     CustomBenchmark,
+    Identity,
     RunListAsk,
     StoredDatasetRounds,
     TaskShare,
@@ -38,8 +42,10 @@ from ge_api.services import run_list_rows as stored
 from ge_api.services.analyze_stats import zero_readable_boards
 from ge_api.services.board_keys import (
     board_keys,
+    lock_board_keys,
     store_board_keys,
 )
+from ge_api.services.identity_lifecycle import IdentityLifecycle
 from ge_api.services.leaderboard_groups import LEGACY_GROUP_ID
 from ge_api.services.run_visibility import EVIDENCE_KEY
 from ge_api.services.score_projection import drain_queued
@@ -468,6 +474,52 @@ async def test_a_key_write_waits_for_the_write_that_read_the_rule_before_it(
         await asyncio.gather(*tasks, return_exceptions=True)
     async with plain() as check:
         assert await _written(check, boards) == set()
+
+
+async def _demoted(plain, user: str) -> None:
+    """Demote *user* in one commit, which narrows its stored list."""
+    async with plain() as session, session.begin():
+        await set_role(session, user, Role.CONTRIBUTOR)
+
+
+async def _tombstoned(plain, _user: str) -> None:
+    """Read the deletion of the account's identity, which empties its stored list."""
+    feed = AsyncMock(return_value=[_DELETED])
+    await IdentityLifecycle(plain, PROVIDER).reconcile(feed)
+
+
+@pytest.mark.parametrize("narrow", [_demoted, _tombstoned])
+async def test_a_commit_that_narrows_a_list_locks_before_it_drops_the_accounts_keys(
+    isolated_engine, narrow
+) -> None:
+    """A commit that narrows a list and then keys the account's boards waits for a key
+    write in flight holding none of the account's keys, so that write deletes one."""
+    plain = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    user, board = "narrowed-operator", uuid4()
+    own = AnalyzePageKey.key == f"user:{user}"
+    async with plain() as seed, seed.begin():
+        seed.add(User(user_id=user, role=Role.ADMIN))
+        await seed.flush()
+        seed.add(Identity(provider=PROVIDER, subject="user_owner", user_id=user))
+        seed.add(AnalyzePageKey(board_id=board, page_id=uuid4(), key=f"user:{user}"))
+    pending = None
+    try:
+        with _deadlocks(isolated_engine) as deadlocks:
+            async with plain() as writer, writer.begin():
+                await lock_board_keys(writer)
+                pending = asyncio.create_task(narrow(plain, user))
+                async with plain() as observer:
+                    await _waits_on_a_lock(observer, pending)
+                # As a rebuild that replaced the page drops its old version's keys.
+                await writer.execute(sa.delete(AnalyzePageKey).where(own))
+            await asyncio.wait_for(pending, 30)
+        assert deadlocks == []
+    finally:
+        if pending is not None and not pending.done():
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+    async with plain() as check:
+        assert await check.scalar(sa.select(sa.func.count()).where(own)) == 0
 
 
 @pytest.mark.parametrize("named", ["public-benchmarks", "board-keys"])

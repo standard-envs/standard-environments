@@ -1092,3 +1092,27 @@ async def test_a_narrowed_list_drops_a_key_that_still_holds_and_its_pass_restore
     assert await drain_page_key_asks(worker_sessions(session)) == (True, False)
     assert own in _held(await _written(session, boards))
     assert await session.scalar(on_boards) == kept
+
+
+async def test_a_list_that_only_gains_a_key_keeps_the_accounts_own_keys(
+    session, users
+) -> None:
+    """A share granted to an account widens its list, so the statement drops none of
+    the account's own page or board keys."""
+    await _scored(session)
+    other, _other_tasks = await _benchmark(session, 1)
+    other.owner_id = STRANGER
+    await session.flush()
+    boards = await _keyed_boards(session)
+    own = f"user:{OWNER}"
+    on_boards = sa.select(sa.func.count()).where(
+        AnalyzeBoardKey.board_id.in_(boards), AnalyzeBoardKey.key == own
+    )
+    pages = await _written(session, boards)
+    assert own in _held(pages)
+    assert (kept := await session.scalar(on_boards))
+
+    await _share(session, other, OWNER)
+
+    assert await _written(session, boards) == pages
+    assert await session.scalar(on_boards) == kept

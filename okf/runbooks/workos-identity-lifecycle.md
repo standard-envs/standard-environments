@@ -89,7 +89,9 @@ tombstone emptied the account's stored key list, which those keys are read from,
 none at that commit. It reads those accounts after the tombstone insert, under the page's
 subject locks, so an account a sign-in mapped to a deleted subject just before the page locked
 it is included, and it makes one call for the whole page. It takes the board key lock after
-the identity locks, the order a role change uses.
+the identity locks and before the tombstone insert, the order a role change uses: the insert
+empties each account's stored list, whose trigger deletes the account's own key rows in that
+statement, rows a key write in flight under the lock may be about to delete.
 Retries are safe. An empty successful pass updates `checked_at`; a failed fetch does not
 advance it.
 

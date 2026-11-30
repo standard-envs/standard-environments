@@ -47,3 +47,38 @@
   status: unknown
   method: "Dependency-only: Searched okf/research/zero-comparison-2026-10-20.md with rg for page key, analyze_page, board_id, stored list and narrow; no hit."
   details: "Named because it depends on zero-display-sync.md, whose Stored page keys section changed. The research note is a dated comparison and was not read against the code."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-74b-round5-followup"
+  at: "2026-11-30T19:26:41.575475Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence added to the account paragraph of Stored page keys against set_role in services/user_roles.py, IdentityLifecycle._page in services/identity_lifecycle.py and DROP in migration 20261130_account_page_key_drop.py; ran both cases of test_a_commit_that_narrows_a_list_locks_before_it_drops_the_accounts_keys, which deadlocked (40P01) before the lock moved and pass after. The sentences of that section attested at 18:47 UTC were not read again."
+  details: "The paragraph now says a role change and a deleted identity's page take the board key lock before the statement that changes the list, because the trigger's deletes lock the account's key rows and a key write in flight under the lock may be about to delete one."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave/sta-74b-round5-followup"
+  at: "2026-11-30T19:26:42.674390Z"
+  kind: reread
+  status: pass
+  method: "Read the clause added to the role change sentence of the board key passage against set_role in services/user_roles.py and IdentityLifecycle._page in services/identity_lifecycle.py; ran both cases of test_a_commit_that_narrows_a_list_locks_before_it_drops_the_accounts_keys and test_a_key_write_locks_once_before_it_reads."
+  details: "The passage now says a role change takes the key lock before it writes the role, as a deleted identity's page does before its tombstones. Each store_* entry point still sends the lock statement once; set_role sends it once more before the role is written. Only that sentence was read against the code."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/dave/sta-74b-round5-followup"
+  at: "2026-11-30T19:26:43.831406Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence on the board key lock against IdentityLifecycle._page in services/identity_lifecycle.py (the lock call sits after the subject locks and before the insert into identity_deletions); ran the tombstone case of test_a_commit_that_narrows_a_list_locks_before_it_drops_the_accounts_keys and tests/test_identity_lifecycle.py."
+  details: "The runbook now says the page takes the board key lock after the identity locks and before the tombstone insert. Only that paragraph was read against the code."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/dave/sta-74b-round5-followup"
+  at: "2026-11-30T19:27:36.522869Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/adrs/adr-0010-invite-only-hosted-dev.md with rg for set_role, user_roles, role change, key lock, board key, tombstone, lock order and store_account, and read its seven lines that say role; none describes a lock or the order of set_role's statements."
+  details: "Named because services/user_roles.py is one of its sources: set_role now takes the board key lock before it writes the role. The ADR says who may change a role, which did not change. The rest of the note was not read against the code."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/dave/sta-74b-round5-followup"
+  at: "2026-11-30T19:27:37.508555Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/security-threat-model.md with rg for key lock, board key, tombstone, lock order, role change and store_account; the four hits (the OIDC row, TM-32, the linked-account bullet and the webhook entry) describe token checks, the deletion feed and identity locks, not the board key lock."
+  details: "Named because it depends on okf/runbooks/workos-identity-lifecycle.md, whose sentence on the board key lock changed. The threat model was not read against the code."
