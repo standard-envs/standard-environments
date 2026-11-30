@@ -5,3 +5,17 @@
   status: unknown
   method: "Dependency-only: named because models.py changed. Searched it for deprecated, trust tier and RETIRED; its trust_tier sentence already names deprecated, superseded and archived, which RETIRED_STATUSES now names in code. The rest was not re-read."
   details: "graph.py's retired-status test moved to the shared RETIRED_STATUSES constant with the same three statuses; the graph's output is unchanged."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/okf-tombstone-coverage"
+  at: "2026-11-30T23:34:15.155600Z"
+  kind: reread
+  status: pass
+  method: "Reread the Critical-flow impact policy section (mappings, merge-base requirement, deleted sources) and the freshness comparison paragraphs against impact.py _coverage_index/check_impact and freshness.py FRS-003, FRS-005 and FRS-006 as changed here."
+  details: "Retired notes (deprecated, superseded, archived) govern no source, are still validated, and a retiring diff meets its old claim; freshness skips drift and broken source references for them, and FRS-006 covers all three statuses."
+- note: "okf/schemas/okf-frontmatter-v02.md"
+  by: "claude/okf-tombstone-coverage"
+  at: "2026-11-30T23:34:16.343142Z"
+  kind: reread
+  status: pass
+  method: "Reread the field template's status line, the coverage paragraph (resource, sources, covers) and the Diff-aware impact check section against models.py OKFStatus and RETIRED_STATUSES and impact.py."
+  details: "A retired note establishes no coverage through resource, sources or covers; RETIRED_STATUSES names the three retired statuses in models.py."
