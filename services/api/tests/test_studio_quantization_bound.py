@@ -209,6 +209,8 @@ async def test_a_non_string_live_build_reads_as_rejected_as_in_the_probe() -> No
     row = _row("Q4_K_M")
     row.judge_certified_at = datetime.now(UTC)
     target = ProbeTarget("http://10.0.0.9:8888", "10.0.0.9")
+    # Review (PR 2997), shown invalid: JSON 0 or false states no build here and in the
+    # probe alike, since stated_quantization reads a falsey report as absent like "".
     body = {"model_identifier": MODEL, "is_gguf": True, "gguf_variant": 7}
 
     live = await studio_status(_StatusServer(body), target)
