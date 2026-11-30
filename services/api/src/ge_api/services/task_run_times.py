@@ -117,6 +117,8 @@ async def task_run_times(
             sa.or_(TrialOutcome.outcome_class == "scored", agent_worked_sql(Trial)),
             TrialOutcome.failure_class.is_distinct_from("system"),
             JobSubmission.purged_at.is_(None),
+            # Keys are per job; a trial kept to its owner stays hidden in a shared run.
+            Trial.owner_only.is_(False),
             ~replaced_by_retry(),
             sa.exists().where(
                 RunListKey.job_id == TrialOutcome.job_id,

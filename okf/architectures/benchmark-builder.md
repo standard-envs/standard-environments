@@ -48,7 +48,7 @@ broker checks on every call.
 | `search_tasks` | One page of public tasks, the total, and the total per benchmark. A row shows the generated summary when there is one and a compact `metadata` block. |
 | `grep_tasks` | The same filters and paging, narrowed by regular expressions over generated metadata. A hit carries the lines that matched. |
 | `read_task` | The first instruction, `task.toml` and whole metadata document of a task a search can return, labelled untrusted. |
-| `task_times` | How long tasks took to run (see Run times): for `task_ids`, each task a search can return, and the rest under `not_in_catalog`; for one `benchmark` name or Community label, its figures, `timed_tasks` (how many lineages they come from) and then its tasks longest first, agent-timed before `whole_trial`, one `PAGE_SIZE` page per `offset`. Neither or both is a 422, and an unknown benchmark a 404. |
+| `task_times` | How long tasks took to run (see Run times): for `task_ids`, each task a search can return, and the rest under `not_in_catalog`; for one `benchmark` name or Community label, its figures, `timed_tasks` (how many lineages they come from) and then its tasks longest first, agent-timed before `whole_trial`, one `PAGE_SIZE` page per `offset`. Neither or both is a 422, as is `offset` beside `task_ids`, and an unknown benchmark a 404. |
 | `show_picks` | Stores the list the user answers. |
 | `build_benchmark` | Reconciles the benchmark to that list, up to `FORK_BATCH_LIMIT` forks a call. |
 | `chat_state` | The latest list, each pick's status, and the benchmark's state. |
@@ -124,19 +124,21 @@ A run counts when the builder's audience could read it with no principal: its st
 account holds (`audience:public`, `audience:signed_in`, `bench:open`). An owner-only, unshared
 or draft run, a purged job, an attempt a retry replaced (`agent_receipts.replaced_by_retry`, as
 graded-run counts apply it), a regrade's extra trial (only `authoritative` trials count), a
-`void` trial and a platform (`system`) failure are left out. A counted run is timed by its
-`root_trial_id`, the trial its agent ran in: a regrade moves the grade to a grading trial, and
-on 2026-11-30 309 of production's 474 authoritative regrade trials carried no agent time. Any other trial that is not
-`scored` counts only when its agent produced output (`trial_policy.agent_worked_sql`): a
-timeout after real work is a long run, while `agent_no_model_calls` or a failed image build
-says nothing of the task. A task answers `runs`, `median_seconds` and
-`p90_seconds` (`percentile_cont`, to a tenth), `timing`, and its declared agent timeout; with no
-counted run it answers `runs: 0` and no figures. A benchmark's figures are the median and p90 of
-its lineages' medians under the first timing any task has (`benchmark_run_times`), interpolated
-as `percentile_cont` does, each lineage once, so two members forked from one task do not count
-its runs twice; `timed_tasks` says how many lineages that is. Whole-trial time adds setup (on
-GCP Batch it is the agent VM's window, without grading), so the list ranks agent-timed tasks
-first and never orders one timing against the other. The eval world's snapshot holds no runs, so it answers every task untimed.
+`void` trial, a platform (`system`) failure and a trial marked `owner_only` are left out; run
+keys are stored per job, so a hidden trial inside a shared run is excluded on the trial itself.
+A counted run is timed by its `root_trial_id`, the trial its agent ran in: a regrade moves the
+grade to a grading trial, and on 2026-11-30 309 of production's 474 authoritative regrade
+trials carried no agent time. Any other trial that is not `scored` counts only when its agent
+produced output (`trial_policy.agent_worked_sql`): a timeout after real work is a long run,
+while `agent_no_model_calls` or a failed image build says nothing of the task. A task answers
+`runs`, `median_seconds` and `p90_seconds` (`percentile_cont`, to a tenth), `timing`, and its
+declared agent timeout; with no counted run it answers `runs: 0` and no figures. A benchmark's
+figures are the median and p90 of its lineages' medians under the first timing any task has
+(`benchmark_run_times`), interpolated as `percentile_cont` does, each lineage once, so two
+members forked from one task do not count its runs twice; `timed_tasks` says how many lineages
+that is. Whole-trial time adds setup (on GCP Batch it is the agent VM's window, without
+grading), so the list ranks agent-timed tasks first and never orders one timing against the
+other. The eval world's snapshot holds no runs, so it answers every task untimed.
 
 ## The list and the build
 

@@ -370,7 +370,8 @@ async def test_a_benchmark_search_reads_the_same(
 
 
 @pytest.mark.parametrize(
-    "subject", ["benchmark", "page", "tasks", "neither", "both", "unknown"]
+    "subject",
+    ["benchmark", "page", "tasks", "neither", "both", "unknown", "paged_tasks"],
 )
 async def test_run_times_read_the_same(
     session, users, bundle_storage, tmp_path, subject
@@ -386,6 +387,7 @@ async def test_run_times_read_the_same(
         "neither": {},
         "both": {"task_ids": picked, "benchmark": "b-p"},
         "unknown": {"benchmark": "nowhere"},
+        "paged_tasks": {"task_ids": picked, "offset": 1},
     }[subject]
 
     assert world.call("task_times", args) == await _app(tools, "task_times", args)

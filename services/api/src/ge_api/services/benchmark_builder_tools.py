@@ -616,9 +616,12 @@ class BuilderTools:
     async def task_times(self, args: dict[str, Any]) -> dict[str, Any]:
         """How long catalog tasks took on runs every signed-in account sees: a few
         tasks, or one benchmark's tasks longest first, one page at a time."""
+        # Neither key is refused here too, so `{}` never reaches `args["task_ids"]`.
         if ("task_ids" in args) == ("benchmark" in args):
             raise HTTPException(422, "task_times takes task_ids or benchmark, not both")
         if "benchmark" not in args:
+            if "offset" in args:
+                raise HTTPException(422, "offset pages a benchmark; task_ids lists all")
             asked = list(dict.fromkeys(UUID(value) for value in args["task_ids"]))
             found = await catalog_tasks(self.db, asked, include_not_runnable=True)
             times = await task_run_times(self.db, list(found))

@@ -318,6 +318,26 @@ async def test_void_and_purged_runs_stay_out(session, users) -> None:
     )
 
 
+async def test_an_owner_only_trial_in_a_shared_run_stays_out(session, users) -> None:
+    """Run keys are per job, but a trial kept to its owner stays hidden in a shared run,
+    as run readers hide it, so its time is not counted."""
+    (task,) = await _catalog(session, 1, name="bench", seed="h")
+    _fork, holder = await _forked(session, task)
+    shown = await _ran(session, holder, task, agent=100.0)
+    hidden = await _ran(session, holder, task, agent=900.0)
+    await session.execute(
+        sa.update(Trial).where(Trial.job_id == hidden).values(owner_only=True)
+    )
+    await _settle(session, [shown, hidden])
+
+    found = await _tools(session).call("task_times", {"task_ids": [str(task.task_id)]})
+
+    assert (found["items"][0]["runs"], found["items"][0]["median_seconds"]) == (
+        1,
+        100.0,
+    )
+
+
 async def test_a_regraded_run_counts_once_with_its_agent_runs_time(
     session, users
 ) -> None:
@@ -411,11 +431,12 @@ async def test_a_task_outside_the_catalog_is_named_and_not_timed(
         ({}, 422),
         ({"task_ids": [str(uuid4())], "benchmark": "ledgers"}, 422),
         ({"benchmark": "nowhere"}, 404),
+        ({"task_ids": [str(uuid4())], "offset": 25}, 422),
     ],
 )
 async def test_run_times_needs_one_known_subject(session, arguments, status) -> None:
     """Neither or both of `task_ids` and `benchmark` is refused, as is a benchmark no
-    search knows."""
+    search knows and an `offset` beside `task_ids`, which lists every task asked for."""
     with pytest.raises(HTTPException) as refused:
         await _tools(session).call("task_times", arguments)
 

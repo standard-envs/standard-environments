@@ -380,10 +380,13 @@ class World:
 
     def task_times(self, args: dict[str, Any]) -> dict[str, Any]:
         """Run times as the app answers them, where every task has no visible run."""
+        # Neither key is refused here too, so `{}` never reaches `args["task_ids"]`.
         if ("task_ids" in args) == ("benchmark" in args):
             raise Refused(422, "task_times takes task_ids or benchmark, not both")
         untrusted = self.constants["untrusted"]
         if "benchmark" not in args:
+            if "offset" in args:
+                raise Refused(422, "offset pages a benchmark; task_ids lists all")
             asked = list(dict.fromkeys(str(UUID(value)) for value in args["task_ids"]))
             rows = {
                 task_id: row
