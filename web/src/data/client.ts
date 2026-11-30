@@ -509,7 +509,6 @@ const agentVerdictWireSchema = z.object({
   compaction: z.boolean().default(false),
   compaction_least_context: z.number().int().nonnegative().default(0),
   compaction_most_context: z.number().int().positive().nullable().default(null),
-  release_pinnable: z.boolean().default(true),
   reason: z.string().min(1).nullable(),
   routing: harnessRoutingWireSchema,
 });
@@ -1332,7 +1331,6 @@ function agentVerdictFieldsFromWire(
       ? { satisfyingCredentialSource: agent.satisfying_credential_source }
       : {}),
     ...(agent.credential_choice_required ? { credentialChoiceRequired: true } : {}),
-    ...(agent.release_pinnable ? {} : { releasePinnable: false }),
     ...(agent.compaction
       ? {
           compaction: true,

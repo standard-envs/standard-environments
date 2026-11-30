@@ -2315,31 +2315,6 @@ describe("AgentSelector", () => {
     expect(enabledHarnessOptions()).toEqual(["aider"]);
   });
 
-  it("greys a harness with no release row only where a campaign must lock one", () => {
-    /** Renders the selector with campaign release locking on or off. */
-    const view = (requireHarnessVersion: boolean) => (
-      <AgentSelector
-        {...selectorRoster([
-          runtimeDefaultAgent("codex"),
-          { ...runtimeDefaultAgent("muse-code"), releasePinnable: false },
-        ])}
-        targets={[]}
-        onTargetsChange={vi.fn()}
-        pickHarnessVersions
-        requireHarnessVersion={requireHarnessVersion}
-      />
-    );
-    const { rerender } = render(view(false));
-    expect(enabledHarnessOptions()).toEqual(["codex", "muse-code"]);
-
-    rerender(view(true));
-
-    expect(enabledHarnessOptions()).toEqual(["codex"]);
-    expect(
-      screen.getByRole("option", { name: "muse-code — no pinnable CLI release" }),
-    ).toBeDisabled();
-  });
-
   it("replaces the selection when the pick cannot join an ordered run", async () => {
     // A static-catalog default used to grey out every other agent with no
     // path forward but the remove link (principal hit this live, 2026-08-26).
@@ -4990,33 +4965,6 @@ describe("AgentSelector with a deferred roster", () => {
     );
 
     expect(await screen.findByRole("alert")).toHaveTextContent(/^aider: /);
-    expect(onTargetsChange).not.toHaveBeenCalled();
-  });
-
-  it("refuses a deferred pick whose full row has no pinnable release where a campaign needs one", async () => {
-    const onTargetsChange = vi.fn();
-    render(
-      <AgentSelector
-        agents={[verdictOf(openRouterAgent("muse-code"))]}
-        rows={new Map()}
-        targets={[]}
-        onTargetsChange={onTargetsChange}
-        onLoadAgentModels={() =>
-          Promise.resolve({ ...openRouterAgent("muse-code"), releasePinnable: false })
-        }
-        requireHarnessVersion
-      />,
-    );
-    expect(enabledHarnessOptions()).toEqual(["muse-code"]);
-
-    await userEvent.setup().selectOptions(
-      screen.getByRole("combobox", { name: "Harness" }),
-      "muse-code",
-    );
-
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "muse-code: no pinnable CLI release",
-    );
     expect(onTargetsChange).not.toHaveBeenCalled();
   });
 
