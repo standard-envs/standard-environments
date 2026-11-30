@@ -222,6 +222,40 @@ async def test_a_failure_counts_only_when_the_agent_worked(session, users) -> No
     )
 
 
+async def test_a_newer_versions_runs_count_for_the_listed_one(session, users) -> None:
+    """Every version of a task pools its runs: a run of an unlisted version 2 counts
+    when the catalog's version 1 is asked about."""
+    (first,) = await _catalog(session, 1, name="bench", seed="ver")
+    second = Task(
+        org=first.org,
+        name=first.name,
+        version=2,
+        digest=first.digest[:-4] + "beef",
+        archive_digest=first.archive_digest[:-4] + "beef",
+        contributor_id=first.contributor_id,
+        title=first.title,
+        domain=first.domain,
+        state=first.state,
+        provenance=first.provenance,
+    )
+    second.visibility = first.visibility
+    session.add(second)
+    await session.flush()
+    _fork, holder = await _forked(session, first)
+    jobs = [
+        await _ran(session, holder, first, agent=100.0),
+        await _ran(session, holder, second, agent=300.0),
+    ]
+    await _settle(session, jobs)
+
+    found = await _tools(session).call("task_times", {"task_ids": [str(first.task_id)]})
+
+    assert (found["items"][0]["runs"], found["items"][0]["median_seconds"]) == (
+        2,
+        200.0,
+    )
+
+
 async def test_benchmark_pages_follow_on_without_repeats_or_gaps(
     session, users, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -381,6 +381,9 @@ async def test_a_benchmark_search_reads_the_same(
         "paged_tasks",
         "malformed_id",
         "no_ids",
+        "empty_benchmark",
+        "negative_offset",
+        "extra_argument",
     ],
 )
 async def test_run_times_read_the_same(
@@ -400,12 +403,22 @@ async def test_run_times_read_the_same(
         "paged_tasks": {"task_ids": picked, "offset": 1},
         "malformed_id": {"task_ids": ["nope"]},
         "no_ids": {"task_ids": []},
+        "empty_benchmark": {"benchmark": ""},
+        "negative_offset": {"benchmark": "b-p", "offset": -1},
+        "extra_argument": {"task_ids": picked, "colour": "red"},
     }[subject]
+    refused = {
+        "malformed_id": "task_ids",
+        "no_ids": "task_ids",
+        "empty_benchmark": "benchmark",
+        "negative_offset": "offset",
+        "extra_argument": "colour",
+    }
 
     answer = await _app(tools, "task_times", args)
     assert world.call("task_times", args) == answer
-    if subject in {"malformed_id", "no_ids"}:
-        assert answer["status"] == 422 and "task_ids" in answer["error"]
+    if subject in refused:
+        assert answer["status"] == 422 and refused[subject] in answer["error"]
 
 
 async def test_the_taxonomy_and_a_task_read_the_same(
