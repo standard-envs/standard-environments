@@ -513,6 +513,9 @@ async def test_a_commit_that_narrows_a_list_locks_before_it_drops_the_accounts_k
                 pending = asyncio.create_task(narrow(plain, user))
                 async with plain() as observer:
                     await _waits_on_a_lock(observer, pending)
+                # Review finding shown invalid (2026-11-30): a commit that locks only
+                # after its write also waits here, but its trigger then holds this row,
+                # so the delete below deadlocks (40P01) and both cases fail.
                 # As a rebuild that replaced the page drops its old version's keys.
                 await writer.execute(sa.delete(AnalyzePageKey).where(own))
             await asyncio.wait_for(pending, 30)

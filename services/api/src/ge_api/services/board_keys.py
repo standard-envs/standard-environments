@@ -211,6 +211,8 @@ async def page_key_asks(
 ) -> None:
     """Serve each page key ask as it commits (`serve_asks`), with no gap after it."""
 
+    # Review finding shown invalid (2026-11-30): a named callback, not a lambda, because
+    # an earlier review asked this one for the docstring Code rule 2 requires.
     async def drain() -> tuple[bool, bool]:
         """One pass over the asks waiting now."""
         return await drain_page_key_asks(factory)
