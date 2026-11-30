@@ -68,3 +68,10 @@
   status: pass
   method: "Read the Delivery through Zero paragraph against board_keys, store_board_keys, store_covering_board_keys, store_benchmark_board_keys, store_account_board_keys and store_job_board_keys in services/api/src/ge_api/services/board_keys.py and STRANGER in public_benchmarks.py; ran services/api/tests/test_board_keys.py (23 cases pass)."
   details: "The paragraph now says the lock is taken before a write lists its boards, and that a stand-in whose id an account has taken gets its audience key stored for no board, on every lane."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave/sta-74-boards-read-stored-keys"
+  at: "2026-11-30T04:02:37.523473Z"
+  kind: reread
+  status: pass
+  method: "Read the Delivery through Zero paragraph and its first list item against _stand_ins and board_keys in services/api/src/ge_api/services/board_keys.py and the analyzeBoards.parts query in services/zero/src/queries.ts; ran services/api/tests/test_board_keys.py (25 cases pass)."
+  details: "The paragraph now says a stand-in's id is new on every call, replacing the round 2 rule that withheld an audience key when an account held the stand-in's name, and the list item names /sync/authorize as the endpoint Zero asked every 5 s before STA-74."

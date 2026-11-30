@@ -1786,10 +1786,9 @@ account with no role and no runs, which gives the board `audience:signed_in`; an
 with no runs, which gives it `audience:evidence`; and the board's own account (a custom
 benchmark's owner, a dataset group's or model setup's creator), which gives it
 `user:<account>`. The first two hold no run, so a board the rule serves them it serves
-every account holding that key. A stand-in whose id an account has taken (`public-benchmarks`,
-`board-keys`) would be served that account's own boards and tasks, so on every lane its
-audience key is then stored for no board and those boards read REST (review finding,
-2026-11-30). A board goes only to the viewers it is calculated for: a public dataset group's board and
+every account holding that key. A stand-in's id is new on every call (`_stand_ins`), so
+no account can hold it and have its own boards and tasks answered for a whole audience
+(review finding, 2026-11-30). A board goes only to the viewers it is calculated for: a public dataset group's board and
 the dataset's judge pairing to every signed-in viewer, a custom dataset group's to its
 creator, and a custom benchmark's board and pairing to its owner alone: an admin may not
 read the owner's owner-only runs, so admins read REST (review finding, 2026-10-28). None
@@ -1828,7 +1827,8 @@ gke, gcpbatch). On every lane these reach a board later than REST's live rule do
 until then Zero serves the board as stored:
 
 - A change to who may read a covered trial reaches the board at the run pass that
-  changes that trial's keys, or at the board's next build. The endpoint rechecked every 5 s.
+  changes that trial's keys, or at the board's next build. Before STA-74 Zero asked
+  `/sync/authorize` about the board every 5 s.
 - A change that moves the rule's answer without changing a covered trial's keys (a
   task hidden from the board's owner alone, a model setup's selected task that no trial
   ran turning private) waits for the board's next build or the next worker start. A

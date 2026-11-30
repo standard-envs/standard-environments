@@ -37,7 +37,6 @@ from ge_api.services.board_keys import (
     store_board_keys,
 )
 from ge_api.services.leaderboard_groups import LEGACY_GROUP_ID
-from ge_api.services.public_benchmarks import STRANGER as NO_ACCOUNT
 from ge_api.services.run_visibility import EVIDENCE_KEY
 from ge_api.services.score_projection import drain_queued
 from ge_api.services.task_keys import SIGNED_IN_KEY
@@ -470,28 +469,54 @@ async def test_a_key_write_waits_for_the_write_that_read_the_rule_before_it(
         assert await _written(check, boards) == set()
 
 
-@pytest.mark.parametrize(
-    ("stand_in", "key"),
-    [(NO_ACCOUNT.user_id, SIGNED_IN_KEY), (keys.OPERATOR.user_id, EVIDENCE_KEY)],
-)
-async def test_a_stand_in_that_is_an_account_gives_its_audience_no_board(
-    session, users, stand_in, key
+@pytest.mark.parametrize("named", ["public-benchmarks", "board-keys"])
+async def test_an_account_named_like_a_stand_in_changes_no_audiences_boards(
+    session, users, named
 ) -> None:
-    """A stand-in reader is no account; once an account takes its id, what the rule
-    serves it may be that account's own, so its audience key leaves every board."""
+    """The names the stand-in readers once had are open to any account: one that
+    takes a name keeps its own group to itself and costs no public board its keys."""
+    session.add(User(user_id=named, role=Role.ADMIN))
+    await session.flush()
     dataset, members, _families = await _dataset(session)
     public = await _group(session, dataset, members)
+    custom = await _group(session, dataset, members, kind="custom", creator=named)
     await _round(session, members)
     await drain_score_queue(session)
-    board = (await _board(session, dataset, public)).board_id
-    both = {(board, SIGNED_IN_KEY), (board, EVIDENCE_KEY)}
-    assert await _written(session, [board]) == both
+    open_board = (await _board(session, dataset, public)).board_id
+    own_board = (await _board(session, dataset, custom)).board_id
 
-    session.add(User(user_id=stand_in, role=Role.ADMIN))
-    await session.flush()
-    await store_board_keys(session, [board])
+    assert await _written(session, [open_board, own_board]) == {
+        (open_board, SIGNED_IN_KEY),
+        (open_board, EVIDENCE_KEY),
+        (own_board, f"user:{named}"),
+    }
 
-    assert await _written(session, [board]) == both - {(board, key)}
+
+@pytest.mark.parametrize("kind", ["group", "setup"])
+async def test_an_accounts_ask_names_its_dataset_group_and_model_setup_boards(
+    session, users, kind
+) -> None:
+    """A role change asks for the account's boards of every kind: its custom dataset
+    group's or model setup's board gets its key back, and at no other account's ask."""
+    if kind == "group":
+        dataset, members, _families = await _dataset(session)
+        custom = await _group(session, dataset, members, kind="custom", creator=ADMIN)
+        await _round(session, members)
+        await drain_score_queue(session)
+        board, creator = (await _board(session, dataset, custom)).board_id, ADMIN
+    else:
+        actor, context = await _setup(session, "custom")
+        board = (await stored_setup(session, context.row)).board_id
+        creator = actor.user_id
+    own = {(board, f"user:{creator}")}
+    assert await _written(session, [board]) == own
+    await session.execute(sa.delete(AnalyzeBoardKey))
+
+    await keys.store_account_board_keys(session, OWNER if creator != OWNER else ADMIN)
+    assert await _written(session, [board]) == set()
+
+    await keys.store_account_board_keys(session, creator)
+    assert await _written(session, [board]) == own
 
 
 async def test_a_write_lists_its_boards_once_a_build_storing_one_has_committed(

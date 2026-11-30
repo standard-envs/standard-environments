@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
@@ -28,18 +28,27 @@ from ge_api.db.tables import (
 )
 from ge_api.services.analyze_stats import zero_readable_boards
 from ge_api.services.lock_order import lock_keys
-from ge_api.services.public_benchmarks import STRANGER
 from ge_api.services.run_visibility import EVIDENCE_KEY
 from ge_api.services.task_keys import SIGNED_IN_KEY
 from ge_core.ports.identity import Principal, Role
 
-#: An operator with no runs of its own: a board it reads, every operator reads.
-OPERATOR = Principal(user_id="board-keys", role=Role.ADMIN)
 #: A custom benchmark's stored board tables, then a public dataset's.
 _BENCHMARK = (AnalyzeGroupStats, AnalyzeJudgeStats, AnalyzeModelStats)
 _DATASET = (AnalyzeDatasetStats, AnalyzeDatasetJudgeStats, AnalyzeDatasetModelStats)
 #: The advisory lock every rule-read write of board keys holds until its commit.
 _LOCK = "analyze-board-keys"
+
+
+def _stand_ins() -> tuple[tuple[Principal, str], ...]:
+    """A contributor and an operator with no runs, each with the audience key it
+    answers for; its id is new on every call, so no account holds one."""
+    return (
+        (
+            Principal(user_id=f"stand-in:{uuid4()}", role=Role.CONTRIBUTOR),
+            SIGNED_IN_KEY,
+        ),
+        (Principal(user_id=f"stand-in:{uuid4()}", role=Role.ADMIN), EVIDENCE_KEY),
+    )
 
 
 def _accounts() -> sa.Subquery:
@@ -84,19 +93,12 @@ async def board_keys(
     """Each key a board of *board_ids* carries: the audience key of each stand-in the
     rule serves it to, and its own account's key when the rule serves that account."""
     ids = list(board_ids)
-    # A stand-in holds no run, so what the rule serves it, it serves every account
-    # holding that key; no other account's own runs widen a board here (REST's do).
-    stand_ins = ((STRANGER, SIGNED_IN_KEY), (OPERATOR, EVIDENCE_KEY))
-    # A stand-in that is an account owns boards and tasks the rule would serve its
-    # whole audience, so its audience key is then stored for no board.
-    taken = sa.select(User.user_id).where(
-        User.user_id.in_([principal.user_id for principal, _ in stand_ins])
-    )
-    accounts_held = set(await session.scalars(taken))
+    # A stand-in holds no run, so a board the rule serves it goes to its whole audience.
+    # Review finding (a covered trial's submitter the rule also serves gets no key)
+    # stands: a key names an audience or the board's own account, and any other
+    # account the rule serves reads REST, where `replicated` is false.
     readers: list[tuple[Principal, str, list[UUID]]] = [
-        (principal, key, ids)
-        for principal, key in stand_ins
-        if principal.user_id not in accounts_held
+        (principal, key, ids) for principal, key in _stand_ins()
     ]
     own: dict[tuple[str, Role], list[UUID]] = {}
     accounts = _accounts()

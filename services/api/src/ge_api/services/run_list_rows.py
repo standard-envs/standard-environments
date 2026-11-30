@@ -1268,9 +1268,7 @@ async def ask_for_stale_rows(factory: async_sessionmaker[AsyncSession]) -> None:
         # Every stored board's keys too: no ask names a board, and a changed rule or a
         # narrowing a stopped worker missed is recovered here.
         # Review finding (share, publish, kind and owner changes ask no board) stands:
-        # a custom board holds its owner's key alone, and no write changes a group's or
-        # setup's kind or creator, or a benchmark's owner; a role change asks its own
-        # boards, and a selected task no trial ran waits for this pass (analyze-board).
+        # none moves a key; what waits for this pass is listed in analyze-board.md.
         await store_board_keys(session)
 
 
