@@ -54,3 +54,17 @@
   status: pass
   method: "Read the Stored run rows section of run-submission.md (parts, trial placement, asks, calculation versions) and the run list rows paragraph of zero-display-sync.md against run_list_rows.py, schema.ts, queries.ts and publication.json; the rest of each note was not re-read."
   details: "Added trial_outcomes to the stored row and parts, the has_outcomes/outcomes projection, the trial_outcomes ask and calculation version 5; added runs.byFamily and the outcome part columns to the published list."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/er1-task-expansions-zero"
+  at: "2026-11-30T19:25:43.846706Z"
+  kind: reread
+  status: pass
+  method: "Read the Benchmark task-run batch paragraph (Show all, POST /runs/by-tasks) against list_graded_runs_by_tasks_route in routers/runs.py after the slots and deadline were removed; the rest of the note was not re-read."
+  details: "The batch paragraph no longer describes the per-principal slot, the four process-wide slots or the ten-second 503 deadline, which this PR removes."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/er1-task-expansions-zero"
+  at: "2026-11-30T19:26:10.641343Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-outcome-classification.md changed. Searched it for deadline, semaphore, slot, ten-second and by-tasks with no match; the note was not re-read."
+  details: "run-outcome-classification.md dropped the by-tasks slots and deadline from its batch paragraph; nothing this survey describes changes."
