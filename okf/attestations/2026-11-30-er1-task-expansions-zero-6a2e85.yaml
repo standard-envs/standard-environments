@@ -68,3 +68,10 @@
   status: unknown
   method: "Dependency-only: named only because run-outcome-classification.md changed. Searched it for deadline, semaphore, slot, ten-second and by-tasks with no match; the note was not re-read."
   details: "run-outcome-classification.md dropped the by-tasks slots and deadline from its batch paragraph; nothing this survey describes changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/er1-task-expansions-zero"
+  at: "2026-11-30T22:39:58.903586Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because it lists services/api/tests/test_migrations.py among its sources. Searched it for test_migrations, preference projection, run_list_parts and e91a76c4b2d8; only the source list matched. The note was not re-read."
+  details: "test_migrations.py's preference rewrite test now records only its own revision's upgrade; nothing Skill2Env describes changes."
