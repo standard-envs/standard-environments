@@ -1,0 +1,7 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-73-trials-read-stored-keys-round-5-follow-up"
+  at: "2026-11-29T23:41:44.232378Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: The diff adds one inline docstring to the key-match callback of trials.display in queries.ts and changes no query. Searched the note for trial_keys, trials.display, trialDisplay and the callback's name; read the Trial documents paragraph (line 278), which describes the query's rule and still holds. The rest of the note was not read."
+  details: "Comment-only change to queries.ts; nothing the note says changed."
