@@ -124,7 +124,9 @@ A run counts when the builder's audience could read it with no principal: its st
 account holds (`audience:public`, `audience:signed_in`, `bench:open`). An owner-only, unshared
 or draft run, a purged job, an attempt a retry replaced (`agent_receipts.replaced_by_retry`, as
 graded-run counts apply it), a regrade's extra trial (only `authoritative` trials count), a
-`void` trial and a platform (`system`) failure are left out. Any other trial that is not
+`void` trial and a platform (`system`) failure are left out. A counted run is timed by its
+`root_trial_id`, the trial its agent ran in: a regrade moves the grade to a grading trial, and
+on 2026-11-30 309 of production's 474 authoritative regrade trials carried no agent time. Any other trial that is not
 `scored` counts only when its agent produced output (`trial_policy.agent_worked_sql`): a
 timeout after real work is a long run, while `agent_no_model_calls` or a failed image build
 says nothing of the task. A task answers `runs`, `median_seconds` and

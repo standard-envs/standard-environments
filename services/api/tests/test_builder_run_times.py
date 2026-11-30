@@ -3,7 +3,7 @@ signed-in account sees, pooled across each task's versions and forks."""
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -11,10 +11,19 @@ import sqlalchemy as sa
 from fastapi import HTTPException
 from test_benchmark_builder_tools import _tools
 from test_custom_benchmark_rounds_api import FINISHED, OWNER, _group, _trial
+from test_score_projection import _regrade
 from test_task_catalog_search import _catalog, community
 
-from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, JobSubmission, Task
+from ge_api.db.tables import (
+    CustomBenchmark,
+    CustomBenchmarkTask,
+    JobSubmission,
+    RunListKey,
+    Task,
+    Trial,
+)
 from ge_api.services.run_list_rows import store_runs
+from ge_api.services.run_visibility import OPEN_BENCHMARK_KEY
 from ge_api.services.score_projection import project_family
 from ge_api.services.task_run_times import spread
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
@@ -39,6 +48,7 @@ async def _ran(
     failure: str | None = None,
     output_tokens: int | None = None,
     retry_of: UUID | None = None,
+    void: bool = False,
 ) -> UUID:
     """One finished run of *task* in a launch of *benchmark*: Harbor's agent phase
     lasts *agent* seconds when given, the whole trial *wall* seconds."""
@@ -49,7 +59,7 @@ async def _ran(
         group,
         task,
         seconds=wall,
-        failed=failure is not None,
+        failed=failure is not None or void,
         tokens=tokens,
         retry_of=None
         if retry_of is None
@@ -259,6 +269,74 @@ async def test_an_attempt_a_retry_replaced_does_not_count(session, users) -> Non
         1,
         300.0,
     )
+
+
+async def test_a_run_only_signed_in_accounts_see_counts(session, users) -> None:
+    """A failed run launched from a private benchmark reaches signed-in accounts but no
+    visitor, who sees only completed graded runs; the builder counts it."""
+    (task,) = await _catalog(session, 1, name="bench", seed="s")
+    _mine, private = await _forked(
+        session, task, name="Mine", seed="m", owner=OWNER, visibility="private"
+    )
+    job = await _ran(
+        session, private, task, agent=400.0, failure="agent_timeout", output_tokens=40
+    )
+    await _settle(session, [job])
+    keys = set(
+        await session.scalars(sa.select(RunListKey.key).where(RunListKey.job_id == job))
+    )
+
+    found = await _tools(session).call("task_times", {"task_ids": [str(task.task_id)]})
+
+    assert "audience:signed_in" in keys
+    assert not keys & {"audience:public", OPEN_BENCHMARK_KEY}
+    assert (found["items"][0]["runs"], found["items"][0]["median_seconds"]) == (
+        1,
+        400.0,
+    )
+
+
+async def test_void_and_purged_runs_stay_out(session, users) -> None:
+    """A void trial and a purged run say nothing of the task's length."""
+    (task,) = await _catalog(session, 1, name="bench", seed="v")
+    _fork, holder = await _forked(session, task)
+    void = await _ran(session, holder, task, agent=50.0, void=True, output_tokens=40)
+    purged = await _ran(session, holder, task, agent=60.0)
+    kept = await _ran(session, holder, task, agent=700.0)
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == purged)
+        .values(purged_at=datetime.now(UTC))
+    )
+    await _settle(session, [void, purged, kept])
+
+    found = await _tools(session).call("task_times", {"task_ids": [str(task.task_id)]})
+
+    assert (found["items"][0]["runs"], found["items"][0]["median_seconds"]) == (
+        1,
+        700.0,
+    )
+
+
+async def test_a_regraded_run_counts_once_with_its_agent_runs_time(
+    session, users
+) -> None:
+    """A regrade replaces the grade, not the agent's work: the run counts once, timed
+    by the trial its agent ran in, not by the grading trial that now holds the grade."""
+    (task,) = await _catalog(session, 1, name="bench", seed="g")
+    _fork, holder = await _forked(session, task)
+    first = await _ran(session, holder, task, agent=500.0)
+    original = await session.scalar(sa.select(Trial).where(Trial.job_id == first))
+    group = await _group(session, holder, [task])
+    regrade, _trial_row = await _regrade(
+        session, group, task, original, reward=0.5, status="succeeded", at=FINISHED
+    )
+    await _settle(session, [first, regrade.job_id])
+
+    found = await _tools(session).call("task_times", {"task_ids": [str(task.task_id)]})
+
+    row = found["items"][0]
+    assert (row["runs"], row["median_seconds"], row["timing"]) == (1, 500.0, "agent")
 
 
 async def test_agent_timed_tasks_lead_and_alone_make_the_figures(

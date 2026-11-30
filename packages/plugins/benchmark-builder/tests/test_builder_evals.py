@@ -233,7 +233,8 @@ def _catalog_file(path: Path) -> None:
     bundled.executescript(snapshot.SCHEMA)
     for task_id, digest in ((PICK_A, "a"), (PICK_B, "b")):
         row = json.dumps({"task_id": task_id, "name": f"acme/{digest}", "summary": "Plan a route",
-                          "declared": {"declared_env_names": None}})  # fmt: skip
+                          "declared": {"declared_env_names": None,
+                                       "declared_agent_timeout_sec": 600.0}})  # fmt: skip
         bundled.execute(
             "insert into tasks values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (task_id, digest, f"acme/{digest}", digest, row, digest, "{}", "[]",
@@ -308,6 +309,22 @@ def _server(tasks: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Ite
     finally:
         sys.modules.pop(sidecar.__name__, None)
         sidecar.world.db.close()
+
+
+def test_the_log_keeps_a_read_that_counts_no_total(
+    tasks: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `task_times` answer has items but no `total`; the sidecar logs and returns it."""
+    with _server(tasks, tmp_path, monkeypatch) as server:
+        result = asyncio.run(server.ge("task_times", {"task_ids": [PICK_A]}))
+        entry = json.loads(server.CALLS.read_text().splitlines()[-1])
+
+    assert [row["task_id"] for row in result["items"]] == [PICK_A]
+    assert entry["result"] == {
+        "items": [{"name": result["items"][0]["name"], "task_id": PICK_A}],
+        "not_in_catalog": [],
+        "untrusted": result["untrusted"],
+    }
 
 
 def test_a_reply_counts_for_the_list_the_user_was_shown(
