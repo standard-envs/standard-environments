@@ -103,6 +103,7 @@ async def task_run_times(
     )
     families = _descendants(targets)
     # A run's grade may sit on a regrade trial; its time and work are its root's.
+    root_job = aliased(JobSubmission, name="root_job")
     visible = (
         sa.select(TrialOutcome.root_trial_id, TrialOutcome.task_id)
         .join(JobSubmission, JobSubmission.job_id == TrialOutcome.job_id)
@@ -115,8 +116,13 @@ async def task_run_times(
             TrialOutcome.outcome_class != "void",
             # A failure says how long the task runs only when the agent did work.
             sa.or_(TrialOutcome.outcome_class == "scored", agent_worked_sql(Trial)),
+            # A no-answer counts only after real work (`answered_or_worked`).
+            sa.or_(TrialOutcome.no_answer.is_not(True), agent_worked_sql(Trial)),
             TrialOutcome.failure_class.is_distinct_from("system"),
             JobSubmission.purged_at.is_(None),
+            ~sa.exists().where(
+                root_job.job_id == Trial.job_id, root_job.purged_at.is_not(None)
+            ),
             # Keys are per job; a trial kept to its owner stays hidden in a shared run.
             Trial.owner_only.is_(False),
             ~replaced_by_retry(),
@@ -128,6 +134,9 @@ async def task_run_times(
         .cte("visible_trials")
     )
     ran = _roots("ran_roots", sa.select(visible.c.task_id))
+    # A failed regrade stays authoritative beside the run it graded, so each root counts
+    # once; deduped here, since a distinct `visible` misleads the lineage walk's plan.
+    counted = sa.select(visible).distinct().subquery("counted")
     columns = []
     joins = []
     for kind, key in TIMINGS.items():
@@ -136,7 +145,7 @@ async def task_run_times(
             (
                 metric,
                 sa.and_(
-                    metric.trial_id == visible.c.root_trial_id,
+                    metric.trial_id == counted.c.root_trial_id,
                     metric.metric_key == key,
                     metric.complete,
                 ),
@@ -151,7 +160,7 @@ async def task_run_times(
         sa.select(targets.c.start, targets.c.org, targets.c.name, *columns)
         .select_from(targets)
         .join(ran, sa.and_(ran.c.org == targets.c.org, ran.c.name == targets.c.name))
-        .join(visible, visible.c.task_id == ran.c.start)
+        .join(counted, counted.c.task_id == ran.c.start)
     )
     for metric, condition in joins:
         statement = statement.outerjoin(metric, condition)

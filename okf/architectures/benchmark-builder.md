@@ -126,19 +126,23 @@ or draft run, a purged job, an attempt a retry replaced (`agent_receipts.replace
 graded-run counts apply it), a regrade's extra trial (only `authoritative` trials count), a
 `void` trial, a platform (`system`) failure and a trial marked `owner_only` are left out; run
 keys are stored per job, so a hidden trial inside a shared run is excluded on the trial itself.
-A counted run is timed by its `root_trial_id`, the trial its agent ran in: a regrade moves the
-grade to a grading trial, and on 2026-11-30 309 of production's 474 authoritative regrade
-trials carried no agent time. Any other trial that is not `scored` counts only when its agent
-produced output (`trial_policy.agent_worked_sql`): a timeout after real work is a long run,
-while `agent_no_model_calls` or a failed image build says nothing of the task. A task answers
-`runs`, `median_seconds` and `p90_seconds` (`percentile_cont`, to a tenth), `timing`, and its
-declared agent timeout; with no counted run it answers `runs: 0` and no figures. A benchmark's
-figures are the median and p90 of its lineages' medians under the first timing any task has
-(`benchmark_run_times`), interpolated as `percentile_cont` does, each lineage once, so two
-members forked from one task do not count its runs twice; `timed_tasks` says how many lineages
-that is. Whole-trial time adds setup (on GCP Batch it is the agent VM's window, without
-grading), so the list ranks agent-timed tasks first and never orders one timing against the
-other. The eval world's snapshot holds no runs, so it answers every task untimed.
+The root trial's own job must be unpurged too, so a regrade does not bring a purged run back,
+and a failed regrade, which stays `authoritative` beside the run it graded, does not count that
+run twice: each `root_trial_id` counts once. A no-answer counts only when its agent produced
+output, as `answered_or_worked` scores it. A counted run is timed by its `root_trial_id`, the
+trial its agent ran in: a regrade moves the grade to a grading trial, and on 2026-11-30 309 of
+production's 474 authoritative regrade trials carried no agent time. Any other trial that is
+not `scored` counts only when its agent produced output (`trial_policy.agent_worked_sql`): a
+timeout after real work is a long run, while `agent_no_model_calls` or a failed image build
+says nothing of the task. A task answers `runs`, `median_seconds` and `p90_seconds`
+(`percentile_cont`, to a tenth), `timing`, and its declared agent timeout; with no counted run
+it answers `runs: 0` and no figures. A benchmark's figures are the median and p90 of its
+lineages' medians under the first timing any task has (`benchmark_run_times`), interpolated as
+`percentile_cont` does, each lineage once, so two members forked from one task do not count its
+runs twice; `timed_tasks` says how many lineages that is. Whole-trial time adds setup (on GCP
+Batch it is the agent VM's window, without grading), so the list ranks agent-timed tasks first
+and never orders one timing against the other. The eval world's snapshot holds no runs, so it
+answers every task untimed.
 
 ## The list and the build
 
