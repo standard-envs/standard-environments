@@ -29,6 +29,11 @@ from ge_api.db.tables import (
     TrialKey,
     User,
 )
+
+# Review (move the mark names to a neutral module to end the cycle with
+# `analyze_parts`) does not hold: the mark's commit must drop these keys and the rebuild
+# must write them, so the two modules call each other wherever the names live, through
+# the function-local imports this package uses for that (`mark_boards`, `clear_mark`).
 from ge_api.services.analyze_parts import DEFINITION, MARK
 from ge_api.services.run_visibility import (
     EVIDENCE_KEY,
@@ -43,9 +48,59 @@ from ge_core.ports.identity import Principal, Role
 _EVERYONE = audience_keys(Principal(user_id="", role=Role.CONTRIBUTOR))
 _OPERATORS = audience_keys(Principal(user_id="", role=Role.ADMIN))
 _ACCOUNTS = [*_EVERYONE, OPEN_BENCHMARK_KEY]
-#: A custom benchmark's page tables.
+#: A custom benchmark's page tables, then a dataset's.
 _BENCHMARK = (AnalyzeGroupStats, AnalyzeModelStats)
+_DATASET = (AnalyzeDatasetStats, AnalyzeDatasetModelStats)
 _KEYS, _IDS = ARRAY(sa.Text), ARRAY(sa.Uuid)
+
+
+def _narrow_sql() -> str:
+    """What a `task_keys` delete runs in its writer's commit: a page listing a task that
+    lost a key keeps a key only while that task holds it or the signed-in key."""
+    # Sound because a key's holders hold it and the signed-in key, which the test
+    # `test_each_keys_holders_hold_it_and_the_signed_in_key` checks; skips a held row.
+    pages = "\n        UNION ALL ".join(
+        f"SELECT board_id, page_id, task_ids FROM {table.__tablename__}"
+        for table in (*_BENCHMARK, *_DATASET)
+    )
+    return f"""CREATE FUNCTION analyze_page_keys_narrow() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM analyze_page_keys_old_rows) THEN
+        RETURN NULL;
+    END IF;
+    WITH lost AS (
+        SELECT DISTINCT t.task_id FROM analyze_page_keys_old_rows o
+        JOIN tasks t ON t.task_id = o.task_id),
+    want AS MATERIALIZED (
+        SELECT w.task_id, w.key
+        FROM task_key_rows(ARRAY(SELECT l.task_id FROM lost l)) w),
+    page AS (
+        {pages}),
+    stale AS (
+        SELECT k.board_id, k.page_id, k.key FROM analyze_page_keys k
+        JOIN page p ON p.board_id = k.board_id AND p.page_id = k.page_id
+        WHERE EXISTS (SELECT 1 FROM lost l
+            WHERE l.task_id = ANY(p.task_ids) AND NOT EXISTS (
+                SELECT 1 FROM want w WHERE w.task_id = l.task_id
+                    AND w.key IN ('{_EVERYONE[-1]}', k.key)))
+        FOR UPDATE OF k SKIP LOCKED)
+    DELETE FROM analyze_page_keys d USING stale s
+        WHERE d.board_id = s.board_id AND d.page_id = s.page_id AND d.key = s.key;
+    RETURN NULL;
+END;
+$$"""
+
+
+#: The trigger that runs it: `refresh_task_keys` deletes the keys a task stops holding.
+_NARROW = """CREATE TRIGGER analyze_page_keys_narrow AFTER DELETE ON task_keys
+    REFERENCING OLD TABLE AS analyze_page_keys_old_rows
+    FOR EACH STATEMENT EXECUTE FUNCTION analyze_page_keys_narrow()"""
+
+
+def page_key_sql() -> tuple[str, str]:
+    """The statements that install the drop a narrowed task makes in its own commit."""
+    return _narrow_sql(), _NARROW
 
 
 def _keyed(
@@ -106,9 +161,6 @@ def _benchmark_keys(table: Any, *joined: Any) -> list[sa.Select[Any]]:
     )
     # A page is built as its owner sees the benchmark, so no other reader gets it while
     # a run is hidden from the owner, or once the owner's account holds no key.
-    # Review (an emptied owner list or a task key move re-keys no page at once) stands
-    # as a delay, not a wider read: a key is stored only where its holders read every
-    # covered trial, run and task, and the next key write or worker start narrows it.
     whole = (sa.func.cardinality(User.permissions) > 0, ~hidden)
     live = CustomBenchmark.deletion_started_at.is_(None)
     shared = sa.literal("bench:") + sa.cast(table.benchmark_id, sa.Text)
@@ -271,9 +323,10 @@ async def drop_page_keys(
     session: AsyncSession, board_ids: Collection[UUID], key: str | None = None
 ) -> None:
     """Drop the page keys of *board_ids*, only *key* when given, without the key lock; a
-    row another write holds is left to its commit, or the next key write if it fails."""
-    # Review (a skipped row survives its holder's rollback) stands as a bound: waiting
-    # here would wait under the caller's row locks, which a locked key write may need.
+    row another write holds is left to the locked pass its caller runs after commit."""
+    # Review (wait for a held row) does not hold: waiting here would wait under the
+    # caller's row locks, which a locked key write may need, so the deletion, the mark's
+    # rebuild and the close (`_key_closed`) each ask the rule again under the key lock.
     if not board_ids:
         return
     triple = (AnalyzePageKey.board_id, AnalyzePageKey.page_id, AnalyzePageKey.key)

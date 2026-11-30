@@ -153,6 +153,9 @@ class IdentityLifecycle:
         self, fetch: Callable[[str | None], Awaitable[list[DeletionEvent]]]
     ) -> tuple[int, bool]:
         """One page in one transaction: its event count and whether the cursor moved."""
+        # Imported here: the board rule's modules read principals through this one.
+        from ge_api.services.board_keys import store_account_board_keys
+
         async with self._sessions() as session, session.begin():
             await identity_lock(session, f"workos-deletion-feed\n{self._provider}")
             cursor = await session.get(IdentityEventCursor, self._provider)
@@ -163,14 +166,17 @@ class IdentityLifecycle:
                 Identity.provider == self._provider,
                 Identity.subject.in_([row.data.id for row in rows]),
             )
+            accounts: list[str] = []
             if rows:
                 # Accounts before identities, as `map_owners` holds them: a tombstone
                 # rewrites its account's stored keys (`services/user_permissions.py`).
-                await session.execute(
-                    sa.select(User.user_id)
-                    .where(User.user_id.in_(deleted))
-                    .order_by(User.user_id)
-                    .with_for_update(read=True, key_share=True)
+                accounts = list(
+                    await session.scalars(
+                        sa.select(User.user_id)
+                        .where(User.user_id.in_(deleted))
+                        .order_by(User.user_id)
+                        .with_for_update(read=True, key_share=True)
+                    )
                 )
             for row in ordered:
                 await identity_lock(session, f"{self._provider}\n{row.data.id}")
@@ -195,6 +201,10 @@ class IdentityLifecycle:
                 await mark_access_looks(
                     session, runs=run_parties(deleted), chats=chat_parties(deleted)
                 )
+                # A page's keys read its owner's stored keys, which the tombstone
+                # emptied, so each account's own boards are asked again in this commit.
+                for user_id in accounts:
+                    await store_account_board_keys(session, user_id)
             if cursor is None:
                 cursor = IdentityEventCursor(provider=self._provider)
                 session.add(cursor)

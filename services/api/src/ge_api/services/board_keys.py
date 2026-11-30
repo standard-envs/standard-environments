@@ -257,8 +257,8 @@ async def drop_benchmark_board_keys(session: AsyncSession, benchmark_id: UUID) -
 
 
 async def store_benchmark_board_keys(session: AsyncSession, benchmark_id: UUID) -> None:
-    """Ask the rule again for each stored board of a custom benchmark once its deletion
-    has committed its start: a write that read the rule before may land a key after."""
+    """Ask the rule again for each stored board of a custom benchmark once the commit
+    that closed it is in: a write that read the rule before may land a key after."""
     await lock_board_keys(session)
     boards = await session.scalars(_benchmark_boards(benchmark_id))
     await _store(session, set(boards))

@@ -262,7 +262,7 @@ function requirePageKeys(ast: QueryAST, field: string, keys: string[] = KEYS): Q
   return held;
 }
 
-test('evidence opens by the stored keys of its page version on its board, with no call to the endpoint', async () => {
+test('evidence opens by the stored keys of its page version on its board, with no call to the endpoint', /** The part row, key-matched on its board and page version. */ async () => {
   const part = JSON.stringify(['pageEvidence', pageId, taskId]);
   const args = {page: {benchmarkId: taskId, groupId: null, partitionId: null}, pageId, boardId: deniedId, part};
   const response = await handleRequest(request('leaderboards.evidence', args), 'https://api.example.test', noEndpoint);
@@ -274,7 +274,7 @@ test('evidence opens by the stored keys of its page version on its board, with n
   requireScalar(requirePageKeys(ast, 'board_id'), 'page_id', '=', pageId);
 });
 
-test('an evidence board and page version written in upper case match the lowercase replica ids', async () => {
+test('an evidence board and page version written in upper case match the lowercase replica ids', /** Upper-case ids in the request, lowercase ids in the query. */ async () => {
   const board = '01234567-89ab-4cde-8fab-0123456789ab';
   const version = 'abcdef00-0000-4000-8000-0000000000aa';
   const page = {benchmarkId: taskId, groupId: null, partitionId: null};
@@ -295,7 +295,7 @@ test('an evidence part cannot name another page version or a board document part
   }
 });
 
-test('each evidence query of a batch is matched on its own page version', async () => {
+test('each evidence query of a batch is matched on its own page version', /** Two evidence queries in one request, each with its own page id. */ async () => {
   const page = {benchmarkId: taskId, groupId: null, partitionId: null};
   const versions = [pageId, 'abcdef00-0000-4000-8000-0000000000bb'];
   const body = ['transform', versions.map((version, i) => ({id: `q${i}`, name: 'leaderboards.evidence',
@@ -305,7 +305,7 @@ test('each evidence query of a batch is matched on its own page version', async 
   for (const [i, version] of versions.entries()) requireScalar(requirePageKeys(result.queries[i].ast, 'board_id'), 'page_id', '=', version);
 });
 
-test('a leaderboard page opens by its stored keys, for any viewer, with no call to the endpoint', async () => {
+test('a leaderboard page opens by its stored keys, for any viewer, with no call to the endpoint', /** A benchmark group's page row, key-matched. */ async () => {
   const response = await handleRequest(request('leaderboards.page', {benchmarkId: taskId}), 'https://api.example.test', noEndpoint);
   assert.equal(response.status, 200);
   const ast = (await response.json()).queries[0].ast;
@@ -317,7 +317,7 @@ test('a leaderboard page opens by its stored keys, for any viewer, with no call 
   assert.doesNotMatch(JSON.stringify(ast), /user_id|sync_read_grants|sync_authorization_epoch/);
 });
 
-test('a page selection has one key whatever case its ids were written in', () => {
+test('a page selection has one key whatever case its ids were written in', /** The same selection in two cases gives one key. */ () => {
   const upper = {benchmarkId: taskId.toUpperCase(), groupId: deniedId.toUpperCase(), partitionId: 'p'};
   assert.equal(pageKey(upper), pageKey({benchmarkId: taskId, groupId: deniedId, partitionId: 'p'}));
   assert.equal(pageKey({benchmarkId: taskId, groupId: null, partitionId: null}), JSON.stringify([taskId, null, null]));
@@ -499,7 +499,7 @@ test('an own list opens only by the viewer\'s own key, whatever else the stored 
   requireScalar(requireExists(ast, 'run_group_keys', ['group_id'], ['group_id']), 'key', 'IN', [`user:${ACCOUNT}`]);
 });
 
-test('a dataset page, named by its dataset and group, opens by its stored keys, with no call to the endpoint', async () => {
+test('a dataset page, named by its dataset and group, opens by its stored keys, with no call to the endpoint', /** A dataset group's page row, key-matched. */ async () => {
   const response = await handleRequest(request('leaderboards.datasetPage', {datasetId: taskId, groupId: deniedId}), 'https://api.example.test', noEndpoint);
   assert.equal(response.status, 200);
   const ast = (await response.json()).queries[0].ast;

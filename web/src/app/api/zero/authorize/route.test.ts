@@ -55,7 +55,7 @@ it.each([
   ["dataset", { datasetId: resources[0].id, groupId: resources[0].id, partitionId: null }],
   ["benchmark model", { settingsId: resources[0].id, owner: "benchmark" as const }],
   ["dataset model", { settingsId: resources[0].id, owner: "dataset" as const }],
-] as const)("still forwards a bounded %s page selection, with or without its board, for an earlier Zero service", async (_kind, page) => {
+] as const)("still forwards a bounded %s page selection, with or without its board, for an earlier Zero service", /** The selection reaches the endpoint unchanged, alone and with its board. */ async (_kind, page) => {
   vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
   const fetch = vi.fn(async () => Response.json({ user_id: "alice", allowed: [], pages: [] }));
   vi.stubGlobal("fetch", fetch);

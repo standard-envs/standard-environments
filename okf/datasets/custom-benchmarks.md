@@ -340,8 +340,12 @@ unpublish do: the `custom_benchmarks` trigger watches `archived_at` and `deletio
 Zero reads the benchmark's stored leaderboard pages through stored keys (2026-11-30, STA-74;
 `okf/architectures/zero-display-sync.md`, Stored page keys), on every lane. An unpublish, and the
 archive of a published benchmark, drop `bench:open` from those pages in their own commit
-(`close_benchmark_pages`), so an account that read them only because the benchmark was public stops
-receiving them at that write; the owner, sharees and operators keep their keys. A publish writes no
+(`close_benchmark_pages`), except a row another transaction holds at that moment, so an account that
+read them only because the benchmark was public stops receiving them at that write; the owner, sharees
+and operators keep their keys. Once that commit is in, the same request asks the rule again under the
+board key lock (`_key_closed`), which takes a row the drop skipped and any `bench:open` a concurrent key
+write landed after it. A member task that stops being approved or public drops, in its own commit, each
+page key that rested on it (`analyze_page_keys_narrow`). A publish writes no
 page key itself: the run group pass it asks for gives the pages `bench:open` with the runs, and a
 published benchmark's page that covers no run gets it at its next build or worker start, read over
 REST until then.

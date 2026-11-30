@@ -68,3 +68,24 @@
   status: pass
   method: "Read the model-page, Standard-page, evidence, dataset-page and ROW_HOLD_MS paragraphs and the new Stored page keys section against services/api/src/ge_api/services/page_keys.py, board_keys.py, analyze_parts.py, run_group_summaries.py, benchmark_publishing.py, custom_benchmarks.py, stored_leaderboard.py (viewer_may_read_stored_page) and services/zero/src/schema.ts, queries.ts and handler.ts; ran services/api/tests/test_page_keys.py (23 tests) and broke each hook in turn with a 13-case mutation script, every case caught; ran the Zero handler, page-keys and publication tests (100 pass); the production figure comes from a read-only count on 2026-11-30."
   details: "Those paragraphs now say the four page tables and evidence parts match stored keys in analyze_page_keys instead of asking the authorize endpoint, how each key is derived, which writes are locked and which are unlocked drops, and when a key arrives late. The rest of the note was not re-read against the code."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T11:29:44.887047Z"
+  kind: reread
+  status: pass
+  method: "Read the Stored page keys section (the narrowing writes paragraph, the new task drop paragraph and the five late-arrival bullets) against services/api/src/ge_api/services/page_keys.py (_narrow_sql, drop_page_keys), the migration 20261130_analyze_page_keys.py, routers/custom_benchmarks.py (_key_closed), identity_lifecycle.py (_page) and board_keys.py; ran services/api/tests/test_page_keys.py (31 tests) and confirmed the four new fix tests fail with their fix switched off."
+  details: "The section now says each unlocked drop is followed by a locked write after its commit, that a task losing a key drops its pages' keys in the same commit through the analyze_page_keys_narrow trigger, that an identity tombstone asks the account's boards again in its transaction, and which overtakes remain. The rest of the note was not re-read against the code."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T11:29:45.812643Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on unpublish, archive and member tasks against close_benchmark_pages and drop_page_keys in page_keys.py, _key_closed in routers/custom_benchmarks.py and the trigger SQL in page_keys.py; ran test_a_key_landed_after_a_close_is_taken_by_the_pass_that_follows_it for both actions and test_a_task_that_loses_a_key_takes_the_page_keys_it_held_up_in_its_commit."
+  details: "The paragraph now says the drop leaves a row another transaction holds, that the request asks the rule again under the board key lock after the commit, and that a member task that narrows drops the page keys that rested on it in its own commit. Only that paragraph was read against the code."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T11:29:46.741793Z"
+  kind: reread
+  status: pass
+  method: "Read the reconcile paragraph against IdentityLifecycle._page in identity_lifecycle.py and store_account_board_keys in board_keys.py, and the lock order against set_role in user_roles.py; ran services/api/tests/test_identity_lifecycle.py and test_an_owners_deleted_identity_takes_its_pages_keys_in_that_commit."
+  details: "The paragraph now says the tombstone's transaction asks the board key rule again for each tombstoned account's own boards and stored pages, after the identity locks. Only that paragraph was read against the code."

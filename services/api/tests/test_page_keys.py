@@ -3,10 +3,14 @@
 import asyncio
 from collections.abc import Collection
 from datetime import UTC, datetime
+from pathlib import Path
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from run_group_summary_support import _migration
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_analyze_board import _scored
 from test_analyze_board_public import _dataset, _group, _round
@@ -22,10 +26,15 @@ from ge_api.db.tables import (
     AnalyzeGroupStats,
     AnalyzeModelStats,
     AnalyzePageKey,
+    RunGroupSummaryAsk,
     User,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+from ge_api.db.tables.identity import Identity
+from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
+from ge_api.routers import custom_benchmarks as benchmark_routes
 from ge_api.services import page_keys as keys
+from ge_api.services import run_group_summaries as summaries
 from ge_api.services import sync_reads
 from ge_api.services.analyze_parts import (
     DATA,
@@ -41,12 +50,27 @@ from ge_api.services.board_keys import (
     store_board_keys,
     store_covering_board_keys,
 )
+from ge_api.services.identity_lifecycle import DeletionEvent, IdentityLifecycle
 from ge_api.services.run_group_keys import store_group_keys
 from ge_api.services.run_group_summaries import refresh_group
 from ge_api.services.run_visibility import EVIDENCE_KEY, OPEN_BENCHMARK_KEY
 from ge_api.services.task_keys import SIGNED_IN_KEY
 from ge_api.services.trial_keys import store_trial_keys
-from ge_api.testing import as_user, drain_group_asks, drain_score_queue, stored_setup
+from ge_api.testing import (
+    as_user,
+    drain_group_asks,
+    drain_score_queue,
+    stored_setup,
+    worker_sessions,
+)
+from ge_core.models.task import TaskVisibility
+
+#: The revision that creates `analyze_page_keys`, for its copy of the task drop.
+MIGRATION = _migration(
+    Path(__file__).parents[1] / "migrations/versions/20261130_analyze_page_keys.py"
+)
+#: The identity provider the deletion feed below reports for.
+PROVIDER = "oidc:https://api.workos.com/:client_test"
 
 #: A contributor, an operator and a second contributor, each with a stored list.
 VIEWERS = (OWNER, ADMIN, STRANGER)
@@ -524,3 +548,171 @@ async def test_an_unlocked_drop_leaves_a_row_another_write_holds(
 
     async with plain() as check:
         assert await _written(check, [board]) == {(board, page, "user:held")}
+
+
+@pytest.mark.parametrize("action", ["unpublish", "archive"])
+async def test_a_key_landed_after_a_close_is_taken_by_the_pass_that_follows_it(
+    client, session, users, monkeypatch, action
+) -> None:
+    """A key write that read the benchmark public can land `bench:open` after the close
+    dropped it; the locked pass that follows the close's commit takes it back."""
+    benchmark, _tasks, _group_row = await _scored(session)
+    await _publish(session, benchmark)
+    boards = await _keyed_boards(session)
+    landed = [
+        {"board_id": board, "page_id": page, "key": key}
+        for board, page, key in await _written(session, boards)
+        if key == OPEN_BENCHMARK_KEY
+    ]
+    assert landed
+    read = benchmark_routes.owned_detail
+
+    async def landing(db, principal, benchmark_id):
+        """Land the stale rows after the close's drop, then read the benchmark back."""
+        await db.execute(insert(AnalyzePageKey).on_conflict_do_nothing(), landed)
+        return await read(db, principal, benchmark_id)
+
+    monkeypatch.setattr(benchmark_routes, "owned_detail", landing)
+    path = f"/custom-benchmarks/{benchmark.benchmark_id}/{action}"
+    closed = await client.post(path, headers=as_user(ADMIN))
+
+    assert closed.status_code == 200, closed.text
+    held = _held(await _written(session, boards))
+    assert OPEN_BENCHMARK_KEY not in held
+    assert f"user:{OWNER}" in held
+
+
+async def test_a_task_that_loses_a_key_takes_the_page_keys_it_held_up_in_its_commit(
+    session, users
+) -> None:
+    """A member that stops being approved loses its benchmark's key, and its own write
+    drops the page key that rested on it, before any pass; the owner's key stays."""
+    benchmark, tasks, _group_row = await _scored(session)
+    await _share(session, benchmark, STRANGER)
+    boards = await _keyed_boards(session)
+    shared = f"bench:{benchmark.benchmark_id}"
+    assert shared in _held(await _written(session, boards))
+
+    # A generated task is unapproved only while private, which its guard holds it to.
+    tasks[0].visibility = TaskVisibility.PRIVATE
+    tasks[0].generated_origin = GENERATED_ORIGIN_UNAPPROVED
+    await session.flush()
+
+    written = await _written(session, boards)
+    assert shared not in _held(written)
+    assert f"user:{OWNER}" in _held(written)
+    assert written == await keys.page_keys(session, boards)
+
+
+async def test_a_task_that_gains_the_signed_in_key_drops_no_page_key(
+    session, users
+) -> None:
+    """Publishing swaps each member's own keys for the signed-in key in one write, and
+    that key holds up every key the pages carried, so none is dropped."""
+    benchmark, _tasks, _group_row = await _scored(session)
+    await _share(session, benchmark, STRANGER)
+    boards = await _keyed_boards(session)
+    before = await _written(session, boards)
+    assert f"bench:{benchmark.benchmark_id}" in _held(before)
+
+    await _publish(session, benchmark)
+
+    assert await _written(session, boards) == before
+
+
+async def test_each_keys_holders_hold_it_and_the_signed_in_key(session, users) -> None:
+    """The task drop keeps a page key while its task holds that key or the signed-in
+    key, which is sound only while every candidate key's holders hold both."""
+    benchmark, _tasks, _group_row = await _scored(session)
+    await _publish(session, benchmark)
+    dataset, members, _families = await _dataset(session)
+    await _group(session, dataset, members)
+    await _group(session, dataset, members, kind="custom", creator=ADMIN)
+    await _round(session, members)
+    await _built(session)
+
+    candidate = keys._candidates()
+    rows = (await session.execute(sa.select(candidate.c.key, candidate.c.held))).all()
+
+    assert {key for key, _holders in rows} == {
+        f"user:{OWNER}",
+        f"bench:{benchmark.benchmark_id}",
+        OPEN_BENCHMARK_KEY,
+        SIGNED_IN_KEY,
+        EVIDENCE_KEY,
+        f"user:{ADMIN}",
+    }
+    for key, holders in rows:
+        assert {key, SIGNED_IN_KEY} <= set(holders)
+
+
+async def test_the_database_holds_the_drop_this_module_states(session) -> None:
+    """The migrated database's function body and trigger are this module's own and the
+    migration's copy, so a change to one of them alone fails."""
+    function, trigger = keys.page_key_sql()
+    installed = await session.scalar(
+        sa.text("SELECT prosrc FROM pg_proc WHERE proname = 'analyze_page_keys_narrow'")
+    )
+    fired = await session.execute(
+        sa.text(
+            "SELECT action_timing, event_manipulation, event_object_table"
+            " FROM information_schema.triggers"
+            " WHERE trigger_name = 'analyze_page_keys_narrow'"
+        )
+    )
+
+    assert (function, trigger) == (MIGRATION.NARROW, MIGRATION.NARROW_TRIGGER)
+    assert installed == function.split("$$")[1]
+    assert fired.tuples().all() == [("AFTER", "DELETE", "task_keys")]
+
+
+async def test_a_pass_whose_summary_fails_still_narrows_the_page(
+    session, users, monkeypatch
+) -> None:
+    """The key write that stands in for a failed summary keys the benchmark's pages
+    too: a run hidden from the owner takes the page back to the owner alone."""
+    benchmark, tasks, _group_row = await _scored(session)
+    await _share(session, benchmark, STRANGER)
+    boards = await _keyed_boards(session)
+    assert f"bench:{benchmark.benchmark_id}" in _held(await _written(session, boards))
+    hidden = await _launch(session, benchmark, tasks, tasks)
+    hidden.submitted_by, hidden.owner_only = STRANGER, True
+    await session.flush()
+    await store_group_keys(session, [hidden.group_id], created=True)
+    session.add(RunGroupSummaryAsk(group_id=hidden.group_id))
+    await session.flush()
+
+    async def broken(_session, _group_id) -> bool:
+        """A summary recalculation that fails."""
+        raise RuntimeError("summary unavailable")
+
+    monkeypatch.setattr(summaries, "refresh_group", broken)
+
+    assert await summaries.drain_asks(worker_sessions(session)) == (True, True)
+    assert _held(await _written(session, boards)) == {f"user:{OWNER}"}
+
+
+async def test_an_owners_deleted_identity_takes_its_pages_keys_in_that_commit(
+    session, users
+) -> None:
+    """A deleted identity empties its account's stored list, and the same commit asks
+    for that account's boards, so its published benchmark's pages open to no one."""
+    benchmark, _tasks, _group_row = await _scored(session)
+    await _publish(session, benchmark)
+    boards = await _keyed_boards(session)
+    assert OPEN_BENCHMARK_KEY in _held(await _written(session, boards))
+    session.add(Identity(provider=PROVIDER, subject="user_owner", user_id=OWNER))
+    await session.flush()
+    deleted = DeletionEvent.model_validate(
+        {
+            "id": "event_a",
+            "event": "user.deleted",
+            "created_at": "2026-09-05T00:00:00Z",
+            "data": {"id": "user_owner"},
+        }
+    )
+
+    lifecycle = IdentityLifecycle(worker_sessions(session), PROVIDER)
+    assert await lifecycle.reconcile(AsyncMock(return_value=[deleted])) == 1
+
+    assert await _written(session, boards) == set()

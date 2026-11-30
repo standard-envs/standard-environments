@@ -6,6 +6,7 @@ import asyncio
 from uuid import UUID
 
 import pytest
+import sqlalchemy as sa
 import test_campaigns_convert_api as convert_api
 from sqlalchemy.ext.asyncio import AsyncSession
 from test_campaign_closed_benchmark_follow import _held_by
@@ -75,10 +76,12 @@ async def test_concurrent_withdrawals_reopen_the_last_shared_carry(
         tasks = [asyncio.create_task(withdraw(left, 0, first))]
         try:
             await asyncio.wait_for(reached[0].wait(), 30)
+            # The second withdrawal's own connection, held from here to its commit.
+            backend = await right.scalar(sa.text("SELECT pg_backend_pid()"))
             tasks.append(asyncio.create_task(withdraw(right, 1, second)))
             # `refresh_task_keys` locks the member's key row in each withdrawal's write.
             async with factory() as observer:
-                await _waits_on_a_lock(observer, tasks[1])
+                await _waits_on_a_lock(observer, tasks[1], backend=backend)
             assert not reached[1].is_set()
             proceed[0].set()
             await asyncio.wait_for(tasks[0], 30)

@@ -84,6 +84,9 @@ const boardArgs = z.object({boardId: z.uuid()});
 /** The viewer's own row takes no argument: the account is the token's, never one a client names. */
 const viewerArgs = z.strictObject({});
 /** Each query the viewer's stored keys or own id answer, with its arguments: none asks the permission endpoint. */
+// Review finding (keep the old limit of 8 distinct pages a request) does not hold: that limit sized the page list posted to the
+// permission endpoint, which a keyed page query no longer reaches, and it carried no dated incident (Code rule 12). A page query is one of
+// the 100 queries a request may name, as a run or task query is, and the handler answers with the query, never with the page's rows.
 export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'runs.list': runListArgs, 'runs.active': runActiveArgs, 'runs.byIds': runByIdsArgs, 'jobs.viewport': jobViewportArgs,
   'runGroups.reviewEvents': groupArgs, 'runGroups.forSource': groupListArgs, 'runGroups.idsForSource': groupListArgs,
