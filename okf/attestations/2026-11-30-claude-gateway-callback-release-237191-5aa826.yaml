@@ -75,3 +75,10 @@
   status: pass
   method: "Re-read section 1's gateway job paragraph against scripts/deploy_decide.py gateway_decision after review round 3; other sections not re-read."
   details: "A merge older than a failed newest gateway attempt now applies nothing instead of falling back to the diff."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/gateway-callback-release-237191"
+  at: "2026-11-30T22:48:42.606256Z"
+  kind: reread
+  status: pass
+  method: "Re-read section 1's gateway job paragraph against the gateway job in .github/workflows/deploy.yml after review round 5; other sections not re-read."
+  details: "The job holds only contents read and deployments write, and only its Deployment steps get GH_TOKEN."

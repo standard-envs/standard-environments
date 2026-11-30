@@ -149,6 +149,21 @@ def test_a_merge_after_a_failed_gateway_apply_retries_it(repo: Path) -> None:
     assert mod.gateway_decision(base, base, failed=failed, cwd=repo)[0] is False
 
 
+def test_only_the_steps_that_call_github_hold_its_token() -> None:
+    """Review finding 2026-11-30: Terraform and the actions it runs get no GitHub token
+    and no OIDC grant; only the Deployment reads and writes hold the token."""
+    job = _workflow()["jobs"]["gateway"]
+    holders = {
+        step.get("id") or step.get("name") or step["uses"]
+        for step in job["steps"]
+        if "GH_TOKEN" in (step.get("env") or {})
+    }
+
+    assert job["permissions"] == {"contents": "read", "deployments": "write"}
+    assert "GH_TOKEN" not in job["env"]
+    assert holders == {"decide", "Open the Deployment", "Record the outcome"}
+
+
 def test_the_gateway_job_applies_only_the_plan_its_guard_admitted() -> None:
     """2026-11-30: the callback secret was 19 days behind main because no workflow
     applied infra/litellm/gcp; Deploy now applies the gateway's files and revision."""

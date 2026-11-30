@@ -541,8 +541,13 @@ jobs:
       cancel-in-progress: false
     environment: production
     runs-on: [self-hosted, beast]
+    # Review finding declined (PR 3039 r5, timeout-minutes): no deploy job sets one, and no
+    # incident is on record that a cap would answer (CLAUDE.md Code rule 12).
+    # Beast's own gcloud login applies, so no OIDC grant; only Deployment steps hold GH_TOKEN.
+    permissions:
+      contents: read
+      deployments: write
     env:
-      GH_TOKEN: ${{ github.token }}
       COMMIT: ${{ needs.pending.outputs.commit }}
       TF_ROOT: infra/litellm/gcp
       SERVICE: google_cloud_run_v2_service.gateway
@@ -557,6 +562,8 @@ jobs:
       # A merge older than the last apply changes nothing, so merges may arrive out of order.
       - name: Decide whether infra/litellm/ changed since the gateway's last apply
         id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           since="$(infra/main-vm/last-release.sh gateway-sha)"
@@ -581,6 +588,8 @@ jobs:
 
       - name: Open the Deployment
         if: steps.decide.outputs.gateway == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           id="$(jq -n --arg ref "$COMMIT" \
@@ -636,6 +645,7 @@ jobs:
       - name: Record the outcome
         if: always() && env.DEPLOYMENT_ID != ''
         env:
+          GH_TOKEN: ${{ github.token }}
           OUTCOME: ${{ job.status == 'success' && 'success' || 'failure' }}
         run: |
           rm -f "$RUNNER_TEMP/gateway.tfplan" "$RUNNER_TEMP/gateway-all.tfplan"
