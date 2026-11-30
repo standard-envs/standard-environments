@@ -284,9 +284,13 @@ rows are never rewritten.
    clearing a declaration while the row holds a rejected digest marks it again. A route edit drops the mark, every stored format and build (the owner's declaration stays) and every judge certification; a refresh that
    finds a different server (`kind_changed`: a positively identified kind unlike the
    last one confirmed, `confirmed_server_kind`, which a route edit clears and `_lock` re-reads, so a
-   refresh that waited sees the committed one) drops the mark, the digest and the stored
-   format and build on every stored model (a build the new server states is kept), those the new server no longer lists included, but voids
-   a certification only when that model's served facts, effective build or refusal change.
+   refresh that waited sees the committed one; a row stored as generic before the column existed
+   holds `openai_compatible` there, set by migration `c4a7e2d9b136`, so its first identification
+   counts as a change, while a row with none confirmed, new, only ever read as generic or after a
+   route edit, takes its first identification as no change) drops the mark, the
+   digest, the stored format and build and every judge certification on every stored model (a
+   build the new server states is kept), those the new server no longer lists included; without
+   a kind change a certification is voided only when that model's served facts, effective build or refusal change.
    Every detector reads as `openai_compatible` when its own route fails (llama.cpp's
    `/props`, Studio's `/v1/status`, vLLM's `/version`), so a generic read is never a
    swap and `server_kind` alone is not judged: llama.cpp, generic, then Studio is a swap

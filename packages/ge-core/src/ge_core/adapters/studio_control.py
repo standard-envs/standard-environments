@@ -106,8 +106,8 @@ class StudioStatus:
     context_length: int | None
     native_context_length: int | None
     parallel_slots: int | None
-    #: The active model's GGUF build as Studio reported it, unread, so a non-string is
-    #: a stated build the vocabulary rejects, as in the probe (PR 479).
+    #: The active model's GGUF build as Studio sent it, unread, so a truthy non-string
+    #: is a stated build the vocabulary rejects and a falsey one none, as in the probe.
     gguf_variant: object = None
     #: The active model's load settings; None with no model or an unusable report.
     load_settings: LoadSettingValues | None = None

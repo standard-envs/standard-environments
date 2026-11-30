@@ -104,7 +104,8 @@ class ModelEndpoint(Base):
     server_kind: Mapped[ServerKind | None] = mapped_column(
         pg_enum(ServerKind, "server_kind")
     )
-    #: The last kind a detector positively identified (never `openai_compatible`).
+    #: The last kind a detector positively identified; `openai_compatible` only on a row
+    #: stored as generic before kinds were confirmed, its facts vouched for by none.
     confirmed_server_kind: Mapped[ServerKind | None] = mapped_column(
         pg_enum(ServerKind, "server_kind")
     )
