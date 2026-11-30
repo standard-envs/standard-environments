@@ -1289,13 +1289,15 @@ async def refresh_endpoint(
         endpoint.last_seen_at = now
     # A mark another server earned says nothing about this one's report; a generic read
     # is a detector's fallback, so only a positively identified kind can differ.
-    # No confirmed kind means a row from before kinds were kept or a cleared route,
-    # so the first identification cannot vouch for facts already stored.
     identified = result.server_kind not in (None, ServerKind.OPENAI_COMPATIBLE)
     # Review (PR 2997), shown invalid: an older release's route edit between migrate and
     # deploy keeps the old build as every route edit before this column did, and no
     # stored fact tells those rows apart, so there is nothing to reconcile them by.
-    kind_changed = identified and result.server_kind != endpoint.confirmed_server_kind
+    kind_changed = (
+        identified
+        and endpoint.confirmed_server_kind is not None
+        and result.server_kind != endpoint.confirmed_server_kind
+    )
     if identified:
         endpoint.confirmed_server_kind = result.server_kind
     endpoint.server_kind = result.server_kind

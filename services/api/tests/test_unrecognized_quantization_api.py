@@ -972,20 +972,24 @@ async def test_a_new_server_kind_ends_the_judge_certificate(
 async def test_a_first_identified_kind_drops_facts_kept_before_kinds_were_confirmed(
     client: httpx.AsyncClient, users: dict[str, str], api_app, session
 ) -> None:
-    """A row stored before confirmed kinds existed may hold another server's build, so
-    the first positive identification drops it and the owner's declaration stands."""
+    """A generic row the migration marked unvouched may hold another server's build, so
+    the first identification drops it and its certificate; the declaration stands."""
     headers = as_user(users["contributor"])
     endpoint_id = await _public_endpoint(client, users, api_app)
     await _refresh_models(client, endpoint_id, headers)
+    # The state the unvouched-kind migration leaves on a legacy generic row.
     await session.execute(
         sa.update(ModelEndpoint)
         .where(ModelEndpoint.endpoint_id == UUID(endpoint_id))
-        .values(server_kind=ServerKind.OPENAI_COMPATIBLE, confirmed_server_kind=None)
+        .values(
+            server_kind=ServerKind.OPENAI_COMPATIBLE,
+            confirmed_server_kind=ServerKind.OPENAI_COMPATIBLE,
+        )
     )
     await session.execute(
         sa.update(EndpointModel)
         .where(EndpointModel.model_id == QWEN)
-        .values(declared_quantization="Q8_0")
+        .values(declared_quantization="Q8_0", judge_certified_at=datetime.now(UTC))
     )
     await session.commit()
     studio = json.loads(json.dumps(RECORDED_STUDIO_MODELS))
@@ -999,3 +1003,35 @@ async def test_a_first_identified_kind_drops_facts_kept_before_kinds_were_confir
         sa.select(EndpointModel).where(EndpointModel.model_id == QWEN)
     )
     assert (row.quantization, row.effective_quantization) == (None, "Q8_0")
+    assert row.judge_certified_at is None
+
+
+async def test_an_endpoint_only_read_as_generic_keeps_its_certificate_when_identified(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
+) -> None:
+    """llama.cpp read as generic while /props was down is the same server once
+    identified, so its first identification keeps the certificate and the build."""
+    headers = as_user(users["contributor"])
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    stated = (await _refresh_models(client, endpoint_id, headers))[QWEN]
+    # Every read so far was generic, so no kind was ever confirmed.
+    await session.execute(
+        sa.update(ModelEndpoint)
+        .where(ModelEndpoint.endpoint_id == UUID(endpoint_id))
+        .values(server_kind=ServerKind.OPENAI_COMPATIBLE, confirmed_server_kind=None)
+    )
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.model_id == QWEN)
+        .values(judge_certified_at=datetime.now(UTC))
+    )
+    await session.commit()
+
+    models = await _refresh_models(client, endpoint_id, headers)
+
+    session.expire_all()
+    row = await session.scalar(
+        sa.select(EndpointModel).where(EndpointModel.model_id == QWEN)
+    )
+    assert models[QWEN]["quantization"] == stated["quantization"]
+    assert row.judge_certified_at is not None
