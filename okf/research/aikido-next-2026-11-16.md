@@ -75,6 +75,7 @@ The principal asked for the bump on 2026-11-16 after being told it was a day und
 `web/pnpm-workspace.yaml` gains a `minimumReleaseAgeExclude` list of exactly those twelve versions, and `ramp-up/pnpm-workspace.yaml` replaces its 16.4.1 entries with the same twelve.
 `minimumReleaseAge` stays `20160`.
 The exceptions can be deleted once 2026-11-17 18:01Z has passed, because pnpm then accepts every one of them on age alone.
+`web/pnpm-workspace.yaml` dropped its list on 2026-11-30, when `web` moved to `next` 16.4.6 and no longer resolves any of the twelve; `ramp-up/pnpm-workspace.yaml` keeps its list while `ramp-up` stays on 16.4.5.
 
 ## Floor test
 
