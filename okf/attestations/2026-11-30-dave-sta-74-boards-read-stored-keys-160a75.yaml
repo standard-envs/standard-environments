@@ -47,3 +47,17 @@
   status: pass
   method: "Read the rewritten second bullet of the Delivery through Zero list against zero_readable_boards in services/api/src/ge_api/services/analyze_stats.py and the writers of LeaderboardGroup.kind, LeaderboardModelSettings.kind, their created_by and CustomBenchmark.owner_id found with rg in services/api/src/ge_api (dataset_groups.py, leaderboard_model_groups.py, leaderboard_groups.py, custom_benchmarks.py); the search was not exhaustive. The rest of the note was not re-read."
   details: "The bullet names a setup's selected task that no trial ran as a change that waits, and says a share, publish or unpublish moves no key and that kind, creator and owner are not rewritten."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave/sta-74-boards-read-stored-keys"
+  at: "2026-11-30T02:23:32.586342Z"
+  kind: reread
+  status: pass
+  method: "Read the Delivery through Zero paragraph and its list against lock_board_keys, store_board_keys, drop_benchmark_board_keys, store_benchmark_board_keys and store_account_board_keys in services/api/src/ge_api/services/board_keys.py, delete_benchmark in benchmark_deletion.py, delete_owned_runs in owned_run_deletion.py, set_role in user_roles.py, _store_board in analyze_stats.py, and _answer, _withhold and ask_for_stale_rows in run_list_rows.py; ran services/api/tests/test_board_keys.py (20 cases pass)."
+  details: "The paragraph now names the one advisory lock every rule-reading key write holds to its commit, why the deletion's drop takes none and asks the rule again after its purge, and the role change that asks for an account's own boards; the list no longer names an owner's role as a change that waits and says a revoked task share marks the board."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/dave/sta-74-boards-read-stored-keys"
+  at: "2026-11-30T02:23:33.514634Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for set_role, user_roles, role change, promot and demot, and read decision 2 (the dev role and who may change roles). The rest of the note was not read."
+  details: "set_role now also asks the Analyze board rule for the changed account's own boards; the note says who may change a role and between which roles, not what a change writes, so no text changed."

@@ -1804,8 +1804,20 @@ whose keys it changed (`_answer`, from the trials `store_trial_keys` returns) or
 it withheld (`_withhold`). A benchmark's boards lose their keys in the commit that starts
 its deletion (`drop_benchmark_board_keys`), and the rule is asked for
 every stored board at worker start (`ask_for_stale_rows`), which fills the table the
-migration creates empty and applies a changed rule. A write touches only the rows that
-differ, so a key that stays sends Zero nothing. The table has no foreign key, since boards
+migration creates empty and applies a changed rule. A role change asks the rule again,
+in its own commit, for the boards whose own account changed role (`set_role`,
+`store_account_board_keys`). A write touches only the rows that
+differ, so a key that stays sends Zero nothing. Every write that reads the rule takes one
+advisory lock (`lock_board_keys`, key `analyze-board-keys`) before it reads the stored
+keys and the rule, and holds it to its commit, so the write that commits last read the
+rule last (review finding, 2026-11-30: a board with no key row gave a narrowing write
+nothing to delete, and an older answer could be inserted after it). A build takes the
+lock at the end of each board's store and a run pass in its last statements. The deletion's drop
+takes no lock: its commit goes on to lock runs that a run pass key-shares while it waits
+for the lock. The delete instead asks the rule again under the lock once its purge
+returns (`store_benchmark_board_keys`), in a commit of its own made before it locks the
+benchmark's row, so a key landed meanwhile lasts no longer than that purge; after an
+interrupted purge it lasts until the delete is retried or the worker starts. The table has no foreign key, since boards
 live in six tables; the board rows' delete trigger (`analyze_board_parts_drop`) drops a
 board's keys with its parts. The rule and its keys are the same on every lane (docker,
 gke, gcpbatch). On every lane these reach a board later than REST's live rule does, and
@@ -1813,10 +1825,11 @@ until then Zero serves the board as stored:
 
 - A change to who may read a covered trial reaches the board at the run pass that
   changes that trial's keys, or at the board's next build. The endpoint rechecked every 5 s.
-- A change that moves the rule's answer without changing a covered trial's keys (an
-  owner's role, a task hidden from the board's owner alone, a model setup's selected
-  task that no trial ran turning private) waits for the board's next build or the next
-  worker start. A share, a publish or an unpublish moves no key: a custom board holds
+- A change that moves the rule's answer without changing a covered trial's keys (a
+  task hidden from the board's owner alone, a model setup's selected task that no trial
+  ran turning private) waits for the board's next build or the next worker start. A
+  revoked task share marks the board (see the marks list above), so that build follows
+  the revoke. A benchmark share, a publish or an unpublish moves no key: a custom board holds
   its owner's key alone. No write changes a group's or setup's `kind` or creator, or a
   benchmark's owner, after it is made (searched with `rg`, not exhaustive).
 - A change that commits between a build's key write and that build's commit, on a trial

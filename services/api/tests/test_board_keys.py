@@ -1,23 +1,34 @@
 """Each stored board's keys open it to the accounts `zero_readable_boards` serves."""
 
+import asyncio
 from collections.abc import Collection
+from datetime import UTC, datetime
 from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_analyze_board import _scored
 from test_analyze_board_public import _board, _dataset, _group, _round
+from test_analyze_judge_row_lock_order import _scene
 from test_custom_benchmark_delete_api import _confirm, _preview, _seeded
 from test_custom_benchmark_rounds_api import ADMIN, OWNER, STRANGER
+from test_leaderboard_model_lifetime import _setup
+from test_transaction_lock_order import _waits_on_a_lock
 
+from ge_api.db.session import SESSION_AUTOFLUSH
 from ge_api.db.tables import (
     AnalyzeBoardKey,
     AnalyzeDatasetJudgeStats,
     AnalyzeGroupStats,
+    CustomBenchmark,
     RunListAsk,
+    TaskShare,
     User,
 )
+from ge_api.services import analyze_stats, benchmark_deletion
+from ge_api.services import board_keys as keys
 from ge_api.services import run_list_rows as stored
 from ge_api.services.analyze_stats import zero_readable_boards
 from ge_api.services.board_keys import (
@@ -28,10 +39,11 @@ from ge_api.services.leaderboard_groups import LEGACY_GROUP_ID
 from ge_api.services.run_visibility import EVIDENCE_KEY
 from ge_api.services.score_projection import drain_queued
 from ge_api.services.task_keys import SIGNED_IN_KEY
-from ge_api.testing import as_user, drain_score_queue, worker_sessions
+from ge_api.services.user_roles import set_role
+from ge_api.testing import as_user, drain_score_queue, stored_setup, worker_sessions
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
-from ge_core.ports.identity import Principal
+from ge_core.ports.identity import Principal, Role
 
 #: A contributor, an operator and a second contributor, each with a stored list.
 VIEWERS = (OWNER, ADMIN, STRANGER)
@@ -304,3 +316,153 @@ async def test_an_account_the_rule_serves_no_board_matches_no_stored_key(
     )
 
     assert await _served(session, user, boards) == set()
+
+
+@pytest.mark.parametrize("audience", ["benchmark", "public", "custom"])
+async def test_a_model_setup_board_is_built_holding_the_keys_the_rule_serves(
+    session, users, audience
+) -> None:
+    """A benchmark setup's board holds its benchmark owner's key alone, a personal
+    dataset setup's its creator's alone, and a public one's both audience keys too."""
+    actor, context = await _setup(session, audience)
+    board = {(await stored_setup(session, context.row)).board_id}
+    own = f"user:{OWNER if audience == 'benchmark' else actor.user_id}"
+    audiences = {SIGNED_IN_KEY, EVIDENCE_KEY} if audience == "public" else set()
+
+    assert {key for _board_id, key in await _written(session, board)} == {
+        own,
+        *audiences,
+    }
+    for user in (OWNER, STRANGER, actor.user_id):
+        assert await _served(session, user, board) == await _ruled(session, user, board)
+
+
+async def test_a_role_change_asks_the_rule_for_the_accounts_own_boards(
+    session, users
+) -> None:
+    """The rule reads the owner's role: an operator reads a member a contributor
+    reads aliased, so a promotion gives the board its key and a demotion takes it."""
+    benchmark, tasks, _group_row = await _scored(session)
+    boards = await _benchmark_boards(session, benchmark)
+    tasks[0].contributor_id, tasks[0].visibility = STRANGER, TaskVisibility.PRIVATE
+    await session.flush()
+    await store_board_keys(session, boards)
+    assert await _written(session, boards) == set()
+
+    await set_role(session, OWNER, Role.ADMIN)
+    assert await _ruled(session, OWNER, boards) == boards
+    assert await _served(session, OWNER, boards) == boards
+
+    await set_role(session, OWNER, Role.CONTRIBUTOR)
+    assert await _written(session, boards) == set()
+
+
+async def test_a_revoked_task_share_takes_the_key_at_the_boards_rebuild(
+    session, users
+) -> None:
+    """The owner's own trial keeps its keys when a member's author revokes the share,
+    so no run pass asks; the revoke marks the board and its rebuild drops the key."""
+    benchmark, tasks, _group_row = await _scored(session)
+    tasks[0].contributor_id, tasks[0].visibility = STRANGER, TaskVisibility.SHARED
+    share = TaskShare(task_id=tasks[0].task_id, user_id=OWNER, granted_by=STRANGER)
+    session.add(share)
+    await session.flush()
+    boards = await _benchmark_boards(session, benchmark)
+    assert await _served(session, OWNER, boards) == boards
+
+    await session.delete(share)
+    await session.flush()
+    assert await _ruled(session, OWNER, boards) == set()
+    await drain_score_queue(session)
+
+    assert await _written(session, boards) == set()
+
+
+async def test_a_key_landed_while_a_deletion_purges_is_gone_when_it_answers(
+    client, session, users, monkeypatch
+) -> None:
+    """A write that read the rule before the deletion's start committed can land its
+    key after the drop: the delete asks the rule again once its purge returns."""
+    benchmark, _tasks, _group_row = await _seeded(session, submitted_by=STRANGER)
+    boards = await _benchmark_boards(session, benchmark)
+    before = await _written(session, boards)
+    assert before
+    token = (await _preview(client, benchmark)).json()["preview_token"]
+    purge = benchmark_deletion.delete_owned_runs
+
+    async def late(db, *args, **named):
+        """Purge, then land the keys a writer read before the start committed."""
+        outcome = await purge(db, *args, **named)
+        await db.execute(
+            insert(AnalyzeBoardKey),
+            [{"board_id": board, "key": key} for board, key in before],
+        )
+        return outcome
+
+    monkeypatch.setattr(benchmark_deletion, "delete_owned_runs", late)
+    confirmed = await _confirm(client, benchmark, token)
+
+    assert confirmed.status_code == 200, confirmed.text
+    assert await _written(session, boards) == set()
+
+
+async def test_a_key_write_waits_for_the_write_that_read_the_rule_before_it(
+    isolated_engine, monkeypatch
+) -> None:
+    """A board with no key yet: a write that read the old rule and a later one that
+    reads the narrowed rule share a lock, so the old answer is not stored last."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=SESSION_AUTOFLUSH
+    )
+    plain = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    benchmark_id, _extra, _digest = await _scene(plain)
+    await analyze_stats.rebuild_benchmark(factory, benchmark_id)
+    built = sa.select(AnalyzeGroupStats.board_id).where(
+        AnalyzeGroupStats.benchmark_id == benchmark_id
+    )
+    async with plain() as seed:
+        boards = set(await seed.scalars(built))
+        assert await _written(seed, boards)
+        await seed.execute(sa.delete(AnalyzeBoardKey))
+        await seed.commit()
+    reached, release = asyncio.Event(), asyncio.Event()
+    real = keys.board_keys
+
+    async def paused(session, board_ids):
+        """Hold the first write after its rule read; later ones read straight on."""
+        want = await real(session, board_ids)
+        if not reached.is_set():
+            reached.set()
+            await release.wait()
+        return want
+
+    async def write() -> None:
+        """One key write of the boards, in its own commit."""
+        async with plain() as session, session.begin():
+            await store_board_keys(session, boards)
+
+    monkeypatch.setattr(keys, "board_keys", paused)
+    first = asyncio.create_task(write())
+    second = None
+    try:
+        await asyncio.wait_for(reached.wait(), 60)
+        async with plain() as session, session.begin():
+            await session.execute(
+                sa.update(CustomBenchmark)
+                .where(CustomBenchmark.benchmark_id == benchmark_id)
+                .values(deletion_started_at=datetime.now(UTC))
+            )
+        second = asyncio.create_task(write())
+        async with plain() as observer:
+            await _waits_on_a_lock(observer, second)
+        release.set()
+        await asyncio.wait_for(asyncio.gather(first, second), 60)
+    finally:
+        release.set()
+        tasks = [task for task in (first, second) if task is not None]
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+    async with plain() as check:
+        assert await _written(check, boards) == set()

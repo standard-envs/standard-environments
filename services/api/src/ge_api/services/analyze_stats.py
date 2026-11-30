@@ -1067,9 +1067,8 @@ async def _store_keys(session: AsyncSession, row: StoredBoard) -> None:
     stores it; `board_keys` imports this module, so it is imported here."""
     from ge_api.services.board_keys import store_board_keys
 
-    # Review finding (this write and a run pass's can deadlock on two boards' keys)
-    # stands: Postgres ends one, and a failed step keeps its marks and a failed pass
-    # its asks, so both run again; the pass's lock here would queue builds behind runs.
+    # Every key write takes one lock (`lock_board_keys`), a run pass in its last
+    # statements, so this write waits for no pass's run rows and deadlocks with none.
     with pass_lap("keys"):
         await store_board_keys(session, [row.board_id])
 

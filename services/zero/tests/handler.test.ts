@@ -193,6 +193,7 @@ test('client ASTs and unknown query names cannot reach authorization', async () 
   assert.equal(anonymous.status, 401);
 });
 
+/** A 401 from the permission endpoint ends the request, so no earlier answer is served to an expired session. */
 test('expired sessions are rejected instead of returning a previous query', async () => {
   const fetcher: typeof fetch = async () => new Response(null, {status: 401});
   const response = await handleRequest(request('improvementIssues.viewport', {issueIds: [taskId]}), 'https://api.example.test', fetcher);
@@ -200,6 +201,7 @@ test('expired sessions are rejected instead of returning a previous query', asyn
   assert.deepEqual(await response.json(), {error: 'Unauthorized'});
 });
 
+/** An endpoint that allows none of the asked ids leaves the query filtered to no row. */
 test('denied resource subsets yield an empty root filter', async () => {
   const response = await handleRequest(request('improvementIssues.viewport', {issueIds: [taskId]}), 'https://api.example.test', authorize([]));
   const result = await response.json();
@@ -371,6 +373,7 @@ test('a client that still sends a comparison query is refused before authorizati
   assert.equal(calls, 0);
 });
 
+/** The registry's contract: each kind with a prefix is filtered by the endpoint's list, and no query reads a grant table. */
 test('no exported query reads a grant or epoch table, and each kind takes its list from the endpoint', async () => {
   const {queries} = await import('../src/queries.ts');
   const {READ_KINDS} = await import('../src/kinds.ts');

@@ -28,6 +28,7 @@ it("forwards only the scoped bearer and resource IDs without a WorkOS session", 
   expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:8001/sync/authorize", expect.objectContaining({ method: "POST", headers: { Authorization: token, "Content-Type": "application/json" }, body: JSON.stringify({ resources }) }));
 });
 
+/** The bridge passes on each kind a Zero query still asks the endpoint about, whatever its table. */
 it("forwards every resource kind the Zero handler asks Python about: analyses and campaigns too", async () => {
   vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
   const asked = [{ kind: "analysis", id: resources[0].id }, { kind: "campaign", id: resources[0].id }];
@@ -123,6 +124,7 @@ it("answers every run group, task, trial and board query from the viewer's store
   expect(fetch).not.toHaveBeenCalled();
 });
 
+/** The kinds the bridge admits come from Zero's registry, so each one a query names is forwarded. */
 it("forwards every resource kind a Zero query names, analyses included", async () => {
   vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
   const fetch = vi.fn(async () => Response.json({ user_id: "alice", allowed: [], pages: [] }));
