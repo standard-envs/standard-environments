@@ -291,17 +291,18 @@ class RoundGap:
         admitted CLI release and the round's effort, provider and model."""
         # A campaign stores the identity's provider (`anthropic` in every production
         # row, 2026-11-03), and one model runs under two providers on antigravity-cli.
-        if version == UNPINNED_VERSION and self.admitted is None:
+        pooled = self.admitted
+        if version == UNPINNED_VERSION and pooled is None:
             # An unpinned campaign fills an exact round of its harness on any release.
             admitted = harness == configuration.harness
-        elif version == UNPINNED_VERSION:
+        elif version == UNPINNED_VERSION and pooled is not None:
             # A pooled round still admits the model; any admitted release will do.
             round_model = (configuration.model_provider, configuration.model_name)
             admitted = any(
                 _admits_version(
-                    self.admitted, self.admitted_models, harness, listed, round_model
+                    pooled, self.admitted_models, harness, listed, round_model
                 )
-                for listed in self.admitted.get(harness, ())
+                for listed in pooled.get(harness, ())
             )
         elif self.admitted is None:
             # Review finding shown invalid: a round stored with captured text matches
