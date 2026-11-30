@@ -103,3 +103,10 @@
   status: pass
   method: "Read the kind-change passage against services/endpoints.py refresh_endpoint (the probed-model build and the unlisted-model branch under kind_changed); not read: the rest of the note."
   details: "A kind change now also drops the build the earlier server stated, on listed and unlisted models, so the owner's declaration stands until the new server states one."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-30T17:43:47.073149Z"
+  kind: reread
+  status: pass
+  method: "Read the route-edit sentence against services/endpoints.py update_endpoint (the reprobe block); not read: the rest of the note."
+  details: "A route edit now also drops each model's stored format and build, keeping the owner's declaration, since the next refresh cannot see a swap once confirmed_server_kind is cleared."

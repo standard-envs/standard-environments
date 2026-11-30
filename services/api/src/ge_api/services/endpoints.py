@@ -721,6 +721,9 @@ async def update_endpoint(
         for model in endpoint.models:
             model.quantization_unrecognized = False
             model.rejected_quantization_digest = None
+            # The next refresh cannot see a swap, so the old server's facts go now.
+            model.model_format = None
+            model.quantization = None
             if model.judge_certified_at is not None:
                 model.judge_certified_at = None
                 model.judge_certification_reason = (

@@ -281,7 +281,7 @@ rows are never rewritten.
    the mark and the stored build alone, and a
    recognized build clears it. **Declare** after the server stated the build is the
    owner's conscious override: it clears the mark so the declaration stands in, and
-   clearing a declaration while the row holds a rejected digest marks it again. A route edit drops the mark and every judge certification; a refresh that
+   clearing a declaration while the row holds a rejected digest marks it again. A route edit drops the mark, every stored format and build (the owner's declaration stays) and every judge certification; a refresh that
    finds a different server (`kind_changed`: a positively identified kind unlike the
    last one confirmed, `confirmed_server_kind`, which a route edit clears and `_lock` re-reads, so a
    refresh that waited sees the committed one) drops the mark, the digest and the stored

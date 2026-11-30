@@ -893,3 +893,41 @@ async def test_a_new_server_kind_drops_the_old_build_of_a_model_it_no_longer_lis
         sa.select(EndpointModel).where(EndpointModel.model_id == QWEN)
     )
     assert row.effective_quantization == "Q8_0"
+
+
+async def test_a_route_edit_drops_the_old_servers_format_and_build(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
+) -> None:
+    """The next refresh cannot tell a new route's server from the old one, so the
+    edit itself drops the stated format and build, keeping the owner's declaration."""
+    headers = as_user(users["contributor"])
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    await _refresh_models(client, endpoint_id, headers)
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.model_id == QWEN)
+        .values(declared_quantization="Q8_0", model_format="gguf")
+    )
+    await session.commit()
+    api_app.state.endpoint_resolver = FakeResolver(
+        {"models.example.com": ("1.1.1.1",), "other.example.com": ("1.1.1.2",)}
+    )
+    silent = json.loads(json.dumps(RECORDED_STUDIO_MODELS))
+    silent["data"] = [{"id": QWEN}]
+    api_app.state.endpoint_transport = _studio_server(silent)
+
+    edited = await client.patch(
+        f"/settings/endpoints/{endpoint_id}",
+        json={"public_url": "https://other.example.com"},
+        headers=headers,
+    )
+    await _refresh_models(client, endpoint_id, headers)
+
+    assert edited.status_code == 200, edited.text
+    row = await session.scalar(
+        sa.select(EndpointModel)
+        .where(EndpointModel.model_id == QWEN)
+        .execution_options(populate_existing=True)
+    )
+    assert (row.model_format, row.quantization) == (None, None)
+    assert row.effective_quantization == "Q8_0"
