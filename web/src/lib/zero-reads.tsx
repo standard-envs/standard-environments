@@ -52,11 +52,15 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
     // Skews so far: each retry waits twice the last (failure-only backoff), so a tab older than the
     // server stops minting a token every 30 s, and one newer than it still connects once the server catches up.
     let skews = 0;
+    // The list generation the token in use was minted under; undefined when the API named none, which starts no watch.
+    let minted: number | undefined;
+    let unwatch: (() => void) | undefined;
     const controller = new AbortController();
     /** A schema or protocol skew drops the replica for REST and retries later; it never reloads the page. */
     const skewed = (client: Zero<Schema>) => {
       if (!active || zero !== client) return;
       zero = undefined;
+      unwatch?.();
       attempt += 1;
       if (refresh) clearTimeout(refresh);
       // Functional, so an invalidate queued in the same batch keeps its newer revocation.
@@ -65,8 +69,8 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
       skews += 1;
       refresh = setTimeout(() => void connect(), Math.min(30_000 * 2 ** (skews - 1), MAX_TIMEOUT_MS));
     };
-    /** A sync credential from the server-owned bridge; a mint still pending at the deadline fails like a refused one. */
-    const mint = async (): Promise<string> => {
+    /** A sync credential from the server-owned bridge and the list generation it was minted under; a mint still pending at the deadline fails like a refused one. */
+    const mint = async (): Promise<{ token: string; listGeneration?: number }> => {
       const deadline = new AbortController();
       const abandon = () => deadline.abort();
       const timer = setTimeout(abandon, TOKEN_DEADLINE_MS);
@@ -77,11 +81,27 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
         const payload: unknown = await response.json();
         if (!payload || typeof payload !== "object" || !("token" in payload) || typeof payload.token !== "string") throw new Error("Invalid metadata sync credential.");
         markToken();
-        return payload.token;
+        return { token: payload.token, listGeneration: "permissions_generation" in payload && typeof payload.permissions_generation === "number" ? payload.permissions_generation : undefined };
       } finally {
         clearTimeout(timer);
         controller.signal.removeEventListener("abort", abandon);
       }
+    };
+    /** Watch the viewer's own row: a list generation past the token's takes over any mint in flight with a fresh one, and the new token makes Zero re-run every query. */
+    const watch = (client: Zero<Schema>) => {
+      const view = client.materialize(queries.viewer.generation({}), { ttl: 60 });
+      // Review finding (a failed mint here sends a tab whose old token is still good to REST for 30 s), shown invalid: that is the one rule for a
+      // failed mint, the refresh's too, and after a list change REST is the read that checks access now; once the 5 s timers go, a kept client would hold the old answer.
+      // Review finding (a mint naming a generation below the row's would mint again on every delivery), shown invalid: the mint reads the primary
+      // after the replica showed the row, so it names that generation or a later one, and an id with no account row has no row to watch.
+      const unsubscribe = view.addListener(/** Mint again when the row shows a list newer than the token's. */ (row) => {
+        if (!active || zero !== client || minted === undefined || !row || row.permissionsGeneration <= minted) return;
+        attempt += 1;
+        if (refresh) clearTimeout(refresh);
+        void connect();
+      });
+      /** Stop the watch and drop its view. */
+      unwatch = () => { unwatch = undefined; unsubscribe(); view.destroy(); };
     };
     /** Refresh a dedicated sync credential through the server-owned authenticated bridge. */
     const connect = async () => {
@@ -91,9 +111,10 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
       // The step a failure belongs to: the token mint, or every step after it (import, connect, refresh).
       let failure: FallbackReason = "mint-failed";
       try {
-        const token = await mint();
+        const { token, listGeneration } = await mint();
         failure = "connect-failed";
         if (!current()) return;
+        minted = listGeneration;
         if (zero) await zero.connection.connect({ auth: token });
         else {
           const { Zero } = await import("@rocicorp/zero");
@@ -104,11 +125,13 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
           setConnection({ generation, userId, zero, revokedAt });
         }
         if (!current()) return;
+        if (zero && minted !== undefined && !unwatch) watch(zero);
         // A client that ran the whole interval unskewed is healthy, so the next skew starts again at 30 s.
         refresh = setTimeout(() => { skews = 0; void connect(); }, 4 * 60_000);
       } catch {
         if (!current()) return;
         setConnection({ generation, userId, revokedAt, failed: true, cause: failure });
+        unwatch?.();
         if (zero) await zero.close();
         zero = undefined;
         refresh = setTimeout(() => void connect(), 30_000);
@@ -120,6 +143,7 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
       active = false;
       controller.abort();
       if (refresh) clearTimeout(refresh);
+      unwatch?.();
       if (zero) void zero.close();
     };
   }, [cacheURL, userId, generation, revokedAt]);

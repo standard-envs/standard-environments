@@ -55623,7 +55623,7 @@
     },
     "/sync/token": {
       "post": {
-        "description": "Exchange a signed-in session for a five-minute replica-only token.",
+        "description": "Exchange a signed-in session for a five-minute replica-only token; the generation\nnamed is a lower bound on the permission list the token's queries will read.",
         "operationId": "token",
         "responses": {
           "200": {

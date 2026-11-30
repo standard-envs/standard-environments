@@ -11,7 +11,7 @@ export const identityModule = { useIdentity: () => { sync.identityReads += 1; re
 /** The mocked Zero schema module. */
 export const schemaModule = { schema: {} };
 /** The mocked Zero queries module: each query builder returns its arguments. */
-export const queriesModule = { ANALYSIS_FILE_PAGE: 2, queries: { improvementIssues: { viewport: vi.fn((args) => args) }, campaigns: { tasks: vi.fn((args) => args), viewport: vi.fn((args) => args) }, analyses: { files: vi.fn((args) => args) }, analyzeBoards: { parts: vi.fn((args) => args) }, tasks: { display: vi.fn((args) => args) }, trials: { display: vi.fn((args) => args) }, runs: { list: vi.fn((args) => args), active: vi.fn((args) => args), byIds: vi.fn((args) => args) } } };
+export const queriesModule = { ANALYSIS_FILE_PAGE: 2, queries: { improvementIssues: { viewport: vi.fn((args) => args) }, campaigns: { tasks: vi.fn((args) => args), viewport: vi.fn((args) => args) }, analyses: { files: vi.fn((args) => args) }, analyzeBoards: { parts: vi.fn((args) => args) }, tasks: { display: vi.fn((args) => args) }, trials: { display: vi.fn((args) => args) }, runs: { list: vi.fn((args) => args), active: vi.fn((args) => args), byIds: vi.fn((args) => args) }, viewer: { generation: vi.fn((args) => ({ viewer: args })) } } };
 /** The mocked `@rocicorp/zero`: a client that records its options and hands out views a test can feed. */
 export const zeroModule = {
   Zero: class {
@@ -35,6 +35,7 @@ export function resetSync() {
   sync.listeners.length = 0;
   sync.queries.length = 0;
   sync.close.mockClear();
+  sync.connect.mockClear();
   sync.unsubscribe.mockClear();
   sync.destroy.mockClear();
   sync.userId = "alice";

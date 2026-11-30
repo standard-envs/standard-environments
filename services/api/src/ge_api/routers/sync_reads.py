@@ -7,6 +7,7 @@ from ge_api.performance import record_user
 from ge_api.services.sync_reads import (
     SyncAuthorizationRequest,
     issue_token,
+    permissions_generation,
     token_subject,
 )
 from ge_api.services.sync_reads import authorize as sync_authorize
@@ -16,11 +17,13 @@ router = APIRouter(prefix="/sync", tags=["sync"])
 
 @router.post("/token")
 async def token(
-    principal: CurrentUser, settings: ApiConfig, response: Response
+    principal: CurrentUser, settings: ApiConfig, response: Response, session: DbSession
 ) -> dict[str, str | int]:
-    """Exchange a signed-in session for a five-minute replica-only token."""
+    """Exchange a signed-in session for a five-minute replica-only token; the generation
+    named is a lower bound on the permission list the token's queries will read."""
     response.headers["Cache-Control"] = "no-store"
-    return issue_token(principal, settings)
+    generation = await permissions_generation(session, principal.user_id)
+    return {**issue_token(principal, settings), "permissions_generation": generation}
 
 
 @router.post("/authorize")

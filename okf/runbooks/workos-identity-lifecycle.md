@@ -315,3 +315,4 @@ principal read holds. The deletion feed therefore takes each mapped account
 `FOR KEY SHARE` before its identity locks, the order `map_owners` holds them in, and
 stores a page's tombstones in one statement, so the page's accounts lock in id order.
 Downgrade drops the triggers, the functions and both columns.
+Since 2026-11-29 the generation is published to Zero beside `display_scrub_generation` (the list is not), and an open tab mints a fresh sync token when its own generation rises ([Zero display sync](../architectures/zero-display-sync.md)).

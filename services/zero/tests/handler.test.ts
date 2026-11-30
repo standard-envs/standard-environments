@@ -601,11 +601,11 @@ test('a runs query is open to the viewer\'s stored keys and nothing else', async
 /** The list is read for every transform, so a transform that kept an earlier one's keys would leave a revoked share readable. */
 test('a key taken from the stored list between two transforms is gone from the second, for every keyed query', async () => {
   const asked = [...everyRunsQuery, {name: 'jobs.viewport', args: {jobIds: [taskId]}}, ...everyGroupQuery, {name: 'tasks.display', args: {taskId}},
-    {name: 'trials.display', args: {trialId: taskId}}];
+    {name: 'trials.display', args: {trialId: taskId}}, {name: 'viewer.generation', args: {}}];
   assert.deepEqual(asked.map(query => query.name).sort(), Object.keys(KEYED_QUERIES).sort());
-  // The own list opens by the viewer's own key alone, which no share moves.
+  // The own list opens by the viewer's own key alone, which no share moves; the viewer's counter row opens by no key.
   const expected = /** The keys each query opens to while the stored list is *held*. */ (held: string[]) =>
-    asked.map(query => [query.name === 'runGroups.ownForSource' ? [`user:${ACCOUNT}`] : held]);
+    asked.map(query => query.name === 'viewer.generation' ? [] : [query.name === 'runGroups.ownForSource' ? [`user:${ACCOUNT}`] : held]);
   const kept = ['audience:public', `user:${ACCOUNT}`];
   let stored = [...kept, `bench:${benchmarkId}`];
   const viewer = {secret: SECRET, held: /** The list as it is stored when a transform reads it. */ async () => stored};
@@ -640,6 +640,19 @@ test('a batch of runs and jobs queries makes no endpoint call', async () => {
 test('a batch of run group queries makes no endpoint call', async () => {
   const {asts} = await runsAsts(everyGroupQuery);
   assert.deepEqual(asts.map(ast => ast.table), ['run_group_review_events', 'run_group_summaries', 'run_groups', 'run_group_summaries']);
+});
+
+/** The row a tab watches to learn its list changed: the token's own account, whatever a client asks for. */
+test('the viewer generation query reads the signed-in account\'s own counter row and makes no endpoint call', async () => {
+  const {asts} = await runsAsts([{name: 'viewer.generation', args: {}}]);
+  assert.equal(asts.length, 1);
+  assert.equal(asts[0].table, 'users');
+  assert.deepEqual(conjuncts(asts[0].where).map(condition => [condition.left?.name, condition.op, condition.right?.value]), [['user_id', '=', ACCOUNT]]);
+  assert.equal(asts[0].limit, 1);
+  const named = await handleRequest(new Request('http://localhost/query', {method: 'POST', headers: {Authorization: `Bearer ${TOKEN}`},
+    body: JSON.stringify(['transform', [{id: 'q0', name: 'viewer.generation', args: [{userId: 'someone-else'}]}]])}), 'https://api.example.test',
+  noEndpoint, undefined, access(KEYS));
+  assert.equal(named.status, 400);
 });
 
 /** A kind not yet moved still asks the endpoint, which is told nothing about the runs beside it. */

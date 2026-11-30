@@ -94,6 +94,22 @@ async def test_token_has_only_scoped_identity(client, users, sync_enabled):
     assert rejected.status_code == 401
 
 
+async def test_the_token_reply_names_the_list_generation_it_was_minted_under(
+    client, session, users, sync_enabled
+):
+    """A benchmark the account comes to own raises the generation the next mint names,
+    so a tab can tell a list newer than its token's."""
+    stored = sa.select(User.permissions_generation).where(User.user_id == CB_OWNER)
+    before = (await session.execute(stored)).scalar_one()
+    first = await client.post("/sync/token", headers=as_user(CB_OWNER))
+
+    await _custom_benchmark(session, 1)
+    second = await client.post("/sync/token", headers=as_user(CB_OWNER))
+
+    assert first.json()["permissions_generation"] == before
+    assert second.json()["permissions_generation"] == before + 1
+
+
 async def test_the_answer_follows_privacy_and_role_changes_with_nothing_stored(
     client, session, users, sync_enabled
 ):
