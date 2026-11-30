@@ -48,6 +48,9 @@ END;
 $$;
 """
 
+# Review (PR 3001): `generated_origin` is left out: only `guard_skill2env_task` sets it,
+# beside an origin-row write whose `catalog_search_changed` trigger runs the row
+# function above. No code approves yet; an approver must write the origin row too.
 #: The task columns the index reads, as `20261109_catalog_search` names them.
 _TASK_COLUMNS = (
     "archive_digest, category, declared_agent_timeout_sec, declared_cpus, "
