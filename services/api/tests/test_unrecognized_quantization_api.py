@@ -65,6 +65,7 @@ async def test_a_kind_change_is_read_from_the_committed_row_under_the_lock(
             connector_secret_ref="connector",
             status=EndpointStatus.CONNECTED,
             server_kind=ServerKind.LLAMACPP,
+            confirmed_server_kind=ServerKind.LLAMACPP,
         )
         seed.add(endpoint)
         await seed.flush()
@@ -95,7 +96,10 @@ async def test_a_kind_change_is_read_from_the_committed_row_under_the_lock(
             await other.execute(
                 sa.update(ModelEndpoint)
                 .where(ModelEndpoint.endpoint_id == endpoint_id)
-                .values(server_kind=ServerKind.LMSTUDIO)
+                .values(
+                    server_kind=ServerKind.LMSTUDIO,
+                    confirmed_server_kind=ServerKind.LMSTUDIO,
+                )
             )
             await other.commit()
 
@@ -244,7 +248,7 @@ async def _marked_llama_cpp_model(client, users, api_app) -> tuple[str, dict]:
 async def _stored_as(session, endpoint_id: str, kind: ServerKind) -> None:
     """Store `kind` on the endpoint, as the first refresh that saw this server did."""
     endpoint = await session.get(ModelEndpoint, UUID(endpoint_id))
-    endpoint.server_kind = kind
+    endpoint.server_kind = endpoint.confirmed_server_kind = kind
     await session.commit()
 
 
@@ -689,6 +693,7 @@ async def test_a_public_refresh_that_waited_on_the_lock_reads_the_committed_kind
             public_url="https://models.example.test",
             status=EndpointStatus.CONNECTED,
             server_kind=ServerKind.LMSTUDIO,
+            confirmed_server_kind=ServerKind.LMSTUDIO,
         )
         seed.add(endpoint)
         await seed.flush()
@@ -717,7 +722,10 @@ async def test_a_public_refresh_that_waited_on_the_lock_reads_the_committed_kind
             await first.execute(
                 sa.update(ModelEndpoint)
                 .where(ModelEndpoint.endpoint_id == endpoint_id)
-                .values(server_kind=ServerKind.LLAMACPP)
+                .values(
+                    server_kind=ServerKind.LLAMACPP,
+                    confirmed_server_kind=ServerKind.LLAMACPP,
+                )
             )
             await first.execute(
                 sa.update(EndpointModel)
@@ -804,3 +812,34 @@ async def test_a_rejected_report_on_a_certified_mlx_model_keeps_its_certificate(
     models = await _refresh_models(client, endpoint_id, headers)
 
     assert models[alias]["judge_certified"] is True
+
+
+async def test_a_studio_found_after_a_generic_fallback_does_not_inherit_the_mark(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
+) -> None:
+    """A generic read between llama.cpp and Studio keeps llama.cpp's mark, but the
+    kind judged against is the last confirmed one, so Studio starts without it."""
+    headers = as_user(users["contributor"])
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    routes = api_app.state.endpoint_transport.routes
+    rejected = json.loads(json.dumps(LLAMA_CPP_MODELS))
+    rejected["data"][0]["meta"]["ftype"] = "Q9_K_M - 9 bpw"
+    routes[("GET", "/v1/models")] = (200, rejected)
+    models = await _refresh_models(client, endpoint_id, headers)
+    assert models[QWEN]["quantization_unrecognized"] is True
+    row = await session.scalar(
+        sa.select(EndpointModel).where(EndpointModel.model_id == QWEN)
+    )
+    row.declared_quantization = "Q4_K_M"
+    await session.commit()
+    routes[("GET", "/props")] = (503, {})
+    models = await _refresh_models(client, endpoint_id, headers)
+    assert models[QWEN]["quantization_unrecognized"] is True
+    silent = json.loads(json.dumps(RECORDED_STUDIO_MODELS))
+    silent["data"] = [{"id": QWEN}]
+    api_app.state.endpoint_transport = _studio_server(silent)
+
+    models = await _refresh_models(client, endpoint_id, headers)
+
+    assert models[QWEN]["quantization_unrecognized"] is False
+    assert models[QWEN]["quantization"] == "Q4_K_M"

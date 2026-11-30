@@ -104,6 +104,10 @@ class ModelEndpoint(Base):
     server_kind: Mapped[ServerKind | None] = mapped_column(
         pg_enum(ServerKind, "server_kind")
     )
+    #: The last kind a detector positively identified (never `openai_compatible`).
+    confirmed_server_kind: Mapped[ServerKind | None] = mapped_column(
+        pg_enum(ServerKind, "server_kind")
+    )
     public_url: Mapped[str | None] = mapped_column(sa.Text)
     connector_secret_ref: Mapped[str | None] = mapped_column(sa.Text, unique=True)
     upstream_key_secret_ref: Mapped[str | None] = mapped_column(sa.Text, unique=True)

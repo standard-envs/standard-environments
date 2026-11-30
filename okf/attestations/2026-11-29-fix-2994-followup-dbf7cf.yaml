@@ -82,3 +82,10 @@
   status: unknown
   method: "Dependency-only: searched for summary, quantization, settings/endpoints and declare; the note describes the inventory's row shape (method, path, tag, summary, kind, callers) and how it is generated, which this diff does not change. Not read otherwise."
   details: "The inventory was regenerated because one row's summary changed (the PATCH declare route now reads 'Declare a model's quantization: the override after a rejected report'); the row shape, generator and check this note describes are unchanged."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-2994-followup"
+  at: "2026-11-29T17:32:13.063727Z"
+  kind: reread
+  status: pass
+  method: "Read the kind-change passage against services/endpoints.py (kind_changed, confirmed_server_kind, _lock, update_endpoint route edit) and the migration; not read: the rest of the note."
+  details: "A kind change is judged against the last confirmed (identified) kind, so a generic fallback between llama.cpp and Studio no longer lets Studio inherit the mark."

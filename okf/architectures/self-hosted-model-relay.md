@@ -282,13 +282,15 @@ rows are never rewritten.
    recognized build clears it. **Declare** after the server stated the build is the
    owner's conscious override: it clears the mark so the declaration stands in, and
    clearing a declaration while the row holds a rejected digest marks it again. A route edit drops the mark and every judge certification; a refresh that
-   finds a different server (`kind_changed`, against the kind `_lock` re-read, so a
+   finds a different server (`kind_changed`: a positively identified kind unlike the
+   last one confirmed, `confirmed_server_kind`, which a route edit clears and `_lock` re-reads, so a
    refresh that waited sees the committed one) drops the mark, the digest and the stored
    format on every stored model, those the new server no longer lists included, but voids
    a certification only when that model's served facts, effective build or refusal change.
    Every detector reads as `openai_compatible` when its own route fails (llama.cpp's
-   `/props`, Studio's `/v1/status`, vLLM's `/version`), so a move to or from it is the
-   detector falling back, not another server, and resets nothing; a real swap to a server
+   `/props`, Studio's `/v1/status`, vLLM's `/version`), so a generic read is never a
+   swap and `server_kind` alone is not judged: llama.cpp, generic, then Studio is a swap
+   from llama.cpp, so Studio does not inherit its mark; a real swap to a server
    that reads only as generic keeps the old mark and format, which errs toward refusing.
    The row keeps `rejected_quantization_digest`, the SHA-256 of the rejected text
    (fixed size whatever the server sends, a recognized build clears it, a silent report

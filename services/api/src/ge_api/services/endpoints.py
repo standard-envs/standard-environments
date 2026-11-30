@@ -717,6 +717,7 @@ async def update_endpoint(
         endpoint.probe_reason = "edited; refresh models"
         # A new URL or token is a different server; a judge certified against
         # the old route must not keep grading through the new one.
+        endpoint.confirmed_server_kind = None
         for model in endpoint.models:
             model.quantization_unrecognized = False
             model.rejected_quantization_digest = None
@@ -873,6 +874,7 @@ async def _lock(
             "last_seen_at",
             "slot",
             "server_kind",
+            "confirmed_server_kind",
             "models",
             "label",
             "public_url",
@@ -1245,6 +1247,7 @@ async def refresh_endpoint(
             [
                 "status",
                 "server_kind",
+                "confirmed_server_kind",
                 "last_seen_at",
                 "relay_lapsed_at",
                 "relay_run_id",
@@ -1282,11 +1285,15 @@ async def refresh_endpoint(
         endpoint.relay_lapsed_at = None
         endpoint.last_seen_at = now
     # A mark another server earned says nothing about this one's report; a generic read
-    # is each detector's fallback when its own route fails, so it proves no other one.
-    kind_changed = endpoint.server_kind not in (
-        None,
-        result.server_kind,
-    ) and ServerKind.OPENAI_COMPATIBLE not in (endpoint.server_kind, result.server_kind)
+    # is a detector's fallback, so only a positively identified kind can differ.
+    identified = result.server_kind not in (None, ServerKind.OPENAI_COMPATIBLE)
+    kind_changed = (
+        identified
+        and endpoint.confirmed_server_kind is not None
+        and result.server_kind != endpoint.confirmed_server_kind
+    )
+    if identified:
+        endpoint.confirmed_server_kind = result.server_kind
     endpoint.server_kind = result.server_kind
     endpoint.anthropic_dialect = result.anthropic_dialect
     existing = {model.model_id: model for model in endpoint.models}
