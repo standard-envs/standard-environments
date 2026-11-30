@@ -90,8 +90,11 @@ needs no OKF update.
 `resource`, local `sources`, and `covers` establish document mappings, except in a retired
 note (`status` deprecated, superseded or archived; `RETIRED_STATUSES` in `models.py`, since
 2026-11-30): a tombstone records removed code, so the live files it still names owe it no
-update (`test_a_deprecated_tombstone_governs_no_source`). A diff that retires a note still
-owes the update its merge-base version governed, which the retiring edit gives.
+update (`test_a_retired_tombstone_governs_no_source`); its paths and patterns are still
+validated. A diff that retires a note owes the update its merge-base version governed,
+which the retiring edit gives (`test_retiring_a_note_with_its_source_edit_passes`).
+Freshness likewise reports no source drift or broken source reference for a retired
+note, and FRS-006 warns on a dependency on any of the three statuses.
 
 `ge-okf impact okf/ --base origin/main --policy okf/coverage-policy.json` requires
 changed critical sources to have a mapping and governed changes to update a

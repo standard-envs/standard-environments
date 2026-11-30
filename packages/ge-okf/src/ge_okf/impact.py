@@ -76,8 +76,11 @@ class _CoverageRule:
 
 @dataclass(frozen=True)
 class _CoverageIndex:
+    """Each live note's coverage rules, every note's path, and the retired notes."""
+
     rules: tuple[_CoverageRule, ...]
     concept_paths: frozenset[str]
+    retired_paths: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -274,32 +277,37 @@ def _coverage_patterns(value: object, concept_path: str) -> tuple[str, ...]:
 
 
 def _coverage_index(okf_root: Path, workspace_root: Path) -> _CoverageIndex:
+    """Validate every note's coverage and keep the rules of the notes not retired."""
     try:
         documents = OKFParser(workspace_root).parse_directory(okf_root)
     except ParserError as exc:
         raise ImpactConfigurationError(str(exc)) from exc
     rules: set[_CoverageRule] = set()
+    retired: set[str] = set()
     for document in documents:
         concept_path = document.relative_path
         frontmatter = document.frontmatter
-        # A tombstone records code that once was; live code it names owes it nothing.
-        if frontmatter.status in RETIRED_STATUSES:
-            continue
+        note_rules: set[_CoverageRule] = set()
         if frontmatter.resource:
             resource = _local_exact_path(frontmatter.resource, concept_path)
             if resource:
-                rules.add(_CoverageRule(resource, concept_path, False))
+                note_rules.add(_CoverageRule(resource, concept_path, False))
         for source in frontmatter.sources:
             value = source.resource if hasattr(source, "resource") else str(source)
             source_path = _local_exact_path(value, concept_path)
             if source_path:
-                rules.add(_CoverageRule(source_path, concept_path, False))
+                note_rules.add(_CoverageRule(source_path, concept_path, False))
         for pattern in _coverage_patterns(frontmatter.covers, concept_path):
-            rules.add(
+            note_rules.add(
                 _CoverageRule(
                     _validate_pattern(pattern, concept_path), concept_path, True
                 )
             )
+        # A tombstone records code that once was; live code it names owes it nothing.
+        if frontmatter.status in RETIRED_STATUSES:
+            retired.add(concept_path)
+        else:
+            rules |= note_rules
     return _CoverageIndex(
         rules=tuple(
             sorted(
@@ -308,6 +316,7 @@ def _coverage_index(okf_root: Path, workspace_root: Path) -> _CoverageIndex:
             )
         ),
         concept_paths=frozenset(document.relative_path for document in documents),
+        retired_paths=frozenset(retired),
     )
 
 
@@ -523,7 +532,14 @@ def check_impact(
                 }
             )
         )
-        removed_covering = tuple(sorted(set(base_covering) - set(covering)))
+        # A note this diff retired was edited by that diff, which meets its old claim.
+        removed_covering = tuple(
+            sorted(
+                set(base_covering)
+                - set(covering)
+                - (current_coverage.retired_paths & changed_concepts)
+            )
+        )
         added_covering = tuple(sorted(set(covering) - set(base_covering)))
         # A deleted file (lexists: a dangling symlink still exists) leaves `covers:`
         # with its notes, which must change with it; it then needs no mapping.

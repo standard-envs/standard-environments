@@ -10,10 +10,12 @@ from pathlib import Path
 from ge_okf.external_roots import is_external_reference, normalise_external_roots
 from ge_okf.graph import KnowledgeGraphBuilder
 from ge_okf.models import (
+    RETIRED_STATUSES,
     FreshnessReport,
     GraphNode,
     KnowledgeGraph,
     NodeType,
+    RelationType,
     StalenessItem,
     StalenessReason,
 )
@@ -208,7 +210,8 @@ class FreshnessAuditor:
             if node.file_type not in (NodeType.OKF_CONCEPT, NodeType.OKF_INDEX):
                 continue
 
-            if node.resource:
+            # A tombstone names code that moved on or went; neither is drift.
+            if node.resource and node.status not in RETIRED_STATUSES:
                 res_path = ws_root / node.resource
                 if not res_path.exists() and is_external_reference(
                     ws_root, Path(node.source_file), node.resource, self.external_roots
@@ -260,6 +263,13 @@ class FreshnessAuditor:
                 continue
             target_path = ws_root / edge.target
             source_path = node_map.get(edge.source)
+            if (
+                source_path
+                and source_path.status in RETIRED_STATUSES
+                and edge.relation
+                in (RelationType.IMPLEMENTS_RESOURCE, RelationType.SOURCES_FROM)
+            ):
+                continue
             raw_target = str(edge.metadata.get("raw_target", edge.target))
             if not target_path.exists() and is_external_reference(
                 ws_root,
@@ -381,10 +391,7 @@ class FreshnessAuditor:
             )
             if rel_val in ("depends_on", "implements"):
                 target_node = node_map.get(edge.target)
-                if target_node and target_node.status in (
-                    "archived",
-                    "deprecated",
-                ):
+                if target_node and target_node.status in RETIRED_STATUSES:
                     src_label = node_map.get(
                         edge.source,
                         GraphNode(

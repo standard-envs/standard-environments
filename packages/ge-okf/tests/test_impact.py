@@ -291,24 +291,64 @@ def test_removing_coverage_does_not_disable_enforcement(repository: Path) -> Non
     assert report.missing_updates[0].source_path == "services/api/src/service.py"
 
 
-def test_a_deprecated_tombstone_governs_no_source(repository: Path) -> None:
+@pytest.mark.parametrize("status", ["deprecated", "superseded", "archived"])
+@pytest.mark.parametrize(
+    "metadata,source",
+    [
+        ("resource: services/api/src/service.py\n", "services/api/src/service.py"),
+        (
+            "sources:\n  - resource: services/api/src/service.py\n",
+            "services/api/src/service.py",
+        ),
+        ("covers:\n  - services/api/src/**/*.py\n", "services/api/src/nested/job.py"),
+    ],
+)
+def test_a_retired_tombstone_governs_no_source(
+    repository: Path, status: str, metadata: str, source: str
+) -> None:
     """A removed feature's tombstone lists code it once read; changing that code asks
     nothing of the tombstone."""
-    _write_concept(
-        repository,
-        "status: deprecated\nsources:\n  - resource: services/api/src/service.py\n",
-    )
+    _write_concept(repository, f"status: {status}\n{metadata}")
+    source_path = repository / source
+    source_path.parent.mkdir(parents=True, exist_ok=True)
+    source_path.write_text("before\n", encoding="utf-8")
+    base = _commit(repository, "baseline")
+
+    source_path.write_text("after\n", encoding="utf-8")
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert report.is_current
+    assert report.missing_updates == ()
+
+
+def test_retiring_a_note_with_its_source_edit_passes(repository: Path) -> None:
+    """The diff that marks a note deprecated edits it, which meets the obligation its
+    merge-base version set on a source changed in the same diff."""
+    _write_concept(repository, "resource: services/api/src/service.py\n")
     source = repository / "services/api/src/service.py"
     source.parent.mkdir(parents=True)
     source.write_text("before\n", encoding="utf-8")
     base = _commit(repository, "baseline")
 
+    _write_concept(
+        repository, "status: deprecated\nresource: services/api/src/service.py\n"
+    )
     source.write_text("after\n", encoding="utf-8")
 
     report = check_impact(repository / "okf", base=base, workspace_root=repository)
 
     assert report.is_current
     assert report.missing_updates == ()
+
+
+def test_a_retired_note_still_rejects_an_invalid_pattern(repository: Path) -> None:
+    """Retiring a note stops it governing, not the checks on what it declares."""
+    _write_concept(repository, "status: deprecated\ncovers:\n  - ../outside/**\n")
+    base = _commit(repository, "baseline")
+
+    with pytest.raises(ImpactConfigurationError):
+        check_impact(repository / "okf", base=base, workspace_root=repository)
 
 
 def test_removing_one_of_multiple_covering_concepts_fails_closed(

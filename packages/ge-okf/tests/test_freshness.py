@@ -539,3 +539,62 @@ def test_a_stable_note_with_only_a_dependency_only_record_is_flagged_frs004(
         it.rule_id == "FRS-004" and it.concept_id.endswith("never-read.md")
         for it in report.items
     )
+
+
+@pytest.mark.parametrize("status", ["deprecated", "superseded", "archived"])
+def test_a_retired_note_reports_no_drift_or_broken_reference(
+    temp_okf_workspace: Path, tmp_path: Path, status: str
+):
+    """A tombstone names code that has moved on or gone; neither is drift."""
+    code_file = tmp_path / "packages" / "ge-core" / "models" / "service.py"
+    code_file.parent.mkdir(parents=True, exist_ok=True)
+    code_file.write_text("# Initial code", encoding="utf-8")
+    for name, resource in (
+        ("drifted", "packages/ge-core/models/service.py"),
+        ("gone", "packages/ge-core/non_existent_file.py"),
+    ):
+        (temp_okf_workspace / "architectures" / f"{name}.md").write_text(
+            "---\ntype: architecture\n"
+            f"title: {name}\ndescription: Tombstone.\nstatus: {status}\n"
+            f"resource: {resource}\ntimestamp: 2026-01-01T00:00:00Z\n"
+            f"stale_after: 2026-12-31T00:00:00Z\n---\n# {name}\n",
+            encoding="utf-8",
+        )
+
+    report = check_freshness(
+        temp_okf_workspace,
+        as_of="2026-08-29T16:00:00Z",
+        workspace_root=tmp_path,
+        strict=False,
+    )
+
+    assert not any(
+        it.reason in ("SOURCE_CODE_DRIFT_MTIME", "BROKEN_REFERENCE")
+        for it in report.items
+    )
+
+
+@pytest.mark.parametrize("status", ["deprecated", "superseded", "archived"])
+def test_depending_on_any_retired_note_warns(
+    temp_okf_workspace: Path, tmp_path: Path, status: str
+):
+    """FRS-006 names a dependency on every retired status, superseded included."""
+    (temp_okf_workspace / "schemas" / "old.md").write_text(
+        f"---\ntype: schema\ntitle: Old\ndescription: Old.\nstatus: {status}\n"
+        "---\n# Old\n",
+        encoding="utf-8",
+    )
+    (temp_okf_workspace / "architectures" / "user.md").write_text(
+        "---\ntype: architecture\ntitle: User\ndescription: User.\n"
+        "depends_on:\n  - okf/schemas/old.md\n---\n# User\n",
+        encoding="utf-8",
+    )
+
+    report = check_freshness(
+        temp_okf_workspace,
+        as_of="2026-08-29T16:00:00Z",
+        workspace_root=tmp_path,
+        strict=False,
+    )
+
+    assert any(it.reason == "ARCHIVED_DEPENDENCY" for it in report.items)
