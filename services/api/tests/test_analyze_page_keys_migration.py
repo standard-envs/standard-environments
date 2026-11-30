@@ -42,6 +42,7 @@ def test_account_key_drop_migration_round_trip(database_url: str) -> None:
         config = _alembic_config(url)
         engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
         try:
+            # A downgrade stops at the revision it names, whatever the head.
             command.downgrade(config, ACCOUNT_DROP_REVISION)
             with engine.connect() as connection:
                 assert connection.execute(ACCOUNT_DROPS).scalar_one() is True

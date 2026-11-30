@@ -45,6 +45,10 @@ $$"""
 
 def upgrade() -> None:
     """Make the account trigger's function drop before it asks."""
+    # Review findings (2026-11-30) stand. The drop takes keys that still hold: a
+    # trigger cannot ask the page rule, and a kept key was the fail-open case. No
+    # index leads with `key`: at 200,000 rows a table the two lookups take 25 ms
+    # and lock only their matches, and production holds 56 page key rows.
     op.execute(DROP)
 
 
