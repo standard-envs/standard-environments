@@ -199,9 +199,9 @@ def _add_rows(
     descriptions: Sequence[str],
 ) -> None:
     """Hand *rows* to the writer; each field holds what its search path reads today."""
-    # Review: a task in two benchmarks would carry both benchmarks' text and count under
-    # either. Production has none: 170,969 memberships across 170,969 distinct tasks in
-    # 365 current benchmarks (2026-11-09).
+    # Review: a task in two datasets would carry both texts and count under either; a
+    # Community membership adds its label and count, never text. Production had 170,969
+    # dataset memberships across 170,969 distinct tasks (2026-11-09).
     for row in rows:
         published = [positions[key] for key in row.dataset_ids or ()]
         members = sorted(
