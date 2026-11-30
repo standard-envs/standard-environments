@@ -2,7 +2,7 @@ import {mustGetQuery} from '@rocicorp/zero';
 import {handleQueryRequest} from '@rocicorp/zero/server';
 import {z} from 'zod';
 import {publicQueries, publicSchema} from './public-schema.ts';
-import {KEYED_QUERIES, PAGE_QUERIES, evidenceArgs, pageKey, pageSelection, queries} from './queries.ts';
+import {KEYED_QUERIES, queries} from './queries.ts';
 import {schema, type SyncContext} from './schema.ts';
 import {readRequestBody} from './body.ts';
 import {READ_KINDS, type ReadKind} from './kinds.ts';
@@ -55,14 +55,9 @@ const publicArgs: Record<string, z.ZodType> = {
   // A metric key's form, not a list of them, so a measure the API adds needs no edit here.
   'publicBenchmark.bytask': z.strictObject({listing: z.uuid(), measure: z.string().regex(/^[a-z0-9_]+$/)}),
 };
-const allowedPage = z.union([
-  z.object({benchmarkId: z.uuid(), groupId: z.uuid().nullable(), partitionId: z.string().nullable(), page_id: z.uuid(), board_id: z.uuid().optional()}),
-  z.object({datasetId: z.uuid(), groupId: z.uuid(), partitionId: z.string().nullable(), page_id: z.uuid(), board_id: z.uuid().optional()}),
-  z.object({settingsId: z.uuid(), owner: z.enum(['benchmark', 'dataset']), page_id: z.uuid(), board_id: z.uuid().optional()}),
-]);
 const authorization = z.object({user_id: z.string().min(1),
   // Unbounded: a list grant is server-built per source, and the request cap bounds the rest.
-  allowed: z.array(z.object({kind: z.string(), id: z.uuid()})), pages: z.array(allowedPage).max(8).default([])});
+  allowed: z.array(z.object({kind: z.string(), id: z.uuid()}))});
 
 /** The ids a resource query names in its kind's id fields; undefined when one is not a UUID or a bounded list of them. */
 function namedIds(fields: string[], args: unknown): string[] | undefined {
@@ -112,8 +107,6 @@ export async function handleRequest(request: Request, authorizationURL: string, 
   try {json = JSON.parse(text);} catch {return Response.json({error: 'Invalid JSON'}, {status: 400});}
   const body = wireRequest(queryNames(served.queries)).safeParse(json);
   if (!body.success) return Response.json({error: 'Invalid query request'}, {status: 400});
-  const pages = new Map<string, z.output<typeof pageSelection> & {includeBoard?: boolean}>();
-  const evidence: z.output<typeof evidenceArgs>[] = [];
   const resources = new Map<string, {kind: string; id: string}>();
   for (const query of body.data[1]) {
     // Review finding (`in` reads the prototype chain, so `toString` is a 500) does not hold: `wireRequest` admits only
@@ -122,28 +115,12 @@ export async function handleRequest(request: Request, authorizationURL: string, 
       if (!KEYED_QUERIES[query.name].safeParse(query.args[0]).success) return Response.json({error: 'Invalid query arguments'}, {status: 400});
       continue;
     }
-    if (query.name in PAGE_QUERIES) {
-      const row = PAGE_QUERIES[query.name];
-      if ('evidence' in row) {
-        const parsed = row.args.safeParse(query.args[0]);
-        if (!parsed.success) return Response.json({error: 'Invalid evidence arguments'}, {status: 400});
-        evidence.push(parsed.data);
-        pages.set(pageKey(parsed.data.page), {...parsed.data.page, includeBoard: true});
-        continue;
-      }
-      const selection = row.args.safeParse(query.args[0]);
-      if (!selection.success) return Response.json({error: 'Invalid leaderboard page arguments'}, {status: 400});
-      const page = row.owner ? {...selection.data, owner: row.owner} : selection.data;
-      const key = pageKey(page as z.output<typeof pageSelection>);
-      if (!pages.has(key)) pages.set(key, page as z.output<typeof pageSelection>);
-      continue;
-    }
     const row = served.kinds.find(candidate => candidate.prefix && query.name.startsWith(`${candidate.prefix}.`))!;
     const ids = namedIds(row.ids ?? [], query.args[0]);
     if (ids === undefined) return Response.json({error: 'Invalid query arguments'}, {status: 400});
     for (const id of ids) resources.set(`${row.kind}:${id}`, {kind: row.kind, id});
   }
-  if (resources.size > 100 || pages.size > 8) return Response.json({error: 'Too many resources'}, {status: 400});
+  if (resources.size > 100) return Response.json({error: 'Too many resources'}, {status: 400});
   // The token is the API's own, checked here with the secret both hold; the stored list is empty for no account or a deactivated one.
   const userId = tokenSubject(bearer, access.secret);
   if (!userId) return Response.json({error: 'Unauthorized'}, {status: 401});
@@ -153,25 +130,19 @@ export async function handleRequest(request: Request, authorizationURL: string, 
   if (!keys) return Response.json({error: 'Authorization unavailable'}, {status: 503});
   if (!keys.length) return Response.json({error: 'Unauthorized'}, {status: 401});
   // Every endpoint list starts empty, the endpoint's own answer to a request that names nothing.
-  const context: Record<string, unknown> = {userId, keys, allowedLeaderboardPages: [], allowedEvidence: [],
-    ...Object.fromEntries(served.kinds.map(row => [row.context, []]))};
+  const context: Record<string, unknown> = {userId, keys, ...Object.fromEntries(served.kinds.map(row => [row.context, []]))};
   // Review finding (a keyed batch skips the endpoint, so `GE_API_ZERO_ENABLED=false` does not stop it) shown invalid: the flag stops
   // minting, so the last token dies within `TOKEN_SECONDS` (300, `sync_reads.py`) and opens only rows the stored list still grants;
   // rollback turns Zero off by stopping `ge-zero.service` (`infra/zero/README.md`), which ends keyed reads at once.
-  if (resources.size || pages.size) {
+  if (resources.size) {
     const auth = await fetcher(new URL(authorizationURL), {method: 'POST',
       headers: {'Content-Type': 'application/json', Authorization: bearer},
-      body: JSON.stringify({resources: [...resources.values()], ...(pages.size ? {pages: [...pages.values()]} : {})}),
+      body: JSON.stringify({resources: [...resources.values()]}),
       signal: AbortSignal.timeout(10000)}).catch(() => null);
     if (!auth) return Response.json({error: 'Authorization unavailable'}, {status: 503});
     if (!auth.ok) return Response.json({error: auth.status === 401 || auth.status === 403 ? 'Unauthorized' : 'Authorization unavailable'},
       {status: auth.status === 401 || auth.status === 403 ? auth.status : 503});
     const result = authorization.parse(await auth.json());
-    const asked = new Set(pages.keys());
-    context.allowedLeaderboardPages = result.pages.filter(page => asked.has(pageKey(page))).map(page => page.page_id);
-    context.allowedEvidence = evidence.filter(item => result.pages.some(page => pageKey(page) === pageKey(item.page)
-      && page.page_id.toLowerCase() === item.pageId.toLowerCase() && page.board_id?.toLowerCase() === item.boardId.toLowerCase()))
-      .map(item => JSON.stringify([item.boardId.toLowerCase(), item.part]));
     // Review finding (PR 1260, unchecked context cast) does not hold: a registry key that names no
     // query list fails 'each kind takes its list from the endpoint' in handler.test.ts.
     for (const row of served.kinds) context[row.context] = result.allowed.filter(allowed => allowed.kind === row.kind).map(allowed => allowed.id);

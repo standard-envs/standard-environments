@@ -39,7 +39,7 @@ type Selection = NonNullable<ReturnType<typeof selectionOf>>;
 type PageRead = ReturnType<typeof useOwnedZeroLeaderboardPage>;
 const SharedPageContext = createContext<{ zero: ReturnType<typeof useZeroReadClient>; key?: string; read: PageRead; enabled: boolean } | undefined>(undefined);
 
-/** The page a read names, ids lower-cased as the permission endpoint compares them; undefined when invalid. */
+/** The page a read names, ids lower-cased as the replica stores them; undefined when invalid. */
 function selectionOf(input: ZeroPageInput) {
   const parsed = pageSelection.safeParse("settingsId" in input ? { settingsId: input.settingsId, owner: input.owner }
     : "datasetId" in input ? { datasetId: input.datasetId, groupId: input.groupId, partitionId: input.partitionId ?? null }
@@ -206,9 +206,9 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
       ? { ...previous, row: undefined, held: false, removedAt: nextRevocationBoundary(previous.removedAt) } : previous), ROW_HOLD_MS);
     return () => clearTimeout(timer);
   }, [held, snapshot?.row]);
-  // Review finding (PR 1260, stale access while /sync/authorize is down) stands as decided: during an
-  // endpoint outage Zero keeps what each viewer was already allowed (PR rules box, approved 2026-10-28);
-  // a revocation lands at the first retransform the endpoint answers.
+  // Review finding (PR 1260, stale access while authorization is down) stands as decided: while Zero cannot read
+  // a viewer's stored keys it keeps what that viewer was already given (PR rules box, approved 2026-10-28);
+  // a revocation lands when the page's key row goes, or at the first retransform that reads the list.
   const row = enabled && snapshot?.key === key && snapshot.zero === zero ? snapshot.row : undefined;
   let freshAfter = 0;
   if (snapshot?.key === key) {

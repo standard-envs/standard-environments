@@ -142,12 +142,15 @@ on every pause). Dataset rounds are not this route. The rounds
 phase is that store; a dataset pass does not lap it and logs `rounds_ms=0`.
 
 Zero serves the page through `leaderboards.modelPage` (benchmark) or
-`leaderboards.datasetModelPage` (dataset) under Standard's page allow list. The
-permission endpoint grants a `{settingsId, owner}` page by the REST read's rule
-(`allowed_setup_page_ids`). It serves a benchmark setup's board to the benchmark owner
-alone, as Standard's, and a dataset setup's board, when public, to every reader who may
-read all its trials and see all its tasks (`reads_stored_setup`), or to its creator when
-personal. The `modelGroupSettings` metadata query and its shared 30-second reconcile timer
+`leaderboards.datasetModelPage` (dataset) through the page's stored keys, as Standard's
+(2026-11-30, STA-74; `okf/architectures/zero-display-sync.md`, Stored page keys), with
+no call to `/sync/authorize`. A benchmark setup's page holds the keys a Standard page of
+its benchmark holds; a dataset setup's holds `audience:signed_in` and `audience:evidence`
+when public and `user:<creator>` when personal, each only while its holders read all the
+page's trials and tasks. The setup's board is served by the board rule, unchanged: a
+benchmark setup's to the benchmark owner alone, as Standard's, and a dataset setup's to
+every signed-in reader when public or to its creator when personal (Delivery through
+Zero). The `modelGroupSettings` metadata query and its shared 30-second reconcile timer
 are gone; while Zero does not show the page, the REST page is not re-read on a timer, and
 it re-reads each time a stored row Zero cannot cut changes, as Standard's (2026-11-03,
 `okf/architectures/live-events.md`).
@@ -585,9 +588,11 @@ the page, shown as updating; the write that set the mark asked for the rebuild. 
 held 186,495 members with none non-public, so no reader sees a wider page than the stored
 one. The start-up pass marks each built board with no page once; the two dataset boards in
 production then get theirs from one rebuild each. Since 2026-11-06 Zero carries this table's
-page columns (`leaderboards.datasetPage`), and `/sync/authorize` answers a page's id under the
-same rules: `readable_group`, then `viewer_reads_dataset_page`, then the board's mark. A page
-the replica has not delivered reads over REST (`okf/architectures/zero-display-sync.md`).
+page columns (`leaderboards.datasetPage`). Until 2026-11-30 `/sync/authorize` answered a page's
+id under the same rules (`readable_group`, then `viewer_reads_dataset_page`, then the board's
+mark); since then (STA-74) the query reads the page's stored keys, written from those rules'
+stored inputs (`page_keys.py`), and makes no call. A page the replica has not delivered, or
+whose keys the viewer does not hold, reads over REST (`okf/architectures/zero-display-sync.md`).
 
 A dataset group's board is calculated again when:
 
@@ -1817,7 +1822,14 @@ but not committed are read once that build commits), and holds it to its commit,
 rule last (review finding, 2026-11-30: a board with no key row gave a narrowing write
 nothing to delete, and an older answer could be inserted after it). Each `store_*` entry
 point sends the lock statement once; the diff write (`_store`) and the listing of
-covering boards (`_covering`) run under the caller's lock. A build takes the
+covering boards (`_covering`) run under the caller's lock. Since 2026-11-30 (STA-74)
+`_store` also writes the keys of each board's stored leaderboard pages
+(`analyze_page_keys`, `store_page_keys`), and `_covering` lists a board by the trials its
+page's evidence carries (`page_trial_ids`) as well as those it counts; which keys a page
+holds, its other writers and what reaches it late are in
+`okf/architectures/zero-display-sync.md`, Stored page keys. A definition mark drops its
+boards' page keys in the marking commit and the clear that removes it writes them back
+(`mark_boards`, `clear_mark`). A build takes the
 lock at the end of each board's store and a run pass in its last statements. The deletion's drop
 takes no lock: its commit goes on to lock runs that a run pass key-shares while it waits
 for the lock. The delete instead asks the rule again under the lock once its purge

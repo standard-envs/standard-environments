@@ -34,6 +34,7 @@ from ge_api.services.benchmark_access import (
     launch_access,
     may_launch,
 )
+from ge_api.services.page_keys import close_benchmark_pages
 from ge_api.services.run_admission import run_readiness
 from ge_api.services.run_visibility import graded_counts
 from ge_api.services.task_access import is_published, public_benchmark
@@ -594,6 +595,7 @@ async def archive_custom_benchmark(
 
         await end_benchmark_campaigns(session, benchmark_id)
         await publication_changed(session)
+        await close_benchmark_pages(session, benchmark_id)
     await close_listing(session, benchmark_id)
     await session.flush()
     return benchmark

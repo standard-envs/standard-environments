@@ -254,31 +254,36 @@ test('streaming bodies stop at the byte limit and cancel without authorizing', a
 
 const pageId = '00000000-0000-4000-8000-0000000000aa';
 
-test('evidence requires its exact authorized page version and board', async () => {
+/** A stored page's key rows, matched to the viewer's stored keys through `analyze_page_keys` joined on *field*, with no alternative beside the match. */
+function requirePageKeys(ast: QueryAST, field: string, keys: string[] = KEYS): QueryAST {
+  const held = requireExists(ast, 'analyze_page_keys', [field], [field]);
+  requireScalar(held, 'key', 'IN', keys);
+  assert.equal(conjuncts(ast.where).some(condition => condition.type === 'or'), false, `${ast.table} opens by nothing else`);
+  return held;
+}
+
+test('evidence opens by the stored keys of its page version on its board, with no call to the endpoint', async () => {
   const part = JSON.stringify(['pageEvidence', pageId, taskId]);
-  const selection = {benchmarkId: taskId, groupId: null, partitionId: null};
-  const args = {page: selection, pageId, boardId: deniedId, part};
-  for (const [grantedPage, grantedBoard, allowed] of [
-    [pageId, deniedId, true], [taskId, deniedId, false], [pageId, taskId, false],
-  ] as const) {
-    const response = await handleRequest(request('leaderboards.evidence', args), 'https://api.example.test', async (_url, init) => {
-      assert.deepEqual(JSON.parse(String(init?.body)).pages, [{...selection, includeBoard: true}]);
-      return Response.json({user_id: 'verified-account', allowed: [], pages: [{...selection, page_id: grantedPage, board_id: grantedBoard}]});
-    });
-    assert.equal(response.status, 200);
-    const ast = (await response.json()).queries[0].ast;
-    requireScalar(ast, 'part', '=', part);
-    requireScalar(ast, 'board_id', 'IN', allowed ? [deniedId] : []);
-  }
+  const args = {page: {benchmarkId: taskId, groupId: null, partitionId: null}, pageId, boardId: deniedId, part};
+  const response = await handleRequest(request('leaderboards.evidence', args), 'https://api.example.test', noEndpoint);
+  assert.equal(response.status, 200);
+  const ast: QueryAST = (await response.json()).queries[0].ast;
+  assert.equal(ast.table, 'analyze_board_parts');
+  requireScalar(ast, 'board_id', '=', deniedId);
+  requireScalar(ast, 'part', '=', part);
+  requireScalar(requirePageKeys(ast, 'board_id'), 'page_id', '=', pageId);
 });
 
-test('an uppercase evidence board id matches the granted lowercase replica id', async () => {
+test('an evidence board and page version written in upper case match the lowercase replica ids', async () => {
   const board = '01234567-89ab-4cde-8fab-0123456789ab';
+  const version = 'abcdef00-0000-4000-8000-0000000000aa';
   const page = {benchmarkId: taskId, groupId: null, partitionId: null};
-  const part = JSON.stringify(['pageEvidence', pageId, taskId]);
-  const response = await handleRequest(request('leaderboards.evidence', {page, pageId, boardId: board.toUpperCase(), part}),
-    'https://api.example.test', async () => Response.json({user_id: 'verified-account', allowed: [], pages: [{...page, page_id: pageId, board_id: board}]}));
-  requireScalar((await response.json()).queries[0].ast, 'board_id', 'IN', [board]);
+  const part = JSON.stringify(['pageEvidence', version, taskId]);
+  const response = await handleRequest(request('leaderboards.evidence', {page, pageId: version.toUpperCase(), boardId: board.toUpperCase(), part}),
+    'https://api.example.test', noEndpoint);
+  const ast: QueryAST = (await response.json()).queries[0].ast;
+  requireScalar(ast, 'board_id', '=', board);
+  requireScalar(requirePageKeys(ast, 'board_id'), 'page_id', '=', version);
 });
 
 test('an evidence part cannot name another page version or a board document part', async () => {
@@ -290,67 +295,40 @@ test('an evidence part cannot name another page version or a board document part
   }
 });
 
-test('a granted evidence query cannot grant another query in the same batch', async () => {
+test('each evidence query of a batch is matched on its own page version', async () => {
   const page = {benchmarkId: taskId, groupId: null, partitionId: null};
-  const other = {benchmarkId: deniedId, groupId: null, partitionId: null};
-  const part = JSON.stringify(['pageEvidence', pageId, 'first']);
-  const otherPart = JSON.stringify(['pageEvidence', pageId, 'second']);
-  const body = ['transform', [
-    {id: 'a', name: 'leaderboards.evidence', args: [{page, pageId, boardId: taskId, part}]},
-    {id: 'b', name: 'leaderboards.evidence', args: [{page: other, pageId, boardId: taskId, part: otherPart}]},
-  ]];
+  const versions = [pageId, 'abcdef00-0000-4000-8000-0000000000bb'];
+  const body = ['transform', versions.map((version, i) => ({id: `q${i}`, name: 'leaderboards.evidence',
+    args: [{page, pageId: version, boardId: taskId, part: JSON.stringify(['pageEvidence', version, 'row'])}]}))];
   const input = new Request('http://localhost/query', {method: 'POST', headers: {Authorization: `Bearer ${TOKEN}`}, body: JSON.stringify(body)});
-  const response = await handleRequest(input, 'https://api.example.test', async () => Response.json({user_id: 'verified-account', allowed: [],
-    pages: [{...page, page_id: pageId, board_id: taskId}]}));
-  const result = await response.json();
-  requireScalar(result.queries[0].ast, 'board_id', 'IN', [taskId]);
-  requireScalar(result.queries[1].ast, 'board_id', 'IN', []);
+  const result = await (await handleRequest(input, 'https://api.example.test', noEndpoint)).json();
+  for (const [i, version] of versions.entries()) requireScalar(requirePageKeys(result.queries[i].ast, 'board_id'), 'page_id', '=', version);
 });
 
-/** The permission endpoint's answer for stored pages. */
-function pages(...allowed: {benchmarkId: string; groupId: string | null; partitionId: string | null; page_id: string}[]): typeof fetch {
-  return async () => Response.json({user_id: 'verified-account', allowed: [], pages: allowed});
-}
-
-test('leaderboard page is the one row the endpoint allowed, for any viewer', async () => {
-  const response = await handleRequest(request('leaderboards.page', {benchmarkId: taskId}), 'https://api.example.test', async (_url, init) => {
-    const body = JSON.parse(String(init?.body));
-    assert.deepEqual(body.pages, [{benchmarkId: taskId, groupId: null, partitionId: null}]);
-    assert.deepEqual(body.resources, []);
-    return Response.json({user_id: 'verified-account', allowed: [],
-      pages: [{benchmarkId: taskId, groupId: null, partitionId: null, page_id: pageId}]});
-  });
+test('a leaderboard page opens by its stored keys, for any viewer, with no call to the endpoint', async () => {
+  const response = await handleRequest(request('leaderboards.page', {benchmarkId: taskId}), 'https://api.example.test', noEndpoint);
   assert.equal(response.status, 200);
   const ast = (await response.json()).queries[0].ast;
   assert.equal(ast.table, 'analyze_group_stats');
   requireScalar(ast, 'benchmark_id', '=', taskId);
   requireScalar(ast, 'group_position', '=', 0);
   requireScalar(ast, 'is_default', '=', true);
-  requireScalar(ast, 'page_id', 'IN', [pageId]);
+  requirePageKeys(ast, 'page_id');
   assert.doesNotMatch(JSON.stringify(ast), /user_id|sync_read_grants|sync_authorization_epoch/);
 });
 
-test('a page selection written in upper case is answered by the lower-case page the endpoint allowed', async () => {
+test('a page selection has one key whatever case its ids were written in', () => {
   const upper = {benchmarkId: taskId.toUpperCase(), groupId: deniedId.toUpperCase(), partitionId: 'p'};
-  const response = await handleRequest(request('leaderboards.page', upper), 'https://api.example.test',
-    pages({benchmarkId: taskId, groupId: deniedId, partitionId: 'p', page_id: pageId}));
-  requireScalar((await response.json()).queries[0].ast, 'page_id', 'IN', [pageId]);
   assert.equal(pageKey(upper), pageKey({benchmarkId: taskId, groupId: deniedId, partitionId: 'p'}));
   assert.equal(pageKey({benchmarkId: taskId, groupId: null, partitionId: null}), JSON.stringify([taskId, null, null]));
 });
 
 test('a named group and partition filter the page instead of the position and default', async () => {
-  const response = await handleRequest(request('leaderboards.page', {benchmarkId: taskId, groupId: deniedId, partitionId: 'sha256:x'}), 'https://api.example.test', pages());
+  const response = await handleRequest(request('leaderboards.page', {benchmarkId: taskId, groupId: deniedId, partitionId: 'sha256:x'}), 'https://api.example.test', noEndpoint);
   const ast = (await response.json()).queries[0].ast;
   requireScalar(ast, 'group_id', '=', deniedId);
   requireScalar(ast, 'partition_id', '=', 'sha256:x');
-  requireScalar(ast, 'page_id', 'IN', []);
-});
-
-test('a page the endpoint did not allow, or one it answered for another selection, yields an empty filter', async () => {
-  const other = {benchmarkId: deniedId, groupId: null, partitionId: null, page_id: pageId};
-  const response = await handleRequest(request('leaderboards.page', {benchmarkId: taskId}), 'https://api.example.test', pages(other));
-  requireScalar((await response.json()).queries[0].ast, 'page_id', 'IN', []);
+  requirePageKeys(ast, 'page_id');
 });
 
 test('leaderboard work stays bounded before calling the permission endpoint', async () => {
@@ -485,18 +463,13 @@ test('issue rows take the endpoint\'s list, and a denied issue selects nothing',
 });
 
 for (const [query, owner, table] of [['leaderboards.modelPage', 'benchmark', 'analyze_model_stats'], ['leaderboards.datasetModelPage', 'dataset', 'analyze_dataset_model_stats']] as const) {
-  test(`${query} reads its owner kind's stored setup page under the endpoint's page allow list`, /** Allow the named setup's page, and nothing for another. */ async () => {
-    const response = await handleRequest(request(query, {settingsId: taskId}), 'https://api.example.test', async (_url, init) => {
-      assert.deepEqual(JSON.parse(String(init?.body)).pages, [{settingsId: taskId, owner}]);
-      return Response.json({user_id: 'verified-account', allowed: [], pages: [{settingsId: taskId, owner, page_id: pageId}]});
-    });
+  test(`${query} reads its ${owner} setup's stored page by the page's stored keys, with no call to the endpoint`, /** The setup's row in its owner kind's table, key-matched. */ async () => {
+    const response = await handleRequest(request(query, {settingsId: taskId}), 'https://api.example.test', noEndpoint);
+    assert.equal(response.status, 200);
     const ast: QueryAST = (await response.json()).queries[0].ast;
     assert.equal(ast.table, table);
     requireScalar(ast, 'settings_id', '=', taskId);
-    requireScalar(ast, 'page_id', 'IN', [pageId]);
-    const other = await handleRequest(request(query, {settingsId: taskId}), 'https://api.example.test',
-      async () => Response.json({user_id: 'verified-account', allowed: [], pages: [{settingsId: deniedId, owner, page_id: pageId}]}));
-    requireScalar((await other.json()).queries[0].ast, 'page_id', 'IN', []);
+    requirePageKeys(ast, 'page_id');
   });
 }
 
@@ -526,18 +499,14 @@ test('an own list opens only by the viewer\'s own key, whatever else the stored 
   requireScalar(requireExists(ast, 'run_group_keys', ['group_id'], ['group_id']), 'key', 'IN', [`user:${ACCOUNT}`]);
 });
 
-test('a dataset page is the one row the endpoint allowed, named by its dataset and group', async () => {
-  const response = await handleRequest(request('leaderboards.datasetPage', {datasetId: taskId, groupId: deniedId}), 'https://api.example.test', async (_url, init) => {
-    assert.deepEqual(JSON.parse(String(init?.body)).pages, [{datasetId: taskId, groupId: deniedId, partitionId: null}]);
-    return Response.json({user_id: 'verified-account', allowed: [],
-      pages: [{datasetId: taskId, groupId: deniedId, partitionId: null, page_id: pageId}]});
-  });
+test('a dataset page, named by its dataset and group, opens by its stored keys, with no call to the endpoint', async () => {
+  const response = await handleRequest(request('leaderboards.datasetPage', {datasetId: taskId, groupId: deniedId}), 'https://api.example.test', noEndpoint);
   assert.equal(response.status, 200);
   const ast = (await response.json()).queries[0].ast;
   assert.equal(ast.table, 'analyze_dataset_stats');
   requireScalar(ast, 'dataset_id', '=', taskId);
   requireScalar(ast, 'group_id', '=', deniedId);
-  requireScalar(ast, 'page_id', 'IN', [pageId]);
+  requirePageKeys(ast, 'page_id');
 });
 
 test('a dataset page without its group is refused before authorization', async () => {
@@ -568,11 +537,14 @@ async function runsAsts(asked: {name: string; args: unknown}[], keys: string[] =
   return {asts: (await response.json()).queries.map((query: {ast: RunAST}) => query.ast) as RunAST[]};
 }
 
+const KEY_TABLES = ['run_list_keys', 'run_group_keys', 'task_keys', 'trial_keys', 'analyze_board_keys', 'analyze_page_keys'];
+/** The test on `key` inside a key table's EXISTS, beside whatever else names its row (an evidence part's page version). */
+const keyTest = (condition: Predicate): Predicate | undefined => conjuncts(condition.related?.subquery.where).find(inner => inner.left?.name === 'key');
 /** A query's EXISTS conjuncts on the stored keys whose key test is *op*: `=` narrows to one key, `IN` opens to the viewer's. */
 const keyTests = (ast: QueryAST, op: string): Predicate[] => conjuncts(ast.where).filter(condition => condition.type === 'correlatedSubquery'
-  && ['run_list_keys', 'run_group_keys', 'task_keys', 'trial_keys', 'analyze_board_keys'].includes(condition.related?.subquery.table ?? '') && condition.related!.subquery.where?.op === op);
+  && KEY_TABLES.includes(condition.related?.subquery.table ?? '') && keyTest(condition)?.op === op);
 /** The key values a runs query requires one by one (dataset, benchmark, agent), each its own EXISTS on the keys. */
-const requiredKeys = (ast: QueryAST): unknown[] => keyTests(ast, '=').map(condition => condition.related!.subquery.where!.right?.value);
+const requiredKeys = (ast: QueryAST): unknown[] => keyTests(ast, '=').map(condition => keyTest(condition)!.right?.value);
 
 /** Require the one conjunct that opens a row: a stored key of its job among the viewer's, with no alternative beside it. */
 function requireOpenTo(ast: QueryAST, keys: string[]): void {
@@ -600,7 +572,10 @@ test('a runs query is open to the viewer\'s stored keys and nothing else', async
 /** The list is read for every transform, so a transform that kept an earlier one's keys would leave a revoked share readable. */
 test('a key taken from the stored list between two transforms is gone from the second, for every keyed query', async () => {
   const asked = [...everyRunsQuery, {name: 'jobs.viewport', args: {jobIds: [taskId]}}, ...everyGroupQuery, {name: 'tasks.display', args: {taskId}},
-    {name: 'trials.display', args: {trialId: taskId}}, {name: 'analyzeBoards.parts', args: {boardId: taskId}}, {name: 'viewer.generation', args: {}}];
+    {name: 'trials.display', args: {trialId: taskId}}, {name: 'analyzeBoards.parts', args: {boardId: taskId}}, {name: 'viewer.generation', args: {}},
+    {name: 'leaderboards.page', args: {benchmarkId}}, {name: 'leaderboards.datasetPage', args: {datasetId: taskId, groupId: deniedId}},
+    {name: 'leaderboards.modelPage', args: {settingsId: taskId}}, {name: 'leaderboards.datasetModelPage', args: {settingsId: taskId}},
+    {name: 'leaderboards.evidence', args: {page: {benchmarkId, groupId: null, partitionId: null}, pageId, boardId: taskId, part: JSON.stringify(['pageEvidence', pageId, 'row'])}}];
   assert.deepEqual(asked.map(query => query.name).sort(), Object.keys(KEYED_QUERIES).sort());
   // The own list opens by the viewer's own key alone, which no share moves; the viewer's counter row opens by no key.
   const expected = /** The keys each query opens to while the stored list is *held*. */ (held: string[]) =>
@@ -609,7 +584,7 @@ test('a key taken from the stored list between two transforms is gone from the s
   let stored = [...kept, `bench:${benchmarkId}`];
   const viewer = {secret: SECRET, held: /** The list as it is stored when a transform reads it. */ async () => stored};
   const opened = /** The keys each keyed query opens its rows to, in one transform. */ async () =>
-    (await runsAsts(asked, undefined, viewer)).asts.map(ast => keyTests(ast, 'IN').map(condition => condition.related!.subquery.where!.right?.value));
+    (await runsAsts(asked, undefined, viewer)).asts.map(ast => keyTests(ast, 'IN').map(condition => keyTest(condition)!.right?.value));
   assert.deepEqual(await opened(), expected(stored));
   stored = kept;
   assert.deepEqual(await opened(), expected(kept));

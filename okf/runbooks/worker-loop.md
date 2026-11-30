@@ -495,6 +495,9 @@ rewrite lock it makes every trial's stored keys the rule's (`trial_keys`, 2026-1
 write fails commits no ask, and each pass does the same for the trials of the runs it stores.
 The same start commit makes every stored Analyze board's keys the rule's (`store_board_keys`,
 2026-11-30), and a pass does so for each board covering a trial whose keys it changed.
+Each of those writes also makes the boards' stored leaderboard page keys the calculated
+ones (`analyze_page_keys`, 2026-11-30, STA-74), and the start commit does so for a stored
+page whose board holds no part.
 That ask and every pass, one with no asks too,
 record the build in `run_list_state` once no listed run is stale (`record_built_shape`), and
 REST's run lists check it before they read the rows. After a pass it waits for the next ask, and asks

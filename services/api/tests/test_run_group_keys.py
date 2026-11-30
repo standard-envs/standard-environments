@@ -517,12 +517,12 @@ async def test_a_failed_key_write_leaves_its_asks_for_the_next_key_write(
         """A summary recalculation that fails, so only the key pass keys the group."""
         raise RuntimeError("summary unavailable")
 
-    async def flaky(worker, group_ids) -> None:
+    async def flaky(worker, group_ids) -> set[UUID]:
         """A key write that fails while failures are left; below zero, every time."""
         if failures["left"]:
             failures["left"] -= 1
             raise RuntimeError("keys unavailable")
-        await store(worker, group_ids)
+        return await store(worker, group_ids)
 
     monkeypatch.setattr(summaries, "refresh_group", broken)
     monkeypatch.setattr(summaries, "store_group_keys", flaky)

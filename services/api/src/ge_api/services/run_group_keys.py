@@ -66,11 +66,11 @@ async def store_group_keys(
     group_ids: Collection[UUID] | None = None,
     *,
     created: bool = False,
-) -> None:
+) -> set[UUID]:
     """Make the stored keys of *group_ids*, every group when None, the calculated ones,
-    writing only rows that differ; *created* names groups this transaction made."""
+    *created* naming groups this transaction made; returns the groups it rewrote."""
     if group_ids is not None and not group_ids:
-        return
+        return set()
     # A launch's groups are unseen until its commit, so it takes no lock to hold through
     # its join; under the lock, each statement reads what earlier writers committed.
     if not created:
@@ -80,7 +80,7 @@ async def store_group_keys(
     # the table is empty only until worker start, and the launch's ask has the pass key
     # it (`test_a_launch_into_an_empty_key_table_leaves_its_group_for_the_pass`).
     elif not await session.scalar(sa.select(sa.exists(sa.select(RunGroupKey.key)))):
-        return
+        return set()
     want = group_keys().subquery("want")
 
     def named(column: Any) -> sa.ColumnElement[bool]:
@@ -89,15 +89,13 @@ async def store_group_keys(
             return sa.true()
         return column == sa.any_(uuid_array(group_ids))
 
-    await session.execute(
-        sa.delete(RunGroupKey).where(
-            named(RunGroupKey.group_id),
-            ~sa.exists().where(
-                want.c.group_id == RunGroupKey.group_id, want.c.key == RunGroupKey.key
-            ),
-        )
+    dropped = sa.delete(RunGroupKey).where(
+        named(RunGroupKey.group_id),
+        ~sa.exists().where(
+            want.c.group_id == RunGroupKey.group_id, want.c.key == RunGroupKey.key
+        ),
     )
-    await session.execute(
+    added = (
         insert(RunGroupKey)
         .from_select(
             ["group_id", "key"],
@@ -105,3 +103,7 @@ async def store_group_keys(
         )
         .on_conflict_do_nothing()
     )
+    moved: set[UUID] = set()
+    for write in (dropped, added):
+        moved.update(await session.scalars(write.returning(RunGroupKey.group_id)))
+    return moved

@@ -1,0 +1,63 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T08:15:17.160821Z"
+  kind: reread
+  status: pass
+  method: "Read the model-page, Standard-page, evidence, dataset-page and ROW_HOLD_MS paragraphs and the new Stored page keys section against services/api/src/ge_api/services/page_keys.py, board_keys.py, analyze_parts.py, run_group_summaries.py, benchmark_publishing.py, custom_benchmarks.py, stored_leaderboard.py (viewer_may_read_stored_page) and services/zero/src/schema.ts, queries.ts and handler.ts; ran services/api/tests/test_page_keys.py (23 tests) and broke each hook in turn with a 13-case mutation script, every case caught; ran the Zero handler, page-keys and publication tests (100 pass); the production figure comes from a read-only count on 2026-11-30."
+  details: "Those paragraphs now say the four page tables and evidence parts match stored keys in analyze_page_keys instead of asking the authorize endpoint, how each key is derived, which writes are locked and which are unlocked drops, and when a key arrives late. The rest of the note was not re-read against the code."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T08:15:18.061358Z"
+  kind: reread
+  status: pass
+  method: "Read the model-setup Zero paragraph, the dataset page paragraph and the page-key sentences of Delivery through Zero against board_keys.py (_store, _covering), analyze_parts.py (mark_boards, clear_mark) and page_keys.py; ran services/api/tests/test_page_keys.py (23 tests) and broke each hook in turn with a 13-case mutation script, every case caught."
+  details: "They now say a board key write also writes its pages' keys, that boards are also found through page_trial_ids, and that a definition mark drops page keys until clear_mark restores them. Only those passages were read against the code."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T08:15:18.962089Z"
+  kind: reread
+  status: pass
+  method: "Read the start-pass sentence on board keys against store_board_keys in board_keys.py and its caller in run_list_rows.py; ran test_worker_start_keys_a_page_whose_board_holds_no_part."
+  details: "The sentence now says the start commit and each pass also write page keys, and that start keys a stored page whose board holds no part. Only that sentence was read against the code."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T08:15:19.872629Z"
+  kind: reread
+  status: pass
+  method: "Read the group key pass sentences against store_group_keys in run_group_keys.py, _key in run_group_summaries.py and store_run_page_keys in page_keys.py; ran the two group-pass tests in test_page_keys.py and services/api/tests/test_run_group_keys.py."
+  details: "They now say store_group_keys returns the groups it rewrote, that _key hands them to store_run_page_keys, and the lock order (class 1527, then the board key lock, only when a benchmark is selected). Only those sentences were read against the code."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T08:15:20.774234Z"
+  kind: reread
+  status: pass
+  method: "Read the one sentence on Analyze boards and stored leaderboard pages against the keyed queries in services/zero/src/queries.ts and page_keys.py."
+  details: "The sentence now says stored pages and their evidence follow the stored key list (STA-74). The rest of the threat model was not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T08:15:21.671592Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph on unpublish and archive against set_published in benchmark_publishing.py, the archive path in custom_benchmarks.py and close_benchmark_pages in page_keys.py; ran test_closing_a_published_benchmark_takes_bench_open_in_its_commit for both actions."
+  details: "The paragraph says unpublish and the archive of a published benchmark drop bench:open from its pages in their own commit and that publish writes no page key itself. Only that paragraph was read against the code."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T08:15:22.585114Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/campaigns.md with rg for page key, page_keys, analyze_page_keys, sync/authorize, bench:open, close_benchmark_pages, set_published, unpublish and withdrawals; the hits describe ending campaigns on a close and the campaign lock two withdrawals take, neither of which this change alters."
+  details: "Named because it depends on analyze-board.md and zero-display-sync.md. The campaigns note was not read against the code."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T08:15:23.484411Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/skill2env-authoring.md with rg for page key, page_keys, bench:open, close_benchmark_pages, set_published, archive_custom_benchmark and unpublish; no hit."
+  details: "Named because custom_benchmarks.py changed (the archive of a published benchmark now drops bench:open from its pages). The note was not read against the code."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T08:15:24.398818Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/research/zero-comparison-2026-10-20.md with rg for page key, analyze_page_keys, allowedLeaderboardPages, leaderboards.page and sync/authorize; no hit."
+  details: "Named because it depends on zero-display-sync.md. A dated research note; it was not read against the code."

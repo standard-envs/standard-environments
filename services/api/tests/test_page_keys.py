@@ -1,0 +1,526 @@
+"""Each stored page's keys open it to no account `/sync/authorize` refused it."""
+
+import asyncio
+from collections.abc import Collection
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from test_analyze_board import _scored
+from test_analyze_board_public import _dataset, _group, _round
+from test_custom_benchmark_leaderboard import _launch
+from test_custom_benchmark_rounds_api import ADMIN, OWNER, STRANGER, _trial
+from test_leaderboard_model_lifetime import _setup
+
+from ge_api.db.tables import (
+    AnalyzeBoardKey,
+    AnalyzeBoardPart,
+    AnalyzeDatasetModelStats,
+    AnalyzeDatasetStats,
+    AnalyzeGroupStats,
+    AnalyzeModelStats,
+    AnalyzePageKey,
+    User,
+)
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+from ge_api.services import page_keys as keys
+from ge_api.services import sync_reads
+from ge_api.services.analyze_parts import (
+    DATA,
+    DEFINITION,
+    SCORE,
+    clear_mark,
+    mark_boards,
+    marks_of,
+)
+from ge_api.services.board_keys import (
+    drop_benchmark_board_keys,
+    store_benchmark_board_keys,
+    store_board_keys,
+    store_covering_board_keys,
+)
+from ge_api.services.run_group_keys import store_group_keys
+from ge_api.services.run_group_summaries import refresh_group
+from ge_api.services.run_visibility import EVIDENCE_KEY, OPEN_BENCHMARK_KEY
+from ge_api.services.task_keys import SIGNED_IN_KEY
+from ge_api.services.trial_keys import store_trial_keys
+from ge_api.testing import as_user, drain_group_asks, drain_score_queue, stored_setup
+
+#: A contributor, an operator and a second contributor, each with a stored list.
+VIEWERS = (OWNER, ADMIN, STRANGER)
+#: Each stored page table with the fields of the selection that names its row.
+_SELECTIONS = (
+    (AnalyzeGroupStats, sync_reads.PageSelection, {}),
+    (AnalyzeDatasetStats, sync_reads.DatasetPageSelection, {}),
+    (AnalyzeModelStats, sync_reads.ModelPageSelection, {"owner": "benchmark"}),
+    (AnalyzeDatasetModelStats, sync_reads.ModelPageSelection, {"owner": "dataset"}),
+)
+
+
+async def _stored(session: AsyncSession) -> dict[UUID, tuple[UUID, object]]:
+    """Every stored page by its id: its board and the selection that names it."""
+    pages: dict[UUID, tuple[UUID, object]] = {}
+    for table, selection, fixed in _SELECTIONS:
+        fields = [name for name in selection.model_fields if hasattr(table, name)]
+        rows = await session.execute(
+            sa.select(
+                table.page_id, table.board_id, *(getattr(table, f) for f in fields)
+            )
+            .where(table.page_id.is_not(None))
+            .execution_options(populate_existing=True)
+        )
+        for page_id, board_id, *values in rows:
+            named = dict(zip(fields, values, strict=True))
+            pages[page_id] = (board_id, selection(**named, **fixed))
+    return pages
+
+
+async def _key_runs(session: AsyncSession) -> None:
+    """Store every run group's and trial's keys, as the passes do after a launch."""
+    await store_group_keys(session)
+    await store_trial_keys(session)
+
+
+async def _built(session: AsyncSession) -> dict[UUID, tuple[UUID, object]]:
+    """The stored pages once every queued score is built and every run is keyed."""
+    await drain_score_queue(session)
+    await _key_runs(session)
+    pages = await _stored(session)
+    assert pages
+    return pages
+
+
+async def _carried(session: AsyncSession) -> set[tuple[UUID, str]]:
+    """Each calculated key of every stored page, as (page, key)."""
+    boards = {board for board, _selection in (await _stored(session)).values()}
+    return {(page, key) for _board, page, key in await keys.page_keys(session, boards)}
+
+
+async def _keyed(session: AsyncSession, user: str) -> set[UUID]:
+    """The stored pages carrying a key of *user*'s stored list, Zero's match."""
+    held = set(
+        await session.scalar(sa.select(User.permissions).where(User.user_id == user))
+    )
+    return {page for page, key in await _carried(session) if key in held}
+
+
+async def _ruled(session: AsyncSession, user: str) -> set[UUID]:
+    """The stored pages `/sync/authorize` grants *user*, asked one page at a time."""
+    granted: set[UUID] = set()
+    for _board, selection in (await _stored(session)).values():
+        body = sync_reads.SyncAuthorizationRequest(pages=[selection])
+        answer = await sync_reads.authorize(session, user, body)
+        granted |= {UUID(page["page_id"]) for page in (answer or {}).get("pages", ())}
+    return granted
+
+
+async def _share(session: AsyncSession, benchmark, user: str) -> None:
+    """Share *benchmark* with *user*, whose stored list its trigger rewrites."""
+    session.add(
+        CustomBenchmarkShare(
+            benchmark_id=benchmark.benchmark_id,
+            user_id=user,
+            can_edit=False,
+            granted_by=OWNER,
+        )
+    )
+    await session.flush()
+
+
+async def _publish(session: AsyncSession, benchmark) -> None:
+    """Publish *benchmark* as an operator's approval stores it."""
+    benchmark.visibility = "public"
+    benchmark.published_at, benchmark.published_by = datetime.now(UTC), ADMIN
+    await session.flush()
+
+
+async def test_a_private_benchmarks_page_opens_to_its_owner_sharees_and_operators(
+    session, users
+) -> None:
+    """The owner, an operator and, once shared with, a second contributor each match
+    a key exactly when the endpoint granted them the page."""
+    benchmark, _tasks, _group_row = await _scored(session)
+    pages = set(await _built(session))
+
+    assert await _keyed(session, OWNER) == pages
+    assert await _keyed(session, STRANGER) == set()
+    for user in VIEWERS:
+        assert await _keyed(session, user) == await _ruled(session, user)
+
+    # The share moves the sharee's stored list alone: no page key is written.
+    carried = await _carried(session)
+    await _share(session, benchmark, STRANGER)
+    assert await _carried(session) == carried
+    assert await _keyed(session, STRANGER) == pages
+    assert await _ruled(session, STRANGER) == pages
+
+
+async def test_a_published_benchmarks_page_opens_to_every_account(
+    session, users
+) -> None:
+    """Published, the page carries `bench:open`, the key every account that is not an
+    operator holds; archived, it does not."""
+    benchmark, _tasks, _group_row = await _scored(session)
+    await _publish(session, benchmark)
+    pages = set(await _built(session))
+
+    assert {key for _page, key in await _carried(session)} >= {OPEN_BENCHMARK_KEY}
+    for user in VIEWERS:
+        assert await _keyed(session, user) == pages == await _ruled(session, user)
+
+    benchmark.archived_at = datetime.now(UTC)
+    await session.flush()
+    await _key_runs(session)
+    assert OPEN_BENCHMARK_KEY not in {key for _page, key in await _carried(session)}
+    assert await _keyed(session, STRANGER) <= await _ruled(session, STRANGER)
+
+
+async def test_a_run_hidden_from_the_owner_leaves_the_page_to_the_owner_alone(
+    session, users
+) -> None:
+    """A sharee's owner-only run is one the owner's page cannot count, so while it
+    exists the page keeps its owner's key alone and nobody matches a wider one."""
+    benchmark, tasks, _group_row = await _scored(session)
+    await _share(session, benchmark, STRANGER)
+    pages = set(await _built(session))
+    assert await _keyed(session, STRANGER) == pages
+
+    hidden = await _launch(session, benchmark, tasks, tasks)
+    hidden.submitted_by, hidden.owner_only = STRANGER, True
+    await _trial(session, hidden, tasks[0], submitted_by=STRANGER)
+    await session.flush()
+    await _key_runs(session)
+
+    carried = await _carried(session)
+    assert {key for _page, key in carried} == {f"user:{OWNER}"}
+    for user in VIEWERS:
+        assert await _keyed(session, user) <= await _ruled(session, user)
+
+
+@pytest.mark.parametrize("why", [DEFINITION, DATA])
+async def test_only_a_definition_mark_takes_a_pages_keys(session, users, why) -> None:
+    """A page whose board's definition changed opens to nobody until its rebuild, as
+    the endpoint refused it; a data mark leaves the page with its readers."""
+    benchmark, _tasks, _group_row = await _scored(session)
+    pages = await _built(session)
+    boards = {board for board, _selection in pages.values()}
+
+    await mark_boards(session, boards, why)
+
+    served = set() if why == DEFINITION else set(pages)
+    assert await _keyed(session, OWNER) == served == await _ruled(session, OWNER)
+
+
+async def test_a_benchmark_being_deleted_opens_no_page(session, users) -> None:
+    """Once a benchmark's deletion starts its pages carry no key, the owner's too."""
+    benchmark, _tasks, _group_row = await _scored(session)
+    await _built(session)
+
+    benchmark.deletion_started_at = datetime.now(UTC)
+    await session.flush()
+
+    assert await _carried(session) == set()
+    assert await _ruled(session, OWNER) == set()
+
+
+async def test_a_deactivated_account_matches_no_page(session, users) -> None:
+    """An account that cannot sign in holds no key, so it matches no page, and its own
+    benchmark's page opens to no other reader while its owner sees none of its runs."""
+    benchmark, _tasks, _group_row = await _scored(session)
+    await _publish(session, benchmark)
+    pages = set(await _built(session))
+    assert await _keyed(session, STRANGER) == pages
+
+    owner = await session.get(User, OWNER)
+    owner.is_active = False
+    await session.flush()
+
+    assert await _keyed(session, OWNER) == set() == await _ruled(session, OWNER)
+    assert await _carried(session) == set()
+    assert await _ruled(session, STRANGER) == set()
+
+
+async def test_a_dataset_page_opens_by_its_groups_audience(session, users) -> None:
+    """A public group's page carries the signed-in and operator keys, a custom
+    group's its creator's key alone, each as the endpoint granted it."""
+    dataset, members, _families = await _dataset(session)
+    public = await _group(session, dataset, members)
+    custom = await _group(session, dataset, members, kind="custom", creator=ADMIN)
+    await _round(session, members)
+    pages = await _built(session)
+    by_group = {selection.group_id: page for page, (_b, selection) in pages.items()}
+    open_page, own_page = by_group[public], by_group[custom]
+
+    carried = await _carried(session)
+    assert {key for page, key in carried if page == open_page} == {
+        SIGNED_IN_KEY,
+        EVIDENCE_KEY,
+    }
+    assert {key for page, key in carried if page == own_page} == {f"user:{ADMIN}"}
+    for user in VIEWERS:
+        assert await _keyed(session, user) == await _ruled(session, user)
+    assert await _keyed(session, STRANGER) == {open_page}
+
+
+@pytest.mark.parametrize("audience", ["benchmark", "public", "custom"])
+async def test_a_model_setups_page_opens_as_the_endpoint_granted_it(
+    session, users, audience
+) -> None:
+    """A benchmark setup's page opens to its owner, sharees and operators, a public
+    dataset setup's to every account, and a personal one's to its creator alone."""
+    actor, context = await _setup(session, audience, evidence=audience != "custom")
+    await _built(session)
+    page = (await stored_setup(session, context.row)).page_id
+    own = f"user:{OWNER if audience == 'benchmark' else actor.user_id}"
+    wider = {
+        "benchmark": {f"bench:{context.row.custom_benchmark_id}", EVIDENCE_KEY},
+        "public": {SIGNED_IN_KEY, EVIDENCE_KEY},
+        "custom": set(),
+    }[audience]
+
+    carried = {key for carrier, key in await _carried(session) if carrier == page}
+    assert carried == ({own} | wider if audience != "public" else wider)
+    for user in (*VIEWERS, actor.user_id):
+        assert await _keyed(session, user) == await _ruled(session, user)
+    assert page in await _keyed(session, actor.user_id)
+
+
+async def _written(
+    session: AsyncSession, board_ids: Collection[UUID]
+) -> set[tuple[UUID, UUID, str]]:
+    """Every stored page key of *board_ids*."""
+    rows = await session.execute(
+        sa.select(
+            AnalyzePageKey.board_id, AnalyzePageKey.page_id, AnalyzePageKey.key
+        ).where(AnalyzePageKey.board_id.in_(board_ids))
+    )
+    return set(rows.tuples())
+
+
+async def test_storing_writes_the_calculated_keys_and_drops_an_old_page_version(
+    session, users
+) -> None:
+    """A store leaves exactly the calculated rows: a key of a page version the row no
+    longer holds goes, and a key the page lost goes with it."""
+    benchmark, _tasks, _group_row = await _scored(session)
+    pages = await _built(session)
+    boards = {board for board, _selection in pages.values()}
+    board = next(iter(boards))
+    old = UUID(int=7)
+    session.add_all(
+        [
+            AnalyzePageKey(board_id=board, page_id=old, key=f"user:{OWNER}"),
+            AnalyzePageKey(board_id=board, page_id=next(iter(pages)), key="bench:gone"),
+        ]
+    )
+    await session.flush()
+
+    await keys.store_page_keys(session, boards)
+
+    want = await keys.page_keys(session, boards)
+    assert want
+    assert await _written(session, boards) == want
+
+
+async def _keyed_boards(session: AsyncSession) -> set[UUID]:
+    """The boards of the stored pages, built, keyed and holding their stored keys."""
+    boards = {board for board, _selection in (await _built(session)).values()}
+    await store_board_keys(session, boards)
+    assert await _written(session, boards)
+    return boards
+
+
+def _held(written: set[tuple[UUID, UUID, str]]) -> set[str]:
+    """The keys among stored page key rows."""
+    return {key for _board, _page, key in written}
+
+
+async def test_a_board_key_write_stores_its_pages_keys(session, users) -> None:
+    """A build stores a page before its runs are keyed, so the page takes its keys from
+    the next write that asks the rule for its board."""
+    await _scored(session)
+    boards = {board for board, _selection in (await _built(session)).values()}
+
+    await store_board_keys(session, boards)
+
+    want = await keys.page_keys(session, boards)
+    assert want
+    assert await _written(session, boards) == want
+
+
+async def test_worker_start_keys_a_page_whose_board_holds_no_part(
+    session, users
+) -> None:
+    """A page stored with no board document has no part and no board key, and worker
+    start still writes its keys."""
+    await _scored(session)
+    boards = await _keyed_boards(session)
+    for table in (AnalyzeBoardPart, AnalyzeBoardKey, AnalyzePageKey):
+        await session.execute(sa.delete(table).where(table.board_id.in_(boards)))
+
+    await store_board_keys(session)
+
+    want = await keys.page_keys(session, boards)
+    assert want
+    assert await _written(session, boards) == want
+
+
+async def test_a_trial_only_a_pages_evidence_carries_has_the_page_asked(
+    session, users
+) -> None:
+    """A page's evidence carries samples its board does not count; when such a trial's
+    keys change, the pass that names the trial keys the page again."""
+    await _scored(session)
+    boards = await _keyed_boards(session)
+    row = await session.scalar(
+        sa.select(AnalyzeGroupStats).where(AnalyzeGroupStats.board_id.in_(boards))
+    )
+    uncounted = row.page_trial_ids[0]
+    row.trial_ids = [trial for trial in row.trial_ids if trial != uncounted]
+    await session.flush()
+    await session.execute(sa.delete(AnalyzePageKey))
+
+    await store_covering_board_keys(session, [uncounted])
+
+    want = await keys.page_keys(session, {row.board_id})
+    assert want
+    assert await _written(session, {row.board_id}) == want
+
+
+async def test_a_group_pass_that_moves_a_runs_keys_keys_its_benchmarks_pages(
+    session, users
+) -> None:
+    """Publishing asks for the benchmark's runs; the pass that gives them `bench:open`
+    gives it to the pages that read them, in the same commit."""
+    benchmark, _tasks, _group_row = await _scored(session)
+    boards = await _keyed_boards(session)
+    assert OPEN_BENCHMARK_KEY not in _held(await _written(session, boards))
+
+    await _publish(session, benchmark)
+    await store_trial_keys(session)
+    await drain_group_asks(session)
+
+    written = await _written(session, boards)
+    assert OPEN_BENCHMARK_KEY in _held(written)
+    assert written == await keys.page_keys(session, boards)
+
+
+async def test_a_pass_over_a_run_its_owner_cannot_see_narrows_the_page(
+    session, users
+) -> None:
+    """A launch writes its group's keys in its own commit, so the pass after it moves
+    none; a run hidden from the owner still takes the page back to the owner alone."""
+    benchmark, tasks, _group_row = await _scored(session)
+    await _share(session, benchmark, STRANGER)
+    boards = await _keyed_boards(session)
+    assert f"bench:{benchmark.benchmark_id}" in _held(await _written(session, boards))
+
+    hidden = await _launch(session, benchmark, tasks, tasks)
+    hidden.submitted_by, hidden.owner_only = STRANGER, True
+    await session.flush()
+    await store_group_keys(session, [hidden.group_id], created=True)
+    assert await store_group_keys(session, [hidden.group_id]) == set()
+    assert await refresh_group(session, hidden.group_id)
+
+    assert _held(await _written(session, boards)) == {f"user:{OWNER}"}
+
+
+async def test_a_definition_mark_drops_the_stored_keys_until_its_mark_clears(
+    session, users
+) -> None:
+    """A data mark leaves the stored keys; a definition mark drops them in its commit,
+    and the clear its rebuild makes once the new page is stored restores them."""
+    await _scored(session)
+    boards = await _keyed_boards(session)
+    before = await _written(session, boards)
+
+    await mark_boards(session, boards, DATA)
+    assert await _written(session, boards) == before
+    await mark_boards(session, boards, DEFINITION)
+    assert await _written(session, boards) == set()
+
+    for board, (digest, _why) in (await marks_of(session, sorted(boards))).items():
+        assert await clear_mark(session, board, digest)
+    assert await _written(session, boards) == before
+
+
+async def test_a_definition_mark_turned_into_a_score_mark_restores_the_keys(
+    session, users
+) -> None:
+    """Scores gathered under a definition mark outlive it as a score mark, which holds
+    no key off the page: the clear that turns the mark keys the page again."""
+    await _scored(session)
+    boards = await _keyed_boards(session)
+    before = await _written(session, boards)
+    await mark_boards(session, boards, DEFINITION)
+    await mark_boards(session, boards, SCORE, [("org", "task", ["digest"])])
+    assert await _written(session, boards) == set()
+
+    for board, (digest, _why) in (await marks_of(session, sorted(boards))).items():
+        assert not await clear_mark(session, board, digest)
+
+    assert await _written(session, boards) == before
+
+
+@pytest.mark.parametrize("action", ["unpublish", "archive"])
+async def test_closing_a_published_benchmark_takes_bench_open_in_its_commit(
+    client, session, users, action
+) -> None:
+    """Unpublished or archived, a benchmark's pages lose `bench:open` with the change,
+    before any pass; its owner's key stays, so the owner's page does not blank."""
+    benchmark, _tasks, _group_row = await _scored(session)
+    await _publish(session, benchmark)
+    boards = await _keyed_boards(session)
+    assert OPEN_BENCHMARK_KEY in _held(await _written(session, boards))
+
+    path = f"/custom-benchmarks/{benchmark.benchmark_id}/{action}"
+    closed = await client.post(path, headers=as_user(ADMIN))
+
+    assert closed.status_code == 200, closed.text
+    held = _held(await _written(session, boards))
+    assert OPEN_BENCHMARK_KEY not in held
+    assert f"user:{OWNER}" in held
+
+
+async def test_starting_a_benchmarks_deletion_drops_its_pages_keys(
+    session, users
+) -> None:
+    """A deletion's start drops the page keys with the board keys, and the write that
+    follows its commit stores none while the benchmark is being deleted."""
+    benchmark, _tasks, _group_row = await _scored(session)
+    boards = await _keyed_boards(session)
+
+    await drop_benchmark_board_keys(session, benchmark.benchmark_id)
+    assert await _written(session, boards) == set()
+
+    benchmark.deletion_started_at = datetime.now(UTC)
+    await session.flush()
+    await store_benchmark_board_keys(session, benchmark.benchmark_id)
+    assert await _written(session, boards) == set()
+
+
+async def test_an_unlocked_drop_leaves_a_row_another_write_holds(
+    isolated_engine,
+) -> None:
+    """The drop a definition mark makes takes no key lock, so it must not wait for a
+    row a locked write holds: it drops the free rows and leaves that one."""
+    plain = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    board, page = uuid4(), uuid4()
+    async with plain() as seed, seed.begin():
+        seed.add_all(
+            AnalyzePageKey(board_id=board, page_id=page, key=key)
+            for key in ("user:held", "user:free")
+        )
+    async with plain() as holder, holder.begin():
+        await holder.execute(
+            sa.select(AnalyzePageKey.key)
+            .where(AnalyzePageKey.board_id == board, AnalyzePageKey.key == "user:held")
+            .with_for_update()
+        )
+        async with plain() as dropper, dropper.begin():
+            await asyncio.wait_for(keys.drop_page_keys(dropper, [board]), 30)
+
+    async with plain() as check:
+        assert await _written(check, [board]) == {(board, page, "user:held")}

@@ -167,9 +167,9 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   const restEnabled = !!settingsId && !noPage && !live.page && live.fallbackReady;
   const restQuery = useBenchmarkQuery({
     queryKey: restKey,
-    // Review (#1382, a pre-save Zero row kept after a save): a definition mark empties
-    // `allowed_setup_page_ids` (`serves_stored_page`), and Zero re-asks every 5 s, so the old row
-    // leaves in about 4 s (zero-display-sync.md) and this REST read answers live, as Standard's does.
+    // Review (#1382, a pre-save Zero row kept after a save): the save's definition mark drops the page's
+    // stored keys in its own commit (`mark_boards`), so Zero takes the old row away at that write
+    // (zero-display-sync.md) and this REST read answers live, as Standard's does.
     // A disabled Zero read reports `fallbackReady`, so the setup is checked first: with none there is no page to read.
     enabled: restEnabled,
     ...(keepComparisonFocus ? {} : { refetchOnWindowFocus: false }),

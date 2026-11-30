@@ -59,6 +59,10 @@ const analyzeBoardParts = table('analyzeBoardParts').from('analyze_board_parts')
 const analyzeBoardKeys = table('analyzeBoardKeys').from('analyze_board_keys').columns({
   boardId: string().from('board_id'), key: string(),
 }).primaryKey('boardId', 'key');
+// The keys a stored leaderboard page and its evidence are read through, by the page version they open (`page_keys.py`).
+const analyzePageKeys = table('analyzePageKeys').from('analyze_page_keys').columns({
+  boardId: string().from('board_id'), pageId: string().from('page_id'), key: string(),
+}).primaryKey('boardId', 'pageId', 'key');
 // Named columns only: a board shows no user id, no join key, no group and no setup document.
 const campaigns = table('campaigns').columns({
   campaignId: string().from('campaign_id'), datasetId: string().from('dataset_id').optional(),
@@ -134,8 +138,22 @@ const trialDisplayRelations = relationships(trialDisplay, /** A trial's display 
 const taskDisplayRelations = relationships(taskDisplay, /** A task's display row is read through its task's keys. */ ({many}) => ({
   keys: many({sourceField: ['taskId'], destField: ['taskId'], destSchema: taskKeys}),
 }));
-const analyzeBoardPartRelations = relationships(analyzeBoardParts, /** A board's parts are read through its board's keys. */ ({many}) => ({
+const analyzeBoardPartRelations = relationships(analyzeBoardParts, /** A board's parts are read through its board's keys, a page's evidence through its page's. */ ({many}) => ({
   keys: many({sourceField: ['boardId'], destField: ['boardId'], destSchema: analyzeBoardKeys}),
+  pageKeys: many({sourceField: ['boardId'], destField: ['boardId'], destSchema: analyzePageKeys}),
+}));
+// A stored page is read through the keys of its page version, whichever of the four tables stores it; one declaration each keeps Zero's types.
+const leaderboardPageRelations = relationships(leaderboardPages, /** A Standard page's keys: the rows that share its page id. */ ({many}) => ({
+  keys: many({sourceField: ['pageId'], destField: ['pageId'], destSchema: analyzePageKeys}),
+}));
+const datasetLeaderboardPageRelations = relationships(datasetLeaderboardPages, /** A dataset group page's keys. */ ({many}) => ({
+  keys: many({sourceField: ['pageId'], destField: ['pageId'], destSchema: analyzePageKeys}),
+}));
+const modelLeaderboardPageRelations = relationships(modelLeaderboardPages, /** A benchmark model setup page's keys. */ ({many}) => ({
+  keys: many({sourceField: ['pageId'], destField: ['pageId'], destSchema: analyzePageKeys}),
+}));
+const datasetModelLeaderboardPageRelations = relationships(datasetModelLeaderboardPages, /** A dataset model setup page's keys. */ ({many}) => ({
+  keys: many({sourceField: ['pageId'], destField: ['pageId'], destSchema: analyzePageKeys}),
 }));
 const runListRelations = relationships(runList, /** A run's keys: the `runListKeys` rows that share its job id. */ ({many}) => ({
   keys: many({sourceField: ['jobId'], destField: ['jobId'], destSchema: runListKeys}),
@@ -154,11 +172,11 @@ const runGroupReviewEventRelations = relationships(runGroupReviewEvents, /** A r
   keys: many({sourceField: ['groupId'], destField: ['groupId'], destSchema: runGroupKeys}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, taskDisplay, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analysisFiles, analyzeBoardParts, analyzeBoardKeys, campaigns, campaignTasks, improvementIssues, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
-  relationships: [taskDisplayRelations, trialDisplayRelations, analyzeBoardPartRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations]});
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, taskDisplay, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analysisFiles, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, improvementIssues, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
+  relationships: [taskDisplayRelations, trialDisplayRelations, analyzeBoardPartRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations]});
 export type Schema = typeof schema;
 /** `keys` is the viewer's stored permission list (`users.permissions`); the `allowed` lists are the permission endpoint's answer. */
-export type SyncContext = {userId: string; keys?: string[]; allowedIssues?: string[]; allowedLeaderboardPages?: string[]; allowedEvidence?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedCampaigns?: string[]};
+export type SyncContext = {userId: string; keys?: string[]; allowedIssues?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedCampaigns?: string[]};
 export const zql = createBuilder(schema);
 
 declare module '@rocicorp/zero' {

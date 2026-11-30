@@ -23,7 +23,7 @@ const authorizationFields = {includeBoard: z.boolean().optional()};
 export const authorizationPageSelection = z.union([leaderboardPageArgs.extend(authorizationFields),
   datasetPageArgs.extend(authorizationFields), modelSelection.extend(authorizationFields)]);
 const PAGE_EVIDENCE = 'pageEvidence';
-/** One row's evidence, named by the page version and its authorized board. */
+/** One row's evidence, named by its board and the page version; `page` is what the reader's REST read names, and no key match reads it. */
 export const evidenceArgs = z.object({page: pageSelection, pageId: z.uuid(), boardId: z.uuid(), part: z.string()}).strict()
   .refine(({pageId, part}) => {
     try {
@@ -32,12 +32,6 @@ export const evidenceArgs = z.object({page: pageSelection, pageId: z.uuid(), boa
         && fields[1] === pageId.toLowerCase() && typeof fields[2] === 'string';
     } catch {return false;}
   });
-/** Each page query: the arguments naming its page, and for a model page the owner kind whose table stores it. */
-export const PAGE_QUERIES: Record<string, {args: typeof leaderboardPageArgs | typeof datasetPageArgs | typeof modelPageArgs; owner?: 'benchmark' | 'dataset'} | {args: typeof evidenceArgs; evidence: true}> = {
-  'leaderboards.page': {args: leaderboardPageArgs}, 'leaderboards.datasetPage': {args: datasetPageArgs},
-  'leaderboards.modelPage': {args: modelPageArgs, owner: 'benchmark'}, 'leaderboards.datasetModelPage': {args: modelPageArgs, owner: 'dataset'},
-  'leaderboards.evidence': {args: evidenceArgs, evidence: true},
-};
 type StandardSelection = {benchmarkId: string; groupId: string | null; partitionId: string | null};
 type DatasetSelection = {datasetId: string; groupId: string; partitionId: string | null};
 type ModelSelection = {settingsId: string; owner: 'benchmark' | 'dataset'};
@@ -94,7 +88,8 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'runs.list': runListArgs, 'runs.active': runActiveArgs, 'runs.byIds': runByIdsArgs, 'jobs.viewport': jobViewportArgs,
   'runGroups.reviewEvents': groupArgs, 'runGroups.forSource': groupListArgs, 'runGroups.idsForSource': groupListArgs,
   'runGroups.ownForSource': groupListArgs, 'tasks.display': taskId, 'trials.display': trialDisplayArgs, 'viewer.generation': viewerArgs,
-  'analyzeBoards.parts': boardArgs,
+  'analyzeBoards.parts': boardArgs, 'leaderboards.page': leaderboardPageArgs, 'leaderboards.datasetPage': datasetPageArgs,
+  'leaderboards.modelPage': modelPageArgs, 'leaderboards.datasetModelPage': modelPageArgs, 'leaderboards.evidence': evidenceArgs,
 };
 // Review finding (RUN_WINDOW is a cap with no incident) does not hold: a page size refuses nothing, and every later page starts after its cursor row.
 // `GET /runs` pages with `limit` the same way: default 50 and no server maximum (routers/runs.py); the Runs table asks for 50 (PAGE_SIZE in
@@ -193,37 +188,38 @@ export const queries = defineQueries({
       .where('issueId', 'IN', args.issueIds).where('issueId', 'IN', ctx.allowedIssues ?? args.issueIds).limit(100)),
   },
   leaderboards: {
-    // The part is readable only for the page version and board the endpoint granted.
-    evidence: defineQuery(evidenceArgs, /** Match the grant and replica's lowercase board id. */ ({args, ctx}) => {
-      const board = args.boardId.toLowerCase();
-      // The handler always supplies grants; an absent list is a local replica containing only server-synced rows.
-      const allowed = !ctx.allowedEvidence || ctx.allowedEvidence.includes(JSON.stringify([board, args.part]));
-      return zql.analyzeBoardParts.where('part', args.part).where('boardId', 'IN', allowed ? [board] : []);
+    // A stored page and its evidence are read through the keys of its page version (`page_keys.py`), whichever viewer asks;
+    // a client has no keys and keeps what the server synced. A page whose version holds none of the viewer's keys is read over REST.
+    evidence: defineQuery(evidenceArgs, /** One row's evidence, when its board's page version holds one of the viewer's keys. */ ({args, ctx}) => {
+      const keys = ctx.keys;
+      const rows = zql.analyzeBoardParts.where('boardId', args.boardId.toLowerCase()).where('part', args.part);
+      return keys ? rows.whereExists('pageKeys', /** A key of that page version the viewer holds. */
+        held => held.where('pageId', args.pageId.toLowerCase()).where('key', 'IN', keys)) : rows;
     }),
-    // One stored page, shared by every viewer the endpoint allowed it to; a viewer's order and offset apply in the client.
-    // A benchmark's and a dataset's model setup page, under Standard's allow list; one query each, as each reads its own table.
-    modelPage: defineQuery(modelPageArgs, /** A benchmark setup's stored page, when the allow list grants it. */ ({args, ctx}) => {
+    // A benchmark's and a dataset's model setup page; one query each, as each reads its own table. A viewer's order and offset apply in the client.
+    modelPage: defineQuery(modelPageArgs, /** A benchmark setup's stored page, when it holds one of the viewer's keys. */ ({args, ctx}) => {
+      const keys = ctx.keys;
       const page = zql.modelLeaderboardPages.where('settingsId', args.settingsId);
-      return (ctx.allowedLeaderboardPages ? page.where('pageId', 'IN', ctx.allowedLeaderboardPages) : page).one();
+      return (keys ? page.whereExists('keys', /** One of the viewer's keys. */ held => held.where('key', 'IN', keys)) : page).one();
     }),
-    datasetModelPage: defineQuery(modelPageArgs, /** A dataset setup's stored page, when the allow list grants it. */ ({args, ctx}) => {
+    datasetModelPage: defineQuery(modelPageArgs, /** A dataset setup's stored page, when it holds one of the viewer's keys. */ ({args, ctx}) => {
+      const keys = ctx.keys;
       const page = zql.datasetModelLeaderboardPages.where('settingsId', args.settingsId);
-      return (ctx.allowedLeaderboardPages ? page.where('pageId', 'IN', ctx.allowedLeaderboardPages) : page).one();
+      return (keys ? page.whereExists('keys', /** One of the viewer's keys. */ held => held.where('key', 'IN', keys)) : page).one();
     }),
     // A dataset group's stored page, one partition per group; null names the group's only one.
-    datasetPage: defineQuery(datasetPageArgs, /** A dataset group's stored page, when the allow list grants it. */ ({args, ctx}) => {
+    datasetPage: defineQuery(datasetPageArgs, /** A dataset group's stored page, when it holds one of the viewer's keys. */ ({args, ctx}) => {
+      const keys = ctx.keys;
       const group = zql.datasetLeaderboardPages.where('datasetId', args.datasetId).where('groupId', args.groupId);
       const page = args.partitionId === null ? group : group.where('partitionId', args.partitionId);
-      return (ctx.allowedLeaderboardPages ? page.where('pageId', 'IN', ctx.allowedLeaderboardPages) : page).one();
+      return (keys ? page.whereExists('keys', /** One of the viewer's keys. */ held => held.where('key', 'IN', keys)) : page).one();
     }),
-    page: defineQuery(leaderboardPageArgs, ({args, ctx}) => {
+    page: defineQuery(leaderboardPageArgs, /** A benchmark group's stored page, when it holds one of the viewer's keys. */ ({args, ctx}) => {
+      const keys = ctx.keys;
       const page = zql.leaderboardPages.where('benchmarkId', args.benchmarkId)
         .where(({cmp}) => args.groupId === null ? cmp('groupPosition', 0) : cmp('groupId', args.groupId))
         .where(({cmp}) => args.partitionId === null ? cmp('isDefault', true) : cmp('partitionId', args.partitionId));
-      // A client evaluates without the server's list; the server always passes it, empty when nothing is allowed.
-      // Review finding (PR 1260, fail closed while /sync/authorize is down) stands as decided: Zero keeps what a
-      // viewer was already allowed during an outage (PR rules box, approved 2026-10-28).
-      return (ctx.allowedLeaderboardPages ? page.where('pageId', 'IN', ctx.allowedLeaderboardPages) : page).one();
+      return (keys ? page.whereExists('keys', /** One of the viewer's keys. */ held => held.where('key', 'IN', keys)) : page).one();
     }),
   },
   tasks: {

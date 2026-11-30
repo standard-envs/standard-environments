@@ -169,6 +169,16 @@ class AnalyzeBoardKey(Base):
     key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
 
 
+class AnalyzePageKey(Base):
+    """One key a stored leaderboard page carries, by its board and page version; an
+    account reads the page and its evidence when its stored list holds one."""
+
+    __tablename__ = "analyze_page_keys"
+    board_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    page_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+
+
 class AnalyzeBoardConfig(Base):
     """One configuration (or model group) of a stored board: the digests it admits and
     its own round state. Rows go with the board row, by the trigger that drops parts."""
