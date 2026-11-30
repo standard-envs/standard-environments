@@ -283,15 +283,26 @@ def test_with_no_gateway_apply_on_record_the_answer_is_empty(
     assert done.stdout == ""
 
 
-def test_a_failed_attempt_git_does_not_know_stops_the_decision(repo: Path) -> None:
-    """Review finding 2026-11-30: an unknown commit (git exit 128) read as "not an
-    ancestor", so the retry was skipped and the decision fell through to the diff."""
+def test_a_failed_attempt_git_cannot_place_is_retried_with_the_head(repo: Path) -> None:
+    """Review findings 2026-11-30: an unknown commit read as "not an ancestor" skipped
+    the retry, and stopping on it instead failed every later Deploy on that record."""
     mod = _load()
     base = _git(repo, "rev-parse", "HEAD")
     head = _commit(repo, "services/api/src/ge_api/main.py")
 
+    assert mod.gateway_decision(base, head, failed="f" * 40, cwd=repo) == (
+        True,
+        f"the newest gateway apply attempt, at {'f' * 40}, did not succeed",
+    )
+
+
+def test_a_head_git_cannot_place_stops_the_decision(repo: Path) -> None:
+    """Only the failed record's commit may be unknown; an unknown head is an error."""
+    mod = _load()
+    failed = _commit(repo, "infra/litellm/config.yaml")
+
     with pytest.raises(subprocess.CalledProcessError):
-        mod.gateway_decision(base, head, failed="f" * 40, cwd=repo)
+        mod.gateway_decision("", "e" * 40, failed=failed, cwd=repo)
 
 
 def test_the_whole_root_plan_shows_its_own_failure() -> None:
@@ -314,12 +325,39 @@ def test_the_gateway_job_runs_this_revisions_helpers_on_the_commits_inputs() -> 
 
     assert "ref" not in checkout["with"]
     assert "TF_ROOT" not in job["env"]
-    assert 'git archive "$COMMIT" infra/litellm' in inputs["run"]
-    assert 'TF_ROOT=$RUNNER_TEMP/target/infra/litellm/gcp' in inputs["run"]
     assert inputs["if"] == "steps.decide.outputs.gateway == 'true'"
     assert steps.index(inputs) < next(
         i for i, s in enumerate(steps) if s.get("id") == "plan"
     )
+
+
+def test_the_inputs_step_plans_the_commits_own_gateway_tree(
+    repo: Path, tmp_path: Path
+) -> None:
+    """Review finding 2026-11-30: run the step itself, so Terraform reads the merge's
+    infra/litellm/ files, not the checkout's, and nothing outside that tree."""
+    target = _commit(repo, "infra/litellm/gcp/main.tf", "services/api/app.py")
+    _commit(repo, "infra/litellm/gcp/main.tf", "infra/litellm/gcp/later.tf")
+    (repo / "infra/litellm/gcp/main.tf").write_text("working tree\n")
+    step = next(
+        s for s in _workflow()["jobs"]["gateway"]["steps"] if s.get("id") == "inputs"
+    )
+    temp, env_file = tmp_path / "runner", tmp_path / "github_env"
+    temp.mkdir()
+    env = {**os.environ, "COMMIT": target, "RUNNER_TEMP": str(temp)}
+
+    subprocess.run(
+        ["bash", "-c", step["run"]],
+        cwd=repo,
+        env={**env, "GITHUB_ENV": str(env_file)},
+        check=True,
+    )
+
+    root = Path(env_file.read_text().strip().removeprefix("TF_ROOT="))
+    assert root == temp / "target/infra/litellm/gcp"
+    assert sorted(p.name for p in root.iterdir()) == ["main.tf"]
+    assert (root / "main.tf").read_text() == "infra/litellm/gcp/main.tf\n"
+    assert not (temp / "target/services").exists()
 
 
 GATEWAY_TF = ROOT / "infra" / "litellm" / "gcp" / "main.tf"

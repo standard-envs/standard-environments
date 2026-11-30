@@ -75,3 +75,24 @@
   status: pass
   method: "Reread the two sentences naming ge_worker.call_record_backfill against the module at this branch's head; the rest of the note was not re-read."
   details: "Attestation only: nothing this note says about the backfill changed."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/gateway-callback-followup"
+  at: "2026-11-30T23:29:23.283946Z"
+  kind: reread
+  status: pass
+  method: "Reread the Backfill paragraph against call_record_backfill's per-batch link_trials at this branch's head; the rest of the note was not re-read."
+  details: "Adds when to run --apply: a filled row is not scanned again, so calls whose trial lands later stay unlinked."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/gateway-callback-followup"
+  at: "2026-11-30T23:29:24.484105Z"
+  kind: reread
+  status: pass
+  method: "Reread section 1's failed-attempt sentences against deploy_decide.gateway_decision at this branch's head; the rest of the note was not re-read."
+  details: "A failed commit git cannot place is retried with the merge's commit; any other git error stops the decision."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/gateway-callback-followup"
+  at: "2026-11-30T23:29:25.691678Z"
+  kind: reread
+  status: pass
+  method: "Reread the release-healer paragraph against release_healer.gateway_owes at this branch's head; the rest of the note was not re-read."
+  details: "A failed gateway read now counts as not owing, so a blip never re-releases a live tip."

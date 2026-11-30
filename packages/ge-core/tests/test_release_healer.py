@@ -629,19 +629,20 @@ def test_a_live_tip_the_gateway_has_not_applied_is_dispatched_after_the_stall() 
     assert decision.reason.startswith(f"the gateway has not applied {HEALTHY}")
 
 
-def test_a_failed_gateway_read_counts_as_owing(tmp_path: Path, capsys) -> None:
-    """A release record or git read that fails must not cost the tick its repair."""
+def test_a_failed_gateway_read_does_not_count_as_owing(tmp_path: Path, capsys) -> None:
+    """Review finding 2026-11-30: counted as owing, one failed read re-released a live
+    tip once its Deploy was older than the stall, and used up that tip's one repair."""
     script = tmp_path / "infra" / "main-vm" / "last-release.sh"
     script.parent.mkdir(parents=True)
     script.write_text("#!/usr/bin/env bash\nexit 1\n")
     script.chmod(0o755)
 
-    assert healer.gateway_owes(healer.REPO, tmp_path, HEALTHY) is True
+    assert healer.gateway_owes(healer.REPO, tmp_path, HEALTHY) is False
     assert "gateway check failed" in capsys.readouterr().out
 
 
-def test_a_missing_release_script_counts_as_owing(tmp_path: Path, capsys) -> None:
+def test_a_missing_release_script_does_not_end_the_tick(tmp_path: Path, capsys) -> None:
     """Review finding 2026-11-30: a missing last-release.sh raised OSError past the
     handler, killing the tick before its chain repair was decided."""
-    assert healer.gateway_owes(healer.REPO, tmp_path, HEALTHY) is True
+    assert healer.gateway_owes(healer.REPO, tmp_path, HEALTHY) is False
     assert "gateway check failed" in capsys.readouterr().out

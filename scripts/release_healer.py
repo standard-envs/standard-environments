@@ -152,6 +152,8 @@ def chain_decision(
     build = _newest(
         run for run in snap.runs[BUILD] if str(run["display_title"]).endswith(snap.tip)
     )
+    # Review finding declined (follow-up r2): a live, gateway-owed tip always has its
+    # Build here, since the tip is main's newest commit and fetch() reads the newest 30.
     if build is None:
         stalled = f"no Build images run for {snap.tip}; re-running CI run {ci['id']}"
         return _repair(snap, now, _when(ci["updated_at"]), stalled, CI, int(ci["id"]))
@@ -351,8 +353,8 @@ def live_release(repo: str, checkout: Path) -> str:
 
 
 def gateway_owes(repo: str, checkout: Path, tip: str) -> bool:
-    """Whether Deploy's gateway job would still apply the tip; a failed read or git
-    call counts as owing, so it never costs the tick its repair."""
+    """Whether Deploy's gateway job would still apply the tip; a failed read counts as
+    not owing, so a blip never re-releases a live tip, and the next tick reads again."""
     try:
         since = last_release(repo, checkout, "gateway-sha")
         failed = last_release(repo, checkout, "gateway-failed")
@@ -361,8 +363,8 @@ def gateway_owes(repo: str, checkout: Path, tip: str) -> bool:
         )
         return gateway_decision(since, tip, failed=failed, cwd=checkout)[0]
     except (subprocess.CalledProcessError, OSError) as exc:
-        print(f"release-healer: gateway check failed ({exc}); owing", flush=True)
-        return True
+        print(f"release-healer: gateway check failed ({exc}); not owing", flush=True)
+        return False
 
 
 def fetch(repo: str) -> Snapshot:

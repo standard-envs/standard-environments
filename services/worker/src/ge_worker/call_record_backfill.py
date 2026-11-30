@@ -176,6 +176,8 @@ async def backfill_call_records(
                 await confirm_se_keys(session, dated)
             # Linked in the batch's own session, so a dry run counts its own fills
             # (review findings 2026-11-30), and only rows this walk scanned.
+            # Review finding declined (follow-up r2): a filled row is not scanned again,
+            # so the platform-gateway note runs this after in-flight jobs' trials land.
             report.trials_linked += await link_trials(session, names)
             if apply:
                 await session.commit()

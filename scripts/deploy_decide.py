@@ -90,6 +90,11 @@ def gateway_decision(
             raise subprocess.CalledProcessError(done.returncode, ancestry)
         return done.returncode == 0
 
+    # With full history, a failed commit git cannot place is off main (a rewrite), so
+    # nothing orders it against head; retrying head is the one way out of that record.
+    known = ["git", "cat-file", "-e", f"{failed}^{{commit}}"]
+    if failed and subprocess.run(known, cwd=cwd, check=False).returncode != 0:
+        return True, f"the newest gateway apply attempt, at {failed}, did not succeed"
     if failed and contains(head, failed):
         return True, f"the newest gateway apply attempt, at {failed}, did not succeed"
     # A failed apply may leave a newer commit partly live; an older one would undo it.

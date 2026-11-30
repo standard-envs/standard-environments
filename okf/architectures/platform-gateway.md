@@ -1638,7 +1638,9 @@ downloads its object, builds the row with the callback's own `object_metadata` a
 a call's time, so an undated row confirms no key. It is a dry run that rolls back unless given `--apply`, commits one
 batch at a time, and a second run reads only rows whose object was missing, unreadable, or
 held neither field. Each batch links trials in the session that filled it, so a dry run's
-count matches what `--apply` links.
+count matches what `--apply` links. A filled row is not scanned again, so run `--apply` once
+the jobs in flight when the new callback rolled out have finished: a call whose trial lands
+later stays unlinked.
 
 No object names a trial: job keys are minted per job (`litellm_route_lifecycle.py`, with no
 trial id), and a 2026-11-30 sample of 360 objects found no `owner.trial_id` and no
