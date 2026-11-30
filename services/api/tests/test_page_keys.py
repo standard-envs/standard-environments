@@ -15,7 +15,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_analyze_board import _scored
 from test_analyze_board_public import _dataset, _group, _round
 from test_custom_benchmark_leaderboard import _launch
-from test_custom_benchmark_rounds_api import ADMIN, OWNER, STRANGER, _trial
+from test_custom_benchmark_rounds_api import (
+    ADMIN,
+    OWNER,
+    STRANGER,
+    _benchmark,
+    _trial,
+)
 from test_leaderboard_model_lifetime import _setup
 from test_run_group_summary_consumer import WAKE_DEADLINE_SECONDS
 from test_transaction_lock_order import _waits_on_a_lock
@@ -33,6 +39,7 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.db.tables.custom_benchmarks import (
+    CustomBenchmark,
     CustomBenchmarkShare,
     CustomBenchmarkTask,
 )
@@ -526,6 +533,26 @@ async def test_closing_a_published_benchmark_takes_bench_open_in_its_commit(
     held = _held(await _written(session, boards))
     assert OPEN_BENCHMARK_KEY not in held
     assert f"user:{OWNER}" in held
+
+
+@pytest.mark.parametrize("action", ["unpublish", "archive"])
+async def test_closing_a_published_benchmark_takes_bench_open_from_its_setup_page(
+    client, session, users, action
+) -> None:
+    """A model setup's page is a page of the benchmark too: closed, it loses
+    `bench:open` in the same commit as the group's page."""
+    _actor, context = await _setup(session, "benchmark", evidence=True)
+    benchmark = await session.get_one(CustomBenchmark, context.row.custom_benchmark_id)
+    await _publish(session, benchmark)
+    await _keyed_boards(session)
+    setup = [(await stored_setup(session, context.row)).board_id]
+    assert OPEN_BENCHMARK_KEY in _held(await _written(session, setup))
+
+    path = f"/custom-benchmarks/{benchmark.benchmark_id}/{action}"
+    closed = await client.post(path, headers=as_user(ADMIN))
+
+    assert closed.status_code == 200, closed.text
+    assert OPEN_BENCHMARK_KEY not in _held(await _written(session, setup))
 
 
 async def test_starting_a_benchmarks_deletion_drops_its_pages_keys(
@@ -1030,6 +1057,62 @@ async def test_a_revoked_share_takes_the_creators_key_from_their_own_page(
     await session.execute(shared)
 
     assert await keys.page_keys(session, board) == set()
-    assert _held(await _written(session, board)) == {f"user:{STRANGER}"}
+    assert await _written(session, board) == set()
     assert await drain_page_key_asks(worker_sessions(session)) == (True, False)
     assert await _written(session, board) == set()
+
+
+async def test_a_narrowed_list_drops_a_key_that_still_holds_and_its_pass_restores_it(
+    session, users
+) -> None:
+    """The drop cannot ask a rule, so it takes the account's key from every page and
+    board of theirs; the ask's pass writes back each one the lost share never fed."""
+    await _scored(session)
+    other, _other_tasks = await _benchmark(session, 1)
+    other.owner_id = STRANGER
+    await session.flush()
+    await _share(session, other, OWNER)
+    boards = await _keyed_boards(session)
+    await drain_page_key_asks(worker_sessions(session))
+    own = f"user:{OWNER}"
+    on_boards = sa.select(sa.func.count()).where(
+        AnalyzeBoardKey.board_id.in_(boards), AnalyzeBoardKey.key == own
+    )
+    assert own in _held(await _written(session, boards))
+    assert (kept := await session.scalar(on_boards))
+
+    shared = sa.delete(CustomBenchmarkShare).where(
+        CustomBenchmarkShare.benchmark_id == other.benchmark_id,
+        CustomBenchmarkShare.user_id == OWNER,
+    )
+    await session.execute(shared)
+
+    assert own not in _held(await _written(session, boards))
+    assert await session.scalar(on_boards) == 0
+    assert await drain_page_key_asks(worker_sessions(session)) == (True, False)
+    assert own in _held(await _written(session, boards))
+    assert await session.scalar(on_boards) == kept
+
+
+async def test_a_list_that_only_gains_a_key_keeps_the_accounts_own_keys(
+    session, users
+) -> None:
+    """A share granted to an account widens its list, so the statement drops none of
+    the account's own page or board keys."""
+    await _scored(session)
+    other, _other_tasks = await _benchmark(session, 1)
+    other.owner_id = STRANGER
+    await session.flush()
+    boards = await _keyed_boards(session)
+    own = f"user:{OWNER}"
+    on_boards = sa.select(sa.func.count()).where(
+        AnalyzeBoardKey.board_id.in_(boards), AnalyzeBoardKey.key == own
+    )
+    pages = await _written(session, boards)
+    assert own in _held(pages)
+    assert (kept := await session.scalar(on_boards))
+
+    await _share(session, other, OWNER)
+
+    assert await _written(session, boards) == pages
+    assert await session.scalar(on_boards) == kept

@@ -1196,9 +1196,12 @@ async def test_page_key_asks_are_served_by_the_control_worker(
     lifecycle.settings.serves = [scope]
     started = asyncio.Event()
     startup_complete = asyncio.Event()
-    lifecycle.service.watch_supervisors.side_effect = lambda *_args: (
+
+    def started_up(*_args):
+        """Mark that the worker reached the end of its startup."""
         startup_complete.set()
-    )
+
+    lifecycle.service.watch_supervisors.side_effect = started_up
 
     async def consume(factory, stop):
         """Check the consumer dependency and remain alive until worker shutdown."""

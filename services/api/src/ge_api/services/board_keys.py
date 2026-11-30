@@ -210,12 +210,14 @@ async def page_key_asks(
     factory: async_sessionmaker[AsyncSession], stop: asyncio.Event
 ) -> None:
     """Serve each page key ask as it commits (`serve_asks`), with no gap after it."""
-    queue = AskQueue(
-        "page key ask",
-        PAGE_KEY_SUBJECT,
-        _nothing_stale,
-        lambda: drain_page_key_asks(factory),
-    )
+
+    # Review finding shown invalid (2026-11-30): a named callback, not a lambda, because
+    # an earlier review asked this one for the docstring Code rule 2 requires.
+    async def drain() -> tuple[bool, bool]:
+        """One pass over the asks waiting now."""
+        return await drain_page_key_asks(factory)
+
+    queue = AskQueue("page key ask", PAGE_KEY_SUBJECT, _nothing_stale, drain)
     await serve_asks(queue, stop)
 
 

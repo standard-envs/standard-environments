@@ -25,6 +25,37 @@ BOARD_DROP = sa.text(
 )
 
 
+#: The revision that makes the account trigger's function drop before it asks.
+ACCOUNT_DROP_REVISION = "a5c9e1f3b7d2"
+#: Whether that function deletes the account's own page and board keys itself.
+ACCOUNT_DROPS = sa.text(
+    "SELECT prosrc LIKE '%DELETE FROM analyze_page_keys%'"
+    " AND prosrc LIKE '%DELETE FROM analyze_board_keys%' FROM pg_proc"
+    " WHERE proname = 'ask_analyze_page_keys_account'"
+)
+
+
+def test_account_key_drop_migration_round_trip(database_url: str) -> None:
+    """Downgrade leaves the account trigger's function asking only, and upgrade makes
+    it drop the account's own keys first."""
+    with temporary_migrated_database(database_url, purpose="account-drop") as url:
+        config = _alembic_config(url)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            # A downgrade stops at the revision it names, whatever the head.
+            command.downgrade(config, ACCOUNT_DROP_REVISION)
+            with engine.connect() as connection:
+                assert connection.execute(ACCOUNT_DROPS).scalar_one() is True
+            command.downgrade(config, REVISION)
+            with engine.connect() as connection:
+                assert connection.execute(ACCOUNT_DROPS).scalar_one() is False
+            command.upgrade(config, ACCOUNT_DROP_REVISION)
+            with engine.connect() as connection:
+                assert connection.execute(ACCOUNT_DROPS).scalar_one() is True
+        finally:
+            engine.dispose()
+
+
 def test_analyze_page_keys_migration_round_trip(database_url: str) -> None:
     """Downgrade drops both tables, their functions and triggers and nothing else, and
     upgrade restores them with the shape the key writers and the worker read."""
