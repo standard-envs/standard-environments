@@ -166,17 +166,14 @@ class IdentityLifecycle:
                 Identity.provider == self._provider,
                 Identity.subject.in_([row.data.id for row in rows]),
             )
-            accounts: list[str] = []
             if rows:
                 # Accounts before identities, as `map_owners` holds them: a tombstone
                 # rewrites its account's stored keys (`services/user_permissions.py`).
-                accounts = list(
-                    await session.scalars(
-                        sa.select(User.user_id)
-                        .where(User.user_id.in_(deleted))
-                        .order_by(User.user_id)
-                        .with_for_update(read=True, key_share=True)
-                    )
+                await session.execute(
+                    sa.select(User.user_id)
+                    .where(User.user_id.in_(deleted))
+                    .order_by(User.user_id)
+                    .with_for_update(read=True, key_share=True)
                 )
             for row in ordered:
                 await identity_lock(session, f"{self._provider}\n{row.data.id}")
@@ -201,10 +198,10 @@ class IdentityLifecycle:
                 await mark_access_looks(
                     session, runs=run_parties(deleted), chats=chat_parties(deleted)
                 )
-                # A page's keys read its owner's stored keys, which the tombstone
-                # emptied, so each account's own boards are asked again in this commit.
-                for user_id in accounts:
-                    await store_account_board_keys(session, user_id)
+                # A page's keys read its owner's stored keys, which a tombstone empties;
+                # read under the subject locks, so an owner mapped just before is here.
+                owners = sorted(set(await session.scalars(deleted)))
+                await store_account_board_keys(session, *owners)
             if cursor is None:
                 cursor = IdentityEventCursor(provider=self._provider)
                 session.add(cursor)

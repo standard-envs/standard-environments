@@ -179,6 +179,17 @@ class AnalyzePageKey(Base):
     key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
 
 
+class AnalyzePageKeyAsk(Base):
+    """A board whose page keys a commit dropped without the key lock; the worker asks
+    the rule again under that lock, which takes a key a write in flight landed after."""
+
+    __tablename__ = "analyze_page_key_asks"
+    ask_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.Identity(always=True), primary_key=True
+    )
+    board_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+
+
 class AnalyzeBoardConfig(Base):
     """One configuration (or model group) of a stored board: the digests it admits and
     its own round state. Rows go with the board row, by the trigger that drops parts."""

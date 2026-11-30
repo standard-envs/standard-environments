@@ -112,7 +112,7 @@ for (const [name, , , selection] of PAGES) {
 }
 
 /** A key the database removes closes the page at the next evaluation, and a key it adds opens one. */
-test('a page follows its key rows as they change', async () => {
+test('a page follows its key rows as they change', /** One key row removed, one added. */ async () => {
   const {db, delegate} = replica();
   const [name, , , selection] = PAGES[0];
   db.prepare('DELETE FROM "analyzePageKeys" WHERE "pageId" = ? AND "key" = ?').run(OPEN, 'bench:open');
@@ -121,7 +121,7 @@ test('a page follows its key rows as they change', async () => {
 });
 
 /** An evidence part is given through the keys of the page version its name carries, on its own board. */
-test('an evidence part is given for a page version holding one of the viewer\'s keys and for no other', async () => {
+test('an evidence part is given for a page version holding one of the viewer\'s keys and for no other', /** A viewer with keys, one with a key no page holds, and a client with none. */ async () => {
   const {delegate} = replica();
   assert.deepEqual(await evidenced(delegate, VIEWER), [OPEN, OWN]);
   assert.deepEqual(await evidenced(delegate, ['audience:public']), []);
@@ -129,7 +129,7 @@ test('an evidence part is given for a page version holding one of the viewer\'s 
 });
 
 /** A key row of another page version of the same board, or of the same version on another board, opens nothing. */
-test('an evidence part is not given through another page version\'s or another board\'s keys', async () => {
+test('an evidence part is not given through another page version\'s or another board\'s keys', /** Evidence of an older page version on every board, keyed on one. */ async () => {
   const {db, delegate} = replica();
   for (const id of EVERY) db.prepare('INSERT INTO "analyzeBoardParts" VALUES (?, ?, ?, ?)').run(id, evidence(id, OLD), 'd', '{}');
   assert.deepEqual(await evidenced(delegate, VIEWER, OLD), []);

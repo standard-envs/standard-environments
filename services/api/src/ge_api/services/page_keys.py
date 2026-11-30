@@ -19,6 +19,7 @@ from ge_api.db.tables import (
     AnalyzeGroupStats,
     AnalyzeModelStats,
     AnalyzePageKey,
+    AnalyzePageKeyAsk,
     CustomBenchmark,
     LeaderboardGroup,
     LeaderboardModelSettings,
@@ -57,8 +58,8 @@ _KEYS, _IDS = ARRAY(sa.Text), ARRAY(sa.Uuid)
 def _narrow_sql() -> str:
     """What a `task_keys` delete runs in its writer's commit: a page listing a task that
     lost a key keeps a key only while that task holds it or the signed-in key."""
-    # Sound because a key's holders hold it and the signed-in key, which the test
-    # `test_each_keys_holders_hold_it_and_the_signed_in_key` checks; skips a held row.
+    # Sound as each key's holders hold it and the signed-in key (pinned by the test
+    # `test_each_keys_holders_hold_it_and_the_signed_in_key`); a skipped row is asked.
     pages = "\n        UNION ALL ".join(
         f"SELECT board_id, page_id, task_ids FROM {table.__tablename__}"
         for table in (*_BENCHMARK, *_DATASET)
@@ -77,6 +78,10 @@ BEGIN
         FROM task_key_rows(ARRAY(SELECT l.task_id FROM lost l)) w),
     page AS (
         {pages}),
+    asked AS (
+        INSERT INTO {AnalyzePageKeyAsk.__tablename__} (board_id)
+        SELECT DISTINCT p.board_id FROM page p
+        WHERE EXISTS (SELECT 1 FROM lost l WHERE l.task_id = ANY(p.task_ids))),
     stale AS (
         SELECT k.board_id, k.page_id, k.key FROM analyze_page_keys k
         JOIN page p ON p.board_id = k.board_id AND p.page_id = k.page_id
@@ -93,6 +98,7 @@ $$"""
 
 
 #: The trigger that runs it: `refresh_task_keys` deletes the keys a task stops holding.
+#: Each such page's board gets an ask, for a key a write in flight lands after the drop.
 _NARROW = """CREATE TRIGGER analyze_page_keys_narrow AFTER DELETE ON task_keys
     REFERENCING OLD TABLE AS analyze_page_keys_old_rows
     FOR EACH STATEMENT EXECUTE FUNCTION analyze_page_keys_narrow()"""
@@ -322,23 +328,27 @@ async def store_page_keys(session: AsyncSession, board_ids: Collection[UUID]) ->
 async def drop_page_keys(
     session: AsyncSession, board_ids: Collection[UUID], key: str | None = None
 ) -> None:
-    """Drop the page keys of *board_ids*, only *key* when given, without the key lock; a
-    row another write holds is left to the locked pass its caller runs after commit."""
-    # Review (wait for a held row) does not hold: waiting here would wait under the
-    # caller's row locks, which a locked key write may need, so the deletion, the mark's
-    # rebuild and the close (`_key_closed`) each ask the rule again under the key lock.
+    """Drop the page keys of *board_ids*, only *key* when given, without the key lock,
+    and store an ask per board in that commit, which the worker answers under it."""
+    # Review (wait for a held row, or for a key write in flight) does not hold: waiting
+    # here would wait under the caller's row locks, which a locked key write may need.
+    # The ask's pass takes the key lock once this commit is in, so it reads that write's
+    # rows and this caller's change together (`drain_page_key_asks`).
     if not board_ids:
         return
     triple = (AnalyzePageKey.board_id, AnalyzePageKey.page_id, AnalyzePageKey.key)
+    named = uuid_array(list(board_ids))
     free = (
         sa.select(*triple)
         .where(
-            AnalyzePageKey.board_id == sa.any_(uuid_array(list(board_ids))),
+            AnalyzePageKey.board_id == sa.any_(named),
             sa.true() if key is None else AnalyzePageKey.key == key,
         )
         .with_for_update(skip_locked=True)
     )
     await session.execute(sa.delete(AnalyzePageKey).where(sa.tuple_(*triple).in_(free)))
+    asked = sa.select(_each(named, "asked").c.id)
+    await session.execute(sa.insert(AnalyzePageKeyAsk).from_select(["board_id"], asked))
 
 
 async def close_benchmark_pages(session: AsyncSession, benchmark_id: UUID) -> None:

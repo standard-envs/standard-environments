@@ -521,6 +521,15 @@ added 2026-11-24) the same way, subscribed to `queue:comparison-asks`, which eac
 comparison's run groups and the score locks of its task families, so a score drain of one of
 its jobs waits for the measure instead of overlapping it. A shared worker does not start it, and a consumer that exits stops the worker.
 
+It runs the page key ask consumer (`page_key_asks` in `services/board_keys.py`, added 2026-11-30,
+STA-74) the same way, subscribed to `queue:analyze-page-keys`, which each insert into
+`analyze_page_key_asks` sends. A page key drop that takes no lock stores one ask per board
+(`okf/architectures/zero-display-sync.md`, Stored page keys). A pass reads every ask, takes the
+board key lock, makes the asked boards' stored page keys the calculated ones and deletes the asks
+it read, in one commit, and a pass that fails keeps them for the next. Its start writes no ask,
+because the start commit above keys every stored page. A shared worker does not start it, and a
+consumer that exits stops the worker.
+
 The control worker also serves `queue:campaign-expiry` in the same `consumers` map.
 Its first pass, reconnect and committed notices read due campaign reservations and
 claim generations. It waits until the earliest remaining deadline or the next notice.

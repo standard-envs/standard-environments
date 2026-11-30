@@ -91,7 +91,6 @@ from ge_api.services.benchmark_sharing import (
     require_share_manager,
     share_candidates,
 )
-from ge_api.services.board_keys import store_benchmark_board_keys
 from ge_api.services.custom_benchmark_leaderboard import (
     BenchmarkRevisionNotFound,
     benchmark_leaderboard,
@@ -339,13 +338,6 @@ async def _admin_change(
     return benchmark_read(row, principal)
 
 
-async def _key_closed(session: AsyncSession, benchmark_id: UUID) -> None:
-    """Ask the rule again for a closed benchmark's stored boards and pages once the
-    close has committed: a key write that read it public may land a key after."""
-    await store_benchmark_board_keys(session, benchmark_id)
-    await session.commit()
-
-
 @router.post(
     "/{benchmark_id}/publish",
     response_model=CustomBenchmarkRead,
@@ -372,9 +364,7 @@ async def unpublish_benchmark(
 ) -> CustomBenchmarkRead:
     """Returns the benchmark to its owner, operators and named recipients."""
     change = set_published(session, principal, benchmark_id, published=False)
-    read = await _admin_change(session, principal, benchmark_id, change)
-    await _key_closed(session, benchmark_id)
-    return read
+    return await _admin_change(session, principal, benchmark_id, change)
 
 
 @router.post(
@@ -449,9 +439,7 @@ async def archive_benchmark(
     except (CustomBenchmarkNotFound, CustomBenchmarkConflict) as exc:
         raise http_error(exc) from exc
     await session.commit()
-    read = benchmark_read(row, principal)
-    await _key_closed(session, benchmark_id)
-    return read
+    return benchmark_read(row, principal)
 
 
 class BenchmarkDeletionPreviewRead(BaseModel):

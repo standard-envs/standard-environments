@@ -120,6 +120,8 @@ export async function handleRequest(request: Request, authorizationURL: string, 
     if (ids === undefined) return Response.json({error: 'Invalid query arguments'}, {status: 400});
     for (const id of ids) resources.set(`${row.kind}:${id}`, {kind: row.kind, id});
   }
+  // Review (count page queries here, or keep a page or payload limit) does not hold, as noted at `KEYED_QUERIES`: this limit sizes the
+  // list posted to the permission endpoint, which a keyed query never reaches, and no dated incident asks for another (Code rule 12).
   if (resources.size > 100) return Response.json({error: 'Too many resources'}, {status: 400});
   // The token is the API's own, checked here with the secret both hold; the stored list is empty for no account or a deactivated one.
   const userId = tokenSubject(bearer, access.secret);

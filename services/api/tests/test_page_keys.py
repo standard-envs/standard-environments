@@ -17,6 +17,8 @@ from test_analyze_board_public import _dataset, _group, _round
 from test_custom_benchmark_leaderboard import _launch
 from test_custom_benchmark_rounds_api import ADMIN, OWNER, STRANGER, _trial
 from test_leaderboard_model_lifetime import _setup
+from test_run_group_summary_consumer import WAKE_DEADLINE_SECONDS
+from test_transaction_lock_order import _waits_on_a_lock
 
 from ge_api.db.tables import (
     AnalyzeBoardKey,
@@ -26,6 +28,7 @@ from ge_api.db.tables import (
     AnalyzeGroupStats,
     AnalyzeModelStats,
     AnalyzePageKey,
+    AnalyzePageKeyAsk,
     RunGroupSummaryAsk,
     User,
 )
@@ -33,9 +36,10 @@ from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.db.tables.identity import Identity
 from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
 from ge_api.routers import custom_benchmarks as benchmark_routes
+from ge_api.services import ask_consumer, board_keys, sync_reads
+from ge_api.services import identity_lifecycle as lifecycles
 from ge_api.services import page_keys as keys
 from ge_api.services import run_group_summaries as summaries
-from ge_api.services import sync_reads
 from ge_api.services.analyze_parts import (
     DATA,
     DEFINITION,
@@ -45,7 +49,9 @@ from ge_api.services.analyze_parts import (
     marks_of,
 )
 from ge_api.services.board_keys import (
+    drain_page_key_asks,
     drop_benchmark_board_keys,
+    lock_board_keys,
     store_benchmark_board_keys,
     store_board_keys,
     store_covering_board_keys,
@@ -55,7 +61,9 @@ from ge_api.services.run_group_keys import store_group_keys
 from ge_api.services.run_group_summaries import refresh_group
 from ge_api.services.run_visibility import EVIDENCE_KEY, OPEN_BENCHMARK_KEY
 from ge_api.services.task_keys import SIGNED_IN_KEY
+from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.trial_keys import store_trial_keys
+from ge_api.services.worker_wakes import LIVE_CHANNEL, WorkerWakes
 from ge_api.testing import (
     as_user,
     drain_group_asks,
@@ -71,6 +79,15 @@ MIGRATION = _migration(
 )
 #: The identity provider the deletion feed below reports for.
 PROVIDER = "oidc:https://api.workos.com/:client_test"
+#: That provider's deletion of the subject the owner's account is mapped to.
+_DELETED = DeletionEvent.model_validate(
+    {
+        "id": "event_a",
+        "event": "user.deleted",
+        "created_at": "2026-09-05T00:00:00Z",
+        "data": {"id": "user_owner"},
+    }
+)
 
 #: A contributor, an operator and a second contributor, each with a stored list.
 VIEWERS = (OWNER, ADMIN, STRANGER)
@@ -551,11 +568,11 @@ async def test_an_unlocked_drop_leaves_a_row_another_write_holds(
 
 
 @pytest.mark.parametrize("action", ["unpublish", "archive"])
-async def test_a_key_landed_after_a_close_is_taken_by_the_pass_that_follows_it(
+async def test_a_key_landed_after_a_close_is_taken_by_the_ask_the_close_stored(
     client, session, users, monkeypatch, action
 ) -> None:
     """A key write that read the benchmark public can land `bench:open` after the close
-    dropped it; the locked pass that follows the close's commit takes it back."""
+    dropped it; the close's commit stored an ask, whose locked pass takes it back."""
     benchmark, _tasks, _group_row = await _scored(session)
     await _publish(session, benchmark)
     boards = await _keyed_boards(session)
@@ -577,9 +594,147 @@ async def test_a_key_landed_after_a_close_is_taken_by_the_pass_that_follows_it(
     closed = await client.post(path, headers=as_user(ADMIN))
 
     assert closed.status_code == 200, closed.text
+    assert OPEN_BENCHMARK_KEY in _held(await _written(session, boards))
+    assert await drain_page_key_asks(worker_sessions(session)) == (True, False)
     held = _held(await _written(session, boards))
     assert OPEN_BENCHMARK_KEY not in held
     assert f"user:{OWNER}" in held
+    assert await drain_page_key_asks(worker_sessions(session)) == (False, False)
+
+
+async def test_a_key_landed_after_a_tasks_drop_is_taken_by_the_ask_the_drop_stored(
+    session, users
+) -> None:
+    """A key write that read a task's old keys can land a page key after the task's own
+    drop; that drop stored an ask for the page's board, whose pass takes it back."""
+    benchmark, tasks, _group_row = await _scored(session)
+    await _share(session, benchmark, STRANGER)
+    boards = await _keyed_boards(session)
+    shared = f"bench:{benchmark.benchmark_id}"
+    landed = [
+        {"board_id": board, "page_id": page, "key": key}
+        for board, page, key in await _written(session, boards)
+        if key == shared
+    ]
+    assert landed
+    tasks[0].visibility = TaskVisibility.PRIVATE
+    tasks[0].generated_origin = GENERATED_ORIGIN_UNAPPROVED
+    await session.flush()
+    await session.execute(insert(AnalyzePageKey).on_conflict_do_nothing(), landed)
+
+    assert await drain_page_key_asks(worker_sessions(session)) == (True, False)
+
+    written = await _written(session, boards)
+    assert shared not in _held(written)
+    assert written == await keys.page_keys(session, boards)
+    assert not await session.scalar(sa.select(sa.func.count(AnalyzePageKeyAsk.ask_id)))
+
+
+async def test_a_key_landed_after_a_definition_mark_is_taken_by_the_ask_it_stored(
+    session, users
+) -> None:
+    """A key write that read a board unmarked can land its page keys after the mark's
+    drop; the mark's commit stored an ask, whose pass leaves the marked page no key."""
+    await _scored(session)
+    boards = await _keyed_boards(session)
+    landed = [
+        {"board_id": board, "page_id": page, "key": key}
+        for board, page, key in await _written(session, boards)
+    ]
+    await mark_boards(session, boards, DEFINITION)
+    await session.execute(insert(AnalyzePageKey).on_conflict_do_nothing(), landed)
+    assert await _written(session, boards)
+
+    assert await drain_page_key_asks(worker_sessions(session)) == (True, False)
+
+    assert await _written(session, boards) == set()
+
+
+async def test_the_asks_pass_waits_for_a_key_write_in_flight_and_takes_its_key(
+    isolated_engine,
+) -> None:
+    """A locked write that read the rule before an unlocked drop commits its key after
+    it; the pass the drop's ask starts waits for that write, then takes the key."""
+    plain = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    board, page = uuid4(), uuid4()
+    pending = None
+    try:
+        async with plain() as writer, writer.begin():
+            await lock_board_keys(writer)
+            writer.add(AnalyzePageKey(board_id=board, page_id=page, key="user:late"))
+            await writer.flush()
+            async with plain() as dropper, dropper.begin():
+                await keys.drop_page_keys(dropper, [board])
+            pending = asyncio.create_task(drain_page_key_asks(plain))
+            async with plain() as observer:
+                await _waits_on_a_lock(observer, pending)
+        assert await asyncio.wait_for(pending, 30) == (True, False)
+    finally:
+        if pending is not None and not pending.done():
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+
+    async with plain() as check:
+        assert await _written(check, [board]) == set()
+        asks = sa.select(sa.func.count(AnalyzePageKeyAsk.ask_id))
+        assert not await check.scalar(asks)
+
+
+async def test_a_committed_ask_wakes_the_running_consumer_which_serves_it(
+    isolated_engine, monkeypatch
+) -> None:
+    """The ask's insert trigger reaches the running consumer through a real listener,
+    so a key a drop's commit leaves behind is taken with no worker start."""
+    plain = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    wakes = WorkerWakes()
+    monkeypatch.setattr(ask_consumer, "worker_wakes", wakes)
+    listener = TaskShareAuthorizationListener(
+        isolated_engine.url.render_as_string(hide_password=False),
+        channels={LIVE_CHANNEL: wakes.receive},
+        on_reconnect=(wakes.resync,),
+        on_disconnect=(wakes.disconnect,),
+    )
+    await listener.start()
+    wakes.resync()
+    board, page = uuid4(), uuid4()
+    stop, idle, served = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    drain = board_keys.drain_page_key_asks
+
+    async def draining(factory) -> tuple[bool, bool]:
+        """Report the empty start pass and the pass that served an ask."""
+        result = await drain(factory)
+        (served if result[0] else idle).set()
+        return result
+
+    monkeypatch.setattr(board_keys, "drain_page_key_asks", draining)
+    running = asyncio.create_task(board_keys.page_key_asks(plain, stop))
+    try:
+        # Dropped after the start pass found nothing, so only the trigger can serve it.
+        await asyncio.wait_for(idle.wait(), WAKE_DEADLINE_SECONDS)
+        async with plain() as dropper, dropper.begin():
+            await keys.drop_page_keys(dropper, [board])
+            dropper.add(AnalyzePageKey(board_id=board, page_id=page, key="user:late"))
+        await asyncio.wait_for(served.wait(), WAKE_DEADLINE_SECONDS)
+        async with plain() as check:
+            assert await _written(check, [board]) == set()
+    finally:
+        stop.set()
+        await asyncio.wait_for(running, 3)
+        await listener.close()
+
+
+async def test_deleting_a_board_row_deletes_its_pages_keys(session, users) -> None:
+    """A page key carries only its board's and page's ids, so the board row's delete
+    trigger removes it and a later row of that page version starts with no key."""
+    benchmark, _tasks, _group_row = await _scored(session)
+    boards = await _keyed_boards(session)
+
+    for table in (AnalyzeGroupStats, AnalyzeModelStats):
+        await session.execute(
+            sa.delete(table).where(table.benchmark_id == benchmark.benchmark_id)
+        )
+
+    assert await _written(session, boards) == set()
 
 
 async def test_a_task_that_loses_a_key_takes_the_page_keys_it_held_up_in_its_commit(
@@ -703,16 +858,32 @@ async def test_an_owners_deleted_identity_takes_its_pages_keys_in_that_commit(
     assert OPEN_BENCHMARK_KEY in _held(await _written(session, boards))
     session.add(Identity(provider=PROVIDER, subject="user_owner", user_id=OWNER))
     await session.flush()
-    deleted = DeletionEvent.model_validate(
-        {
-            "id": "event_a",
-            "event": "user.deleted",
-            "created_at": "2026-09-05T00:00:00Z",
-            "data": {"id": "user_owner"},
-        }
-    )
 
     lifecycle = IdentityLifecycle(worker_sessions(session), PROVIDER)
-    assert await lifecycle.reconcile(AsyncMock(return_value=[deleted])) == 1
+    assert await lifecycle.reconcile(AsyncMock(return_value=[_DELETED])) == 1
+
+    assert await _written(session, boards) == set()
+
+
+async def test_an_owner_mapped_as_its_deletion_page_is_read_has_its_pages_asked(
+    session, users, monkeypatch
+) -> None:
+    """A sign-in can map the deleted subject to an account after the page read its
+    accounts and before it locks the subject; that account's pages are asked too."""
+    benchmark, _tasks, _group_row = await _scored(session)
+    await _publish(session, benchmark)
+    boards = await _keyed_boards(session)
+    lock = lifecycles.identity_lock
+
+    async def mapping(db, key, **options) -> None:
+        """Map the subject to the owner just before the page takes its subject lock."""
+        if key == f"{PROVIDER}\nuser_owner":
+            db.add(Identity(provider=PROVIDER, subject="user_owner", user_id=OWNER))
+            await db.flush()
+        await lock(db, key, **options)
+
+    monkeypatch.setattr(lifecycles, "identity_lock", mapping)
+    lifecycle = IdentityLifecycle(worker_sessions(session), PROVIDER)
+    assert await lifecycle.reconcile(AsyncMock(return_value=[_DELETED])) == 1
 
     assert await _written(session, boards) == set()

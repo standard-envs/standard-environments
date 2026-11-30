@@ -3,12 +3,13 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Collection
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import (
@@ -17,6 +18,7 @@ from ge_api.db.tables import (
     AnalyzeDatasetModelStats,
     AnalyzeDatasetStats,
     AnalyzePageKey,
+    AnalyzePageKeyAsk,
     CustomBenchmark,
     LeaderboardGroup,
     LeaderboardModelSettings,
@@ -24,6 +26,7 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.services.analyze_stats import BOARD_OWNERS, zero_readable_boards
+from ge_api.services.ask_consumer import AskQueue, serve_asks
 from ge_api.services.lock_order import lock_keys
 from ge_api.services.page_keys import (
     benchmark_page_boards,
@@ -42,6 +45,8 @@ _BENCHMARK = next(owner.tables for owner in BOARD_OWNERS if owner.kind == "bench
 _PAGES = tuple(table for table in _BOARDS if hasattr(table, "page_trial_ids"))
 #: The advisory lock every rule-read write of board keys holds until its commit.
 _LOCK = "analyze-board-keys"
+#: The worker wake a new page key ask sends, on the channel every live change uses.
+PAGE_KEY_SUBJECT = "queue:analyze-page-keys"
 
 
 def _stand_ins() -> tuple[tuple[Principal, str], ...]:
@@ -166,6 +171,46 @@ async def store_board_page_keys(
     await store_page_keys(session, board_ids)
 
 
+async def drain_page_key_asks(
+    factory: async_sessionmaker[AsyncSession],
+) -> tuple[bool, bool]:
+    """Ask the page rule again for every asked board under the key lock and delete the
+    asks read, in one commit; returns whether any was found and raises on failure."""
+    async with factory() as session, session.begin():
+        read = sa.select(AnalyzePageKeyAsk.ask_id, AnalyzePageKeyAsk.board_id)
+        asks = (await session.execute(read)).tuples().all()
+        if not asks:
+            return False, False
+        # Locked once an ask is read: a key write in flight when that ask committed has
+        # committed too, so the rule and the rows that write landed are read together.
+        await lock_board_keys(session)
+        await store_page_keys(session, {board_id for _ask, board_id in asks})
+        served = sa.literal([ask for ask, _board in asks], sa.ARRAY(sa.BigInteger))
+        await session.execute(
+            sa.delete(AnalyzePageKeyAsk).where(
+                AnalyzePageKeyAsk.ask_id == sa.any_(served)
+            )
+        )
+    return True, False
+
+
+async def _nothing_stale() -> None:
+    """Write no asks at worker start: each outstanding ask is already a row."""
+
+
+async def page_key_asks(
+    factory: async_sessionmaker[AsyncSession], stop: asyncio.Event
+) -> None:
+    """Serve each page key ask as it commits (`serve_asks`), with no gap after it."""
+    queue = AskQueue(
+        "page key ask",
+        PAGE_KEY_SUBJECT,
+        _nothing_stale,
+        lambda: drain_page_key_asks(factory),
+    )
+    await serve_asks(queue, stop)
+
+
 async def store_run_page_keys(
     session: AsyncSession, group_ids: Collection[UUID], moved: Collection[UUID]
 ) -> None:
@@ -264,12 +309,15 @@ async def store_benchmark_board_keys(session: AsyncSession, benchmark_id: UUID) 
     await _store(session, set(boards))
 
 
-async def store_account_board_keys(session: AsyncSession, user_id: str) -> None:
-    """Ask the rule again for each stored board whose own account is *user_id*: the
-    rule reads that account's role, which the caller changed and flushed."""
+async def store_account_board_keys(session: AsyncSession, *user_ids: str) -> None:
+    """Ask the rule again for each stored board whose own account is one of *user_ids*:
+    the rule reads an account's role and keys, which the caller changed and flushed."""
+    if not user_ids:
+        return
     await lock_board_keys(session)
     accounts = _accounts()
-    boards = sa.select(accounts.c.board_id).where(accounts.c.user_id == user_id)
+    named = accounts.c.user_id == sa.any_(text_array(user_ids))
+    boards = sa.select(accounts.c.board_id).where(named)
     await _store(session, set(await session.scalars(boards)))
 
 

@@ -579,11 +579,8 @@ async def mark_boards(
         # `page_keys` reads this module's mark names, so it is imported here.
         from ge_api.services.page_keys import drop_page_keys
 
-        # A changed definition takes the stored page from every reader in this commit;
-        # `clear_mark` keys it again once its rebuild is stored.
-        # Review (a locked key write that read the rule before this commit stores the
-        # keys again) stands as a bound: the key lock here would wait under the caller's
-        # row locks, and that rebuild's `clear_mark` writes the new page's keys anyway.
+        # A changed definition takes the stored page from every reader in this commit,
+        # with an ask for a key a write in flight lands; `clear_mark` keys it again.
         await drop_page_keys(session, ids)
 
 

@@ -13,6 +13,7 @@ from test_run_group_summary_consumer import WAKE_DEADLINE_SECONDS
 
 from ge_api.services import (
     ask_consumer,
+    board_keys,
     campaign_follow_asks,
     comparison_asks,
     run_group_summaries,
@@ -54,6 +55,14 @@ CONSUMERS: dict[str, tuple[ModuleType, Any, str, str, list[float], str]] = {
         "drain_comparison_asks",
         [],
         comparison_asks.COMPARISON_SUBJECT,
+    ),
+    "page key asks": (
+        board_keys,
+        board_keys.page_key_asks,
+        "_nothing_stale",
+        "drain_page_key_asks",
+        [],
+        board_keys.PAGE_KEY_SUBJECT,
     ),
 }
 

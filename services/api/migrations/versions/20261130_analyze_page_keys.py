@@ -42,6 +42,10 @@ BEGIN
         UNION ALL SELECT board_id, page_id, task_ids FROM analyze_model_stats
         UNION ALL SELECT board_id, page_id, task_ids FROM analyze_dataset_stats
         UNION ALL SELECT board_id, page_id, task_ids FROM analyze_dataset_model_stats),
+    asked AS (
+        INSERT INTO analyze_page_key_asks (board_id)
+        SELECT DISTINCT p.board_id FROM page p
+        WHERE EXISTS (SELECT 1 FROM lost l WHERE l.task_id = ANY(p.task_ids))),
     stale AS (
         SELECT k.board_id, k.page_id, k.key FROM analyze_page_keys k
         JOIN page p ON p.board_id = k.board_id AND p.page_id = k.page_id
@@ -58,6 +62,17 @@ $$"""
 NARROW_TRIGGER = """CREATE TRIGGER analyze_page_keys_narrow AFTER DELETE ON task_keys
     REFERENCING OLD TABLE AS analyze_page_keys_old_rows
     FOR EACH STATEMENT EXECUTE FUNCTION analyze_page_keys_narrow()"""
+#: The wake an ask's insert sends the worker, on the channel every live change uses.
+WAKE = """CREATE FUNCTION wake_analyze_page_key_asks() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM pg_notify('ge_live_changes', 'queue:analyze-page-keys');
+    RETURN NULL;
+END;
+$$"""
+WAKE_TRIGGER = """CREATE TRIGGER analyze_page_key_asks_wake
+    AFTER INSERT ON analyze_page_key_asks
+    FOR EACH ROW EXECUTE FUNCTION wake_analyze_page_key_asks()"""
 
 
 def _drop(tables: Sequence[str]) -> str:
@@ -73,22 +88,33 @@ def _drop(tables: Sequence[str]) -> str:
 
 
 def upgrade() -> None:
-    """Create `analyze_page_keys`, empty (worker start writes every page's keys), and
-    make a board row's delete and a task's lost key drop the page keys they held up."""
+    """Create `analyze_page_keys`, empty (worker start writes every page's keys), its
+    ask queue, and the drops a board row's delete and a task's lost key make."""
     op.create_table(
         "analyze_page_keys",
         sa.Column("board_id", sa.Uuid(), primary_key=True),
         sa.Column("page_id", sa.Uuid(), primary_key=True),
         sa.Column("key", sa.Text(), primary_key=True),
     )
+    op.create_table(
+        "analyze_page_key_asks",
+        sa.Column(
+            "ask_id", sa.BigInteger(), sa.Identity(always=True), primary_key=True
+        ),
+        sa.Column("board_id", sa.Uuid(), nullable=False),
+    )
+    op.execute(WAKE)
+    op.execute(WAKE_TRIGGER)
     op.execute(_drop((*OWNED, "analyze_page_keys")))
     op.execute(NARROW)
     op.execute(NARROW_TRIGGER)
 
 
 def downgrade() -> None:
-    """Drop `analyze_page_keys`, its line of the delete trigger and the task drop."""
+    """Drop `analyze_page_keys`, its asks, its delete trigger line and the task drop."""
     op.execute("DROP TRIGGER analyze_page_keys_narrow ON task_keys")
     op.execute("DROP FUNCTION analyze_page_keys_narrow()")
     op.execute(_drop(OWNED))
+    op.drop_table("analyze_page_key_asks")
+    op.execute("DROP FUNCTION wake_analyze_page_key_asks()")
     op.drop_table("analyze_page_keys")

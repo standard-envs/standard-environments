@@ -1829,7 +1829,9 @@ page's evidence carries (`page_trial_ids`) as well as those it counts; which key
 holds, its other writers and what reaches it late are in
 `okf/architectures/zero-display-sync.md`, Stored page keys. A definition mark drops its
 boards' page keys in the marking commit and the clear that removes it writes them back
-(`mark_boards`, `clear_mark`). A build takes the
+(`mark_boards`, `clear_mark`). The drop takes no lock and stores an ask for each board,
+which the worker answers under the lock (`drain_page_key_asks`), so a key a write in flight
+lands after the mark is taken back. A build takes the
 lock at the end of each board's store and a run pass in its last statements. The deletion's drop
 takes no lock: its commit goes on to lock runs that a run pass key-shares while it waits
 for the lock. The delete instead asks the rule again under the lock once its purge
