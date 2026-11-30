@@ -10,7 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.base import uuid_array
+from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import (
     AnalyzeBoardKey,
     AnalyzeBoardPart,
@@ -118,9 +118,12 @@ async def store_board_keys(
     }
     want = await board_keys(session, board_ids)
     if gone := sorted(held - want):
-        await session.execute(
-            sa.delete(AnalyzeBoardKey).where(sa.tuple_(*paired).in_(gone))
+        dropped = in_arrays(
+            paired,
+            uuid_array(board_id for board_id, _ in gone),
+            text_array(key for _, key in gone),
         )
+        await session.execute(sa.delete(AnalyzeBoardKey).where(dropped))
     if missing := sorted(want - held):
         await session.execute(
             insert(AnalyzeBoardKey).on_conflict_do_nothing(),

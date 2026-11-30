@@ -40,3 +40,10 @@
   status: unknown
   method: "Dependency-only: searched the note for analyze board, analyze_board, sync/authorize, allowedBoards and stored keys and found no hit. The note was not re-read."
   details: "A dated research note; nothing in it describes how an Analyze board is authorized."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave/sta-74-boards-read-stored-keys"
+  at: "2026-11-30T01:12:53.547802Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten second bullet of the Delivery through Zero list against zero_readable_boards in services/api/src/ge_api/services/analyze_stats.py and the writers of LeaderboardGroup.kind, LeaderboardModelSettings.kind, their created_by and CustomBenchmark.owner_id found with rg in services/api/src/ge_api (dataset_groups.py, leaderboard_model_groups.py, leaderboard_groups.py, custom_benchmarks.py); the search was not exhaustive. The rest of the note was not re-read."
+  details: "The bullet names a setup's selected task that no trial ran as a change that waits, and says a share, publish or unpublish moves no key and that kind, creator and owner are not rewritten."

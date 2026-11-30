@@ -141,6 +141,8 @@ async def test_the_status_read_says_replicated_by_the_stored_keys(
     await session.execute(
         sa.delete(AnalyzeBoardKey).where(AnalyzeBoardKey.board_id.in_(boards))
     )
+    # The rule still serves the owner: with no stored key the page is sent to REST.
+    assert await _ruled(session, OWNER, boards) == boards
     assert await replicated() is False
 
 
@@ -239,6 +241,21 @@ async def test_worker_start_writes_every_boards_keys(session, users) -> None:
     await stored.ask_for_stale_rows(worker_sessions(session))
 
     assert await _written(session, boards) == calculated
+
+
+async def test_worker_start_drops_more_keys_than_one_statement_binds(session) -> None:
+    """asyncpg binds at most 32767 parameters: the start pass asks the rule for every
+    board and drops every stray key in array binds, however many there are."""
+    await session.execute(
+        sa.text(
+            "INSERT INTO analyze_board_keys (board_id, key) SELECT "
+            "gen_random_uuid(), 'audience:signed_in' FROM generate_series(1, 40000)"
+        )
+    )
+
+    await store_board_keys(session)
+
+    assert await session.scalar(sa.select(sa.func.count(AnalyzeBoardKey.key))) == 0
 
 
 async def test_keys_that_stay_are_not_written_again(session, users) -> None:

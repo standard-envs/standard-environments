@@ -1814,8 +1814,11 @@ until then Zero serves the board as stored:
 - A change to who may read a covered trial reaches the board at the run pass that
   changes that trial's keys, or at the board's next build. The endpoint rechecked every 5 s.
 - A change that moves the rule's answer without changing a covered trial's keys (an
-  owner's role, a task hidden from the board's owner alone) waits for the board's next
-  build or the next worker start.
+  owner's role, a task hidden from the board's owner alone, a model setup's selected
+  task that no trial ran turning private) waits for the board's next build or the next
+  worker start. A share, a publish or an unpublish moves no key: a custom board holds
+  its owner's key alone. No write changes a group's or setup's `kind` or creator, or a
+  benchmark's owner, after it is made (searched with `rg`, not exhaustive).
 - A change that commits between a build's key write and that build's commit, on a trial
   the build adds, waits the same way.
 - An account the rule serves a board the stand-in readers are refused (the author of a

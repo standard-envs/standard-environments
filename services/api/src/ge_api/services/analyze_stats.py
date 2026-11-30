@@ -1067,6 +1067,9 @@ async def _store_keys(session: AsyncSession, row: StoredBoard) -> None:
     stores it; `board_keys` imports this module, so it is imported here."""
     from ge_api.services.board_keys import store_board_keys
 
+    # Review finding (this write and a run pass's can deadlock on two boards' keys)
+    # stands: Postgres ends one, and a failed step keeps its marks and a failed pass
+    # its asks, so both run again; the pass's lock here would queue builds behind runs.
     with pass_lap("keys"):
         await store_board_keys(session, [row.board_id])
 
@@ -3647,7 +3650,8 @@ async def zero_readable_boards(
     for, and none in which *principal* would see a task aliased (REST serves those)."""
     # A refresh adds newly scored runs without moving the epoch, so a board goes only to
     # the viewers it is calculated for, who read every run it can come to cover.
-    ids = list(board_ids)
+    # One array bind: worker start names every stored board (asyncpg binds 32767).
+    named = sa.any_(uuid_array(board_ids))
     datasets: list[StoredBoard] = [
         *await session.scalars(
             sa.select(AnalyzeDatasetStats)
@@ -3659,7 +3663,7 @@ async def zero_readable_boards(
                 ),
             )
             .where(
-                AnalyzeDatasetStats.board_id.in_(ids),
+                AnalyzeDatasetStats.board_id == named,
                 sa.or_(
                     LeaderboardGroup.kind == "public",
                     LeaderboardGroup.created_by == principal.user_id,
@@ -3668,7 +3672,7 @@ async def zero_readable_boards(
         ),
         *await session.scalars(
             sa.select(AnalyzeDatasetJudgeStats).where(
-                AnalyzeDatasetJudgeStats.board_id.in_(ids)
+                AnalyzeDatasetJudgeStats.board_id == named
             )
         ),
         # A dataset's model setup under its group rule: public, or the viewer's own.
@@ -3679,7 +3683,7 @@ async def zero_readable_boards(
                 LeaderboardModelSettings.id == AnalyzeDatasetModelStats.settings_id,
             )
             .where(
-                AnalyzeDatasetModelStats.board_id.in_(ids),
+                AnalyzeDatasetModelStats.board_id == named,
                 sa.or_(
                     LeaderboardModelSettings.kind == "public",
                     LeaderboardModelSettings.created_by == principal.user_id,
@@ -3700,7 +3704,7 @@ async def zero_readable_boards(
                     CustomBenchmark, CustomBenchmark.benchmark_id == table.benchmark_id
                 )
                 .where(
-                    table.board_id.in_(ids),
+                    table.board_id == named,
                     CustomBenchmark.deletion_started_at.is_(None),
                     CustomBenchmark.owner_id == principal.user_id,
                 )
