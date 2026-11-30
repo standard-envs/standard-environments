@@ -372,7 +372,12 @@ describe("what the vault shows", () => {
     expect(screen.getByText(/week 79% left/)).toBeInTheDocument();
     expect(screen.getByText(/does not report credits/)).toBeInTheDocument();
     expect(screen.getByText("Checked 3 · 1 has no usage read")).toBeInTheDocument();
-    expect(interval).not.toHaveBeenCalled();
+    // jsdom drives requestAnimationFrame with its own interval whenever anything asks
+    // for a frame; only an interval the vault sets would poll usage.
+    const polls = interval.mock.calls.filter(
+      ([callback]) => !String(callback).includes("runAnimationFrameCallbacks"),
+    );
+    expect(polls).toEqual([]);
     interval.mockRestore();
   });
 
