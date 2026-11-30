@@ -329,7 +329,7 @@ def parse_openai_models(body: bytes) -> tuple[ProbedModel, ...]:
         details = item.get("details")
         details = details if isinstance(details, dict) else {}
         ftype = short_ascii(meta.get("ftype"))
-        # Review (PR 2994 pre-push), not applied: llama.cpp's "Q4_K - Medium" style is
+        # Review (PR 2994 pre-push), shown invalid: llama.cpp's "Q4_K - Medium" style is
         # read as Q4_K; mapping the size suffix would re-label every stored Q4_K build
         # and alias and void their certificates, a separate change.
         quantization, rejected = stated_quantization(
