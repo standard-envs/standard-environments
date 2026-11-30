@@ -1803,7 +1803,8 @@ share viewer allowed it would receive runs the REST read refuses them until the 
 re-check. The keys are written in the commit that stores the board (`_store_board`, timed
 as `keys_ms`). The run pass asks the rule again for each stored board covering a trial
 whose keys it changed (`_answer`, from the trials `store_trial_keys` returns) or whose run
-it withheld (`_withhold`). A benchmark's boards lose their keys in the commit that starts
+it withheld (`_withhold`), listing the boards from every table of `BOARD_OWNERS`, a
+dataset's rounds header too, which the rule gives no key. A benchmark's boards lose their keys in the commit that starts
 its deletion (`drop_benchmark_board_keys`), and the rule is asked for
 every stored board at worker start (`ask_for_stale_rows`), which fills the table the
 migration creates empty and applies a changed rule. A role change asks the rule again,
@@ -1835,7 +1836,7 @@ until then Zero serves the board as stored:
   revoked task share marks the board (see the marks list above), so that build follows
   the revoke. A benchmark share, a publish or an unpublish moves no key: a custom board holds
   its owner's key alone. No write changes a group's or setup's `kind` or creator, or a
-  benchmark's owner, after it is made (searched with `rg`, not exhaustive).
+  benchmark's owner, after it is made.
 - A change that commits between a build's key write and that build's commit, on a trial
   the build adds, waits the same way.
 - An account the rule serves a board the stand-in readers are refused (the author of a

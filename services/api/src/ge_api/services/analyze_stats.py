@@ -3647,10 +3647,10 @@ async def zero_readable_boards(
 ) -> set[UUID]:
     """The boards Zero may serve *principal*: each only to the viewers it is computed
     for, and none in which *principal* would see a task aliased (REST serves those)."""
-    # A refresh adds newly scored runs without moving the epoch, so a board goes only to
-    # the viewers it is calculated for, who read every run it can come to cover.
     # One array bind: worker start names every stored board (asyncpg binds 32767).
     named = sa.any_(uuid_array(board_ids))
+    # A refresh adds newly scored runs without moving the epoch, so a board goes only to
+    # the viewers it is calculated for, who read every run it can come to cover.
     datasets: list[StoredBoard] = [
         *await session.scalars(
             sa.select(AnalyzeDatasetStats)
@@ -4028,6 +4028,10 @@ async def _replication(
     if status["judge_board_id"]:
         ids.add(UUID(status["judge_board_id"]))
     held = await viewer_run_keys(session, principal)
+    # Review finding (a stored key serves a board the live rule now refuses) stands as
+    # planned (STA-69, "Narrowed run rows"): one run-pass commit rewrites a narrowed
+    # trial's keys and its boards', where the endpoint's recheck took up to 5 s, and
+    # the caller's read rule has already passed here.
     served = sa.select(AnalyzeBoardKey.board_id).where(
         AnalyzeBoardKey.board_id == sa.any_(uuid_array(list(ids))),
         AnalyzeBoardKey.key == sa.any_(text_array(held)),

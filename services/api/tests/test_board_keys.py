@@ -24,6 +24,7 @@ from ge_api.db.tables import (
     AnalyzeGroupStats,
     CustomBenchmark,
     RunListAsk,
+    StoredDatasetRounds,
     TaskShare,
     Trial,
     User,
@@ -490,6 +491,25 @@ async def test_an_account_named_like_a_stand_in_changes_no_audiences_boards(
         (open_board, EVIDENCE_KEY),
         (own_board, f"user:{named}"),
     }
+
+
+async def test_a_covering_write_asks_the_boards_of_every_registry_table(
+    session, users
+) -> None:
+    """The covering write lists boards from the board registry's tables: a key left on
+    a dataset's rounds header board, which the rule serves no one, goes at its ask."""
+    dataset, members, _families = await _dataset(session)
+    await _group(session, dataset, members)
+    await _round(session, members)
+    await drain_score_queue(session)
+    header = (await session.scalars(sa.select(StoredDatasetRounds))).one()
+    assert header.trial_ids
+    session.add(AnalyzeBoardKey(board_id=header.board_id, key=SIGNED_IN_KEY))
+    await session.flush()
+
+    await keys.store_covering_board_keys(session, header.trial_ids)
+
+    assert await _written(session, [header.board_id]) == set()
 
 
 @pytest.mark.parametrize("kind", ["group", "setup"])

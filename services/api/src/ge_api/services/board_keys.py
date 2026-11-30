@@ -14,27 +14,23 @@ from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import (
     AnalyzeBoardKey,
     AnalyzeBoardPart,
-    AnalyzeDatasetJudgeStats,
     AnalyzeDatasetModelStats,
     AnalyzeDatasetStats,
-    AnalyzeGroupStats,
-    AnalyzeJudgeStats,
-    AnalyzeModelStats,
     CustomBenchmark,
     LeaderboardGroup,
     LeaderboardModelSettings,
     Trial,
     User,
 )
-from ge_api.services.analyze_stats import zero_readable_boards
+from ge_api.services.analyze_stats import BOARD_OWNERS, zero_readable_boards
 from ge_api.services.lock_order import lock_keys
 from ge_api.services.run_visibility import EVIDENCE_KEY
 from ge_api.services.task_keys import SIGNED_IN_KEY
 from ge_core.ports.identity import Principal, Role
 
-#: A custom benchmark's stored board tables, then a public dataset's.
-_BENCHMARK = (AnalyzeGroupStats, AnalyzeJudgeStats, AnalyzeModelStats)
-_DATASET = (AnalyzeDatasetStats, AnalyzeDatasetJudgeStats, AnalyzeDatasetModelStats)
+#: The board registry's stored tables: every kind's, then a custom benchmark's alone.
+_BOARDS = tuple(table for owner in BOARD_OWNERS for table in owner.tables)
+_BENCHMARK = next(owner.tables for owner in BOARD_OWNERS if owner.kind == "benchmark")
 #: The advisory lock every rule-read write of board keys holds until its commit.
 _LOCK = "analyze-board-keys"
 
@@ -169,7 +165,7 @@ async def store_covering_board_keys(
     covering = sa.union(
         *(
             sa.select(table.board_id).where(table.trial_ids.overlap(moved))
-            for table in (*_BENCHMARK, *_DATASET)
+            for table in _BOARDS
         )
     )
     await store_board_keys(session, set(await session.scalars(covering)))

@@ -1089,6 +1089,7 @@ async def _answer(
         # pass) stands as planned (STA-69, "Narrowed run rows"): a run's keys wait the
         # same way, REST applies the live rule, and dropping keys at each ask would
         # blank a live run's trial documents until its pass.
+
         # A stored board covering a trial whose keys changed is asked in this commit.
         await store_covering_board_keys(session, moved)
         await session.execute(
