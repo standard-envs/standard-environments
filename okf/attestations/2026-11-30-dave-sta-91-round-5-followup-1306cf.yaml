@@ -1,0 +1,14 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-91-round-5-followup"
+  at: "2026-11-30T00:49:35.011763Z"
+  kind: reread
+  status: pass
+  method: "Read the search_benchmarks row and Catalog search section against BuilderTools._community (domains/capabilities forwarded to the matching search, with and without q); not re-read: other builder sections."
+  details: "Test-only change: Community listings under label filters, with and without words; note unchanged as it already states this."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/sta-91-round-5-followup"
+  at: "2026-11-30T00:49:36.062227Z"
+  kind: reread
+  status: pass
+  method: "Read the trigger paragraph against 20261123_stamp_generated_origin (guard_skill2env_task sets the mark) and pg_trigger on a migrated test DB; searched services/api/src for security_approved_at writers (none)."
+  details: "Says why generated_origin is in neither tasks trigger and what an approval writer must do."

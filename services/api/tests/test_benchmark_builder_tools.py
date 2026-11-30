@@ -268,11 +268,13 @@ async def test_search_benchmarks_lists_published_community_benchmarks(
     assert none["community"] == []
 
 
+@pytest.mark.parametrize("words", [{}, {"q": "fork"}])
 @pytest.mark.parametrize("axis", ["domains", "capabilities"])
 async def test_search_benchmarks_filters_community_benchmarks_by_labels(
-    session, users, index_catalog, axis
+    session, users, index_catalog, axis, words
 ) -> None:
-    """A label filter lists a Community benchmark only when a member holds the label."""
+    """A label filter lists a Community benchmark only when a member holds the label,
+    on the Postgres path without words and the index path with them."""
     domains = TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.DOMAIN)
     capabilities = TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.CAPABILITY)
     for index, member in enumerate(await community(session, 2)):
@@ -287,8 +289,8 @@ async def test_search_benchmarks_filters_community_benchmarks_by_labels(
     terms = {"domains": domains, "capabilities": capabilities}[axis]
     tools = _tools(session)
 
-    held = await tools.call("search_benchmarks", {axis: [terms[0].key]})
-    unheld = await tools.call("search_benchmarks", {axis: [terms[2].key]})
+    held = await tools.call("search_benchmarks", {axis: [terms[0].key], **words})
+    unheld = await tools.call("search_benchmarks", {axis: [terms[2].key], **words})
 
     assert [
         (row["name"], row["task_count"], row["matching_task_count"])

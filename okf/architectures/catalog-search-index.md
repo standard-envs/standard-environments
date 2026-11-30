@@ -95,7 +95,10 @@ public. A row naming a task, and an update of a non-public task's read columns, 
 is a live published benchmark's member. A Community description is not indexed, so writing it
 sends nothing. The second `tasks` trigger repeats the column list, and the same test holds both.
 The builder reads `tasks.generated_origin` for generated-task admission. In D1 the
-mark mirrors its origin row, and the retained origin-table trigger provides the notice.
+mark mirrors its origin row, and the retained origin-table trigger provides the notice,
+for a published Community member as well. Only `guard_skill2env_task` sets the mark, beside
+an origin-row write, so neither `tasks` trigger names it. Nothing approves a task yet, and an
+approval would have to write the origin row for the index to hear it.
 
 The API starts `CatalogSearchIndexWorkflow` with one ID per deployment and an `ask` signal, so there
 is one builder however many replicas ask, and a stack sharing the Temporal namespace cannot join it. It waits 60 s so a burst shares one snapshot, then the
