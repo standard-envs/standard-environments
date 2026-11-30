@@ -22,7 +22,10 @@ Start from what the goal implies, not from the user's exact words: the kind of w
 software and tools it touches, what the agent has to hand over, how it is graded, and any
 limit. Then look for that.
 
-`search_benchmarks` shows which benchmarks hold relevant work and how much of it.
+`search_benchmarks` shows which benchmarks hold relevant work and how much of it. Its
+`community` list adds published Community benchmarks, curated sets sampled from many
+benchmarks, on its first page only. Each is named `<name> (Community)`, and its members are
+picked like any task.
 `search_tasks` narrows to tasks, and its totals tell you how a request splits across
 benchmarks. Spread picks across benchmarks unless the user wants one source. Most results
 carry a summary and a `metadata` block: the deliverable, software, skills, MCP servers,

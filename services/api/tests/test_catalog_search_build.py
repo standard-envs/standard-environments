@@ -11,10 +11,12 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.sql import visitors
 from test_dataset_reads_api import _classify, _member, _publication
-from test_task_catalog_search import _admit, _catalog, describe
+from test_task_catalog_search import _admit, _catalog, community, describe
 
 from ge_api.db.tables import CatalogSearchIndexVersion, Task
+from ge_api.db.tables.custom_benchmarks import CustomBenchmark, CustomBenchmarkTask
 from ge_api.services.catalog_search import (
+    PUBLISHED,
     READY_CHANNEL,
     CatalogIndex,
     CatalogQuery,
@@ -27,11 +29,12 @@ from ge_api.services.catalog_search_build import (
     task_rows,
 )
 from ge_api.services.task_catalog_search import (
+    COMMUNITY_SUFFIX,
     CatalogFilters,
     search_catalog,
 )
 from ge_core.models.review import ReviewState
-from ge_core.models.task import TaskVisibility
+from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
 _WORD = "sharedword"
@@ -51,6 +54,9 @@ async def _names(session, filters: CatalogFilters) -> set[str]:
         pytest.param({"domains": ("label",)}, id="domain-label"),
         pytest.param({"capabilities": ("capability",)}, id="capability"),
         pytest.param({"benchmarks": ("bench-b",)}, id="benchmark"),
+        pytest.param(
+            {"benchmarks": ("RandomBench" + COMMUNITY_SUFFIX,)}, id="community"
+        ),
         pytest.param({"limits": {"max_cpus": 2}}, id="limit"),
         pytest.param({"limits": {"max_gpus": 0}}, id="limit-coalesced"),
         pytest.param({"no_required_keys": True}, id="no-keys"),
@@ -76,7 +82,8 @@ async def test_index_filters_equal_the_sql_filters(
     }
     first = await _catalog(session, 3, name="bench-a", seed="a")
     second = await _catalog(session, 2, name="bench-b", seed="b")
-    tasks = [*first, *second]
+    shared = await community(session, 2)
+    tasks = [*first, *second, *shared]
     for task in tasks:
         task.summary = f"holds the {_WORD} here"
     await _classify(session, first[0], domain=domain.key, capability=capability.key)
@@ -85,6 +92,7 @@ async def test_index_filters_equal_the_sql_filters(
     first[2].declared_cpus, first[2].declared_env_names = 8, ["KEY"]
     second[0].state = ReviewState.SUBMITTED
     second[0].runtime_verifier_environment_mode = None
+    shared[1].declared_cpus, shared[1].declared_env_names = 8, ["KEY"]
     await session.flush()
     await index_catalog(session)
 
@@ -92,6 +100,29 @@ async def test_index_filters_equal_the_sql_filters(
     through_index = await _names(session, CatalogFilters(q=_WORD, **resolved))
 
     assert through_index == through_sql
+
+
+async def test_two_published_benchmarks_of_one_name_count_as_one_label(
+    session, users, index_catalog
+) -> None:
+    """Names are unique per owner only, so both paths count one label across owners."""
+    tasks = [
+        *await community(session, 2, seed="c"),
+        *await community(session, 1, seed="d", owner="dev-contributor"),
+    ]
+    for task in tasks:
+        task.summary = f"holds the {_WORD} here"
+    await session.flush()
+    await index_catalog(session)
+
+    found = [
+        (
+            await search_catalog(session, filters, seed="s", limit=0, offset=0)
+        ).by_benchmark
+        for filters in (CatalogFilters(), CatalogFilters(q=_WORD))
+    ]
+
+    assert found == [{"RandomBench" + COMMUNITY_SUFFIX: 3}] * 2
 
 
 async def test_a_task_made_private_after_the_build_is_not_shown(
@@ -194,23 +225,78 @@ async def test_each_field_holds_what_its_path_reads(
     assert await found("ledgers", SearchScope.BUILDER_TASKS) == set()
 
 
+async def test_a_community_member_stays_off_the_benchmarks_page(
+    session, users, index_catalog
+) -> None:
+    """`/datasets` lists no Community benchmark, so its text search counts no member."""
+    (catalog,) = await _catalog(session, 1)
+    (member,) = await community(session, 1)
+    catalog.title = member.title = f"title with {_WORD}"
+    await index_catalog(session)
+
+    page = CatalogQuery((_WORD,), SearchScope.BENCHMARKS_PAGE, ((PUBLISHED,),))
+    builder = await _names(session, CatalogFilters(q=_WORD))
+
+    assert await matching_task_ids(page) == [catalog.task_id]
+    assert builder == {catalog.name, member.name}
+
+
+async def test_a_private_dataset_member_a_community_benchmark_holds_is_not_published(
+    session, users, index_catalog
+) -> None:
+    """Indexed for the Community benchmark only: the dataset counts public tasks."""
+    dataset = await _publication(session, name="bench-p", seed="p", task_count=0)
+    member = await _member(
+        session,
+        dataset,
+        ordinal=0,
+        seed="x",
+        visibility=TaskVisibility.PRIVATE,
+        provenance=TaskProvenance.CONTRIBUTED,
+    )
+    await community(session, 0)
+    benchmark = await session.scalar(sa.select(CustomBenchmark.benchmark_id))
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=benchmark,
+            ordinal=0,
+            task_id=member.task_id,
+            task_digest=member.digest,
+        )
+    )
+    _admit(member).title = f"title with {_WORD}"
+    await session.flush()
+    await index_catalog(session)
+
+    page = CatalogQuery((_WORD,), SearchScope.BENCHMARKS_PAGE, ((PUBLISHED,),))
+    found = [
+        (
+            await search_catalog(session, filters, seed="s", limit=0, offset=0)
+        ).by_benchmark
+        for filters in (CatalogFilters(), CatalogFilters(q=_WORD))
+    ]
+
+    assert await matching_task_ids(page) == []
+    assert found == [{"RandomBench" + COMMUNITY_SUFFIX: 1}] * 2
+
+
 def test_every_task_column_the_index_reads_notifies() -> None:
-    """Every read column has a notice, including the retained origin-table notice."""
+    """Every read column notifies for a public task and for a published member."""
     read = {
         element.name
         for element in visitors.iterate(task_rows())
         if isinstance(element, sa.Column) and element.table is Task.__table__
     }
-    migration = (
-        Path(__file__).parents[1] / "migrations/versions/20261109_catalog_search.py"
-    )
-    source = migration.read_text()
+    versions = Path(__file__).parents[1] / "migrations/versions"
+    public = (versions / "20261109_catalog_search.py").read_text()
+    members = (versions / "20261129_catalog_search_community.py").read_text()
     assert "generated_origin" in read
     # In D1 the mark mirrors its origin, whose retained trigger still announces it.
-    assert '"skill2env_task_origins",' in source
-    assert read - {"task_id", "generated_origin"} <= {
-        word.strip(' ",()\n') for word in source.split()
-    }
+    assert '"skill2env_task_origins",' in public
+    for source in (public, members):
+        assert read - {"task_id", "generated_origin"} <= {
+            word.strip(' ",()\n') for word in source.split()
+        }
 
 
 class _Storage:

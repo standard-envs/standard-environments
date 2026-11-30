@@ -176,10 +176,8 @@ async def list_tasks(
         conditions.append(Task.visibility == visibility)
 
     if words := split_words(q or ""):
-        # Public tasks come from the index; the few private ones stay here. No index
-        # is a 503 by design (private rows alone would look like the whole answer), and
-        # a task published since the last build appears with the next. A one-letter word
-        # sends every public ID: 788 ms for the count, was 335 (production, 2026-11-09).
+        # Public tasks and published Community members come from the index, other
+        # private ones from here; no index is a 503, as private rows alone look whole.
         public = sa.bindparam(
             "text_task_ids",
             await matching_task_ids(CatalogQuery(words, SearchScope.TASK_LIST)),

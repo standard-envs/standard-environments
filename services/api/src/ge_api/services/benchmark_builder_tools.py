@@ -52,8 +52,9 @@ from ge_api.services.dataset_reads import list_publications
 from ge_api.services.fork_lineage import unedited_forks
 from ge_api.services.forks import ForkRefused, fork_for_user, fork_names
 from ge_api.services.score_projection import project_before_locks
-from ge_api.services.task_access import is_published
+from ge_api.services.task_access import is_published, public_benchmark
 from ge_api.services.task_catalog_search import (
+    COMMUNITY_SUFFIX,
     LIMIT_COLUMNS,
     CatalogFilters,
     CatalogRow,
@@ -398,7 +399,8 @@ class BuilderTools:
         }
 
     async def search_benchmarks(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Current public benchmarks, with how many of their tasks match."""
+        """Current public benchmarks, then published Community ones, with how many of
+        their tasks match."""
         offset = args.get("offset", 0)
         listing = await list_publications(
             self.db,
@@ -427,8 +429,73 @@ class BuilderTools:
             ],
             "total": listing.total,
             "next_offset": _next_offset(offset, listing.total),
+            "community": await self._community(args),
             "untrusted": UNTRUSTED,
         }
+
+    # Review (PR 3001): this is the Community half of `search_benchmarks`'s answer, so
+    # it stays beside the dataset half and its one caller, not in a module of its own.
+    async def _community(self, args: dict[str, Any]) -> list[dict[str, Any]]:
+        """Each live published Community label holding the words or a matching member,
+        on the first page only; a label spans same-named benchmarks of other owners."""
+        if args.get("offset", 0):
+            return []
+        rows = await self.db.execute(
+            sa.select(CustomBenchmark.name, CustomBenchmark.description)
+            .where(public_benchmark())
+            .order_by(CustomBenchmark.name)
+        )
+        described: dict[str, list[str]] = {}
+        for name, description in rows.tuples():
+            described.setdefault(name + COMMUNITY_SUFFIX, []).append(description or "")
+        q = args.get("q", "").strip()
+        domains = _strings(args.get("domains"))
+        capabilities = _strings(args.get("capabilities"))
+        found = []
+        for label, descriptions in described.items():
+            # Review (PR 3001): one search for all labels gives each task one home, so a
+            # shared member would count once (see test_a_member_of_two_community_...).
+            # A label count takes 95 ms warm in production with one label published
+            # (2026-11-29), so a search per label stays until there are more.
+            matching = (
+                await self._counted(
+                    CatalogFilters(
+                        q=q,
+                        domains=domains,
+                        capabilities=capabilities,
+                        benchmarks=(label,),
+                    ),
+                    label,
+                )
+                if q or domains or capabilities
+                else None
+            )
+            text = "\n".join([label, *descriptions]).lower()
+            named = not (domains or capabilities) and all(
+                word in text for word in q.lower().split()
+            )
+            if matching or named:
+                found.append(
+                    {
+                        "name": label,
+                        # Review (PR 3001): owner text, like a dataset description; the
+                        # answer is marked untrusted and builds keep their confirm turn.
+                        "description": "\n\n".join(filter(None, descriptions)) or None,
+                        "task_count": await self._counted(
+                            CatalogFilters(
+                                benchmarks=(label,), include_not_runnable=True
+                            ),
+                            label,
+                        ),
+                        "matching_task_count": matching,
+                    }
+                )
+        return found
+
+    async def _counted(self, filters: CatalogFilters, label: str) -> int:
+        """How many tasks *filters* finds under *label*."""
+        page = await search_catalog(self.db, filters, seed="", limit=0, offset=0)
+        return page.by_benchmark.get(label, 0)
 
     async def search_tasks(self, args: dict[str, Any]) -> dict[str, Any]:
         """One page of matching public tasks, in an order the session's seed fixes."""
@@ -673,8 +740,8 @@ class BuilderTools:
         }
 
     async def _stale(self, task_ids: list[UUID]) -> dict[str, dict[str, Any]]:
-        """Picks that left the catalog, each naming the version at the end of its chain,
-        the only one a list accepts; `union` ends the walk on a corrupt cycle."""
+        """Picks that left the catalog, each naming the version at the end of its chain
+        when the catalog admits it; `union` ends the walk on a corrupt cycle."""
         chain = (
             sa.select(
                 Task.task_id.label("pick"), Task.superseded_by_task_id.label("next")
@@ -697,7 +764,9 @@ class BuilderTools:
             .join(successor, successor.task_id == chain.c.next)
             .where(successor.superseded_by_task_id.is_(None))
         )
-        replaced = {row.pick: row for row in rows}
+        ends = rows.all()
+        admitted = await catalog_tasks(self.db, [row.successor_id for row in ends])
+        replaced = {row.pick: row for row in ends if row.successor_id in admitted}
         return {
             str(task_id): {
                 "status": "stale",

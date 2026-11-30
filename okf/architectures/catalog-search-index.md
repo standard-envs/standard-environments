@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "Catalog search index"
-description: "A Tantivy index of the public catalog, copied to each API process, so a text search reads no task text from Postgres; how it is built, stored, refreshed and rebuilt by hand."
+description: "A Tantivy index of the public catalog and published Community benchmark members, copied to each API process, so a text search reads no task text from Postgres; how it is built, stored, refreshed and rebuilt by hand."
 resource: "services/api/src/ge_api/services/catalog_search.py"
 status: draft
 tags: [architecture, search, catalog, benchmark-builder, performance]
@@ -32,9 +32,19 @@ designs measured and why this one won.
 
 ## What it holds
 
-The index holds every task with `visibility = benchmark`, superseded ones included. A private task
-stays in Postgres: production has 1,055, from one contributor, and none is a benchmark member, so
-only the task list can show one, and it matches them there.
+The index holds every task with `visibility = benchmark`, superseded ones included, and every
+member of a live published Community benchmark (`task_access.public_member`), whose own row is
+private (STA-91, 2026-11-29; RandomBench's 362 members that day). Such a member carries
+`flag:community` instead of `flag:published` and the benchmark's facet under `<name> (Community)`,
+and it adds nothing to `bench`. The Benchmarks page requires `flag:published`, so it counts no
+member and `/datasets` still lists no Community benchmark; builder task searches take either flag.
+Only a public task carries a dataset's membership, so a private dataset member a Community
+benchmark holds is indexed for that benchmark alone. `CatalogIndex.page` sums counts by name,
+because same-named Community benchmarks of different owners share one label, as on the SQL path.
+The task list's lookup reads no flag, so it gets a member's ID from the index; its own `visible_to`
+condition still applies, and that already admits a published member for every signed-in account.
+Any other private task stays in Postgres: production has 1,055, from one contributor, and none is
+a benchmark member, so only the task list can show one, and it matches them there.
 
 A token is a whitespace-separated piece of the lowercased text, and a word from the query matches
 when it lies inside a token. A word holds no whitespace, so inside a token is the same as inside the
@@ -46,7 +56,7 @@ pieces that must each appear, so there is no length limit.
 | `names` | Title and name. |
 | `body` | Summary, domain, category, tags and taxonomy labels. |
 | `meta` | Generated metadata values, with each line's name removed. |
-| `bench` | Name, organization and description of the task's current benchmarks. |
+| `bench` | Name, organization and description of the task's current dataset benchmarks. |
 
 A `SearchScope` row names the fields a path reads, and a new path is one more row. Each word must be
 found in at least one of them, and every word must be found.
@@ -78,6 +88,12 @@ it is or was `benchmark`, and a row in a table that names a task fires when that
 shared starts no build, which matters because production creates up to 269 private tasks a day. The
 `tasks` trigger names the columns the builder reads, and
 `test_every_task_column_the_index_reads_notifies` fails when that list falls behind.
+Migration `e1c7a4b92d53` (2026-11-29) adds the published Community benchmarks. A `custom_benchmarks`
+insert, delete, or update of `visibility`, `archived_at`, `deletion_started_at` or `name` fires when
+the row is or was `public`. A `custom_benchmark_tasks` row fires when its benchmark is live and
+public. A row naming a task, and an update of a non-public task's read columns, fire when that task
+is a live published benchmark's member. A Community description is not indexed, so writing it
+sends nothing. The second `tasks` trigger repeats the column list, and the same test holds both.
 The builder reads `tasks.generated_origin` for generated-task admission. In D1 the
 mark mirrors its origin row, and the retained origin-table trigger provides the notice.
 
@@ -138,4 +154,7 @@ These apply to every builder chat on every harness, the benchmarks page and the 
 - Several words find tasks holding all of them, in any order, and each may match inside a longer word.
 - A task imported into the public catalog appears shortly after the import finishes. No time is
   promised, and counts may lag until the next version is swapped in.
+- A published Community benchmark's members appear in builder searches shortly after it is
+  published and drop out once it is unpublished, archived or being deleted. They never count on the
+  Benchmarks page.
 - A container with no usable index answers that search is unavailable.

@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "Benchmark builder"
-description: "A chat that picks public catalog tasks and builds a private custom benchmark on the user's go."
+description: "A chat that picks public catalog tasks and published Community benchmark members and builds a private custom benchmark on the user's go."
 resource: "services/api/src/ge_api/services/benchmark_builder_tools.py"
 status: draft
 tags: [architecture, plugins, custom-benchmarks]
@@ -42,7 +42,7 @@ broker checks on every call.
 | Operation | What it does |
 |---|---|
 | `taxonomy` | `BENCHMARK_TAXONOMY_REGISTRY`'s axes and terms, which a benchmark's fields take. A benchmark may pick every capability, and the domain `multiple` labels one spanning more domains than its 3 domain slots. Filters take the same keys, but no classified task carries `multiple`, so filtering on it finds only an unclassified task whose legacy domain is literally `multiple` (#1793). |
-| `search_benchmarks` | Current public publications, with how many members match. |
+| `search_benchmarks` | Current public publications, with how many members match, and, on the first page only, under `community` each live published Community label that holds the words or a matching member, with its member count and, when the call filters, the members `search_tasks` would return (`null` otherwise, as for a publication). Each label is counted on its own, so a task in two Community benchmarks counts in both. |
 | `search_tasks` | One page of public tasks, the total, and the total per benchmark. A row shows the generated summary when there is one and a compact `metadata` block. |
 | `grep_tasks` | The same filters and paging, narrowed by regular expressions over generated metadata. A hit carries the lines that matched. |
 | `read_task` | The first instruction, `task.toml` and whole metadata document of a task a search can return, labelled untrusted. |
@@ -52,10 +52,16 @@ broker checks on every call.
 
 ## Catalog search
 
-`task_catalog_search.search_catalog` reads members of current publications, joined on the pinned
-digest. It takes no principal: `public_catalog_task` requires `visibility = benchmark` and no
-successor, so an admin's own and private tasks stay out and an admin sees what an ordinary user would.
-A task in two current benchmarks counts once, under the first by name.
+`task_catalog_search.search_catalog` reads members of current publications and of live published
+Community benchmarks (`task_access.public_benchmark`), each joined on the pinned digest (STA-91,
+2026-11-29). A Community benchmark is named `<name> (Community)` (`COMMUNITY_SUFFIX`), so a dataset
+of the same name stays separate, and its members are picked as they are, private forks and curator
+edits included. It takes no principal: `public_catalog_task` requires no successor and either
+`visibility = benchmark` or `task_access.public_member`, so an admin's own and other private tasks
+stay out and an admin sees what an ordinary user would. A task in two benchmarks counts once, under
+the first by name. Custom benchmark names are unique per owner only, so same-named published
+benchmarks share one label and count together on both search paths. A stale pick names its
+successor only when `catalog_tasks` admits it, so a private edit stays unnamed.
 
 A `q` is answered by the catalog search index (`okf/architectures/catalog-search-index.md`), and the
 counts and the page come from that one result. Postgres then reads only the page's rows, which is where
@@ -195,7 +201,13 @@ tab.
   nothing, and forks that earlier calls of a build added stay. This holds in every builder chat on
   every harness, since the broker tool enforces it and none of it reads the lane
   (`BuilderTools._editable`).
-- The agent picks public catalog tasks only, for admins too.
+- The agent picks public catalog tasks and members of published Community benchmarks only, for
+  admins too. A Community benchmark is searchable shortly after it is published, and drops out when
+  it is unpublished, archived or being deleted. A member its owner replaced with a newer version
+  is left out, since the catalog reads only unsuperseded tasks, though the published benchmark
+  still runs it. Same-named Community benchmarks show as one entry. Grep cannot find a member with no generated
+  metadata; ordinary search still finds it by name, summary and labels. This holds in every builder
+  chat on every harness, since none of it reads the lane.
 - An admin sets who may use the builder in Settings → Plugins: Everyone, Admins only (what it is
   until an admin saves it) or Off. On Everyone each user's chats run on their own saved pick, and
   with none saved the page shows Set up. This holds for every harness on every lane, because the

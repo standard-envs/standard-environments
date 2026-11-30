@@ -1,0 +1,83 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-91-community-benchmarks-in-builder"
+  at: "2026-11-29T19:19:29.024721Z"
+  kind: reread
+  status: pass
+  method: "Read the operations table, Catalog search and Rules users see against task_catalog_search._members, public_catalog_task, COMMUNITY_SUFFIX and BuilderTools._community; tests in test_task_catalog_search.py and test_benchmark_builder_tools.py. The list, build and settings sections were not re-read."
+  details: "Catalog search, the search_benchmarks row and Rules users see now cover published Community benchmarks (STA-91)."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/sta-91-community-benchmarks-in-builder"
+  at: "2026-11-29T19:19:30.222531Z"
+  kind: reread
+  status: pass
+  method: "Read What it holds, the field table and Build against catalog_search_build.task_rows, current_publications, _facets, _add_rows and the migration; test_catalog_search_build.py and test_catalog_search_notices.py. Replica refresh and the manual rebuild runbook were not re-read."
+  details: "What it holds and Build now name Community members, flag:community and migration e1c7a4b92d53 (STA-91)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-91-community-benchmarks-in-builder"
+  at: "2026-11-29T19:19:31.312793Z"
+  kind: reread
+  status: pass
+  method: "Read the intro paragraph and the Publishing opening against the migration's custom_benchmarks and custom_benchmark_tasks triggers; the rest of the note was not re-read."
+  details: "The intro and Publishing say the builder searches a published benchmark and which writes ask for a new index (STA-91)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-91-community-benchmarks-in-builder"
+  at: "2026-11-29T19:19:32.391930Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because docs_seed/tasks.json changed: one sentence group in the Build with agent paragraph. Searched the note for tasks.json and the guide format; the guide's structure, ids and blocks did not change. The note was not re-read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-91-community-benchmarks-in-builder"
+  at: "2026-11-29T20:07:28.584122Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because comments changed in routers/tasks.py (text search lookup) and dataset_filters.py (with_text_counts). Grepped each note for index, private member, non-public and public-task claims; none describe what the index holds. Not re-read otherwise."
+  details: "Comment-only edits: the index now also holds published Community members."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-91-community-benchmarks-in-builder"
+  at: "2026-11-29T20:07:28.584122Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because comments changed in routers/tasks.py (text search lookup) and dataset_filters.py (with_text_counts). Grepped each note for index, private member, non-public and public-task claims; none describe what the index holds. Not re-read otherwise."
+  details: "Comment-only edits: the index now also holds published Community members."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-91-community-benchmarks-in-builder"
+  at: "2026-11-29T20:07:28.584122Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because comments changed in routers/tasks.py (text search lookup) and dataset_filters.py (with_text_counts). Grepped each note for index, private member, non-public and public-task claims; none describe what the index holds. Not re-read otherwise."
+  details: "Comment-only edits: the index now also holds published Community members."
+- note: "okf/research/catalog-search-bakeoff-2026-11-09.md"
+  by: "claude/sta-91-community-benchmarks-in-builder"
+  at: "2026-11-29T20:07:28.584122Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because comments changed in routers/tasks.py (text search lookup) and dataset_filters.py (with_text_counts). Grepped each note for index, private member, non-public and public-task claims; none describe what the index holds. Not re-read otherwise."
+  details: "Comment-only edits: the index now also holds published Community members."
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "claude/sta-91-community-benchmarks-in-builder"
+  at: "2026-11-29T20:07:29.624760Z"
+  kind: reread
+  status: pass
+  method: "Read The frozen catalog against snapshot.sampled (dataset publications only) and world/catalog.search_benchmarks (empty community list); test_benchmark_builder_eval_world.py covers both."
+  details: "Snapshot samples dataset publications only; the world answers an empty community list."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-91-community-benchmarks-in-builder"
+  at: "2026-11-29T20:07:30.685076Z"
+  kind: reread
+  status: pass
+  method: "Re-read the search_benchmarks row, catalog search paragraph and Rules users see against benchmark_builder_tools._community/_counted/_stale, and What it holds against catalog_search_build.task_rows and CatalogIndex.page."
+  details: "Review fixes: per-label Community counts on the first page, null matches when unfiltered, same-name labels summed on both paths, admitted successors only, public-only dataset membership, superseded members left out."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/sta-91-community-benchmarks-in-builder"
+  at: "2026-11-29T20:07:30.685076Z"
+  kind: reread
+  status: pass
+  method: "Re-read the search_benchmarks row, catalog search paragraph and Rules users see against benchmark_builder_tools._community/_counted/_stale, and What it holds against catalog_search_build.task_rows and CatalogIndex.page."
+  details: "Review fixes: per-label Community counts on the first page, null matches when unfiltered, same-name labels summed on both paths, admitted successors only, public-only dataset membership, superseded members left out."
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "claude/sta-91-community-benchmarks-in-builder"
+  at: "2026-11-29T21:38:10.943004Z"
+  kind: reread
+  status: pass
+  method: "Re-read The frozen catalog against snapshot.sampled, which now filters on current dataset membership; test_benchmark_builder_eval_world.py covers a dataset named like a Community label."
+  details: "Snapshot keys on dataset membership, not names."

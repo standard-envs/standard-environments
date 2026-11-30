@@ -43,10 +43,12 @@ _DOC_FIELD = "doc"
 _FACET_FIELD = "facet"
 NAMES, BODY, META, BENCH = "names", "body", "meta", "bench"
 
-#: Filter terms every task may carry beside its taxonomy and benchmark terms.
-CURRENT, PUBLISHED, ADMITTED, NO_KEYS = (
+#: Filter terms every task may carry beside its taxonomy and benchmark terms; only a
+#: published Community benchmark's member carries COMMUNITY, which `/datasets` skips.
+CURRENT, PUBLISHED, COMMUNITY, ADMITTED, NO_KEYS = (
     "flag:current",
     "flag:published",
+    "flag:community",
     "flag:admitted",
     "flag:no_keys",
 )
@@ -302,11 +304,14 @@ class CatalogIndex:
         docs, datasets = docs[first], datasets[first]
         counts = np.bincount(datasets, minlength=len(self._dataset_names))
         order = self._in_order(docs, seed)[offset : offset + limit]
+        # Community names are unique per owner only, so one label may span positions.
+        # A closed benchmark counts until the rebuild its notice starts, like a dataset.
+        by_name: dict[str, int] = {}
+        for position in np.flatnonzero(counts):
+            name = self._dataset_names[position]
+            by_name[name] = by_name.get(name, 0) + int(counts[position])
         return (
-            {
-                self._dataset_names[position]: int(counts[position])
-                for position in np.flatnonzero(counts)
-            },
+            by_name,
             {
                 UUID(bytes=self._task_ids[docs[position]].tobytes()): (
                     self._dataset_names[datasets[position]]

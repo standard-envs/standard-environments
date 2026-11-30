@@ -1,4 +1,5 @@
-"""Search the public catalog: tasks in current publications, across every benchmark."""
+"""Search the public catalog: tasks in current publications and in published Community
+benchmarks, across every benchmark."""
 
 from __future__ import annotations
 
@@ -19,9 +20,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import CanonicalDatasetPublication as Publication
 from ge_api.db.tables import CanonicalDatasetTask as Membership
 from ge_api.db.tables import Task, TaskMetadataDocument, TaskTaxonomyAssignment
+from ge_api.db.tables.custom_benchmarks import CustomBenchmark, CustomBenchmarkTask
 from ge_api.schemas import RunReadinessRead
 from ge_api.services.catalog_search import (
     ADMITTED,
+    COMMUNITY,
     CURRENT,
     NO_KEYS,
     PUBLISHED,
@@ -39,6 +42,11 @@ from ge_api.services.dataset_filters import (
 )
 from ge_api.services.run_admission import admitted_by_columns, run_readiness
 from ge_api.services.run_visibility import graded_counts
+from ge_api.services.task_access import (
+    public_benchmark,
+    public_member,
+    unapproved_origin,
+)
 from ge_core.models.task import TaskVisibility
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
@@ -52,6 +60,10 @@ LIMIT_COLUMNS: Mapping[str, Any] = {
     "max_mcp_servers": Task.declared_mcp_servers,
     "max_instruction_bytes": Task.declared_instruction_bytes,
 }
+
+#: Follows a Community benchmark's name wherever the builder names it, so a dataset
+#: of the same name stays a separate benchmark.
+COMMUNITY_SUFFIX = " (Community)"
 
 #: Postgres's SQLSTATE for a regular expression it cannot compile.
 INVALID_REGULAR_EXPRESSION = "2201B"
@@ -148,9 +160,10 @@ def best_summary(task: Task, metadata: Mapping[str, Any] | None) -> str | None:
 
 
 def public_catalog_task() -> tuple[sa.ColumnElement[bool], ...]:
-    """A public, unsuperseded task; a caller's own access never widens this."""
+    """An unsuperseded public task or published Community benchmark member; a caller's
+    own access never widens this."""
     return (
-        Task.visibility == TaskVisibility.BENCHMARK,
+        sa.or_(Task.visibility == TaskVisibility.BENCHMARK, public_member()),
         Task.superseded_by_task_id.is_(None),
     )
 
@@ -176,7 +189,6 @@ def _index_query(filters: CatalogFilters) -> CatalogQuery:
     )
     required = (
         (True, CURRENT),
-        (True, PUBLISHED),
         (filters.no_required_keys, NO_KEYS),
         (not filters.include_not_runnable, ADMITTED),
     )
@@ -186,6 +198,7 @@ def _index_query(filters: CatalogFilters) -> CatalogQuery:
         SearchScope.BUILDER_TASKS,
         (
             *((term,) for held, term in required if held),
+            (PUBLISHED, COMMUNITY),
             *(taxonomy_facet_terms(axis, values) for axis, values in axes if values),
             *((named,) if named else ()),
         ),
@@ -194,8 +207,9 @@ def _index_query(filters: CatalogFilters) -> CatalogQuery:
 
 
 def _members(filters: CatalogFilters) -> sa.Select[tuple[UUID, str]]:
-    """Each match once, under the first of its current benchmarks by name."""
-    conditions = list(public_catalog_task())
+    """Each match once, under the first by name of its current benchmarks and published
+    Community benchmarks."""
+    conditions: list[sa.ColumnElement[bool]] = [Task.superseded_by_task_id.is_(None)]
     if filters.domains:
         conditions.append(taxonomy_match(TaxonomyAxis.DOMAIN, filters.domains))
     if filters.capabilities:
@@ -204,8 +218,6 @@ def _members(filters: CatalogFilters) -> sa.Select[tuple[UUID, str]]:
         conditions.append(
             taxonomy_match(TaxonomyAxis.ENVIRONMENT, filters.environments)
         )
-    if filters.benchmarks:
-        conditions.append(Publication.name.in_(filters.benchmarks))
     if filters.patterns:
         conditions.append(Task.task_id.in_(pattern_match_set(filters.patterns)))
     conditions.extend(
@@ -219,19 +231,52 @@ def _members(filters: CatalogFilters) -> sa.Select[tuple[UUID, str]]:
         # One array parameter: a list past 32,767 ids would break one bind per id.
         ids = sa.bindparam("ids", list(filters.task_ids), type_=ARRAY(sa.Uuid))
         conditions.append(Task.task_id == sa.any_(ids))
-    return (
-        sa.select(Task.task_id, Publication.name.label("benchmark"))
-        .join(
-            Membership,
-            sa.and_(
-                Membership.task_id == Task.task_id,
-                Membership.task_digest == Task.digest,
-            ),
+    # A dataset named `X (Community)` would share Community `X`'s label and count with
+    # it, as same-named Community benchmarks do; no publication name has a parenthesis.
+    community = sa.func.concat(CustomBenchmark.name, COMMUNITY_SUFFIX)
+    named = (
+        (Publication.name.in_(filters.benchmarks), community.in_(filters.benchmarks))
+        if filters.benchmarks
+        else (sa.true(), sa.true())
+    )
+    # The memberships are unioned first, so each task condition runs once.
+    both = sa.union_all(
+        sa.select(
+            Membership.task_id,
+            Membership.task_digest.label("digest"),
+            Publication.name.label("benchmark"),
+            sa.true().label("published"),
         )
         .join(Publication, Publication.dataset_id == Membership.dataset_id)
-        .where(Publication.dataset_id.in_(current_publication_ids()), *conditions)
+        .where(Publication.dataset_id.in_(current_publication_ids()), named[0]),
+        sa.select(
+            CustomBenchmarkTask.task_id,
+            CustomBenchmarkTask.task_digest,
+            community,
+            sa.false(),
+        )
+        .join(
+            CustomBenchmark,
+            CustomBenchmark.benchmark_id == CustomBenchmarkTask.benchmark_id,
+        )
+        .where(
+            public_benchmark(),
+            ~unapproved_origin(CustomBenchmarkTask.task_id),
+            named[1],
+        ),
+    ).subquery()
+    return (
+        sa.select(Task.task_id, both.c.benchmark)
+        .join(
+            both,
+            sa.and_(both.c.task_id == Task.task_id, both.c.digest == Task.digest),
+        )
+        .where(
+            sa.or_(~both.c.published, Task.visibility == TaskVisibility.BENCHMARK),
+            *conditions,
+        )
         .distinct(Task.task_id)
-        .order_by(Task.task_id, Publication.name)
+        .order_by(Task.task_id, both.c.benchmark)
     )
 
 

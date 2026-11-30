@@ -330,6 +330,8 @@ class World:
             ],
             "total": len(kept),
             "next_offset": self._next_offset(offset, len(kept)),
+            # The frozen snapshot holds no published Community benchmark.
+            "community": [],
             "untrusted": self.constants["untrusted"],
         }
 

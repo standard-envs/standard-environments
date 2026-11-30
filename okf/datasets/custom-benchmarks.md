@@ -279,7 +279,8 @@ a description, taxonomy and up to 20 tags of at most 128 characters each. Each t
 key list holds at most 32 keys of at most 128 characters, bounds above every
 registry cap, so oversized input is refused before the registry reads it. Owners, operators
 and named recipients can read it, and every signed-in account once an admin publishes it
-(Publishing); it never enters `/datasets`, the catalog filters or their facets.
+(Publishing); it never enters `/datasets`, the catalog filters or their facets. The benchmark
+builder does search a published one, as `<name> (Community)` (`okf/architectures/benchmark-builder.md`).
 The benchmark has no converter, licence or upstream source; individual member
 tasks retain their own provenance and licensing.
 
@@ -325,6 +326,10 @@ and makes it private again with `POST .../unpublish`. Both are idempotent and ru
 `7b2e9c41a5d8`). It is refused for an archived or deleting benchmark (409), and,
 with the share dialog's message, while a member is a generated task awaiting security approval (422).
 The publish and share checks read the pinned member version's `tasks.generated_origin` mark.
+A publish, an unpublish, an archive, a delete start or a rename of a published benchmark, and any
+change to its members, asks for a new catalog search index, so the benchmark builder finds the
+members shortly after a publish and stops once it ends (migration `e1c7a4b92d53`, STA-91,
+`okf/architectures/catalog-search-index.md`). The Benchmarks page never counts them.
 
 Publishing gives every signed-in account a View grant on the benchmark, plus launch rights, on every lane,
 for as long as it is live: `public_benchmark()` in `task_access.py` also requires `archived_at` and

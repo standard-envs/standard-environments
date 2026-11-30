@@ -10,10 +10,11 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_custom_benchmark_publishing import _awaiting_review
 from test_dataset_reads_api import CURATOR, _classify, _digest, _member, _publication
-from test_task_catalog_search import describe
+from test_task_catalog_search import community, describe
 
 from ge_api.db.tables import (
     CanonicalDatasetTask,
+    CustomBenchmarkTask,
     JobSubmission,
     Skill2EnvTaskOrigin,
     Task,
@@ -161,7 +162,9 @@ async def test_a_write_to_a_table_with_no_task_notifies(listen, table) -> None:
     assert await _heard_after(writer, heard, f"DELETE FROM {table} WHERE false")
 
 
-@pytest.mark.parametrize("table", ("tasks", *_NAMING_A_TASK))
+@pytest.mark.parametrize(
+    "table", ("tasks", *_NAMING_A_TASK, "custom_benchmarks", "custom_benchmark_tasks")
+)
 async def test_emptying_a_source_table_notifies(listen, table) -> None:
     """A truncate has no rows to check, so it always counts."""
     writer, heard = listen
@@ -266,3 +269,126 @@ async def test_deleting_a_task_notifies_only_when_public(
     await session.commit()
     statement = "DELETE FROM tasks WHERE task_id = $1"
     assert await _heard_after(writer, heard, statement, task.task_id) is notifies
+
+
+@pytest.fixture
+async def benchmarks(session, users) -> dict[str, tuple[object, Task]]:
+    """A committed published and private Community benchmark, each with a member."""
+    found = {}
+    for kind, state in (("public", {}), ("private", {"visibility": "private"})):
+        (member,) = await community(
+            session, 1, name=f"{kind} picks", seed=kind, **state
+        )
+        await _classify(
+            session,
+            member,
+            domain=TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.DOMAIN)[0].key,
+            capability=TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.CAPABILITY)[0].key,
+        )
+        benchmark_id = await session.scalar(
+            sa.select(CustomBenchmarkTask.benchmark_id).where(
+                CustomBenchmarkTask.task_id == member.task_id
+            )
+        )
+        found[kind] = (benchmark_id, member)
+    await session.commit()
+    return found
+
+
+_BENCHMARK_WRITES = {
+    "name": "UPDATE custom_benchmarks SET name = name || '!' WHERE benchmark_id = $1",
+    "archive": (
+        "UPDATE custom_benchmarks SET archived_at = now() WHERE benchmark_id = $1"
+    ),
+    "delete start": (
+        "UPDATE custom_benchmarks SET deletion_started_at = now()"
+        " WHERE benchmark_id = $1"
+    ),
+    "delete": "DELETE FROM custom_benchmarks WHERE benchmark_id = $1",
+    "member write": (
+        "UPDATE custom_benchmark_tasks SET task_id = task_id WHERE benchmark_id = $1"
+    ),
+    "member removal": "DELETE FROM custom_benchmark_tasks WHERE benchmark_id = $1",
+    "member insert": (
+        "INSERT INTO custom_benchmark_tasks"
+        " (benchmark_id, ordinal, task_id, task_digest)"
+        " SELECT $1, 1, task_id, task_digest FROM custom_benchmark_tasks"
+        " WHERE benchmark_id <> $1 LIMIT 1"
+    ),
+}
+
+
+@pytest.mark.parametrize("write", _BENCHMARK_WRITES)
+async def test_a_published_community_benchmarks_write_notifies(
+    listen, benchmarks, write
+) -> None:
+    """Its label, members and liveness are what the builder searches."""
+    writer, heard = listen
+    benchmark_id, _ = benchmarks["public"]
+    assert await _heard_after(writer, heard, _BENCHMARK_WRITES[write], benchmark_id)
+
+
+async def test_a_published_benchmarks_description_stays_quiet(
+    listen, benchmarks
+) -> None:
+    """The builder lists a Community description from its row; the index holds none."""
+    writer, heard = listen
+    benchmark_id, _ = benchmarks["public"]
+    statement = (
+        "UPDATE custom_benchmarks SET description = 'new' WHERE benchmark_id = $1"
+    )
+    assert not await _heard_after(writer, heard, statement, benchmark_id)
+
+
+@pytest.mark.parametrize("write", _BENCHMARK_WRITES)
+async def test_a_private_benchmarks_write_stays_quiet(
+    listen, benchmarks, write
+) -> None:
+    """A private benchmark is not in the index, whatever changes on it."""
+    writer, heard = listen
+    benchmark_id, _ = benchmarks["private"]
+    statement = _BENCHMARK_WRITES[write]
+    assert not await _heard_after(writer, heard, statement, benchmark_id)
+
+
+@pytest.mark.parametrize(
+    ("kind", "statement"),
+    [
+        (
+            "private",
+            "UPDATE custom_benchmarks SET visibility = 'public', published_at = now()"
+            " WHERE benchmark_id = $1",
+        ),
+        (
+            "public",
+            "UPDATE custom_benchmarks SET visibility = 'private', published_at = NULL"
+            " WHERE benchmark_id = $1",
+        ),
+    ],
+    ids=["publish", "unpublish"],
+)
+async def test_publishing_or_unpublishing_notifies(
+    listen, benchmarks, kind, statement
+) -> None:
+    """A Community benchmark enters the builder on publish and leaves on unpublish."""
+    writer, heard = listen
+    benchmark_id, _ = benchmarks[kind]
+    assert await _heard_after(writer, heard, statement, benchmark_id)
+
+
+@pytest.mark.parametrize(("kind", "notifies"), [("public", True), ("private", False)])
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "UPDATE tasks SET summary = summary WHERE task_id = $1",
+        "UPDATE task_taxonomy_assignments SET task_id = task_id WHERE task_id = $1",
+    ],
+    ids=["task", "labels"],
+)
+async def test_a_member_change_notifies_only_in_a_published_benchmark(
+    listen, benchmarks, kind, notifies, statement
+) -> None:
+    """A published member is indexed though its own row is private."""
+    writer, heard = listen
+    _, member = benchmarks[kind]
+    assert await _heard_after(writer, heard, statement, member.task_id) is notifies
