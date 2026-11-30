@@ -843,3 +843,53 @@ async def test_a_studio_found_after_a_generic_fallback_does_not_inherit_the_mark
 
     assert models[QWEN]["quantization_unrecognized"] is False
     assert models[QWEN]["quantization"] == "Q4_K_M"
+
+
+async def test_a_new_server_kind_that_states_no_build_drops_the_old_servers_build(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
+) -> None:
+    """A build llama.cpp stated is not the build Studio serves: once Studio answers
+    without one, the owner's declaration is the model's build, not the stale one."""
+    headers = as_user(users["contributor"])
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    stated = (await _refresh_models(client, endpoint_id, headers))[QWEN]
+    assert stated["quantization"] not in (None, "Q8_0")
+    row = await session.scalar(
+        sa.select(EndpointModel).where(EndpointModel.model_id == QWEN)
+    )
+    row.declared_quantization = "Q8_0"
+    await session.commit()
+    silent = json.loads(json.dumps(RECORDED_STUDIO_MODELS))
+    silent["data"] = [{"id": QWEN}]
+    api_app.state.endpoint_transport = _studio_server(silent)
+
+    models = await _refresh_models(client, endpoint_id, headers)
+
+    assert models[QWEN]["quantization"] == "Q8_0"
+
+
+async def test_a_new_server_kind_drops_the_old_build_of_a_model_it_no_longer_lists(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
+) -> None:
+    """A model the new kind of server does not list keeps no build the old one stated,
+    so the owner's declaration is its build."""
+    headers = as_user(users["contributor"])
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    await _refresh_models(client, endpoint_id, headers)
+    row = await session.scalar(
+        sa.select(EndpointModel).where(EndpointModel.model_id == QWEN)
+    )
+    assert row.quantization not in (None, "Q8_0")
+    row.declared_quantization = "Q8_0"
+    await session.commit()
+    other = json.loads(json.dumps(RECORDED_STUDIO_MODELS))
+    other["data"] = [{"id": "another/model"}]
+    api_app.state.endpoint_transport = _studio_server(other)
+
+    await _refresh_models(client, endpoint_id, headers)
+
+    session.expire_all()
+    row = await session.scalar(
+        sa.select(EndpointModel).where(EndpointModel.model_id == QWEN)
+    )
+    assert row.effective_quantization == "Q8_0"

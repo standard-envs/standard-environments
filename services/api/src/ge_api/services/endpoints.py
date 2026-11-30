@@ -1370,11 +1370,13 @@ async def refresh_endpoint(
             else row.default_reasoning_effort
         )
         quant_before = (row.effective_quantization, row.build_refused)
-        # Another server never earned the old format, as it never earned the mark.
+        # Another server never earned the old format or build, nor the mark.
         model_format = probed.model_format or (
             None if kind_changed else row.model_format
         )
-        quantization = probed.quantization or row.quantization
+        quantization = probed.quantization or (
+            None if kind_changed else row.quantization
+        )
         # A rejected build is unknown unless the owner declared over this very text;
         # a silent report leaves the mark, which another server kind never earned.
         stored = (row.quantization_unrecognized, row.rejected_quantization_digest)
@@ -1569,11 +1571,12 @@ async def refresh_endpoint(
         if model_id in seen:
             continue
         if kind_changed:
-            # A listed model not in this catalog loses the mark and format too.
+            # A listed model not in this catalog loses the mark, format and build too.
             before = (row.effective_quantization, row.build_refused)
             row.quantization_unrecognized = False
             row.rejected_quantization_digest = None
             row.model_format = None
+            row.quantization = None
             if row.judge_certified_at is not None and before != (
                 row.effective_quantization,
                 row.build_refused,

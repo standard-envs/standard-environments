@@ -285,7 +285,7 @@ rows are never rewritten.
    finds a different server (`kind_changed`: a positively identified kind unlike the
    last one confirmed, `confirmed_server_kind`, which a route edit clears and `_lock` re-reads, so a
    refresh that waited sees the committed one) drops the mark, the digest and the stored
-   format on every stored model, those the new server no longer lists included, but voids
+   format and build on every stored model (a build the new server states is kept), those the new server no longer lists included, but voids
    a certification only when that model's served facts, effective build or refusal change.
    Every detector reads as `openai_compatible` when its own route fails (llama.cpp's
    `/props`, Studio's `/v1/status`, vLLM's `/version`), so a generic read is never a
