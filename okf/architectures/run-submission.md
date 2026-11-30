@@ -3839,10 +3839,14 @@ reads a trial's documents through, one row per trial and key;
 holds it. The run pass writes them: `_answer` calls `store_trial_keys`
 (`services/trial_keys.py`) after `store_runs`, in the same commit and under the same lock
 (class 1526), for the trials of every run it was asked for, a grading job's included, and
-for each trial whose job row is gone, which holds its submitter's key alone. A stored run's share keys (`SHARE_KEYS` in
+for each trial whose job row is gone, which holds its submitter's key alone. It returns
+the trials whose keys changed, and the same commit asks the board rule again for each
+stored Analyze board covering one (`store_covering_board_keys`;
+[analyze board](analyze-board.md), Delivery through Zero). A stored run's share keys (`SHARE_KEYS` in
 `run_visibility.py`, the prefixes the `share_part` part also takes) are read back from
 the `run_list_keys` rows that commit wrote, and calculated only for asked runs with no
-stored row. `_withhold` drops a run's trial keys with its stored row
+stored row. `_withhold` drops a run's trial keys with its stored row and asks the board
+rule for each stored board covering its trials (`store_job_board_keys`)
 (`test_a_run_that_cannot_be_rewritten_loses_its_trials_keys_until_it_is_stored`), and
 with them every key but its submitter's of each trial whose job row is gone, since a
 trial that left the failed run names no job and would otherwise keep the run's share

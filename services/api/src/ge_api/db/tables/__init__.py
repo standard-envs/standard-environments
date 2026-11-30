@@ -32,6 +32,7 @@ from ge_api.db.tables.analyses import (
 from ge_api.db.tables.analyze_stats import (
     AnalyzeBoardCell,
     AnalyzeBoardConfig,
+    AnalyzeBoardKey,
     AnalyzeBoardPart,
     AnalyzeBoardTrial,
     AnalyzeDatasetJudgeStats,
@@ -329,6 +330,7 @@ __all__ = [
     "AnalyzeDatasetJudgeStats",
     "AnalyzeBoardCell",
     "AnalyzeBoardConfig",
+    "AnalyzeBoardKey",
     "AnalyzeBoardPart",
     "AnalyzeBoardTrial",
     "AnalyzeDatasetModelStats",

@@ -19,7 +19,7 @@ function request(name: string, args: unknown, token = TOKEN): Request {
 }
 
 /** Return a Python authorization response without accepting client identity. */
-function authorize(allowed: {kind: string; id: string}[] = [{kind: 'analyze_board', id: taskId}]): typeof fetch {
+function authorize(allowed: {kind: string; id: string}[] = [{kind: 'improvement_issue', id: taskId}]): typeof fetch {
   return async (_input, init) => {
     assert.equal(new Headers(init?.headers).get('Authorization'), `Bearer ${TOKEN}`);
     return Response.json({user_id: 'verified-account', allowed, pages: []});
@@ -195,15 +195,15 @@ test('client ASTs and unknown query names cannot reach authorization', async () 
 
 test('expired sessions are rejected instead of returning a previous query', async () => {
   const fetcher: typeof fetch = async () => new Response(null, {status: 401});
-  const response = await handleRequest(request('analyzeBoards.parts', {boardId: taskId}), 'https://api.example.test', fetcher);
+  const response = await handleRequest(request('improvementIssues.viewport', {issueIds: [taskId]}), 'https://api.example.test', fetcher);
   assert.equal(response.status, 401);
   assert.deepEqual(await response.json(), {error: 'Unauthorized'});
 });
 
 test('denied resource subsets yield an empty root filter', async () => {
-  const response = await handleRequest(request('analyzeBoards.parts', {boardId: taskId}), 'https://api.example.test', authorize([]));
+  const response = await handleRequest(request('improvementIssues.viewport', {issueIds: [taskId]}), 'https://api.example.test', authorize([]));
   const result = await response.json();
-  requireAuthorization(result.queries[0].ast, 'board_id', 'analyze_board', []);
+  requireAuthorization(result.queries[0].ast, 'issue_id', 'improvement_issue', []);
 });
 
 test('empty periodic revalidation checks the token and the stored list, with no call to the endpoint', async () => {
@@ -379,12 +379,12 @@ test('no exported query reads a grant or epoch table, and each kind takes its li
   const {schema} = await import('../src/schema.ts');
   assert.doesNotMatch(JSON.stringify(schema.tables), /sync_read_grants|sync_authorization_epoch|comparison_reads/);
   for (const row of READ_KINDS.filter(candidate => candidate.prefix)) {
-    const single = ({analyses: ['analyses.files', 'analysisId'], analyzeBoards: ['analyzeBoards.parts', 'boardId']} as Record<string, [string, string] | undefined>)[row.prefix!];
+    const single = ({analyses: ['analyses.files', 'analysisId']} as Record<string, [string, string] | undefined>)[row.prefix!];
     const name = single ? single[0] : `${row.prefix}.viewport`;
     const args = single ? {[single[1]]: taskId} : {[row.ids!.at(-1)!]: [taskId, deniedId]};
     const result = await handleQueryRequest({schema, userID: 'u', query: new URLSearchParams(), body: ['transform', [{id: 'q', name, args: [args]}]],
       handler: (queryName, queryArgs) => mustGetQuery(queries, queryName).fn({args: queryArgs, ctx: {userId: 'u', [row.context]: [deniedId]}})});
-    requireScalar((result as unknown as {queries: {ast: QueryAST}[]}).queries[0].ast, ({improvement_issue: 'issue_id', analysis: 'analysis_id', analyze_board: 'board_id'} as Record<string, string | undefined>)[row.kind] ?? `${row.kind}_id`, 'IN', [deniedId]);
+    requireScalar((result as unknown as {queries: {ast: QueryAST}[]}).queries[0].ast, ({improvement_issue: 'issue_id', analysis: 'analysis_id'} as Record<string, string | undefined>)[row.kind] ?? `${row.kind}_id`, 'IN', [deniedId]);
   }
 });
 
@@ -458,22 +458,18 @@ test('the next kind is one registry row: the handler forwards its ids and fills 
   requireScalar((await response.json()).queries[0].ast, 'task_id', 'IN', [taskId]);
 });
 
-test('board parts take the endpoint\'s analyze_board list, and a denied board selects nothing', async () => {
-  let asked: unknown;
-  const fetcher: typeof fetch = async (_input, init) => {
-    asked = JSON.parse(String(init?.body));
-    return Response.json({user_id: 'verified-account', allowed: [{kind: 'analyze_board', id: taskId}], pages: []});
-  };
-  const response = await handleRequest(request('analyzeBoards.parts', {boardId: taskId}), 'https://api.example.test', fetcher);
+/** A board's parts are matched to the viewer's stored keys through `analyze_board_keys`, with no endpoint answer behind them. */
+test('board parts open by the board\'s stored keys and nothing else, never its evidence parts, with no call to the endpoint', async () => {
+  const response = await handleRequest(request('analyzeBoards.parts', {boardId: taskId}), 'https://api.example.test', noEndpoint);
   assert.equal(response.status, 200);
-  assert.deepEqual(asked, {resources: [{kind: 'analyze_board', id: taskId}]});
   const ast: QueryAST = (await response.json()).queries[0].ast;
   assert.equal(ast.table, 'analyze_board_parts');
   requireScalar(ast, 'board_id', '=', taskId);
   requireScalar(ast, 'part', 'NOT LIKE', '["pageEvidence"%');
-  requireAuthorization(ast, 'board_id', 'analyze_board');
-  const denied = await handleRequest(request('analyzeBoards.parts', {boardId: deniedId}), 'https://api.example.test', authorize([]));
-  requireScalar((await denied.json()).queries[0].ast, 'board_id', 'IN', []);
+  requireScalar(requireExists(ast, 'analyze_board_keys', ['board_id'], ['board_id']), 'key', 'IN', KEYS);
+  assert.equal(conjuncts(ast.where).some(condition => condition.type === 'or'), false, 'a board opens by nothing else');
+  const malformed = await handleRequest(request('analyzeBoards.parts', {boardId: 'not-a-board'}), 'https://api.example.test', noEndpoint);
+  assert.equal(malformed.status, 400);
 });
 
 test('issue rows take the endpoint\'s list, and a denied issue selects nothing', async () => {
@@ -571,7 +567,7 @@ async function runsAsts(asked: {name: string; args: unknown}[], keys: string[] =
 
 /** A query's EXISTS conjuncts on the stored keys whose key test is *op*: `=` narrows to one key, `IN` opens to the viewer's. */
 const keyTests = (ast: QueryAST, op: string): Predicate[] => conjuncts(ast.where).filter(condition => condition.type === 'correlatedSubquery'
-  && ['run_list_keys', 'run_group_keys', 'task_keys', 'trial_keys'].includes(condition.related?.subquery.table ?? '') && condition.related!.subquery.where?.op === op);
+  && ['run_list_keys', 'run_group_keys', 'task_keys', 'trial_keys', 'analyze_board_keys'].includes(condition.related?.subquery.table ?? '') && condition.related!.subquery.where?.op === op);
 /** The key values a runs query requires one by one (dataset, benchmark, agent), each its own EXISTS on the keys. */
 const requiredKeys = (ast: QueryAST): unknown[] => keyTests(ast, '=').map(condition => condition.related!.subquery.where!.right?.value);
 
@@ -601,7 +597,7 @@ test('a runs query is open to the viewer\'s stored keys and nothing else', async
 /** The list is read for every transform, so a transform that kept an earlier one's keys would leave a revoked share readable. */
 test('a key taken from the stored list between two transforms is gone from the second, for every keyed query', async () => {
   const asked = [...everyRunsQuery, {name: 'jobs.viewport', args: {jobIds: [taskId]}}, ...everyGroupQuery, {name: 'tasks.display', args: {taskId}},
-    {name: 'trials.display', args: {trialId: taskId}}, {name: 'viewer.generation', args: {}}];
+    {name: 'trials.display', args: {trialId: taskId}}, {name: 'analyzeBoards.parts', args: {boardId: taskId}}, {name: 'viewer.generation', args: {}}];
   assert.deepEqual(asked.map(query => query.name).sort(), Object.keys(KEYED_QUERIES).sort());
   // The own list opens by the viewer's own key alone, which no share moves; the viewer's counter row opens by no key.
   const expected = /** The keys each query opens to while the stored list is *held*. */ (held: string[]) =>
@@ -659,16 +655,16 @@ test('the viewer generation query reads the signed-in account\'s own counter row
 test('a batch mixing runs with an endpoint kind asks the endpoint for that kind alone, and the runs keep their keys', async () => {
   const calls: unknown[] = [];
   const response = await handleRequest(new Request('http://localhost/query', {method: 'POST', headers: {Authorization: `Bearer ${TOKEN}`},
-    body: JSON.stringify(['transform', [{id: 'q0', name: 'runs.list', args: [{}]}, {id: 'q1', name: 'analyzeBoards.parts', args: [{boardId: taskId}]}]])}),
+    body: JSON.stringify(['transform', [{id: 'q0', name: 'runs.list', args: [{}]}, {id: 'q1', name: 'improvementIssues.viewport', args: [{issueIds: [taskId]}]}]])}),
   'https://api.example.test', async (_input, init) => {
     calls.push(JSON.parse(String(init?.body)));
-    return Response.json({user_id: ACCOUNT, allowed: [{kind: 'analyze_board', id: taskId}], pages: []});
+    return Response.json({user_id: ACCOUNT, allowed: [{kind: 'improvement_issue', id: taskId}], pages: []});
   });
   assert.equal(response.status, 200);
-  assert.deepEqual(calls, [{resources: [{kind: 'analyze_board', id: taskId}]}]);
-  const [runs, board] = (await response.json()).queries.map((query: {ast: QueryAST}) => query.ast);
+  assert.deepEqual(calls, [{resources: [{kind: 'improvement_issue', id: taskId}]}]);
+  const [runs, issues] = (await response.json()).queries.map((query: {ast: QueryAST}) => query.ast);
   requireOpenTo(runs, KEYS);
-  requireAuthorization(board, 'board_id', 'analyze_board');
+  requireAuthorization(issues, 'issue_id', 'improvement_issue');
 });
 
 /** A scope narrows within what the viewer's keys open; it is no grant, so naming a benchmark widens nothing. */
@@ -698,14 +694,16 @@ test('a client evaluating without the server keys keeps the rows the server sync
   const {schema} = await import('../src/schema.ts');
   const result = await handleQueryRequest({schema, userID: 'verified-account', query: new URLSearchParams(),
     body: ['transform', [{id: 'q1', name: 'runs.list', args: [{scope: {customBenchmarkId: benchmarkId}}]},
-      {id: 'q2', name: 'jobs.viewport', args: [{jobIds: [taskId]}]}, {id: 'q3', name: 'runGroups.forSource', args: [{datasetId: taskId}]}]],
+      {id: 'q2', name: 'jobs.viewport', args: [{jobIds: [taskId]}]}, {id: 'q3', name: 'runGroups.forSource', args: [{datasetId: taskId}]},
+      {id: 'q4', name: 'analyzeBoards.parts', args: [{boardId: taskId}]}]],
     handler: (name, args) => mustGetQuery(queries, name).fn({args, ctx: {userId: 'verified-account'}})});
-  const [ast, jobs, groups] = (result as unknown as {queries: {ast: QueryAST}[]}).queries.map(query => query.ast);
+  const [ast, jobs, groups, board] = (result as unknown as {queries: {ast: QueryAST}[]}).queries.map(query => query.ast);
   // No viewer keys, so the one key test left is the scope's, under either key the server may have synced the row by.
   assert.deepEqual(keyTests(ast, 'IN').map(condition => condition.related!.subquery.where!.right?.value), [[`cb:${benchmarkId}`, `cb:open:${benchmarkId}`]]);
   assert.deepEqual(requiredKeys(ast), []);
   assert.deepEqual(keyTests(jobs, 'IN'), []);
   assert.deepEqual(keyTests(groups, 'IN'), []);
+  assert.deepEqual(keyTests(board, 'IN'), []);
 });
 
 /** Filter parity with `GET /runs`, so a page reads the same runs over either path. */

@@ -85,6 +85,8 @@ export const runActiveArgs = z.object({scope: runScope.default({}), submittedBy:
 export const runByIdsArgs = z.object({jobIds: z.array(lowerUuid).min(1)}).strict();
 /** The jobs a page lists, so each one's status stays live. */
 const jobViewportArgs = z.object({jobIds: z.array(z.uuid()).min(1).max(100)});
+/** One stored Analyze board, by the id its parts carry. */
+const boardArgs = z.object({boardId: z.uuid()});
 /** The viewer's own row takes no argument: the account is the token's, never one a client names. */
 const viewerArgs = z.strictObject({});
 /** Each query the viewer's stored keys or own id answer, with its arguments: none asks the permission endpoint. */
@@ -92,6 +94,7 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'runs.list': runListArgs, 'runs.active': runActiveArgs, 'runs.byIds': runByIdsArgs, 'jobs.viewport': jobViewportArgs,
   'runGroups.reviewEvents': groupArgs, 'runGroups.forSource': groupListArgs, 'runGroups.idsForSource': groupListArgs,
   'runGroups.ownForSource': groupListArgs, 'tasks.display': taskId, 'trials.display': trialDisplayArgs, 'viewer.generation': viewerArgs,
+  'analyzeBoards.parts': boardArgs,
 };
 // Review finding (RUN_WINDOW is a cap with no incident) does not hold: a page size refuses nothing, and every later page starts after its cursor row.
 // `GET /runs` pages with `limit` the same way: default 50 and no server maximum (routers/runs.py); the Runs table asks for 50 (PAGE_SIZE in
@@ -166,9 +169,12 @@ export const queries = defineQueries({
   },
   analyzeBoards: {
     // Every part of one stored Analyze board, which the page assembles into the document.
-    parts: defineQuery(z.object({boardId: z.uuid()}), ({args, ctx}) => zql.analyzeBoardParts.where('boardId', args.boardId)
-      .where('part', 'NOT LIKE', `["${PAGE_EVIDENCE}"%`)
-      .where('boardId', 'IN', ctx.allowedBoards ?? [args.boardId])),
+    // A board is read through its stored keys (`board_keys.py`); a client has no keys and keeps what the server synced.
+    parts: defineQuery(boardArgs, /** A board's parts, when the board holds one of the viewer's keys. */ ({args, ctx}) => {
+      const keys = ctx.keys;
+      const rows = zql.analyzeBoardParts.where('boardId', args.boardId).where('part', 'NOT LIKE', `["${PAGE_EVIDENCE}"%`);
+      return keys ? rows.whereExists('keys', /** One of the viewer's keys. */ held => held.where('key', 'IN', keys)) : rows;
+    }),
   },
   campaigns: {
     get: defineQuery(z.object({campaignId: z.uuid()}), ({args, ctx}) => zql.campaigns.where('campaignId', args.campaignId)

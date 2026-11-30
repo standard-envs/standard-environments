@@ -49,6 +49,7 @@ Step = Literal[
     "page",
     "parts",
     "inputs",
+    "keys",
     "setup_wait",
 ]
 REBUILD_COUNTS, REBUILD_PHASES, REBUILD_STEPS = (

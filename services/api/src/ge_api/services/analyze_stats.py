@@ -24,6 +24,7 @@ from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.read_each import reading
 from ge_api.db.tables import (
     AnalyzeBoardConfig,
+    AnalyzeBoardKey,
     AnalyzeBoardPart,
     AnalyzeDatasetJudgeStats,
     AnalyzeDatasetModelStats,
@@ -165,7 +166,11 @@ from ge_api.services.pass_timing import (
 # Review (this import closes a cycle through the retry scheduler) does not hold: the
 # scheduler loads the score projection, which loads neither this module nor it.
 from ge_api.services.run_group_reruns import run_going_on
-from ge_api.services.run_visibility import counted_trials, job_visible_to
+from ge_api.services.run_visibility import (
+    counted_trials,
+    job_visible_to,
+    viewer_run_keys,
+)
 from ge_api.services.score_state import scores_state
 from ge_api.services.stored_dataset_rounds import (
     create_dataset_headers,
@@ -1038,6 +1043,7 @@ async def _store_board(
     if document is None:
         session.add(row)
         await session.flush()
+        await _store_keys(session, row)
         return
     row.trial_ids, row.run_group_ids = trials, runs
     session.add(row)
@@ -1053,6 +1059,16 @@ async def _store_board(
     if rewritten and not moved:
         row.computed_at = datetime.now(UTC)
         await session.flush()
+    await _store_keys(session, row)
+
+
+async def _store_keys(session: AsyncSession, row: StoredBoard) -> None:
+    """Make *row*'s stored keys the rule's for what it covers now, in the commit that
+    stores it; `board_keys` imports this module, so it is imported here."""
+    from ge_api.services.board_keys import store_board_keys
+
+    with pass_lap("keys"):
+        await store_board_keys(session, [row.board_id])
 
 
 def _carried(
@@ -4004,14 +4020,16 @@ async def _replication(
     session: AsyncSession, principal: Principal, status: dict[str, Any]
 ) -> dict[str, Any]:
     """*status* with whether Zero serves its board and pairing to *principal*, so the
-    page waits for the replica only when its grant will come."""
+    page waits for the replica only when a stored key of each is one it holds."""
     ids = {UUID(status["board_id"])}
     if status["judge_board_id"]:
         ids.add(UUID(status["judge_board_id"]))
-    return {
-        **status,
-        "replicated": ids <= await zero_readable_boards(session, principal, ids),
-    }
+    held = await viewer_run_keys(session, principal)
+    served = sa.select(AnalyzeBoardKey.board_id).where(
+        AnalyzeBoardKey.board_id == sa.any_(uuid_array(list(ids))),
+        AnalyzeBoardKey.key == sa.any_(text_array(held)),
+    )
+    return {**status, "replicated": ids <= set(await session.scalars(served))}
 
 
 async def _checked_dataset(

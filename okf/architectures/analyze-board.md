@@ -60,6 +60,9 @@ covers:
   - "services/api/tests/test_dataset_groups.py"
   - "web/src/data/leaderboard-group-owners.ts"
   - "services/api/tests/test_analyze_board.py"
+  - "services/api/src/ge_api/services/board_keys.py"
+  - "services/api/migrations/versions/20261130_analyze_board_keys.py"
+  - "services/api/tests/test_board_keys.py"
   - "services/api/tests/test_analyze_board_public.py"
   - "services/api/tests/test_analyze_statistics.py"
   - "services/api/tests/test_analyze_statistics_parity.py"
@@ -1682,7 +1685,7 @@ counts `again`, `groups`, `partitions`, `held`, `setups`, `mark_score`, `mark_da
 `mark_definition`, `listing_hold_analysis` and `listing_hold_measures`, then `groups_ms`, `judge_ms`,
 `setups_ms`, `listing_ms`, `rounds_ms`, `other_ms` and `total_ms`, then `lock_ms`,
 `leaderboard_ms`, `selection_ms`, `descriptive_ms`, `statistics_ms`, `sectors_ms`,
-`clean_ms`, `page_ms`, `parts_ms`, `inputs_ms` and `setup_wait_ms`, each as `name=value`.
+`clean_ms`, `page_ms`, `parts_ms`, `inputs_ms`, `keys_ms` and `setup_wait_ms`, each as `name=value`.
 
 The mark counts come from the initial snapshots of Standard, Model, judge and dataset
 rounds header boards.
@@ -1725,7 +1728,8 @@ differ from it by a millisecond or two. The judge step stores its board through 
   `task_corr` (108,900 task pairs on a 330-task board) is one: it is built from the correlation matrix
   as Python floats, none for NaN or infinity, so there is nothing to clean. Walking it took 0.095 s, in
   `group_statistics` and again in the document's own clean, which took 142 to 188 ms in all.
-- `page_ms`, `parts_ms`, `inputs_ms`: `_keep_page`, `store_parts`, `store_inputs`.
+- `page_ms`, `parts_ms`, `inputs_ms`, `keys_ms`: `_keep_page`, `store_parts`, `store_inputs`,
+  `store_board_keys` (the board's stored keys, Delivery through Zero).
 - `setup_wait_ms`: the wait for `lock_setup`.
 
 The counts: `groups` is group steps run, `partitions` is documents built, `held` is boards
@@ -1772,10 +1776,17 @@ largest difference on the machine that runs it. `test_analyze_statistics_plain.p
 
 ## Delivery through Zero
 
-Zero publishes `analyze_board_parts` (`analyzeBoards.parts`, one board's parts), filtered
-by the permission endpoint's `analyze_board` list and keyed by `board_id`
-(`zero_readable_boards` in `analyze_stats.py`, one `READ_KINDS` row in `sync_reads.py`).
-A board goes only to the viewers it is calculated for: a public dataset group's board and
+Zero publishes `analyze_board_parts` (`analyzeBoards.parts`, one board's parts) and, since
+2026-11-30 (STA-74), `analyze_board_keys` (`board_id, key`, revision `e3a9c7d1f254`). The
+query returns a board's parts only when the board holds one of the keys in the viewer's
+stored permission list (`users.permissions`), and makes no call to `/sync/authorize`.
+`services/board_keys.py` writes the keys from the per-viewer rule, which is unchanged
+(`zero_readable_boards` in `analyze_stats.py`). It asks the rule for three readers: an
+account with no role and no runs, which gives the board `audience:signed_in`; an operator
+with no runs, which gives it `audience:evidence`; and the board's own account (a custom
+benchmark's owner, a dataset group's or model setup's creator), which gives it
+`user:<account>`. The first two hold no run, so a board the rule serves them it serves
+every account holding that key. A board goes only to the viewers it is calculated for: a public dataset group's board and
 the dataset's judge pairing to every signed-in viewer, a custom dataset group's to its
 creator, and a custom benchmark's board and pairing to its owner alone: an admin may not
 read the owner's owner-only runs, so admins read REST (review finding, 2026-10-28). None
@@ -1787,8 +1798,33 @@ boards until the worker recounts them. Public boards and the pairing count only
 public-task and returned-fork trials (`public_task_trial_clause`), which every signed-in viewer may read.
 Share viewers read REST: a refresh adds newly scored runs under the same `board_id`, so a
 share viewer allowed it would receive runs the REST read refuses them until the next
-re-check. The endpoint is asked again at every retransform (5 s), so a revocation reaches
-an open page within that interval. Checking APEX's board (1,802 trials) for a contributor,
+re-check. The keys are written in the commit that stores the board (`_store_board`, timed
+as `keys_ms`). The run pass asks the rule again for each stored board covering a trial
+whose keys it changed (`_answer`, from the trials `store_trial_keys` returns) or whose run
+it withheld (`_withhold`). A benchmark's boards lose their keys in the commit that starts
+its deletion (`drop_benchmark_board_keys`), and the rule is asked for
+every stored board at worker start (`ask_for_stale_rows`), which fills the table the
+migration creates empty and applies a changed rule. A write touches only the rows that
+differ, so a key that stays sends Zero nothing. The table has no foreign key, since boards
+live in six tables; the board rows' delete trigger (`analyze_board_parts_drop`) drops a
+board's keys with its parts. The rule and its keys are the same on every lane (docker,
+gke, gcpbatch). On every lane these reach a board later than REST's live rule does, and
+until then Zero serves the board as stored:
+
+- A change to who may read a covered trial reaches the board at the run pass that
+  changes that trial's keys, or at the board's next build. The endpoint rechecked every 5 s.
+- A change that moves the rule's answer without changing a covered trial's keys (an
+  owner's role, a task hidden from the board's owner alone) waits for the board's next
+  build or the next worker start.
+- A change that commits between a build's key write and that build's commit, on a trial
+  the build adds, waits the same way.
+- An account the rule serves a board the stand-in readers are refused (the author of a
+  task that turned private on a public board) reads REST.
+- Between the migration and the worker's first start the table is empty, the status read
+  says `replicated: false`, and every board reads REST.
+
+The API still answers kind `analyze_board` on `/sync/authorize` (`_board_loader`) for a
+Zero service of the previous release; Zero no longer asks for it. Checking APEX's board (1,802 trials) for a contributor,
 trial-set check included, takes about 28 ms. The check asks `shared_job` only for trials
 outside the viewer's own and public tasks' (none on a public board): evaluated whole it took
 0.7 s a call (`trial_plainly_visible_to`, 2026-10-28), when `shared_job` rebuilt every shared
@@ -2263,7 +2299,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
 - **Zero serves a board only to the viewers it is calculated for** (every signed-in
   viewer for public dataset groups and the dataset pairing, the creator for a custom
   dataset group, the owner alone for a custom benchmark) and never with an alias;
-  every other reader sees the same board over REST.
+  every other reader sees the same board over REST. On every lane a change to who may
+  read reaches Zero at the run pass or the board's next build (Delivery through Zero).
 - **A public dataset shows no board until a group is saved.** Its Metrics tab says "No run
   group yet" and offers Create group; it reads no page or board meanwhile.
 - **A dataset group is deleted from the group bar** (Delete group, then a confirm) by its

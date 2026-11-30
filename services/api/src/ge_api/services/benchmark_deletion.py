@@ -24,6 +24,7 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.db.tables.task_qa import TaskQaSession
+from ge_api.services.board_keys import drop_benchmark_board_keys
 from ge_api.services.custom_benchmarks import (
     PUBLISHED_LOCKED,
     CustomBenchmarkConflict,
@@ -281,6 +282,8 @@ async def delete_benchmark(
     submitters = await _submitters(session, benchmark)
     own_runs = set(await session.scalars(_job_ids(benchmark_id)))
     benchmark.deletion_started_at = benchmark.deletion_started_at or datetime.now(UTC)
+    # A benchmark being deleted serves no stored board: the keys go with this commit.
+    await drop_benchmark_board_keys(session, benchmark_id)
     if is_published(benchmark):
         from ge_api.services.campaigns import end_benchmark_campaigns
 

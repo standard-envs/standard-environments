@@ -50,7 +50,7 @@ REBUILD_LINE = re.compile(
     r" total_ms=\d+"
     r" lock_ms=\d+ leaderboard_ms=\d+ selection_ms=\d+ descriptive_ms=\d+"
     r" statistics_ms=\d+ sectors_ms=\d+ clean_ms=\d+ page_ms=\d+ parts_ms=\d+"
-    r" inputs_ms=\d+ setup_wait_ms=\d+"
+    r" inputs_ms=\d+ keys_ms=\d+ setup_wait_ms=\d+"
 )
 
 

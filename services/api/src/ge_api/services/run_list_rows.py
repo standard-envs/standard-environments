@@ -34,6 +34,11 @@ from ge_api.db.tables import (
 from ge_api.schemas import RunRead
 from ge_api.services.agent_receipts import replaced_by_retry
 from ge_api.services.ask_consumer import AskQueue, serve_asks
+from ge_api.services.board_keys import (
+    store_board_keys,
+    store_covering_board_keys,
+    store_job_board_keys,
+)
 from ge_api.services.dataset_reads import run_datasets
 from ge_api.services.human_review_results import launch_preferences, regrade_sources
 from ge_api.services.run_group_summaries import without_prose
@@ -1079,11 +1084,13 @@ async def _answer(
         jobs = {job_id for _ask, job_id in asked}
         await store_with_floors(session, jobs, store_runs)
         # Every asked job's trials, a grading job's too, which no stored row lists.
-        await store_trial_keys(session, jobs)
+        moved = await store_trial_keys(session, jobs)
         # Review finding (a narrowing write leaves a trial its old keys until this
         # pass) stands as planned (STA-69, "Narrowed run rows"): a run's keys wait the
         # same way, REST applies the live rule, and dropping keys at each ask would
         # blank a live run's trial documents until its pass.
+        # A stored board covering a trial whose keys changed is asked in this commit.
+        await store_covering_board_keys(session, moved)
         await session.execute(
             sa.delete(RunListAsk).where(
                 RunListAsk.ask_id
@@ -1119,6 +1126,9 @@ async def _withhold(
             jobs = {job for _ask, job in asked}
             await store_with_floors(session, jobs, _drop)
             await drop_trial_keys(session, jobs)
+            # The pass that stores these keys back may be far off, so the boards
+            # covering them are asked now, by the rule the stored rows left.
+            await store_job_board_keys(session, jobs)
 
 
 async def _unread(
@@ -1255,6 +1265,9 @@ async def ask_for_stale_rows(factory: async_sessionmaker[AsyncSession]) -> None:
         # was whether or not runs drain. One commit, so a retry repeats no ask.
         await session.execute(sa.select(sa.func.pg_advisory_xact_lock(_LOCK_CLASS, 0)))
         await store_trial_keys(session)
+        # Every stored board's keys too: no ask names a board, and a changed rule or a
+        # narrowing a stopped worker missed is recovered here.
+        await store_board_keys(session)
 
 
 async def run_list_rows(
