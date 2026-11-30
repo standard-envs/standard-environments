@@ -347,8 +347,13 @@ and operators keep their keys. The same commit stores one ask naming the benchma
 (`drain_page_key_asks`): it lists the benchmark's stored pages once it holds the lock, so it takes
 a row the drop skipped, any `bench:open` a concurrent key write landed after it, and the keys of a
 page a build stored after the close read the pages. A member task that stops being approved or
-public drops, in its own commit, each page key that rested on it and stores an ask naming the task
-(`analyze_page_keys_narrow`), which the same pass answers for every page listing that task. A publish writes no
+public tries, in its own commit, to drop each page key that rested on it and stores an ask naming
+the task (`analyze_page_keys_narrow`). That drop skips a key row another transaction holds, and a
+key write in flight can land a stale key after it, so the worker's pass under the lock finishes the
+removal for every page listing that task. A revoked share writes no page key: it narrows the
+sharee's stored list, and that change stores an ask naming the account
+(`analyze_page_keys_account`), so the same pass takes the sharee's own `user:` key off a personal
+group's or model setup's page that covered a task they read only through the share. A publish writes no
 page key itself: the run group pass it asks for gives the pages `bench:open` with the runs, and a
 published benchmark's page that covers no run gets it at its next build or worker start, read over
 REST until then.

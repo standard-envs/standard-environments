@@ -179,8 +179,7 @@ async def drain_page_key_asks(
     asks read, in one commit; returns whether any was found and raises on failure."""
     ask = AnalyzePageKeyAsk
     async with factory() as session, session.begin():
-        read = sa.select(ask.ask_id, ask.board_id, ask.benchmark_id, ask.task_id)
-        asks = (await session.execute(read)).all()
+        asks = (await session.execute(sa.select(ask))).scalars().all()
         if not asks:
             return False, False
         # Locked once an ask is read: a key write in flight when that ask committed has
@@ -191,6 +190,9 @@ async def drain_page_key_asks(
         tasks = {row.task_id for row in asks if row.task_id}
         listed = await session.scalars(asked_boards(boards, benchmarks, tasks))
         await store_page_keys(session, set(listed))
+        # An account's changed list moves its own key on its boards and on their pages.
+        accounts = sorted({row.user_id for row in asks if row.user_id})
+        await store_account_board_keys(session, *accounts)
         served = sa.literal([row.ask_id for row in asks], sa.ARRAY(sa.BigInteger))
         await session.execute(
             sa.delete(AnalyzePageKeyAsk).where(

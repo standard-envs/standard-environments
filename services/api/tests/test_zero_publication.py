@@ -99,7 +99,11 @@ def test_the_login_reads_a_viewers_list_that_no_browser_is_sent(
         }
         assert readable == {"user_id": True, "permissions": True, "email": False}
     published = zero_publication.published(zero_connection, PUBLICATION)
-    assert published["users"] == ["display_scrub_generation", "user_id"]
+    assert published["users"] == [
+        "display_scrub_generation",
+        "permissions_generation",
+        "user_id",
+    ]
 
 
 def test_the_servers_own_read_is_granted_from_the_committed_list() -> None:

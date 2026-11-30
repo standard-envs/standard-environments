@@ -32,7 +32,10 @@ from ge_api.db.tables import (
     RunGroupSummaryAsk,
     User,
 )
-from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+from ge_api.db.tables.custom_benchmarks import (
+    CustomBenchmarkShare,
+    CustomBenchmarkTask,
+)
 from ge_api.db.tables.identity import Identity
 from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
 from ge_api.routers import custom_benchmarks as benchmark_routes
@@ -991,3 +994,42 @@ async def test_an_owner_mapped_as_its_deletion_page_is_read_has_its_pages_asked(
     assert await lifecycle.reconcile(AsyncMock(return_value=[_DELETED])) == 1
 
     assert await _written(session, boards) == set()
+
+
+async def test_a_revoked_share_takes_the_creators_key_from_their_own_page(
+    session, users
+) -> None:
+    """A personal group's page holds its creator's key while a benchmark share lets
+    them read a private member; the revoke moves no task key, and its ask takes it."""
+    benchmark, _tasks, _group_row = await _scored(session)
+    dataset, members, _families = await _dataset(session)
+    custom = await _group(session, dataset, members, kind="custom", creator=STRANGER)
+    await _round(session, members)
+    # One member turns private and stays readable to the sharee through the benchmark.
+    members[0].visibility = TaskVisibility.PRIVATE
+    member = CustomBenchmarkTask(
+        benchmark_id=benchmark.benchmark_id,
+        ordinal=99,
+        task_id=members[0].task_id,
+        task_digest=members[0].digest,
+    )
+    session.add(member)
+    await _share(session, benchmark, STRANGER)
+    await _keyed_boards(session)
+    await drain_page_key_asks(worker_sessions(session))
+    own = sa.select(AnalyzeDatasetStats.board_id).where(
+        AnalyzeDatasetStats.group_id == custom
+    )
+    board = [await session.scalar(own)]
+    assert _held(await _written(session, board)) == {f"user:{STRANGER}"}
+
+    shared = sa.delete(CustomBenchmarkShare).where(
+        CustomBenchmarkShare.benchmark_id == benchmark.benchmark_id,
+        CustomBenchmarkShare.user_id == STRANGER,
+    )
+    await session.execute(shared)
+
+    assert await keys.page_keys(session, board) == set()
+    assert _held(await _written(session, board)) == {f"user:{STRANGER}"}
+    assert await drain_page_key_asks(worker_sessions(session)) == (True, False)
+    assert await _written(session, board) == set()

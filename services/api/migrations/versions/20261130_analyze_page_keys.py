@@ -72,6 +72,19 @@ $$"""
 WAKE_TRIGGER = """CREATE TRIGGER analyze_page_key_asks_wake
     AFTER INSERT ON analyze_page_key_asks
     FOR EACH ROW EXECUTE FUNCTION wake_analyze_page_key_asks()"""
+#: An account's own page and board keys rest on its stored list, so each change to that
+#: list asks for the account; a revoked share is such a change and moves no task key.
+ACCOUNT = """CREATE FUNCTION ask_analyze_page_keys_account() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO analyze_page_key_asks (user_id) VALUES (NEW.user_id);
+    RETURN NULL;
+END;
+$$"""
+ACCOUNT_TRIGGER = """CREATE TRIGGER analyze_page_keys_account
+    AFTER UPDATE OF permissions ON users FOR EACH ROW
+    WHEN (OLD.permissions IS DISTINCT FROM NEW.permissions)
+    EXECUTE FUNCTION ask_analyze_page_keys_account()"""
 
 
 def _drop(tables: Sequence[str]) -> str:
@@ -103,12 +116,16 @@ def upgrade() -> None:
         sa.Column("board_id", sa.Uuid()),
         sa.Column("benchmark_id", sa.Uuid()),
         sa.Column("task_id", sa.Uuid()),
+        sa.Column("user_id", sa.Text()),
         sa.CheckConstraint(
-            "num_nonnulls(board_id, benchmark_id, task_id) = 1", name="one_scope"
+            "num_nonnulls(board_id, benchmark_id, task_id, user_id) = 1",
+            name="one_scope",
         ),
     )
     op.execute(WAKE)
     op.execute(WAKE_TRIGGER)
+    op.execute(ACCOUNT)
+    op.execute(ACCOUNT_TRIGGER)
     op.execute(_drop((*OWNED, "analyze_page_keys")))
     op.execute(NARROW)
     op.execute(NARROW_TRIGGER)
@@ -119,6 +136,8 @@ def downgrade() -> None:
     op.execute("DROP TRIGGER analyze_page_keys_narrow ON task_keys")
     op.execute("DROP FUNCTION analyze_page_keys_narrow()")
     op.execute(_drop(OWNED))
+    op.execute("DROP TRIGGER analyze_page_keys_account ON users")
+    op.execute("DROP FUNCTION ask_analyze_page_keys_account()")
     op.drop_table("analyze_page_key_asks")
     op.execute("DROP FUNCTION wake_analyze_page_key_asks()")
     op.drop_table("analyze_page_keys")

@@ -180,3 +180,38 @@
   status: unknown
   method: "Dependency-only: Searched okf/architectures/in-app-docs.md with rg for ask, queue:, page key and analyze_page; the hits are about guide target bindings and say nothing of worker ask queues or page keys."
   details: "Named because it depends on live-events.md, whose page key ask paragraph changed. The in-app docs note was not read against the code."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T17:35:11.896081Z"
+  kind: reread
+  status: pass
+  method: "Read the narrowing writes paragraph, the new account paragraph and the two changed bullets of Stored page keys against ACCOUNT and ACCOUNT_TRIGGER in migration 20261130_analyze_page_keys.py, AnalyzePageKeyAsk in db/tables/analyze_stats.py, drain_page_key_asks and store_account_board_keys in services/api/src/ge_api/services/board_keys.py, _dataset_keys and _benchmark_keys in page_keys.py and SOURCES in services/user_permissions.py; ran services/api/tests/test_page_keys.py (42 tests) and confirmed test_a_revoked_share_takes_the_creators_key_from_their_own_page fails with the trigger left out of the migration."
+  details: "The section now says an ask may name an account (user_id, fourth column of one_scope), that every change to users.permissions stores one through the row trigger analyze_page_keys_account, and that the pass keys that account's boards and pages again under the lock. The is_active bullet now says the hand switch reaches pages at the ask pass, read from the users source in SOURCES and not run as a test. The rest of the note was not re-read against the code."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T17:35:13.239888Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on unpublish, archive, member tasks and revoked shares against _narrow_sql (FOR UPDATE OF k SKIP LOCKED) in page_keys.py, drain_page_key_asks in board_keys.py and ACCOUNT_TRIGGER in migration 20261130_analyze_page_keys.py; ran test_a_revoked_share_takes_the_creators_key_from_their_own_page and test_a_page_that_lists_a_task_only_after_its_drop_is_found_by_the_tasks_ask."
+  details: "The paragraph now says a member task's commit tries the drop, which skips a key row another transaction holds, and the worker's pass under the lock finishes it; and that a revoked share stores an ask naming the sharee, whose own user: key the pass takes off a personal page. Only that paragraph was read against the code."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T17:35:14.588076Z"
+  kind: reread
+  status: pass
+  method: "Read the page key ask consumer paragraph against drain_page_key_asks and store_account_board_keys in board_keys.py and ACCOUNT_TRIGGER in migration 20261130_analyze_page_keys.py; ran services/api/tests/test_ask_consumer.py and services/worker/tests/test_display_preparation_lifecycle.py."
+  details: "The paragraph now says a change to an account's stored list stores an ask naming the account and that a pass keys each asked account's own boards and pages again. Only that paragraph was read against the code."
+- note: "okf/architectures/live-events.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T17:35:15.916400Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on analyze_page_key_asks against ACCOUNT, ACCOUNT_TRIGGER, WAKE and WAKE_TRIGGER in migration 20261130_analyze_page_keys.py and drain_page_key_asks in board_keys.py; ran services/api/tests/test_live_changes.py and test_comparison_definition_live_changes.py, whose share delete case now hears queue:analyze-page-keys."
+  details: "The paragraph now says a change to users.permissions appends an ask naming the account and that the consumer keys each asked account's boards and pages again. Only that paragraph was read against the code."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T17:35:17.278692Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/in-app-docs.md with rg for ask, queue:, page key, permissions and analyze_page; the hits are about guide target bindings and say nothing of worker ask queues, stored lists or page keys."
+  details: "Named because it depends on live-events.md, whose page key ask paragraph changed. The in-app docs note was not read against the code."

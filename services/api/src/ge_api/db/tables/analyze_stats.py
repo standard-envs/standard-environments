@@ -180,13 +180,14 @@ class AnalyzePageKey(Base):
 
 
 class AnalyzePageKeyAsk(Base):
-    """A board, benchmark or task whose page keys a commit narrowed without the key
-    lock; the worker finds its boards and asks the rule again under that lock."""
+    """A board, benchmark, task or account whose commit changed what page keys rest on
+    without the key lock; the worker finds its boards and keys them under that lock."""
 
     __tablename__ = "analyze_page_key_asks"
     __table_args__ = (
         sa.CheckConstraint(
-            "num_nonnulls(board_id, benchmark_id, task_id) = 1", name="one_scope"
+            "num_nonnulls(board_id, benchmark_id, task_id, user_id) = 1",
+            name="one_scope",
         ),
     )
     ask_id: Mapped[int] = mapped_column(
@@ -195,6 +196,8 @@ class AnalyzePageKeyAsk(Base):
     board_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
     benchmark_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
     task_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    #: An account whose stored list (`users.permissions`) changed, written by a trigger.
+    user_id: Mapped[str | None] = mapped_column(sa.Text)
 
 
 class AnalyzeBoardConfig(Base):

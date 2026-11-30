@@ -9,12 +9,14 @@ from ge_api.testing import temporary_migrated_database
 PARENT = "e3a9c7d1f254"
 REVISION = "f4b8d2e6a371"
 TABLES = {"analyze_page_keys", "analyze_page_key_asks"}
-#: The ask queue's wake and the task drop: each function and the trigger that calls it.
+#: The ask queue's wake, the task drop and the account ask: each function and trigger.
 INSTALLED = sa.text(
     "SELECT (SELECT count(*) FROM pg_proc WHERE proname IN"
-    " ('wake_analyze_page_key_asks', 'analyze_page_keys_narrow')),"
+    " ('wake_analyze_page_key_asks', 'analyze_page_keys_narrow',"
+    " 'ask_analyze_page_keys_account')),"
     " (SELECT count(*) FROM pg_trigger WHERE tgname IN"
-    " ('analyze_page_key_asks_wake', 'analyze_page_keys_narrow'))"
+    " ('analyze_page_key_asks_wake', 'analyze_page_keys_narrow',"
+    " 'analyze_page_keys_account'))"
 )
 #: Whether a board row's delete trigger still names the page key table.
 BOARD_DROP = sa.text(
@@ -49,10 +51,11 @@ def test_analyze_page_keys_migration_round_trip(database_url: str) -> None:
                     "board_id",
                     "benchmark_id",
                     "task_id",
+                    "user_id",
                 }
                 keyed = inspector.get_pk_constraint("analyze_page_keys")
                 assert keyed["constrained_columns"] == ["board_id", "page_id", "key"]
-                assert tuple(connection.execute(INSTALLED).one()) == (2, 2)
+                assert tuple(connection.execute(INSTALLED).one()) == (3, 3)
                 assert connection.execute(BOARD_DROP).scalar_one() is True
         finally:
             engine.dispose()
