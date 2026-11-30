@@ -412,13 +412,10 @@ function BenchmarkRunLauncherIntent({
           comparedVersions - 2
         } to launch.`
       : null;
-  const campaignTargetWithoutVersion = campaign && !locked
-    ? targets.find((target) => !resolvedHarnessVersion(roster, target))
-    : undefined;
-  const campaignVersionRefusal = campaignTargetWithoutVersion
-    ? cardRow(roster, campaignTargetWithoutVersion)?.harnessVersions
-      ? "Choose a cataloged harness release to start the campaign."
-      : "Choose a harness that offers version picking to start a campaign."
+  // A harness with releases to pick locks one; any other harness starts unpinned.
+  const campaignVersionRefusal = campaign && !locked && targets.some((target) =>
+    !resolvedHarnessVersion(roster, target) && cardRow(roster, target)?.harnessVersions)
+    ? "Choose a cataloged harness release to start the campaign."
     : null;
   const refusal =
     (campaign && targets.some((target) => !target.credentialId)

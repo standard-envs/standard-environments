@@ -1126,7 +1126,7 @@ describe("BenchmarkRunLauncher", () => {
     ));
   });
 
-  it("explains the campaign refusal when the harness cannot pick a release", async () => {
+  it("starts a campaign unpinned when the harness cannot pick a release", async () => {
     const { row } = stubCodexVersionRoster();
     stubAgentRoster({ items: [{ ...row, harnessVersions: undefined }] });
     const submit = vi.fn().mockResolvedValue(undefined);
@@ -1138,12 +1138,14 @@ describe("BenchmarkRunLauncher", () => {
       campaign: { setup: null, action: "Start campaign", intent: "start", submit },
     });
     await user.selectOptions(await screen.findByRole("combobox", { name: "Harness" }), "codex");
-    expect(await screen.findByText("Choose a harness that offers version picking to start a campaign.")).toBeVisible();
     expect(screen.queryByRole("combobox", { name: "codex version" })).not.toBeInTheDocument();
     const start = screen.getByRole("button", { name: "Start campaign" });
-    expect(start).toBeDisabled();
+    await waitFor(() => expect(start).toBeEnabled());
     await user.click(start);
-    expect(submit).not.toHaveBeenCalled();
+    await waitFor(() => expect(submit).toHaveBeenCalledWith(
+      expect.not.objectContaining({ harnessVersions: expect.objectContaining({ codex: expect.anything() }) }),
+      expect.any(String),
+    ));
   });
 
   /** The blank card's hint changes when a recorded pin enables a comparison. */

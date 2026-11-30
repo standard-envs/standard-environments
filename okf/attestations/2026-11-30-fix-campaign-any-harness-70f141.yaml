@@ -1,0 +1,7 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-campaign-any-harness"
+  at: "2026-11-30T17:59:29.236746Z"
+  kind: reread
+  status: pass
+  method: "Read the Own credential rule and the Joining section's release paragraphs against start_campaign, the join version check and launch in campaigns.py, _carry and adopt_scored's version clauses, RoundGap.fills in round_completion.py and campaignVersionRefusal in benchmark-run-launcher.tsx; the rest of the note was not re-read."
+  details: "Campaigns on any harness (2026-11-30): a harness with no HARNESS_RELEASES row starts an unpinned campaign (UNPINNED_VERSION); a join launches with no pick; carry, adoption and round fill count any recorded release; a harness with a row keeps its exact lock and refusal; reverts #2853's picker greying."
