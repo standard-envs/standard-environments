@@ -48,7 +48,7 @@ broker checks on every call.
 | `search_tasks` | One page of public tasks, the total, and the total per benchmark. A row shows the generated summary when there is one and a compact `metadata` block. |
 | `grep_tasks` | The same filters and paging, narrowed by regular expressions over generated metadata. A hit carries the lines that matched. |
 | `read_task` | The first instruction, `task.toml` and whole metadata document of a task a search can return, labelled untrusted. |
-| `run_times` | How long tasks took to run (see Run times): for `task_ids`, each task a search can return, and the rest under `not_in_catalog`; for one `benchmark` name or Community label, its figures and then its tasks longest first, one `PAGE_SIZE` page per `offset`. Neither or both is a 422, and an unknown benchmark a 404. |
+| `run_times` | How long tasks took to run (see Run times): for `task_ids`, each task a search can return, and the rest under `not_in_catalog`; for one `benchmark` name or Community label, its figures, `timed_tasks` (how many lineages they come from) and then its tasks longest first, agent-timed before `whole_trial`, one `PAGE_SIZE` page per `offset`. Neither or both is a 422, and an unknown benchmark a 404. |
 | `show_picks` | Stores the list the user answers. |
 | `build_benchmark` | Reconciles the benchmark to that list, up to `FORK_BATCH_LIMIT` forks a call. |
 | `chat_state` | The latest list, each pick's status, and the benchmark's state. |
@@ -113,19 +113,27 @@ still counts as an API that is away, as during a deploy.
 the same `org/name`: `forked_from_digest` is followed up to a task with none, or one naming no
 row, since the column has no foreign key. So every version, every fork, edited or not (Dave,
 2026-11-30: "i am using the updated versions"), a Community member and the builder's forks of it
-pool one set of runs and answer alike. On 2026-11-30, 9,582 of the 9,719 fork trials in
+pool one set of runs and answer alike. Trials are read only for the families
+`_descendants` finds below the asked tasks' roots (`ix_tasks_forked_from_digest`,
+`ix_trial_outcomes_family`): on production that day a one-task call fell from 1.0–1.25 s to
+0.09 s warm, RandomBench's 362 tasks from 2.1–2.5 s to 1.0–1.3 s. On 2026-11-30, 9,582 of the 9,719 fork trials in
 production were visible, 6,118 of them RandomBench's.
 
 A run counts when the builder's audience could read it with no principal: its stored keys
 (`run_list_keys`) hold one of `run_visibility.account_run_keys()`, the keys every non-operator
 account holds (`audience:public`, `audience:signed_in`, `bench:open`). An owner-only, unshared
 or draft run, a purged job, a regrade's extra trial (only `authoritative` trials count), a
-`void` trial and a platform (`system`) failure are left out; an agent failure counts, since a
-run that hit its timeout is a long run. A task answers `runs`, `median_seconds` and
+`void` trial and a platform (`system`) failure are left out. Any other trial that is not
+`scored` counts only when its agent produced output (`trial_policy.agent_worked_sql`): a
+timeout after real work is a long run, while `agent_no_model_calls` or a failed image build
+says nothing of the task. A task answers `runs`, `median_seconds` and
 `p90_seconds` (`percentile_cont`, to a tenth), `timing`, and its declared agent timeout; with no
 counted run it answers `runs: 0` and no figures. A benchmark's figures are the median and p90 of
-its tasks' medians under the first timing any task has (`benchmark_run_times`), interpolated as
-`percentile_cont` does. The eval world's snapshot holds no runs, so it answers every task untimed.
+its lineages' medians under the first timing any task has (`benchmark_run_times`), interpolated
+as `percentile_cont` does, each lineage once, so two members forked from one task do not count
+its runs twice; `timed_tasks` says how many lineages that is. Whole-trial time adds setup (on
+GCP Batch it is the agent VM's window, without grading), so the list ranks agent-timed tasks
+first and never orders one timing against the other. The eval world's snapshot holds no runs, so it answers every task untimed.
 
 ## The list and the build
 
@@ -222,7 +230,8 @@ tab.
   is told it is untrusted. Every builder chat on every harness gets this; none of it reads the lane.
 - Asked for long, short or quick tasks, the agent ranks by measured run time. Only runs every
   signed-in user can see count, so admins get the same figures; a task with none says so and gets
-  no guessed number. A task's times pool every version and fork of it, edited or not. This holds
+  no guessed number. A task's times pool every version and fork of it, edited or not. Purged,
+  replaced, `void` and platform-failed runs, and failures with no model output, are left out. This holds
   in every builder chat on every harness, since none of it reads the lane.
 - The list shows first, even when the first message is a complete brief.
 - A build writes the last shown list exactly; any change needs a new list and another confirmation.

@@ -37,12 +37,14 @@ async def _ran(
     agent: float | None = None,
     wall: float = 900.0,
     failure: str | None = None,
+    output_tokens: int | None = None,
 ) -> UUID:
     """One finished run of *task* in a launch of *benchmark*: Harbor's agent phase
-    lasts *agent* seconds when given, and the whole trial *wall* seconds."""
+    lasts *agent* seconds when given, the whole trial *wall* seconds."""
     group = await _group(session, benchmark, [task])
+    tokens = None if output_tokens is None else (100, 0, output_tokens)
     job, trial = await _trial(
-        session, group, task, seconds=wall, failed=failure is not None
+        session, group, task, seconds=wall, failed=failure is not None, tokens=tokens
     )
     job.failure_reason = failure
     if failure is not None:
@@ -151,7 +153,7 @@ async def test_agent_time_is_read_first_and_whole_trial_time_is_the_labelled_fal
     session, users
 ) -> None:
     """A task with an agent-timed run reports agent time only; one with none reports
-    whole-trial time, which includes setup and grading, under its own label."""
+    whole-trial time, which includes setup, under its own label."""
     timed, untimed = await _catalog(session, 2, name="bench", seed="t")
     _fork, holder = await _forked(session, timed)
     jobs = [
@@ -170,16 +172,23 @@ async def test_agent_time_is_read_first_and_whole_trial_time_is_the_labelled_fal
     ] == [(1, 120.0, "agent"), (1, 700.0, "whole_trial")]
 
 
-async def test_a_platform_failure_stays_out_and_an_agent_failure_counts(
-    session, users
-) -> None:
-    """A run the platform broke says nothing of the task's length; one the agent
-    failed, a timeout included, does."""
+async def test_a_failure_counts_only_when_the_agent_worked(session, users) -> None:
+    """A platform failure and an agent failure with no model output say nothing of the
+    task's length; a timeout after real work does."""
     (task,) = await _catalog(session, 1, name="bench", seed="f")
     _fork, holder = await _forked(session, task)
     jobs = [
         await _ran(session, holder, task, agent=50.0, failure="runner_image_stale"),
-        await _ran(session, holder, task, agent=900.0, failure="agent_timeout"),
+        await _ran(session, holder, task, agent=5.0, failure="agent_no_model_calls"),
+        await _ran(session, holder, task, wall=30.0, failure="task_image_build_failed"),
+        await _ran(
+            session,
+            holder,
+            task,
+            agent=900.0,
+            failure="agent_timeout",
+            output_tokens=40,
+        ),
     ]
     await _settle(session, jobs)
 
@@ -211,16 +220,64 @@ async def test_a_benchmark_lists_its_tasks_longest_first(session, users) -> None
         str(short.task_id),
         str(idle.task_id),
     ]
-    assert {key: found[key] for key in ("task_count", "tasks_with_runs", "runs")} == {
-        "task_count": 3,
-        "tasks_with_runs": 2,
-        "runs": 3,
-    }
+    assert {
+        key: found[key]
+        for key in ("task_count", "tasks_with_runs", "timed_tasks", "runs")
+    } == {"task_count": 3, "tasks_with_runs": 2, "timed_tasks": 2, "runs": 3}
     assert (found["median_seconds"], found["p90_seconds"]) == (
         round(median, 1),
         round(p90, 1),
     )
     assert found["next_offset"] is None
+
+
+async def test_agent_timed_tasks_lead_and_alone_make_the_figures(
+    session, users
+) -> None:
+    """Whole-trial time is not compared with agent time: agent-timed tasks list first,
+    and the benchmark's figures name how many tasks they come from."""
+    timed, untimed = await _catalog(session, 2, name="ledgers", seed="k")
+    _fork, holder = await _forked(session, timed)
+    jobs = [
+        await _ran(session, holder, timed, agent=600.0, wall=700.0),
+        await _ran(session, holder, untimed, wall=800.0),
+    ]
+    await _settle(session, jobs)
+
+    found = await _tools(session).call("run_times", {"benchmark": "ledgers"})
+
+    assert [row["task_id"] for row in found["items"]] == [
+        str(timed.task_id),
+        str(untimed.task_id),
+    ]
+    assert {
+        key: found[key]
+        for key in ("tasks_with_runs", "timed_tasks", "runs", "median_seconds")
+    } == {"tasks_with_runs": 2, "timed_tasks": 1, "runs": 1, "median_seconds": 600.0}
+
+
+async def test_members_sharing_an_origin_count_its_runs_once(session, users) -> None:
+    """Two members forked from one task pool the same runs, so the benchmark counts
+    them, and weighs their median, once."""
+    (origin,) = await _catalog(session, 1, name="bench", seed="d")
+    first, second = await community(session, 2, forked_from=origin.digest)
+    holder = await _benchmark_of(session, first)
+    await _settle(session, [await _ran(session, holder, origin, agent=100.0)])
+
+    found = await _tools(session).call(
+        "run_times", {"benchmark": "RandomBench (Community)"}
+    )
+
+    assert [row["runs"] for row in found["items"]] == [1, 1]
+    assert {key: found[key] for key in ("tasks_with_runs", "timed_tasks", "runs")} == {
+        "tasks_with_runs": 2,
+        "timed_tasks": 1,
+        "runs": 1,
+    }
+    assert {row["task_id"] for row in found["items"]} == {
+        str(first.task_id),
+        str(second.task_id),
+    }
 
 
 def test_spread_interpolates_as_postgres_does() -> None:

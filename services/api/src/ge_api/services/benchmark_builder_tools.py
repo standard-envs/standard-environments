@@ -70,6 +70,7 @@ from ge_api.services.task_qa import append_event
 from ge_api.services.task_qa_tools import PAGE_SIZE, QaTools
 from ge_api.services.task_reads import followed_origin
 from ge_api.services.task_run_times import (
+    TIMINGS,
     RunTimes,
     benchmark_run_times,
     task_run_times,
@@ -637,20 +638,24 @@ class BuilderTools:
             raise HTTPException(404, "No public benchmark has that name")
         times = await task_run_times(self.db, [task.task_id for task in tasks])
         timed = [(task, times.get(task.task_id, RunTimes())) for task in tasks]
-        # Longest first, then tasks with no runs; the name settles ties.
+        # Longest first within each timing, agent time first and no runs last, since
+        # whole-trial time adds setup; the name settles ties.
+        kinds = [*TIMINGS, None]
         timed.sort(
             key=lambda pair: (
-                pair[1].median_seconds is None,
+                kinds.index(pair[1].timing),
                 -(pair[1].median_seconds or 0),
                 pair[0].qualified_name,
             )
         )
+        figures, timed_tasks = benchmark_run_times(times.values())
         offset = args.get("offset", 0)
         return {
             "benchmark": args["benchmark"],
             "task_count": len(timed),
             "tasks_with_runs": len(times),
-            **_times(benchmark_run_times(times.values())),
+            "timed_tasks": timed_tasks,
+            **_times(figures),
             "items": [
                 _timed_task(task, time)
                 for task, time in timed[offset : offset + PAGE_SIZE]

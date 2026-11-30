@@ -1,0 +1,58 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/dave/sta-90-builder-task-run-times"
+  at: "2026-11-30T17:12:20.191624Z"
+  kind: reread
+  status: pass
+  method: "Reread the operations table, the new Run times section and Rules users see against task_run_times.py, benchmark_builder_tools.run_times and test_builder_run_times.py; the rest of the note was not re-read."
+  details: "Adds run_times: the operations row, a Run times section (visibility keys, agent-worked rule, lineage pooling, the descendants-only read, ranking and timed_tasks) and a Rules users see entry."
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "claude/dave/sta-90-builder-task-run-times"
+  at: "2026-11-30T17:12:21.315313Z"
+  kind: reread
+  status: pass
+  method: "Reread the world paragraph against world/catalog.py run_times and test_benchmark_builder_eval_world.py test_run_times_read_the_same; other sections not re-read."
+  details: "The eval world answers run_times with every task untimed, matching the app on a catalog with no runs."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-90-builder-task-run-times"
+  at: "2026-11-30T17:12:22.454998Z"
+  kind: reread
+  status: pass
+  method: "Read the REST reads and Member counts sections and the new Builder run times section against run_visibility.account_run_keys and viewer_run_keys; the rest of the note was not re-read."
+  details: "Adds Builder run times: account_run_keys names the stored keys every non-operator account holds, which run_times matches."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/dave/sta-90-builder-task-run-times"
+  at: "2026-11-30T17:12:23.587017Z"
+  kind: reread
+  status: pass
+  method: "Read the guide-section paragraphs (lines 55-95) against docs_seed/tasks.json; the authoring and seeding sections were not re-read."
+  details: "Names the Evaluations guide's run-times paragraph under Build with agent."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/dave/sta-90-builder-task-run-times"
+  at: "2026-11-30T17:12:24.758514Z"
+  kind: reread
+  status: pass
+  method: "Read the conversation_tools.OPERATIONS registry paragraph against the new run_times row; it describes the registry generically and names benchmark-builder.md for builder rows, so nothing there changes. Other sections not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/dave/sta-90-builder-task-run-times"
+  at: "2026-11-30T17:12:25.903949Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md gained a Builder run times section; searched each for run_visibility, run_list_keys and account_run_keys and found no passage about builder run times. The notes were not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/dave/sta-90-builder-task-run-times"
+  at: "2026-11-30T17:12:25.903949Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md gained a Builder run times section; searched each for run_visibility, run_list_keys and account_run_keys and found no passage about builder run times. The notes were not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/dave/sta-90-builder-task-run-times"
+  at: "2026-11-30T17:12:25.903949Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md gained a Builder run times section; searched each for run_visibility, run_list_keys and account_run_keys and found no passage about builder run times. The notes were not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/dave/sta-90-builder-task-run-times"
+  at: "2026-11-30T17:12:25.903949Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md gained a Builder run times section; searched each for run_visibility, run_list_keys and account_run_keys and found no passage about builder run times. The notes were not re-read."

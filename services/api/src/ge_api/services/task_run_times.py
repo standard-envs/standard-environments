@@ -13,9 +13,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from ge_api.db.base import uuid_array
-from ge_api.db.tables import JobSubmission, RunListKey, Task
+from ge_api.db.tables import JobSubmission, RunListKey, Task, Trial
 from ge_api.db.tables.score_projection import TrialMetricValue, TrialOutcome
 from ge_api.services.run_visibility import account_run_keys
+from ge_api.services.trial_policy import agent_worked_sql
 
 #: The stored trial metrics a time is read from, preferred first (`metric_registry`).
 TIMINGS = {"agent": "agent_execution_seconds", "whole_trial": "wall_seconds"}
@@ -30,6 +31,8 @@ class RunTimes:
     p90_seconds: float | None = None
     #: Which `TIMINGS` row the figures come from.
     timing: str | None = None
+    #: The `org/name` whose lineage's runs are pooled; tasks sharing it share figures.
+    lineage: str | None = None
 
 
 def spread(values: Sequence[float]) -> tuple[float, float]:
@@ -46,7 +49,7 @@ def spread(values: Sequence[float]) -> tuple[float, float]:
     return at(0.5), at(0.9)
 
 
-def _roots(name: str, start: sa.Select[tuple[UUID]]) -> sa.Subquery:
+def _roots(name: str, start: sa.Select[tuple[UUID]]) -> sa.CTE:
     """Each task in *start* with the `org/name` its fork lineage starts at: the task
     whose `forked_from_digest` is null or names no task (it has no foreign key)."""
     origin = aliased(Task)
@@ -68,7 +71,23 @@ def _roots(name: str, start: sa.Select[tuple[UUID]]) -> sa.Subquery:
     )
     named = aliased(Task)
     ended = ~sa.exists().where(named.digest == walk.c.forked_from_digest)
-    return sa.select(walk.c.start, walk.c.org, walk.c.name).where(ended).subquery(name)
+    return sa.select(walk.c.start, walk.c.org, walk.c.name).where(ended).cte(name)
+
+
+def _descendants(roots: sa.CTE) -> sa.CTE:
+    """Every task whose lineage could start at one of *roots*: the roots' versions and
+    whatever forks down from them, so trials are read for these families only."""
+    child = aliased(Task)
+    down = (
+        sa.select(Task.org, Task.name, Task.digest)
+        .where(sa.tuple_(Task.org, Task.name).in_(sa.select(roots.c.org, roots.c.name)))
+        .cte("descendants", recursive=True)
+    )
+    return down.union(
+        sa.select(child.org, child.name, child.digest).join(
+            down, child.forked_from_digest == down.c.digest
+        )
+    )
 
 
 async def task_run_times(
@@ -78,12 +97,22 @@ async def task_run_times(
     a task with no such run is absent."""
     if not task_ids:
         return {}
+    targets = _roots(
+        "target_roots", sa.select(sa.func.unnest(uuid_array(sorted(task_ids))))
+    )
+    families = _descendants(targets)
     visible = (
         sa.select(TrialOutcome.trial_id, TrialOutcome.task_id)
         .join(JobSubmission, JobSubmission.job_id == TrialOutcome.job_id)
+        .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
         .where(
+            sa.tuple_(TrialOutcome.task_org, TrialOutcome.task_name).in_(
+                sa.select(families.c.org, families.c.name)
+            ),
             TrialOutcome.authoritative,
             TrialOutcome.outcome_class != "void",
+            # A failure says how long the task runs only when the agent did work.
+            sa.or_(TrialOutcome.outcome_class == "scored", agent_worked_sql(Trial)),
             TrialOutcome.failure_class.is_distinct_from("system"),
             JobSubmission.purged_at.is_(None),
             sa.exists().where(
@@ -92,9 +121,6 @@ async def task_run_times(
             ),
         )
         .cte("visible_trials")
-    )
-    targets = _roots(
-        "target_roots", sa.select(sa.func.unnest(uuid_array(sorted(task_ids))))
     )
     ran = _roots("ran_roots", sa.select(visible.c.task_id))
     columns = []
@@ -117,36 +143,34 @@ async def task_run_times(
             sa.func.percentile_cont(0.9).within_group(metric.value),
         ]
     statement = (
-        sa.select(targets.c.start, *columns)
+        sa.select(targets.c.start, targets.c.org, targets.c.name, *columns)
         .select_from(targets)
         .join(ran, sa.and_(ran.c.org == targets.c.org, ran.c.name == targets.c.name))
         .join(visible, visible.c.task_id == ran.c.start)
     )
     for metric, condition in joins:
         statement = statement.outerjoin(metric, condition)
-    rows = await session.execute(statement.group_by(targets.c.start))
+    rows = await session.execute(
+        statement.group_by(targets.c.start, targets.c.org, targets.c.name)
+    )
     found: dict[UUID, RunTimes] = {}
-    for task_id, *figures in rows.tuples():
+    for task_id, org, name, *figures in rows.tuples():
         for place, kind in enumerate(TIMINGS):
             runs, median, p90 = figures[place * 3 : place * 3 + 3]
             if runs:
-                found[task_id] = RunTimes(runs, median, p90, kind)
+                found[task_id] = RunTimes(runs, median, p90, kind, f"{org}/{name}")
                 break
     return found
 
 
-def benchmark_run_times(times: Collection[RunTimes]) -> RunTimes:
-    """A benchmark's figures: the spread of its tasks' medians under the first
-    `TIMINGS` row any task has, with the runs behind them."""
+def benchmark_run_times(times: Collection[RunTimes]) -> tuple[RunTimes, int]:
+    """A benchmark's figures, the spread of its lineages' medians under the first
+    `TIMINGS` row any has, and how many lineages they come from, each counted once."""
     for kind in TIMINGS:
-        held = [time for time in times if time.timing == kind]
+        held = {time.lineage: time for time in times if time.timing == kind}
         if held:
-            median, p90 = spread(
-                [
-                    time.median_seconds
-                    for time in held
-                    if time.median_seconds is not None
-                ]
-            )
-            return RunTimes(sum(time.runs for time in held), median, p90, kind)
-    return RunTimes()
+            medians = [time.median_seconds for time in held.values()]
+            median, p90 = spread([value for value in medians if value is not None])
+            runs = sum(time.runs for time in held.values())
+            return RunTimes(runs, median, p90, kind), len(held)
+    return RunTimes(), 0

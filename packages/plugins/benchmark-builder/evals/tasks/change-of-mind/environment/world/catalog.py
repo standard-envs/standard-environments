@@ -410,6 +410,7 @@ class World:
             "benchmark": label,
             "task_count": len(held),
             "tasks_with_runs": 0,
+            "timed_tasks": 0,
             "runs": 0,
             "median_seconds": None,
             "p90_seconds": None,
