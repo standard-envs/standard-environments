@@ -59,6 +59,7 @@ from ge_api.services.task_catalog_search import (
     CatalogFilters,
     CatalogRow,
     GrepTooSlow,
+    benchmark_tasks,
     best_summary,
     catalog_tasks,
     grep_catalog,
@@ -68,6 +69,11 @@ from ge_api.services.task_catalog_search import (
 from ge_api.services.task_qa import append_event
 from ge_api.services.task_qa_tools import PAGE_SIZE, QaTools
 from ge_api.services.task_reads import followed_origin
+from ge_api.services.task_run_times import (
+    RunTimes,
+    benchmark_run_times,
+    task_run_times,
+)
 from ge_api.services.task_runtime import DeclaredLimits
 from ge_api.services.task_tree import (
     TaskFileNotFound,
@@ -326,6 +332,31 @@ def _task_row(row: CatalogRow) -> dict[str, Any]:
     }
 
 
+def _times(time: RunTimes) -> dict[str, Any]:
+    """Run times as an answer shows them, to a tenth of a second."""
+    return {
+        "runs": time.runs,
+        "median_seconds": _tenths(time.median_seconds),
+        "p90_seconds": _tenths(time.p90_seconds),
+        "timing": time.timing,
+    }
+
+
+def _tenths(seconds: float | None) -> float | None:
+    """*seconds* rounded to a tenth; unknown stays unknown."""
+    return None if seconds is None else round(seconds, 1)
+
+
+def _timed_task(task: Task, time: RunTimes) -> dict[str, Any]:
+    """One task's run times beside the agent timeout it declares."""
+    return {
+        "task_id": task.task_id,
+        "name": task.qualified_name,
+        "declared_agent_timeout_sec": task.declared_agent_timeout_sec,
+        **_times(time),
+    }
+
+
 def _catalog_filters(args: dict[str, Any], **search: Any) -> CatalogFilters:
     """The filters a search and a grep share, beside what *search* looks for."""
     return CatalogFilters(
@@ -579,6 +610,53 @@ class BuilderTools:
                 await read_manifest_file(self.storage, entries, "task.toml")
             ).content,
             "metadata": generated.document if generated else None,
+        }
+
+    async def run_times(self, args: dict[str, Any]) -> dict[str, Any]:
+        """How long catalog tasks took on runs every signed-in account sees: a few
+        tasks, or one benchmark's tasks longest first, one page at a time."""
+        if ("task_ids" in args) == ("benchmark" in args):
+            raise HTTPException(422, "run_times takes task_ids or benchmark, not both")
+        if "benchmark" not in args:
+            asked = list(dict.fromkeys(UUID(value) for value in args["task_ids"]))
+            found = await catalog_tasks(self.db, asked, include_not_runnable=True)
+            times = await task_run_times(self.db, list(found))
+            return {
+                "items": [
+                    _timed_task(found[task_id][0], times.get(task_id, RunTimes()))
+                    for task_id in asked
+                    if task_id in found
+                ],
+                "not_in_catalog": [
+                    task_id for task_id in asked if task_id not in found
+                ],
+                "untrusted": UNTRUSTED,
+            }
+        tasks = await benchmark_tasks(self.db, args["benchmark"])
+        if not tasks:
+            raise HTTPException(404, "No public benchmark has that name")
+        times = await task_run_times(self.db, [task.task_id for task in tasks])
+        timed = [(task, times.get(task.task_id, RunTimes())) for task in tasks]
+        # Longest first, then tasks with no runs; the name settles ties.
+        timed.sort(
+            key=lambda pair: (
+                pair[1].median_seconds is None,
+                -(pair[1].median_seconds or 0),
+                pair[0].qualified_name,
+            )
+        )
+        offset = args.get("offset", 0)
+        return {
+            "benchmark": args["benchmark"],
+            "task_count": len(timed),
+            "tasks_with_runs": len(times),
+            **_times(benchmark_run_times(times.values())),
+            "items": [
+                _timed_task(task, time)
+                for task, time in timed[offset : offset + PAGE_SIZE]
+            ],
+            "next_offset": _next_offset(offset, len(timed)),
+            "untrusted": UNTRUSTED,
         }
 
     async def _lists(self) -> list[TaskQaProposal]:

@@ -369,6 +369,28 @@ async def test_a_benchmark_search_reads_the_same(
     assert world.call("search_benchmarks", args) == found
 
 
+@pytest.mark.parametrize(
+    "subject", ["benchmark", "page", "tasks", "neither", "both", "unknown"]
+)
+async def test_run_times_read_the_same(
+    session, users, bundle_storage, tmp_path, subject
+) -> None:
+    """The frozen catalog holds no runs, so both sides answer every task untimed."""
+    rows, chat, world = await _worlds(session, bundle_storage, tmp_path)
+    tools = await _turn(session, bundle_storage, chat)
+    picked = [str(rows["p"][0].task_id), str(rows["q"][1].task_id), str(uuid4())]
+    args = {
+        "benchmark": {"benchmark": "b-p"},
+        "page": {"benchmark": "b-p", "offset": 1},
+        "tasks": {"task_ids": picked},
+        "neither": {},
+        "both": {"task_ids": picked, "benchmark": "b-p"},
+        "unknown": {"benchmark": "nowhere"},
+    }[subject]
+
+    assert world.call("run_times", args) == await _app(tools, "run_times", args)
+
+
 async def test_the_taxonomy_and_a_task_read_the_same(
     session, users, bundle_storage, tmp_path
 ) -> None:

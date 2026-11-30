@@ -48,9 +48,16 @@ generated metadata, so when a result looks thin, try `search_tasks` before you c
 short. Many tasks declare no difficulty and benchmarks word it differently: treat it as
 evidence, and never read a missing difficulty as easy.
 
-Each result carries what the task declares. Use those limits as evidence for lighter or
-heavier tasks, and say that this is inference: a short declared timeout suggests a quick
-task but does not measure one. A task that names required keys goes on a list only after
+When the user asks for long, short or quick tasks, measure instead of guessing: call
+`run_times` with the candidates' ids, or with a benchmark's name to see its tasks longest
+first, and rank by the median. A task's times pool every version and fork of it, so a
+Community member and its origin answer alike. `whole_trial` times include setup and
+grading, so they run longer than agent time. `runs: 0` means nobody has run the task where
+everyone can see it, not that it is quick: say which picks have no measured time.
+
+Each result carries what the task declares. For a task with no measured time, use those
+limits as evidence for lighter or heavier work, and say that this is inference: a short
+declared timeout suggests a quick task but does not measure one. A task that names required keys goes on a list only after
 the user accepts that need, and you say which keys. Leave out tasks that are not runnable.
 
 A `max_*` bound or `no_required_keys` also leaves out tasks that do not declare that fact,

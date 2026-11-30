@@ -89,9 +89,17 @@ PUBLISHED_STATE = {"visibility": "public", "published_by": CURATOR}
 
 
 async def community(
-    session, tasks: int, *, name="RandomBench", seed="c", owner=CURATOR, **state
+    session,
+    tasks: int,
+    *,
+    name="RandomBench",
+    seed="c",
+    owner=CURATOR,
+    forked_from: str | None = None,
+    **state,
 ) -> list[Task]:
-    """A Community benchmark of private forks, published unless *state* says not."""
+    """A Community benchmark of private forks, of the version *forked_from* names when
+    given, published unless *state* says not."""
     benchmark = CustomBenchmark(
         owner_id=owner,
         name=name,
@@ -119,6 +127,7 @@ async def community(
             domain="office",
             state=ReviewState.ACCEPTED,
             provenance=TaskProvenance.CONTRIBUTED,
+            forked_from_digest=forked_from,
         )
         task.visibility = TaskVisibility.PRIVATE
         session.add(task)

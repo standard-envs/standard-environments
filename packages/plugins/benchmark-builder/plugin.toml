@@ -13,6 +13,7 @@ operations = [
   "search_tasks",
   "grep_tasks",
   "read_task",
+  "run_times",
   "show_picks",
   "build_benchmark",
   "chat_state",
@@ -39,6 +40,11 @@ internet, language, compose, gpus, steps. ^mcp_servers:.*slack holds a pattern \
 to one line. A task with no generated metadata cannot match. \
 read_task takes task_id and returns the task's instruction, task.toml and \
 whole metadata document; offset continues a long instruction. \
+run_times takes task_ids, or one benchmark name with offset, and returns how \
+long those tasks took on runs every signed-in user can see: runs, median and \
+p90 seconds of agent time (whole_trial when no run recorded agent time), \
+pooled over every version and fork of a task; a benchmark lists its tasks \
+longest first. runs 0 means no visible run, not a short task. \
 show_picks takes request_id UUID, name, description, domain_keys, \
 capability_keys, optional environment_keys and tags, and picks of task_id \
 and reason; after a conflict it also takes settles, and keep with member \

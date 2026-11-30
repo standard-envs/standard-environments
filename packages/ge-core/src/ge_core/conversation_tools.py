@@ -133,6 +133,15 @@ OPERATIONS: dict[str, Operation] = {
             arguments=_arguments("task_id", task_id=_UUID, offset=_OFFSET),
         ),
         Operation(
+            "run_times",
+            "builder",
+            arguments=_arguments(
+                task_ids={"type": "array", "items": _UUID, "minItems": 1},
+                benchmark={"type": "string", "minLength": 1},
+                offset=_OFFSET,
+            ),
+        ),
+        Operation(
             "show_picks",
             "builder",
             writes=True,
