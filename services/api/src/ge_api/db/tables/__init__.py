@@ -63,7 +63,12 @@ from ge_api.db.tables.blog_reviews import (
     BlogReviewRoundBlock,
     BlogReviewRoundMember,
 )
-from ge_api.db.tables.campaigns import Campaign, CampaignFollowAsk, CampaignTask
+from ge_api.db.tables.campaigns import (
+    Campaign,
+    CampaignFollowAsk,
+    CampaignKey,
+    CampaignTask,
+)
 from ge_api.db.tables.canonical_datasets import (
     CanonicalDatasetComponent,
     CanonicalDatasetPublication,
@@ -325,6 +330,7 @@ __all__ = [
     "DocImage",
     "Campaign",
     "CampaignTask",
+    "CampaignKey",
     "CampaignFollowAsk",
     "ADDITIONAL_GRADING",
     "HarborCheckRun",

@@ -104,6 +104,13 @@
       ]
     },
     {
+      "table": "campaign_keys",
+      "columns": [
+        "campaign_id",
+        "key"
+      ]
+    },
+    {
       "table": "campaign_tasks",
       "columns": [
         "campaign_id",

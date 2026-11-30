@@ -369,16 +369,6 @@ test('no exported query reads a grant or epoch table, and each kind takes its li
   }
 });
 
-test('a campaign board requires the read grant', async () => {
-  const response = await handleRequest(request('campaigns.tasks', {campaignId: taskId}),
-    'https://api.example.test', authorize([{kind: 'campaign', id: taskId}]));
-  assert.equal(response.status, 200);
-  const ast: QueryAST = (await response.json()).queries[0].ast;
-  assert.equal(ast.table, 'campaign_tasks');
-  requireScalar(ast, 'campaign_id', '=', taskId);
-  requireAuthorization(ast, 'campaign_id', 'campaign');
-});
-
 test('analysis files require the read grant, and evidence rows its evidence grant', async () => {
   const response = await handleRequest(request('analyses.files', {analysisId: taskId, after: 'SUMMARY.md'}),
     'https://api.example.test', authorize([{kind: 'analysis', id: taskId}]));
@@ -537,7 +527,7 @@ async function runsAsts(asked: {name: string; args: unknown}[], keys: string[] =
   return {asts: (await response.json()).queries.map((query: {ast: RunAST}) => query.ast) as RunAST[]};
 }
 
-const KEY_TABLES = ['run_list_keys', 'run_group_keys', 'task_keys', 'trial_keys', 'analyze_board_keys', 'analyze_page_keys'];
+const KEY_TABLES = ['run_list_keys', 'run_group_keys', 'task_keys', 'trial_keys', 'analyze_board_keys', 'analyze_page_keys', 'campaign_keys'];
 /** The test on `key` inside a key table's EXISTS, beside whatever else names its row (an evidence part's page version). */
 const keyTest = (condition: Predicate): Predicate | undefined => conjuncts(condition.related?.subquery.where).find(inner => inner.left?.name === 'key');
 /** A query's EXISTS conjuncts on the stored keys whose key test is *op*: `=` narrows to one key, `IN` opens to the viewer's. */
@@ -575,7 +565,9 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'trials.display', args: {trialId: taskId}}, {name: 'analyzeBoards.parts', args: {boardId: taskId}}, {name: 'viewer.generation', args: {}},
     {name: 'leaderboards.page', args: {benchmarkId}}, {name: 'leaderboards.datasetPage', args: {datasetId: taskId, groupId: deniedId}},
     {name: 'leaderboards.modelPage', args: {settingsId: taskId}}, {name: 'leaderboards.datasetModelPage', args: {settingsId: taskId}},
-    {name: 'leaderboards.evidence', args: {page: {benchmarkId, groupId: null, partitionId: null}, pageId, boardId: taskId, part: JSON.stringify(['pageEvidence', pageId, 'row'])}}];
+    {name: 'leaderboards.evidence', args: {page: {benchmarkId, groupId: null, partitionId: null}, pageId, boardId: taskId, part: JSON.stringify(['pageEvidence', pageId, 'row'])}},
+    {name: 'campaigns.get', args: {campaignId: taskId}}, {name: 'campaigns.viewport', args: {campaignIds: [taskId, deniedId]}},
+    {name: 'campaigns.tasks', args: {campaignId: taskId}}];
   assert.deepEqual(asked.map(query => query.name).sort(), Object.keys(KEYED_QUERIES).sort());
   // The own list opens by the viewer's own key alone, which no share moves; the viewer's counter row opens by no key.
   const expected = /** The keys each query opens to while the stored list is *held*. */ (held: string[]) =>

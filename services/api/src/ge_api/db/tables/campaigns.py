@@ -166,6 +166,18 @@ class CampaignTask(Base):
     )
 
 
+class CampaignKey(Base):
+    """One key a campaign carries while `campaign_readable` serves it; an account reads
+    its board from the replica when its stored permission list holds one."""
+
+    __tablename__ = "campaign_keys"
+
+    # No foreign key: its check locks the campaign's row `FOR KEY SHARE` inside a
+    # refresh, which waits on a request holding it; the delete trigger drops keys.
+    campaign_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+
+
 class CampaignFollowAsk(Base):
     """A campaign follow or publication owed after its writer commits.
     No foreign key, so a failing follow waits on no other row."""

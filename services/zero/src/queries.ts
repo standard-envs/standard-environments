@@ -81,6 +81,10 @@ export const runByIdsArgs = z.object({jobIds: z.array(lowerUuid).min(1)}).strict
 const jobViewportArgs = z.object({jobIds: z.array(z.uuid()).min(1).max(100)});
 /** One stored Analyze board, by the id its parts carry. */
 const boardArgs = z.object({boardId: z.uuid()});
+/** One campaign, by id. */
+const campaignArgs = z.object({campaignId: z.uuid()});
+/** The campaigns a page lists, so each card stays live. */
+const campaignViewportArgs = z.object({campaignIds: z.array(z.uuid()).min(1).max(100)});
 /** The viewer's own row takes no argument: the account is the token's, never one a client names. */
 const viewerArgs = z.strictObject({});
 /** Each query the viewer's stored keys or own id answer, with its arguments: none asks the permission endpoint. */
@@ -93,6 +97,7 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'runGroups.ownForSource': groupListArgs, 'tasks.display': taskId, 'trials.display': trialDisplayArgs, 'viewer.generation': viewerArgs,
   'analyzeBoards.parts': boardArgs, 'leaderboards.page': leaderboardPageArgs, 'leaderboards.datasetPage': datasetPageArgs,
   'leaderboards.modelPage': modelPageArgs, 'leaderboards.datasetModelPage': modelPageArgs, 'leaderboards.evidence': evidenceArgs,
+  'campaigns.get': campaignArgs, 'campaigns.viewport': campaignViewportArgs, 'campaigns.tasks': campaignArgs,
 };
 // Review finding (RUN_WINDOW is a cap with no incident) does not hold: a page size refuses nothing, and every later page starts after its cursor row.
 // `GET /runs` pages with `limit` the same way: default 50 and no server maximum (routers/runs.py); the Runs table asks for 50 (PAGE_SIZE in
@@ -177,13 +182,24 @@ export const queries = defineQueries({
     }),
   },
   campaigns: {
-    get: defineQuery(z.object({campaignId: z.uuid()}), ({args, ctx}) => zql.campaigns.where('campaignId', args.campaignId)
-      .where('campaignId', 'IN', ctx.allowedCampaigns ?? [args.campaignId]).one()),
-    viewport: defineQuery(z.object({campaignIds: z.array(z.uuid()).min(1).max(100)}), ({args, ctx}) => zql.campaigns
-      .where('campaignId', 'IN', args.campaignIds).where('campaignId', 'IN', ctx.allowedCampaigns ?? args.campaignIds).limit(100)),
+    // A campaign and its tiles are read through its stored key (`campaign_keys.py`), which it holds while `campaign_readable`
+    // serves it; a client has no keys and keeps what the server synced.
+    get: defineQuery(campaignArgs, /** One campaign, when it holds one of the viewer's keys. */ ({args, ctx}) => {
+      const keys = ctx.keys;
+      const rows = zql.campaigns.where('campaignId', args.campaignId);
+      return (keys ? rows.whereExists('keys', /** One of the viewer's keys. */ held => held.where('key', 'IN', keys)) : rows).one();
+    }),
+    viewport: defineQuery(campaignViewportArgs, /** The listed campaigns that hold one of the viewer's keys. */ ({args, ctx}) => {
+      const keys = ctx.keys;
+      const rows = zql.campaigns.where('campaignId', 'IN', args.campaignIds);
+      return (keys ? rows.whereExists('keys', /** One of the viewer's keys. */ held => held.where('key', 'IN', keys)) : rows).limit(100);
+    }),
     // Every cell of one campaign, up to its benchmark's size, in benchmark order.
-    tasks: defineQuery(z.object({campaignId: z.uuid()}), ({args, ctx}) => zql.campaignTasks.where('campaignId', args.campaignId)
-      .where('campaignId', 'IN', ctx.allowedCampaigns ?? [args.campaignId]).orderBy('ordinal', 'asc')),
+    tasks: defineQuery(campaignArgs, /** One campaign's tiles, when it holds one of the viewer's keys. */ ({args, ctx}) => {
+      const keys = ctx.keys;
+      const rows = zql.campaignTasks.where('campaignId', args.campaignId);
+      return (keys ? rows.whereExists('keys', /** One of the viewer's keys. */ held => held.where('key', 'IN', keys)) : rows).orderBy('ordinal', 'asc');
+    }),
   },
   improvementIssues: {
     // The page's listed issues, so a verdict or a dismissal reaches an open panel.

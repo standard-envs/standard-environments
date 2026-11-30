@@ -1,0 +1,460 @@
+"""Stored campaign keys: the rows the triggers keep, against `campaign_readable`."""
+
+import asyncio
+import re
+from contextlib import suppress
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import sqlalchemy as sa
+from run_group_summary_support import _migration
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from test_benchmark_facets import _membership
+from test_benchmark_sharing_authoring_locks import _wait_locked
+from test_dataset_reads_api import _member, _publication
+
+from ge_api.db.tables import (
+    Campaign,
+    CampaignKey,
+    CanonicalDatasetPublication,
+    CanonicalDatasetTask,
+    Dataset,
+    Task,
+    User,
+)
+from ge_api.db.tables.custom_benchmarks import CustomBenchmark
+from ge_api.services import campaign_keys as stored
+from ge_api.services.visibility import campaign_readable
+from ge_api.testing import seed_dev_users
+from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskVisibility
+
+STARTER = "dev-contributor"
+#: Every account the `users` fixture stores, one of each role.
+VIEWERS = ("dev-contributor", "dev-reviewer", "dev-lab", "dev-dev", "dev-admin")
+SIGNED_IN = "audience:signed_in"
+CURATED, LISTED, PRIVATE = (
+    TaskVisibility.BENCHMARK,
+    TaskVisibility.LISTED,
+    TaskVisibility.PRIVATE,
+)
+#: A published benchmark's columns and an unpublished one's, as the routes write them.
+PUBLIC = {"visibility": "public", "published_at": datetime(2026, 11, 1, tzinfo=UTC)}
+UNPUBLISHED = {"visibility": "private", "published_at": None}
+#: Every campaign the world below stores, by the name the tests use for it.
+World = dict[str, UUID]
+#: The campaigns of that world the rule serves as it is first stored.
+LIVE = {"open", "ended", "accepted", "published"}
+#: The revision that creates `campaign_keys`, for its own backfill statement.
+MIGRATION = _migration(
+    Path(__file__).parents[1] / "migrations/versions/20261130_campaign_keys.py"
+)
+
+
+async def _dataset(
+    session: AsyncSession, seed: str, *members: TaskVisibility
+) -> tuple[UUID, list[Task]]:
+    """Store a publication whose member tasks hold *members*' visibilities, in order."""
+    dataset_id = await _publication(
+        session, name=f"keys-{seed}", seed=seed, task_count=len(members)
+    )
+    tasks = [
+        await _member(session, dataset_id, ordinal=ordinal, seed=seed)
+        for ordinal in range(len(members))
+    ]
+    # An insert lands a benchmark-reference task as `benchmark`, so each is set after
+    # it; the database lists a task only once its review is accepted.
+    for task, held in zip(tasks, members, strict=True):
+        own = Task.task_id == task.task_id
+        if held is LISTED:
+            await _set(session, Task, own, state=ReviewState.ACCEPTED)
+        await _set(session, Task, own, visibility=held)
+    return dataset_id, tasks
+
+
+async def _benchmark(session: AsyncSession, **fields: object) -> UUID:
+    """Store a custom benchmark of the starter's, changed by *fields*."""
+    benchmark = CustomBenchmark(
+        owner_id=STARTER,
+        name=f"Keys {uuid4()}",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+        **fields,
+    )
+    session.add(benchmark)
+    await session.flush()
+    return benchmark.benchmark_id
+
+
+async def _campaign(
+    session: AsyncSession, status: str = "open", **source: UUID
+) -> UUID:
+    """Store one campaign on the dataset or benchmark *source* names, on its own model
+    so two open ones can share a benchmark."""
+    campaign = Campaign(
+        started_by=STARTER,
+        status=status,
+        setup={},
+        task_total=2,
+        harness="codex",
+        harness_version="0.155.0",
+        provider="openai",
+        model=f"model-{uuid4().hex[:10]}",
+        **source,
+    )
+    session.add(campaign)
+    await session.flush()
+    return campaign.campaign_id
+
+
+async def _set(
+    session: AsyncSession, row: type, where: object, **values: object
+) -> None:
+    """Write *values* to the rows of *row* that *where* matches, in one statement."""
+    await session.execute(sa.update(row).where(where).values(**values))
+
+
+async def _world(session: AsyncSession) -> World:
+    """Store one campaign of every kind the rule tells apart."""
+    public, _ = await _dataset(session, "pub", CURATED, CURATED)
+    mixed, _ = await _dataset(session, "mix", CURATED, PRIVATE)
+    accepted, _ = await _dataset(session, "acc", LISTED)
+    now = datetime.now(UTC)
+    return {
+        "open": await _campaign(session, dataset_id=public),
+        "starting": await _campaign(session, "starting", dataset_id=public),
+        "ended": await _campaign(session, "ended", dataset_id=public),
+        "hidden_member": await _campaign(session, dataset_id=mixed),
+        "accepted": await _campaign(session, dataset_id=accepted),
+        "published": await _campaign(
+            session, custom_benchmark_id=await _benchmark(session, **PUBLIC)
+        ),
+        "unpublished": await _campaign(
+            session, custom_benchmark_id=await _benchmark(session)
+        ),
+        "archived": await _campaign(
+            session,
+            custom_benchmark_id=await _benchmark(session, **PUBLIC, archived_at=now),
+        ),
+        "deleting": await _campaign(
+            session,
+            custom_benchmark_id=await _benchmark(
+                session, **PUBLIC, deletion_started_at=now
+            ),
+        ),
+    }
+
+
+async def _opened(session: AsyncSession, user_id: str) -> set[UUID]:
+    """The campaigns one of whose stored keys the account's stored list holds."""
+    held = await session.scalar(
+        sa.select(User.permissions).where(User.user_id == user_id)
+    )
+    rows = await session.scalars(
+        sa.select(CampaignKey.campaign_id).where(CampaignKey.key.in_(held)).distinct()
+    )
+    return set(rows)
+
+
+async def _readable(session: AsyncSession) -> set[UUID]:
+    """The campaigns the live rule serves, the same for every signed-in account."""
+    return set(
+        await session.scalars(
+            sa.select(Campaign.campaign_id).where(campaign_readable())
+        )
+    )
+
+
+async def _agree(session: AsyncSession, world: World) -> set[str]:
+    """Every viewer's stored keys open exactly the campaigns the live rule serves;
+    returns those campaigns' names."""
+    readable = await _readable(session)
+    for user_id in VIEWERS:
+        assert await _opened(session, user_id) == readable, user_id
+    return {name for name, campaign_id in world.items() if campaign_id in readable}
+
+
+async def _keys(session: AsyncSession, campaign_id: UUID) -> set[str]:
+    """The campaign's stored keys."""
+    return set(
+        await session.scalars(
+            sa.select(CampaignKey.key).where(CampaignKey.campaign_id == campaign_id)
+        )
+    )
+
+
+async def test_stored_keys_open_each_campaign_to_the_accounts_the_rule_does(
+    session, users
+) -> None:
+    """Every account opens the started campaigns whose members are all public or whose
+    benchmark is published and live, and no other; each holds the signed-in key only."""
+    world = await _world(session)
+
+    assert await _agree(session, world) == LIVE
+    for name in LIVE:
+        assert await _keys(session, world[name]) == {SIGNED_IN}
+
+
+async def test_a_deactivated_account_opens_no_campaign(session, users) -> None:
+    """An account switched off holds no key, so no stored key opens a campaign to it."""
+    await _world(session)
+
+    await _set(session, User, User.user_id == STARTER, is_active=False)
+
+    assert await _opened(session, STARTER) == set()
+
+
+async def test_a_campaign_that_leaves_starting_takes_its_key(session, users) -> None:
+    """A campaign holds no key while it starts and the signed-in key once it fills."""
+    world = await _world(session)
+    starting = Campaign.campaign_id == world["starting"]
+    assert await _keys(session, world["starting"]) == set()
+
+    await _set(session, Campaign, starting, status="filling")
+
+    assert await _keys(session, world["starting"]) == {SIGNED_IN}
+    assert await _agree(session, world) == LIVE | {"starting"}
+
+
+async def test_a_counter_write_leaves_the_key_as_it_is(session, users) -> None:
+    """A write to a column the rule does not read keeps a campaign's key and gives a
+    closed one none."""
+    world = await _world(session)
+
+    await _set(session, Campaign, sa.true(), finished_count=1)
+
+    assert await _agree(session, world) == LIVE
+
+
+async def test_hiding_a_member_closes_its_campaigns_and_showing_it_opens_them(
+    session, users
+) -> None:
+    """A member task that stops being public takes the key from every campaign on its
+    benchmark, and the key returns when the task is public again."""
+    world = await _world(session)
+    member = await session.scalar(
+        sa.select(CanonicalDatasetTask.task_id)
+        .join(Campaign, Campaign.dataset_id == CanonicalDatasetTask.dataset_id)
+        .where(Campaign.campaign_id == world["open"])
+        .limit(1)
+    )
+
+    await _set(session, Task, Task.task_id == member, visibility=PRIVATE)
+
+    assert await _agree(session, world) == {"accepted", "published"}
+
+    await _set(session, Task, Task.task_id == member, visibility=CURATED)
+
+    assert await _agree(session, world) == LIVE
+
+
+async def test_a_review_decision_on_a_listed_member_rewrites_its_campaign(
+    session, users
+) -> None:
+    """A listed member opens its campaign only while it is accepted."""
+    world = await _world(session)
+    listed = await session.scalar(
+        sa.select(CanonicalDatasetTask.task_id)
+        .join(Campaign, Campaign.dataset_id == CanonicalDatasetTask.dataset_id)
+        .where(Campaign.campaign_id == world["accepted"])
+    )
+
+    await _set(session, Task, Task.task_id == listed, state=ReviewState.REJECTED)
+
+    assert await _agree(session, world) == LIVE - {"accepted"}
+
+    await _set(session, Task, Task.task_id == listed, state=ReviewState.ACCEPTED)
+
+    assert await _agree(session, world) == LIVE
+
+
+async def test_a_hidden_task_joining_and_leaving_a_benchmark_rewrites_its_campaigns(
+    session, users
+) -> None:
+    """A private task pinned to a benchmark closes the campaigns on it, and they open
+    again when its membership row goes."""
+    world = await _world(session)
+    dataset_id = await session.scalar(
+        sa.select(Campaign.dataset_id).where(Campaign.campaign_id == world["open"])
+    )
+
+    _other, [private] = await _dataset(session, "join", PRIVATE)
+
+    session.add(CanonicalDatasetTask(**_membership(dataset_id, 2, private)))
+    await session.flush()
+
+    assert await _agree(session, world) == {"accepted", "published"}
+
+    await session.execute(
+        sa.delete(CanonicalDatasetTask).where(
+            CanonicalDatasetTask.dataset_id == dataset_id,
+            CanonicalDatasetTask.ordinal == 2,
+        )
+    )
+
+    assert await _agree(session, world) == LIVE
+
+
+async def test_unpublishing_archiving_and_deleting_a_benchmark_close_its_campaign(
+    session, users
+) -> None:
+    """A Community campaign holds its key only while its benchmark is published, not
+    archived and not being deleted."""
+    world = await _world(session)
+    benchmark_id = await session.scalar(
+        sa.select(Campaign.custom_benchmark_id).where(
+            Campaign.campaign_id == world["published"]
+        )
+    )
+    own = CustomBenchmark.benchmark_id == benchmark_id
+    now = datetime.now(UTC)
+    states = (UNPUBLISHED, {"archived_at": now}, {"deletion_started_at": now})
+
+    for state in states:
+        await _set(session, CustomBenchmark, own, **state)
+        assert await _agree(session, world) == LIVE - {"published"}, state
+        await _set(
+            session,
+            CustomBenchmark,
+            own,
+            **PUBLIC,
+            archived_at=None,
+            deletion_started_at=None,
+        )
+        assert await _agree(session, world) == LIVE, state
+
+
+async def test_publishing_a_benchmark_opens_its_started_campaign(
+    session, users
+) -> None:
+    """A campaign on an unpublished benchmark takes its key when the benchmark is
+    published."""
+    world = await _world(session)
+    benchmark_id = await session.scalar(
+        sa.select(Campaign.custom_benchmark_id).where(
+            Campaign.campaign_id == world["unpublished"]
+        )
+    )
+
+    await _set(
+        session, CustomBenchmark, CustomBenchmark.benchmark_id == benchmark_id, **PUBLIC
+    )
+
+    assert await _agree(session, world) == LIVE | {"unpublished"}
+
+
+async def test_a_campaign_deleted_with_its_benchmark_leaves_no_key(
+    session, users
+) -> None:
+    """A campaign that goes with its publication or its custom benchmark takes its
+    key rows with it, though no foreign key ties them."""
+    await _world(session)
+    dataset_ids = set(
+        await session.scalars(
+            sa.select(Campaign.dataset_id).where(Campaign.dataset_id.is_not(None))
+        )
+    )
+    keyed = sa.select(sa.func.count()).select_from(CampaignKey)
+    assert await session.scalar(keyed) == 4
+    session.expunge_all()
+
+    await session.execute(sa.delete(CanonicalDatasetPublication))
+    await session.execute(sa.delete(Dataset).where(Dataset.dataset_id.in_(dataset_ids)))
+    await session.execute(sa.delete(CustomBenchmark))
+
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Campaign)) == 0
+    assert await session.scalar(keyed) == 0
+
+
+async def test_the_backfill_writes_the_rows_the_triggers_kept(session, users) -> None:
+    """The migration's own statement, run over campaigns stored before it, gives the
+    rows the triggers wrote one write at a time."""
+    await _world(session)
+    rows = sa.select(CampaignKey.campaign_id, CampaignKey.key)
+    kept = set((await session.execute(rows)).tuples())
+
+    await session.execute(sa.delete(CampaignKey))
+    await session.execute(sa.text(MIGRATION.BACKFILL))
+
+    assert kept
+    assert set((await session.execute(rows)).tuples()) == kept
+
+
+async def test_the_database_holds_the_functions_and_triggers_this_module_states(
+    session,
+) -> None:
+    """The migrated database's function bodies and triggers are this module's own, so a
+    change to either alone fails."""
+    statements = stored.campaign_key_sql()
+    bodies = {
+        re.match(r"CREATE FUNCTION (\w+)\(", statement)[1]: statement.split("$$")[1]
+        for statement in statements
+        if statement.startswith("CREATE FUNCTION")
+    }
+    triggers = {
+        re.match(r"CREATE TRIGGER (\w+) (\w+) (\w+) ON (\w+)", statement).groups()
+        for statement in statements
+        if statement.startswith("CREATE TRIGGER")
+    }
+
+    installed = await session.execute(
+        sa.text("SELECT proname, prosrc FROM pg_proc WHERE proname = ANY(:names)"),
+        {"names": list(bodies)},
+    )
+    fired = await session.execute(
+        sa.text(
+            "SELECT trigger_name, action_timing, event_manipulation,"
+            " event_object_table FROM information_schema.triggers"
+            " WHERE trigger_name LIKE 'campaign_keys_%'"
+        )
+    )
+
+    assert len(bodies) + len(triggers) == len(statements)
+    assert dict(installed.tuples().all()) == bodies
+    assert set(fired.tuples().all()) == triggers
+    assert {table for _name, _timing, _event, table in triggers} == {
+        table for table, _campaigns_named, _columns in stored.SOURCES
+    }
+
+
+async def test_an_unpublish_waits_for_a_start_in_flight_and_takes_its_key(
+    isolated_engine,
+) -> None:
+    """A benchmark unpublished while its campaign's start is uncommitted waits for that
+    commit, so the key the start stored does not outlive the benchmark's closing."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as setup:
+        await seed_dev_users(setup)
+        benchmark_id = await _benchmark(setup, **PUBLIC)
+        campaign_id = await _campaign(
+            setup, "starting", custom_benchmark_id=benchmark_id
+        )
+        await setup.commit()
+    own = CustomBenchmark.benchmark_id == benchmark_id
+    pending = None
+    async with factory() as first, factory() as second, factory() as observer:
+        try:
+            await _set(
+                first, Campaign, Campaign.campaign_id == campaign_id, status="filling"
+            )
+            pid = await second.scalar(sa.text("SELECT pg_backend_pid()"))
+            pending = asyncio.create_task(
+                _set(second, CustomBenchmark, own, **UNPUBLISHED)
+            )
+            await _wait_locked(observer, pid, pending)
+            await first.commit()
+            await asyncio.wait_for(pending, 5)
+            await second.commit()
+
+            keys = await _keys(observer, campaign_id)
+        finally:
+            if pending is not None and not pending.done():
+                pending.cancel()
+                with suppress(asyncio.CancelledError):
+                    await pending
+            await second.rollback()
+            await first.rollback()
+
+    assert keys == set()
