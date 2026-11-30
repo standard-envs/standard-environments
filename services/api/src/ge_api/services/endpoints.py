@@ -1289,12 +1289,10 @@ async def refresh_endpoint(
         endpoint.last_seen_at = now
     # A mark another server earned says nothing about this one's report; a generic read
     # is a detector's fallback, so only a positively identified kind can differ.
+    # No confirmed kind means a row from before kinds were kept or a cleared route,
+    # so the first identification cannot vouch for facts already stored.
     identified = result.server_kind not in (None, ServerKind.OPENAI_COMPATIBLE)
-    kind_changed = (
-        identified
-        and endpoint.confirmed_server_kind is not None
-        and result.server_kind != endpoint.confirmed_server_kind
-    )
+    kind_changed = identified and result.server_kind != endpoint.confirmed_server_kind
     if identified:
         endpoint.confirmed_server_kind = result.server_kind
     endpoint.server_kind = result.server_kind
@@ -1482,12 +1480,11 @@ async def refresh_endpoint(
         row.quantization = quantization
         row.quantization_unrecognized = unrecognized
         row.rejected_quantization_digest = digest
-        # A certificate proves the effective build and that it is not refused, so a
-        # change in either voids one; the raw reported build alone does not.
-        # Review (PR 2994), shown invalid: a kind change alone must not void it, since
-        # llama.cpp reads as openai_compatible while /props is down (same server).
+        # A certificate proves this server's effective build and that it is not refused,
+        # so a new identified kind or a change in either voids it; generic reads do not.
         if row.judge_certified_at is not None and (
-            row.disappeared_at is not None
+            kind_changed
+            or row.disappeared_at is not None
             or facts != served_before
             or (row.effective_quantization, row.build_refused) != quant_before
         ):
@@ -1574,16 +1571,12 @@ async def refresh_endpoint(
         if model_id in seen:
             continue
         if kind_changed:
-            # A listed model not in this catalog loses the mark, format and build too.
-            before = (row.effective_quantization, row.build_refused)
+            # A model missing from this catalog loses its mark, build and certificate.
             row.quantization_unrecognized = False
             row.rejected_quantization_digest = None
             row.model_format = None
             row.quantization = None
-            if row.judge_certified_at is not None and before != (
-                row.effective_quantization,
-                row.build_refused,
-            ):
+            if row.judge_certified_at is not None:
                 row.judge_certified_at = None
                 row.judge_certification_reason = (
                     "the served model changed; certify again"

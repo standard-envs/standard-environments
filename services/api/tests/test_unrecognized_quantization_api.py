@@ -931,3 +931,71 @@ async def test_a_route_edit_drops_the_old_servers_format_and_build(
     )
     assert (row.model_format, row.quantization) == (None, None)
     assert row.effective_quantization == "Q8_0"
+
+
+async def test_a_new_server_kind_ends_the_judge_certificate(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
+) -> None:
+    """Another kind of server is another server, so the old certificate ends even when
+    it serves the same facts, states no build and the declaration keeps the build."""
+    headers = as_user(users["contributor"])
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    studio = json.loads(json.dumps(RECORDED_STUDIO_MODELS))
+    studio["data"] = [{"id": QWEN}]
+    api_app.state.endpoint_transport = _studio_server(studio)
+    await _refresh_models(client, endpoint_id, headers)
+    # The row now holds exactly what Studio serves; only the confirmed kind differs.
+    await session.execute(
+        sa.update(ModelEndpoint)
+        .where(ModelEndpoint.endpoint_id == UUID(endpoint_id))
+        .values(
+            server_kind=ServerKind.LLAMACPP, confirmed_server_kind=ServerKind.LLAMACPP
+        )
+    )
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.model_id == QWEN)
+        .values(declared_quantization="Q8_0", judge_certified_at=datetime.now(UTC))
+    )
+    await session.commit()
+
+    await _refresh_models(client, endpoint_id, headers)
+
+    session.expire_all()
+    row = await session.scalar(
+        sa.select(EndpointModel).where(EndpointModel.model_id == QWEN)
+    )
+    assert row.effective_quantization == "Q8_0"
+    assert row.judge_certified_at is None
+
+
+async def test_a_first_identified_kind_drops_facts_kept_before_kinds_were_confirmed(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
+) -> None:
+    """A row stored before confirmed kinds existed may hold another server's build, so
+    the first positive identification drops it and the owner's declaration stands."""
+    headers = as_user(users["contributor"])
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    await _refresh_models(client, endpoint_id, headers)
+    await session.execute(
+        sa.update(ModelEndpoint)
+        .where(ModelEndpoint.endpoint_id == UUID(endpoint_id))
+        .values(server_kind=ServerKind.OPENAI_COMPATIBLE, confirmed_server_kind=None)
+    )
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.model_id == QWEN)
+        .values(declared_quantization="Q8_0")
+    )
+    await session.commit()
+    studio = json.loads(json.dumps(RECORDED_STUDIO_MODELS))
+    studio["data"] = [{"id": QWEN}]
+    api_app.state.endpoint_transport = _studio_server(studio)
+
+    await _refresh_models(client, endpoint_id, headers)
+
+    session.expire_all()
+    row = await session.scalar(
+        sa.select(EndpointModel).where(EndpointModel.model_id == QWEN)
+    )
+    assert (row.quantization, row.effective_quantization) == (None, "Q8_0")

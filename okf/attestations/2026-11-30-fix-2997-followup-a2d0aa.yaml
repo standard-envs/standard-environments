@@ -1,0 +1,12 @@
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix/2997-followup"
+  at: "2026-11-30T19:08:58.938054Z"
+  kind: reread
+  status: pass
+  method: "Read the kind-change paragraph (lines 280-297) against update_endpoint and the refresh in services/api/src/ge_api/services/endpoints.py: kind_changed now counts a first identification over a null confirmed_server_kind and voids judge certificates on listed and unlisted models; rewrote that paragraph to match. Did not re-read the rest of the note."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix/2997-followup"
+  at: "2026-11-30T19:09:37.389147Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because settings-credentials.json changed (one sentence of guide text on server-kind changes). Searched the note for settings-credentials and for guide structure rules; the change adds no section, target or anchor. Did not re-read the rest of the note."
