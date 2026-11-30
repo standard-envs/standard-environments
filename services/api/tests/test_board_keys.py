@@ -593,11 +593,9 @@ async def test_a_revoked_share_waits_for_a_key_write_in_flight_and_takes_its_key
         assert await check.scalar(sa.select(sa.func.count()).where(own)) == 0
 
 
-async def test_a_revoke_passes_a_key_row_another_write_holds_and_its_pass_settles_it(
-    isolated_engine,
-) -> None:
-    """A revoke does not wait for a row of the account's that an unlocked drop holds: it
-    leaves that row, and the pass it asks for makes the board's keys the rule's."""
+async def _stored_and_shared(isolated_engine) -> tuple[async_sessionmaker, UUID, UUID]:
+    """Commit the owner's stored board and a second account's benchmark shared with the
+    owner, keys settled; returns a session factory, that benchmark and the board."""
     factory = async_sessionmaker(
         isolated_engine, expire_on_commit=False, autoflush=SESSION_AUTOFLUSH
     )
@@ -608,20 +606,30 @@ async def test_a_revoke_passes_a_key_row_another_write_holds_and_its_pass_settle
         seed.add(User(user_id=STRANGER, role=Role.CONTRIBUTOR))
     shared = await _shared(plain, STRANGER, OWNER)
     await drain_page_key_asks(plain)
+    async with plain() as read:
+        board = await read.scalar(
+            sa.select(AnalyzeGroupStats.board_id)
+            .where(AnalyzeGroupStats.benchmark_id == benchmark_id)
+            .limit(1)
+        )
+    return plain, shared, board
+
+
+async def test_a_revoke_passes_a_key_row_another_write_holds_and_its_pass_settles_it(
+    isolated_engine,
+) -> None:
+    """A revoke does not wait for a row of the account's that an unlocked drop holds: it
+    leaves that row, and the pass it asks for makes the board's keys the rule's."""
+    plain, shared, board = await _stored_and_shared(isolated_engine)
     late = uuid4()
     stale = sa.and_(
         AnalyzePageKey.page_id == late, AnalyzePageKey.key == f"user:{OWNER}"
     )
     held = sa.select(sa.func.count()).where(stale)
+    on_board = sa.select(AnalyzePageKey.page_id, AnalyzePageKey.key).where(
+        AnalyzePageKey.board_id == board
+    )
     async with plain() as seed, seed.begin():
-        board = await seed.scalar(
-            sa.select(AnalyzeGroupStats.board_id)
-            .where(AnalyzeGroupStats.benchmark_id == benchmark_id)
-            .limit(1)
-        )
-        on_board = sa.select(AnalyzePageKey.page_id, AnalyzePageKey.key).where(
-            AnalyzePageKey.board_id == board
-        )
         settled = set((await seed.execute(on_board)).tuples())
         # A key of the owner's board for a page it does not store, as a late write's.
         seed.add(AnalyzePageKey(board_id=board, page_id=late, key=f"user:{OWNER}"))
@@ -636,6 +644,29 @@ async def test_a_revoke_passes_a_key_row_another_write_holds_and_its_pass_settle
     async with plain() as check:
         assert await check.scalar(held) == 0
         assert set((await check.execute(on_board)).tuples()) == settled
+
+
+async def test_a_revoke_passes_a_board_key_another_write_holds_and_its_pass_keeps_it(
+    isolated_engine,
+) -> None:
+    """A revoke does not wait for a board key of the account's that another write
+    holds: it leaves that row, and the pass it asks for leaves the board its keys."""
+    plain, shared, board = await _stored_and_shared(isolated_engine)
+    own = sa.and_(
+        AnalyzeBoardKey.board_id == board, AnalyzeBoardKey.key == f"user:{OWNER}"
+    )
+    on_board = sa.select(AnalyzeBoardKey.key).where(AnalyzeBoardKey.board_id == board)
+    async with plain() as read:
+        settled = set(await read.scalars(on_board))
+    assert f"user:{OWNER}" in settled
+    async with plain() as holder, holder.begin():
+        await holder.execute(
+            sa.select(AnalyzeBoardKey.key).where(own).with_for_update()
+        )
+        await asyncio.wait_for(_revoked(plain, shared, STRANGER, OWNER), 30)
+    assert await drain_page_key_asks(plain) == (True, False)
+    async with plain() as check:
+        assert set(await check.scalars(on_board)) == settled
 
 
 @pytest.mark.parametrize("named", ["public-benchmarks", "board-keys"])
