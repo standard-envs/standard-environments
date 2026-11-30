@@ -371,7 +371,17 @@ async def test_a_benchmark_search_reads_the_same(
 
 @pytest.mark.parametrize(
     "subject",
-    ["benchmark", "page", "tasks", "neither", "both", "unknown", "paged_tasks"],
+    [
+        "benchmark",
+        "page",
+        "tasks",
+        "neither",
+        "both",
+        "unknown",
+        "paged_tasks",
+        "malformed_id",
+        "no_ids",
+    ],
 )
 async def test_run_times_read_the_same(
     session, users, bundle_storage, tmp_path, subject
@@ -388,9 +398,14 @@ async def test_run_times_read_the_same(
         "both": {"task_ids": picked, "benchmark": "b-p"},
         "unknown": {"benchmark": "nowhere"},
         "paged_tasks": {"task_ids": picked, "offset": 1},
+        "malformed_id": {"task_ids": ["nope"]},
+        "no_ids": {"task_ids": []},
     }[subject]
 
-    assert world.call("task_times", args) == await _app(tools, "task_times", args)
+    answer = await _app(tools, "task_times", args)
+    assert world.call("task_times", args) == answer
+    if subject in {"malformed_id", "no_ids"}:
+        assert answer["status"] == 422 and "task_ids" in answer["error"]
 
 
 async def test_the_taxonomy_and_a_task_read_the_same(
