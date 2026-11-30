@@ -170,6 +170,31 @@ def test_deleted_required_source_may_leave_covers_with_its_note_edit(
     assert report.required_unmapped_paths == ()
 
 
+def test_deleting_a_required_source_while_retiring_its_note_passes(
+    repository: Path,
+) -> None:
+    """Retiring the note is its edit, so a required source deleted beside it is not
+    left unmapped."""
+    policy = _policy(repository, ["services/**/*.py"])
+    _write_concept(repository, "covers:\n  - services/api/tests/test_old.py\n")
+    source = repository / "services/api/tests/test_old.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("before\n", encoding="utf-8")
+    base = _commit(repository, "baseline")
+
+    source.unlink()
+    _write_concept(
+        repository, "status: deprecated\ncovers:\n  - services/api/tests/test_old.py\n"
+    )
+
+    report = check_impact(
+        repository / "okf", base=base, workspace_root=repository, policy=policy
+    )
+
+    assert report.is_current
+    assert report.required_unmapped_paths == ()
+
+
 def test_deleted_source_still_needs_every_covering_note_changed(
     repository: Path,
 ) -> None:
