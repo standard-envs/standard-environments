@@ -36,12 +36,15 @@ from ge_api.db.tables import (
     TrialMetricValue,
     User,
 )
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+from ge_api.routers.custom_benchmarks import remove_benchmark_share
 from ge_api.services import analyze_stats, benchmark_deletion
 from ge_api.services import board_keys as keys
 from ge_api.services import run_list_rows as stored
 from ge_api.services.analyze_stats import zero_readable_boards
 from ge_api.services.board_keys import (
     board_keys,
+    drain_page_key_asks,
     lock_board_keys,
     store_board_keys,
 )
@@ -520,6 +523,119 @@ async def test_a_commit_that_narrows_a_list_locks_before_it_drops_the_accounts_k
             await asyncio.gather(pending, return_exceptions=True)
     async with plain() as check:
         assert await check.scalar(sa.select(sa.func.count()).where(own)) == 0
+
+
+async def _shared(plain, owner: str, user: str) -> UUID:
+    """Commit a private benchmark of *owner* shared with *user*; returns its id."""
+    async with plain() as seed, seed.begin():
+        benchmark = CustomBenchmark(
+            owner_id=owner,
+            name=f"shared-{uuid4().hex}",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        seed.add(benchmark)
+        await seed.flush()
+        seed.add(
+            CustomBenchmarkShare(
+                benchmark_id=benchmark.benchmark_id,
+                user_id=user,
+                can_edit=False,
+                granted_by=owner,
+            )
+        )
+    return benchmark.benchmark_id
+
+
+async def _revoked(plain, benchmark_id: UUID, owner: str, user: str) -> None:
+    """Revoke *user*'s share as its owner's request does, which narrows their list."""
+    manager = Principal(user_id=owner, role=Role.CONTRIBUTOR)
+    async with plain() as session:
+        await remove_benchmark_share(benchmark_id, user, manager, session)
+
+
+async def test_a_revoked_share_waits_for_a_key_write_in_flight_and_takes_its_key(
+    isolated_engine,
+) -> None:
+    """A revoke waits for a key write that read the grant before it, so the key that
+    write commits is there for the revoke's own statement to drop."""
+    plain = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    owner, user = "share-owner", "share-reader"
+    own = AnalyzePageKey.key == f"user:{user}"
+    async with plain() as seed, seed.begin():
+        seed.add_all(
+            User(user_id=name, role=Role.CONTRIBUTOR) for name in (owner, user)
+        )
+    benchmark_id = await _shared(plain, owner, user)
+    pending = None
+    try:
+        with _deadlocks(isolated_engine) as deadlocks:
+            async with plain() as writer, writer.begin():
+                await lock_board_keys(writer)
+                pending = asyncio.create_task(
+                    _revoked(plain, benchmark_id, owner, user)
+                )
+                async with plain() as observer:
+                    await _waits_on_a_lock(observer, pending)
+                # The key this write calculated while the grant still stood.
+                late = AnalyzePageKey(
+                    board_id=uuid4(), page_id=uuid4(), key=f"user:{user}"
+                )
+                writer.add(late)
+            await asyncio.wait_for(pending, 30)
+        assert deadlocks == []
+    finally:
+        if pending is not None and not pending.done():
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+    async with plain() as check:
+        assert await check.scalar(sa.select(sa.func.count()).where(own)) == 0
+
+
+async def test_a_revoke_passes_a_key_row_another_write_holds_and_its_pass_settles_it(
+    isolated_engine,
+) -> None:
+    """A revoke does not wait for a row of the account's that an unlocked drop holds: it
+    leaves that row, and the pass it asks for makes the board's keys the rule's."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=SESSION_AUTOFLUSH
+    )
+    plain = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    benchmark_id, _extra, _digest = await _scene(plain)
+    await analyze_stats.rebuild_benchmark(factory, benchmark_id)
+    async with plain() as seed, seed.begin():
+        seed.add(User(user_id=STRANGER, role=Role.CONTRIBUTOR))
+    shared = await _shared(plain, STRANGER, OWNER)
+    await drain_page_key_asks(plain)
+    late = uuid4()
+    stale = sa.and_(
+        AnalyzePageKey.page_id == late, AnalyzePageKey.key == f"user:{OWNER}"
+    )
+    held = sa.select(sa.func.count()).where(stale)
+    async with plain() as seed, seed.begin():
+        board = await seed.scalar(
+            sa.select(AnalyzeGroupStats.board_id)
+            .where(AnalyzeGroupStats.benchmark_id == benchmark_id)
+            .limit(1)
+        )
+        on_board = sa.select(AnalyzePageKey.page_id, AnalyzePageKey.key).where(
+            AnalyzePageKey.board_id == board
+        )
+        settled = set((await seed.execute(on_board)).tuples())
+        # A key of the owner's board for a page it does not store, as a late write's.
+        seed.add(AnalyzePageKey(board_id=board, page_id=late, key=f"user:{OWNER}"))
+    async with plain() as holder, holder.begin():
+        await holder.execute(
+            sa.select(AnalyzePageKey.key).where(stale).with_for_update()
+        )
+        await asyncio.wait_for(_revoked(plain, shared, STRANGER, OWNER), 30)
+        async with plain() as check:
+            assert await check.scalar(held) == 1
+    assert await drain_page_key_asks(plain) == (True, False)
+    async with plain() as check:
+        assert await check.scalar(held) == 0
+        assert set((await check.execute(on_board)).tuples()) == settled
 
 
 @pytest.mark.parametrize("named", ["public-benchmarks", "board-keys"])

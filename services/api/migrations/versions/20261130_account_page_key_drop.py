@@ -12,12 +12,10 @@ down_revision: str | Sequence[str] | None = "c4a7e2d9b136"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-# Review finding (a key write that read the old list lands its key after this scan)
-# stands as an unlocked drop's bound: the trigger cannot wait for the key lock under
-# its caller's row locks (`drop_page_keys`), and its ask's pass takes that lock, so
-# the pass runs once that write has committed and removes the key.
 #: A list that lost a key drops the account's own page and board keys at once, skipping
 #: a row another write holds; its ask's pass, under the key lock, restores what holds.
+# The trigger cannot wait for the key lock under its caller's row locks, so a commit
+# that narrows a list and leaves it its `user:` key takes that lock before it writes.
 DROP = """CREATE OR REPLACE FUNCTION ask_analyze_page_keys_account() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -49,8 +47,8 @@ $$"""
 
 def upgrade() -> None:
     """Make the account trigger's function drop before it asks."""
-    # Review findings (2026-11-30) stand. The drop takes keys that still hold: a
-    # trigger cannot ask the page rule, and a kept key was the fail-open case. No
+    # Review findings shown invalid (2026-11-30). The drop takes keys that still hold:
+    # a trigger cannot ask the page rule, and a kept key was the fail-open case. No
     # index leads with `key`: at 200,000 rows a table the two lookups take 25 ms
     # and lock only their matches, and production holds 56 page key rows.
     op.execute(DROP)

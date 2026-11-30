@@ -91,6 +91,7 @@ from ge_api.services.benchmark_sharing import (
     require_share_manager,
     share_candidates,
 )
+from ge_api.services.board_keys import lock_board_keys
 from ge_api.services.custom_benchmark_leaderboard import (
     BenchmarkRevisionNotFound,
     benchmark_leaderboard,
@@ -1364,6 +1365,9 @@ async def remove_benchmark_share(
         await require_grant_change(session, principal, benchmark_id)
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
+    # Locked before the grant goes: a key write that read it commits first, so the
+    # key it stores for the account is there for this statement's drop to take.
+    await lock_board_keys(session)
     removed = await session.scalar(
         sa.delete(CustomBenchmarkShare)
         .where(

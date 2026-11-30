@@ -353,7 +353,9 @@ key write in flight can land a stale key after it, so the worker's pass under th
 removal for every page listing that task. A revoked share narrows the
 sharee's stored list, and that change deletes the sharee's own `user:` key from every page and
 board of theirs in the revoke's commit and stores an ask naming the account
-(`analyze_page_keys_account`, revisions `f4b8d2e6a371` and `a5c9e1f3b7d2`). The same pass then
+(`analyze_page_keys_account`, revisions `f4b8d2e6a371` and `a5c9e1f3b7d2`). The revoke takes the
+board key lock before it deletes the grant (`remove_benchmark_share`), so a key write that read the
+grant has committed by then and the key it stored goes with the rest. The same pass then
 writes back each key that still holds, so a personal group's or model setup's page that covered a
 task they read only through the share stays without it. A publish writes no
 page key itself: the run group pass it asks for gives the pages `bench:open` with the runs, and a
