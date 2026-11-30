@@ -89,3 +89,10 @@
   status: pass
   method: "Read the kind-change passage against services/endpoints.py (kind_changed, confirmed_server_kind, _lock, update_endpoint route edit) and the migration; not read: the rest of the note."
   details: "A kind change is judged against the last confirmed (identified) kind, so a generic fallback between llama.cpp and Studio no longer lets Studio inherit the mark."
+- note: "okf/research/local-model-server-facts.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-30T16:56:21.796516Z"
+  kind: reread
+  status: pass
+  method: "Read the llama.cpp route table and the build passage (the probe may recover the build from the model path's parent folder and discards the full path) against self_hosted_probe.py parse_openai_models and _enrich_llama_cpp; not read: the Studio, LM Studio, Ollama and vLLM sections."
+  details: "The probe now flags a build that came only from the /props folder name and digests the whole rejected ftype text; the observed facts this note records are unchanged."
