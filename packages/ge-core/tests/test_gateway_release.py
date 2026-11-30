@@ -304,6 +304,24 @@ def test_the_whole_root_plan_shows_its_own_failure() -> None:
     assert "/dev/null" not in whole
 
 
+def test_the_gateway_job_runs_this_revisions_helpers_on_the_commits_inputs() -> None:
+    """Review finding 2026-11-30: a delayed run for a commit older than the gateway job
+    checked that commit out, and its tree lacked the helpers the job calls."""
+    job = _workflow()["jobs"]["gateway"]
+    steps = job["steps"]
+    checkout = steps[0]
+    inputs = next(s for s in steps if s.get("id") == "inputs")
+
+    assert "ref" not in checkout["with"]
+    assert "TF_ROOT" not in job["env"]
+    assert 'git archive "$COMMIT" infra/litellm' in inputs["run"]
+    assert 'TF_ROOT=$RUNNER_TEMP/target/infra/litellm/gcp' in inputs["run"]
+    assert inputs["if"] == "steps.decide.outputs.gateway == 'true'"
+    assert steps.index(inputs) < next(
+        i for i, s in enumerate(steps) if s.get("id") == "plan"
+    )
+
+
 GATEWAY_TF = ROOT / "infra" / "litellm" / "gcp" / "main.tf"
 
 

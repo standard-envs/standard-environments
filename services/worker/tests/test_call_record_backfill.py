@@ -371,3 +371,59 @@ async def test_a_backfilled_call_with_no_start_confirms_no_key(
             sa.select(SeKeyAccess.minted_at).where(SeKeyAccess.prefix == "fdf8c44318fa")
         )
     assert minted is None
+
+
+async def test_a_job_call_the_new_callback_wrote_stays_unlinked(
+    sessions,  # noqa: ANN001
+) -> None:
+    """Review finding 2026-11-30: the link matched every job row with no trial, so a
+    new call inside one trial's window was linked, though new calls are not."""
+    job_id, trial_id = uuid4(), uuid4()
+    async with sessions() as session:
+        session.add(User(user_id="dev-admin", role=Role.CONTRIBUTOR))
+        session.add(
+            JobSubmission(
+                job_id=job_id,
+                kind="harbor_run",
+                status=RunStatus.SUCCEEDED,
+                environment="gcpbatch",
+                harbor_job_config={"n_attempts": 1, "agents": [{"name": "codex"}]},
+                max_attempts=3,
+            )
+        )
+        await session.flush()
+        session.add(Job(job_id=job_id, harbor_payload={}, n_total_trials=1))
+        await session.flush()
+        session.add(
+            Trial(
+                trial_id=trial_id,
+                job_id=job_id,
+                trial_name=str(trial_id),
+                task_name="acme/widget",
+                agent_name="codex",
+                credential_source=CredentialSource.UNKNOWN,
+                harbor_payload=_window("2026-11-20T10:00:00Z", "2026-11-20T10:10:00Z"),
+            )
+        )
+        await session.execute(
+            sa.insert(GatewayCallRecord).values(
+                object_name=f"users/dev-admin/sessions/job-{job_id}/new.json.gz",
+                call_id="new",
+                user_id="dev-admin",
+                key_kind="job",
+                job_id=str(job_id),
+                status="success",
+                trace_id="5f0c6a1e-2b7d-4e4a-9a51-0d7c1b2e3f40",
+                started_at=datetime.fromisoformat("2026-11-20T10:05:00Z"),
+            )
+        )
+        await session.commit()
+
+    report = await backfill_call_records(
+        sessions, {}.get, _callback_fields(), apply=True
+    )
+
+    assert report.trials_linked == 0
+    async with sessions() as session:
+        linked = await session.scalar(sa.select(GatewayCallRecord.trial_id))
+    assert linked is None

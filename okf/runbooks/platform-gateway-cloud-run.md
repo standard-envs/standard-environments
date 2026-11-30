@@ -70,7 +70,9 @@ beast's own gcloud login and reads both provider keys from the state's secret
 versions, masked in the run's log. The keys still reach beast: they sit in the plan
 step's environment, and Terraform writes them in cleartext into the saved plan files
 under `$RUNNER_TEMP`, which the job deletes when it ends. It plans only
-`google_cloud_run_v2_service.gateway` and what it depends on.
+`google_cloud_run_v2_service.gateway` and what it depends on. It runs
+`last-release.sh`, `deploy_decide.py` and the guard from the workflow's own revision, as
+the `apply` job does, and plans the merge's own `infra/litellm/` files, taken with `git archive`.
 `scripts/gateway_plan_guard.py` admits the plan only when every change is a new
 version of a secret the service mounts or an in-place update of the service. Any
 other change (a provider key, the database, a bucket, a replaced service) fails the

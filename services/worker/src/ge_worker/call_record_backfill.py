@@ -105,8 +105,8 @@ _WINDOWS = (
     " THEN t.harbor_payload->'step_results' ELSE '[]'::jsonb END) AS s"
 )
 _BOUND = "CAST(win.w->>'{0}_at' AS timestamptz)"
-#: A job call with no trial gets the one trial of its job with an agent window holding
-#: the call's start; a start in no trial's window, or in two trials', stays NULL.
+#: A scanned job call with no trial gets the one trial of its job with an agent window
+#: holding its start; a start in no trial's window, or in two trials', stays NULL.
 _LINK_TRIALS = sa.text(
     "UPDATE gateway_call_records AS g SET trial_id = m.trial_id FROM ("
     " SELECT g2.object_name, min(CAST(t.trial_id AS text)) AS trial_id"
@@ -116,15 +116,16 @@ _LINK_TRIALS = sa.text(
     f" WHERE g2.started_at BETWEEN {_BOUND.format('started')}"
     f" AND {_BOUND.format('finished')}"
     " AND g2.trial_id IS NULL AND g2.key_kind = 'job'"
+    " AND g2.object_name = ANY(CAST(:names AS text[]))"
     " GROUP BY g2.object_name HAVING count(DISTINCT t.trial_id) = 1"
     ") AS m WHERE g.object_name = m.object_name AND g.trial_id IS NULL"
 )
 
 
-async def link_trials(session: AsyncSession) -> int:
-    """Name the trial of each job call whose key carried none (job keys are minted
-    per job), by the one agent window of its job that holds the call's start."""
-    result = await session.execute(_LINK_TRIALS)
+async def link_trials(session: AsyncSession, names: list[str]) -> int:
+    """Name the trial of each job call among *names* whose key carried none (job keys
+    are minted per job), by the one agent window of its job holding the call's start."""
+    result = await session.execute(_LINK_TRIALS, {"names": names})
     return cast(CursorResult[Any], result).rowcount or 0
 
 
@@ -134,12 +135,13 @@ async def backfill_call_records(
     fields_of: FieldsOf,
     *,
     apply: bool = False,
+    # Review finding declined (PR 3039, Code rule 12): it sizes each page and commit,
+    # and the walk still reads every row the old callback wrote, so it caps nothing.
     batch_size: int = 500,
 ) -> BackfillReport:
     """Walk rows the old callback wrote in object-name order, one commit per batch; a
     rerun reads only rows whose object was missing, unreadable or held neither field."""
     report = BackfillReport()
-    staged: list[dict[str, Any]] = []
     after = ""
     table = TABLE
     while True:
@@ -153,14 +155,6 @@ async def backfill_call_records(
                 )
             )
         if not names:
-            async with sessions() as session:
-                # A dry run rolled each batch back, so its link count reads the fills
-                # again here (review finding 2026-11-30), and rolls them back with it.
-                for start in range(0, len(staged), batch_size):
-                    await _fill(session, staged[start : start + batch_size])
-                report.trials_linked = await link_trials(session)
-                if apply:
-                    await session.commit()
             return report
         # The cursor, not the fills, moves the walk on, so a dry run reads no row twice.
         after = names[-1]
@@ -174,16 +168,15 @@ async def backfill_call_records(
                 report.unreadable += 1
             else:
                 rows.append(row)
-        if not rows:
-            continue
-        # Review finding declined (follow-up r1, staging memory): a per-batch count
-        # misses what apply links outside the walk; this is a by-hand run, not a worker.
-        if not apply:
-            staged.extend(rows)
         async with sessions() as session:
-            report.filled += await _fill(session, rows)
-            # The run time is not a call's time, so an undated row confirms no key.
-            await confirm_se_keys(session, [row for row in rows if row["started_at"]])
+            if rows:
+                report.filled += await _fill(session, rows)
+                # The run time is not a call's time, so an undated row confirms no key.
+                dated = [row for row in rows if row["started_at"]]
+                await confirm_se_keys(session, dated)
+            # Linked in the batch's own session, so a dry run counts its own fills
+            # (review findings 2026-11-30), and only rows this walk scanned.
+            report.trials_linked += await link_trials(session, names)
             if apply:
                 await session.commit()
 

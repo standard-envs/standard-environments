@@ -182,6 +182,7 @@ def test_a_step_that_builds_images_leaves_git_its_own_github_login() -> None:
 
 
 def test_every_deploy_job_runs_on_beast_and_releases_only_in_production() -> None:
+    """Each Deploy job runs on beast, and each that releases uses `production`."""
     jobs = _workflow()["jobs"]
 
     assert set(jobs) == {"pending", "build", "apply", "gateway"}

@@ -1637,12 +1637,12 @@ downloads its object, builds the row with the callback's own `object_metadata` a
 `store_call_records` does, from rows that carry a start only: the backfill's run time is not
 a call's time, so an undated row confirms no key. It is a dry run that rolls back unless given `--apply`, commits one
 batch at a time, and a second run reads only rows whose object was missing, unreadable, or
-held neither field. A dry run writes its fills again in the session that counts trial links,
-so its count matches what `--apply` links, and rolls them back with that session.
+held neither field. Each batch links trials in the session that filled it, so a dry run's
+count matches what `--apply` links.
 
 No object names a trial: job keys are minted per job (`litellm_route_lifecycle.py`, with no
 trial id), and a 2026-11-30 sample of 360 objects found no `owner.trial_id` and no
-`ids.parent_agent`. Last, the backfill gives a job call with no `trial_id` the one trial of its
+`ids.parent_agent`. The backfill gives each job call it scanned with no `trial_id` the one trial of its
 job with an agent window (`started_at` to `finished_at`) that holds the call's `started_at`. A
 trial's windows are its own `harbor_payload.agent_execution` and each `step_results[*].agent_execution`
 (a multi-step trial leaves its own NULL). A call in no trial's window, or in two trials', keeps

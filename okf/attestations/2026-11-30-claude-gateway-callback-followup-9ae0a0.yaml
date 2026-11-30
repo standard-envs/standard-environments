@@ -54,3 +54,24 @@
   status: pass
   method: "Reread the two sentences naming ge_worker.call_record_backfill against the module at this branch's head; the rest of the note was not re-read."
   details: "Attestation only: nothing this note says about the backfill changed."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/gateway-callback-followup"
+  at: "2026-11-30T23:23:18.454396Z"
+  kind: reread
+  status: pass
+  method: "Reread the Backfill paragraphs against call_record_backfill (per-batch link_trials over scanned names) at this branch's head; the rest of the note was not re-read."
+  details: "Trials are linked per batch for the rows the walk scanned only, so new calls stay unlinked and a dry run's count matches apply."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/gateway-callback-followup"
+  at: "2026-11-30T23:23:19.664392Z"
+  kind: reread
+  status: pass
+  method: "Reread section 1 against deploy.yml's gateway job (checkout, inputs step, TF_ROOT) at this branch's head; the rest of the note was not re-read."
+  details: "The gateway job runs its helpers from the workflow's revision and plans the merge's infra/litellm/ files from git archive."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/gateway-callback-followup"
+  at: "2026-11-30T23:23:20.836738Z"
+  kind: reread
+  status: pass
+  method: "Reread the two sentences naming ge_worker.call_record_backfill against the module at this branch's head; the rest of the note was not re-read."
+  details: "Attestation only: nothing this note says about the backfill changed."
