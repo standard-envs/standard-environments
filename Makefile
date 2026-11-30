@@ -2,7 +2,7 @@
 #
 # `check` runs Python, Vitest and the production web build. Pre-push selects focused
 # PR surfaces; it runs no repository-wide suite and refuses GE_PRE_PUSH_FULL set to anything but 0.
-.PHONY: contracts-policy contracts-okf contracts-terraform contracts-locks contracts-openapi contracts-temp contracts-schema check check-py check-full contracts install-hooks test test-py test-api test-worker test-orchestrator test-cli test-criteria test-adapter-apex test-okf test-okf-live test-web build-web test-docker test-apex test-gcs lint lint-py type-py lint-web fmt services/zero/node_modules
+.PHONY: contracts-policy contracts-okf contracts-terraform contracts-locks contracts-openapi contracts-temp contracts-schema check check-py check-full contracts install-hooks test test-py test-api test-worker test-orchestrator test-cli test-criteria test-adapter-apex test-okf test-okf-live test-web coverage coverage-py coverage-web coverage-zero coverage-map build-web test-docker test-apex test-gcs lint lint-py type-py lint-web fmt services/zero/node_modules
 
 check: lint test build-web
 
@@ -187,6 +187,27 @@ test-okf-live:
 # viewer's derived state. jsdom, no server, no database.
 test-web: web/node_modules services/zero/node_modules
 	cd web && pnpm test
+
+# On-demand coverage for every suite, never a gate (STA-107). A red test still writes its
+# reports; `coverage-map` lists tests that cover no line another test misses.
+COVERAGE_DIR ?= $(HOME)/.cache/ge-coverage
+
+coverage: coverage-py coverage-web coverage-zero coverage-map
+
+coverage-py:
+	rm -rf $(COVERAGE_DIR)/py
+	-COVERAGE_PROCESS_START="$$(uv run python scripts/coverage_map.py rc --out $(COVERAGE_DIR))" uv run python scripts/lanes/bounded_suite.py gate --suite-lock packages services cli -- -m "not docker and not apex and not gcs and not live"
+
+coverage-web: web/node_modules services/zero/node_modules
+	-cd web && pnpm exec vitest run --coverage.enabled --coverage.reportOnFailure --coverage.include='src/**' --coverage.include='scripts/**' --coverage.reporter=json-summary --coverage.reporter=text-summary --coverage.reportsDirectory=$(COVERAGE_DIR)/web
+
+coverage-zero: services/zero/node_modules
+	npm --prefix services/zero ci --ignore-scripts
+	mkdir -p $(COVERAGE_DIR)/zero
+	-ZERO_COVERAGE_LCOV=$(COVERAGE_DIR)/zero/lcov.info uv run python scripts/suite_lock.py -- uv run python scripts/run_zero_tests.py --script test:coverage
+
+coverage-map:
+	uv run python scripts/coverage_map.py report --out $(COVERAGE_DIR)
 
 build-web: web/node_modules services/zero/node_modules
 	cd web && pnpm build

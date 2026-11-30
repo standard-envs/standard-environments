@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import os
 import re
 import subprocess
@@ -28,8 +29,8 @@ def lane_worker() -> str | None:
     return worker
 
 
-def run_tests() -> None:
-    """Run the npm suite in the pushed tree and remove its database."""
+def run_tests(script: str = "test") -> None:
+    """Run the npm *script* in the pushed tree and remove its database."""
     worker = lane_worker()
     dsn = os.environ.get("GE_API_TEST_DATABASE_URL", DEFAULT_DSN)
     if not is_local_test_database(dsn, SCHEMES):
@@ -54,7 +55,7 @@ def run_tests() -> None:
                 r"^postgresql\+[^:]+:", "postgresql:", url
             )
             subprocess.run(
-                ["npm", "--prefix", "services/zero", "test"],
+                ["npm", "--prefix", "services/zero", "run", script],
                 cwd=ROOT,
                 env=env,
                 check=True,
@@ -67,4 +68,6 @@ def run_tests() -> None:
 
 
 if __name__ == "__main__":
-    run_tests()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--script", default="test", help="services/zero npm script")
+    run_tests(parser.parse_args().script)
