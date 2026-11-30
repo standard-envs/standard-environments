@@ -366,7 +366,7 @@ class World:
         }
 
     def _untimed(self, row: sqlite3.Row) -> dict[str, Any]:
-        """One task with no runs, as `run_times` lists it; the snapshot holds no runs."""
+        """One task with no runs, as `task_times` lists it; the snapshot holds no runs."""
         found = json.loads(row["row"])
         return {
             "task_id": row["task_id"],
@@ -378,10 +378,10 @@ class World:
             "timing": None,
         }
 
-    def run_times(self, args: dict[str, Any]) -> dict[str, Any]:
+    def task_times(self, args: dict[str, Any]) -> dict[str, Any]:
         """Run times as the app answers them, where every task has no visible run."""
         if ("task_ids" in args) == ("benchmark" in args):
-            raise Refused(422, "run_times takes task_ids or benchmark, not both")
+            raise Refused(422, "task_times takes task_ids or benchmark, not both")
         untrusted = self.constants["untrusted"]
         if "benchmark" not in args:
             asked = list(dict.fromkeys(str(UUID(value)) for value in args["task_ids"]))

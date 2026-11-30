@@ -49,7 +49,7 @@ short. Many tasks declare no difficulty and benchmarks word it differently: trea
 evidence, and never read a missing difficulty as easy.
 
 When the user asks for long, short or quick tasks, measure instead of guessing: call
-`run_times` with the candidates' ids, or with a benchmark's name to see its tasks longest
+`task_times` with the candidates' ids, or with a benchmark's name to see its tasks longest
 first, and rank by the median. A task's times pool every version and fork of it, so a
 Community member and its origin answer alike. `whole_trial` times include setup, so never
 rank one against an agent time. `runs: 0` means no run everyone can see left a usable time,

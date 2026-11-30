@@ -133,7 +133,7 @@ OPERATIONS: dict[str, Operation] = {
             arguments=_arguments("task_id", task_id=_UUID, offset=_OFFSET),
         ),
         Operation(
-            "run_times",
+            "task_times",
             "builder",
             arguments=_arguments(
                 task_ids={"type": "array", "items": _UUID, "minItems": 1},

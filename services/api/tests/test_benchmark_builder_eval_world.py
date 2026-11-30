@@ -388,7 +388,7 @@ async def test_run_times_read_the_same(
         "unknown": {"benchmark": "nowhere"},
     }[subject]
 
-    assert world.call("run_times", args) == await _app(tools, "run_times", args)
+    assert world.call("task_times", args) == await _app(tools, "task_times", args)
 
 
 async def test_the_taxonomy_and_a_task_read_the_same(

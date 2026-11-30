@@ -48,7 +48,7 @@ broker checks on every call.
 | `search_tasks` | One page of public tasks, the total, and the total per benchmark. A row shows the generated summary when there is one and a compact `metadata` block. |
 | `grep_tasks` | The same filters and paging, narrowed by regular expressions over generated metadata. A hit carries the lines that matched. |
 | `read_task` | The first instruction, `task.toml` and whole metadata document of a task a search can return, labelled untrusted. |
-| `run_times` | How long tasks took to run (see Run times): for `task_ids`, each task a search can return, and the rest under `not_in_catalog`; for one `benchmark` name or Community label, its figures, `timed_tasks` (how many lineages they come from) and then its tasks longest first, agent-timed before `whole_trial`, one `PAGE_SIZE` page per `offset`. Neither or both is a 422, and an unknown benchmark a 404. |
+| `task_times` | How long tasks took to run (see Run times): for `task_ids`, each task a search can return, and the rest under `not_in_catalog`; for one `benchmark` name or Community label, its figures, `timed_tasks` (how many lineages they come from) and then its tasks longest first, agent-timed before `whole_trial`, one `PAGE_SIZE` page per `offset`. Neither or both is a 422, and an unknown benchmark a 404. |
 | `show_picks` | Stores the list the user answers. |
 | `build_benchmark` | Reconciles the benchmark to that list, up to `FORK_BATCH_LIMIT` forks a call. |
 | `chat_state` | The latest list, each pick's status, and the benchmark's state. |
@@ -106,7 +106,7 @@ still counts as an API that is away, as during a deploy.
 
 ## Run times
 
-`run_times` (STA-90, 2026-11-30) reads per-trial times the metric registry already stores in
+`task_times` (STA-90, 2026-11-30) reads per-trial times the metric registry already stores in
 `trial_metric_values`: `agent_execution_seconds` first, and `wall_seconds`, labelled
 `whole_trial`, only for a task none of whose counted runs has agent time
 (`task_run_times.TIMINGS`). A task's runs are those of every task whose fork lineage starts at

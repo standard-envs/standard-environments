@@ -1,4 +1,4 @@
-"""The builder's `run_times`: measured run times of catalog tasks, from the runs every
+"""The builder's `task_times`: measured run times of catalog tasks, from the runs every
 signed-in account sees, pooled across each task's versions and forks."""
 
 from __future__ import annotations
@@ -102,9 +102,9 @@ async def test_a_forks_runs_count_toward_its_origin_and_its_community_member(
     tools = _tools(session)
 
     found = await tools.call(
-        "run_times", {"task_ids": [str(origin.task_id), str(fork.task_id)]}
+        "task_times", {"task_ids": [str(origin.task_id), str(fork.task_id)]}
     )
-    listed = await tools.call("run_times", {"benchmark": "RandomBench (Community)"})
+    listed = await tools.call("task_times", {"benchmark": "RandomBench (Community)"})
 
     figures = {
         "runs": 3,
@@ -134,7 +134,9 @@ async def test_a_run_no_signed_in_account_sees_does_not_count(session, users) ->
     )
     await _settle(session, [await _ran(session, private, fork, agent=500.0)])
 
-    found = await _tools(session).call("run_times", {"task_ids": [str(origin.task_id)]})
+    found = await _tools(session).call(
+        "task_times", {"task_ids": [str(origin.task_id)]}
+    )
 
     assert found["items"] == [
         {
@@ -164,7 +166,7 @@ async def test_agent_time_is_read_first_and_whole_trial_time_is_the_labelled_fal
     await _settle(session, jobs)
 
     found = await _tools(session).call(
-        "run_times", {"task_ids": [str(timed.task_id), str(untimed.task_id)]}
+        "task_times", {"task_ids": [str(timed.task_id), str(untimed.task_id)]}
     )
 
     assert [
@@ -192,7 +194,7 @@ async def test_a_failure_counts_only_when_the_agent_worked(session, users) -> No
     ]
     await _settle(session, jobs)
 
-    found = await _tools(session).call("run_times", {"task_ids": [str(task.task_id)]})
+    found = await _tools(session).call("task_times", {"task_ids": [str(task.task_id)]})
 
     assert (found["items"][0]["runs"], found["items"][0]["median_seconds"]) == (
         1,
@@ -212,7 +214,7 @@ async def test_a_benchmark_lists_its_tasks_longest_first(session, users) -> None
     ]
     await _settle(session, jobs)
 
-    found = await _tools(session).call("run_times", {"benchmark": "ledgers"})
+    found = await _tools(session).call("task_times", {"benchmark": "ledgers"})
 
     median, p90 = spread([60.0, 2000.0])
     assert [row["task_id"] for row in found["items"]] == [
@@ -244,7 +246,7 @@ async def test_agent_timed_tasks_lead_and_alone_make_the_figures(
     ]
     await _settle(session, jobs)
 
-    found = await _tools(session).call("run_times", {"benchmark": "ledgers"})
+    found = await _tools(session).call("task_times", {"benchmark": "ledgers"})
 
     assert [row["task_id"] for row in found["items"]] == [
         str(timed.task_id),
@@ -265,7 +267,7 @@ async def test_members_sharing_an_origin_count_its_runs_once(session, users) -> 
     await _settle(session, [await _ran(session, holder, origin, agent=100.0)])
 
     found = await _tools(session).call(
-        "run_times", {"benchmark": "RandomBench (Community)"}
+        "task_times", {"benchmark": "RandomBench (Community)"}
     )
 
     assert [row["runs"] for row in found["items"]] == [1, 1]
@@ -292,7 +294,7 @@ async def test_a_task_outside_the_catalog_is_named_and_not_timed(
     """An id no search could return comes back as not in the catalog."""
     stranger = uuid4()
 
-    found = await _tools(session).call("run_times", {"task_ids": [str(stranger)]})
+    found = await _tools(session).call("task_times", {"task_ids": [str(stranger)]})
 
     assert (found["items"], found["not_in_catalog"]) == ([], [str(stranger)])
 
@@ -309,6 +311,6 @@ async def test_run_times_needs_one_known_subject(session, arguments, status) -> 
     """Neither or both of `task_ids` and `benchmark` is refused, as is a benchmark no
     search knows."""
     with pytest.raises(HTTPException) as refused:
-        await _tools(session).call("run_times", arguments)
+        await _tools(session).call("task_times", arguments)
 
     assert refused.value.status_code == status

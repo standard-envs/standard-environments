@@ -65,7 +65,7 @@ not public. Five task names such as `world227-sk-task06-ad8e3628` end in an `-sk
 `environment/world/snapshot/`. This `snapshot.py` is loaded by path, not as the bare name `snapshot`.
 
 It samples tasks with a current dataset membership, never by label since dataset names are free text, so the frozen world holds no published Community benchmark and its `search_benchmarks` answers an empty `community` list, which `test_benchmark_builder_eval_world.py` checks against the app. It freezes no runs either,
-so its `run_times` answers every task with `runs: 0` and no figures, held to the app's answer on a
+so its `task_times` answers every task with `runs: 0` and no figures, held to the app's answer on a
 catalog with no runs by the same test.
 
 ## The grade
