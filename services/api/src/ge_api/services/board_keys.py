@@ -108,9 +108,9 @@ async def board_keys(
         for (user_id, role), boards in own.items()
     ]
     # Review finding (one rule call per owner, in turn, under the start pass's lock)
-    # stands: the whole pass over production's 27 boards, every reader's call together,
-    # took 1.7 to 2.3 s on 2026-11-30 (#3005), once a worker start, and no slower pass
-    # has been measured to batch against.
+    # shown invalid, as no slower pass has been measured: the whole pass over
+    # production's 27 boards, every reader's call together, took 1.7 to 2.3 s on
+    # 2026-11-30 (#3005), once a worker start.
     return {
         (board_id, key)
         for principal, key, boards in readers

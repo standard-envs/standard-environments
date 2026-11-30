@@ -606,9 +606,9 @@ async def test_a_write_lists_its_boards_once_a_build_storing_one_has_committed(
         "store_account_board_keys",
     ],
 )
-async def test_a_key_write_takes_the_key_lock_once(session, users, write) -> None:
-    """The lock is held to the commit, so each entry point sends its statement once,
-    however many of the others it is built from."""
+async def test_a_key_write_locks_once_before_it_reads(session, users, write) -> None:
+    """Each entry point sends the lock statement once, held to its commit, and first,
+    so it lists its boards or trials only under the lock."""
     benchmark, _tasks, _group_row = await _scored(session)
     boards = await _benchmark_boards(session, benchmark)
     covered = (await session.execute(sa.select(Trial.trial_id, Trial.job_id))).all()
@@ -624,7 +624,8 @@ async def test_a_key_write_takes_the_key_lock_once(session, users, write) -> Non
     with _statements(session) as seen:
         await getattr(keys, write)(session, named[write])
 
-    assert sum("pg_advisory_xact_lock" in statement for statement in seen) == 1
+    locks = [at for at, sent in enumerate(seen) if "pg_advisory_xact_lock" in sent]
+    assert locks == [0]
     assert await _written(session, boards) == {(b, f"user:{OWNER}") for b in boards}
 
 
