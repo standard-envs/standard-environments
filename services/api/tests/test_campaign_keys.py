@@ -17,6 +17,7 @@ from test_dataset_reads_api import _member, _publication
 from ge_api.db.tables import (
     Campaign,
     CampaignKey,
+    CampaignKeyPending,
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     Dataset,
@@ -147,8 +148,16 @@ async def _world(session: AsyncSession) -> World:
     }
 
 
+async def _settle(session: AsyncSession) -> None:
+    """Run the key rewrite the transaction's commit would run: the suite's session is
+    rolled back and never commits."""
+    for mode in ("IMMEDIATE", "DEFERRED"):
+        await session.execute(sa.text(f"SET CONSTRAINTS campaign_keys_settle {mode}"))
+
+
 async def _opened(session: AsyncSession, user_id: str) -> set[UUID]:
     """The campaigns one of whose stored keys the account's stored list holds."""
+    await _settle(session)
     held = await session.scalar(
         sa.select(User.permissions).where(User.user_id == user_id)
     )
@@ -178,6 +187,7 @@ async def _agree(session: AsyncSession, world: World) -> set[str]:
 
 async def _keys(session: AsyncSession, campaign_id: UUID) -> set[str]:
     """The campaign's stored keys."""
+    await _settle(session)
     return set(
         await session.scalars(
             sa.select(CampaignKey.key).where(CampaignKey.campaign_id == campaign_id)
@@ -357,12 +367,14 @@ async def test_a_campaign_deleted_with_its_benchmark_leaves_no_key(
         )
     )
     keyed = sa.select(sa.func.count()).select_from(CampaignKey)
+    await _settle(session)
     assert await session.scalar(keyed) == 4
     session.expunge_all()
 
     await session.execute(sa.delete(CanonicalDatasetPublication))
     await session.execute(sa.delete(Dataset).where(Dataset.dataset_id.in_(dataset_ids)))
     await session.execute(sa.delete(CustomBenchmark))
+    await _settle(session)
 
     assert await session.scalar(sa.select(sa.func.count()).select_from(Campaign)) == 0
     assert await session.scalar(keyed) == 0
@@ -373,6 +385,7 @@ async def test_the_backfill_writes_the_rows_the_triggers_kept(session, users) ->
     rows the triggers wrote one write at a time."""
     await _world(session)
     rows = sa.select(CampaignKey.campaign_id, CampaignKey.key)
+    await _settle(session)
     kept = set((await session.execute(rows)).tuples())
 
     await session.execute(sa.delete(CampaignKey))
@@ -393,10 +406,11 @@ async def test_the_database_holds_the_functions_and_triggers_this_module_states(
         for statement in statements
         if statement.startswith("CREATE FUNCTION")
     }
+    named = r"CREATE (?:CONSTRAINT )?TRIGGER (\w+)\s+(\w+) (\w+) ON (\w+)"
     triggers = {
-        re.match(r"CREATE TRIGGER (\w+) (\w+) (\w+) ON (\w+)", statement).groups()
+        re.match(named, statement).groups()
         for statement in statements
-        if statement.startswith("CREATE TRIGGER")
+        if not statement.startswith("CREATE FUNCTION")
     }
 
     installed = await session.execute(
@@ -415,46 +429,102 @@ async def test_the_database_holds_the_functions_and_triggers_this_module_states(
     assert dict(installed.tuples().all()) == bodies
     assert set(fired.tuples().all()) == triggers
     assert {table for _name, _timing, _event, table in triggers} == {
-        table for table, _campaigns_named, _columns in stored.SOURCES
+        "campaign_key_pending",
+        *(table for table, _campaigns_named, _columns in stored.SOURCES),
     }
 
 
-async def test_an_unpublish_waits_for_a_start_in_flight_and_takes_its_key(
-    isolated_engine,
-) -> None:
-    """A benchmark unpublished while its campaign's start is uncommitted waits for that
-    commit, so the key the start stored does not outlive the benchmark's closing."""
-    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
-    async with factory() as setup:
+async def _stored_campaign(isolated_engine, status: str) -> tuple[UUID, UUID]:
+    """Commit a published benchmark and one campaign on it in *status*; returns the
+    benchmark's id and the campaign's."""
+    async with async_sessionmaker(isolated_engine)() as setup:
         await seed_dev_users(setup)
         benchmark_id = await _benchmark(setup, **PUBLIC)
-        campaign_id = await _campaign(
-            setup, "starting", custom_benchmark_id=benchmark_id
-        )
+        campaign_id = await _campaign(setup, status, custom_benchmark_id=benchmark_id)
         await setup.commit()
-    own = CustomBenchmark.benchmark_id == benchmark_id
+    return benchmark_id, campaign_id
+
+
+async def _finish(pending: asyncio.Task | None, *sessions: AsyncSession) -> None:
+    """Stop a statement still waiting and roll every session back."""
+    if pending is not None and not pending.done():
+        pending.cancel()
+        with suppress(asyncio.CancelledError):
+            await pending
+    for session in sessions:
+        await session.rollback()
+
+
+async def test_a_write_to_a_campaigns_rule_holds_no_lock_another_writer_waits_on(
+    isolated_engine,
+) -> None:
+    """An unpublish that has written its benchmark and an end that has written the
+    campaign row meet on that row alone, as they did before keys were stored."""
+    benchmark_id, campaign_id = await _stored_campaign(isolated_engine, "open")
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    own = Campaign.campaign_id == campaign_id
     pending = None
-    async with factory() as first, factory() as second, factory() as observer:
+    async with factory() as closing, factory() as ending, factory() as observer:
         try:
             await _set(
-                first, Campaign, Campaign.campaign_id == campaign_id, status="filling"
+                closing,
+                CustomBenchmark,
+                CustomBenchmark.benchmark_id == benchmark_id,
+                **UNPUBLISHED,
             )
-            pid = await second.scalar(sa.text("SELECT pg_backend_pid()"))
-            pending = asyncio.create_task(
-                _set(second, CustomBenchmark, own, **UNPUBLISHED)
-            )
+            # The end writes its row with the unpublish uncommitted, and does not wait.
+            await asyncio.wait_for(_set(ending, Campaign, own, status="ended"), 5)
+            pid = await closing.scalar(sa.text("SELECT pg_backend_pid()"))
+            locked = sa.select(Campaign.campaign_id).where(own).with_for_update()
+            pending = asyncio.create_task(closing.execute(locked))
             await _wait_locked(observer, pid, pending)
-            await first.commit()
+            await ending.commit()
             await asyncio.wait_for(pending, 5)
-            await second.commit()
+            await closing.commit()
+
+            keys = await _keys(observer, campaign_id)
+            left = await observer.scalar(
+                sa.select(sa.func.count()).select_from(CampaignKeyPending)
+            )
+        finally:
+            await _finish(pending, closing, ending)
+
+    assert keys == set()
+    assert left == 0
+
+
+async def test_a_commit_waits_for_a_writer_that_settled_and_takes_its_key(
+    isolated_engine,
+) -> None:
+    """An unpublish commits only after a start that already rewrote the campaign's key,
+    so the key the start stored does not outlive the benchmark's closing."""
+    benchmark_id, campaign_id = await _stored_campaign(isolated_engine, "starting")
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    pending = None
+    async with factory() as starting, factory() as closing, factory() as observer:
+        try:
+            await _set(
+                starting,
+                Campaign,
+                Campaign.campaign_id == campaign_id,
+                status="filling",
+            )
+            # The start has rewritten the key and holds its lock, as inside its commit.
+            await starting.execute(
+                sa.text("SET CONSTRAINTS campaign_keys_settle IMMEDIATE")
+            )
+            own = CustomBenchmark.benchmark_id == benchmark_id
+            await asyncio.wait_for(
+                _set(closing, CustomBenchmark, own, **UNPUBLISHED), 5
+            )
+            pid = await closing.scalar(sa.text("SELECT pg_backend_pid()"))
+            pending = asyncio.create_task(closing.commit())
+            await _wait_locked(observer, pid, pending)
+            await starting.commit()
+            await asyncio.wait_for(pending, 5)
 
             keys = await _keys(observer, campaign_id)
         finally:
-            if pending is not None and not pending.done():
-                pending.cancel()
-                with suppress(asyncio.CancelledError):
-                    await pending
-            await second.rollback()
-            await first.rollback()
+            await _finish(pending, starting, closing)
 
     assert keys == set()

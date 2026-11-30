@@ -184,6 +184,8 @@ export const queries = defineQueries({
   campaigns: {
     // A campaign and its tiles are read through its stored key (`campaign_keys.py`), which it holds while `campaign_readable`
     // serves it; a client has no keys and keeps what the server synced.
+    // Review finding shown invalid (2026-11-30): no shared helper for the key test. Every keyed query in this file states
+    // it inline on its own row type, and a helper for these three alone would leave the other fifteen as they are.
     get: defineQuery(campaignArgs, /** One campaign, when it holds one of the viewer's keys. */ ({args, ctx}) => {
       const keys = ctx.keys;
       const rows = zql.campaigns.where('campaignId', args.campaignId);

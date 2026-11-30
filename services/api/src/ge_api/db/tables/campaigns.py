@@ -172,10 +172,22 @@ class CampaignKey(Base):
 
     __tablename__ = "campaign_keys"
 
-    # No foreign key: its check locks the campaign's row `FOR KEY SHARE` inside a
-    # refresh, which waits on a request holding it; the delete trigger drops keys.
+    # No foreign key: its check locks the campaign's row `FOR KEY SHARE` behind a
+    # rewrite's advisory lock, where no row lock is asked; a delete trigger drops keys.
     campaign_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
     key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+
+
+class CampaignKeyPending(Base):
+    """One campaign a transaction named for a key rewrite at its commit, which deletes
+    the row: none is stored once a transaction ends."""
+
+    __tablename__ = "campaign_key_pending"
+
+    txid: Mapped[int] = mapped_column(
+        sa.BigInteger, primary_key=True, autoincrement=False
+    )
+    campaign_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
 
 
 class CampaignFollowAsk(Base):

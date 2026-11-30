@@ -167,7 +167,7 @@ const campaignRelations = relationships(campaigns, /** A campaign's keys: the `c
 const campaignTaskRelations = relationships(campaignTasks, /** A tile is read through its campaign's keys. */ ({many}) => ({
   keys: many({sourceField: ['campaignId'], destField: ['campaignId'], destSchema: campaignKeys}),
 }));
-const runListRelations = relationships(runList,/** A run's keys: the `runListKeys` rows that share its job id. */ ({many}) => ({
+const runListRelations = relationships(runList, /** A run's keys: the `runListKeys` rows that share its job id. */ ({many}) => ({
   keys: many({sourceField: ['jobId'], destField: ['jobId'], destSchema: runListKeys}),
   preferenceParts: many({sourceField: ['jobId'], destField: ['jobId'], destSchema: runListParts}),
 }));

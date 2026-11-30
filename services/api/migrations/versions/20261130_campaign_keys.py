@@ -1,4 +1,4 @@
-"""Store each campaign's key, rewritten by triggers in the writer's own transaction.
+"""Store each campaign's key, rewritten by triggers as the writer's transaction commits.
 
 Revision ID: d2f7a9c4e6b1.
 """
@@ -68,21 +68,36 @@ LANGUAGE sql STABLE AS $$
     {KEYS.format(named="c.campaign_id = ANY(targets)")}
 $$"""
 REFRESH = """CREATE FUNCTION refresh_campaign_keys(targets uuid[]) RETURNS void
+LANGUAGE sql AS $$
+    INSERT INTO campaign_key_pending (txid, campaign_id)
+        SELECT DISTINCT txid_current(), named.id FROM unnest(targets) AS named(id)
+        ON CONFLICT DO NOTHING
+$$"""
+SETTLE = """CREATE FUNCTION settle_campaign_keys() RETURNS trigger
 LANGUAGE plpgsql AS $$
+DECLARE
+    targets uuid[];
 BEGIN
-    IF cardinality(targets) = 0 THEN
-        RETURN;
+    WITH taken AS (
+        DELETE FROM campaign_key_pending WHERE txid = NEW.txid RETURNING campaign_id)
+    SELECT array_agg(campaign_id) INTO targets FROM taken;
+    IF targets IS NULL THEN
+        RETURN NULL;
     END IF;
     PERFORM pg_advisory_xact_lock(hashtextextended('campaign_keys:' || held.id, 0))
-        FROM (SELECT DISTINCT id FROM unnest(targets) AS named(id) ORDER BY id) held;
+        FROM (SELECT id FROM unnest(targets) AS named(id) ORDER BY id) held;
     DELETE FROM campaign_keys k WHERE k.campaign_id = ANY(targets) AND NOT EXISTS (
         SELECT 1 FROM campaign_key_rows(targets) w
         WHERE w.campaign_id = k.campaign_id AND w.key = k.key);
     INSERT INTO campaign_keys (campaign_id, key)
         SELECT w.campaign_id, w.key FROM campaign_key_rows(targets) w
         ON CONFLICT DO NOTHING;
+    RETURN NULL;
 END;
 $$"""
+SETTLE_TRIGGER = """CREATE CONSTRAINT TRIGGER campaign_keys_settle
+    AFTER INSERT ON campaign_key_pending DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION settle_campaign_keys()"""
 # Every campaign's key in one statement, which
 # `test_the_backfill_writes_the_rows_the_triggers_kept` runs over stored campaigns.
 BACKFILL = (
@@ -124,17 +139,25 @@ $$"""
 
 
 def upgrade() -> None:
-    """Create `campaign_keys`, install the triggers, then write every campaign's key:
+    """Create the two tables, install the triggers, then write every campaign's key:
     a `CREATE TRIGGER` holds writers off its table until this commits."""
-    # No foreign key to `campaigns`: its check would lock the campaign's row from
-    # inside a refresh, and the `campaigns` delete trigger already drops its keys.
+    # No foreign key to `campaigns`: its check would lock the campaign's row behind
+    # a rewrite's advisory lock, and the `campaigns` delete trigger drops its keys.
     op.create_table(
         "campaign_keys",
         sa.Column("campaign_id", sa.Uuid(), primary_key=True),
         sa.Column("key", sa.Text(), primary_key=True),
     )
+    # The campaigns a transaction rewrites at its commit; no row outlives one.
+    op.create_table(
+        "campaign_key_pending",
+        sa.Column("txid", sa.BigInteger(), primary_key=True, autoincrement=False),
+        sa.Column("campaign_id", sa.Uuid(), primary_key=True),
+    )
     op.execute(ROWS)
     op.execute(REFRESH)
+    op.execute(SETTLE)
+    op.execute(SETTLE_TRIGGER)
     for table, named, columns in SOURCES:
         op.execute(_function(table, named, columns))
         for event, rows in EVENTS:
@@ -149,11 +172,14 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Drop the triggers, the functions and `campaign_keys`."""
+    """Drop the triggers, the functions and the two tables."""
     for table, _named, _columns in reversed(SOURCES):
         for event, _rows in EVENTS:
             op.execute(f"DROP TRIGGER campaign_keys_{event.lower()} ON {table}")
         op.execute(f"DROP FUNCTION campaign_keys_{table}()")
+    op.execute("DROP TRIGGER campaign_keys_settle ON campaign_key_pending")
+    op.execute("DROP FUNCTION settle_campaign_keys()")
     op.execute("DROP FUNCTION refresh_campaign_keys(uuid[])")
     op.execute("DROP FUNCTION campaign_key_rows(uuid[])")
+    op.drop_table("campaign_key_pending")
     op.drop_table("campaign_keys")
