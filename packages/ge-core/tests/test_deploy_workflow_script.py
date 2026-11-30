@@ -209,6 +209,21 @@ def test_a_gateway_change_applies_and_nothing_else_does(repo: Path) -> None:
     )
 
 
+def test_a_merge_older_than_a_failed_gateway_apply_is_skipped(repo: Path) -> None:
+    """Review finding 2026-11-30: with A applied and C's apply failed part way, an
+    older queued B (A, B, C) diffed from A and applied, rolling the gateway back."""
+    mod = _load()
+    applied = _git(repo, "rev-parse", "HEAD")
+    older = _commit(repo, "infra/litellm/config.yaml")
+    failed = _commit(repo, "infra/litellm/callbacks.py")
+
+    assert mod.gateway_decision(applied, older, failed=failed, cwd=repo) == (
+        False,
+        f"the newer gateway apply attempt at {failed} already carries {older}",
+    )
+    assert mod.gateway_decision(applied, failed, failed=failed, cwd=repo)[0] is True
+
+
 def test_a_merge_after_a_failed_gateway_apply_retries_it(repo: Path) -> None:
     """Review finding 2026-11-30: an apply of B that failed part way, then a merge
     reverting B, diffed empty from the last success and left the gateway on B."""

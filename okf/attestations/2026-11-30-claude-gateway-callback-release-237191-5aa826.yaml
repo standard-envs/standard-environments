@@ -68,3 +68,10 @@
   status: pass
   method: "Re-read section 1 against deploy.yml's decide and plan steps, deploy_decide.gateway_decision (failed) and last-release.sh gateway-failed; other sections not re-read."
   details: "A failed newest apply is retried by any later merge; the whole-root plan only warns and its failure is a warning."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/gateway-callback-release-237191"
+  at: "2026-11-30T22:14:13.355949Z"
+  kind: reread
+  status: pass
+  method: "Re-read section 1's gateway job paragraph against scripts/deploy_decide.py gateway_decision after review round 3; other sections not re-read."
+  details: "A merge older than a failed newest gateway attempt now applies nothing instead of falling back to the diff."

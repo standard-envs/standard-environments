@@ -79,12 +79,23 @@ def gateway_decision(
     since: str, head: str, *, failed: str = "", cwd: Path = REPO_ROOT
 ) -> tuple[bool, str]:
     """Whether Deploy applies the gateway for `head`: after a failed newest attempt it
-    contains, or when infra/litellm/ changed since the last successful apply."""
+    contains, never when that attempt is newer, else when infra/litellm/ changed."""
+
+    def contains(newer: str, older: str) -> bool:
+        """Whether `newer` has `older` in its history (or is it)."""
+        ancestry = ["git", "merge-base", "--is-ancestor", older, newer]
+        return subprocess.run(ancestry, cwd=cwd, check=False).returncode == 0
+
+    if failed and contains(head, failed):
+        return True, f"the newest gateway apply attempt, at {failed}, did not succeed"
+    # A failed apply may leave a newer commit partly live; an older one would undo it.
+    if failed and contains(failed, head):
+        return (
+            False,
+            f"the newer gateway apply attempt at {failed} already carries {head}",
+        )
     if not since:
         return True, "no successful gateway apply on record"
-    ancestry = ["git", "merge-base", "--is-ancestor", failed, head]
-    if failed and subprocess.run(ancestry, cwd=cwd, check=False).returncode == 0:
-        return True, f"the newest gateway apply attempt, at {failed}, did not succeed"
     paths = [p for p in changed_since(since, head, cwd=cwd) if p.startswith(GATEWAY)]
     if not paths:
         return False, f"nothing under infra/litellm/ changed in {since}...{head}"

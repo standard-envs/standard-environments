@@ -77,7 +77,8 @@ Deployment with task `gateway-release`. The job diffs its commit against the las
 successful one (`last-release.sh gateway-sha`). When the newest attempt did not succeed
 (`last-release.sh gateway-failed`), any later merge applies again even if its diff from
 the last success is empty, as after a revert of the failed change; a merge older than
-that attempt goes back to the diff, and one older than the last apply applies nothing. It does not run on a rollback
+that attempt applies nothing, since the failure may have left the newer commit partly
+live, and one older than the last apply applies nothing either. It does not run on a rollback
 dispatch or while `DEPLOY_PAUSED` is set. The runtime facade (`runtime_proxy`), the
 catalog-sync jobs, the call-records bucket, Pub/Sub and IAM are outside the target
 and still go by hand. Each run also plans the whole root, and the guard's `--pending`
