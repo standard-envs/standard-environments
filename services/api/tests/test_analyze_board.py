@@ -64,6 +64,7 @@ from ge_api.services import (
     analyze_queries,
     analyze_stats,
     owned_run_deletion,
+    run_list_rows,
     task_deletion,
 )
 from ge_api.services.analyze_rebuild import (
@@ -2001,7 +2002,9 @@ async def test_zero_serves_a_benchmark_board_to_its_owner_alone_and_no_alias(
     tasks[0].contributor_id, tasks[0].visibility = STRANGER, TaskVisibility.PRIVATE
     await session.flush()
     assert not await granted(OWNER)
-    # The status tells the owner's page to read REST, which serves the alias.
+    # The run pass drops the board's key, and the status then tells the owner's page
+    # to read REST, which serves the alias.
+    await run_list_rows.drain_run_asks(worker_sessions(session))
     status = await client.get(
         f"/custom-benchmarks/{benchmark.benchmark_id}/analyze/status",
         params={"group_id": str(LEGACY_GROUP_ID)},

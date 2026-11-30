@@ -1,0 +1,84 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave/sta-74-boards-read-stored-keys"
+  at: "2026-11-30T01:01:40.430062Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten Delivery through Zero paragraph and its list, the edited hide/relabel bullet, the two step-list sentences and the three covers entries against services/api/src/ge_api/services/board_keys.py, analyze_stats.py (_store_board, _store_keys, _replication, zero_readable_boards), run_list_rows.py (_answer, _withhold, ask_for_stale_rows), trial_keys.py (store_trial_keys), benchmark_deletion.py, pass_timing.py, migration 20261130_analyze_board_keys.py, services/zero/src/queries.ts and schema.ts. The rest of the note was not re-read."
+  details: "Boards are answered from analyze_board_keys matched against the stored permission list; states the three readers the rule is asked for, where the keys are written, the keys_ms step, the trigger that drops them, the lanes, the five cases that reach a board later than REST, and the API kind kept for a previous-release Zero."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-74-boards-read-stored-keys"
+  at: "2026-11-30T01:01:41.330050Z"
+  kind: reread
+  status: pass
+  method: "Read the two replaced passages of the Analyze boards paragraph against services/zero/src/queries.ts (analyzeBoards.parts, KEYED_QUERIES), schema.ts (analyzeBoardKeys and the keys relationship), kinds.ts, publication.json, services/api/src/ge_api/services/board_keys.py and _replication in analyze_stats.py, and web/src/app/api/zero/authorize/route.test.ts. The rest of the note was not re-read."
+  details: "The board paragraph now says parts are returned by the board's stored keys with no endpoint call, that replicated is the stored keys' match, and that the web bridge refuses analyze_board while the API endpoint keeps the kind."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-74-boards-read-stored-keys"
+  at: "2026-11-30T01:01:42.216613Z"
+  kind: reread
+  status: pass
+  method: "Read the two added sentences of the trial_keys paragraph against store_trial_keys in trial_keys.py, _answer and _withhold in run_list_rows.py, and store_covering_board_keys and store_job_board_keys in board_keys.py. The rest of the note was not re-read."
+  details: "store_trial_keys returns the trials whose keys changed and the same commit asks the board rule for each covering board; _withhold asks it for the boards covering its trials."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/dave/sta-74-boards-read-stored-keys"
+  at: "2026-11-30T01:01:43.115171Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against ask_for_stale_rows and _answer in services/api/src/ge_api/services/run_list_rows.py and store_board_keys in board_keys.py. The rest of the note was not re-read."
+  details: "The start commit also makes every stored Analyze board's keys the rule's, and a pass does so for boards covering a trial whose keys it changed."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/dave/sta-74-boards-read-stored-keys"
+  at: "2026-11-30T01:01:43.997643Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for analyze board, analyze-board, analyze_board, sync/authorize, allowedBoards and stored keys; the only hit is its sources entry naming analyze-board.md. The note was not re-read."
+  details: "Nothing in it describes how an Analyze board is authorized over Zero."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/dave/sta-74-boards-read-stored-keys"
+  at: "2026-11-30T01:01:44.893809Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for analyze board, analyze_board, sync/authorize, allowedBoards and stored keys and found no hit. The note was not re-read."
+  details: "A dated research note; nothing in it describes how an Analyze board is authorized."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave/sta-74-boards-read-stored-keys"
+  at: "2026-11-30T01:12:53.547802Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten second bullet of the Delivery through Zero list against zero_readable_boards in services/api/src/ge_api/services/analyze_stats.py and the writers of LeaderboardGroup.kind, LeaderboardModelSettings.kind, their created_by and CustomBenchmark.owner_id found with rg in services/api/src/ge_api (dataset_groups.py, leaderboard_model_groups.py, leaderboard_groups.py, custom_benchmarks.py); the search was not exhaustive. The rest of the note was not re-read."
+  details: "The bullet names a setup's selected task that no trial ran as a change that waits, and says a share, publish or unpublish moves no key and that kind, creator and owner are not rewritten."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave/sta-74-boards-read-stored-keys"
+  at: "2026-11-30T02:23:32.586342Z"
+  kind: reread
+  status: pass
+  method: "Read the Delivery through Zero paragraph and its list against lock_board_keys, store_board_keys, drop_benchmark_board_keys, store_benchmark_board_keys and store_account_board_keys in services/api/src/ge_api/services/board_keys.py, delete_benchmark in benchmark_deletion.py, delete_owned_runs in owned_run_deletion.py, set_role in user_roles.py, _store_board in analyze_stats.py, and _answer, _withhold and ask_for_stale_rows in run_list_rows.py; ran services/api/tests/test_board_keys.py (20 cases pass)."
+  details: "The paragraph now names the one advisory lock every rule-reading key write holds to its commit, why the deletion's drop takes none and asks the rule again after its purge, and the role change that asks for an account's own boards; the list no longer names an owner's role as a change that waits and says a revoked task share marks the board."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/dave/sta-74-boards-read-stored-keys"
+  at: "2026-11-30T02:23:33.514634Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for set_role, user_roles, role change, promot and demot, and read decision 2 (the dev role and who may change roles). The rest of the note was not read."
+  details: "set_role now also asks the Analyze board rule for the changed account's own boards; the note says who may change a role and between which roles, not what a change writes, so no text changed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave/sta-74-boards-read-stored-keys"
+  at: "2026-11-30T03:14:24.967839Z"
+  kind: reread
+  status: pass
+  method: "Read the Delivery through Zero paragraph against board_keys, store_board_keys, store_covering_board_keys, store_benchmark_board_keys, store_account_board_keys and store_job_board_keys in services/api/src/ge_api/services/board_keys.py and STRANGER in public_benchmarks.py; ran services/api/tests/test_board_keys.py (23 cases pass)."
+  details: "The paragraph now says the lock is taken before a write lists its boards, and that a stand-in whose id an account has taken gets its audience key stored for no board, on every lane."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave/sta-74-boards-read-stored-keys"
+  at: "2026-11-30T04:02:37.523473Z"
+  kind: reread
+  status: pass
+  method: "Read the Delivery through Zero paragraph and its first list item against _stand_ins and board_keys in services/api/src/ge_api/services/board_keys.py and the analyzeBoards.parts query in services/zero/src/queries.ts; ran services/api/tests/test_board_keys.py (25 cases pass)."
+  details: "The paragraph now says a stand-in's id is new on every call, replacing the round 2 rule that withheld an audience key when an account held the stand-in's name, and the list item names /sync/authorize as the endpoint Zero asked every 5 s before STA-74."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave/sta-74-boards-read-stored-keys"
+  at: "2026-11-30T04:53:33.543025Z"
+  kind: reread
+  status: pass
+  method: "Read the Delivery through Zero paragraph and its bound list against _BOARDS and store_covering_board_keys in services/api/src/ge_api/services/board_keys.py and BOARD_OWNERS in services/api/src/ge_api/services/analyze_stats.py; searched services/api/src, packages/ge-core/src and cli/src with rg for assignments to owner_id, created_by and kind; ran services/api/tests/test_board_keys.py (26 cases pass)."
+  details: "The paragraph now says the covering ask lists boards from every BOARD_OWNERS table, the rounds header included; the bound list drops its note on how the no-owner-change claim was searched. The search found constructors only for a benchmark's owner and a group's or setup's kind and creator; migrations were not read for triggers beyond a grep of their text."

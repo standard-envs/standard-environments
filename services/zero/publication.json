@@ -22,6 +22,13 @@
       ]
     },
     {
+      "table": "analyze_board_keys",
+      "columns": [
+        "board_id",
+        "key"
+      ]
+    },
+    {
       "table": "analyze_board_parts",
       "columns": [
         "board_id",

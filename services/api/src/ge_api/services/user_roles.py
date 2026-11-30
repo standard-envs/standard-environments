@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables.identity import Contributor, User
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.access_looks import mark_access_looks
+from ge_api.services.board_keys import store_account_board_keys
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_core.models.user import ContributorStatus
 from ge_core.ports.identity import Role
@@ -73,6 +74,10 @@ async def set_role(session: AsyncSession, user_id: str, role: Role) -> Role:
     await mark_access_looks(session, chats=TaskQaSession.owner_id == user_id)
     if role in _AUTHORING_ROLES:
         await provision_contributor(session, user_id)
+    # The board rule reads the role, so the account's own boards are asked again in this
+    # commit: a demoted operator's key leaves a board it no longer reads whole.
+    await session.flush()
+    await store_account_board_keys(session, user_id)
     return before
 
 

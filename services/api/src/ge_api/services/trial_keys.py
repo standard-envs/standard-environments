@@ -98,11 +98,11 @@ def trial_keys(
 
 async def store_trial_keys(
     session: AsyncSession, job_ids: Collection[UUID] | None = None
-) -> None:
+) -> set[UUID]:
     """Make the stored keys of the trials of *job_ids*, every trial when None, the
-    calculated ones, after the pass stored those runs and under its lock."""
+    calculated ones, under the pass's lock; returns the trials whose keys changed."""
     if job_ids is not None and not job_ids:
-        return
+        return set()
     unlisted: set[UUID] = set()
     named: sa.ColumnElement[bool] = sa.true()
     if job_ids is not None:
@@ -118,13 +118,21 @@ async def store_trial_keys(
     )
     # One statement, so the keys are calculated once: it deletes the rows no longer
     # wanted and inserts the missing ones, and a row that stays is not written.
-    gone = sa.delete(TrialKey).where(named, ~wanted).returning(TrialKey.trial_id)
-    await session.execute(
+    gone = (
+        sa.delete(TrialKey)
+        .where(named, ~wanted)
+        .returning(TrialKey.trial_id)
+        .cte("gone")
+    )
+    added = (
         insert(TrialKey)
         .from_select(["trial_id", "key"], sa.select(want.c.trial_id, want.c.key))
         .on_conflict_do_nothing()
-        .add_cte(gone.cte("gone"))
+        .returning(TrialKey.trial_id)
+        .cte("added")
     )
+    moved = sa.union(sa.select(gone.c.trial_id), sa.select(added.c.trial_id))
+    return set(await session.scalars(moved))
 
 
 async def drop_trial_keys(session: AsyncSession, job_ids: Collection[UUID]) -> None:

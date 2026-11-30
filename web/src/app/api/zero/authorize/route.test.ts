@@ -15,7 +15,7 @@ function syncToken(): string {
 const token = `Bearer ${syncToken()}`;
 /** The viewer the handler is given: the secret its token verifies under and its stored list. */
 const viewer = { secret: SECRET, held: async () => ["audience:public"] };
-const resources = [{ kind: "analyze_board", id: "00000000-0000-4000-8000-000000000001" }];
+const resources = [{ kind: "improvement_issue", id: "00000000-0000-4000-8000-000000000001" }];
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 it("forwards only the scoped bearer and resource IDs without a WorkOS session", async () => {
@@ -28,9 +28,10 @@ it("forwards only the scoped bearer and resource IDs without a WorkOS session", 
   expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:8001/sync/authorize", expect.objectContaining({ method: "POST", headers: { Authorization: token, "Content-Type": "application/json" }, body: JSON.stringify({ resources }) }));
 });
 
-it("forwards every resource kind the Zero handler asks Python about: analyses and Analyze boards too", async () => {
+/** The bridge passes on each kind a Zero query still asks the endpoint about, whatever its table. */
+it("forwards every resource kind the Zero handler asks Python about: analyses and campaigns too", async () => {
   vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
-  const asked = [{ kind: "analysis", id: resources[0].id }, { kind: "analyze_board", id: resources[0].id }];
+  const asked = [{ kind: "analysis", id: resources[0].id }, { kind: "campaign", id: resources[0].id }];
   const fetch = vi.fn(async () => Response.json({ user_id: "alice", allowed: asked, epoch: 1 }));
   vi.stubGlobal("fetch", fetch);
   const response = await POST(new Request("https://app.example/api/zero/authorize", { method: "POST", headers: { Authorization: token }, body: JSON.stringify({ resources: asked }) }));
@@ -103,37 +104,39 @@ it("rejects includeBoard inside a Zero evidence query rather than widening its s
   expect(fetch).not.toHaveBeenCalled();
 });
 
-/** The real Zero handler is run on each run group, task and trial query with a fetch that must stay unused. */
-it("answers every run group, task and trial query from the viewer's stored keys, so the bridge is never called for one", async () => {
+/** The real Zero handler is run on each run group, task, trial and board query with a fetch that must stay unused. */
+it("answers every run group, task, trial and board query from the viewer's stored keys, so the bridge is never called for one", async () => {
   const { handleRequest } = await import("../../../../../../services/zero/src/handler");
   const id = resources[0].id;
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   const asked = [["runGroups.forSource", { datasetId: id }, "run_group_summaries"], ["runGroups.ownForSource", { customBenchmarkId: id }, "run_group_summaries"],
     ["runGroups.idsForSource", { datasetId: id }, "run_groups"], ["runGroups.reviewEvents", { groupId: id }, "run_group_review_events"],
-    ["tasks.display", { taskId: id }, "task_display_projections"], ["trials.display", { trialId: id }, "trial_display_projections"]] as const;
+    ["tasks.display", { taskId: id }, "task_display_projections"], ["trials.display", { trialId: id }, "trial_display_projections"],
+    ["analyzeBoards.parts", { boardId: id }, "analyze_board_parts"]] as const;
   const response = await handleRequest(new Request("https://zero.example/query", { method: "POST", headers: { Authorization: token },
     body: JSON.stringify(["transform", asked.map(([name, args], i) => ({ id: `q${i}`, name, args: [args] }))]) }),
   "https://app.example/api/zero/authorize", viewer, async (url, init) => POST(new Request(url, init)));
   expect(response.status).toBe(200);
   const asts = (await response.json()).queries.map((query: { ast: { table: string } }) => query.ast);
   expect(asts.map((ast: { table: string }) => ast.table)).toEqual(asked.map(([, , table]) => table));
-  for (const ast of asts) expect(JSON.stringify(ast)).toContain(`"table":"${ast.table.replace(/^(task|trial)_.*/, "$1_keys").replace(/^run_group.*/, "run_group_keys")}"`);
+  for (const ast of asts) expect(JSON.stringify(ast)).toContain(`"table":"${ast.table.replace(/^(task|trial)_.*/, "$1_keys").replace(/^run_group.*/, "run_group_keys").replace(/^analyze_board.*/, "analyze_board_keys")}"`);
   expect(fetch).not.toHaveBeenCalled();
 });
 
+/** The kinds the bridge admits come from Zero's registry, so each one a query names is forwarded. */
 it("forwards every resource kind a Zero query names, analyses included", async () => {
   vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
   const fetch = vi.fn(async () => Response.json({ user_id: "alice", allowed: [], pages: [] }));
   vi.stubGlobal("fetch", fetch);
-  const kinds = ["analyze_board", "analysis"];
+  const kinds = ["campaign", "analysis"];
   const response = await POST(new Request("https://app.example/api/zero/authorize", { method: "POST", headers: { Authorization: token },
     body: JSON.stringify({ resources: kinds.map((kind) => ({ kind, id: resources[0].id })) }) }));
   expect(response.status).toBe(200);
 });
 
 /** The bridge admits only the kinds a Zero query still names, so a moved kind is no longer forwarded. */
-it.each(["task", "trial"])("refuses the %s kind, which Zero reads from stored keys", async (kind) => {
+it.each(["task", "trial", "analyze_board"])("refuses the %s kind, which Zero reads from stored keys", async (kind) => {
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   const response = await POST(new Request("https://app.example/api/zero/authorize", { method: "POST", headers: { Authorization: token },

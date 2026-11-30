@@ -55,6 +55,10 @@ const analysisFiles = table('analysisFiles').from('analysis_files').columns({
 const analyzeBoardParts = table('analyzeBoardParts').from('analyze_board_parts').columns({
   boardId: string().from('board_id'), part: string(), digest: string(), content: json().from('value'),
 }).primaryKey('boardId', 'part');
+// The keys a stored board is read through: every account, operators, or the one account it is calculated for (`board_keys.py`).
+const analyzeBoardKeys = table('analyzeBoardKeys').from('analyze_board_keys').columns({
+  boardId: string().from('board_id'), key: string(),
+}).primaryKey('boardId', 'key');
 // Named columns only: a board shows no user id, no join key, no group and no setup document.
 const campaigns = table('campaigns').columns({
   campaignId: string().from('campaign_id'), datasetId: string().from('dataset_id').optional(),
@@ -130,6 +134,9 @@ const trialDisplayRelations = relationships(trialDisplay, /** A trial's display 
 const taskDisplayRelations = relationships(taskDisplay, /** A task's display row is read through its task's keys. */ ({many}) => ({
   keys: many({sourceField: ['taskId'], destField: ['taskId'], destSchema: taskKeys}),
 }));
+const analyzeBoardPartRelations = relationships(analyzeBoardParts, /** A board's parts are read through its board's keys. */ ({many}) => ({
+  keys: many({sourceField: ['boardId'], destField: ['boardId'], destSchema: analyzeBoardKeys}),
+}));
 const runListRelations = relationships(runList, /** A run's keys: the `runListKeys` rows that share its job id. */ ({many}) => ({
   keys: many({sourceField: ['jobId'], destField: ['jobId'], destSchema: runListKeys}),
   preferenceParts: many({sourceField: ['jobId'], destField: ['jobId'], destSchema: runListParts}),
@@ -147,11 +154,11 @@ const runGroupReviewEventRelations = relationships(runGroupReviewEvents, /** A r
   keys: many({sourceField: ['groupId'], destField: ['groupId'], destSchema: runGroupKeys}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, taskDisplay, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analysisFiles, analyzeBoardParts, campaigns, campaignTasks, improvementIssues, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
-  relationships: [taskDisplayRelations, trialDisplayRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations]});
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, taskDisplay, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analysisFiles, analyzeBoardParts, analyzeBoardKeys, campaigns, campaignTasks, improvementIssues, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
+  relationships: [taskDisplayRelations, trialDisplayRelations, analyzeBoardPartRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations]});
 export type Schema = typeof schema;
 /** `keys` is the viewer's stored permission list (`users.permissions`); the `allowed` lists are the permission endpoint's answer. */
-export type SyncContext = {userId: string; keys?: string[]; allowedIssues?: string[]; allowedLeaderboardPages?: string[]; allowedEvidence?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedBoards?: string[]; allowedCampaigns?: string[]};
+export type SyncContext = {userId: string; keys?: string[]; allowedIssues?: string[]; allowedLeaderboardPages?: string[]; allowedEvidence?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedCampaigns?: string[]};
 export const zql = createBuilder(schema);
 
 declare module '@rocicorp/zero' {

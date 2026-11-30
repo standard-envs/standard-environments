@@ -493,6 +493,8 @@ with no stored row or a row of another shape. In that ask's commit and under the
 rewrite lock it makes every trial's stored keys the rule's (`trial_keys`, 2026-11-29;
 `store_trial_keys`, one statement that writes only rows that differ), so a start whose key
 write fails commits no ask, and each pass does the same for the trials of the runs it stores.
+The same start commit makes every stored Analyze board's keys the rule's (`store_board_keys`,
+2026-11-30), and a pass does so for each board covering a trial whose keys it changed.
 That ask and every pass, one with no asks too,
 record the build in `run_list_state` once no listed run is stale (`record_built_shape`), and
 REST's run lists check it before they read the rows. After a pass it waits for the next ask, and asks

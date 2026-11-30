@@ -160,6 +160,15 @@ class AnalyzeBoardPart(Base):
     changes: Mapped[Any | None] = mapped_column(JSONB)
 
 
+class AnalyzeBoardKey(Base):
+    """One key a stored board carries: every account, operators, or the one account it
+    is calculated for; an account reads its parts when its stored list holds one."""
+
+    __tablename__ = "analyze_board_keys"
+    board_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+
+
 class AnalyzeBoardConfig(Base):
     """One configuration (or model group) of a stored board: the digests it admits and
     its own round state. Rows go with the board row, by the trigger that drops parts."""
