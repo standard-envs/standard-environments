@@ -3579,6 +3579,8 @@ class SamplingFieldRead(BaseModel):
 
 
 class EndpointModelRead(BaseModel):
+    """One model of a self-hosted endpoint as the settings read returns it."""
+
     model_id: str
     display_name: str
     #: The slash-free gateway alias; also the run-surface provider model id.
@@ -3593,8 +3595,8 @@ class EndpointModelRead(BaseModel):
     context_length: int | None
     loaded: bool | None
     model_format: str | None
-    #: The quantization runs are pinned to: probed when the server said, else
-    #: the owner's declaration.
+    #: The build runs are pinned to: probed, else the owner's declaration, which after
+    #: a rejected report is the override; clearing it brings the mark back.
     quantization: str | None
     declared_quantization: str | None = None
     quantization_source: Literal["probed", "declared"] | None = None

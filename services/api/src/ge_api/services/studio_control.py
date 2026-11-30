@@ -430,7 +430,7 @@ def verify_loaded_settings(
     # by the principal's call. KV cache and speculative modes are picked from fixed
     # choices, and the run records the values Studio reports, so a round is never
     # mislabelled by them; refusing the load for them adds a gate for an edge case.
-    expected = {
+    expected: dict[str, tuple[object, object]] = {
         "model": (model_id, live.active_model),
         "context length": (options.context_length, live.context_length),
         "lanes": (options.lanes, live.parallel_slots),

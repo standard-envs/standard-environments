@@ -1,0 +1,112 @@
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-2994-followup"
+  at: "2026-11-29T15:52:35.859038Z"
+  kind: reread
+  status: pass
+  method: "Read the rejected-build and judge-admission passages against self_hosted_probe.py (parse_openai_models, _enrich_llama_cpp), services/endpoints.py (refresh_endpoint, judge_admission_refusal); not read: the rest of the note."
+  details: "Late round-four findings: a folder-only build clears no stored rejection, a rejected ftype is hashed whole, a kind change drops the stored format, and an unknown build is refused before an uncertified judge."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-2994-followup"
+  at: "2026-11-29T16:00:25.083894Z"
+  kind: reread
+  status: pass
+  method: "Read the rejected-build and judge-admission passages against self_hosted_probe.py (parse_openai_models, _enrich_llama_cpp) and services/endpoints.py (refresh_endpoint, judge_admission_refusal); not read: the rest of the note."
+  details: "Late round-four findings: a folder-only build clears no stored rejection, a rejected ftype is hashed whole, a kind change with a rejected GGUF build drops the stored format, and an unknown build is refused before an uncertified judge."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-2994-followup"
+  at: "2026-11-29T16:09:42.055423Z"
+  kind: reread
+  status: pass
+  method: "Read the kind-change and rejected-build passages against services/endpoints.py (refresh_endpoint kind_changed, DETECTOR_FALLBACK_KINDS, disappeared-model loop); not read: the rest of the note."
+  details: "A move between llama.cpp and openai_compatible is the detector falling back, so it resets neither the mark, the digest nor the format; a real server swap resets all three."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-2994-followup"
+  at: "2026-11-29T16:18:49.129733Z"
+  kind: reread
+  status: pass
+  method: "Read the kind-change passage and the lock re-read against services/endpoints.py (_lock refresh list, refresh_endpoint); not read: the rest of the note."
+  details: "Public refreshes re-read server_kind under the lock, so a refresh that waited compares against the committed kind."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-2994-followup"
+  at: "2026-11-29T16:35:08.389528Z"
+  kind: reread
+  status: pass
+  method: "Read the kind-change, rejected-build and Studio-merge passages against services/endpoints.py (kind_changed, disappeared loop, certificate predicate), db/tables/endpoints.py (build_refused, served_facts) and adapters/studio_control.py (status); not read: the rest of the note."
+  details: "Any generic read is a detector fallback, not a kind change; the disappeared loop drops the format too; the Studio status keeps the raw build; a mark on a known non-GGUF model refuses and voids nothing."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-29T16:45:51.344960Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for settings-credentials, rejected build, quantization and self-hosted; the note describes how guides are authored and bound (it names only the expiry paragraph), not the rejected-build paragraph whose wording changed. Not read otherwise."
+  details: "One sentence of the settings-credentials rejected-build paragraph changed (a generic read of any server is a detector fallback, not another server kind); the authoring and binding rules this note states are unchanged."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-29T16:45:52.342318Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for EndpointModelRead, quantization, declaration, rejected build and self-hosted; no match. Not read otherwise."
+  details: "Named only because schemas.py changed; the schemas.py change is a class docstring on EndpointModelRead and a reworded comment on its quantization field (a declaration after a rejected report is the override); no API field, type or route changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-29T16:45:53.398583Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for EndpointModelRead, quantization, declaration and rejected build; its quantization passages (explicit quantization verified before launch, model_quantization frozen on the route) do not describe the declaration contract or the endpoint read. Not read otherwise."
+  details: "Named only because schemas.py changed; the schemas.py change is a class docstring on EndpointModelRead and a reworded comment on its quantization field (a declaration after a rejected report is the override); no API field, type or route changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-29T16:45:54.587421Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for EndpointModelRead, quantization, rejected build and settings-credentials; its one guide mention is the expiry paragraph, and none names the endpoint read. Not read otherwise."
+  details: "Named only because schemas.py changed; the schemas.py change is a class docstring on EndpointModelRead and a reworded comment on its quantization field (a declaration after a rejected report is the override); no API field, type or route changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-29T16:45:55.595740Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for EndpointModelRead, quantization, declaration and rejected build; its quantization mentions are run-detail display fields, not the endpoint read or declaration contract. Not read otherwise."
+  details: "Named only because schemas.py changed; the schemas.py change is a class docstring on EndpointModelRead and a reworded comment on its quantization field (a declaration after a rejected report is the override); no API field, type or route changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-29T16:45:56.592781Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for EndpointModelRead, quantization, declaration and rejected build; its one quantization mention is a display-safe projected field, not the endpoint read. Not read otherwise."
+  details: "Named only because schemas.py changed; the schemas.py change is a class docstring on EndpointModelRead and a reworded comment on its quantization field (a declaration after a rejected report is the override); no API field, type or route changed."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-29T17:08:04.636641Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for summary, quantization, settings/endpoints and declare; the note describes the inventory's row shape (method, path, tag, summary, kind, callers) and how it is generated, which this diff does not change. Not read otherwise."
+  details: "The inventory was regenerated because one row's summary changed (the PATCH declare route now reads 'Declare a model's quantization: the override after a rejected report'); the row shape, generator and check this note describes are unchanged."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-2994-followup"
+  at: "2026-11-29T17:32:13.063727Z"
+  kind: reread
+  status: pass
+  method: "Read the kind-change passage against services/endpoints.py (kind_changed, confirmed_server_kind, _lock, update_endpoint route edit) and the migration; not read: the rest of the note."
+  details: "A kind change is judged against the last confirmed (identified) kind, so a generic fallback between llama.cpp and Studio no longer lets Studio inherit the mark."
+- note: "okf/research/local-model-server-facts.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-30T16:56:21.796516Z"
+  kind: reread
+  status: pass
+  method: "Read the llama.cpp route table and the build passage (the probe may recover the build from the model path's parent folder and discards the full path) against self_hosted_probe.py parse_openai_models and _enrich_llama_cpp; not read: the Studio, LM Studio, Ollama and vLLM sections."
+  details: "The probe now flags a build that came only from the /props folder name and digests the whole rejected ftype text; the observed facts this note records are unchanged."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-30T17:02:07.800401Z"
+  kind: reread
+  status: pass
+  method: "Read the kind-change passage against services/endpoints.py refresh_endpoint (the probed-model build and the unlisted-model branch under kind_changed); not read: the rest of the note."
+  details: "A kind change now also drops the build the earlier server stated, on listed and unlisted models, so the owner's declaration stands until the new server states one."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-30T17:43:47.073149Z"
+  kind: reread
+  status: pass
+  method: "Read the route-edit sentence against services/endpoints.py update_endpoint (the reprobe block); not read: the rest of the note."
+  details: "A route edit now also drops each model's stored format and build, keeping the owner's declaration, since the next refresh cannot see a swap once confirmed_server_kind is cleared."

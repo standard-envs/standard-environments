@@ -13,6 +13,10 @@ depends_on = None
 
 def upgrade() -> None:
     """Add the marker, false for every stored model, and the empty digest."""
+    # Review (PR 2994), shown invalid: old rows can't tell a rejected report from a
+    # silent one (the rejected text was never stored), so marking every declared
+    # NULL-quantization row would refuse valid silent-server declarations; a refresh
+    # records the real digest.
     op.add_column(
         "endpoint_models",
         sa.Column(

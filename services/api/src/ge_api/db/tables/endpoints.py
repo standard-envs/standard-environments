@@ -42,6 +42,26 @@ def _effective_quantization(
     return None if unrecognized else observed or declared
 
 
+# Formats a probe or model id can name that are never GGUF builds.
+NON_GGUF_FORMATS = ("mlx", "safetensors")
+
+
+def gguf_format(model: EndpointModel) -> bool | None:
+    """The probed format decides; the model id is only a hint when it is absent.
+    True for GGUF, False for a known other format, None when nothing says."""
+    fmt = (model.model_format or "").casefold()
+    if fmt == "gguf":
+        return True
+    if fmt in NON_GGUF_FORMATS:
+        return False
+    name = model.model_id.casefold()
+    if "gguf" in name:
+        return True
+    if any(hint in name for hint in NON_GGUF_FORMATS):
+        return False
+    return None
+
+
 class ModelEndpoint(Base):
     """One self-hosted server belonging to one user."""
 
@@ -82,6 +102,10 @@ class ModelEndpoint(Base):
     )
     #: Detected by the probe; NULL until the first successful probe.
     server_kind: Mapped[ServerKind | None] = mapped_column(
+        pg_enum(ServerKind, "server_kind")
+    )
+    #: The last kind a detector positively identified (never `openai_compatible`).
+    confirmed_server_kind: Mapped[ServerKind | None] = mapped_column(
         pg_enum(ServerKind, "server_kind")
     )
     public_url: Mapped[str | None] = mapped_column(sa.Text)
@@ -255,7 +279,7 @@ class EndpointModel(Base):
     )
     #: SHA-256 of the rejected text, so a declaration made over it survives its repeat.
     rejected_quantization_digest: Mapped[str | None] = mapped_column(sa.Text)
-    #: Typed by the owner when the server advertises none; a probe still wins.
+    #: Typed by the owner; a probe wins, but after a rejected report this overrides.
     declared_quantization: Mapped[str | None] = mapped_column(sa.Text)
     #: The owner's sampling, sent by the deployment when a request has none;
     #: one column per `SAMPLING_FIELDS` row, read whole through `sampling`.
@@ -303,6 +327,11 @@ class EndpointModel(Base):
         )
 
     @property
+    def build_refused(self) -> bool:
+        """A rejected build binds the model unless it is known to be another format."""
+        return self.quantization_unrecognized and gguf_format(self) is not False
+
+    @property
     def sampling(self) -> SamplingValues | None:
         """The owner's set values; None when every field uses the server default."""
         return read_sampling(self, "sampling_")
@@ -336,6 +365,7 @@ class EndpointModel(Base):
             live,
             model_id=self.model_id,
             declared_quantization=self.declared_quantization,
+            non_gguf=gguf_format(self) is False,
         )
         for fact in fields(before):
             if fact.name in updates:
@@ -393,6 +423,7 @@ class StudioLaneFacts:
         *,
         model_id: str,
         declared_quantization: str | None,
+        non_gguf: bool,
     ) -> dict[str, Any]:
         """Preserve absent facts and invalidate a certificate on served-fact drift."""
         updates: dict[str, Any] = {"loaded": model_id == live.active_model}
@@ -429,21 +460,23 @@ class StudioLaneFacts:
             updates[fact.name] = value
         merged = replace(self, **updates)
         if self.judge_certified_at is not None and self.served_facts(
-            declared_quantization
-        ) != merged.served_facts(declared_quantization):
+            declared_quantization, non_gguf
+        ) != merged.served_facts(declared_quantization, non_gguf):
             updates.update(
                 judge_certified_at=None,
                 judge_certification_reason="the served model changed; certify again",
             )
         return updates
 
-    def served_facts(self, declared_quantization: str | None) -> tuple[object, ...]:
-        """Context, effective build and refusal mark define certification, not slots."""
+    def served_facts(
+        self, declared_quantization: str | None, non_gguf: bool
+    ) -> tuple[object, ...]:
+        """Context, effective build and refusal define certification, not slots."""
         return (
             self.context_length,
             self.training_context_length,
             _effective_quantization(
                 self.quantization, declared_quantization, self.quantization_unrecognized
             ),
-            self.quantization_unrecognized,
+            self.quantization_unrecognized and not non_gguf,
         )

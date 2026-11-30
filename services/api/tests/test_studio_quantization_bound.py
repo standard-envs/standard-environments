@@ -1,12 +1,16 @@
 """A Studio status gives the build as free text; only the reviewed vocabulary stays."""
 
+import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
 
 from ge_api.db.tables import EndpointModel
+from ge_core.adapters.self_hosted_probe import HttpResponse, ProbeTarget
 from ge_core.adapters.studio_control import StudioStatus
+from ge_core.adapters.studio_control import status as studio_status
 
 MODEL = "unsloth/Qwen3.8-Flash-Next-GGUF"
 
@@ -185,3 +189,45 @@ def test_a_mark_flip_on_an_unknown_build_voids_the_certificate() -> None:
 
     assert row.quantization_unrecognized is True
     assert row.judge_certified_at is None
+
+
+class _StatusServer:
+    """A transport answering every request with one Studio status body."""
+
+    def __init__(self, body: dict) -> None:
+        """Hold the body to serve."""
+        self.body = json.dumps(body).encode()
+
+    async def request(self, method, url, **kwargs) -> HttpResponse:
+        """Answer the status call."""
+        return HttpResponse(200, self.body)
+
+
+async def test_a_non_string_live_build_reads_as_rejected_as_in_the_probe() -> None:
+    """The worker's status read keeps a truthy non-string `gguf_variant` as stated, so
+    it marks the row and voids the certificate, as the API probe does."""
+    row = _row("Q4_K_M")
+    row.judge_certified_at = datetime.now(UTC)
+    target = ProbeTarget("http://10.0.0.9:8888", "10.0.0.9")
+    body = {"model_identifier": MODEL, "is_gguf": True, "gguf_variant": 7}
+
+    live = await studio_status(_StatusServer(body), target)
+    row.apply_studio_lane_status(live)
+
+    assert row.quantization_unrecognized is True
+    assert row.judge_certified_at is None
+
+
+def test_a_rejected_build_on_a_known_non_gguf_model_keeps_its_certificate() -> None:
+    """A rejected report never refuses an mlx model, so it does not void its
+    certificate either, as on the API refresh."""
+    row = _row(None)
+    row.model_id = "lmstudio-community/Qwen3.8-27B-MLX-4bit"
+    row.judge_certified_at = datetime.now(UTC)
+    live = _status("4bit")
+    live = replace(live, active_model=row.model_id)
+
+    row.apply_studio_lane_status(live)
+
+    assert row.quantization_unrecognized is True
+    assert row.judge_certified_at is not None
