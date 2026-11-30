@@ -9,7 +9,8 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from test_analyze_board import _scored
+from test_analyze_board import _copied, _metric_rows, _rebuilt, _scored
+from test_analyze_board_marks import _statements
 from test_analyze_board_public import _board, _dataset, _group, _round
 from test_analyze_judge_row_lock_order import _scene
 from test_custom_benchmark_delete_api import _confirm, _preview, _seeded
@@ -22,11 +23,13 @@ from ge_api.db.tables import (
     AnalyzeBoardKey,
     AnalyzeDatasetJudgeStats,
     AnalyzeGroupStats,
+    AnalyzeJudgeStats,
     CustomBenchmark,
     RunListAsk,
     StoredDatasetRounds,
     TaskShare,
     Trial,
+    TrialMetricValue,
     User,
 )
 from ge_api.services import analyze_stats, benchmark_deletion
@@ -112,8 +115,8 @@ async def test_a_benchmark_board_is_built_holding_its_owners_key_alone(
 async def test_a_dataset_board_is_built_holding_each_audience_the_rule_serves(
     session, users
 ) -> None:
-    """A public group's board and the judge pairing hold the signed-in and operator
-    keys; a custom group's holds its creator's key alone."""
+    """A public group's board holds the signed-in and operator keys; a custom group's
+    holds its creator's key alone."""
     dataset, members, _families = await _dataset(session)
     public = await _group(session, dataset, members)
     custom = await _group(session, dataset, members, kind="custom", creator=ADMIN)
@@ -122,9 +125,6 @@ async def test_a_dataset_board_is_built_holding_each_audience_the_rule_serves(
     open_board = (await _board(session, dataset, public)).board_id
     own_board = (await _board(session, dataset, custom)).board_id
     ids = [open_board, own_board]
-    judge = await session.get(AnalyzeDatasetJudgeStats, dataset)
-    if judge is not None:
-        ids.append(judge.board_id)
 
     written = await _written(session, ids)
     assert {(open_board, SIGNED_IN_KEY), (open_board, EVIDENCE_KEY)} <= written
@@ -594,3 +594,102 @@ async def test_a_write_lists_its_boards_once_a_build_storing_one_has_committed(
         boards = set(await check.scalars(keys._benchmark_boards(benchmark_id)))
         assert boards
         assert await _written(check, boards) == set()
+
+
+@pytest.mark.parametrize(
+    "write",
+    [
+        "store_board_keys",
+        "store_covering_board_keys",
+        "store_job_board_keys",
+        "store_benchmark_board_keys",
+        "store_account_board_keys",
+    ],
+)
+async def test_a_key_write_takes_the_key_lock_once(session, users, write) -> None:
+    """The lock is held to the commit, so each entry point sends its statement once,
+    however many of the others it is built from."""
+    benchmark, _tasks, _group_row = await _scored(session)
+    boards = await _benchmark_boards(session, benchmark)
+    covered = (await session.execute(sa.select(Trial.trial_id, Trial.job_id))).all()
+    named = {
+        "store_board_keys": boards,
+        "store_covering_board_keys": {trial for trial, _job in covered},
+        "store_job_board_keys": {job for _trial, job in covered},
+        "store_benchmark_board_keys": benchmark.benchmark_id,
+        "store_account_board_keys": OWNER,
+    }
+    await session.execute(sa.delete(AnalyzeBoardKey))
+
+    with _statements(session) as seen:
+        await getattr(keys, write)(session, named[write])
+
+    assert sum("pg_advisory_xact_lock" in statement for statement in seen) == 1
+    assert await _written(session, boards) == {(b, f"user:{OWNER}") for b in boards}
+
+
+async def test_a_benchmarks_judge_board_holds_its_owners_key_until_a_trial_narrows(
+    session, users
+) -> None:
+    """Two graders of one case pair into the benchmark's judge board, which holds its
+    owner's key alone; the pass that narrows a covered trial takes the key."""
+    benchmark, tasks, _group_row = await _scored(session)
+    await drain_score_queue(session)
+    tasks[0].case_key = tasks[1].case_key = "case-1"
+    for model, (first, second) in (("model-a", (0.9, 0.8)), ("model-b", (0.2, 0.3))):
+        recall, review, _ = await _metric_rows(session, model, "input_tokens")
+        session.add(_copied(recall, "reward:recall", first))
+        session.add(_copied(review, "reward:review", second))
+    await session.flush()
+    await _rebuilt(session, benchmark)
+    factory = worker_sessions(session)
+    judge = await session.get(AnalyzeJudgeStats, benchmark.benchmark_id)
+    assert judge is not None and judge.trial_ids
+    await drain_queued(factory)
+    await stored.drain_run_asks(factory)
+    assert await _written(session, [judge.board_id]) == {
+        (judge.board_id, f"user:{OWNER}")
+    }
+
+    # The owner would now read this member aliased, so the rule serves it no board.
+    tasks[0].contributor_id, tasks[0].visibility = STRANGER, TaskVisibility.PRIVATE
+    await session.flush()
+    await stored.drain_run_asks(factory)
+
+    assert await _written(session, [judge.board_id]) == set()
+
+
+async def test_a_datasets_judge_board_holds_both_audience_keys_until_a_trial_narrows(
+    session, users
+) -> None:
+    """Two graders of one case pair into the dataset's judge board, which holds the
+    signed-in and operator keys; the pass that narrows a covered trial rewrites them."""
+    dataset, members, _families = await _dataset(session)
+    public = await _group(session, dataset, members)
+    members[0].case_key = members[1].case_key = "case-1"
+    trials = await _round(session, members)
+    await drain_score_queue(session)
+    for (trial, _job), grader in zip(trials, ("recall", "review"), strict=True):
+        [row, *_] = await session.scalars(
+            sa.select(TrialMetricValue).where(TrialMetricValue.trial_id == trial)
+        )
+        session.add(_copied(row, f"reward:{grader}", 0.5))
+    await session.flush()
+    factory = worker_sessions(session)
+    await analyze_stats.mark_dataset_boards(session, dataset, {public})
+    await analyze_stats.rebuild_dataset(factory, dataset)
+    judge = await session.get(AnalyzeDatasetJudgeStats, dataset)
+    assert judge is not None and judge.trial_ids
+    await drain_queued(factory)
+    await stored.drain_run_asks(factory)
+    assert await _written(session, [judge.board_id]) == {
+        (judge.board_id, SIGNED_IN_KEY),
+        (judge.board_id, EVIDENCE_KEY),
+    }
+
+    # A contributor would now read this member aliased; an operator reads it whole.
+    members[0].contributor_id, members[0].visibility = STRANGER, TaskVisibility.PRIVATE
+    await session.flush()
+    await stored.drain_run_asks(factory)
+
+    assert await _written(session, [judge.board_id]) == {(judge.board_id, EVIDENCE_KEY)}

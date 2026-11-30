@@ -108,8 +108,9 @@ async def board_keys(
         for (user_id, role), boards in own.items()
     ]
     # Review finding (one rule call per owner, in turn, under the start pass's lock)
-    # stands: production's 27 boards took 1.7 to 2.3 s for every reader on 2026-11-30,
-    # once a worker start, and no slower pass has been measured to batch against.
+    # stands: the whole pass over production's 27 boards, every reader's call together,
+    # took 1.7 to 2.3 s on 2026-11-30, once a worker start, and no slower pass has
+    # been measured to batch against.
     return {
         (board_id, key)
         for principal, key, boards in readers
@@ -117,20 +118,12 @@ async def board_keys(
     }
 
 
-async def store_board_keys(
-    session: AsyncSession, board_ids: Collection[UUID] | None = None
-) -> None:
-    """Make the stored keys of *board_ids*, every stored board's when None, the rule's,
-    writing only the rows that differ, so Zero sees no write for a key that stays."""
-    paired = (AnalyzeBoardKey.board_id, AnalyzeBoardKey.key)
-    await lock_board_keys(session)
-    if board_ids is None:
-        every = sa.union(
-            sa.select(AnalyzeBoardPart.board_id), sa.select(AnalyzeBoardKey.board_id)
-        )
-        board_ids = set(await session.scalars(every))
+async def _store(session: AsyncSession, board_ids: Collection[UUID]) -> None:
+    """Make the stored keys of *board_ids* the rule's, writing only the rows that
+    differ, so Zero sees no write for a key that stays; the caller holds the lock."""
     if not board_ids:
         return
+    paired = (AnalyzeBoardKey.board_id, AnalyzeBoardKey.key)
     named = AnalyzeBoardKey.board_id == sa.any_(uuid_array(list(board_ids)))
     held = {
         (board_id, key)
@@ -151,6 +144,33 @@ async def store_board_keys(
         )
 
 
+async def store_board_keys(
+    session: AsyncSession, board_ids: Collection[UUID] | None = None
+) -> None:
+    """Make the stored keys of *board_ids*, every stored board's when None, the rule's,
+    under the key lock."""
+    await lock_board_keys(session)
+    if board_ids is None:
+        every = sa.union(
+            sa.select(AnalyzeBoardPart.board_id), sa.select(AnalyzeBoardKey.board_id)
+        )
+        board_ids = set(await session.scalars(every))
+    await _store(session, board_ids)
+
+
+async def _covering(session: AsyncSession, trial_ids: Collection[UUID]) -> set[UUID]:
+    """The stored boards covering one of *trial_ids*, from every registry table; the
+    caller holds the key lock."""
+    moved = uuid_array(list(trial_ids))
+    covering = sa.union(
+        *(
+            sa.select(table.board_id).where(table.trial_ids.overlap(moved))
+            for table in _BOARDS
+        )
+    )
+    return set(await session.scalars(covering))
+
+
 async def store_covering_board_keys(
     session: AsyncSession, trial_ids: Collection[UUID]
 ) -> None:
@@ -161,14 +181,7 @@ async def store_covering_board_keys(
     # Locked before the boards are listed: a build still storing one holds the lock,
     # and its board is read here once that build has committed.
     await lock_board_keys(session)
-    moved = uuid_array(list(trial_ids))
-    covering = sa.union(
-        *(
-            sa.select(table.board_id).where(table.trial_ids.overlap(moved))
-            for table in _BOARDS
-        )
-    )
-    await store_board_keys(session, set(await session.scalars(covering)))
+    await _store(session, await _covering(session, trial_ids))
 
 
 def _benchmark_boards(benchmark_id: UUID) -> sa.CompoundSelect:
@@ -197,7 +210,7 @@ async def store_benchmark_board_keys(session: AsyncSession, benchmark_id: UUID) 
     has committed its start: a write that read the rule before may land a key after."""
     await lock_board_keys(session)
     boards = await session.scalars(_benchmark_boards(benchmark_id))
-    await store_board_keys(session, set(boards))
+    await _store(session, set(boards))
 
 
 async def store_account_board_keys(session: AsyncSession, user_id: str) -> None:
@@ -206,7 +219,7 @@ async def store_account_board_keys(session: AsyncSession, user_id: str) -> None:
     await lock_board_keys(session)
     accounts = _accounts()
     boards = sa.select(accounts.c.board_id).where(accounts.c.user_id == user_id)
-    await store_board_keys(session, set(await session.scalars(boards)))
+    await _store(session, set(await session.scalars(boards)))
 
 
 async def store_job_board_keys(
@@ -217,4 +230,4 @@ async def store_job_board_keys(
     trials = sa.select(Trial.trial_id).where(
         Trial.job_id == sa.any_(uuid_array(list(job_ids)))
     )
-    await store_covering_board_keys(session, set(await session.scalars(trials)))
+    await _store(session, await _covering(session, set(await session.scalars(trials))))
