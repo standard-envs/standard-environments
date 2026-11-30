@@ -7,11 +7,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from test_custom_benchmark_rounds_api import STRANGER, _trial
+from test_custom_benchmark_rounds_api import STRANGER, _digest, _trial
 from test_run_audience_keys import VIEWERS
 from test_run_list_rows import _migration
 from test_run_totals import _project, _public_family
@@ -24,6 +24,7 @@ from ge_api.db.tables import (
     RunListKey,
     RunListPart,
     RunListRow,
+    Task,
     TrialOutcome,
 )
 from ge_api.services import run_list_rows as stored
@@ -31,6 +32,7 @@ from ge_api.services.leaderboard_scoring import binary_pass_at_k
 from ge_api.services.run_list_reads import graded_runs_by_tasks
 from ge_api.services.run_totals import task_run_totals
 from ge_api.services.run_visibility import viewer_run_keys
+from ge_core.models.task import TaskVisibility
 from ge_core.ports.runner import RunStatus
 
 #: The viewers whose pages are compared: the run owner and a stranger.
@@ -42,8 +44,8 @@ OUTCOME_MIGRATION = (
 
 
 async def _stored_family(session, principal, task) -> list[tuple[RunListRow, dict]]:
-    """Each stored row of *task*'s family the viewer reads, with its trial outcomes
-    merged from the row and the parts the viewer's keys unlock, grades unioned."""
+    """Each stored row of *task*'s family the viewer reads, its outcomes merged from the
+    row and unlocked parts: grades unioned, a grades-only entry adding to no trial."""
     every = list(await session.scalars(sa.select(JobSubmission.job_id)))
     await stored.store_runs(session, every)
     keys = list(await viewer_run_keys(session, principal))
@@ -77,11 +79,16 @@ async def _stored_family(session, principal, task) -> list[tuple[RunListRow, dic
         ]
         for body in bodies:
             for trial_id, entry in body.items():
-                seen = outcomes.get(trial_id, {}).get("grades", [])
+                seen = outcomes.get(trial_id, {})
                 outcomes[trial_id] = {
+                    **seen,
                     **entry,
-                    "grades": sorted(set(seen) | set(entry["grades"])),
+                    "grades": sorted(
+                        set(seen.get("grades", [])) | set(entry["grades"])
+                    ),
                 }
+        # A grades-only entry adds to a trial another key opened, and opens none itself.
+        outcomes = {t: entry for t, entry in outcomes.items() if "eligible" in entry}
         merged.append((row, outcomes))
     return merged
 
@@ -238,6 +245,108 @@ async def test_regrades_and_another_judge_count_as_grades(session, users):
     await _assert_rest_parity(session, task)
 
 
+async def test_a_grade_read_by_a_key_the_trial_lacks_counts_for_its_reader(
+    session, users
+):
+    """On a private task, the benchmark owner reads a stranger's trial by the share and
+    their own owner-only regrade of it by their own key: REST counts both grades."""
+    task, group = await _public_family(session)
+    task.visibility = TaskVisibility.PRIVATE
+    _job, original = await _trial(
+        session, group, task, reward=0.2, submitted_by=STRANGER
+    )
+    regrade, grade = await _regrade(
+        session,
+        group,
+        task,
+        original,
+        reward=0.5,
+        status=RunStatus.SUCCEEDED,
+        at=datetime.now(UTC),
+    )
+    regrade.harbor_job_config = {"owner_only": True}
+    grade.owner_only = True
+    await session.flush()
+    await _project(session, task)
+
+    await _assert_rest_parity(session, task)
+
+
+async def test_a_grade_whose_job_is_gone_is_stored_beside_a_listed_regrade(
+    session, users
+):
+    """A grade trial whose job was deleted (`trials.job_id` is SET NULL) stores beside
+    another regrade that the pass does not list, instead of failing the batch."""
+    task, group = await _public_family(session)
+    job, original = await _trial(session, group, task, reward=0.2)
+    now = datetime.now(UTC)
+    _gone_job, gone = await _regrade(
+        session, group, task, original, reward=0.5, status=RunStatus.SUCCEEDED, at=now
+    )
+    await _regrade(
+        session,
+        group,
+        task,
+        original,
+        reward=0.9,
+        status=RunStatus.SUCCEEDED,
+        at=now + timedelta(minutes=1),
+    )
+    await _project(session, task)
+    gone.job_id = None
+    await session.flush()
+
+    await stored.store_runs(session, [job.job_id])
+
+    stored_row = await session.get(RunListRow, job.job_id)
+    assert stored_row is not None
+    assert str(original.trial_id) in stored_row.row["trial_outcomes"]
+
+
+async def test_a_runs_outcome_parts_do_not_depend_on_its_batch(session, users):
+    """A run's outcome parts are the same whether its regrade on a newer private task
+    version, a share answered live, is stored in the same batch or in another."""
+    task, group = await _public_family(session)
+    job, original = await _trial(session, group, task, reward=0.2)
+    newer = Task(
+        org=task.org,
+        name=task.name,
+        version=2,
+        digest=_digest(f"task-{uuid4()}"),
+        archive_digest=_digest(f"archive-{uuid4()}"),
+        contributor_id=task.contributor_id,
+        title=task.title,
+        visibility=TaskVisibility.PRIVATE,
+    )
+    session.add(newer)
+    await session.flush()
+    regrade, _grade = await _regrade(
+        session,
+        group,
+        newer,
+        original,
+        reward=0.5,
+        status=RunStatus.SUCCEEDED,
+        at=datetime.now(UTC),
+    )
+    await _project(session, task)
+
+    async def outcome_parts(batch) -> dict[str, Any]:
+        """The original run's outcome parts by key once *batch* is stored."""
+        for table in (RunListPart, RunListKey, RunListRow):
+            await session.execute(sa.delete(table))
+        await stored.store_runs(session, batch)
+        parts = await session.scalars(
+            sa.select(RunListPart).where(
+                RunListPart.job_id == job.job_id, RunListPart.has_outcomes
+            )
+        )
+        return {part.key: part.outcomes for part in parts}
+
+    alone = await outcome_parts([job.job_id])
+    assert alone == await outcome_parts([job.job_id, regrade.job_id])
+
+
 async def test_a_run_with_no_job_task_adds_nothing(session, users):
     """An imported run with no job task is never totalled, stored or live."""
     task, group = await _public_family(session)
@@ -260,6 +369,18 @@ async def test_rest_reads_of_a_stored_row_carry_no_trial_outcomes(session, users
 
     assert "trial_outcomes" not in assembled
     assert assembled["trial_rewards"] == {"b": 1.0}
+
+
+def test_an_outcome_only_part_opens_no_shared_overlay() -> None:
+    """A part that holds only trial outcomes (a grading job's share key) is no share of
+    the run: a later part's `_shared` fields stay off the REST read."""
+    row = {"trial_rewards": {}, "best_reward": 0.2}
+    outcomes_only = {"trial_outcomes": {"t": {"grades": ["g"]}}}
+    own = {"redacted": True, "_shared": {"best_reward": 0.9}}
+
+    assembled = stored.assemble_run(row, [outcomes_only, own])
+
+    assert assembled["best_reward"] == 0.2
 
 
 @pytest.mark.parametrize("column", ["solved", "eligible", "display_reward"])

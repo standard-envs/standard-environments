@@ -713,13 +713,14 @@ def _shares(job_id: UUID | None, keys: Mapping[UUID, set[str]], live: bool) -> s
 
 
 def assemble_run(row: Mapping[str, Any], bodies: Iterable[Mapping[str, Any]]) -> dict:
-    """A stored *row* with the *bodies* of the parts its viewer unlocked laid over it:
-    each part's trial rewards added, the trial outcomes Zero folds left out, every
-    other field replaced."""
+    """A stored *row* with its viewer's part *bodies* over it: rewards added, outcomes
+    (Zero's alone) left out, an outcome-only part skipped, any other field replaced."""
     read = {name: value for name, value in row.items() if name != "trial_outcomes"}
     rewards = dict(read["trial_rewards"])
     shared = False
     for body in bodies:
+        if body.keys() <= {"trial_outcomes"}:
+            continue
         rewards.update(body.get("trial_rewards", {}))
         read.update(
             {
@@ -828,7 +829,11 @@ async def calculate_runs(
     outcomes, grade_facts = await _trial_outcomes(
         session, [fact.trial_id for fact in trials]
     )
-    grading_jobs = {fact.job_id for fact in grade_facts if fact.job_id not in keys}
+    grading_jobs = {
+        fact.job_id
+        for fact in grade_facts
+        if fact.job_id is not None and fact.job_id not in keys
+    }
     for job_id, key in (
         await session.execute(_keys(grading_jobs)) if grading_jobs else ()
     ):
@@ -844,11 +849,12 @@ async def calculate_runs(
         return _shares(job_id, keys, bool(live))
 
     readers = {fact.trial_id: _readers(fact, shares(fact.job_id)) for fact in trials}
-    # Per root run trial, each grade trial and the keys that read it (None: everyone).
+    # Per root run trial, each grade trial and the keys that read it (None: everyone);
+    # a grading job's `live:` share is never followed, so no part depends on the batch.
     grade_readers: dict[UUID, dict[UUID, set[str] | None]] = {}
     for fact in grade_facts:
         grade_readers.setdefault(fact.run_trial_id, {})[fact.trial_id] = _readers(
-            fact, shares(fact.job_id)
+            fact, _shares(fact.job_id, keys, False)
         )
     counted = {fact.trial_id for fact in trials if fact.authoritative and fact.counted}
     job_trials: dict[UUID, list[UUID]] = {}
@@ -897,6 +903,9 @@ async def calculate_runs(
         for trial_id in job_trials.get(job.job_id, []):
             outcome = outcomes.get(trial_id)
             # The run list files a run under its job's task; only those outcomes count.
+            # Review finding (keep another task's trial for its grades) shown invalid:
+            # REST listed no run holding such a trial in either fixture tried (a
+            # refiled import, a trial moved into a graded run): no count to match.
             if outcome is None or outcome.task_id != job.task_id:
                 continue
             held = readers[trial_id]
@@ -912,9 +921,17 @@ async def calculate_runs(
                 if (held is None and len(graded_for) > len(public)) or (
                     held is not None and key in held
                 ):
-                    parts.setdefault(key, {}).setdefault("trial_outcomes", {})[
-                        str(trial_id)
-                    ] = _outcome_body(outcome, graded_for)
+                    entry = _outcome_body(outcome, graded_for)
+                elif held is not None:
+                    # A key that reads a grade but not the trial gets only grade ids,
+                    # which a reader adds to an entry that another key gave it.
+                    opened = [g for g, by in grade_keys.items() if by and key in by]
+                    entry = {"grades": sorted(str(grade) for grade in opened)}
+                else:
+                    continue
+                parts.setdefault(key, {}).setdefault("trial_outcomes", {})[
+                    str(trial_id)
+                ] = entry
         preference = own.get(job.job_id)
         if job.job_id in sources:
             source, run = sources[job.job_id]
@@ -936,6 +953,9 @@ async def calculate_runs(
                         redirect.model_dump(mode="json") if redirect else None
                     )
         read = run_public_read(row).model_dump(mode="json")
+        # Review finding (outcomes in `row` grow every Runs page sync) shown invalid: a
+        # production run held at most 5 trials on 2026-11-30 (p99 3), so a row grows by
+        # about a kilobyte at most; the zero-display-sync note records the count.
         read.update(
             trial_rewards=everyone,
             trial_outcomes=everyone_outcomes,

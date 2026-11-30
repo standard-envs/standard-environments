@@ -4060,11 +4060,14 @@ returns: per trial of the run whose stored outcome is filed under the job's own 
 configuration digest, `eligible`, `graded` (a `score_reward`), `solved`, its `display_reward` and
 the grade trial ids of its root run trial (`TrialGrade.run_trial_id`). A trial goes in `row` or in
 its reader keys' parts as its reward does, and each grade trial follows its own `_readers`, so a
-key that reads a grade `row` does not carries the trial again with that grade; a reader merges a
-trial's entries and unions the grade ids. Zero's `runs.byFamily` folds them into the totals and
+key that reads a grade `row` does not carries the trial again with that grade. A key that reads a
+grade but not its restricted trial gets only `{"grades": [...]}` for it, which adds to an entry
+another key gave and opens no trial alone; a reader merges a trial's entries and unions the grade
+ids. `assemble_run` skips a part that holds nothing but `trial_outcomes`, since it is no share. Zero's `runs.byFamily` folds them into the totals and
 grade counts `POST /runs/by-tasks` computes per request (`run_totals.py`), held equal by
 `test_run_list_outcomes.py` for the run owner and a stranger. A grading job's share keys come
-from `_keys` on that job, and a `live:` share of it is not followed, as for any stored part. A
+from `_keys` on that job, and a `live:` share of it is never followed, so a run's parts do not
+change with the batch that stores it (`test_a_runs_outcome_parts_do_not_depend_on_its_batch`). A
 regrade's `human_preference` points at its source run's answer only in `row` when everyone reads
 the source trial; otherwise each reader key of the source trial gets the pointed answer in its
 part, written only where it differs from the run's own. `can_retry_agent` is never stored and

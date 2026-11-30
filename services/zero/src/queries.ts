@@ -98,7 +98,8 @@ const viewerArgs = z.strictObject({});
 // campaign with the key it held at that commit, never later rows under an earlier key. The endpoint's ids filtered rows of this same
 // replica, and an open view was asked again only every 5 s.
 export const KEYED_QUERIES: Record<string, z.ZodType> = {
-  'runs.list': runListArgs, 'runs.active': runActiveArgs, 'runs.byIds': runByIdsArgs, 'jobs.viewport': jobViewportArgs,
+  'runs.list': runListArgs, 'runs.active': runActiveArgs, 'runs.byIds': runByIdsArgs, 'runs.byFamily': runFamilyArgs,
+  'jobs.viewport': jobViewportArgs,
   'runGroups.reviewEvents': groupArgs, 'runGroups.forSource': groupListArgs, 'runGroups.idsForSource': groupListArgs,
   'runGroups.ownForSource': groupListArgs, 'tasks.display': taskId, 'trials.display': trialDisplayArgs, 'viewer.generation': viewerArgs,
   'analyzeBoards.parts': boardArgs, 'leaderboards.page': leaderboardPageArgs, 'leaderboards.datasetPage': datasetPageArgs,
@@ -342,7 +343,7 @@ export const queries = defineQueries({
     // The rows a REST search named, kept live: REST already applied its filters, so only visibility narrows them.
     byIds: defineQuery(runByIdsArgs, ({args, ctx}) => withRunPreferences(visibleRuns(zql.runList.where('jobId', 'IN', args.jobIds), ctx), ctx)),
     // Every unpurged run of one task family, newest first, with the outcomes a task's graded history totals; the browser lists the
-    // graded ones and folds every one. A family's whole history syncs (2026-11-30: at most 39 graded runs, about 80 KB), so no window.
+    // graded ones and folds every one, failed included. A family's whole history syncs (2026-11-30: at most 64 unpurged runs), so no window.
     byFamily: defineQuery(runFamilyArgs, ({args, ctx}) => {
       const rows = visibleRuns(keyed(zql.runList.where('purged', false), `family:${args.family}`), ctx);
       return withRunOutcomes(withRunPreferences(rows.orderBy('submittedAt', 'desc').orderBy('jobId', 'desc'), ctx), ctx);

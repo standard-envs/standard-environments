@@ -60,7 +60,7 @@ test('runs.byFamily opens a run through any key the viewer holds, and no run of 
 });
 
 test('runs.byFamily attaches only the outcome parts the viewer\'s keys unlock', async () => {
-  const outcomes = async (keys: string[]) =>
+  const outcomes = /** Run 1's attached outcome bodies for a viewer holding *keys*. */ async (keys: string[]) =>
     (await family(replica(), keys)).find(row => row.jobId === job(1)).outcomeParts.map((part: any) => part.outcomes);
   assert.deepEqual(await outcomes(['audience:public']), []);
   assert.deepEqual(await outcomes(['audience:public', 'user:alice']), [{t1: {grades: ['g1']}}]);
