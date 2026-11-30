@@ -284,6 +284,12 @@ async def store_call_records(
         .values(rows)
         .on_conflict_do_nothing(index_elements=["object_name"])
     )
+    await confirm_se_keys(session, rows)
+
+
+async def confirm_se_keys(session: AsyncSession, rows: list[dict[str, Any]]) -> None:
+    """Set each live, unminted SE key's minted_at to its earliest call among *rows*,
+    in one UPDATE guarded by minted_at IS NULL."""
     confirmed: dict[tuple[str, str], datetime] = {}
     now = datetime.now(UTC)
     for row in rows:

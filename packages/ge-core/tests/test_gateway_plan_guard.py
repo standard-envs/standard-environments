@@ -1,0 +1,150 @@
+"""scripts/gateway_plan_guard.py: which gateway plans Deploy may apply on its own."""
+
+from __future__ import annotations
+
+import importlib.util
+import io
+import json
+import re
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[3]
+SERVICE = "google_cloud_run_v2_service.gateway"
+PROJECT = "projects/general-envs-poc-20260824/secrets/"
+
+
+def _guard():
+    """Load the guard script by path."""
+    spec = importlib.util.spec_from_file_location(
+        "gateway_plan_guard", ROOT / "scripts" / "gateway_plan_guard.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _service(actions: list[str]) -> dict[str, Any]:
+    """The service's change as `terraform show -json` gave it on 2026-11-30."""
+    volumes = [
+        {"name": "config", "secret": [{"secret": "ge-litellm-poc-config"}]},
+        {"name": "cloudsql", "secret": []},
+        {"name": "callbacks", "secret": [{"secret": "ge-litellm-poc-callbacks"}]},
+    ]
+    return {
+        "address": SERVICE,
+        "type": "google_cloud_run_v2_service",
+        "change": {"actions": actions, "after": {"template": [{"volumes": volumes}]}},
+    }
+
+
+def _version(name: str, secret: str, actions: list[str]) -> dict[str, Any]:
+    """A secret version's change, its secret named by full path as the plan does."""
+    values = {"secret": PROJECT + secret}
+    return {
+        "address": f"google_secret_manager_secret_version.{name}",
+        "type": "google_secret_manager_secret_version",
+        "change": {"actions": actions, "before": values, "after": values},
+    }
+
+
+def _other(address: str, actions: list[str]) -> dict[str, Any]:
+    """Any other resource's change."""
+    return {
+        "address": address,
+        "type": address.split(".")[0],
+        "change": {"actions": actions, "before": {}, "after": {}},
+    }
+
+
+#: The 2026-11-30 plan: three mounted files replaced, the service updated in place.
+STALE_CALLBACK = [
+    _service(["update"]),
+    _version("callbacks", "ge-litellm-poc-callbacks", ["delete", "create"]),
+    _version("call_records", "ge-litellm-poc-callbacks", ["delete", "create"]),
+    _version("config", "ge-litellm-poc-config", ["delete", "create"]),
+    _version("cache_rules", "ge-litellm-poc-callbacks", ["no-op"]),
+    _version("openrouter_api_key", "ge-litellm-poc-openrouter-api-key", ["no-op"]),
+    _other("google_sql_database_instance.litellm", ["no-op"]),
+]
+
+
+def _run(changes: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]):
+    """Run the guard's CLI on a plan and return its exit code, stdout and stderr."""
+    guard = _guard()
+    stdin = sys.stdin
+    sys.stdin = io.StringIO(json.dumps({"resource_changes": changes}))
+    try:
+        code = guard.main(["--service", SERVICE])
+    finally:
+        sys.stdin = stdin
+    out = capsys.readouterr()
+    return code, out.out.strip(), out.err
+
+
+def test_the_stale_callback_plan_is_applied(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """New versions of mounted files and the service's new revision are admitted."""
+    assert _run(STALE_CALLBACK, capsys)[:2] == (0, "apply=true")
+
+
+def test_a_plan_that_changes_nothing_applies_nothing(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """With every change a no-op there is nothing to apply and no refusal."""
+    quiet = [_service(["no-op"]), STALE_CALLBACK[4], STALE_CALLBACK[6]]
+    assert _run(quiet, capsys)[:2] == (0, "apply=false")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        _version("openrouter_api_key", "ge-litellm-poc-openrouter-api-key", ["create"]),
+        _version("database_url", "ge-litellm-poc-database-url", ["delete", "create"]),
+        _other("google_sql_database_instance.litellm", ["update"]),
+        _other("google_storage_bucket.call_records", ["delete"]),
+        _service(["delete", "create"]),
+    ],
+)
+def test_any_other_change_is_refused_with_the_runbook(
+    change: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A provider key, the database, a bucket or a new service goes by hand."""
+    plan = [c for c in STALE_CALLBACK if c["address"] != change["address"]] + [change]
+    code, out, err = _run(plan, capsys)
+    assert (code, out) == (1, "")
+    assert change["address"] in err
+    assert "okf/runbooks/platform-gateway-cloud-run.md" in err
+
+
+def test_a_plan_without_the_service_is_refused(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A plan that never reached the service is not this step's plan."""
+    code, _, err = _run(STALE_CALLBACK[1:], capsys)
+    assert code == 1 and f"{SERVICE} is not in the plan" in err
+
+
+def test_deploy_reads_from_state_exactly_the_variables_with_no_value() -> None:
+    """The plan needs every variable that has no default and no tfvars value; Deploy
+    supplies those, and only those, from the state's provider-key versions."""
+    tf = ROOT / "infra" / "litellm" / "gcp"
+    declared = re.findall(
+        r'variable "(\w+)" \{(.*?)\n\}', (tf / "variables.tf").read_text(), re.S
+    )
+    no_default = {name for name, body in declared if "default" not in body}
+    given = {
+        line.split("=")[0].strip()
+        for path in tf.glob("*.auto.tfvars")
+        for line in path.read_text().splitlines()
+        if "=" in line and not line.lstrip().startswith("#")
+    }
+    plan_step = (ROOT / ".github" / "workflows" / "deploy.yml").read_text()
+    loop = re.search(r"for name in ([\w ]+); do", plan_step)
+    assert loop is not None
+    assert set(loop.group(1).split()) == no_default - given

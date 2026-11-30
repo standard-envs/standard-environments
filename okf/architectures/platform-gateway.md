@@ -1613,8 +1613,27 @@ every callback (probe 2026-11-10). LiteLLM logs a stream the client stopped read
 error code 499, and the record calls it `client_disconnected`. The gateway's Cloud Run service gets CPU only
 while a request runs, so a write still running after the response is throttled; only an instance stopped within about 10 s of
 its last call can lose one (throwaway `cpu_idle` service, 2026-11-10). The checked-in configuration
-sets `cpu_idle = false` (instance-based billing), which takes effect at the next manual `terraform apply`; from
-then such a write is not throttled, and only an instance shut down before the write ends can lose it.
+sets `cpu_idle = false` (instance-based billing), which takes effect when Deploy's `gateway` job next
+applies the service; from then such a write is not throttled, and only an instance shut down before
+the write ends can lose it.
+
+**How a callback change reaches the gateway.** Each callback file is a version of a Secret Manager
+secret that the service mounts at `/callbacks`, and the service template names each version, so only a
+Terraform apply of `infra/litellm/gcp` moves the gateway to a newer file. Until 2026-11-30 no workflow
+applied that root. The callbacks secret kept its 2026-11-11 versions while #2396 added the SE-key,
+trace, timing, cache and error-code metadata, so 22,115 rows (2026-11-11 to 2026-11-28) were indexed
+with those columns empty. Deploy's `gateway` job now plans the service and the versions it mounts
+whenever a merge changes `infra/litellm/`, and applies the plan only when
+`scripts/gateway_plan_guard.py` finds nothing else in it ([the gateway runbook](../runbooks/platform-gateway-cloud-run.md)
+section 1).
+
+**Backfill.** `uv run python -m ge_worker.call_record_backfill --bucket <project>-gateway-calls`
+reads each row that has an empty nullable column, downloads its object, builds the row with the
+callback's own `object_metadata` and the worker's `_call_record_row`, and sets only columns that are
+NULL. It also confirms unminted SE keys as `store_call_records` does. It is a dry run that rolls
+back unless given `--apply`, commits one batch at a time, and a second run writes nothing. A
+2026-11-30 sample of 80 objects found no job object with `owner.trial_id` (none of the sampled job
+keys carried one) and no object with `ids.parent_agent`, so those two columns stay empty for these rows.
 
 **Switch.** Settings > API keys shows "Keep a record of my gateway calls" (`users.record_gateway_calls`,
 default on; `GET` and `PUT /settings/gateway-calls`). A change writes a `record_switch` ask on

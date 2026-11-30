@@ -61,7 +61,25 @@ terraform -chdir="$REPO_ROOT/infra/litellm/gcp" apply
 
 An edit to `infra/litellm/config.yaml` creates a config secret version and changes
 the gateway service template to that version. Apply rolls a new revision so
-LiteLLM loads the changed configuration at startup. The callbacks secret holds
+LiteLLM loads the changed configuration at startup.
+
+A merge that changes anything under `infra/litellm/` is applied by Deploy's `gateway`
+job (2026-11-30); before that no workflow applied this root, and the callbacks secret
+stayed at its 2026-11-11 version while main moved on. The job runs on beast with
+beast's own gcloud login and reads both provider keys from the state's secret
+versions, so no key leaves Secret Manager or the state. It plans only
+`google_cloud_run_v2_service.gateway` and what it depends on.
+`scripts/gateway_plan_guard.py` admits the plan only when every change is a new
+version of a secret the service mounts or an in-place update of the service. Any
+other change (a provider key, the database, a bucket, a replaced service) fails the
+job, and you apply it by hand with the commands above. Each apply is a GitHub
+Deployment with task `gateway-release`. The job diffs its commit against the last
+successful one (`last-release.sh gateway-sha`). A failed apply is therefore retried by
+the next merge, and a merge older than the last apply applies nothing. It does not run on a rollback
+dispatch or while `DEPLOY_PAUSED` is set. The runtime facade (`runtime_proxy`) and
+the catalog-sync jobs are outside the target and still go by hand.
+
+The callbacks secret holds
 `ge_callbacks.py` and, as further versions, `ge_call_records.py` (2026-11-10)
 and `ge_cache_rules.json` (2026-11-11), all mounted at `/callbacks` (Cloud Run
 cannot nest them under `/config`) with `PYTHONPATH=/callbacks`. Each version is

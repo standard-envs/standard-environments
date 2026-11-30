@@ -973,3 +973,41 @@ def test_a_failed_listing_aborts_instead_of_reading_as_nothing_open(
     assert reached.is_file(), done.stdout + done.stderr
     assert done.returncode != 0, done.stdout + done.stderr
     assert "inherit_errexit" not in done.stdout + done.stderr
+
+
+def _gateway_applies(tmp_path: Path, runs: list[tuple[int, str, str]]) -> None:
+    """Deploy's gateway applies among the releases, newest first: (id, sha, state)."""
+    repo = "repos/davidbzyk/general-environments"
+    listed = json.loads(
+        (tmp_path / "api" / f"{repo.replace('/', '_')}_deployments.json").read_text()
+    )
+    applies = [
+        {"id": id_, "sha": sha, "task": "gateway-release"} for id_, sha, _ in runs
+    ]
+    _api(tmp_path, f"{repo}/deployments", applies + listed)
+    for id_, _, state in runs:
+        _api(tmp_path, f"{repo}/deployments/{id_}/statuses", [{"state": state}])
+
+
+def test_the_gateway_reads_its_own_last_successful_apply(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """A failed apply is skipped so its change is applied again, a retired one counts,
+    and a release of the VM is never taken for a gateway apply."""
+    _gateway_applies(tmp_path, [(31, "c" * 40, "failure"), (30, "d" * 40, "success")])
+    _retire(tmp_path, 30)
+
+    done = _last(github, "gateway-sha")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "d" * 40
+
+
+def test_with_no_gateway_apply_on_record_the_answer_is_empty(
+    github: dict[str, str],
+) -> None:
+    """An empty answer is "nothing on record", so the first run applies."""
+    done = _last(github, "gateway-sha")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == ""

@@ -33,6 +33,8 @@ DEPLOYABLE = (
     "scripts/release_healer.py",
     "okf/research/gateway-smokes.json",
 )
+#: Paths Deploy's gateway job applies with Terraform (infra/litellm/gcp mounts them).
+GATEWAY = ("infra/litellm/",)
 MIGRATION_RUNBOOK = "okf/runbooks/approved-database-migrations.md"
 BUILD_RUN_TITLE = re.compile(r"Build images ([0-9a-f]{40})")
 BUILD_ACTIVE_STATES = ("queued", "pending", "in_progress")
@@ -70,6 +72,19 @@ def pending_decision(
     paths = deployable(changed_since(since, head, cwd=cwd))
     if not paths:
         return False, f"nothing deployable changed in {since}...{head}"
+    return True, f"{since}...{head} changes {', '.join(paths)}"
+
+
+def gateway_decision(
+    since: str, head: str, *, cwd: Path = REPO_ROOT
+) -> tuple[bool, str]:
+    """Whether Deploy applies the gateway for `head`, from what changed since the
+    last successful gateway apply; an older merge than that one changes nothing."""
+    if not since:
+        return True, "no successful gateway apply on record"
+    paths = [p for p in changed_since(since, head, cwd=cwd) if p.startswith(GATEWAY)]
+    if not paths:
+        return False, f"nothing under infra/litellm/ changed in {since}...{head}"
     return True, f"{since}...{head} changes {', '.join(paths)}"
 
 
@@ -237,6 +252,9 @@ def main(argv: list[str] | None = None) -> int:
     pending.add_argument(
         "--retry", action="store_true", help="the last release attempt did not succeed"
     )
+    gateway = commands.add_parser("gateway", help="print gateway=true|false")
+    gateway.add_argument("--since", default="")
+    gateway.add_argument("--head", required=True)
     stale = commands.add_parser("superseded", help="print SUPERSEDED=true|false")
     stale.add_argument("--commit", required=True)
     stale.add_argument("--last", action="append", default=[])
@@ -285,6 +303,11 @@ def main(argv: list[str] | None = None) -> int:
         decision, reason = pending_decision(args.since, args.head, retry=args.retry)
         print(f"deploy: {reason}", file=sys.stderr)
         print(f"deploy={'true' if decision else 'false'}")
+        return 0
+    if args.command == "gateway":
+        decision, reason = gateway_decision(args.since, args.head)
+        print(f"gateway: {reason}", file=sys.stderr)
+        print(f"gateway={'true' if decision else 'false'}")
         return 0
     if args.command == "superseded":
         # The newest success and the newest attempt: a failed one may have moved the VM.

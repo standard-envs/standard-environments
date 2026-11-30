@@ -307,7 +307,10 @@ object from the notice's metadata and size (including optional `se_key_prefix`, 
 `cache_write_tokens`, stored as NULL on pre-rollout notices lacking them), and in the same commit
 stamps `se_key_access.minted_at` for unconfirmed SE keys in the batch with one `minted_at IS NULL`-guarded
 `UPDATE` (no extra reads, zero rows updated for already-confirmed keys), before its
-ack; it never reads the object, and a redelivered notice adds nothing. The worker's
+ack; it never reads the object, and a redelivered notice adds nothing. That stamp is
+`batch_events.confirm_se_keys`, which the one-shot `ge_worker.call_record_backfill` (2026-11-30)
+also calls after it fills a row's NULL columns from its object; that backfill is run by hand,
+never by the worker loop ([platform gateway](../architectures/platform-gateway.md), "Backfill"). The worker's
 relay pull, its rotation cursor and the stash around `_materialise` are deleted
 (`test_a_batch_lane_job_gets_no_preview_work_from_the_worker`). After the
 terminal ack, `_discard_run_output` does nothing for a batch job: ingest reads the

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # The newest successful production release among GitHub Deployments (KTD9), the one for
 # <commit>, the newest attempt's state or commit, the commit whose migrations the database holds,
-# or one Deployment's state.
-# Usage: last-release.sh sha | payload [<commit>] | billing-digest <commit> | newest-state | newest-sha | schema-sha | state <id>
+# the commit Deploy's gateway job last applied, or one Deployment's state.
+# Usage: last-release.sh sha | payload [<commit>] | billing-digest <commit> | newest-state | newest-sha | schema-sha | gateway-sha | state <id>
 set -euo pipefail
 
-mode="${1:?usage: last-release.sh sha | payload [<commit>] | billing-digest <commit> | newest-state | newest-sha | schema-sha | state <id>}"
+mode="${1:?usage: last-release.sh sha | payload [<commit>] | billing-digest <commit> | newest-state | newest-sha | schema-sha | gateway-sha | state <id>}"
 want="${2:-}"
 repo="${GITHUB_REPOSITORY:?set GITHUB_REPOSITORY (owner/name)}"
 
@@ -123,6 +123,13 @@ if [[ "${mode}" == schema-sha ]]; then
     exit 1
   fi
   echo "${newest#*:}"
+  exit 0
+fi
+
+if [[ "${mode}" == gateway-sha ]]; then
+  # Deploy's gateway job records each apply as task gateway-release; empty with none on record.
+  applied="$(newest_success production "&task=gateway-release")"
+  [[ -z "${applied}" ]] || echo "${applied#*:}"
   exit 0
 fi
 

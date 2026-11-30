@@ -1,0 +1,35 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/gateway-callback-release"
+  at: "2026-11-30T21:27:37.171651Z"
+  kind: reread
+  status: pass
+  method: "Read the Deployment section and all of Call records against infra/litellm/gcp/main.tf (secret versions, gateway volumes), deploy.yml's gateway job, scripts/gateway_plan_guard.py and ge_worker/call_record_backfill.py; replaced the manual-apply sentence for cpu_idle and added how a callback change reaches the gateway and the backfill. Other sections not re-read."
+  details: "Deploy's gateway job applies the gateway service and its mounted secret versions on infra/litellm/ changes; call_record_backfill fills NULL index columns from objects; trial_id and parent_agent absent from sampled objects."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/gateway-callback-release"
+  at: "2026-11-30T21:27:38.290860Z"
+  kind: reread
+  status: pass
+  method: "Read section 1 against deploy.yml's gateway job, gateway_plan_guard.py, deploy_decide.py gateway_decision and last-release.sh gateway-sha; other sections not re-read."
+  details: "Section 1 says Deploy's gateway job applies infra/litellm/ changes, what the guard admits, and that anything else is still applied by hand."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/gateway-callback-release"
+  at: "2026-11-30T21:27:39.441496Z"
+  kind: reread
+  status: pass
+  method: "Read the After-a-merge-that-changes-the-VM's-config paragraph, the Deploy row of the workflow table and the 2026-11-23 gateway alert paragraph against deploy.yml; searched the note for infra/litellm/gcp and terraform apply; other sections not re-read."
+  details: "No longer says no workflow applies Terraform; the Deploy row names the gateway job; the cpu_idle alert text says the gateway job applies it."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/gateway-callback-release"
+  at: "2026-11-30T21:27:40.585974Z"
+  kind: reread
+  status: pass
+  method: "Read the event-consumer paragraph on gateway call-record notices against batch_events.store_call_records and confirm_se_keys and call_record_backfill.py; other sections not re-read."
+  details: "Names confirm_se_keys and the hand-run call_record_backfill that reuses it."
+- note: "okf/architectures/live-events.md"
+  by: "claude/gateway-callback-release"
+  at: "2026-11-30T21:27:41.701225Z"
+  kind: reread
+  status: pass
+  method: "Searched the note for gateway call, call record, GATEWAY_CALL and minted_at: the only hit (record_switch asks, line ~879) is unchanged by this diff, which moves store_call_records' minted_at UPDATE into confirm_se_keys without changing it. The rest of the note was not read."
+  details: "Nothing this note states changed."
