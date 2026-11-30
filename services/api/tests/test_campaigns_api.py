@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -71,6 +70,7 @@ from ge_core.adapters.cheaperinference_catalog import (
 from ge_core.adapters.model_catalogs import GatewayCatalogSource, unavailable_catalog
 from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
 from ge_core.gcp_batch.manifest import BatchPhase
+from ge_core.harbor.harness_releases import UNPINNED_VERSION
 from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.models.task import TaskVisibility
 from ge_core.models.user import ContributorStatus
@@ -320,6 +320,38 @@ async def test_a_join_runs_on_the_campaigns_named_judge(
         .distinct()
     )
     assert dict(rows.all()) == OWN_JUDGE_ENV
+
+
+async def test_a_harness_with_no_release_to_lock_starts_and_joins_unpinned(
+    client, session, users, fake_catalogs
+) -> None:
+    """No release freezes, so the campaign runs unpinned and a join launches as well."""
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=False, count=6
+    )
+    base = request("unused")
+    credential = await session.scalar(
+        sa.select(UserCredential.credential_id).where(UserCredential.user_id == USER)
+    )
+    run = {**base["run"], "credential_id": str(credential)}
+
+    started = await _start(client, base["dataset_id"], run)
+    joined = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(await _other_run(client, session, run), 2, 3, "join"),
+        headers=as_user(OTHER),
+    )
+
+    assert joined.status_code == 202, joined.text
+    session.expire_all()
+    campaign = await session.get(Campaign, UUID(started["campaign_id"]))
+    assert (campaign.harness, campaign.harness_version) == ("codex", UNPINNED_VERSION)
+    assert [cell.ordinal for cell in await _cells(session, campaign.campaign_id)] == [
+        0,
+        1,
+        2,
+        3,
+    ]
 
 
 async def test_a_duplicate_start_on_another_judge_names_the_judge(
@@ -664,29 +696,6 @@ async def test_a_start_refuses_what_a_campaign_cannot_lock(
     assert refused.status_code == 409, refused.text
     assert reason in refused.json()["detail"]
     assert await session.scalar(sa.select(sa.func.count()).select_from(Campaign)) == 0
-
-
-async def test_a_start_refuses_a_harness_it_cannot_pin(
-    client, session, users, fake_catalogs
-) -> None:
-    """Nothing can lock a harness with no versioned release to freeze."""
-    dataset_id, run = await _bench(client, session, fake_catalogs)
-    app = client._transport.app  # type: ignore[attr-defined]
-    app.state.services = replace(
-        app.state.services,
-        settings=app.state.services.settings.model_copy(
-            update={"harness_versions_enabled": False}
-        ),
-    )
-
-    refused = await client.post(
-        "/campaigns",
-        json=_range(run, 0, 1, "start", dataset_id=dataset_id),
-        headers=as_user(USER),
-    )
-
-    assert refused.status_code == 409, refused.text
-    assert "versioned release" in refused.json()["detail"]
 
 
 async def test_a_start_identifies_the_uncataloged_version(

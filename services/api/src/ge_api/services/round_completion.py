@@ -127,6 +127,7 @@ from ge_core.harbor.continuation import (
 )
 from ge_core.harbor.harness_releases import (
     UNKNOWN_VERSION,
+    UNPINNED_VERSION,
     bare_version,
     harness_release,
 )
@@ -290,7 +291,10 @@ class RoundGap:
         admitted CLI release and the round's effort, provider and model."""
         # A campaign stores the identity's provider (`anthropic` in every production
         # row, 2026-11-03), and one model runs under two providers on antigravity-cli.
-        if self.admitted is None:
+        if version == UNPINNED_VERSION:
+            # An unpinned campaign fills a round of its harness on any release.
+            admitted = harness == configuration.harness
+        elif self.admitted is None:
             # Review finding shown invalid: a round stored with captured text matches
             # no campaign on purpose; a campaign's trials fill its bare version's round,
             # and `_replay_version` refuses completing this one before any launch.

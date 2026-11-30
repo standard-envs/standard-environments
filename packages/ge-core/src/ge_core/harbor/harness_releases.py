@@ -36,6 +36,8 @@ _UNSAFE_PROBES = ("1.2.3;id", "$(id)", "1.2.3 && id", "`id`", "1.2.3|sh")
 _NPM_STABLE = r"^\d+\.\d+\.\d+$"
 #: Harbor's word for a version it could not read (`AgentInfo.version`).
 UNKNOWN_VERSION = "unknown"
+#: A campaign's version when its harness has no locked release: any recorded one counts.
+UNPINNED_VERSION = "unpinned"
 #: A dotted version, with the `v` the CLI printed and any suffix, inside one line.
 _VERSION_IN_LINE = re.compile(
     r"(?<![\w.+-])(v?\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.+-]*)?)(?![\w+-])"

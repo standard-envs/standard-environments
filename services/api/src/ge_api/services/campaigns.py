@@ -97,6 +97,7 @@ from ge_api.services.visibility import (
     public_task_clause,
     public_task_trial_clause,
 )
+from ge_core.harbor.harness_releases import UNPINNED_VERSION
 from ge_core.harbor.launch_options import provider_row_for_harness
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.model_shapes import (
@@ -905,7 +906,11 @@ async def _claim_launch_bind(
                 ),
                 idempotency_key=_launch_key(join),
                 run=join.run.model_copy(
-                    update={"harness_versions": {join.harness: join.version}}
+                    update={
+                        "harness_versions": {}
+                        if join.version == UNPINNED_VERSION
+                        else {join.harness: join.version}
+                    }
                 ),
             ),
             join.campaign_id,
@@ -1109,7 +1114,10 @@ async def _carry_rows(
             carried_trial_clause(source.custom_benchmark_id),
             # A pooled row admits several releases and options; a campaign runs one.
             config["harness"].astext == harness,
-            config["harness_version"].astext == version,
+            sa.or_(
+                sa.literal(version == UNPINNED_VERSION),
+                config["harness_version"].astext == version,
+            ),
         )
         .order_by(TrialOutcome.finished_at, TrialOutcome.trial_id)
     )
@@ -1485,7 +1493,10 @@ def _outside_score_reads(
         # The rule `_carry` writes by, so the first score kept can be written.
         carried_trial_clause(Campaign.custom_benchmark_id),
         config["harness"].astext == Campaign.harness,
-        config["harness_version"].astext == Campaign.harness_version,
+        sa.or_(
+            Campaign.harness_version == UNPINNED_VERSION,
+            config["harness_version"].astext == Campaign.harness_version,
+        ),
         config["model_provider"].astext == Campaign.provider,
         config["reasoning_effort"].astext
         == sa.func.coalesce(Campaign.reasoning_effort, PROVIDER_DEFAULT),
@@ -1883,9 +1894,8 @@ async def start_campaign(
         enabled=harness_versions_enabled,
         refusal=CampaignRefused,
     )
-    version = frozen.get(harness)
-    if version is None:
-        raise CampaignRefused(f"{harness} has no versioned release to lock")
+    # A harness with no locked release runs unpinned; any version it records counts.
+    version = frozen.get(harness, UNPINNED_VERSION)
     effort = _picked_setup(body.run)["reasoning_effort"]
     launched = body.run.model_dump(mode="json", exclude_none=True)
 
@@ -2083,7 +2093,7 @@ async def join_campaign(
             f"this campaign runs {join.harness} on {join.provider}/{join.model}"
         )
     picked = body.run.harness_versions.get(harness, join.version)
-    if picked != join.version:
+    if picked != join.version and join.version != UNPINNED_VERSION:
         raise CampaignRefused(f"this campaign is locked to {harness} {join.version}")
 
     async def can_price() -> bool:
