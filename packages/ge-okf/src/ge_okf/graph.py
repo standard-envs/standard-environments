@@ -14,6 +14,7 @@ from typing import Any, NamedTuple
 
 from ge_okf.attestations import CONFIRMING, AttestationRecord, load_attestations
 from ge_okf.models import (
+    RETIRED_STATUSES,
     ConfidenceLevel,
     GraphEdge,
     GraphNode,
@@ -228,7 +229,7 @@ class KnowledgeGraphBuilder:
         attested = self._attested.get(rel_path, [])
         # Determine trust tier
         trust_tier = TrustTier.UNVERIFIED
-        if fm.status in ("deprecated", "superseded", "archived"):
+        if fm.status in RETIRED_STATUSES:
             trust_tier = TrustTier.DEPRECATED
         elif verified_list := [
             *(v for v in (fm.verified or []) if _claims_a_check(v)),

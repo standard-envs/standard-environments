@@ -1,0 +1,7 @@
+- note: "okf/schemas/graphify-knowledge-graph.md"
+  by: "claude/okf-tombstone-coverage"
+  at: "2026-11-30T23:22:36.515663Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because models.py changed. Searched it for deprecated, trust tier and RETIRED; its trust_tier sentence already names deprecated, superseded and archived, which RETIRED_STATUSES now names in code. The rest was not re-read."
+  details: "graph.py's retired-status test moved to the shared RETIRED_STATUSES constant with the same three statuses; the graph's output is unchanged."

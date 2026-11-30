@@ -18,6 +18,7 @@ from ge_okf.attestations import (
     load_attestations,
     parse_records,
 )
+from ge_okf.models import RETIRED_STATUSES
 from ge_okf.parser import OKFParser, ParserError
 
 
@@ -281,6 +282,9 @@ def _coverage_index(okf_root: Path, workspace_root: Path) -> _CoverageIndex:
     for document in documents:
         concept_path = document.relative_path
         frontmatter = document.frontmatter
+        # A tombstone records code that once was; live code it names owes it nothing.
+        if frontmatter.status in RETIRED_STATUSES:
+            continue
         if frontmatter.resource:
             resource = _local_exact_path(frontmatter.resource, concept_path)
             if resource:

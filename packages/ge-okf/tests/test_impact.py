@@ -291,6 +291,26 @@ def test_removing_coverage_does_not_disable_enforcement(repository: Path) -> Non
     assert report.missing_updates[0].source_path == "services/api/src/service.py"
 
 
+def test_a_deprecated_tombstone_governs_no_source(repository: Path) -> None:
+    """A removed feature's tombstone lists code it once read; changing that code asks
+    nothing of the tombstone."""
+    _write_concept(
+        repository,
+        "status: deprecated\nsources:\n  - resource: services/api/src/service.py\n",
+    )
+    source = repository / "services/api/src/service.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("before\n", encoding="utf-8")
+    base = _commit(repository, "baseline")
+
+    source.write_text("after\n", encoding="utf-8")
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert report.is_current
+    assert report.missing_updates == ()
+
+
 def test_removing_one_of_multiple_covering_concepts_fails_closed(
     repository: Path,
 ) -> None:
