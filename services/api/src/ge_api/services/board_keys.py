@@ -210,12 +210,12 @@ async def page_key_asks(
     factory: async_sessionmaker[AsyncSession], stop: asyncio.Event
 ) -> None:
     """Serve each page key ask as it commits (`serve_asks`), with no gap after it."""
-    queue = AskQueue(
-        "page key ask",
-        PAGE_KEY_SUBJECT,
-        _nothing_stale,
-        lambda: drain_page_key_asks(factory),
-    )
+
+    async def drain() -> tuple[bool, bool]:
+        """One pass over the asks waiting now."""
+        return await drain_page_key_asks(factory)
+
+    queue = AskQueue("page key ask", PAGE_KEY_SUBJECT, _nothing_stale, drain)
     await serve_asks(queue, stop)
 
 

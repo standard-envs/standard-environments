@@ -254,11 +254,11 @@ test('streaming bodies stop at the byte limit and cancel without authorizing', a
 
 const pageId = '00000000-0000-4000-8000-0000000000aa';
 
-/** A stored page's key rows, matched to the viewer's stored keys through `analyze_page_keys` joined on *field*, with no alternative beside the match. */
-function requirePageKeys(ast: QueryAST, field: string, keys: string[] = KEYS): QueryAST {
-  const held = requireExists(ast, 'analyze_page_keys', [field], [field]);
+/** A stored page's key rows, matched to the viewer's stored keys through `analyze_page_keys` joined on *fields*, with no alternative beside the match. */
+function requirePageKeys(ast: QueryAST, fields: string[], keys: string[] = KEYS): QueryAST {
+  const held = requireExists(ast, 'analyze_page_keys', fields, fields);
   requireScalar(held, 'key', 'IN', keys);
-  assert.equal(conjuncts(ast.where).some(condition => condition.type === 'or'), false, `${ast.table} opens by nothing else`);
+  assert.equal(conjuncts(ast.where).some(/** An alternative beside the match. */ condition => condition.type === 'or'), false, `${ast.table} opens by nothing else`);
   return held;
 }
 
@@ -271,7 +271,7 @@ test('evidence opens by the stored keys of its page version on its board, with n
   assert.equal(ast.table, 'analyze_board_parts');
   requireScalar(ast, 'board_id', '=', deniedId);
   requireScalar(ast, 'part', '=', part);
-  requireScalar(requirePageKeys(ast, 'board_id'), 'page_id', '=', pageId);
+  requireScalar(requirePageKeys(ast, ['board_id']), 'page_id', '=', pageId);
 });
 
 test('an evidence board and page version written in upper case match the lowercase replica ids', /** Upper-case ids in the request, lowercase ids in the query. */ async () => {
@@ -283,7 +283,7 @@ test('an evidence board and page version written in upper case match the lowerca
     'https://api.example.test', noEndpoint);
   const ast: QueryAST = (await response.json()).queries[0].ast;
   requireScalar(ast, 'board_id', '=', board);
-  requireScalar(requirePageKeys(ast, 'board_id'), 'page_id', '=', version);
+  requireScalar(requirePageKeys(ast, ['board_id']), 'page_id', '=', version);
 });
 
 test('an evidence part cannot name another page version or a board document part', async () => {
@@ -298,11 +298,11 @@ test('an evidence part cannot name another page version or a board document part
 test('each evidence query of a batch is matched on its own page version', /** Two evidence queries in one request, each with its own page id. */ async () => {
   const page = {benchmarkId: taskId, groupId: null, partitionId: null};
   const versions = [pageId, 'abcdef00-0000-4000-8000-0000000000bb'];
-  const body = ['transform', versions.map((version, i) => ({id: `q${i}`, name: 'leaderboards.evidence',
+  const body = ['transform', versions.map(/** One evidence query per page version. */ (version, i) => ({id: `q${i}`, name: 'leaderboards.evidence',
     args: [{page, pageId: version, boardId: taskId, part: JSON.stringify(['pageEvidence', version, 'row'])}]}))];
   const input = new Request('http://localhost/query', {method: 'POST', headers: {Authorization: `Bearer ${TOKEN}`}, body: JSON.stringify(body)});
   const result = await (await handleRequest(input, 'https://api.example.test', noEndpoint)).json();
-  for (const [i, version] of versions.entries()) requireScalar(requirePageKeys(result.queries[i].ast, 'board_id'), 'page_id', '=', version);
+  for (const [i, version] of versions.entries()) requireScalar(requirePageKeys(result.queries[i].ast, ['board_id']), 'page_id', '=', version);
 });
 
 test('a leaderboard page opens by its stored keys, for any viewer, with no call to the endpoint', /** A benchmark group's page row, key-matched. */ async () => {
@@ -313,7 +313,7 @@ test('a leaderboard page opens by its stored keys, for any viewer, with no call 
   requireScalar(ast, 'benchmark_id', '=', taskId);
   requireScalar(ast, 'group_position', '=', 0);
   requireScalar(ast, 'is_default', '=', true);
-  requirePageKeys(ast, 'page_id');
+  requirePageKeys(ast, ['board_id', 'page_id']);
   assert.doesNotMatch(JSON.stringify(ast), /user_id|sync_read_grants|sync_authorization_epoch/);
 });
 
@@ -328,7 +328,7 @@ test('a named group and partition filter the page instead of the position and de
   const ast = (await response.json()).queries[0].ast;
   requireScalar(ast, 'group_id', '=', deniedId);
   requireScalar(ast, 'partition_id', '=', 'sha256:x');
-  requirePageKeys(ast, 'page_id');
+  requirePageKeys(ast, ['board_id', 'page_id']);
 });
 
 test('leaderboard work stays bounded before calling the permission endpoint', async () => {
@@ -469,7 +469,7 @@ for (const [query, owner, table] of [['leaderboards.modelPage', 'benchmark', 'an
     const ast: QueryAST = (await response.json()).queries[0].ast;
     assert.equal(ast.table, table);
     requireScalar(ast, 'settings_id', '=', taskId);
-    requirePageKeys(ast, 'page_id');
+    requirePageKeys(ast, ['board_id', 'page_id']);
   });
 }
 
@@ -506,7 +506,7 @@ test('a dataset page, named by its dataset and group, opens by its stored keys, 
   assert.equal(ast.table, 'analyze_dataset_stats');
   requireScalar(ast, 'dataset_id', '=', taskId);
   requireScalar(ast, 'group_id', '=', deniedId);
-  requirePageKeys(ast, 'page_id');
+  requirePageKeys(ast, ['board_id', 'page_id']);
 });
 
 test('a dataset page without its group is refused before authorization', async () => {

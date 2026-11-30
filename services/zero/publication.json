@@ -40,6 +40,7 @@
     {
       "table": "analyze_dataset_model_stats",
       "columns": [
+        "board_id",
         "computed_at",
         "page",
         "page_id",
@@ -52,6 +53,7 @@
     {
       "table": "analyze_dataset_stats",
       "columns": [
+        "board_id",
         "computed_at",
         "dataset_id",
         "group_id",
@@ -67,6 +69,7 @@
       "table": "analyze_group_stats",
       "columns": [
         "benchmark_id",
+        "board_id",
         "computed_at",
         "group_id",
         "group_position",
@@ -82,6 +85,7 @@
     {
       "table": "analyze_model_stats",
       "columns": [
+        "board_id",
         "computed_at",
         "page",
         "page_id",

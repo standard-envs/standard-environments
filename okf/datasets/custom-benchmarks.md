@@ -350,10 +350,12 @@ page a build stored after the close read the pages. A member task that stops bei
 public tries, in its own commit, to drop each page key that rested on it and stores an ask naming
 the task (`analyze_page_keys_narrow`). That drop skips a key row another transaction holds, and a
 key write in flight can land a stale key after it, so the worker's pass under the lock finishes the
-removal for every page listing that task. A revoked share writes no page key: it narrows the
-sharee's stored list, and that change stores an ask naming the account
-(`analyze_page_keys_account`), so the same pass takes the sharee's own `user:` key off a personal
-group's or model setup's page that covered a task they read only through the share. A publish writes no
+removal for every page listing that task. A revoked share narrows the
+sharee's stored list, and that change deletes the sharee's own `user:` key from every page and
+board of theirs in the revoke's commit and stores an ask naming the account
+(`analyze_page_keys_account`, revisions `f4b8d2e6a371` and `a5c9e1f3b7d2`). The same pass then
+writes back each key that still holds, so a personal group's or model setup's page that covered a
+task they read only through the share stays without it. A publish writes no
 page key itself: the run group pass it asks for gives the pages `bench:open` with the runs, and a
 published benchmark's page that covers no run gets it at its next build or worker start, read over
 REST until then.

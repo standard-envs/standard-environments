@@ -1814,7 +1814,11 @@ its deletion (`drop_benchmark_board_keys`), and the rule is asked for
 every stored board at worker start (`ask_for_stale_rows`), which fills the table the
 migration creates empty and applies a changed rule. A role change asks the rule again,
 in its own commit, for the boards whose own account changed role (`set_role`,
-`store_account_board_keys`). A write touches only the rows that
+`store_account_board_keys`). An account whose stored list loses a key (a share revoked, a
+benchmark it read deleted) loses its own `user:` key on every board of its own in that commit,
+by the `users` row trigger `analyze_page_keys_account` (revision `a5c9e1f3b7d2`), which takes no
+lock and skips a row another write holds; the ask that trigger stores has the worker ask the
+rule again for those boards under the lock and write back each key that still holds. A write touches only the rows that
 differ, so a key that stays sends Zero nothing. Every write that reads the rule takes one
 advisory lock (`lock_board_keys`, key `analyze-board-keys`) before it lists its boards and
 reads the stored keys and the rule (a board or a board's trials that a build has stored

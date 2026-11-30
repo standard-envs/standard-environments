@@ -28,7 +28,7 @@ const HELD: Record<string, string[]> = {
 const EVERY = [OPEN, OWN, CLOSED, UNKEYED];
 const VIEWER = ['audience:public', 'audience:signed_in', 'user:viewer', 'bench:open'];
 /** The columns every stored-page table publishes after its owner columns. */
-const STORED = '"pageId" TEXT, "page" TEXT, "pageOrders" TEXT, "scoresUpdating" INTEGER, "scoresStale" INTEGER, "computedAt" REAL';
+const STORED = '"boardId" TEXT, "pageId" TEXT, "page" TEXT, "pageOrders" TEXT, "scoresUpdating" INTEGER, "scoresStale" INTEGER, "computedAt" REAL';
 /** Each page query with its replica table, that table's owner columns, and the arguments naming *id*'s page. */
 const PAGES: [string, string, string[], (id: string) => Record<string, unknown>][] = [
   ['leaderboards.page', 'leaderboardPages', ['benchmarkId', 'groupId', 'partitionId', 'groupPosition', 'isDefault'],
@@ -40,8 +40,12 @@ const PAGES: [string, string, string[], (id: string) => Record<string, unknown>]
 ];
 /** A row's owner values in *columns*' order: its own id, the one group, the default partition at position 0. */
 const OWNER: Record<string, (id: string) => unknown> = {
-  benchmarkId: id => id, datasetId: id => id, settingsId: id => id, groupId: () => GROUP, partitionId: () => 'p', groupPosition: () => 0, isDefault: () => 1,
+  benchmarkId: /** The row's own id. */ id => id, datasetId: /** The row's own id. */ id => id, settingsId: /** The row's own id. */ id => id,
+  groupId: /** The one group. */ () => GROUP, partitionId: /** The default partition. */ () => 'p',
+  groupPosition: /** The first position. */ () => 0, isDefault: /** The default group. */ () => 1,
 };
+/** A column name quoted for SQLite. */
+const quoted = (column: string): string => `"${column}"`;
 /** The evidence part of *id*'s page version, stored on the board of the same id. */
 const evidence = (id: string, version = id): string => JSON.stringify(['pageEvidence', version, 'row']);
 
@@ -49,11 +53,11 @@ const evidence = (id: string, version = id): string => JSON.stringify(['pageEvid
 function replica(): {db: Database; delegate: QueryDelegate} {
   const db = new Database(silent, ':memory:');
   for (const [, table, columns] of PAGES) {
-    const key = (schema.tables as Record<string, {primaryKey: readonly string[]}>)[table].primaryKey.map(column => `"${column}"`).join(', ');
-    db.exec(`CREATE TABLE "${table}" (${columns.map(column => `"${column}"`).join(', ')}, ${STORED}, PRIMARY KEY (${key}))`);
+    const key = (schema.tables as Record<string, {primaryKey: readonly string[]}>)[table].primaryKey.map(quoted).join(', ');
+    db.exec(`CREATE TABLE "${table}" (${columns.map(quoted).join(', ')}, ${STORED}, PRIMARY KEY (${key}))`);
     for (const id of EVERY) {
-      db.prepare(`INSERT INTO "${table}" VALUES (${columns.map(() => '?').join(', ')}, ?, '{}', '{}', 0, 0, 1)`)
-        .run(...columns.map(column => OWNER[column](id) as string | number), id);
+      db.prepare(`INSERT INTO "${table}" VALUES (${columns.map(/** One bind per owner column. */ () => '?').join(', ')}, ?, ?, '{}', '{}', 0, 0, 1)`)
+        .run(...columns.map(/** The row's value of that owner column. */ column => OWNER[column](id) as string | number), id, id);
     }
   }
   db.exec('CREATE TABLE "analyzeBoardParts" ("boardId" TEXT, "part" TEXT, "digest" TEXT, "content" TEXT, PRIMARY KEY ("boardId", "part"))');
@@ -97,10 +101,17 @@ for (const [name, , , selection] of PAGES) {
   /** A rebuild stores a new page version, which nobody reads through the keys its earlier version held. */
   test(`${name} gives no page whose stored version differs from the one its key rows name`, /** Move one row to a version with no key. */ async () => {
     const {db, delegate} = replica();
-    const [, table, columns] = PAGES.find(row => row[0] === name)!;
+    const [, table, columns] = PAGES.find(/** This query's row. */ row => row[0] === name)!;
     db.prepare(`UPDATE "${table}" SET "pageId" = ? WHERE "${columns[0]}" = ?`).run(OLD, OWN);
     assert.deepEqual(await opened(delegate, name, selection, VIEWER), [OPEN]);
     db.prepare('INSERT INTO "analyzePageKeys" VALUES (?, ?, ?)').run(OWN, OLD, 'user:viewer');
+    assert.deepEqual(await opened(delegate, name, selection, VIEWER), [OPEN, OWN]);
+  });
+
+  /** A page id hashes no table, so two boards' rows can share one; a key opens only the row of its own board. */
+  test(`${name} gives no page through a key another board stores for the same page id`, /** A public key on another board's row. */ async () => {
+    const {db, delegate} = replica();
+    db.prepare('INSERT INTO "analyzePageKeys" VALUES (?, ?, ?)').run(OPEN, CLOSED, 'bench:open');
     assert.deepEqual(await opened(delegate, name, selection, VIEWER), [OPEN, OWN]);
   });
 
