@@ -47,3 +47,24 @@
   status: unknown
   method: "Dependency-only: named because campaigns.json, round_completion.py and client.ts changed. Searched each body for release_pinnable, unpinned, versioned release and campaign start; no hit describes the changed code. These notes were not otherwise read."
   details: "Attestation only: client.ts drops #2853's release_pinnable mapping (revert), round_completion.py adds RoundGap.fills' unpinned branch, campaigns.json's Locked setup row names the unpinned rule; no claim in these notes moves."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-campaign-any-harness"
+  at: "2026-11-30T20:38:22.880658Z"
+  kind: reread
+  status: pass
+  method: "Read campaigns.md's Joining release paragraph, run-submission.md's Harness versions note and harbor-harness-matrix.md's Version paragraph against start_campaign, the join launch and setup check in campaigns.py and the launcher refusals; the rest of each note was not re-read."
+  details: "Campaigns on any harness (2026-11-30): a start locks the release it freezes and starts unpinned (UNPINNED_VERSION) when none freezes, row or not; an unpinned join launches on the joiner's own pick and skips the release in the setup check; the launcher never blocks Start on a missing release; carry, adoption and round fill count any recorded release; reverts #2853's picker greying."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-campaign-any-harness"
+  at: "2026-11-30T20:38:22.880658Z"
+  kind: reread
+  status: pass
+  method: "Read campaigns.md's Joining release paragraph, run-submission.md's Harness versions note and harbor-harness-matrix.md's Version paragraph against start_campaign, the join launch and setup check in campaigns.py and the launcher refusals; the rest of each note was not re-read."
+  details: "Campaigns on any harness (2026-11-30): a start locks the release it freezes and starts unpinned (UNPINNED_VERSION) when none freezes, row or not; an unpinned join launches on the joiner's own pick and skips the release in the setup check; the launcher never blocks Start on a missing release; carry, adoption and round fill count any recorded release; reverts #2853's picker greying."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/fix-campaign-any-harness"
+  at: "2026-11-30T20:38:22.880658Z"
+  kind: reread
+  status: pass
+  method: "Read campaigns.md's Joining release paragraph, run-submission.md's Harness versions note and harbor-harness-matrix.md's Version paragraph against start_campaign, the join launch and setup check in campaigns.py and the launcher refusals; the rest of each note was not re-read."
+  details: "Campaigns on any harness (2026-11-30): a start locks the release it freezes and starts unpinned (UNPINNED_VERSION) when none freezes, row or not; an unpinned join launches on the joiner's own pick and skips the release in the setup check; the launcher never blocks Start on a missing release; carry, adoption and round fill count any recorded release; reverts #2853's picker greying."

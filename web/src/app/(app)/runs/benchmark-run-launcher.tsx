@@ -23,7 +23,6 @@ import {
   cardRow,
   harnessVersionsFor,
   harnessVersionRefusalIndex,
-  resolvedHarnessVersion,
   rowKeyOf,
   siblingDuplicateRefusal,
   siblingRunGroups,
@@ -412,11 +411,6 @@ function BenchmarkRunLauncherIntent({
           comparedVersions - 2
         } to launch.`
       : null;
-  // A harness with releases to pick locks one; any other harness starts unpinned.
-  const campaignVersionRefusal = campaign && !locked && targets.some((target) =>
-    !resolvedHarnessVersion(roster, target) && cardRow(roster, target)?.harnessVersions)
-    ? "Choose a cataloged harness release to start the campaign."
-    : null;
   const refusal =
     (campaign && targets.some((target) => !target.credentialId)
       ? "A campaign runs on your own API key or sign-in."
@@ -427,7 +421,6 @@ function BenchmarkRunLauncherIntent({
       : null) ??
     armsOverCap ??
     pickedRowRefusal(targets, agents.rows, agents.rowErrors) ??
-    campaignVersionRefusal ??
     siblingDuplicateRefusal(roster, targets) ??
     (chosenTargets.length === 0 ? [chosenTargets] : siblingRunGroups(chosenTargets))
       .map((group) =>
@@ -990,7 +983,6 @@ function BenchmarkRunLauncherIntent({
               onStudioLoadActive={onStudioLoadActive}
               onCredentialListingsChange={setCredentialListings}
               pickHarnessVersions
-              requireHarnessVersion={Boolean(campaign && !locked)}
               harnessVersionError={error && refusedVersionIndex >= 0
                 ? { index: refusedVersionIndex, message: error.message }
                 : undefined}

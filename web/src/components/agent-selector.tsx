@@ -619,7 +619,6 @@ export function AgentSelector({
   onModelSamplingPending,
   onModelSettingsReady,
   pickHarnessVersions = false,
-  requireHarnessVersion = false,
   harnessVersionError,
   ownRoutesOnly = false,
   targetLocked = false,
@@ -688,8 +687,6 @@ export function AgentSelector({
   ) => void;
   /** Version picker and same-CLI A/B; only the benchmark launcher forwards picks. */
   pickHarnessVersions?: boolean;
-  /** Campaign start must pin a release even without live suggestions. */
-  requireHarnessVersion?: boolean;
   /** Launch refusal associated with the attempted pin on one card. */
   harnessVersionError?: { index: number; message: string };
   /** A campaign launch or a plugin pick: the caller's own routes only, each with why it
@@ -1577,12 +1574,8 @@ export function AgentSelector({
           const cardVersion = resolvedHarnessVersion(targetRows, target);
           const comparisonCard = targets.some((other, otherIndex) =>
             otherIndex !== index && other.harness === target.harness);
-          let pinRequiredFor: "campaign" | "comparison" | undefined;
-          if (requireHarnessVersion) {
-            pinRequiredFor = "campaign";
-          } else if (comparisonCard) {
-            pinRequiredFor = "comparison";
-          }
+          // A campaign start needs no pin: with no release to pick it runs unpinned.
+          const pinRequiredFor = comparisonCard ? "comparison" : undefined;
           const listedElsewhere =
             listedCatalog?.freshness === "fresh" &&
             listedCatalog.listedRelease !== undefined &&

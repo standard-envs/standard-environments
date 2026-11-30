@@ -905,12 +905,11 @@ async def _claim_launch_bind(
                     mode="subset", task_ids=[task_id for task_id, _ in tasks]
                 ),
                 idempotency_key=_launch_key(join),
-                run=join.run.model_copy(
-                    update={
-                        "harness_versions": {}
-                        if join.version == UNPINNED_VERSION
-                        else {join.harness: join.version}
-                    }
+                # An unpinned campaign keeps the joiner's own pick; any release counts.
+                run=join.run
+                if join.version == UNPINNED_VERSION
+                else join.run.model_copy(
+                    update={"harness_versions": {join.harness: join.version}}
                 ),
             ),
             join.campaign_id,
@@ -923,6 +922,9 @@ async def _claim_launch_bind(
             provider=join.provider,
             model=join.model,
         )
+        if join.version == UNPINNED_VERSION:
+            # Whatever release the launch froze, an unpinned campaign counts it.
+            setup = {**setup, "harness_version": (locked or {}).get("harness_version")}
         if locked is not None and (differ := _differences(locked, setup)):
             raise CampaignRefused(
                 f"this campaign's setup is locked; {', '.join(differ)} differ"
@@ -1112,7 +1114,8 @@ async def _carry_rows(
             # `campaign_job` opens a tile's run only while every signed-in user may
             # read it, so a score on a replaced version shows with its run closed.
             carried_trial_clause(source.custom_benchmark_id),
-            # A pooled row admits several releases and options; a campaign runs one.
+            # A pooled row admits several releases and options; a campaign runs one
+            # release, except an unpinned campaign, which counts any it records.
             config["harness"].astext == harness,
             sa.or_(
                 sa.literal(version == UNPINNED_VERSION),

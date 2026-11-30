@@ -1095,7 +1095,7 @@ describe("BenchmarkRunLauncher", () => {
     expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
   });
 
-  it("starts a campaign with no suggestions only after a cataloged release is entered", async () => {
+  it("starts a campaign unpinned when the release list is empty, or on a release typed in", async () => {
     const { row } = stubCodexVersionRoster();
     stubAgentRoster({
       items: [{ ...row, harnessVersions: { versions: [], newestVersion: null, syncedAt: null } }],
@@ -1110,12 +1110,9 @@ describe("BenchmarkRunLauncher", () => {
     });
     await user.selectOptions(await screen.findByRole("combobox", { name: "Harness" }), "codex");
 
-    expect(await screen.findByText("Enter a cataloged release to start the campaign.")).toBeVisible();
-    expect(screen.queryByText(/The launch chooses the version/)).not.toBeInTheDocument();
+    expect(await screen.findByText(/The launch chooses the version/)).toBeVisible();
     const start = screen.getByRole("button", { name: "Start campaign" });
-    expect(start).toBeDisabled();
-    await user.click(start);
-    expect(submit).not.toHaveBeenCalled();
+    await waitFor(() => expect(start).toBeEnabled());
 
     await typeHarnessVersion(user, screen.getByRole("combobox", { name: "codex version" }), "0.155.0");
     await waitFor(() => expect(start).toBeEnabled());
