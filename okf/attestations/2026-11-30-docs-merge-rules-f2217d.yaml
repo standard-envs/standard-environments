@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/docs-merge-rules"
+  at: "2026-11-30T19:45:55.912933Z"
+  kind: reread
+  status: pass
+  method: "Read the Merge-result check section (lines 625-714) against CLAUDE.md Git rule 14 as changed here and scripts/merge_check.py's exit codes; did not re-read the rest of the runbook."
+  details: "The check no longer runs before merges; merges go straight to gh pr merge --squash --match-head-commit, and the script stays for a run by hand."
