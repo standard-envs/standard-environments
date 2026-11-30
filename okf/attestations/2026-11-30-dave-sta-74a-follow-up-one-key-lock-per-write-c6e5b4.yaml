@@ -1,0 +1,14 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave/sta-74a-follow-up-one-key-lock-per-write"
+  at: "2026-11-30T05:57:08.789318Z"
+  kind: reread
+  status: pass
+  method: "Read the key-lock sentences of the Delivery through Zero paragraph against lock_board_keys, _store, _covering and the five store_* entry points in services/api/src/ge_api/services/board_keys.py; ran services/api/tests/test_board_keys.py, whose lock test counts one pg_advisory_xact_lock statement per entry point."
+  details: "The paragraph now says each store_* entry point sends the lock statement once and that _store and _covering run under the caller's lock. Only that paragraph was read against the code; the rest of the note was not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/dave/sta-74a-follow-up-one-key-lock-per-write"
+  at: "2026-11-30T05:57:09.706170Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/campaigns.md with rg for board key, board_keys, analyze_board_keys and advisory lock; the only hit is the dataset-group lock of a campaign's publish (lock_dataset_groups), a different lock."
+  details: "Named only because it depends on analyze-board.md, where one sentence on the board key lock was added. The campaigns note was not read against the code."

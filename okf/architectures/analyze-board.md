@@ -1815,7 +1815,9 @@ advisory lock (`lock_board_keys`, key `analyze-board-keys`) before it lists its 
 reads the stored keys and the rule (a board or a board's trials that a build has stored
 but not committed are read once that build commits), and holds it to its commit, so the write that commits last read the
 rule last (review finding, 2026-11-30: a board with no key row gave a narrowing write
-nothing to delete, and an older answer could be inserted after it). A build takes the
+nothing to delete, and an older answer could be inserted after it). Each `store_*` entry
+point sends the lock statement once; the diff write (`_store`) and the listing of
+covering boards (`_covering`) run under the caller's lock. A build takes the
 lock at the end of each board's store and a run pass in its last statements. The deletion's drop
 takes no lock: its commit goes on to lock runs that a run pass key-shares while it waits
 for the lock. The delete instead asks the rule again under the lock once its purge
