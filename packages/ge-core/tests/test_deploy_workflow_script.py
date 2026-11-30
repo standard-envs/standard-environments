@@ -258,7 +258,15 @@ def test_the_gateway_job_applies_only_the_plan_its_guard_admitted() -> None:
     assert job["env"]["SERVICE"] == "google_cloud_run_v2_service.gateway"
     apply = steps["Apply the gateway plan"]
     assert apply["if"] == "steps.plan.outputs.apply == 'true'"
-    assert apply["run"].rstrip().endswith('"$RUNNER_TEMP/gateway.tfplan"')
+    # Review finding 2026-11-30: the step must run Terraform's apply on the saved plan.
+    assert (
+        apply["run"]
+        .rstrip()
+        .endswith(
+            'terraform -chdir="$TF_ROOT" apply -input=false -no-color'
+            ' "$RUNNER_TEMP/gateway.tfplan"'
+        )
+    )
     assert "-target" not in apply["run"] and "auto-approve" not in apply["run"]
     record = steps["Record the outcome"]
     assert (

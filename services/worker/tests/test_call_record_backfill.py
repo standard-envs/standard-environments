@@ -143,6 +143,46 @@ async def test_backfill_dry_run_and_missing_object_write_nothing(sessions) -> No
     assert row.first_token_at is None and row.se_key_prefix is None
 
 
+async def test_every_batch_is_walked_and_a_malformed_object_stops_nothing(
+    sessions,  # noqa: ANN001
+) -> None:
+    """Review finding 2026-11-30: one row per batch, the first object not JSON; the
+    walk counts it unreadable and still fills the rows in the later batches."""
+    record = _record()
+    old = _old_row(record)
+    names = [NAME.replace(".json.gz", f"-{n}.json.gz") for n in "abc"]
+    await _seed(sessions, {**old, "object_name": names[0]})
+    async with sessions() as session:
+        for name in names[1:]:
+            await session.execute(
+                sa.insert(GatewayCallRecord).values({**old, "object_name": name})
+            )
+        await session.commit()
+    objects = {
+        names[0]: b"{not json",
+        **dict.fromkeys(names[1:], json.dumps(record).encode()),
+    }
+
+    report = await backfill_call_records(
+        sessions, objects.get, _callback_fields(), apply=True, batch_size=1
+    )
+
+    assert (report.scanned, report.unreadable, report.filled) == (3, 1, 2)
+    async with sessions() as session:
+        traces = dict(
+            (
+                await session.execute(
+                    sa.select(GatewayCallRecord.object_name, GatewayCallRecord.trace_id)
+                )
+            ).all()
+        )
+    assert traces == {
+        names[0]: None,
+        names[1]: "91e2dec9-a110-4ff3-97b8-dd3220f6ae4a",
+        names[2]: "91e2dec9-a110-4ff3-97b8-dd3220f6ae4a",
+    }
+
+
 async def test_a_row_the_new_callback_wrote_without_an_end_time_is_not_read(
     sessions,  # noqa: ANN001
 ) -> None:
