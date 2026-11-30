@@ -230,9 +230,11 @@
     {
       "table": "run_list_parts",
       "columns": [
+        "has_outcomes",
         "has_preference",
         "job_id",
         "key",
+        "outcomes",
         "part",
         "preference"
       ]

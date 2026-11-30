@@ -1,0 +1,56 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/er1-task-expansions-zero"
+  at: "2026-11-30T16:58:58.401446Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md or zero-display-sync.md changed. Searched each for run_list_parts, trial_outcomes, runs.byFamily, calculation version, by-tasks, has_preference and ASK_TABLES; only temporal-orchestration.md matched, in an older attestation line. The notes were not re-read."
+  details: "run-submission.md and zero-display-sync.md gained the stored trial_outcomes field, the outcome part projection and the runs.byFamily query; nothing these notes describe changes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/er1-task-expansions-zero"
+  at: "2026-11-30T16:58:58.401446Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md or zero-display-sync.md changed. Searched each for run_list_parts, trial_outcomes, runs.byFamily, calculation version, by-tasks, has_preference and ASK_TABLES; only temporal-orchestration.md matched, in an older attestation line. The notes were not re-read."
+  details: "run-submission.md and zero-display-sync.md gained the stored trial_outcomes field, the outcome part projection and the runs.byFamily query; nothing these notes describe changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/er1-task-expansions-zero"
+  at: "2026-11-30T16:58:58.401446Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md or zero-display-sync.md changed. Searched each for run_list_parts, trial_outcomes, runs.byFamily, calculation version, by-tasks, has_preference and ASK_TABLES; only temporal-orchestration.md matched, in an older attestation line. The notes were not re-read."
+  details: "run-submission.md and zero-display-sync.md gained the stored trial_outcomes field, the outcome part projection and the runs.byFamily query; nothing these notes describe changes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/er1-task-expansions-zero"
+  at: "2026-11-30T16:58:58.401446Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md or zero-display-sync.md changed. Searched each for run_list_parts, trial_outcomes, runs.byFamily, calculation version, by-tasks, has_preference and ASK_TABLES; only temporal-orchestration.md matched, in an older attestation line. The notes were not re-read."
+  details: "run-submission.md and zero-display-sync.md gained the stored trial_outcomes field, the outcome part projection and the runs.byFamily query; nothing these notes describe changes."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/er1-task-expansions-zero"
+  at: "2026-11-30T16:58:58.401446Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md or zero-display-sync.md changed. Searched each for run_list_parts, trial_outcomes, runs.byFamily, calculation version, by-tasks, has_preference and ASK_TABLES; only temporal-orchestration.md matched, in an older attestation line. The notes were not re-read."
+  details: "run-submission.md and zero-display-sync.md gained the stored trial_outcomes field, the outcome part projection and the runs.byFamily query; nothing these notes describe changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/er1-task-expansions-zero"
+  at: "2026-11-30T16:58:59.477831Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched for the same terms; read the two trial_outcomes passages (project_family's per-family writes and the trial lock cycle) against score_projection.py's _write_projection and the outcome-timestamp UPDATE. The rest of the note was not read."
+  details: "A new statement-level ask trigger on trial_outcomes writes only run_list_asks, which the trial_grades ask in the same projection commit already writes, and compares no projected_at, so the timestamp update asks for nothing; lock order is unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/er1-task-expansions-zero"
+  at: "2026-11-30T16:59:00.575674Z"
+  kind: reread
+  status: pass
+  method: "Read the Stored run rows section of run-submission.md (parts, trial placement, asks, calculation versions) and the run list rows paragraph of zero-display-sync.md against run_list_rows.py, schema.ts, queries.ts and publication.json; the rest of each note was not re-read."
+  details: "Added trial_outcomes to the stored row and parts, the has_outcomes/outcomes projection, the trial_outcomes ask and calculation version 5; added runs.byFamily and the outcome part columns to the published list."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/er1-task-expansions-zero"
+  at: "2026-11-30T16:59:00.575674Z"
+  kind: reread
+  status: pass
+  method: "Read the Stored run rows section of run-submission.md (parts, trial placement, asks, calculation versions) and the run list rows paragraph of zero-display-sync.md against run_list_rows.py, schema.ts, queries.ts and publication.json; the rest of each note was not re-read."
+  details: "Added trial_outcomes to the stored row and parts, the has_outcomes/outcomes projection, the trial_outcomes ask and calculation version 5; added runs.byFamily and the outcome part columns to the published list."

@@ -30,6 +30,8 @@ from ge_api.db.tables import (
     RunListState,
     Task,
     Trial,
+    TrialGrade,
+    TrialOutcome,
 )
 from ge_api.schemas import RunRead
 from ge_api.services.agent_receipts import replaced_by_retry
@@ -60,6 +62,7 @@ from ge_api.services.runs import (
     RUN_JOB_COLUMNS,
     RunOwnerPart,
     config_agent_entries,
+    public_evaluation_configuration,
     run_owner_part,
     run_public_read,
     search_fields,
@@ -83,7 +86,7 @@ logger = logging.getLogger(__name__)
 RUN_LIST_SUBJECT = "queue:run-list"
 #: Bump when what the calculator stores changes with no change to the read models, so
 #: worker start asks for every stored row again.
-CALCULATION_VERSION = 4
+CALCULATION_VERSION = 5
 # Review finding (no test backfills `cb:open:` onto rows stored before it) shown
 # invalid: the start-ask test in `test_run_list_rows.py` holds that a row of another
 # shape is asked, and `store_runs` rewrites an asked run whose digest, which covers
@@ -290,6 +293,19 @@ ASK_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         ),
     ),
     ("trial_rewards", _TRIAL_JOBS.format(trial="{r}.trial_id"), ("status", "value")),
+    (
+        "trial_outcomes",
+        _ROW_JOB,
+        (
+            "display_reward",
+            "eligible",
+            "evaluation_config_digest",
+            "root_trial_id",
+            "score_reward",
+            "solved",
+            "task_id",
+        ),
+    ),
     (
         "trial_grades",
         f"""{_TRIAL_JOBS.format(trial="{r}.grade_trial_id")}
@@ -698,8 +714,9 @@ def _shares(job_id: UUID | None, keys: Mapping[UUID, set[str]], live: bool) -> s
 
 def assemble_run(row: Mapping[str, Any], bodies: Iterable[Mapping[str, Any]]) -> dict:
     """A stored *row* with the *bodies* of the parts its viewer unlocked laid over it:
-    each part's trial rewards added, every other field replaced."""
-    read = dict(row)
+    each part's trial rewards added, the trial outcomes Zero folds left out, every
+    other field replaced."""
+    read = {name: value for name, value in row.items() if name != "trial_outcomes"}
     rewards = dict(read["trial_rewards"])
     shared = False
     for body in bodies:
@@ -708,7 +725,7 @@ def assemble_run(row: Mapping[str, Any], bodies: Iterable[Mapping[str, Any]]) ->
             {
                 name: value
                 for name, value in body.items()
-                if name not in ("trial_rewards", "_shared")
+                if name not in ("trial_rewards", "trial_outcomes", "_shared")
             }
         )
         if shared and isinstance(extra := body.get("_shared"), Mapping):
@@ -716,6 +733,60 @@ def assemble_run(row: Mapping[str, Any], bodies: Iterable[Mapping[str, Any]]) ->
         if "redacted" not in body:
             shared = True
     return {**read, "trial_rewards": rewards}
+
+
+async def _trial_outcomes(
+    session: AsyncSession, trial_ids: Iterable[UUID]
+) -> tuple[dict[UUID, Any], Sequence[Any]]:
+    """Each of *trial_ids*' stored outcome, and each grade of those outcomes' root run
+    trials with the facts `_readers` decides the grade's readers by."""
+    outcomes = {
+        row.trial_id: row
+        for row in await session.execute(
+            sa.select(
+                TrialOutcome.trial_id,
+                TrialOutcome.task_id,
+                TrialOutcome.root_trial_id,
+                TrialOutcome.evaluation_config_digest,
+                Trial.evaluation_config,
+                TrialOutcome.eligible,
+                TrialOutcome.score_reward,
+                TrialOutcome.solved,
+                TrialOutcome.display_reward,
+            )
+            .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
+            .where(TrialOutcome.trial_id == _bound(trial_ids))
+        )
+    }
+    roots = {outcome.root_trial_id for outcome in outcomes.values()}
+    grades = (
+        await session.execute(
+            _trial_facts(TrialGrade.run_trial_id == _bound(roots))
+            .add_columns(TrialGrade.run_trial_id)
+            .join(TrialGrade, TrialGrade.grade_trial_id == Trial.trial_id)
+        )
+    ).all()
+    return outcomes, grades
+
+
+def _outcome_body(outcome: Any, grades: Iterable[UUID]) -> dict[str, Any]:
+    """One trial's outcome as a page totals it (`run_totals`), with the grades of its
+    run that one reader sees."""
+    configuration = (
+        public_evaluation_configuration(
+            outcome.evaluation_config_digest, outcome.evaluation_config
+        )
+        if outcome.evaluation_config_digest is not None
+        else None
+    )
+    return {
+        "configuration": configuration.digest if configuration else None,
+        "eligible": outcome.eligible,
+        "graded": outcome.score_reward is not None,
+        "solved": outcome.solved,
+        "reward": outcome.display_reward,
+        "grades": sorted(str(grade) for grade in grades),
+    }
 
 
 async def calculate_runs(
@@ -754,6 +825,14 @@ async def calculate_runs(
     rewards = await trial_grade_summaries(
         session, [fact.trial_id for fact in trials if fact.authoritative]
     )
+    outcomes, grade_facts = await _trial_outcomes(
+        session, [fact.trial_id for fact in trials]
+    )
+    grading_jobs = {fact.job_id for fact in grade_facts if fact.job_id not in keys}
+    for job_id, key in (
+        await session.execute(_keys(grading_jobs)) if grading_jobs else ()
+    ):
+        keys.setdefault(job_id, set()).add(key)
     own = await launch_preferences(session, {job_id: job_id for job_id in listed})
     pointed = await launch_preferences(
         session, {job_id: run for job_id, (_trial, run) in sources.items()}
@@ -765,6 +844,12 @@ async def calculate_runs(
         return _shares(job_id, keys, bool(live))
 
     readers = {fact.trial_id: _readers(fact, shares(fact.job_id)) for fact in trials}
+    # Per root run trial, each grade trial and the keys that read it (None: everyone).
+    grade_readers: dict[UUID, dict[UUID, set[str] | None]] = {}
+    for fact in grade_facts:
+        grade_readers.setdefault(fact.run_trial_id, {})[fact.trial_id] = _readers(
+            fact, shares(fact.job_id)
+        )
     counted = {fact.trial_id for fact in trials if fact.authoritative and fact.counted}
     job_trials: dict[UUID, list[UUID]] = {}
     for fact in trials:
@@ -808,6 +893,28 @@ async def calculate_runs(
                 parts.setdefault(key, {}).setdefault("trial_rewards", {})[
                     str(trial_id)
                 ] = reward
+        everyone_outcomes: dict[str, dict[str, Any]] = {}
+        for trial_id in job_trials.get(job.job_id, []):
+            outcome = outcomes.get(trial_id)
+            # The run list files a run under its job's task; only those outcomes count.
+            if outcome is None or outcome.task_id != job.task_id:
+                continue
+            held = readers[trial_id]
+            grade_keys = grade_readers.get(outcome.root_trial_id, {})
+            public = [grade for grade, by in grade_keys.items() if by is None]
+            if held is None:
+                everyone_outcomes[str(trial_id)] = _outcome_body(outcome, public)
+            opening = {k for by in grade_keys.values() for k in by or ()}
+            for key in (held or set()) | opening:
+                graded_for = [
+                    g for g, by in grade_keys.items() if by is None or key in by
+                ]
+                if (held is None and len(graded_for) > len(public)) or (
+                    held is not None and key in held
+                ):
+                    parts.setdefault(key, {}).setdefault("trial_outcomes", {})[
+                        str(trial_id)
+                    ] = _outcome_body(outcome, graded_for)
         preference = own.get(job.job_id)
         if job.job_id in sources:
             source, run = sources[job.job_id]
@@ -831,6 +938,7 @@ async def calculate_runs(
         read = run_public_read(row).model_dump(mode="json")
         read.update(
             trial_rewards=everyone,
+            trial_outcomes=everyone_outcomes,
             human_preference=preference.model_dump(mode="json") if preference else None,
         )
         # Review finding (non-authoritative trials in _trial_facts add empty parts)

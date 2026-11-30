@@ -129,12 +129,13 @@ const runList = table('runList').from('run_list_rows').columns({
 const runListKeys = table('runListKeys').from('run_list_keys').columns({
   jobId: string().from('job_id'), key: string(),
 }).primaryKey('jobId', 'key');
-// Only the generated preference projection is published; the part body stays private.
+// Only the generated preference and trial-outcome projections are published; the rest of the part body stays private.
 // Review note (2026-11-26): PostgreSQL 18 publishes generated columns named in the
 // column list regardless of publish_generated_columns; a connected Zero walk confirmed
 // both the initial copy and a later update. https://www.postgresql.org/docs/18/logical-replication-col-lists.html
 const runListParts = table('runListParts').from('run_list_parts').columns({
   jobId: string().from('job_id'), part: string(), key: string(), hasPreference: boolean().from('has_preference'), preference: json().optional(),
+  hasOutcomes: boolean().from('has_outcomes'), outcomes: json().optional(),
 }).primaryKey('jobId', 'part', 'key');
 const trialDisplayRelations = relationships(trialDisplay, /** A trial's display rows are read through its trial's keys. */ ({many}) => ({
   currentScrubOwner: many({sourceField: ['scrubOwnerId', 'scrubGeneration'], destField: ['userId', 'displayScrubGeneration'], destSchema: scrubOwners}),
@@ -170,6 +171,7 @@ const campaignTaskRelations = relationships(campaignTasks, /** A tile is read th
 const runListRelations = relationships(runList, /** A run's keys: the `runListKeys` rows that share its job id. */ ({many}) => ({
   keys: many({sourceField: ['jobId'], destField: ['jobId'], destSchema: runListKeys}),
   preferenceParts: many({sourceField: ['jobId'], destField: ['jobId'], destSchema: runListParts}),
+  outcomeParts: many({sourceField: ['jobId'], destField: ['jobId'], destSchema: runListParts}),
 }));
 const jobRelations = relationships(jobs, /** A job is read through its run's keys. */ ({many}) => ({
   keys: many({sourceField: ['jobId'], destField: ['jobId'], destSchema: runListKeys}),

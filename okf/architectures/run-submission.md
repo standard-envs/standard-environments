@@ -4012,10 +4012,13 @@ its own benchmark check (`_require_custom_benchmark_scope`).
 
 - key `(job_id, part, key)`, cascading from the run's row, indexed on `(key, job_id)`;
 - `part` names a `PARTS` entry, and `key` is the one key whose holder reads the part;
-- `body` holds the `RunRead` fields it changes: its `trial_rewards` join the row's, and any
-  other field replaces the row's (`assemble_run`);
+- `body` holds the `RunRead` fields it changes: its `trial_rewards` join the row's, its
+  `trial_outcomes` are left out of every REST read, and any other field replaces the row's
+  (`assemble_run`);
 - generated columns `has_preference` and `preference` expose only the presence and value of
-  `human_preference`, preserving an explicit null; one `ALTER TABLE` fills existing rows.
+  `human_preference`, preserving an explicit null; one `ALTER TABLE` fills existing rows;
+- generated columns `has_outcomes` and `outcomes` (2026-11-30, migration `5d81c3f9a2b7`) expose
+  only the body's `trial_outcomes`, for Zero's task-family totals, below.
 
 Parts are rows, never columns, because a reader that filters rows (Zero) cannot hide a column
 from someone who may read the row. `PARTS` in `services/run_list_rows.py` is the registry:
@@ -4052,6 +4055,16 @@ run holds a trial that is not open to every reader of the run (`_readers` return
 covering the run's `reach`), `row` stores `DERIVED_RUN_FIELDS` from the run's open trials alone
 (`subset_run_read`), and each key that opens a restricted trial stores its own
 `DERIVED_RUN_FIELDS` in `run_list_parts` where they differ from `row`. A
+`row` also stores `trial_outcomes` (2026-11-30, calculation version 5), which no REST read
+returns: per trial of the run whose stored outcome is filed under the job's own task, its public
+configuration digest, `eligible`, `graded` (a `score_reward`), `solved`, its `display_reward` and
+the grade trial ids of its root run trial (`TrialGrade.run_trial_id`). A trial goes in `row` or in
+its reader keys' parts as its reward does, and each grade trial follows its own `_readers`, so a
+key that reads a grade `row` does not carries the trial again with that grade; a reader merges a
+trial's entries and unions the grade ids. Zero's `runs.byFamily` folds them into the totals and
+grade counts `POST /runs/by-tasks` computes per request (`run_totals.py`), held equal by
+`test_run_list_outcomes.py` for the run owner and a stranger. A grading job's share keys come
+from `_keys` on that job, and a `live:` share of it is not followed, as for any stored part. A
 regrade's `human_preference` points at its source run's answer only in `row` when everyone reads
 the source trial; otherwise each reader key of the source trial gets the pointed answer in its
 part, written only where it differs from the run's own. `can_retry_agent` is never stored and
@@ -4137,6 +4150,10 @@ named each published benchmark until that pass had run; it now returns the store
 Version 4 (2026-11-29) asks for every row once more so each member run of a published
 benchmark gains `cb:open:<benchmark id>`; it needs no migration, because the
 `custom_benchmarks` ask already names a benchmark's member-task runs.
+Version 5 (2026-11-30) asks for every row once more so each gains `trial_outcomes`; its
+migration adds the `trial_outcomes` ask (`ASK_TABLES`, seeded by the outcome's own `job_id`,
+with JIT off like every ask function), so a projection that changes an outcome rewrites its
+run's row.
 Both this consumer and `run_group_summaries` run one loop,
 `serve_asks` in `services/ask_consumer.py`: start ask, drain, failure-only backoff, and an idle
 wait with no timer; only the summaries pass a gap after a pass that did work.

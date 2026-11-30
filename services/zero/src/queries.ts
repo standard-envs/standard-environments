@@ -77,6 +77,8 @@ export const runListArgs = z.object({scope: runScope.default({}), statuses: z.ar
 export const runActiveArgs = z.object({scope: runScope.default({}), submittedBy: z.string().min(1).optional()}).strict();
 /** The listed runs a search result names, so their rows stay live. */
 export const runByIdsArgs = z.object({jobIds: z.array(lowerUuid).min(1)}).strict();
+/** One task family as its runs' `family:` key names it (`run_list_reads._family_key`): the task's `org/name`. */
+export const runFamilyArgs = z.object({family: z.string().regex(/^[^/]+\/.+$/)}).strict();
 /** The jobs a page lists, so each one's status stays live. */
 const jobViewportArgs = z.object({jobIds: z.array(z.uuid()).min(1).max(100)});
 /** One stored Analyze board, by the id its parts carry. */
@@ -131,6 +133,13 @@ function withRunPreferences(rows: RunRows, ctx: SyncContext) {
   return rows.related('preferenceParts', parts => {
     const preferences = parts.where('hasPreference', true);
     return ctx.keys ? preferences.where('key', 'IN', ctx.keys) : preferences;
+  });
+}
+/** Attach only the trial-outcome parts this reader's keys open, which a family's totals fold over the row's own outcomes. */
+function withRunOutcomes(rows: RunRows, ctx: SyncContext) {
+  return rows.related('outcomeParts', parts => {
+    const outcomes = parts.where('hasOutcomes', true);
+    return ctx.keys ? outcomes.where('key', 'IN', ctx.keys) : outcomes;
   });
 }
 /** A custom benchmark's runs: by its `cb:` key for a viewer whose list opens it (owner, sharee) or an operator, else by `cb:open:`, which
@@ -332,6 +341,12 @@ export const queries = defineQueries({
     }),
     // The rows a REST search named, kept live: REST already applied its filters, so only visibility narrows them.
     byIds: defineQuery(runByIdsArgs, ({args, ctx}) => withRunPreferences(visibleRuns(zql.runList.where('jobId', 'IN', args.jobIds), ctx), ctx)),
+    // Every unpurged run of one task family, newest first, with the outcomes a task's graded history totals; the browser lists the
+    // graded ones and folds every one. A family's whole history syncs (2026-11-30: at most 39 graded runs, about 80 KB), so no window.
+    byFamily: defineQuery(runFamilyArgs, ({args, ctx}) => {
+      const rows = visibleRuns(keyed(zql.runList.where('purged', false), `family:${args.family}`), ctx);
+      return withRunOutcomes(withRunPreferences(rows.orderBy('submittedAt', 'desc').orderBy('jobId', 'desc'), ctx), ctx);
+    }),
   },
   viewer: {
     // The viewer's own counter row: `permissionsGeneration` moves when their stored list does, and the tab then asks for a fresh token.

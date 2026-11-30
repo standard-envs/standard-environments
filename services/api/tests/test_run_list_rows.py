@@ -213,8 +213,8 @@ def _migration(path: Path = MIGRATION) -> Any:
 
 
 def _unmarked_registry() -> tuple[tuple[str, str, tuple[str, ...]], ...]:
-    """The live registry as its first migration installed it: no benchmark ask, and
-    the tasks ask before it tracked the mark."""
+    """The live registry as its first migration installed it: no benchmark or outcome
+    ask, and the tasks ask before it tracked the mark."""
     return tuple(
         (
             table,
@@ -224,7 +224,7 @@ def _unmarked_registry() -> tuple[tuple[str, str, tuple[str, ...]], ...]:
         if table == "tasks"
         else (table, seeds, columns)
         for table, seeds, columns in stored.ASK_TABLES
-        if table != "custom_benchmarks"
+        if table not in ("custom_benchmarks", "trial_outcomes")
     )
 
 
