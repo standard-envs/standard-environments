@@ -32,6 +32,6 @@
   "dependencies": {
     "@rocicorp/zero": "1.11.5",
     "echarts": "6.1.0",
-    "worker-mailer": "1.3.0"
+    "worker-mailer": "1.3.1"
   }
 }
