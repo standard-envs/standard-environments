@@ -74,13 +74,16 @@ version of a secret the service mounts or an in-place update of the service. Any
 other change (a provider key, the database, a bucket, a replaced service) fails the
 job, and you apply it by hand with the commands above. Each apply is a GitHub
 Deployment with task `gateway-release`. The job diffs its commit against the last
-successful one (`last-release.sh gateway-sha`). A failed apply is therefore retried by
-the next merge, and a merge older than the last apply applies nothing. It does not run on a rollback
+successful one (`last-release.sh gateway-sha`). When the newest attempt did not succeed
+(`last-release.sh gateway-failed`), any later merge applies again even if its diff from
+the last success is empty, as after a revert of the failed change; a merge older than
+that attempt goes back to the diff, and one older than the last apply applies nothing. It does not run on a rollback
 dispatch or while `DEPLOY_PAUSED` is set. The runtime facade (`runtime_proxy`), the
 catalog-sync jobs, the call-records bucket, Pub/Sub and IAM are outside the target
 and still go by hand. Each run also plans the whole root, and the guard's `--pending`
 mode turns every change there it would not admit into a `::warning::` on the run, so
 a merge that changes only hand-applied resources says what is left for you to apply.
+That plan only warns: if it fails, the run says so in a warning and the admitted apply goes ahead.
 An in-place service update is admitted whole: an image, env or scaling change merged to
 `main.tf` rolls out like an image release, its PR being the review.
 

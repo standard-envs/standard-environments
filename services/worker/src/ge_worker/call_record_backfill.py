@@ -39,9 +39,9 @@ FILLABLE = tuple(
     if column.nullable
     and column.name not in ("object_name", "size_bytes", "created_at")
 )
-#: Every record since #2396 carries `ended_at`, so NULL marks a row the old callback
-#: wrote; other fillable columns are NULL by kind (`job_id` on SE-key calls).
-OLD_CALLBACK_ROW = TABLE.c.ended_at.is_(None)
+#: Records since #2396 carry `trace_id`, and `ended_at` when LiteLLM gives an end time;
+#: a row with neither came from the old callback (other columns are NULL by kind).
+OLD_CALLBACK_ROW = sa.and_(TABLE.c.ended_at.is_(None), TABLE.c.trace_id.is_(None))
 
 
 @dataclass
@@ -89,19 +89,27 @@ async def _fill(session: AsyncSession, rows: list[dict[str, Any]]) -> int:
     return cast(CursorResult[Any], result).rowcount or 0
 
 
-#: A trial's agent window, from the `agent_execution` Harbor wrote on the trial itself.
-_WINDOW = "CAST(t.harbor_payload->'agent_execution'->>'{0}_at' AS timestamptz)"
-#: A job call with no trial gets the one trial of its job whose agent window holds the
-#: call's start; a start in no window, or in two, stays NULL.
+#: A trial's agent windows as Harbor writes them: the trial's own `agent_execution`, and
+#: each step's under `step_results` (a multi-step trial leaves its own NULL).
+_WINDOWS = (
+    "SELECT t.harbor_payload->'agent_execution' AS w UNION ALL"
+    " SELECT s->'agent_execution' FROM jsonb_array_elements(CASE WHEN"
+    " jsonb_typeof(t.harbor_payload->'step_results') = 'array'"
+    " THEN t.harbor_payload->'step_results' ELSE '[]'::jsonb END) AS s"
+)
+_BOUND = "CAST(win.w->>'{0}_at' AS timestamptz)"
+#: A job call with no trial gets the one trial of its job with an agent window holding
+#: the call's start; a start in no trial's window, or in two trials', stays NULL.
 _LINK_TRIALS = sa.text(
     "UPDATE gateway_call_records AS g SET trial_id = m.trial_id FROM ("
     " SELECT g2.object_name, min(CAST(t.trial_id AS text)) AS trial_id"
     " FROM gateway_call_records AS g2 JOIN trials AS t"
     " ON CAST(t.job_id AS text) = g2.job_id"
-    f" AND g2.started_at BETWEEN {_WINDOW.format('started')}"
-    f" AND {_WINDOW.format('finished')}"
-    " WHERE g2.trial_id IS NULL AND g2.key_kind = 'job'"
-    " GROUP BY g2.object_name HAVING count(*) = 1"
+    f" CROSS JOIN LATERAL ({_WINDOWS}) AS win"
+    f" WHERE g2.started_at BETWEEN {_BOUND.format('started')}"
+    f" AND {_BOUND.format('finished')}"
+    " AND g2.trial_id IS NULL AND g2.key_kind = 'job'"
+    " GROUP BY g2.object_name HAVING count(DISTINCT t.trial_id) = 1"
     ") AS m WHERE g.object_name = m.object_name AND g.trial_id IS NULL"
 )
 
@@ -122,7 +130,7 @@ async def backfill_call_records(
     batch_size: int = 500,
 ) -> BackfillReport:
     """Walk rows the old callback wrote in object-name order, one commit per batch; a
-    rerun reads only rows whose object was missing or unreadable."""
+    rerun reads only rows whose object was missing, unreadable or held neither field."""
     report = BackfillReport()
     after = ""
     table = TABLE

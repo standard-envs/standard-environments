@@ -209,6 +209,23 @@ def test_a_gateway_change_applies_and_nothing_else_does(repo: Path) -> None:
     )
 
 
+def test_a_merge_after_a_failed_gateway_apply_retries_it(repo: Path) -> None:
+    """Review finding 2026-11-30: an apply of B that failed part way, then a merge
+    reverting B, diffed empty from the last success and left the gateway on B."""
+    mod = _load()
+    base = _git(repo, "rev-parse", "HEAD")
+    failed = _commit(repo, "infra/litellm/config.yaml")
+    _git(repo, "revert", "--no-edit", failed)
+    revert = _git(repo, "rev-parse", "HEAD")
+
+    assert mod.gateway_decision(base, revert, cwd=repo)[0] is False
+    assert mod.gateway_decision(base, revert, failed=failed, cwd=repo) == (
+        True,
+        f"the newest gateway apply attempt, at {failed}, did not succeed",
+    )
+    assert mod.gateway_decision(base, base, failed=failed, cwd=repo)[0] is False
+
+
 def test_the_gateway_job_applies_only_the_plan_its_guard_admitted() -> None:
     """2026-11-30: the callback secret was 19 days behind main because no workflow
     applied infra/litellm/gcp; Deploy now applies the gateway's files and revision."""
@@ -224,11 +241,20 @@ def test_the_gateway_job_applies_only_the_plan_its_guard_admitted() -> None:
     )
     assert job["concurrency"] == {"group": "gateway-apply", "cancel-in-progress": False}
     assert "last-release.sh gateway-sha" in steps["decide"]["run"]
+    assert (
+        'failed="$(infra/main-vm/last-release.sh gateway-failed)"'
+        in (steps["decide"]["run"])
+    )
+    assert '--failed "$failed"' in steps["decide"]["run"]
     assert "deploy_decide.py gateway" in steps["decide"]["run"]
     plan = steps["plan"]["run"]
     assert '-target="$SERVICE"' in plan and "gateway_plan_guard.py" in plan
     assert '-out="$RUNNER_TEMP/gateway-all.tfplan"' in plan
     assert 'gateway_plan_guard.py --service "$SERVICE" --pending' in plan
+    # Review finding 2026-11-30: the whole-root plan only warns, never blocking the
+    # apply, and its own failure is named in a warning rather than passed over.
+    assert 'if ! terraform -chdir="$TF_ROOT" plan' in plan
+    assert "::warning::the whole-root plan failed" in plan
     assert job["env"]["SERVICE"] == "google_cloud_run_v2_service.gateway"
     apply = steps["Apply the gateway plan"]
     assert apply["if"] == "steps.plan.outputs.apply == 'true'"

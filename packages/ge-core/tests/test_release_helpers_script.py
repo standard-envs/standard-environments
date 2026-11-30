@@ -1003,6 +1003,31 @@ def test_the_gateway_reads_its_own_last_successful_apply(
     assert done.stdout.strip() == "d" * 40
 
 
+def test_a_newest_gateway_apply_that_failed_is_named_for_a_retry(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """The newest attempt's commit when it did not succeed, so Deploy retries it."""
+    _gateway_applies(tmp_path, [(31, "c" * 40, "failure"), (30, "d" * 40, "success")])
+
+    done = _last(github, "gateway-failed")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "c" * 40
+
+
+def test_a_newest_gateway_apply_that_succeeded_names_nothing(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """A retired success is a success, so there is nothing to retry."""
+    _gateway_applies(tmp_path, [(31, "c" * 40, "success")])
+    _retire(tmp_path, 31)
+
+    done = _last(github, "gateway-failed")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == ""
+
+
 def test_with_no_gateway_apply_on_record_the_answer_is_empty(
     github: dict[str, str],
 ) -> None:

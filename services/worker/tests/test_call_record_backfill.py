@@ -143,6 +143,24 @@ async def test_backfill_dry_run_and_missing_object_write_nothing(sessions) -> No
     assert row.first_token_at is None and row.se_key_prefix is None
 
 
+async def test_a_row_the_new_callback_wrote_without_an_end_time_is_not_read(
+    sessions,  # noqa: ANN001
+) -> None:
+    """Review finding 2026-11-30: LiteLLM may give no numeric end time, so a new row can
+    lack `ended_at`; it still carries `trace_id`, so no run reads it."""
+    record = _record()
+    full = _call_record_row(
+        CallRecordNotice(NAME, tuple(sorted(_callback_fields()(record).items())), 812)
+    )
+    await _seed(sessions, {**full, "ended_at": None})
+
+    report = await backfill_call_records(
+        sessions, {NAME: json.dumps(record).encode()}.get, _callback_fields()
+    )
+
+    assert report.scanned == 0
+
+
 def _window(start: str, end: str) -> dict[str, Any]:
     """A trial's Harbor payload with the agent window Harbor writes."""
     return {"agent_execution": {"started_at": start, "finished_at": end}}
@@ -153,7 +171,15 @@ async def test_a_job_call_gets_the_one_trial_whose_agent_window_holds_it(
 ) -> None:
     """Job keys are minted per job, so a call names no trial; the backfill names the
     trial whose agent window holds its start, and leaves a call in none or two."""
-    job_id, first, second, third = uuid4(), uuid4(), uuid4(), uuid4()
+    job_id, first, second, third, steps = uuid4(), uuid4(), uuid4(), uuid4(), uuid4()
+    #: Harbor's multi-step shape (harbor_multi_step_v1/two_step): windows per step only.
+    multi_step = {
+        "agent_execution": None,
+        "step_results": [
+            _window("2026-11-20T11:00:00Z", "2026-11-20T11:10:00Z"),
+            _window("2026-11-20T11:20:00Z", "2026-11-20T11:30:00Z"),
+        ],
+    }
     async with sessions() as session:
         session.add(User(user_id="dev-admin", role=Role.CONTRIBUTOR))
         session.add(
@@ -173,6 +199,7 @@ async def test_a_job_call_gets_the_one_trial_whose_agent_window_holds_it(
             (first, _window("2026-11-20T10:00:00Z", "2026-11-20T10:10:00Z")),
             (second, _window("2026-11-20T10:20:00Z", "2026-11-20T10:40:00Z")),
             (third, _window("2026-11-20T10:30:00Z", "2026-11-20T10:50:00Z")),
+            (steps, multi_step),
         ):
             session.add(
                 Trial(
@@ -189,6 +216,7 @@ async def test_a_job_call_gets_the_one_trial_whose_agent_window_holds_it(
             ("in-first", "2026-11-20T10:05:00Z"),
             ("between", "2026-11-20T10:15:00Z"),
             ("in-two", "2026-11-20T10:35:00Z"),
+            ("in-a-step", "2026-11-20T11:25:00Z"),
         ):
             await session.execute(
                 sa.insert(GatewayCallRecord).values(
@@ -218,5 +246,10 @@ async def test_a_job_call_gets_the_one_trial_whose_agent_window_holds_it(
                 )
             ).all()
         )
-    assert linked == {"in-first": str(first), "between": None, "in-two": None}
-    assert (report.trials_linked, again.trials_linked) == (1, 0)
+    assert linked == {
+        "in-first": str(first),
+        "between": None,
+        "in-two": None,
+        "in-a-step": str(steps),
+    }
+    assert (report.trials_linked, again.trials_linked) == (2, 0)

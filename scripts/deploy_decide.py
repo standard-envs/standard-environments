@@ -76,12 +76,15 @@ def pending_decision(
 
 
 def gateway_decision(
-    since: str, head: str, *, cwd: Path = REPO_ROOT
+    since: str, head: str, *, failed: str = "", cwd: Path = REPO_ROOT
 ) -> tuple[bool, str]:
-    """Whether Deploy applies the gateway for `head`, from what changed since the
-    last successful gateway apply; an older merge than that one changes nothing."""
+    """Whether Deploy applies the gateway for `head`: after a failed newest attempt it
+    contains, or when infra/litellm/ changed since the last successful apply."""
     if not since:
         return True, "no successful gateway apply on record"
+    ancestry = ["git", "merge-base", "--is-ancestor", failed, head]
+    if failed and subprocess.run(ancestry, cwd=cwd, check=False).returncode == 0:
+        return True, f"the newest gateway apply attempt, at {failed}, did not succeed"
     paths = [p for p in changed_since(since, head, cwd=cwd) if p.startswith(GATEWAY)]
     if not paths:
         return False, f"nothing under infra/litellm/ changed in {since}...{head}"
@@ -255,6 +258,7 @@ def main(argv: list[str] | None = None) -> int:
     gateway = commands.add_parser("gateway", help="print gateway=true|false")
     gateway.add_argument("--since", default="")
     gateway.add_argument("--head", required=True)
+    gateway.add_argument("--failed", default="")
     stale = commands.add_parser("superseded", help="print SUPERSEDED=true|false")
     stale.add_argument("--commit", required=True)
     stale.add_argument("--last", action="append", default=[])
@@ -305,7 +309,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"deploy={'true' if decision else 'false'}")
         return 0
     if args.command == "gateway":
-        decision, reason = gateway_decision(args.since, args.head)
+        decision, reason = gateway_decision(args.since, args.head, failed=args.failed)
         print(f"gateway: {reason}", file=sys.stderr)
         print(f"gateway={'true' if decision else 'false'}")
         return 0

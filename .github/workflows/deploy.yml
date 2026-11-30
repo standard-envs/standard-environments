@@ -560,8 +560,9 @@ jobs:
         run: |
           set -euo pipefail
           since="$(infra/main-vm/last-release.sh gateway-sha)"
+          failed="$(infra/main-vm/last-release.sh gateway-failed)"
           uv run --no-project python scripts/deploy_decide.py gateway \
-            --since "$since" --head "$COMMIT" >> "$GITHUB_OUTPUT"
+            --since "$since" --head "$COMMIT" --failed "$failed" >> "$GITHUB_OUTPUT"
 
       # mise.toml states the Terraform pin once, as CI reads it.
       - name: Read the Terraform pin
@@ -614,11 +615,14 @@ jobs:
             -out="$RUNNER_TEMP/gateway.tfplan"
           terraform -chdir="$TF_ROOT" show -json "$RUNNER_TEMP/gateway.tfplan" \
             | uv run --no-project python scripts/gateway_plan_guard.py --service "$SERVICE" >> "$GITHUB_OUTPUT"
-          # The whole root's plan names, as warnings, every change Deploy leaves for a hand apply.
-          terraform -chdir="$TF_ROOT" plan -input=false -no-color \
-            -out="$RUNNER_TEMP/gateway-all.tfplan" >/dev/null
-          terraform -chdir="$TF_ROOT" show -json "$RUNNER_TEMP/gateway-all.tfplan" \
-            | uv run --no-project python scripts/gateway_plan_guard.py --service "$SERVICE" --pending
+          # The whole root's plan names, as warnings, every change Deploy leaves for a hand apply;
+          # it only warns, so its own failure never blocks the admitted apply.
+          if ! terraform -chdir="$TF_ROOT" plan -input=false -no-color \
+              -out="$RUNNER_TEMP/gateway-all.tfplan" >/dev/null \
+            || ! terraform -chdir="$TF_ROOT" show -json "$RUNNER_TEMP/gateway-all.tfplan" \
+              | uv run --no-project python scripts/gateway_plan_guard.py --service "$SERVICE" --pending; then
+            echo "::warning::the whole-root plan failed, so changes left for a hand apply are not listed"
+          fi
 
       - name: Apply the gateway plan
         if: steps.plan.outputs.apply == 'true'
