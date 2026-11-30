@@ -361,19 +361,29 @@ async def test_a_change_finds_more_benchmark_holders_than_one_statement_can_bind
     other = await _holder(session, tasks[1:], True)
     await _statements(session, family, [job.job_id])
     many = [uuid4() for _ in range(32_768)]
+    ids = sa.bindparam("ids", many, type_=sa.ARRAY(sa.Uuid))
+    holder = sa.func.unnest(ids, type_=sa.Uuid).column_valued("b")
+    keys = sa.ARRAY(sa.Text)
+    # One statement: a row at a time rewrites the owner's stored list 32,768 times.
     await session.execute(
-        sa.insert(CustomBenchmark),
-        [
-            {
-                "benchmark_id": b,
-                "owner_id": STRANGER,
-                "name": f"holder-{b.hex}",
-                "domain_keys": ["software_computing"],
-                "capability_keys": ["coding_software_maintenance"],
-                "taxonomy_version": "v1",
-            }
-            for b in many
-        ],
+        sa.insert(CustomBenchmark).from_select(
+            [
+                "benchmark_id",
+                "owner_id",
+                "name",
+                "domain_keys",
+                "capability_keys",
+                "taxonomy_version",
+            ],
+            sa.select(
+                holder,
+                sa.literal(STRANGER),
+                sa.literal("holder-") + sa.cast(holder, sa.Text),
+                sa.literal(["software_computing"], keys),
+                sa.literal(["coding_software_maintenance"], keys),
+                sa.literal("v1"),
+            ),
+        )
     )
     holders = dict.fromkeys([held, other, *many])
     boards = await analyze_stats._benchmark_boards(session, holders, family)
