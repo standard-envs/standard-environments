@@ -28,6 +28,7 @@ from ge_core.ports.runner import RunStatus
 from ge_worker.batch_events import CallRecordNotice, _call_record_row
 from ge_worker.call_record_backfill import (
     _callback_fields,
+    _callbacks,
     backfill_call_records,
 )
 
@@ -56,10 +57,9 @@ def sessions(isolated_engine: AsyncEngine) -> async_sessionmaker:
 
 def _record() -> dict[str, Any]:
     """The record the callback builds for a real streamed Responses call."""
-    build_record = _callback_fields().__globals__["build_record"]
     events = (json.loads(line) for line in EVENTS.read_text().splitlines())
     kwargs = next(e for e in events if e["probe"] == "openai-responses-stream")
-    return build_record(copy.deepcopy(kwargs["kwargs"]))
+    return _callbacks().build_record(copy.deepcopy(kwargs["kwargs"]))
 
 
 def _old_row(record: dict[str, Any]) -> dict[str, Any]:

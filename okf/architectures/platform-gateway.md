@@ -1617,6 +1617,8 @@ sets `cpu_idle = false` (instance-based billing), which takes effect when Deploy
 applies the service; from then such a write is not throttled, and only an instance shut down before
 the write ends can lose it.
 
+<!-- Review finding declined (PR 3039 r4): dated notes are this bundle's convention on main;
+the "timeless language" line is a plugin checklist, not a repo rule. -->
 **How a callback change reaches the gateway.** Each callback file is a version of a Secret Manager
 secret that the service mounts at `/callbacks`, and the service template names each version, so only a
 Terraform apply of `infra/litellm/gcp` moves the gateway to a newer file. Until 2026-11-30 no workflow

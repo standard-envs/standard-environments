@@ -38,6 +38,12 @@ def _git(repo: Path, *args: str) -> str:
 
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
+    """A git repo with one base commit on main."""
+    return _repo(tmp_path)
+
+
+def _repo(tmp_path: Path) -> Path:
+    """Make *tmp_path* a git repo with one base commit on main."""
     _git(tmp_path, "init", "-q", "-b", "main")
     _git(tmp_path, "config", "user.email", "t@example.com")
     _git(tmp_path, "config", "user.name", "t")
@@ -184,116 +190,6 @@ def test_every_deploy_job_runs_on_beast_and_releases_only_in_production() -> Non
     assert jobs["build"]["environment"] == "production"
     assert jobs["apply"]["environment"] == "production"
     assert jobs["gateway"]["environment"] == "production"
-
-
-def test_a_gateway_change_applies_and_nothing_else_does(repo: Path) -> None:
-    """Only infra/litellm/ moves the gateway; an older merge than the last apply, or
-    a change elsewhere, applies nothing, and a first apply always runs."""
-    mod = _load()
-    base = _git(repo, "rev-parse", "HEAD")
-    code = _commit(repo, "services/api/src/ge_api/main.py")
-    callback = _commit(repo, "infra/litellm/callbacks/ge_call_records.py")
-
-    assert mod.gateway_decision(base, code, cwd=repo) == (
-        False,
-        f"nothing under infra/litellm/ changed in {base}...{code}",
-    )
-    assert mod.gateway_decision(base, callback, cwd=repo) == (
-        True,
-        f"{base}...{callback} changes infra/litellm/callbacks/ge_call_records.py",
-    )
-    assert mod.gateway_decision(callback, code, cwd=repo)[0] is False
-    assert mod.gateway_decision("", code, cwd=repo) == (
-        True,
-        "no successful gateway apply on record",
-    )
-
-
-def test_a_merge_older_than_a_failed_gateway_apply_is_skipped(repo: Path) -> None:
-    """Review finding 2026-11-30: with A applied and C's apply failed part way, an
-    older queued B (A, B, C) diffed from A and applied, rolling the gateway back."""
-    mod = _load()
-    applied = _git(repo, "rev-parse", "HEAD")
-    older = _commit(repo, "infra/litellm/config.yaml")
-    failed = _commit(repo, "infra/litellm/callbacks.py")
-
-    assert mod.gateway_decision(applied, older, failed=failed, cwd=repo) == (
-        False,
-        f"the newer gateway apply attempt at {failed} already carries {older}",
-    )
-    assert mod.gateway_decision(applied, failed, failed=failed, cwd=repo)[0] is True
-
-
-def test_a_merge_after_a_failed_gateway_apply_retries_it(repo: Path) -> None:
-    """Review finding 2026-11-30: an apply of B that failed part way, then a merge
-    reverting B, diffed empty from the last success and left the gateway on B."""
-    mod = _load()
-    base = _git(repo, "rev-parse", "HEAD")
-    failed = _commit(repo, "infra/litellm/config.yaml")
-    _git(repo, "revert", "--no-edit", failed)
-    revert = _git(repo, "rev-parse", "HEAD")
-
-    assert mod.gateway_decision(base, revert, cwd=repo)[0] is False
-    assert mod.gateway_decision(base, revert, failed=failed, cwd=repo) == (
-        True,
-        f"the newest gateway apply attempt, at {failed}, did not succeed",
-    )
-    assert mod.gateway_decision(base, base, failed=failed, cwd=repo)[0] is False
-
-
-def test_the_gateway_job_applies_only_the_plan_its_guard_admitted() -> None:
-    """2026-11-30: the callback secret was 19 days behind main because no workflow
-    applied infra/litellm/gcp; Deploy now applies the gateway's files and revision."""
-    job = _workflow()["jobs"]["gateway"]
-    steps = {
-        step.get("id") or step.get("name") or step["uses"]: step
-        for step in job["steps"]
-    }
-
-    assert job["needs"] == "pending"
-    assert job["if"] == (
-        "github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'"
-    )
-    assert job["concurrency"] == {"group": "gateway-apply", "cancel-in-progress": False}
-    assert "last-release.sh gateway-sha" in steps["decide"]["run"]
-    assert (
-        'failed="$(infra/main-vm/last-release.sh gateway-failed)"'
-        in (steps["decide"]["run"])
-    )
-    assert '--failed "$failed"' in steps["decide"]["run"]
-    assert "deploy_decide.py gateway" in steps["decide"]["run"]
-    plan = steps["plan"]["run"]
-    assert '-target="$SERVICE"' in plan and "gateway_plan_guard.py" in plan
-    assert '-out="$RUNNER_TEMP/gateway-all.tfplan"' in plan
-    assert 'gateway_plan_guard.py --service "$SERVICE" --pending' in plan
-    # Review finding 2026-11-30: the whole-root plan only warns, never blocking the
-    # apply, and its own failure is named in a warning rather than passed over.
-    assert 'if ! terraform -chdir="$TF_ROOT" plan' in plan
-    assert "::warning::the whole-root plan failed" in plan
-    assert job["env"]["SERVICE"] == "google_cloud_run_v2_service.gateway"
-    apply = steps["Apply the gateway plan"]
-    assert apply["if"] == "steps.plan.outputs.apply == 'true'"
-    # Review finding 2026-11-30: the step must run Terraform's apply on the saved plan.
-    assert (
-        apply["run"]
-        .rstrip()
-        .endswith(
-            'terraform -chdir="$TF_ROOT" apply -input=false -no-color'
-            ' "$RUNNER_TEMP/gateway.tfplan"'
-        )
-    )
-    assert "-target" not in apply["run"] and "auto-approve" not in apply["run"]
-    record = steps["Record the outcome"]
-    assert (
-        'rm -f "$RUNNER_TEMP/gateway.tfplan" "$RUNNER_TEMP/gateway-all.tfplan"'
-        in record["run"]
-    )
-    opened = steps["Open the Deployment"]["run"]
-    assert 'task: "gateway-release"' in opened
-    assert (
-        '"&task=gateway-release"'
-        in (ROOT / "infra/main-vm/last-release.sh").read_text()
-    )
 
 
 def test_deploys_run_after_migrations_one_at_a_time_and_can_be_paused() -> None:

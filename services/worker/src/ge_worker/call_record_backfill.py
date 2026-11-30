@@ -11,6 +11,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from types import ModuleType
 from typing import Any, cast
 
 import sqlalchemy as sa
@@ -173,6 +174,11 @@ async def backfill_call_records(
 
 def _callback_fields() -> FieldsOf:
     """`object_metadata` from the callback file the gateway mounts, loaded by path."""
+    return cast(FieldsOf, _callbacks().object_metadata)
+
+
+def _callbacks() -> ModuleType:
+    """The callback module the gateway mounts (`ge_call_records.py`), loaded by path."""
     sys.path.insert(0, str(CALLBACKS))
     try:
         spec = importlib.util.spec_from_file_location(
@@ -184,7 +190,7 @@ def _callback_fields() -> FieldsOf:
         spec.loader.exec_module(module)
     finally:
         sys.path.remove(str(CALLBACKS))
-    return cast(FieldsOf, module.object_metadata)
+    return module
 
 
 def _reader(bucket_name: str) -> Read:

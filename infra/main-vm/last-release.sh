@@ -138,6 +138,9 @@ fi
 
 if [[ "${mode}" == gateway-sha ]]; then
   # Deploy's gateway job records each apply as task gateway-release; empty with none on record.
+  # Review finding declined (PR 3039 r4, forgeable records): Deployments write is repository
+  # write here, and `sha` trusts the app release baseline the same way; one who could forge
+  # this record could push the gateway change itself.
   applied="$(newest_success production "&task=gateway-release")"
   [[ -z "${applied}" ]] || echo "${applied#*:}"
   exit 0
