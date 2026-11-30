@@ -25,6 +25,7 @@ from ge_api.db.tables import (
     CustomBenchmark,
     RunListAsk,
     TaskShare,
+    Trial,
     User,
 )
 from ge_api.services import analyze_stats, benchmark_deletion
@@ -36,6 +37,7 @@ from ge_api.services.board_keys import (
     store_board_keys,
 )
 from ge_api.services.leaderboard_groups import LEGACY_GROUP_ID
+from ge_api.services.public_benchmarks import STRANGER as NO_ACCOUNT
 from ge_api.services.run_visibility import EVIDENCE_KEY
 from ge_api.services.score_projection import drain_queued
 from ge_api.services.task_keys import SIGNED_IN_KEY
@@ -465,4 +467,85 @@ async def test_a_key_write_waits_for_the_write_that_read_the_rule_before_it(
                 task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
     async with plain() as check:
+        assert await _written(check, boards) == set()
+
+
+@pytest.mark.parametrize(
+    ("stand_in", "key"),
+    [(NO_ACCOUNT.user_id, SIGNED_IN_KEY), (keys.OPERATOR.user_id, EVIDENCE_KEY)],
+)
+async def test_a_stand_in_that_is_an_account_gives_its_audience_no_board(
+    session, users, stand_in, key
+) -> None:
+    """A stand-in reader is no account; once an account takes its id, what the rule
+    serves it may be that account's own, so its audience key leaves every board."""
+    dataset, members, _families = await _dataset(session)
+    public = await _group(session, dataset, members)
+    await _round(session, members)
+    await drain_score_queue(session)
+    board = (await _board(session, dataset, public)).board_id
+    both = {(board, SIGNED_IN_KEY), (board, EVIDENCE_KEY)}
+    assert await _written(session, [board]) == both
+
+    session.add(User(user_id=stand_in, role=Role.ADMIN))
+    await session.flush()
+    await store_board_keys(session, [board])
+
+    assert await _written(session, [board]) == both - {(board, key)}
+
+
+async def test_a_write_lists_its_boards_once_a_build_storing_one_has_committed(
+    isolated_engine, monkeypatch
+) -> None:
+    """A build holds the key lock with its board's trials uncommitted and the old rule
+    read; a write naming boards by trial waits for it, so it finds and narrows it."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=SESSION_AUTOFLUSH
+    )
+    plain = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    benchmark_id, _extra, _digest = await _scene(plain)
+    async with plain() as seed:
+        trials = set(await seed.scalars(sa.select(Trial.trial_id)))
+    reached, release = asyncio.Event(), asyncio.Event()
+    real = keys.board_keys
+
+    async def paused(session, board_ids):
+        """Hold the build after its first rule read; later reads go straight on."""
+        want = await real(session, board_ids)
+        if not reached.is_set():
+            reached.set()
+            await release.wait()
+        return want
+
+    async def ask() -> None:
+        """The write that lists its boards by the trials they cover."""
+        async with plain() as session, session.begin():
+            await keys.store_covering_board_keys(session, trials)
+
+    monkeypatch.setattr(keys, "board_keys", paused)
+    build = asyncio.create_task(analyze_stats.rebuild_benchmark(factory, benchmark_id))
+    second = None
+    try:
+        await asyncio.wait_for(reached.wait(), 60)
+        async with plain() as session, session.begin():
+            await session.execute(
+                sa.update(CustomBenchmark)
+                .where(CustomBenchmark.benchmark_id == benchmark_id)
+                .values(deletion_started_at=datetime.now(UTC))
+            )
+        second = asyncio.create_task(ask())
+        async with plain() as observer:
+            await _waits_on_a_lock(observer, second)
+        release.set()
+        await asyncio.wait_for(asyncio.gather(build, second), 60)
+    finally:
+        release.set()
+        tasks = [task for task in (build, second) if task is not None]
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+    async with plain() as check:
+        boards = set(await check.scalars(keys._benchmark_boards(benchmark_id)))
+        assert boards
         assert await _written(check, boards) == set()

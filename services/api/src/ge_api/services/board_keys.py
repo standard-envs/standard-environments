@@ -73,8 +73,8 @@ def _accounts() -> sa.Subquery:
 
 
 async def lock_board_keys(session: AsyncSession) -> None:
-    """Take the one lock every board key write holds from before its rule read to its
-    commit, so the write that commits last read the rule last."""
+    """Take the one lock every board key write holds from before it lists its boards
+    to its commit, so the write that commits last read the boards and the rule last."""
     await lock_keys(session, [_LOCK], extended=False)
 
 
@@ -86,9 +86,17 @@ async def board_keys(
     ids = list(board_ids)
     # A stand-in holds no run, so what the rule serves it, it serves every account
     # holding that key; no other account's own runs widen a board here (REST's do).
+    stand_ins = ((STRANGER, SIGNED_IN_KEY), (OPERATOR, EVIDENCE_KEY))
+    # A stand-in that is an account owns boards and tasks the rule would serve its
+    # whole audience, so its audience key is then stored for no board.
+    taken = sa.select(User.user_id).where(
+        User.user_id.in_([principal.user_id for principal, _ in stand_ins])
+    )
+    accounts_held = set(await session.scalars(taken))
     readers: list[tuple[Principal, str, list[UUID]]] = [
-        (STRANGER, SIGNED_IN_KEY, ids),
-        (OPERATOR, EVIDENCE_KEY, ids),
+        (principal, key, ids)
+        for principal, key in stand_ins
+        if principal.user_id not in accounts_held
     ]
     own: dict[tuple[str, Role], list[UUID]] = {}
     accounts = _accounts()
@@ -117,6 +125,7 @@ async def store_board_keys(
     """Make the stored keys of *board_ids*, every stored board's when None, the rule's,
     writing only the rows that differ, so Zero sees no write for a key that stays."""
     paired = (AnalyzeBoardKey.board_id, AnalyzeBoardKey.key)
+    await lock_board_keys(session)
     if board_ids is None:
         every = sa.union(
             sa.select(AnalyzeBoardPart.board_id), sa.select(AnalyzeBoardKey.board_id)
@@ -124,7 +133,6 @@ async def store_board_keys(
         board_ids = set(await session.scalars(every))
     if not board_ids:
         return
-    await lock_board_keys(session)
     named = AnalyzeBoardKey.board_id == sa.any_(uuid_array(list(board_ids)))
     held = {
         (board_id, key)
@@ -152,6 +160,9 @@ async def store_covering_board_keys(
     pass names when a trial's keys changed and so may its board's readers."""
     if not trial_ids:
         return
+    # Locked before the boards are listed: a build still storing one holds the lock,
+    # and its board is read here once that build has committed.
+    await lock_board_keys(session)
     moved = uuid_array(list(trial_ids))
     covering = sa.union(
         *(
@@ -186,6 +197,7 @@ async def drop_benchmark_board_keys(session: AsyncSession, benchmark_id: UUID) -
 async def store_benchmark_board_keys(session: AsyncSession, benchmark_id: UUID) -> None:
     """Ask the rule again for each stored board of a custom benchmark once its deletion
     has committed its start: a write that read the rule before may land a key after."""
+    await lock_board_keys(session)
     boards = await session.scalars(_benchmark_boards(benchmark_id))
     await store_board_keys(session, set(boards))
 
@@ -193,6 +205,7 @@ async def store_benchmark_board_keys(session: AsyncSession, benchmark_id: UUID) 
 async def store_account_board_keys(session: AsyncSession, user_id: str) -> None:
     """Ask the rule again for each stored board whose own account is *user_id*: the
     rule reads that account's role, which the caller changed and flushed."""
+    await lock_board_keys(session)
     accounts = _accounts()
     boards = sa.select(accounts.c.board_id).where(accounts.c.user_id == user_id)
     await store_board_keys(session, set(await session.scalars(boards)))
@@ -202,6 +215,7 @@ async def store_job_board_keys(
     session: AsyncSession, job_ids: Collection[UUID]
 ) -> None:
     """Ask the rule again for each stored board covering a trial of *job_ids*."""
+    await lock_board_keys(session)
     trials = sa.select(Trial.trial_id).where(
         Trial.job_id == sa.any_(uuid_array(list(job_ids)))
     )

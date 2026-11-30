@@ -1786,7 +1786,10 @@ account with no role and no runs, which gives the board `audience:signed_in`; an
 with no runs, which gives it `audience:evidence`; and the board's own account (a custom
 benchmark's owner, a dataset group's or model setup's creator), which gives it
 `user:<account>`. The first two hold no run, so a board the rule serves them it serves
-every account holding that key. A board goes only to the viewers it is calculated for: a public dataset group's board and
+every account holding that key. A stand-in whose id an account has taken (`public-benchmarks`,
+`board-keys`) would be served that account's own boards and tasks, so on every lane its
+audience key is then stored for no board and those boards read REST (review finding,
+2026-11-30). A board goes only to the viewers it is calculated for: a public dataset group's board and
 the dataset's judge pairing to every signed-in viewer, a custom dataset group's to its
 creator, and a custom benchmark's board and pairing to its owner alone: an admin may not
 read the owner's owner-only runs, so admins read REST (review finding, 2026-10-28). None
@@ -1808,8 +1811,9 @@ migration creates empty and applies a changed rule. A role change asks the rule 
 in its own commit, for the boards whose own account changed role (`set_role`,
 `store_account_board_keys`). A write touches only the rows that
 differ, so a key that stays sends Zero nothing. Every write that reads the rule takes one
-advisory lock (`lock_board_keys`, key `analyze-board-keys`) before it reads the stored
-keys and the rule, and holds it to its commit, so the write that commits last read the
+advisory lock (`lock_board_keys`, key `analyze-board-keys`) before it lists its boards and
+reads the stored keys and the rule (a board or a board's trials that a build has stored
+but not committed are read once that build commits), and holds it to its commit, so the write that commits last read the
 rule last (review finding, 2026-11-30: a board with no key row gave a narrowing write
 nothing to delete, and an older answer could be inserted after it). A build takes the
 lock at the end of each board's store and a run pass in its last statements. The deletion's drop

@@ -61,3 +61,10 @@
   status: unknown
   method: "Dependency-only: searched the note for set_role, user_roles, role change, promot and demot, and read decision 2 (the dev role and who may change roles). The rest of the note was not read."
   details: "set_role now also asks the Analyze board rule for the changed account's own boards; the note says who may change a role and between which roles, not what a change writes, so no text changed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave/sta-74-boards-read-stored-keys"
+  at: "2026-11-30T03:14:24.967839Z"
+  kind: reread
+  status: pass
+  method: "Read the Delivery through Zero paragraph against board_keys, store_board_keys, store_covering_board_keys, store_benchmark_board_keys, store_account_board_keys and store_job_board_keys in services/api/src/ge_api/services/board_keys.py and STRANGER in public_benchmarks.py; ran services/api/tests/test_board_keys.py (23 cases pass)."
+  details: "The paragraph now says the lock is taken before a write lists its boards, and that a stand-in whose id an account has taken gets its audience key stored for no board, on every lane."
