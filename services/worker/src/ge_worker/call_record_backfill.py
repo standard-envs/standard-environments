@@ -1,6 +1,5 @@
-"""Fill call-record index columns left empty by an older gateway callback, from each
-row's own object. Dry run unless `--apply`:
-`uv run python -m ge_worker.call_record_backfill --bucket <call-records bucket>`."""
+"""Fill call-record index columns an older gateway callback left empty, from each
+row's own object; a dry run unless `--apply` (okf/architectures/platform-gateway.md)."""
 
 from __future__ import annotations
 
@@ -40,16 +39,21 @@ FILLABLE = tuple(
     if column.nullable
     and column.name not in ("object_name", "size_bytes", "created_at")
 )
+#: Every record since #2396 carries `ended_at`, so NULL marks a row the old callback
+#: wrote; other fillable columns are NULL by kind (`job_id` on SE-key calls).
+OLD_CALLBACK_ROW = TABLE.c.ended_at.is_(None)
 
 
 @dataclass
 class BackfillReport:
-    """Rows read, rows that gained a value, and objects missing or unreadable."""
+    """Rows read, rows that gained a value, objects missing or unreadable, and job
+    calls given a trial by its agent window."""
 
     scanned: int = 0
     filled: int = 0
     missing: int = 0
     unreadable: int = 0
+    trials_linked: int = 0
 
 
 def _parsed(name: str, data: bytes, fields_of: FieldsOf) -> dict[str, Any] | None:
@@ -85,6 +89,30 @@ async def _fill(session: AsyncSession, rows: list[dict[str, Any]]) -> int:
     return cast(CursorResult[Any], result).rowcount or 0
 
 
+#: A trial's agent window, from the `agent_execution` Harbor wrote on the trial itself.
+_WINDOW = "CAST(t.harbor_payload->'agent_execution'->>'{0}_at' AS timestamptz)"
+#: A job call with no trial gets the one trial of its job whose agent window holds the
+#: call's start; a start in no window, or in two, stays NULL.
+_LINK_TRIALS = sa.text(
+    "UPDATE gateway_call_records AS g SET trial_id = m.trial_id FROM ("
+    " SELECT g2.object_name, min(CAST(t.trial_id AS text)) AS trial_id"
+    " FROM gateway_call_records AS g2 JOIN trials AS t"
+    " ON CAST(t.job_id AS text) = g2.job_id"
+    f" AND g2.started_at BETWEEN {_WINDOW.format('started')}"
+    f" AND {_WINDOW.format('finished')}"
+    " WHERE g2.trial_id IS NULL AND g2.key_kind = 'job'"
+    " GROUP BY g2.object_name HAVING count(*) = 1"
+    ") AS m WHERE g.object_name = m.object_name AND g.trial_id IS NULL"
+)
+
+
+async def link_trials(session: AsyncSession) -> int:
+    """Name the trial of each job call whose key carried none (job keys are minted
+    per job), by the one agent window of its job that holds the call's start."""
+    result = await session.execute(_LINK_TRIALS)
+    return cast(CursorResult[Any], result).rowcount or 0
+
+
 async def backfill_call_records(
     sessions: async_sessionmaker[AsyncSession],
     read: Read,
@@ -93,8 +121,8 @@ async def backfill_call_records(
     apply: bool = False,
     batch_size: int = 500,
 ) -> BackfillReport:
-    """Walk rows with an empty fillable column in object-name order, one commit per
-    batch; a rerun writes nothing a run before it already filled."""
+    """Walk rows the old callback wrote in object-name order, one commit per batch; a
+    rerun reads only rows whose object was missing or unreadable."""
     report = BackfillReport()
     after = ""
     table = TABLE
@@ -103,16 +131,18 @@ async def backfill_call_records(
             names = list(
                 await session.scalars(
                     sa.select(table.c.object_name)
-                    .where(
-                        table.c.object_name > after,
-                        sa.or_(*(table.c[n].is_(None) for n in FILLABLE)),
-                    )
+                    .where(table.c.object_name > after, OLD_CALLBACK_ROW)
                     .order_by(table.c.object_name)
                     .limit(batch_size)
                 )
             )
         if not names:
+            async with sessions() as session:
+                report.trials_linked = await link_trials(session)
+                if apply:
+                    await session.commit()
             return report
+        # The cursor, not the fills, moves the walk on, so a dry run reads no row twice.
         after = names[-1]
         report.scanned += len(names)
         blobs = await asyncio.gather(*(asyncio.to_thread(read, n) for n in names))

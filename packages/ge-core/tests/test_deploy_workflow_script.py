@@ -227,13 +227,18 @@ def test_the_gateway_job_applies_only_the_plan_its_guard_admitted() -> None:
     assert "deploy_decide.py gateway" in steps["decide"]["run"]
     plan = steps["plan"]["run"]
     assert '-target="$SERVICE"' in plan and "gateway_plan_guard.py" in plan
+    assert '-out="$RUNNER_TEMP/gateway-all.tfplan"' in plan
+    assert 'gateway_plan_guard.py --service "$SERVICE" --pending' in plan
     assert job["env"]["SERVICE"] == "google_cloud_run_v2_service.gateway"
     apply = steps["Apply the gateway plan"]
     assert apply["if"] == "steps.plan.outputs.apply == 'true'"
     assert apply["run"].rstrip().endswith('"$RUNNER_TEMP/gateway.tfplan"')
     assert "-target" not in apply["run"] and "auto-approve" not in apply["run"]
     record = steps["Record the outcome"]
-    assert 'rm -f "$RUNNER_TEMP/gateway.tfplan"' in record["run"]
+    assert (
+        'rm -f "$RUNNER_TEMP/gateway.tfplan" "$RUNNER_TEMP/gateway-all.tfplan"'
+        in record["run"]
+    )
     opened = steps["Open the Deployment"]["run"]
     assert 'task: "gateway-release"' in opened
     assert (

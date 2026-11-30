@@ -73,13 +73,15 @@ STALE_CALLBACK = [
 ]
 
 
-def _run(changes: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]):
+def _run(
+    changes: list[dict[str, Any]], capsys: pytest.CaptureFixture[str], *flags: str
+):
     """Run the guard's CLI on a plan and return its exit code, stdout and stderr."""
     guard = _guard()
     stdin = sys.stdin
     sys.stdin = io.StringIO(json.dumps({"resource_changes": changes}))
     try:
-        code = guard.main(["--service", SERVICE])
+        code = guard.main(["--service", SERVICE, *flags])
     finally:
         sys.stdin = stdin
     out = capsys.readouterr()
@@ -128,6 +130,27 @@ def test_a_plan_without_the_service_is_refused(
     """A plan that never reached the service is not this step's plan."""
     code, _, err = _run(STALE_CALLBACK[1:], capsys)
     assert code == 1 and f"{SERVICE} is not in the plan" in err
+
+
+def test_changes_left_outside_the_gateway_are_named_for_a_hand_apply(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Review finding 2026-11-30: a merge changing only hand-applied resources planned
+    to nothing and went unmentioned; the untargeted plan now names each one."""
+    left = [
+        _other("google_storage_bucket.call_records", ["update"]),
+        _other("google_cloud_run_v2_service.runtime_proxy", ["update"]),
+    ]
+
+    code, out, _ = _run(STALE_CALLBACK + left, capsys, "--pending")
+    quiet = _run(STALE_CALLBACK, capsys, "--pending")
+
+    lines = out.splitlines()
+    assert code == 0 and len(lines) == 2
+    for change, line in zip(left, lines, strict=True):
+        assert line.startswith("::warning::") and change["address"] in line
+        assert "okf/runbooks/platform-gateway-cloud-run.md" in line
+    assert quiet[:2] == (0, "")
 
 
 def test_deploy_reads_from_state_exactly_the_variables_with_no_value() -> None:

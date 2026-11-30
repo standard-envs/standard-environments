@@ -614,6 +614,11 @@ jobs:
             -out="$RUNNER_TEMP/gateway.tfplan"
           terraform -chdir="$TF_ROOT" show -json "$RUNNER_TEMP/gateway.tfplan" \
             | uv run --no-project python scripts/gateway_plan_guard.py --service "$SERVICE" >> "$GITHUB_OUTPUT"
+          # The whole root's plan names, as warnings, every change Deploy leaves for a hand apply.
+          terraform -chdir="$TF_ROOT" plan -input=false -no-color \
+            -out="$RUNNER_TEMP/gateway-all.tfplan" >/dev/null
+          terraform -chdir="$TF_ROOT" show -json "$RUNNER_TEMP/gateway-all.tfplan" \
+            | uv run --no-project python scripts/gateway_plan_guard.py --service "$SERVICE" --pending
 
       - name: Apply the gateway plan
         if: steps.plan.outputs.apply == 'true'
@@ -629,7 +634,7 @@ jobs:
         env:
           OUTCOME: ${{ job.status == 'success' && 'success' || 'failure' }}
         run: |
-          rm -f "$RUNNER_TEMP/gateway.tfplan"
+          rm -f "$RUNNER_TEMP/gateway.tfplan" "$RUNNER_TEMP/gateway-all.tfplan"
           gh api "repos/${GITHUB_REPOSITORY}/deployments/${DEPLOYMENT_ID}/statuses" \
             -f state="$OUTCOME" \
             -f log_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null

@@ -7,14 +7,24 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
-from ge_api.db.tables import GatewayCallRecord, SeKeyAccess, User
+from ge_api.db.tables import (
+    GatewayCallRecord,
+    Job,
+    JobSubmission,
+    SeKeyAccess,
+    Trial,
+    User,
+)
 from ge_api.db.tables.identity import ApiKey
+from ge_core.models.market import CredentialSource
 from ge_core.models.user import Role
+from ge_core.ports.runner import RunStatus
 from ge_worker.batch_events import CallRecordNotice, _call_record_row
 from ge_worker.call_record_backfill import (
     _callback_fields,
@@ -88,7 +98,7 @@ async def _row(sessions) -> GatewayCallRecord:  # noqa: ANN001
 
 async def test_backfill_fills_only_empty_columns_once(sessions) -> None:  # noqa: ANN001
     """Columns the old callback left empty come from the object, a set value stays,
-    the unminted SE key is confirmed, and a second run changes nothing."""
+    the unminted SE key is confirmed, and a second run reads no row again."""
     record = _record()
     old = _old_row(record)
     old["agent"] = "set-by-hand"
@@ -116,7 +126,7 @@ async def test_backfill_fills_only_empty_columns_once(sessions) -> None:  # noqa
     again = await backfill_call_records(
         sessions, objects.get, _callback_fields(), apply=True
     )
-    assert (again.scanned, again.filled) == (1, 0)
+    assert (again.scanned, again.filled) == (0, 0)
 
 
 async def test_backfill_dry_run_and_missing_object_write_nothing(sessions) -> None:  # noqa: ANN001
@@ -131,3 +141,82 @@ async def test_backfill_dry_run_and_missing_object_write_nothing(sessions) -> No
     assert (dry.filled, gone.missing, gone.filled) == (1, 1, 0)
     row = await _row(sessions)
     assert row.first_token_at is None and row.se_key_prefix is None
+
+
+def _window(start: str, end: str) -> dict[str, Any]:
+    """A trial's Harbor payload with the agent window Harbor writes."""
+    return {"agent_execution": {"started_at": start, "finished_at": end}}
+
+
+async def test_a_job_call_gets_the_one_trial_whose_agent_window_holds_it(
+    sessions,  # noqa: ANN001
+) -> None:
+    """Job keys are minted per job, so a call names no trial; the backfill names the
+    trial whose agent window holds its start, and leaves a call in none or two."""
+    job_id, first, second, third = uuid4(), uuid4(), uuid4(), uuid4()
+    async with sessions() as session:
+        session.add(User(user_id="dev-admin", role=Role.CONTRIBUTOR))
+        session.add(
+            JobSubmission(
+                job_id=job_id,
+                kind="harbor_run",
+                status=RunStatus.SUCCEEDED,
+                environment="gcpbatch",
+                harbor_job_config={"n_attempts": 1, "agents": [{"name": "codex"}]},
+                max_attempts=3,
+            )
+        )
+        await session.flush()
+        session.add(Job(job_id=job_id, harbor_payload={}, n_total_trials=3))
+        await session.flush()
+        for trial_id, payload in (
+            (first, _window("2026-11-20T10:00:00Z", "2026-11-20T10:10:00Z")),
+            (second, _window("2026-11-20T10:20:00Z", "2026-11-20T10:40:00Z")),
+            (third, _window("2026-11-20T10:30:00Z", "2026-11-20T10:50:00Z")),
+        ):
+            session.add(
+                Trial(
+                    trial_id=trial_id,
+                    job_id=job_id,
+                    trial_name=str(trial_id),
+                    task_name="acme/widget",
+                    agent_name="codex",
+                    credential_source=CredentialSource.UNKNOWN,
+                    harbor_payload=payload,
+                )
+            )
+        for call, started in (
+            ("in-first", "2026-11-20T10:05:00Z"),
+            ("between", "2026-11-20T10:15:00Z"),
+            ("in-two", "2026-11-20T10:35:00Z"),
+        ):
+            await session.execute(
+                sa.insert(GatewayCallRecord).values(
+                    object_name=f"users/dev-admin/sessions/job-{job_id}/{call}.json.gz",
+                    call_id=call,
+                    user_id="dev-admin",
+                    key_kind="job",
+                    job_id=str(job_id),
+                    status="success",
+                    started_at=datetime.fromisoformat(started),
+                )
+            )
+        await session.commit()
+
+    report = await backfill_call_records(
+        sessions, {}.get, _callback_fields(), apply=True
+    )
+    again = await backfill_call_records(
+        sessions, {}.get, _callback_fields(), apply=True
+    )
+
+    async with sessions() as session:
+        linked = dict(
+            (
+                await session.execute(
+                    sa.select(GatewayCallRecord.call_id, GatewayCallRecord.trial_id)
+                )
+            ).all()
+        )
+    assert linked == {"in-first": str(first), "between": None, "in-two": None}
+    assert (report.trials_linked, again.trials_linked) == (1, 0)

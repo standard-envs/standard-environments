@@ -76,8 +76,13 @@ job, and you apply it by hand with the commands above. Each apply is a GitHub
 Deployment with task `gateway-release`. The job diffs its commit against the last
 successful one (`last-release.sh gateway-sha`). A failed apply is therefore retried by
 the next merge, and a merge older than the last apply applies nothing. It does not run on a rollback
-dispatch or while `DEPLOY_PAUSED` is set. The runtime facade (`runtime_proxy`) and
-the catalog-sync jobs are outside the target and still go by hand.
+dispatch or while `DEPLOY_PAUSED` is set. The runtime facade (`runtime_proxy`), the
+catalog-sync jobs, the call-records bucket, Pub/Sub and IAM are outside the target
+and still go by hand. Each run also plans the whole root, and the guard's `--pending`
+mode turns every change there it would not admit into a `::warning::` on the run, so
+a merge that changes only hand-applied resources says what is left for you to apply.
+An in-place service update is admitted whole: an image, env or scaling change merged to
+`main.tf` rolls out like an image release, its PR being the review.
 
 The callbacks secret holds
 `ge_callbacks.py` and, as further versions, `ge_call_records.py` (2026-11-10)

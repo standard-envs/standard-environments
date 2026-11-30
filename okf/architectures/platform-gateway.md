@@ -1625,15 +1625,21 @@ trace, timing, cache and error-code metadata, so 22,115 rows (2026-11-11 to 2026
 with those columns empty. Deploy's `gateway` job now plans the service and the versions it mounts
 whenever a merge changes `infra/litellm/`, and applies the plan only when
 `scripts/gateway_plan_guard.py` finds nothing else in it ([the gateway runbook](../runbooks/platform-gateway-cloud-run.md)
-section 1).
+section 1). A plan of the whole root on the same run warns of each change left for a hand apply.
 
 **Backfill.** `uv run python -m ge_worker.call_record_backfill --bucket <project>-gateway-calls`
-reads each row that has an empty nullable column, downloads its object, builds the row with the
-callback's own `object_metadata` and the worker's `_call_record_row`, and sets only columns that are
-NULL. It also confirms unminted SE keys as `store_call_records` does. It is a dry run that rolls
-back unless given `--apply`, commits one batch at a time, and a second run writes nothing. A
-2026-11-30 sample of 80 objects found no job object with `owner.trial_id` (none of the sampled job
-keys carried one) and no object with `ids.parent_agent`, so those two columns stay empty for these rows.
+reads each row the old callback wrote (`ended_at` NULL; every record since #2396 carries it),
+downloads its object, builds the row with the callback's own `object_metadata` and the worker's
+`_call_record_row`, and sets only columns that are NULL. It also confirms unminted SE keys as
+`store_call_records` does. It is a dry run that rolls back unless given `--apply`, commits one
+batch at a time, and a second run reads only rows whose object was missing or unreadable.
+
+No object names a trial: job keys are minted per job (`litellm_route_lifecycle.py`, with no
+trial id), and a 2026-11-30 sample of 360 objects found no `owner.trial_id` and no
+`ids.parent_agent`. Last, the backfill gives a job call with no `trial_id` the one trial of its
+job whose `harbor_payload.agent_execution` window (`started_at` to `finished_at`) holds the call's
+`started_at`. A call in no window, or in two, keeps `trial_id` NULL. New calls are not linked
+this way, and `parent_agent` stays empty.
 
 **Switch.** Settings > API keys shows "Keep a record of my gateway calls" (`users.record_gateway_calls`,
 default on; `GET` and `PUT /settings/gateway-calls`). A change writes a `record_switch` ask on

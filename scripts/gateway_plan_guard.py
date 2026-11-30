@@ -1,5 +1,5 @@
 """Admit a gateway plan Deploy may apply: new versions of the secrets the gateway
-service mounts as files, and that service rolled to a revision mounting them."""
+service mounts as files, and any in-place update of that service's revision."""
 
 from __future__ import annotations
 
@@ -47,6 +47,9 @@ def judge(plan: dict[str, Any], service: str) -> tuple[bool, list[str]]:
         if actions in UNCHANGED:
             continue
         changing = True
+        # Review finding 2026-11-30 (admit volume changes only): that would refuse the
+        # first apply, which also carries #2479's image and #1892's cpu_idle. A merged
+        # PR is the review for a revision change, as it is for an image release.
         if change["address"] == service and actions == ["update"]:
             continue
         if (
@@ -60,11 +63,22 @@ def judge(plan: dict[str, Any], service: str) -> tuple[bool, list[str]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Read `terraform show -json <plan>` on stdin and print apply=true|false."""
+    """Read `terraform show -json <plan>` on stdin and print apply=true|false, or with
+    `--pending` warn of each change an untargeted plan leaves for a hand apply."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--service", required=True, help="the service's address")
+    parser.add_argument(
+        "--pending", action="store_true", help="warn of changes Deploy leaves alone"
+    )
     args = parser.parse_args(argv)
     changing, refused = judge(json.load(sys.stdin), args.service)
+    if args.pending:
+        for change in refused:
+            print(
+                "::warning::infra/litellm/gcp change left for a hand apply "
+                f"(okf/runbooks/platform-gateway-cloud-run.md section 1): {change}"
+            )
+        return 0
     if refused:
         print(
             "gateway: the plan changes more than the gateway's files and revision; "

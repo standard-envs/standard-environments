@@ -33,3 +33,17 @@
   status: pass
   method: "Searched the note for gateway call, call record, GATEWAY_CALL and minted_at: the only hit (record_switch asks, line ~879) is unchanged by this diff, which moves store_call_records' minted_at UPDATE into confirm_se_keys without changing it. The rest of the note was not read."
   details: "Nothing this note states changed."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/gateway-callback-release"
+  at: "2026-11-30T21:36:59.976569Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Call records paragraphs 'How a callback change reaches the gateway' and 'Backfill' against deploy.yml's gateway plan step, gateway_plan_guard.py --pending and call_record_backfill.py (OLD_CALLBACK_ROW, link_trials); other sections not re-read."
+  details: "Adds the whole-root plan's hand-apply warnings; the backfill now reads only ended_at-NULL rows and links job calls to the one trial whose agent window holds their start."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/gateway-callback-release"
+  at: "2026-11-30T21:37:01.175205Z"
+  kind: reread
+  status: pass
+  method: "Re-read section 1 against deploy.yml's gateway plan step and gateway_plan_guard.py (judge, --pending); other sections not re-read."
+  details: "Names every resource still applied by hand, the --pending warnings, and that an in-place service update is admitted whole."
