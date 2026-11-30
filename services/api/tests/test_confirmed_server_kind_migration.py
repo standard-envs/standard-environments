@@ -7,7 +7,7 @@ from test_migrations import _alembic_config
 
 from ge_api.testing import temporary_migrated_database
 
-BEFORE = "c3b9e5a17d42"
+BEFORE = "f4b8d2e6a371"
 CONFIRMED = "e1b6d3a9c704"
 
 

@@ -1,13 +1,13 @@
 """Remember the last server kind a detector positively identified, so a generic
 read between two kinds is never judged as a swap.
-Revision ID: e1b6d3a9c704. Revises: c3b9e5a17d42."""
+Revision ID: e1b6d3a9c704. Revises: f4b8d2e6a371."""
 
 import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision = "e1b6d3a9c704"
-down_revision = "c3b9e5a17d42"
+down_revision = "f4b8d2e6a371"
 branch_labels = None
 depends_on = None
 
