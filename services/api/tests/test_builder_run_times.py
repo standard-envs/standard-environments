@@ -22,6 +22,7 @@ from ge_api.db.tables import (
     Task,
     Trial,
 )
+from ge_api.services import benchmark_builder_tools
 from ge_api.services.run_list_rows import store_runs
 from ge_api.services.run_visibility import OPEN_BENCHMARK_KEY
 from ge_api.services.score_projection import project_family
@@ -219,6 +220,32 @@ async def test_a_failure_counts_only_when_the_agent_worked(session, users) -> No
         1,
         900.0,
     )
+
+
+async def test_benchmark_pages_follow_on_without_repeats_or_gaps(
+    session, users, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Walking `next_offset` page by page gives the one-page ranking, the timed task
+    first, with each task once and no continuation after the last page."""
+    *idle, timed = await _catalog(session, 5, name="ledgers", seed="pg")
+    _fork, holder = await _forked(session, timed)
+    await _settle(session, [await _ran(session, holder, timed, agent=300.0)])
+    tools = _tools(session)
+    whole = await tools.call("task_times", {"benchmark": "ledgers"})
+    monkeypatch.setattr(benchmark_builder_tools, "PAGE_SIZE", 2)
+
+    pages, offset, offsets = [], 0, []
+    while offset is not None:
+        page = await tools.call(
+            "task_times", {"benchmark": "ledgers", "offset": offset}
+        )
+        pages += [row["task_id"] for row in page["items"]]
+        offset = page["next_offset"]
+        offsets.append(offset)
+
+    assert pages == [row["task_id"] for row in whole["items"]]
+    assert pages[0] == str(timed.task_id) and len(set(pages)) == 5
+    assert offsets == [2, 4, None]
 
 
 async def test_a_benchmark_lists_its_tasks_longest_first(session, users) -> None:

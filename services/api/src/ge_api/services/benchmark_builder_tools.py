@@ -616,6 +616,8 @@ class BuilderTools:
     async def task_times(self, args: dict[str, Any]) -> dict[str, Any]:
         """How long catalog tasks took on runs every signed-in account sees: a few
         tasks, or one benchmark's tasks longest first, one page at a time."""
+        # Stays a method: operations dispatch by name on BuilderTools, and the run-time
+        # query already has its own module, `task_run_times` (PR 3032 review).
         # Neither key is refused here too, so `{}` never reaches `args["task_ids"]`.
         if ("task_ids" in args) == ("benchmark" in args):
             raise HTTPException(422, "task_times takes task_ids or benchmark, not both")
