@@ -5,3 +5,10 @@
   status: pass
   method: "Read the Merge-result check section (lines 625-714) against CLAUDE.md Git rule 14 as changed here and scripts/merge_check.py's exit codes; did not re-read the rest of the runbook."
   details: "The check no longer runs before merges; merges go straight to gh pr merge --squash --match-head-commit, and the script stays for a run by hand."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/docs-merge-rules"
+  at: "2026-11-30T19:50:32.927912Z"
+  kind: reread
+  status: pass
+  method: "Read Implementation Protocol item 21 against CLAUDE.md Git rule 13 as changed here; did not re-read the rest of the runbook."
+  details: "Item 21 carries rule 13's new exception: two or fewer valid findings after round five are fixed in the same PR at the session's judgment."
