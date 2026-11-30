@@ -5,3 +5,45 @@
   status: pass
   method: "Read the Own credential rule and the Joining section's release paragraphs against start_campaign, the join version check and launch in campaigns.py, _carry and adopt_scored's version clauses, RoundGap.fills in round_completion.py and campaignVersionRefusal in benchmark-run-launcher.tsx; the rest of the note was not re-read."
   details: "Campaigns on any harness (2026-11-30): a harness with no HARNESS_RELEASES row starts an unpinned campaign (UNPINNED_VERSION); a join launches with no pick; carry, adoption and round fill count any recorded release; a harness with a row keeps its exact lock and refusal; reverts #2853's picker greying."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-campaign-any-harness"
+  at: "2026-11-30T18:23:13.334220Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because campaigns.json, round_completion.py and client.ts changed. Searched each body for release_pinnable, unpinned, versioned release and campaign start; no hit describes the changed code. These notes were not otherwise read."
+  details: "Attestation only: client.ts drops #2853's release_pinnable mapping (revert), round_completion.py adds RoundGap.fills' unpinned branch, campaigns.json's Locked setup row names the unpinned rule; no claim in these notes moves."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-campaign-any-harness"
+  at: "2026-11-30T18:23:13.334220Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because campaigns.json, round_completion.py and client.ts changed. Searched each body for release_pinnable, unpinned, versioned release and campaign start; no hit describes the changed code. These notes were not otherwise read."
+  details: "Attestation only: client.ts drops #2853's release_pinnable mapping (revert), round_completion.py adds RoundGap.fills' unpinned branch, campaigns.json's Locked setup row names the unpinned rule; no claim in these notes moves."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fix-campaign-any-harness"
+  at: "2026-11-30T18:23:13.334220Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because campaigns.json, round_completion.py and client.ts changed. Searched each body for release_pinnable, unpinned, versioned release and campaign start; no hit describes the changed code. These notes were not otherwise read."
+  details: "Attestation only: client.ts drops #2853's release_pinnable mapping (revert), round_completion.py adds RoundGap.fills' unpinned branch, campaigns.json's Locked setup row names the unpinned rule; no claim in these notes moves."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-campaign-any-harness"
+  at: "2026-11-30T18:23:13.334220Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because campaigns.json, round_completion.py and client.ts changed. Searched each body for release_pinnable, unpinned, versioned release and campaign start; no hit describes the changed code. These notes were not otherwise read."
+  details: "Attestation only: client.ts drops #2853's release_pinnable mapping (revert), round_completion.py adds RoundGap.fills' unpinned branch, campaigns.json's Locked setup row names the unpinned rule; no claim in these notes moves."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-campaign-any-harness"
+  at: "2026-11-30T18:23:13.334220Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because campaigns.json, round_completion.py and client.ts changed. Searched each body for release_pinnable, unpinned, versioned release and campaign start; no hit describes the changed code. These notes were not otherwise read."
+  details: "Attestation only: client.ts drops #2853's release_pinnable mapping (revert), round_completion.py adds RoundGap.fills' unpinned branch, campaigns.json's Locked setup row names the unpinned rule; no claim in these notes moves."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-campaign-any-harness"
+  at: "2026-11-30T18:23:13.334220Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because campaigns.json, round_completion.py and client.ts changed. Searched each body for release_pinnable, unpinned, versioned release and campaign start; no hit describes the changed code. These notes were not otherwise read."
+  details: "Attestation only: client.ts drops #2853's release_pinnable mapping (revert), round_completion.py adds RoundGap.fills' unpinned branch, campaigns.json's Locked setup row names the unpinned rule; no claim in these notes moves."
