@@ -15,6 +15,7 @@ from sqlalchemy.orm import aliased
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import JobSubmission, RunListKey, Task, Trial
 from ge_api.db.tables.score_projection import TrialMetricValue, TrialOutcome
+from ge_api.services.agent_receipts import replaced_by_retry
 from ge_api.services.run_visibility import account_run_keys
 from ge_api.services.trial_policy import agent_worked_sql
 
@@ -115,6 +116,7 @@ async def task_run_times(
             sa.or_(TrialOutcome.outcome_class == "scored", agent_worked_sql(Trial)),
             TrialOutcome.failure_class.is_distinct_from("system"),
             JobSubmission.purged_at.is_(None),
+            ~replaced_by_retry(),
             sa.exists().where(
                 RunListKey.job_id == TrialOutcome.job_id,
                 RunListKey.key.in_(account_run_keys()),

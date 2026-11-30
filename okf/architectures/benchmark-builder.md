@@ -122,7 +122,8 @@ production were visible, 6,118 of them RandomBench's.
 A run counts when the builder's audience could read it with no principal: its stored keys
 (`run_list_keys`) hold one of `run_visibility.account_run_keys()`, the keys every non-operator
 account holds (`audience:public`, `audience:signed_in`, `bench:open`). An owner-only, unshared
-or draft run, a purged job, a regrade's extra trial (only `authoritative` trials count), a
+or draft run, a purged job, an attempt a retry replaced (`agent_receipts.replaced_by_retry`, as
+graded-run counts apply it), a regrade's extra trial (only `authoritative` trials count), a
 `void` trial and a platform (`system`) failure are left out. Any other trial that is not
 `scored` counts only when its agent produced output (`trial_policy.agent_worked_sql`): a
 timeout after real work is a long run, while `agent_no_model_calls` or a failed image build

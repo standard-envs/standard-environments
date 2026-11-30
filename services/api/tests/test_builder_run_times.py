@@ -38,13 +38,22 @@ async def _ran(
     wall: float = 900.0,
     failure: str | None = None,
     output_tokens: int | None = None,
+    retry_of: UUID | None = None,
 ) -> UUID:
     """One finished run of *task* in a launch of *benchmark*: Harbor's agent phase
     lasts *agent* seconds when given, the whole trial *wall* seconds."""
     group = await _group(session, benchmark, [task])
     tokens = None if output_tokens is None else (100, 0, output_tokens)
     job, trial = await _trial(
-        session, group, task, seconds=wall, failed=failure is not None, tokens=tokens
+        session,
+        group,
+        task,
+        seconds=wall,
+        failed=failure is not None,
+        tokens=tokens,
+        retry_of=None
+        if retry_of is None
+        else await session.get(JobSubmission, retry_of),
     )
     job.failure_reason = failure
     if failure is not None:
@@ -231,6 +240,25 @@ async def test_a_benchmark_lists_its_tasks_longest_first(session, users) -> None
         round(p90, 1),
     )
     assert found["next_offset"] is None
+
+
+async def test_an_attempt_a_retry_replaced_does_not_count(session, users) -> None:
+    """A timed-out attempt that a successful retry replaced is not a run of its own,
+    as graded-run counts and lists already treat it (`replaced_by_retry`)."""
+    (task,) = await _catalog(session, 1, name="bench", seed="r")
+    _fork, holder = await _forked(session, task)
+    first = await _ran(
+        session, holder, task, agent=900.0, failure="agent_timeout", output_tokens=40
+    )
+    retry = await _ran(session, holder, task, agent=300.0, retry_of=first)
+    await _settle(session, [first, retry])
+
+    found = await _tools(session).call("task_times", {"task_ids": [str(task.task_id)]})
+
+    assert (found["items"][0]["runs"], found["items"][0]["median_seconds"]) == (
+        1,
+        300.0,
+    )
 
 
 async def test_agent_timed_tasks_lead_and_alone_make_the_figures(
