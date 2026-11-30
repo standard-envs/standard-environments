@@ -337,6 +337,26 @@ for as long as it is live: `public_benchmark()` in `task_access.py` also require
 but its owner, editors and admins while it stays published; Unpublish still reaches it. The archive and the
 start of a delete reach every open trial stream as a `benchmark:<id>` authorization hint, as publish and
 unpublish do: the `custom_benchmarks` trigger watches `archived_at` and `deletion_started_at`.
+Zero reads the benchmark's stored leaderboard pages through stored keys (2026-11-30, STA-74;
+`okf/architectures/zero-display-sync.md`, Stored page keys), on every lane. An unpublish, and the
+archive of a published benchmark, drop `bench:open` from those pages in their own commit
+(`close_benchmark_pages`), except a row another transaction holds at that moment, so an account that
+read them only because the benchmark was public stops receiving them at that write; the owner, sharees
+and operators keep their keys. The same commit stores one ask naming the benchmark
+(`analyze_page_key_asks`), and the control worker answers it under the board key lock
+(`drain_page_key_asks`): it lists the benchmark's stored pages once it holds the lock, so it takes
+a row the drop skipped, any `bench:open` a concurrent key write landed after it, and the keys of a
+page a build stored after the close read the pages. A member task that stops being approved or
+public tries, in its own commit, to drop each page key that rested on it and stores an ask naming
+the task (`analyze_page_keys_narrow`). That drop skips a key row another transaction holds, and a
+key write in flight can land a stale key after it, so the worker's pass under the lock finishes the
+removal for every page listing that task. A revoked share writes no page key: it narrows the
+sharee's stored list, and that change stores an ask naming the account
+(`analyze_page_keys_account`), so the same pass takes the sharee's own `user:` key off a personal
+group's or model setup's page that covered a task they read only through the share. A publish writes no
+page key itself: the run group pass it asks for gives the pages `bench:open` with the runs, and a
+published benchmark's page that covers no run gets it at its next build or worker start, read over
+REST until then.
 
 - **Read**: `benchmark_access(edit=False)` admits it, so its detail, members, leaderboard, Run scores,
   Analyze and Zero leaderboard pages open; `shared_group` opens its ordinary groups, jobs, trials and

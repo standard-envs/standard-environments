@@ -153,6 +153,9 @@ class IdentityLifecycle:
         self, fetch: Callable[[str | None], Awaitable[list[DeletionEvent]]]
     ) -> tuple[int, bool]:
         """One page in one transaction: its event count and whether the cursor moved."""
+        # Imported here: the board rule's modules read principals through this one.
+        from ge_api.services.board_keys import store_account_board_keys
+
         async with self._sessions() as session, session.begin():
             await identity_lock(session, f"workos-deletion-feed\n{self._provider}")
             cursor = await session.get(IdentityEventCursor, self._provider)
@@ -195,6 +198,10 @@ class IdentityLifecycle:
                 await mark_access_looks(
                     session, runs=run_parties(deleted), chats=chat_parties(deleted)
                 )
+                # A page's keys read its owner's stored keys, which a tombstone empties;
+                # read under the subject locks, so an owner mapped just before is here.
+                owners = sorted(set(await session.scalars(deleted)))
+                await store_account_board_keys(session, *owners)
             if cursor is None:
                 cursor = IdentityEventCursor(provider=self._provider)
                 session.add(cursor)

@@ -6,11 +6,13 @@ import asyncio
 from uuid import UUID
 
 import pytest
+import sqlalchemy as sa
 import test_campaigns_convert_api as convert_api
 from sqlalchemy.ext.asyncio import AsyncSession
 from test_campaign_closed_benchmark_follow import _held_by
 from test_campaign_follow_asks import _committed
 from test_campaigns_api import ADMIN
+from test_transaction_lock_order import _waits_on_a_lock
 
 from ge_api.db.tables import Campaign, CampaignTask
 from ge_api.services import campaigns
@@ -26,7 +28,8 @@ from ge_core.ports.identity import Principal, Role
 async def test_concurrent_withdrawals_reopen_the_last_shared_carry(
     first, second, client, api_app, isolated_engine, monkeypatch, fake_catalogs
 ) -> None:
-    """Both candidate reads precede either commit; the last withdrawal reopens."""
+    """The second withdrawal waits at its own write on the shared member's stored key
+    row, so it reads its candidates after the first commits; the last one reopens."""
     factory = await _committed(api_app, isolated_engine, monkeypatch)
     own_api_key = convert_api._own_api_key
 
@@ -73,10 +76,16 @@ async def test_concurrent_withdrawals_reopen_the_last_shared_carry(
         tasks = [asyncio.create_task(withdraw(left, 0, first))]
         try:
             await asyncio.wait_for(reached[0].wait(), 30)
+            # The second withdrawal's own connection, held from here to its commit.
+            backend = await right.scalar(sa.text("SELECT pg_backend_pid()"))
             tasks.append(asyncio.create_task(withdraw(right, 1, second)))
-            await asyncio.wait_for(reached[1].wait(), 30)
+            # `refresh_task_keys` locks the member's key row in each withdrawal's write.
+            async with factory() as observer:
+                await _waits_on_a_lock(observer, tasks[1], backend=backend)
+            assert not reached[1].is_set()
             proceed[0].set()
             await asyncio.wait_for(tasks[0], 30)
+            await asyncio.wait_for(reached[1].wait(), 30)
             proceed[1].set()
             await asyncio.wait_for(tasks[1], 30)
         finally:

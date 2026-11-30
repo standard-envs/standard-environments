@@ -49,46 +49,23 @@ it("rejects unauthenticated requests and bounds bytes and resource counts before
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("passes the production Zero transform through the bridge with a bounded stored-page selection", async () => {
-  vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
-  const { handleRequest } = await import("../../../../../../services/zero/src/handler");
-  const benchmarkId = resources[0].id;
-  const args = { benchmarkId };
-  const fetch = vi.fn(async () => Response.json({ user_id: "alice", allowed: [],
-    pages: [{ benchmarkId, groupId: null, partitionId: null, page_id: benchmarkId }] }));
-  vi.stubGlobal("fetch", fetch);
-  const response = await handleRequest(new Request("https://zero.example/query", { method: "POST",
-    headers: { Authorization: token }, body: JSON.stringify(["transform", [{ id: "q1", name: "leaderboards.page", args: [args] }]]) }),
-  "https://app.example/api/zero/authorize", viewer, async (url, init) => POST(new Request(url, init)));
-  expect(response.status).toBe(200);
-  expect((await response.json()).queries[0].ast.table).toBe("analyze_group_stats");
-  expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:8001/sync/authorize", expect.objectContaining({
-    headers: { Authorization: token, "Content-Type": "application/json" },
-    body: JSON.stringify({ resources: [], pages: [{ benchmarkId, groupId: null, partitionId: null }] }),
-  }));
-});
-
+/** A Zero service of the release before stored page keys still posts its page selections, so the bridge keeps forwarding them until the endpoint goes. */
 it.each([
   ["benchmark", { benchmarkId: resources[0].id, groupId: null, partitionId: null }],
   ["dataset", { datasetId: resources[0].id, groupId: resources[0].id, partitionId: null }],
   ["benchmark model", { settingsId: resources[0].id, owner: "benchmark" as const }],
   ["dataset model", { settingsId: resources[0].id, owner: "dataset" as const }],
-] as const)("passes %s evidence authorization through the production bridge", async (_kind, page) => {
+] as const)("still forwards a bounded %s page selection, with or without its board, for an earlier Zero service", /** The selection reaches the endpoint unchanged, alone and with its board. */ async (_kind, page) => {
   vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
-  const { handleRequest } = await import("../../../../../../services/zero/src/handler");
-  const pageId = "00000000-0000-4000-8000-000000000002";
-  const boardId = "00000000-0000-4000-8000-000000000003";
-  const part = JSON.stringify(["pageEvidence", pageId, "row"]);
-  const fetch = vi.fn(async () => Response.json({ user_id: "alice", allowed: [], pages: [{...page, page_id: pageId, board_id: boardId}] }));
+  const fetch = vi.fn(async () => Response.json({ user_id: "alice", allowed: [], pages: [] }));
   vi.stubGlobal("fetch", fetch);
-  const response = await handleRequest(new Request("https://zero.example/query", { method: "POST", headers: { Authorization: token },
-    body: JSON.stringify(["transform", [{ id: "q1", name: "leaderboards.evidence", args: [{page, pageId, boardId, part}] }]]) }),
-  "https://app.example/api/zero/authorize", viewer, async (url, init) => POST(new Request(url, init)));
-  expect(response.status).toBe(200);
-  expect((await response.json()).queries[0].ast.table).toBe("analyze_board_parts");
-  expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:8001/sync/authorize", expect.objectContaining({
-    body: JSON.stringify({resources: [], pages: [{...page, includeBoard: true}]}),
-  }));
+  for (const pages of [[page], [{ ...page, includeBoard: true }]]) {
+    const response = await POST(new Request("https://app.example/api/zero/authorize", { method: "POST", headers: { Authorization: token }, body: JSON.stringify({ resources: [], pages }) }));
+    expect(response.status).toBe(200);
+    expect(fetch).toHaveBeenLastCalledWith("http://127.0.0.1:8001/sync/authorize", expect.objectContaining({
+      headers: { Authorization: token, "Content-Type": "application/json" }, body: JSON.stringify({ resources: [], pages }),
+    }));
+  }
 });
 
 it("rejects includeBoard inside a Zero evidence query rather than widening its selection", async () => {
@@ -104,23 +81,28 @@ it("rejects includeBoard inside a Zero evidence query rather than widening its s
   expect(fetch).not.toHaveBeenCalled();
 });
 
-/** The real Zero handler is run on each run group, task, trial and board query with a fetch that must stay unused. */
-it("answers every run group, task, trial and board query from the viewer's stored keys, so the bridge is never called for one", async () => {
+/** The real Zero handler is run on each run group, task, trial, board, stored page and evidence query with a fetch that must stay unused. */
+it("answers every run group, task, trial, board, stored page and evidence query from the viewer's stored keys, so the bridge is never called for one", async () => {
   const { handleRequest } = await import("../../../../../../services/zero/src/handler");
   const id = resources[0].id;
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
-  const asked = [["runGroups.forSource", { datasetId: id }, "run_group_summaries"], ["runGroups.ownForSource", { customBenchmarkId: id }, "run_group_summaries"],
-    ["runGroups.idsForSource", { datasetId: id }, "run_groups"], ["runGroups.reviewEvents", { groupId: id }, "run_group_review_events"],
-    ["tasks.display", { taskId: id }, "task_display_projections"], ["trials.display", { trialId: id }, "trial_display_projections"],
-    ["analyzeBoards.parts", { boardId: id }, "analyze_board_parts"]] as const;
+  const evidence = { page: { benchmarkId: id, groupId: null, partitionId: null }, pageId: id, boardId: id, part: JSON.stringify(["pageEvidence", id, "row"]) };
+  // Each query with its own table and the key table its rows are matched through.
+  const asked = [["runGroups.forSource", { datasetId: id }, "run_group_summaries", "run_group_keys"], ["runGroups.ownForSource", { customBenchmarkId: id }, "run_group_summaries", "run_group_keys"],
+    ["runGroups.idsForSource", { datasetId: id }, "run_groups", "run_group_keys"], ["runGroups.reviewEvents", { groupId: id }, "run_group_review_events", "run_group_keys"],
+    ["tasks.display", { taskId: id }, "task_display_projections", "task_keys"], ["trials.display", { trialId: id }, "trial_display_projections", "trial_keys"],
+    ["analyzeBoards.parts", { boardId: id }, "analyze_board_parts", "analyze_board_keys"],
+    ["leaderboards.page", { benchmarkId: id }, "analyze_group_stats", "analyze_page_keys"], ["leaderboards.datasetPage", { datasetId: id, groupId: id }, "analyze_dataset_stats", "analyze_page_keys"],
+    ["leaderboards.modelPage", { settingsId: id }, "analyze_model_stats", "analyze_page_keys"], ["leaderboards.datasetModelPage", { settingsId: id }, "analyze_dataset_model_stats", "analyze_page_keys"],
+    ["leaderboards.evidence", evidence, "analyze_board_parts", "analyze_page_keys"]] as const;
   const response = await handleRequest(new Request("https://zero.example/query", { method: "POST", headers: { Authorization: token },
     body: JSON.stringify(["transform", asked.map(([name, args], i) => ({ id: `q${i}`, name, args: [args] }))]) }),
   "https://app.example/api/zero/authorize", viewer, async (url, init) => POST(new Request(url, init)));
   expect(response.status).toBe(200);
   const asts = (await response.json()).queries.map((query: { ast: { table: string } }) => query.ast);
   expect(asts.map((ast: { table: string }) => ast.table)).toEqual(asked.map(([, , table]) => table));
-  for (const ast of asts) expect(JSON.stringify(ast)).toContain(`"table":"${ast.table.replace(/^(task|trial)_.*/, "$1_keys").replace(/^run_group.*/, "run_group_keys").replace(/^analyze_board.*/, "analyze_board_keys")}"`);
+  for (const [i, ast] of asts.entries()) expect(JSON.stringify(ast)).toContain(`"table":"${asked[i][3]}"`);
   expect(fetch).not.toHaveBeenCalled();
 });
 

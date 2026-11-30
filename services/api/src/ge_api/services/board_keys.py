@@ -3,12 +3,13 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Collection
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import (
@@ -16,6 +17,8 @@ from ge_api.db.tables import (
     AnalyzeBoardPart,
     AnalyzeDatasetModelStats,
     AnalyzeDatasetStats,
+    AnalyzePageKey,
+    AnalyzePageKeyAsk,
     CustomBenchmark,
     LeaderboardGroup,
     LeaderboardModelSettings,
@@ -23,7 +26,15 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.services.analyze_stats import BOARD_OWNERS, zero_readable_boards
+from ge_api.services.ask_consumer import AskQueue, serve_asks
 from ge_api.services.lock_order import lock_keys
+from ge_api.services.page_keys import (
+    asked_boards,
+    benchmark_page_boards,
+    drop_page_keys,
+    run_benchmarks,
+    store_page_keys,
+)
 from ge_api.services.run_visibility import EVIDENCE_KEY
 from ge_api.services.task_keys import SIGNED_IN_KEY
 from ge_core.ports.identity import Principal, Role
@@ -31,8 +42,12 @@ from ge_core.ports.identity import Principal, Role
 #: The board registry's stored tables: every kind's, then a custom benchmark's alone.
 _BOARDS = tuple(table for owner in BOARD_OWNERS for table in owner.tables)
 _BENCHMARK = next(owner.tables for owner in BOARD_OWNERS if owner.kind == "benchmark")
+#: Those of them that also store a leaderboard page.
+_PAGES = tuple(table for table in _BOARDS if hasattr(table, "page_trial_ids"))
 #: The advisory lock every rule-read write of board keys holds until its commit.
 _LOCK = "analyze-board-keys"
+#: The worker wake a new page key ask sends, on the channel every live change uses.
+PAGE_KEY_SUBJECT = "queue:analyze-page-keys"
 
 
 def _stand_ins() -> tuple[tuple[Principal, str], ...]:
@@ -142,6 +157,83 @@ async def _store(session: AsyncSession, board_ids: Collection[UUID]) -> None:
             insert(AnalyzeBoardKey).on_conflict_do_nothing(),
             [{"board_id": board_id, "key": key} for board_id, key in missing],
         )
+    # A board's stored pages are keyed by every write that keys the board.
+    await store_page_keys(session, board_ids)
+
+
+async def store_board_page_keys(
+    session: AsyncSession, board_ids: Collection[UUID]
+) -> None:
+    """Make the stored page keys of *board_ids* the calculated ones under the key lock,
+    asking the board rule nothing: only what a page key reads changed."""
+    if not board_ids:
+        return
+    await lock_board_keys(session)
+    await store_page_keys(session, board_ids)
+
+
+async def drain_page_key_asks(
+    factory: async_sessionmaker[AsyncSession],
+) -> tuple[bool, bool]:
+    """Ask the page rule again for every ask's boards under the key lock and delete the
+    asks read, in one commit; returns whether any was found and raises on failure."""
+    ask = AnalyzePageKeyAsk
+    async with factory() as session, session.begin():
+        asks = (await session.execute(sa.select(ask))).scalars().all()
+        if not asks:
+            return False, False
+        # Locked once an ask is read: a key write in flight when that ask committed has
+        # committed too, so the boards listed next include the page that write stored.
+        await lock_board_keys(session)
+        boards = {row.board_id for row in asks if row.board_id}
+        benchmarks = {row.benchmark_id for row in asks if row.benchmark_id}
+        tasks = {row.task_id for row in asks if row.task_id}
+        listed = await session.scalars(asked_boards(boards, benchmarks, tasks))
+        await store_page_keys(session, set(listed))
+        # An account's changed list moves its own key on its boards and on their pages.
+        accounts = sorted({row.user_id for row in asks if row.user_id})
+        await store_account_board_keys(session, *accounts)
+        served = sa.literal([row.ask_id for row in asks], sa.ARRAY(sa.BigInteger))
+        await session.execute(
+            sa.delete(AnalyzePageKeyAsk).where(
+                AnalyzePageKeyAsk.ask_id == sa.any_(served)
+            )
+        )
+    return True, False
+
+
+async def _nothing_stale() -> None:
+    """Write no asks at worker start: each outstanding ask is already a row."""
+
+
+async def page_key_asks(
+    factory: async_sessionmaker[AsyncSession], stop: asyncio.Event
+) -> None:
+    """Serve each page key ask as it commits (`serve_asks`), with no gap after it."""
+    queue = AskQueue(
+        "page key ask",
+        PAGE_KEY_SUBJECT,
+        _nothing_stale,
+        lambda: drain_page_key_asks(factory),
+    )
+    await serve_asks(queue, stop)
+
+
+async def store_run_page_keys(
+    session: AsyncSession, group_ids: Collection[UUID], moved: Collection[UUID]
+) -> None:
+    """Key again the pages of each benchmark a group pass over *group_ids* touched: one
+    with a *moved* run, whose keys changed, or a run its owner does not see."""
+    if not group_ids and not moved:
+        return
+    # Read under the caller's group key lock, so the lock below is taken only by a pass
+    # with pages to key, and the boards are listed once it is held.
+    benchmarks = set(await session.scalars(run_benchmarks(group_ids, moved)))
+    if not benchmarks:
+        return
+    await lock_board_keys(session)
+    boards = await session.scalars(benchmark_page_boards(benchmarks))
+    await store_page_keys(session, set(boards))
 
 
 async def store_board_keys(
@@ -155,18 +247,29 @@ async def store_board_keys(
             sa.select(AnalyzeBoardPart.board_id), sa.select(AnalyzeBoardKey.board_id)
         )
         board_ids = set(await session.scalars(every))
+        # A stored page whose board holds no part is keyed too.
+        paged = sa.union(
+            sa.select(AnalyzePageKey.board_id),
+            *(sa.select(table.board_id) for table in _PAGES),
+        )
+        await store_page_keys(session, set(await session.scalars(paged)) - board_ids)
     await _store(session, board_ids)
 
 
 async def _covering(session: AsyncSession, trial_ids: Collection[UUID]) -> set[UUID]:
-    """The stored boards covering one of *trial_ids*, from every registry table; the
-    caller holds the key lock."""
+    """The stored boards covering one of *trial_ids*, from every registry table, a
+    page's evidence trials included; the caller holds the key lock."""
     moved = uuid_array(list(trial_ids))
     covering = sa.union(
         *(
             sa.select(table.board_id).where(table.trial_ids.overlap(moved))
             for table in _BOARDS
-        )
+        ),
+        # A page's keys read every trial its evidence carries, counted or not.
+        *(
+            sa.select(table.board_id).where(table.page_trial_ids.overlap(moved))
+            for table in _PAGES
+        ),
     )
     return set(await session.scalars(covering))
 
@@ -203,22 +306,27 @@ async def drop_benchmark_board_keys(session: AsyncSession, benchmark_id: UUID) -
     await session.execute(
         sa.delete(AnalyzeBoardKey).where(AnalyzeBoardKey.board_id.in_(boards))
     )
+    listed = set(await session.scalars(boards))
+    await drop_page_keys(session, listed, benchmark_id=benchmark_id)
 
 
 async def store_benchmark_board_keys(session: AsyncSession, benchmark_id: UUID) -> None:
-    """Ask the rule again for each stored board of a custom benchmark once its deletion
-    has committed its start: a write that read the rule before may land a key after."""
+    """Ask the rule again for each stored board of a custom benchmark once the commit
+    that closed it is in: a write that read the rule before may land a key after."""
     await lock_board_keys(session)
     boards = await session.scalars(_benchmark_boards(benchmark_id))
     await _store(session, set(boards))
 
 
-async def store_account_board_keys(session: AsyncSession, user_id: str) -> None:
-    """Ask the rule again for each stored board whose own account is *user_id*: the
-    rule reads that account's role, which the caller changed and flushed."""
+async def store_account_board_keys(session: AsyncSession, *user_ids: str) -> None:
+    """Ask the rule again for each stored board whose own account is one of *user_ids*:
+    the rule reads an account's role and keys, which the caller changed and flushed."""
+    if not user_ids:
+        return
     await lock_board_keys(session)
     accounts = _accounts()
-    boards = sa.select(accounts.c.board_id).where(accounts.c.user_id == user_id)
+    named = accounts.c.user_id == sa.any_(text_array(user_ids))
+    boards = sa.select(accounts.c.board_id).where(named)
     await _store(session, set(await session.scalars(boards)))
 
 

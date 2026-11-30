@@ -1,0 +1,217 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T08:15:17.160821Z"
+  kind: reread
+  status: pass
+  method: "Read the model-page, Standard-page, evidence, dataset-page and ROW_HOLD_MS paragraphs and the new Stored page keys section against services/api/src/ge_api/services/page_keys.py, board_keys.py, analyze_parts.py, run_group_summaries.py, benchmark_publishing.py, custom_benchmarks.py, stored_leaderboard.py (viewer_may_read_stored_page) and services/zero/src/schema.ts, queries.ts and handler.ts; ran services/api/tests/test_page_keys.py (23 tests) and broke each hook in turn with a 13-case mutation script, every case caught; ran the Zero handler, page-keys and publication tests (100 pass); the production figure comes from a read-only count on 2026-11-30."
+  details: "Those paragraphs now say the four page tables and evidence parts match stored keys in analyze_page_keys instead of asking the authorize endpoint, how each key is derived, which writes are locked and which are unlocked drops, and when a key arrives late. The rest of the note was not re-read against the code."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T08:15:18.061358Z"
+  kind: reread
+  status: pass
+  method: "Read the model-setup Zero paragraph, the dataset page paragraph and the page-key sentences of Delivery through Zero against board_keys.py (_store, _covering), analyze_parts.py (mark_boards, clear_mark) and page_keys.py; ran services/api/tests/test_page_keys.py (23 tests) and broke each hook in turn with a 13-case mutation script, every case caught."
+  details: "They now say a board key write also writes its pages' keys, that boards are also found through page_trial_ids, and that a definition mark drops page keys until clear_mark restores them. Only those passages were read against the code."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T08:15:18.962089Z"
+  kind: reread
+  status: pass
+  method: "Read the start-pass sentence on board keys against store_board_keys in board_keys.py and its caller in run_list_rows.py; ran test_worker_start_keys_a_page_whose_board_holds_no_part."
+  details: "The sentence now says the start commit and each pass also write page keys, and that start keys a stored page whose board holds no part. Only that sentence was read against the code."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T08:15:19.872629Z"
+  kind: reread
+  status: pass
+  method: "Read the group key pass sentences against store_group_keys in run_group_keys.py, _key in run_group_summaries.py and store_run_page_keys in page_keys.py; ran the two group-pass tests in test_page_keys.py and services/api/tests/test_run_group_keys.py."
+  details: "They now say store_group_keys returns the groups it rewrote, that _key hands them to store_run_page_keys, and the lock order (class 1527, then the board key lock, only when a benchmark is selected). Only those sentences were read against the code."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T08:15:20.774234Z"
+  kind: reread
+  status: pass
+  method: "Read the one sentence on Analyze boards and stored leaderboard pages against the keyed queries in services/zero/src/queries.ts and page_keys.py."
+  details: "The sentence now says stored pages and their evidence follow the stored key list (STA-74). The rest of the threat model was not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T08:15:21.671592Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph on unpublish and archive against set_published in benchmark_publishing.py, the archive path in custom_benchmarks.py and close_benchmark_pages in page_keys.py; ran test_closing_a_published_benchmark_takes_bench_open_in_its_commit for both actions."
+  details: "The paragraph says unpublish and the archive of a published benchmark drop bench:open from its pages in their own commit and that publish writes no page key itself. Only that paragraph was read against the code."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T08:15:22.585114Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/campaigns.md with rg for page key, page_keys, analyze_page_keys, sync/authorize, bench:open, close_benchmark_pages, set_published, unpublish and withdrawals; the hits describe ending campaigns on a close and the campaign lock two withdrawals take, neither of which this change alters."
+  details: "Named because it depends on analyze-board.md and zero-display-sync.md. The campaigns note was not read against the code."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T08:15:23.484411Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/skill2env-authoring.md with rg for page key, page_keys, bench:open, close_benchmark_pages, set_published, archive_custom_benchmark and unpublish; no hit."
+  details: "Named because custom_benchmarks.py changed (the archive of a published benchmark now drops bench:open from its pages). The note was not read against the code."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T08:15:24.398818Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/research/zero-comparison-2026-10-20.md with rg for page key, analyze_page_keys, allowedLeaderboardPages, leaderboards.page and sync/authorize; no hit."
+  details: "Named because it depends on zero-display-sync.md. A dated research note; it was not read against the code."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T08:22:55.723266Z"
+  kind: reread
+  status: pass
+  method: "Read the model-page, Standard-page, evidence, dataset-page and ROW_HOLD_MS paragraphs and the new Stored page keys section against services/api/src/ge_api/services/page_keys.py, board_keys.py, analyze_parts.py, run_group_summaries.py, benchmark_publishing.py, custom_benchmarks.py, stored_leaderboard.py (viewer_may_read_stored_page) and services/zero/src/schema.ts, queries.ts and handler.ts; ran services/api/tests/test_page_keys.py (23 tests) and broke each hook in turn with a 13-case mutation script, every case caught; ran the Zero handler, page-keys and publication tests (100 pass); the production figure comes from a read-only count on 2026-11-30."
+  details: "Those paragraphs now say the four page tables and evidence parts match stored keys in analyze_page_keys instead of asking the authorize endpoint, how each key is derived, which writes are locked and which are unlocked drops, and when a key arrives late. The rest of the note was not re-read against the code."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T11:29:44.887047Z"
+  kind: reread
+  status: pass
+  method: "Read the Stored page keys section (the narrowing writes paragraph, the new task drop paragraph and the five late-arrival bullets) against services/api/src/ge_api/services/page_keys.py (_narrow_sql, drop_page_keys), the migration 20261130_analyze_page_keys.py, routers/custom_benchmarks.py (_key_closed), identity_lifecycle.py (_page) and board_keys.py; ran services/api/tests/test_page_keys.py (31 tests) and confirmed the four new fix tests fail with their fix switched off."
+  details: "The section now says each unlocked drop is followed by a locked write after its commit, that a task losing a key drops its pages' keys in the same commit through the analyze_page_keys_narrow trigger, that an identity tombstone asks the account's boards again in its transaction, and which overtakes remain. The rest of the note was not re-read against the code."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T11:29:45.812643Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on unpublish, archive and member tasks against close_benchmark_pages and drop_page_keys in page_keys.py, _key_closed in routers/custom_benchmarks.py and the trigger SQL in page_keys.py; ran test_a_key_landed_after_a_close_is_taken_by_the_pass_that_follows_it for both actions and test_a_task_that_loses_a_key_takes_the_page_keys_it_held_up_in_its_commit."
+  details: "The paragraph now says the drop leaves a row another transaction holds, that the request asks the rule again under the board key lock after the commit, and that a member task that narrows drops the page keys that rested on it in its own commit. Only that paragraph was read against the code."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T11:29:46.741793Z"
+  kind: reread
+  status: pass
+  method: "Read the reconcile paragraph against IdentityLifecycle._page in identity_lifecycle.py and store_account_board_keys in board_keys.py, and the lock order against set_role in user_roles.py; ran services/api/tests/test_identity_lifecycle.py and test_an_owners_deleted_identity_takes_its_pages_keys_in_that_commit."
+  details: "The paragraph now says the tombstone's transaction asks the board key rule again for each tombstoned account's own boards and stored pages, after the identity locks. Only that paragraph was read against the code."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T13:14:39.668403Z"
+  kind: reread
+  status: pass
+  method: "Read the Stored page keys section (the narrowing writes paragraph, the task drop paragraph and the late-arrival bullets) against drop_page_keys and _narrow_sql in services/api/src/ge_api/services/page_keys.py, drain_page_key_asks and page_key_asks in board_keys.py, the asks table, wake function and trigger in migration 20261130_analyze_page_keys.py, and the consumer wiring in services/worker/src/ge_worker/main.py; ran services/api/tests/test_page_keys.py (37 tests) and confirmed six of the new cases fail with their fix taken out."
+  details: "The section now says every unlocked drop and the task_keys trigger store an ask per board in analyze_page_key_asks in the dropping commit, that the control worker answers each ask under the board key lock, and that a key a write in flight lands after a drop stays until that write commits and the pass runs. The mention of the route's own pass after a close is gone with that code. The rest of the note was not re-read against the code."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T13:14:40.645364Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on unpublish, archive and member tasks against close_benchmark_pages and drop_page_keys in page_keys.py, drain_page_key_asks in board_keys.py and the trigger SQL; confirmed routers/custom_benchmarks.py matches origin/main; ran test_a_key_landed_after_a_close_is_taken_by_the_ask_the_close_stored for both actions and test_a_key_landed_after_a_tasks_drop_is_taken_by_the_ask_the_drop_stored."
+  details: "The paragraph now says the close's commit stores an ask per board that the control worker answers under the board key lock, in place of the request's own pass, and that a narrowing member task stores the same ask. Only that paragraph was read against the code."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T13:14:41.568394Z"
+  kind: reread
+  status: pass
+  method: "Read the new page key ask consumer paragraph against page_key_asks, drain_page_key_asks and _nothing_stale in board_keys.py, serve_asks in ask_consumer.py and the consumers tuple in services/worker/src/ge_worker/main.py; ran services/api/tests/test_ask_consumer.py and the two new page key ask tests in services/worker/tests/test_display_preparation_lifecycle.py."
+  details: "The runbook now lists the page key ask consumer: its subject, what a pass does in one commit, that its start writes no ask, that only a control worker runs it and that its exit stops the worker. Only that paragraph and the start-commit sentences it points at were read against the code."
+- note: "okf/architectures/live-events.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T13:14:42.508829Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph on analyze_page_key_asks against the WAKE and WAKE_TRIGGER statements in migration 20261130_analyze_page_keys.py, PAGE_KEY_SUBJECT and page_key_asks in board_keys.py and serve_asks in ask_consumer.py; ran test_a_committed_ask_wakes_the_running_consumer_which_serves_it, which feeds the consumer from a real listener on the test database."
+  details: "The note now describes the page key ask queue: which commits append to it, the subject its insert sends, what the control consumer does and how a failed pass is retried. Only that paragraph was read against the code."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T13:14:43.415413Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences on a definition mark's page key drop against mark_boards in analyze_parts.py, drop_page_keys in page_keys.py and drain_page_key_asks in board_keys.py; ran test_a_key_landed_after_a_definition_mark_is_taken_by_the_ask_it_stored."
+  details: "The note now says the mark's drop takes no lock and stores an ask per board that the worker answers under the lock. Only those sentences were read against the code."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T13:14:44.320696Z"
+  kind: reread
+  status: pass
+  method: "Read the reconcile paragraph against IdentityLifecycle._page in identity_lifecycle.py and store_account_board_keys in board_keys.py; ran test_an_owner_mapped_as_its_deletion_page_is_read_has_its_pages_asked, which fails when the accounts are read before the subject locks, and test_an_owners_deleted_identity_takes_its_pages_keys_in_that_commit."
+  details: "The paragraph now says the tombstoned accounts are read after the insert, under the page's subject locks, and keyed in one call for the page. Only that paragraph was read against the code."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T13:14:45.218955Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/in-app-docs.md with rg for ask, queue:, page key and analyze_page; the two hits are about guide target bindings and say nothing of worker ask queues or page keys."
+  details: "Named because it depends on live-events.md, which gained a paragraph on the page key ask queue. The in-app docs note was not read against the code."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T16:05:34.521434Z"
+  kind: reread
+  status: pass
+  method: "Read the narrowing writes paragraph and the task drop paragraph of Stored page keys against drop_page_keys, close_benchmark_pages, asked_boards and _narrow_sql in services/api/src/ge_api/services/page_keys.py, drain_page_key_asks and drop_benchmark_board_keys in board_keys.py, AnalyzePageKeyAsk in db/tables/analyze_stats.py and the asks table in migration 20261130_analyze_page_keys.py; ran services/api/tests/test_page_keys.py (41 tests) and confirmed the four new cases fail with the ask resolved from the dropping statement's own read."
+  details: "The two paragraphs now say an ask names a board, a benchmark or a task (one of three columns, check one_scope), that the close and the deletion's start ask by benchmark and the task trigger by task, and that the pass lists the boards after it holds the board key lock, so a page or coverage a build commits after the dropping statement is keyed again. The rest of the note was not re-read against the code."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T16:05:35.459957Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on unpublish, archive and member tasks against close_benchmark_pages and asked_boards in page_keys.py, drain_page_key_asks in board_keys.py and the trigger SQL; ran test_a_page_stored_after_a_close_read_its_boards_is_found_by_the_closes_ask for both actions and test_a_page_that_lists_a_task_only_after_its_drop_is_found_by_the_tasks_ask."
+  details: "The paragraph now says the close stores one ask naming the benchmark and a narrowing member task one naming the task, and that the pass lists the pages under the lock, which covers a page a build stored after the close read them. Only that paragraph was read against the code."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T16:05:36.378106Z"
+  kind: reread
+  status: pass
+  method: "Read the page key ask consumer paragraph against drain_page_key_asks and page_key_asks in board_keys.py and asked_boards in page_keys.py; ran services/api/tests/test_ask_consumer.py and services/worker/tests/test_display_preparation_lifecycle.py."
+  details: "The paragraph now says an ask names a board, a benchmark or a task and that a pass lists the boards those asks cover after taking the lock. Only that paragraph was read against the code."
+- note: "okf/architectures/live-events.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T16:05:37.322812Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on analyze_page_key_asks against the asks table, WAKE and WAKE_TRIGGER in migration 20261130_analyze_page_keys.py and drain_page_key_asks in board_keys.py; ran services/api/tests/test_live_changes.py and test_a_committed_ask_wakes_the_running_consumer_which_serves_it."
+  details: "The paragraph now says a row names a board, a benchmark or a task and that the consumer lists the boards the asks cover under the lock. Only that paragraph was read against the code."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T16:05:38.291322Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences on the deletion's page key drop against drop_benchmark_board_keys in board_keys.py and drop_page_keys in page_keys.py; ran test_a_page_stored_after_a_deletions_start_is_found_by_its_ask and test_starting_a_benchmarks_deletion_drops_its_pages_keys."
+  details: "The note now says the deletion's drop stores one ask naming the benchmark, so the worker's pass keys a page a build stores after the drop read the benchmark's pages. Only those sentences were read against the code."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T16:05:39.249917Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/in-app-docs.md with rg for ask, queue:, page key and analyze_page; the hits are about guide target bindings and say nothing of worker ask queues or page keys."
+  details: "Named because it depends on live-events.md, whose page key ask paragraph changed. The in-app docs note was not read against the code."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T17:35:11.896081Z"
+  kind: reread
+  status: pass
+  method: "Read the narrowing writes paragraph, the new account paragraph and the two changed bullets of Stored page keys against ACCOUNT and ACCOUNT_TRIGGER in migration 20261130_analyze_page_keys.py, AnalyzePageKeyAsk in db/tables/analyze_stats.py, drain_page_key_asks and store_account_board_keys in services/api/src/ge_api/services/board_keys.py, _dataset_keys and _benchmark_keys in page_keys.py and SOURCES in services/user_permissions.py; ran services/api/tests/test_page_keys.py (42 tests) and confirmed test_a_revoked_share_takes_the_creators_key_from_their_own_page fails with the trigger left out of the migration."
+  details: "The section now says an ask may name an account (user_id, fourth column of one_scope), that every change to users.permissions stores one through the row trigger analyze_page_keys_account, and that the pass keys that account's boards and pages again under the lock. The is_active bullet now says the hand switch reaches pages at the ask pass, read from the users source in SOURCES and not run as a test. The rest of the note was not re-read against the code."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T17:35:13.239888Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on unpublish, archive, member tasks and revoked shares against _narrow_sql (FOR UPDATE OF k SKIP LOCKED) in page_keys.py, drain_page_key_asks in board_keys.py and ACCOUNT_TRIGGER in migration 20261130_analyze_page_keys.py; ran test_a_revoked_share_takes_the_creators_key_from_their_own_page and test_a_page_that_lists_a_task_only_after_its_drop_is_found_by_the_tasks_ask."
+  details: "The paragraph now says a member task's commit tries the drop, which skips a key row another transaction holds, and the worker's pass under the lock finishes it; and that a revoked share stores an ask naming the sharee, whose own user: key the pass takes off a personal page. Only that paragraph was read against the code."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T17:35:14.588076Z"
+  kind: reread
+  status: pass
+  method: "Read the page key ask consumer paragraph against drain_page_key_asks and store_account_board_keys in board_keys.py and ACCOUNT_TRIGGER in migration 20261130_analyze_page_keys.py; ran services/api/tests/test_ask_consumer.py and services/worker/tests/test_display_preparation_lifecycle.py."
+  details: "The paragraph now says a change to an account's stored list stores an ask naming the account and that a pass keys each asked account's own boards and pages again. Only that paragraph was read against the code."
+- note: "okf/architectures/live-events.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T17:35:15.916400Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on analyze_page_key_asks against ACCOUNT, ACCOUNT_TRIGGER, WAKE and WAKE_TRIGGER in migration 20261130_analyze_page_keys.py and drain_page_key_asks in board_keys.py; ran services/api/tests/test_live_changes.py and test_comparison_definition_live_changes.py, whose share delete case now hears queue:analyze-page-keys."
+  details: "The paragraph now says a change to users.permissions appends an ask naming the account and that the consumer keys each asked account's boards and pages again. Only that paragraph was read against the code."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T17:35:17.278692Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/in-app-docs.md with rg for ask, queue:, page key, permissions and analyze_page; the hits are about guide target bindings and say nothing of worker ask queues, stored lists or page keys."
+  details: "Named because it depends on live-events.md, whose page key ask paragraph changed. The in-app docs note was not read against the code."

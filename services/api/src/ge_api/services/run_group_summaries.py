@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ge_api.db.tables import RunGroup, RunGroupSummary, RunGroupSummaryAsk
 from ge_api.schemas import RunGroupRead, RunGroupStockoutMarkRead
 from ge_api.services.ask_consumer import AskQueue, serve_asks
+from ge_api.services.board_keys import store_run_page_keys
 from ge_api.services.run_ends import release_paused
 from ge_api.services.run_group_keys import store_group_keys
 from ge_api.services.run_group_retries import (
@@ -249,10 +250,20 @@ async def refresh_group(session: AsyncSession, group_id: UUID) -> bool:
             == sa.any_(sa.literal(asks, sa.ARRAY(sa.BigInteger)))
         )
     )
-    # Last, so the keys lock is held for the commit alone. A group whose summary
-    # fails is still keyed, by `_key_asked`, which calculates no summary.
-    await store_group_keys(session, [group_id])
+    # Last, so the keys lock, and the board key lock a page write adds, are held for the
+    # commit alone. A failed summary's group is keyed by `_key_asked`, with no summary.
+    await _key(session, [group_id])
     return True
+
+
+async def _key(session: AsyncSession, group_ids: Collection[UUID] | None) -> None:
+    """Write the keys of *group_ids*, every group's when None, then key again each
+    stored benchmark page that reads a run this write moved or its owner cannot see."""
+    moved = await store_group_keys(session, group_ids)
+    # Review (a pass over every group names none, so a hidden run it does not move
+    # narrows no page) does not hold: only worker start passes None, and its run pass
+    # keys every stored page from these same group keys (`store_board_keys`).
+    await store_run_page_keys(session, group_ids or (), moved)
 
 
 async def drain_asks(
@@ -296,7 +307,7 @@ async def _key_asked(factory: async_sessionmaker[AsyncSession], read: set[int]) 
                 )
             ).all()
             late = {group_id for ask, group_id in asked if ask not in read}
-            await store_group_keys(session, late)
+            await _key(session, late)
     except Exception:  # noqa: BLE001 -- the summaries are still calculated
         logger.exception("run group key pass failed")
         return True
@@ -320,7 +331,7 @@ async def ask_for_stale_rows(factory: async_sessionmaker[AsyncSession]) -> None:
         )
         # An older worker's pass clears asks and writes no key, and a changed key rule
         # asks for no group; one statement (45 ms, 607 groups, 2026-11-29) covers both.
-        await store_group_keys(session)
+        await _key(session, None)
 
 
 async def run_group_summaries(

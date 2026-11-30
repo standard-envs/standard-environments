@@ -3788,7 +3788,15 @@ keys Zero reads a group through, one row per group and key;
 [zero display sync](zero-display-sync.md) says what each key is and who holds it.
 `store_group_keys` (`services/run_group_keys.py`) makes the named groups' rows what
 `group_keys` derives, deleting the stale and inserting the missing, so a group whose
-keys did not move writes nothing. A write of stored groups first takes one
+keys did not move writes nothing, and returns the groups it rewrote. The group pass
+(`_key` in `run_group_summaries.py`, at `refresh_group`, `_key_asked` and worker start)
+hands those groups and the ones it was asked for to `store_run_page_keys`
+(2026-11-30, STA-74), which keys again the stored leaderboard pages of each custom
+benchmark with a rewritten group or a group its owner does not see
+([zero display sync](zero-display-sync.md), Stored page keys). That write follows the
+group keys in the same commit and takes the board key lock (`analyze-board-keys`) after
+class 1527, only when it selects a benchmark; no writer takes the two in the other
+order. A write of stored groups first takes one
 transaction-level advisory lock (class 1527), so each writer derives from what the
 writer before it committed. Launch and comparison call it after their first summary
 row with `created=True` and take no lock: no other writer sees a group before its

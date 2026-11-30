@@ -455,6 +455,19 @@ score event commits after the consumer locked its asks is not in that set, and t
 measures it. The cost in production is reasoned from the code, not timed. Nothing on the
 page subscribes to it.
 
+A stored leaderboard page's keys are asked for the same way (revision `f4b8d2e6a371`,
+2026-11-30, STA-74). A page key drop that takes no lock, and the `task_keys` trigger that
+narrows a page, append asks to `analyze_page_key_asks` in the dropping commit (a row names
+a board, a benchmark or a task), and the row's trigger sends `queue:analyze-page-keys`. A
+change to an account's stored list (`users.permissions`) appends an ask naming the account
+the same way (row trigger `analyze_page_keys_account`). The
+worker's control consumer `page_key_asks` reads every ask, takes the board key lock, lists
+the boards those asks cover, makes their page keys the calculated ones, keys each asked
+account's own boards and pages again and deletes the asks it read, in one commit
+(`okf/architectures/zero-display-sync.md`, Stored page keys). A pass that fails keeps its
+asks and is retried on `serve_asks`' backoff; no cap bounds it. Nothing on the page
+subscribes to it: the page receives the key rows through Zero.
+
 A new campaign reservation or a changed unbound claim deadline sends
 `queue:campaign-expiry` in the owning commit. The row retains its deadline across a
 restart. A control worker recovers due work when it starts or reconnects and waits for

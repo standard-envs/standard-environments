@@ -36,6 +36,8 @@ from ge_core.ports.storage import ObjectStorage
 
 GRANTEE = "comparison-definition-grantee"
 GRANTEE_EMAIL = "comparison-grantee@example.test"
+#: The wake a stored page key ask sends the control worker (`analyze_page_key_asks`).
+PAGE_KEY_WAKE = "queue:analyze-page-keys"
 
 
 class _CommitRejected(RuntimeError):
@@ -254,8 +256,10 @@ async def test_saved_comparison_route_commits_private_wakes_and_noop_is_quiet(
     app = _app(factory)
     path = f"/custom-benchmarks/{benchmark_id}/leaderboard/groups"
     base_subject = f"comparison_definition:{benchmark_id}"
+    # The save marks the benchmark's boards, and their dropped page keys ask the worker.
     expected = sorted(
         [
+            PAGE_KEY_WAKE,
             _private_subject(benchmark_id, OWNER),
             _private_subject(benchmark_id, GRANTEE),
         ]
@@ -786,7 +790,12 @@ async def test_share_delete_or_downgrade_wakes_the_old_recipient(
                 json={"email": GRANTEE_EMAIL, "can_edit": False},
             )
         assert changed.status_code == 204, changed.text
-        assert await _sent(factory, heard) == [_private_subject(benchmark_id, GRANTEE)]
+        # A revoke narrows the grantee's stored list, which asks for their page keys.
+        asked = [PAGE_KEY_WAKE] if change == "delete" else []
+        assert sorted(await _sent(factory, heard)) == [
+            _private_subject(benchmark_id, GRANTEE),
+            *asked,
+        ]
 
         still_readable = await client.get(groups, headers=as_user(GRANTEE))
         if change == "delete":

@@ -575,6 +575,13 @@ async def mark_boards(
             },
         )
     )
+    if why == DEFINITION:
+        # `page_keys` reads this module's mark names, so it is imported here.
+        from ge_api.services.page_keys import drop_page_keys
+
+        # A changed definition takes the stored page from every reader in this commit,
+        # with an ask for a key a write in flight lands; `clear_mark` keys it again.
+        await drop_page_keys(session, ids)
 
 
 async def marks_of(
@@ -630,17 +637,23 @@ async def clear_mark(session: AsyncSession, board_id: UUID, seen: str) -> bool:
     changes = _gathered(AnalyzeBoardPart.changes, AnalyzeBoardPart.content)
     # Delete first: a score landing between the two statements fails the delete's test
     # and the update takes it, where the other order deleted it.
-    cleared = await session.execute(
-        sa.delete(AnalyzeBoardPart).where(
-            *mine, sa.or_(why == SCORE, sa.func.jsonb_array_length(changes) == 0)
+    cleared = (
+        await session.scalars(
+            sa.delete(AnalyzeBoardPart)
+            .where(
+                *mine, sa.or_(why == SCORE, sa.func.jsonb_array_length(changes) == 0)
+            )
+            .returning(why)
         )
-    )
-    if cleared.rowcount:  # type: ignore[attr-defined]
+    ).all()
+    if cleared:
+        if DEFINITION in cleared:
+            await _key_pages(session, board_id)
         return True
     # Review (tell scores before the build from those during it; bound the list) does
     # not hold: the list lives only as long as the stronger mark, and the pass after
     # holds the board while its run is going or builds it whole once more.
-    await session.execute(
+    turned = await session.execute(
         sa.update(AnalyzeBoardPart)
         .where(*mine, why != SCORE, sa.func.jsonb_array_length(changes) > 0)
         .values(
@@ -649,7 +662,19 @@ async def clear_mark(session: AsyncSession, board_id: UUID, seen: str) -> bool:
             changes=changes,
         )
     )
+    # The mark it replaced may have been a definition mark, which this does not read;
+    # a stronger mark turns once, so this keys a board once for each such rebuild.
+    if turned.rowcount:  # type: ignore[attr-defined]
+        await _key_pages(session, board_id)
     return False
+
+
+async def _key_pages(session: AsyncSession, board_id: UUID) -> None:
+    """Key a board's stored pages again once its definition mark is gone, which held
+    every key off them; `board_keys` reads this module, so it is imported here."""
+    from ge_api.services.board_keys import store_board_page_keys
+
+    await store_board_page_keys(session, [board_id])
 
 
 #: A mark that owes a pass: a held one waits for its run's end to mark it again.

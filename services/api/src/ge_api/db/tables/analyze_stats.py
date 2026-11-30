@@ -169,6 +169,37 @@ class AnalyzeBoardKey(Base):
     key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
 
 
+class AnalyzePageKey(Base):
+    """One key a stored leaderboard page carries, by its board and page version; an
+    account reads the page and its evidence when its stored list holds one."""
+
+    __tablename__ = "analyze_page_keys"
+    board_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    page_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+
+
+class AnalyzePageKeyAsk(Base):
+    """A board, benchmark, task or account whose commit changed what page keys rest on
+    without the key lock; the worker finds its boards and keys them under that lock."""
+
+    __tablename__ = "analyze_page_key_asks"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "num_nonnulls(board_id, benchmark_id, task_id, user_id) = 1",
+            name="one_scope",
+        ),
+    )
+    ask_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.Identity(always=True), primary_key=True
+    )
+    board_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    benchmark_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    task_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    #: An account whose stored list (`users.permissions`) changed, written by a trigger.
+    user_id: Mapped[str | None] = mapped_column(sa.Text)
+
+
 class AnalyzeBoardConfig(Base):
     """One configuration (or model group) of a stored board: the digests it admits and
     its own round state. Rows go with the board row, by the trigger that drops parts."""

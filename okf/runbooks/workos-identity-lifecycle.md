@@ -83,6 +83,13 @@ run; each page is its own transaction, so a failure between pages keeps what com
 A page that stores tombstones also sets `look_at` on the live plugin runs and Task QA chats
 those accounts submitted, own or pay for, that this stack runs, in the same transaction, so
 each stops at its next look instead of the sweep's next pass (`access_looks.mark_access_looks`).
+The same transaction asks the board key rule again for each tombstoned account's own Analyze
+boards and stored leaderboard pages (`store_account_board_keys`, 2026-11-30, STA-74): the
+tombstone emptied the account's stored key list, which those keys are read from, so they hold
+none at that commit. It reads those accounts after the tombstone insert, under the page's
+subject locks, so an account a sign-in mapped to a deleted subject just before the page locked
+it is included, and it makes one call for the whole page. It takes the board key lock after
+the identity locks, the order a role change uses.
 Retries are safe. An empty successful pass updates `checked_at`; a failed fetch does not
 advance it.
 

@@ -495,6 +495,9 @@ rewrite lock it makes every trial's stored keys the rule's (`trial_keys`, 2026-1
 write fails commits no ask, and each pass does the same for the trials of the runs it stores.
 The same start commit makes every stored Analyze board's keys the rule's (`store_board_keys`,
 2026-11-30), and a pass does so for each board covering a trial whose keys it changed.
+Each of those writes also makes the boards' stored leaderboard page keys the calculated
+ones (`analyze_page_keys`, 2026-11-30, STA-74), and the start commit does so for a stored
+page whose board holds no part.
 That ask and every pass, one with no asks too,
 record the build in `run_list_state` once no listed run is stale (`record_built_shape`), and
 REST's run lists check it before they read the rows. After a pass it waits for the next ask, and asks
@@ -517,6 +520,18 @@ added 2026-11-24) the same way, subscribed to `queue:comparison-asks`, which eac
 `comparison_asks` sends. A comparison's asks are finished together in one commit under a key share on the
 comparison's run groups and the score locks of its task families, so a score drain of one of
 its jobs waits for the measure instead of overlapping it. A shared worker does not start it, and a consumer that exits stops the worker.
+
+It runs the page key ask consumer (`page_key_asks` in `services/board_keys.py`, added 2026-11-30,
+STA-74) the same way, subscribed to `queue:analyze-page-keys`, which each insert into
+`analyze_page_key_asks` sends. A page key drop that takes no lock stores an ask naming a board, a
+benchmark or a task, and a change to an account's stored list (`users.permissions`) stores one
+naming the account (`okf/architectures/zero-display-sync.md`, Stored page keys). A pass reads every
+ask, takes the board key lock, lists the boards those asks cover, makes their stored page keys the
+calculated ones, keys each asked account's own boards and pages again
+(`store_account_board_keys`) and deletes the asks it read, in one commit, and a pass that fails
+keeps them for the next. Its start writes no ask,
+because the start commit above keys every stored page. A shared worker does not start it, and a
+consumer that exits stops the worker.
 
 The control worker also serves `queue:campaign-expiry` in the same `consumers` map.
 Its first pass, reconnect and committed notices read due campaign reservations and

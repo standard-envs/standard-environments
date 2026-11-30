@@ -1390,8 +1390,11 @@ def _hold_the_join(monkeypatch) -> tuple[asyncio.Event, asyncio.Event]:
     return arrived, release
 
 
-async def _waits_on_a_lock(observer, pending: asyncio.Task) -> None:
-    """Require *pending* to wait in PostgreSQL on a lock, not to finish first."""
+async def _waits_on_a_lock(
+    observer, pending: asyncio.Task, *, backend: int | None = None
+) -> None:
+    """Require *pending* to wait in PostgreSQL on a lock, not to finish first; with
+    *backend*, its session's `pg_backend_pid()`, no other session's wait counts."""
     for _ in range(500):
         if pending.done():
             break
@@ -1399,7 +1402,8 @@ async def _waits_on_a_lock(observer, pending: asyncio.Task) -> None:
             sa.text(
                 "SELECT count(*) FROM pg_stat_activity"
                 " WHERE datname = current_database() AND wait_event_type = 'Lock'"
-            )
+                " AND pid = coalesce(:backend, pid)"
+            ).bindparams(sa.bindparam("backend", backend, sa.Integer))
         )
         # A new transaction reads a fresh activity snapshot.
         await observer.rollback()

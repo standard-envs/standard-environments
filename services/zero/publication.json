@@ -92,6 +92,14 @@
       ]
     },
     {
+      "table": "analyze_page_keys",
+      "columns": [
+        "board_id",
+        "key",
+        "page_id"
+      ]
+    },
+    {
       "table": "campaign_tasks",
       "columns": [
         "campaign_id",

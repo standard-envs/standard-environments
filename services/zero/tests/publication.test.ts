@@ -63,6 +63,10 @@ test('run_group_keys replicates the two columns a group is read through, and the
   assert.equal(columns('run_group_summary_asks'), undefined);
 });
 
+test('analyze_page_keys replicates the three columns a stored page and its evidence are read through', /** Pin the page key allowlist. */ () => {
+  assert.deepEqual(committed.tables.find(/** The page keys table. */ (entry: {table: string}) => entry.table === 'analyze_page_keys')?.columns, ['board_id', 'key', 'page_id']);
+});
+
 test('analyze_board_keys replicates the two columns a board is read through', /** Pin the board key allowlist. */ () => {
   assert.deepEqual(committed.tables.find(/** The board keys table. */ (entry: {table: string}) => entry.table === 'analyze_board_keys')?.columns, ['board_id', 'key']);
 });

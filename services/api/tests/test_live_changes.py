@@ -45,6 +45,7 @@ from ge_api.routers import live as live_router
 from ge_api.schemas import BenchmarkLeaderboardPage
 from ge_api.services import analyze_parts, analyze_stats, live_changes
 from ge_api.services.activity import PLUGIN_USE_SOURCES
+from ge_api.services.board_keys import PAGE_KEY_SUBJECT
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.live_changes import LIVE_CHANNEL, LiveWakes, readable_subjects
 from ge_api.services.run_group_summaries import store_run_group
@@ -738,8 +739,8 @@ async def test_a_published_benchmarks_changes_wake_community_lists(isolated_engi
 async def test_a_finished_leaderboard_build_wakes_a_page_waiting_on_it(
     isolated_engine,
 ):
-    """A Building page waits on `leaderboard:<owner>`: a marked placeholder sends
-    nothing; a build clearing the mark sends it, new page or not, as a delete does."""
+    """A Building page waits on `leaderboard:<owner>`: a mark sends the worker's page
+    key ask alone; a clearing build sends the subject, new or not, as a delete does."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     async with factory() as seed:
         seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
@@ -778,7 +779,7 @@ async def test_a_finished_leaderboard_build_wakes_a_page_waiting_on_it(
         await analyze_parts.mark_boards(
             writer, [row.board_id], analyze_parts.DEFINITION
         )
-        assert await _sent(writer, heard) == []
+        assert await _sent(writer, heard) == [PAGE_KEY_SUBJECT]
 
         async def build(stored: Any) -> list[str]:
             """Clear the board's mark with *stored* as its page, as a build commits."""
@@ -794,7 +795,7 @@ async def test_a_finished_leaderboard_build_wakes_a_page_waiting_on_it(
         await analyze_parts.mark_boards(
             writer, [row.board_id], analyze_parts.DEFINITION
         )
-        assert await _sent(writer, heard) == []
+        assert await _sent(writer, heard) == [PAGE_KEY_SUBJECT]
         assert await build(dict(page)) == woke
         # A rebuild deletes a lost partition's row, or every row of an unsaved group.
         await writer.delete(row)

@@ -179,6 +179,66 @@ async def _assert_reopened(factory, campaign_id: UUID, task_id: UUID, before: in
         assert campaign.finished_count == before - 1
 
 
+def _record_replay_locks(engine) -> tuple[list[tuple[str, str]], Callable[[], None]]:
+    """Record the replay actor's campaign and tile lock statements in order; the
+    returned call stops the recording."""
+    locks: list[tuple[str, str]] = []
+
+    def sent(_connection, _cursor, statement, *_args):
+        """Note one lock statement the replay actor sends."""
+        if _ACTOR.get() != "replay":
+            return
+        if "FROM campaigns" in statement:
+            for mode in ("FOR KEY SHARE", "FOR NO KEY UPDATE", "FOR UPDATE"):
+                if mode in statement:
+                    locks.append(("campaign", mode))
+                    break
+        elif "FROM campaign_tasks" in statement and "FOR UPDATE" in statement:
+            locks.append(("tile", "FOR UPDATE"))
+
+    def stop() -> None:
+        """Stop recording."""
+        sa.event.remove(engine.sync_engine, "before_cursor_execute", sent)
+
+    sa.event.listen(engine.sync_engine, "before_cursor_execute", sent)
+    return locks, stop
+
+
+async def _close_leaving_ask(
+    client, monkeypatch, factory, holder: UUID, family: tuple[str, str]
+) -> int:
+    """Unpublish *holder* with its follow failing; return the family ask it stored."""
+
+    async def fail_follow(*_args, **_kwargs):
+        """Force the close to commit its durable family follow ask."""
+        raise RuntimeError("follow interrupted")
+
+    with monkeypatch.context() as failing:
+        failing.setattr(campaign_cells, "follow_jobs", fail_follow)
+        response = await client.post(
+            f"/custom-benchmarks/{holder}/unpublish", headers=as_user(ADMIN)
+        )
+        assert response.status_code == 200, response.text
+    async with factory() as seed:
+        asks = list(await seed.scalars(sa.select(CampaignFollowAsk)))
+        [ask] = [
+            item
+            for item in asks
+            if family in set(zip(item.family_orgs, item.family_names, strict=True))
+        ]
+        return ask.ask_id
+
+
+async def _replay(factory, ask_id: int) -> None:
+    """Finish the stored ask in its own worker transaction, as the replay actor."""
+    token = _ACTOR.set("replay")
+    try:
+        async with factory() as session, session.begin():
+            await campaign_follow_asks.finish_ask(session, ask_id)
+    finally:
+        _ACTOR.reset(token)
+
+
 async def test_visibility_and_last_publication_close_reopen_the_carried_tile(
     client, api_app, isolated_engine, monkeypatch, fake_catalogs
 ):
@@ -325,7 +385,6 @@ async def test_failed_task_follow_replay_and_last_close_reopen_the_carry(
         assert tile.state == "finished" and tile.trial_id is not None
 
     close_paused, release_close = asyncio.Event(), asyncio.Event()
-    replay_locks: list[tuple[str, str]] = []
     real_publication_changed = benchmark_publishing.publication_changed
     original_follow = campaign_cells.follow_jobs
 
@@ -338,22 +397,8 @@ async def test_failed_task_follow_replay_and_last_close_reopen_the_carry(
 
     monkeypatch.setattr(benchmark_publishing, "publication_changed", pause_close)
 
-    def sent(_connection, _cursor, statement, *_args):
-        """Record the replay's campaign and tile lock statements in order."""
-        if _ACTOR.get() != "replay":
-            return
-        if "FROM campaigns" in statement:
-            for mode in ("FOR KEY SHARE", "FOR NO KEY UPDATE", "FOR UPDATE"):
-                if mode in statement:
-                    replay_locks.append(("campaign", mode))
-                    break
-        elif "FROM campaign_tasks" in statement and "FOR UPDATE" in statement:
-            replay_locks.append(("tile", "FOR UPDATE"))
-
-    sa.event.listen(isolated_engine.sync_engine, "before_cursor_execute", sent)
-
     async def close_holder2():
-        """Unpublish holder2 while holder1 is still public."""
+        """Unpublish holder2, the last public holder."""
         token = _ACTOR.set("close")
         try:
             response = await client.post(
@@ -363,46 +408,22 @@ async def test_failed_task_follow_replay_and_last_close_reopen_the_carry(
         finally:
             _ACTOR.reset(token)
 
-    async def fail_follow(*_args, **_kwargs):
-        """Force holder1's close to commit its durable family follow ask."""
-        raise RuntimeError("follow interrupted")
-
-    async def replay(ask_id: int):
-        """Finish the stored ask in its own worker transaction."""
-        token = _ACTOR.set("replay")
-        try:
-            async with factory() as session, session.begin():
-                await campaign_follow_asks.finish_ask(session, ask_id)
-        finally:
-            _ACTOR.reset(token)
-
+    # holder1 closes first: both closes write the shared member's stored key row
+    # (`refresh_task_keys`), so the second cannot commit inside the first's transaction.
+    ask_id = await _close_leaving_ask(client, monkeypatch, factory, holder1, family)
+    replay_locks, stop_recording = _record_replay_locks(isolated_engine)
     close_task = asyncio.create_task(close_holder2())
     replay_task: asyncio.Task | None = None
-    ask_id: int | None = None
     waited = False
     try:
         await asyncio.wait_for(close_paused.wait(), 20)
-        with monkeypatch.context() as failing:
-            failing.setattr(campaign_cells, "follow_jobs", fail_follow)
-            response = await client.post(
-                f"/custom-benchmarks/{holder1}/unpublish", headers=as_user(ADMIN)
-            )
-            assert response.status_code == 200, response.text
-        async with factory() as seed:
-            asks = list(await seed.scalars(sa.select(CampaignFollowAsk)))
-            [ask] = [
-                item
-                for item in asks
-                if family in set(zip(item.family_orgs, item.family_names, strict=True))
-            ]
-            ask_id = ask.ask_id
-        replay_task = asyncio.create_task(replay(ask_id))
+        replay_task = asyncio.create_task(_replay(factory, ask_id))
         waited = await asyncio.wait_for(_wait_for_lock(factory, replay_task), 20)
         release_close.set()
         await asyncio.wait_for(close_task, 20)
         await asyncio.wait_for(replay_task, 20)
     finally:
-        sa.event.remove(isolated_engine.sync_engine, "before_cursor_execute", sent)
+        stop_recording()
         release_close.set()
         tasks = [task for task in (close_task, replay_task) if task is not None]
         for task in tasks:
@@ -412,13 +433,43 @@ async def test_failed_task_follow_replay_and_last_close_reopen_the_carry(
 
     assert close_paused.is_set()
     assert campaign_cells.follow_jobs is original_follow
-    assert ask_id is not None
     async with factory() as check:
         assert (await check.get_one(CustomBenchmark, holder1)).visibility == "private"
         assert (await check.get_one(CustomBenchmark, holder2)).visibility == "private"
         assert await check.get(CampaignFollowAsk, ask_id) is None
     await _assert_reopened(factory, campaign_id, old_id, before)
     assert waited, "replay did not wait on the carried tile lock"
+    # The last close reopened the tile, so this replay has no recount to lock for;
+    # the next test holds the recount's place after the tile.
+    first_tile = replay_locks.index(("tile", "FOR UPDATE"))
+    assert replay_locks[:first_tile] == [("campaign", "FOR KEY SHARE")], replay_locks
+
+
+async def test_family_ask_replay_recounts_the_campaign_after_its_tiles(
+    client, api_app, isolated_engine, monkeypatch, fake_catalogs
+):
+    """A replay that reopens a carry key-shares the campaign, locks the tile, then
+    takes the campaign's recount lock."""
+    factory, campaign_id, source, members, old_id, before = await _scene(
+        client, api_app, isolated_engine, monkeypatch, fake_catalogs
+    )
+    holder = await _publish_holder(client, factory, old_id)
+    await _drop_member(client, source, members, old_id)
+    async with factory() as check:
+        old = await check.get_one(Task, old_id)
+        family = (old.org, old.name)
+    ask_id = await _close_leaving_ask(client, monkeypatch, factory, holder, family)
+    async with factory() as check:
+        tile = await check.get_one(CampaignTask, (campaign_id, old_id))
+        assert tile.state == "finished" and tile.trial_id is not None
+    replay_locks, stop_recording = _record_replay_locks(isolated_engine)
+    try:
+        await asyncio.wait_for(_replay(factory, ask_id), 20)
+    finally:
+        stop_recording()
+    async with factory() as check:
+        assert await check.get(CampaignFollowAsk, ask_id) is None
+    await _assert_reopened(factory, campaign_id, old_id, before)
     first_tile = replay_locks.index(("tile", "FOR UPDATE"))
     before_tile, after_tile = replay_locks[:first_tile], replay_locks[first_tile + 1 :]
     assert before_tile == [("campaign", "FOR KEY SHARE")], replay_locks
