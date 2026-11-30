@@ -583,14 +583,16 @@ jobs:
           git archive "$COMMIT" infra/litellm | tar -x -C "$RUNNER_TEMP/target"
           echo "TF_ROOT=$RUNNER_TEMP/target/infra/litellm/gcp" >> "$GITHUB_ENV"
 
-      # mise.toml states the Terraform pin once, as CI reads it.
+      # mise.toml states the Terraform pin once; the merge's own pin, since its archived
+      # root requires that exact version (review finding 2026-11-30).
       - name: Read the Terraform pin
         if: steps.decide.outputs.gateway == 'true'
         id: terraform-pin
-        run: >-
-          python3 -c 'import tomllib;
-          print("version=" + tomllib.load(open("mise.toml", "rb"))["tools"]["terraform"])'
-          >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          git show "$COMMIT:mise.toml" | python3 -c 'import sys, tomllib
+          print("version=" + tomllib.load(sys.stdin.buffer)["tools"]["terraform"])' \
+            >> "$GITHUB_OUTPUT"
 
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         if: steps.decide.outputs.gateway == 'true'

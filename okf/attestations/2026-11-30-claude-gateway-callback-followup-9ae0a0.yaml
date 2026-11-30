@@ -96,3 +96,17 @@
   status: pass
   method: "Reread the release-healer paragraph against release_healer.gateway_owes at this branch's head; the rest of the note was not re-read."
   details: "A failed gateway read now counts as not owing, so a blip never re-releases a live tip."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/gateway-callback-followup"
+  at: "2026-11-30T23:44:02.881664Z"
+  kind: reread
+  status: pass
+  method: "Reread section 1's helpers-and-inputs sentence against deploy.yml's terraform-pin and inputs steps at this branch's head; the rest of the note was not re-read."
+  details: "The gateway job installs the Terraform the merge's own mise.toml pins, matching its archived root's exact required_version."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/gateway-callback-followup"
+  at: "2026-11-30T23:45:32.973463Z"
+  kind: reread
+  status: pass
+  method: "Reread line 313's sentence on confirm_se_keys and ge_worker.call_record_backfill against the module at this branch's head; the change there is one added comment. The rest of the note was not re-read."
+  details: "Attestation only: the backfill's change is a comment, so nothing this note says changed."

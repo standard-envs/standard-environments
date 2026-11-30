@@ -360,6 +360,32 @@ def test_the_inputs_step_plans_the_commits_own_gateway_tree(
     assert not (temp / "target/services").exists()
 
 
+def test_the_terraform_pin_comes_from_the_merge_it_plans(
+    repo: Path, tmp_path: Path
+) -> None:
+    """Review finding 2026-11-30: a queued older merge read the workflow revision's
+    newer pin, and its archived root, pinned exactly, refused that Terraform."""
+    (repo / "mise.toml").write_text('[tools]\nterraform = "1.16.4"\n')
+    target = _commit(repo, "infra/litellm/gcp/versions.tf")
+    (repo / "mise.toml").write_text('[tools]\nterraform = "1.17.0"\n')
+    _commit(repo)
+    step = next(
+        s
+        for s in _workflow()["jobs"]["gateway"]["steps"]
+        if s.get("id") == "terraform-pin"
+    )
+    output = tmp_path / "github_output"
+
+    subprocess.run(
+        ["bash", "-c", step["run"]],
+        cwd=repo,
+        env={**os.environ, "COMMIT": target, "GITHUB_OUTPUT": str(output)},
+        check=True,
+    )
+
+    assert output.read_text() == "version=1.16.4\n"
+
+
 GATEWAY_TF = ROOT / "infra" / "litellm" / "gcp" / "main.tf"
 
 

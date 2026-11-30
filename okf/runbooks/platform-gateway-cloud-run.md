@@ -72,7 +72,8 @@ step's environment, and Terraform writes them in cleartext into the saved plan f
 under `$RUNNER_TEMP`, which the job deletes when it ends. It plans only
 `google_cloud_run_v2_service.gateway` and what it depends on. It runs
 `last-release.sh`, `deploy_decide.py` and the guard from the workflow's own revision, as
-the `apply` job does, and plans the merge's own `infra/litellm/` files, taken with `git archive`.
+the `apply` job does, and plans the merge's own `infra/litellm/` files, taken with `git archive`, with the
+Terraform that merge's `mise.toml` pins, since its root requires that exact version.
 `scripts/gateway_plan_guard.py` admits the plan only when every change is a new
 version of a secret the service mounts or an in-place update of the service. Any
 other change (a provider key, the database, a bucket, a replaced service) fails the
