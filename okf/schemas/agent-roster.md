@@ -657,8 +657,6 @@ When a version-specific model read returns 422, the launcher uses the harness's 
 
 A picker with no live suggestions still accepts an exact cataloged version, including a recorded withdrawn release. An ordinary run can leave Version blank and submit without a pin when no live release exists. A campaign start requires an exact cataloged release in that case.
 
-`AgentRosterRead.release_pinnable` (2026-11-26) is true when the harness has a release row (`harness_release(name)`) and false otherwise. A deferred list read carries it as a full read does, whether or not version picking is on. A web build from before the field ignores it, and the verdict parser reads a field missing from an older API as true. Only the campaign start picker reads it, to grey out a harness a campaign cannot lock a release for ([Campaigns](../architectures/campaigns.md)).
-
 After the roster accepts a recorded release, the launcher can add a comparison card for another recorded release even when the live list is empty. Each card needs a valid pin before launch.
 
 The per-agent endpoint validates every exact release against the same catalog rule as launch before reading models. This also applies to harnesses that share one model list across releases. When the only missing data is a usable sign-in's default model list and there is no live release, a new card opens with Version editable so the user can enter a recorded release.

@@ -4127,8 +4127,6 @@ class AgentRosterRead(BaseModel):
     model_routes: list[AgentModelRouteRead] = Field(default_factory=list)
     #: None while the feature is off or the harness's installer ignores a version.
     harness_versions: HarnessVersionsRead | None = None
-    #: The harness has a release row, so a launch can lock a CLI release for it.
-    release_pinnable: bool = True
 
 
 class AgentModelRouteRead(BaseModel):
