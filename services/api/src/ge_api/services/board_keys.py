@@ -29,6 +29,7 @@ from ge_api.services.analyze_stats import BOARD_OWNERS, zero_readable_boards
 from ge_api.services.ask_consumer import AskQueue, serve_asks
 from ge_api.services.lock_order import lock_keys
 from ge_api.services.page_keys import (
+    asked_boards,
     benchmark_page_boards,
     drop_page_keys,
     run_benchmarks,
@@ -174,18 +175,23 @@ async def store_board_page_keys(
 async def drain_page_key_asks(
     factory: async_sessionmaker[AsyncSession],
 ) -> tuple[bool, bool]:
-    """Ask the page rule again for every asked board under the key lock and delete the
+    """Ask the page rule again for every ask's boards under the key lock and delete the
     asks read, in one commit; returns whether any was found and raises on failure."""
+    ask = AnalyzePageKeyAsk
     async with factory() as session, session.begin():
-        read = sa.select(AnalyzePageKeyAsk.ask_id, AnalyzePageKeyAsk.board_id)
-        asks = (await session.execute(read)).tuples().all()
+        read = sa.select(ask.ask_id, ask.board_id, ask.benchmark_id, ask.task_id)
+        asks = (await session.execute(read)).all()
         if not asks:
             return False, False
         # Locked once an ask is read: a key write in flight when that ask committed has
-        # committed too, so the rule and the rows that write landed are read together.
+        # committed too, so the boards listed next include the page that write stored.
         await lock_board_keys(session)
-        await store_page_keys(session, {board_id for _ask, board_id in asks})
-        served = sa.literal([ask for ask, _board in asks], sa.ARRAY(sa.BigInteger))
+        boards = {row.board_id for row in asks if row.board_id}
+        benchmarks = {row.benchmark_id for row in asks if row.benchmark_id}
+        tasks = {row.task_id for row in asks if row.task_id}
+        listed = await session.scalars(asked_boards(boards, benchmarks, tasks))
+        await store_page_keys(session, set(listed))
+        served = sa.literal([row.ask_id for row in asks], sa.ARRAY(sa.BigInteger))
         await session.execute(
             sa.delete(AnalyzePageKeyAsk).where(
                 AnalyzePageKeyAsk.ask_id == sa.any_(served)
@@ -298,7 +304,8 @@ async def drop_benchmark_board_keys(session: AsyncSession, benchmark_id: UUID) -
     await session.execute(
         sa.delete(AnalyzeBoardKey).where(AnalyzeBoardKey.board_id.in_(boards))
     )
-    await drop_page_keys(session, set(await session.scalars(boards)))
+    listed = set(await session.scalars(boards))
+    await drop_page_keys(session, listed, benchmark_id=benchmark_id)
 
 
 async def store_benchmark_board_keys(session: AsyncSession, benchmark_id: UUID) -> None:

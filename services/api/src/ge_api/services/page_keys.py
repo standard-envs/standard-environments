@@ -42,6 +42,7 @@ from ge_api.services.run_visibility import (
     audience_keys,
 )
 from ge_api.services.task_access import public_benchmark
+from ge_api.services.task_keys import SIGNED_IN_KEY
 from ge_core.ports.identity import Principal, Role
 
 #: The keys every holder of a page key is sure to hold: every active account's, an
@@ -79,16 +80,15 @@ BEGIN
     page AS (
         {pages}),
     asked AS (
-        INSERT INTO {AnalyzePageKeyAsk.__tablename__} (board_id)
-        SELECT DISTINCT p.board_id FROM page p
-        WHERE EXISTS (SELECT 1 FROM lost l WHERE l.task_id = ANY(p.task_ids))),
+        INSERT INTO {AnalyzePageKeyAsk.__tablename__} (task_id)
+        SELECT l.task_id FROM lost l),
     stale AS (
         SELECT k.board_id, k.page_id, k.key FROM analyze_page_keys k
         JOIN page p ON p.board_id = k.board_id AND p.page_id = k.page_id
         WHERE EXISTS (SELECT 1 FROM lost l
             WHERE l.task_id = ANY(p.task_ids) AND NOT EXISTS (
                 SELECT 1 FROM want w WHERE w.task_id = l.task_id
-                    AND w.key IN ('{_EVERYONE[-1]}', k.key)))
+                    AND w.key IN ('{SIGNED_IN_KEY}', k.key)))
         FOR UPDATE OF k SKIP LOCKED)
     DELETE FROM analyze_page_keys d USING stale s
         WHERE d.board_id = s.board_id AND d.page_id = s.page_id AND d.key = s.key;
@@ -98,7 +98,7 @@ $$"""
 
 
 #: The trigger that runs it: `refresh_task_keys` deletes the keys a task stops holding.
-#: Each such page's board gets an ask, for a key a write in flight lands after the drop.
+#: Each such task gets an ask, for a page or key a write in flight lands after the drop.
 _NARROW = """CREATE TRIGGER analyze_page_keys_narrow AFTER DELETE ON task_keys
     REFERENCING OLD TABLE AS analyze_page_keys_old_rows
     FOR EACH STATEMENT EXECUTE FUNCTION analyze_page_keys_narrow()"""
@@ -196,7 +196,7 @@ def _dataset_keys(table: Any, owner: Any, on: Any) -> list[sa.Select[Any]]:
     own = source.join(User, User.user_id == owner.created_by)
     return [
         _keyed(table, source, False, sa.literal(key), text_array(held), public)
-        for key, held in ((_EVERYONE[-1], _EVERYONE), (EVIDENCE_KEY, _OPERATORS))
+        for key, held in ((SIGNED_IN_KEY, _EVERYONE), (EVIDENCE_KEY, _OPERATORS))
     ] + [
         _keyed(
             table,
@@ -326,14 +326,22 @@ async def store_page_keys(session: AsyncSession, board_ids: Collection[UUID]) ->
 
 
 async def drop_page_keys(
-    session: AsyncSession, board_ids: Collection[UUID], key: str | None = None
+    session: AsyncSession,
+    board_ids: Collection[UUID],
+    key: str | None = None,
+    benchmark_id: UUID | None = None,
 ) -> None:
     """Drop the page keys of *board_ids*, only *key* when given, without the key lock,
-    and store an ask per board in that commit, which the worker answers under it."""
+    and store the ask the worker answers under it: *benchmark_id*'s, else a board's."""
     # Review (wait for a held row, or for a key write in flight) does not hold: waiting
     # here would wait under the caller's row locks, which a locked key write may need.
     # The ask's pass takes the key lock once this commit is in, so it reads that write's
     # rows and this caller's change together (`drain_page_key_asks`).
+    ask = sa.insert(AnalyzePageKeyAsk)
+    # A benchmark is asked by its id: a page a build commits after this statement's
+    # read is not among *board_ids*, and the pass lists the boards once it is locked.
+    if benchmark_id is not None:
+        await session.execute(ask.values(benchmark_id=benchmark_id))
     if not board_ids:
         return
     triple = (AnalyzePageKey.board_id, AnalyzePageKey.page_id, AnalyzePageKey.key)
@@ -347,15 +355,16 @@ async def drop_page_keys(
         .with_for_update(skip_locked=True)
     )
     await session.execute(sa.delete(AnalyzePageKey).where(sa.tuple_(*triple).in_(free)))
-    asked = sa.select(_each(named, "asked").c.id)
-    await session.execute(sa.insert(AnalyzePageKeyAsk).from_select(["board_id"], asked))
+    if benchmark_id is None:
+        asked = sa.select(_each(named, "asked").c.id)
+        await session.execute(ask.from_select(["board_id"], asked))
 
 
 async def close_benchmark_pages(session: AsyncSession, benchmark_id: UUID) -> None:
     """Drop `bench:open` from the pages of a custom benchmark that stops being public,
     in the commit that closes it; its owner, sharees and operators keep their keys."""
     boards = await session.scalars(benchmark_page_boards([benchmark_id]))
-    await drop_page_keys(session, set(boards), OPEN_BENCHMARK_KEY)
+    await drop_page_keys(session, set(boards), OPEN_BENCHMARK_KEY, benchmark_id)
 
 
 def benchmark_page_boards(benchmark_ids: Collection[UUID]) -> sa.CompoundSelect[Any]:
@@ -366,6 +375,24 @@ def benchmark_page_boards(benchmark_ids: Collection[UUID]) -> sa.CompoundSelect[
             sa.select(table.board_id).where(table.benchmark_id == named)
             for table in _BENCHMARK
         )
+    )
+
+
+def asked_boards(
+    board_ids: Collection[UUID],
+    benchmark_ids: Collection[UUID],
+    task_ids: Collection[UUID],
+) -> sa.CompoundSelect[Any]:
+    """The boards a pass of asks keys again: *board_ids*, those of *benchmark_ids*'
+    stored pages and those of each stored page listing one of *task_ids*."""
+    tasks = uuid_array(list(task_ids))
+    return sa.union(
+        sa.select(_each(uuid_array(list(board_ids)), "asked").c.id),
+        benchmark_page_boards(benchmark_ids),
+        *(
+            sa.select(table.board_id).where(table.task_ids.overlap(tasks))
+            for table in (*_BENCHMARK, *_DATASET)
+        ),
     )
 
 

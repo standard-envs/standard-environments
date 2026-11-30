@@ -180,14 +180,21 @@ class AnalyzePageKey(Base):
 
 
 class AnalyzePageKeyAsk(Base):
-    """A board whose page keys a commit dropped without the key lock; the worker asks
-    the rule again under that lock, which takes a key a write in flight landed after."""
+    """A board, benchmark or task whose page keys a commit narrowed without the key
+    lock; the worker finds its boards and asks the rule again under that lock."""
 
     __tablename__ = "analyze_page_key_asks"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "num_nonnulls(board_id, benchmark_id, task_id) = 1", name="one_scope"
+        ),
+    )
     ask_id: Mapped[int] = mapped_column(
         sa.BigInteger, sa.Identity(always=True), primary_key=True
     )
-    board_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+    board_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    benchmark_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    task_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
 
 
 class AnalyzeBoardConfig(Base):

@@ -143,6 +143,8 @@ const analyzeBoardPartRelations = relationships(analyzeBoardParts, /** A board's
   pageKeys: many({sourceField: ['boardId'], destField: ['boardId'], destSchema: analyzePageKeys}),
 }));
 // A stored page is read through the keys of its page version, whichever of the four tables stores it; one declaration each keeps Zero's types.
+// Review (join on `board_id` too, as two rows may share a page id) does not hold: a page id is a uuid5 of its owner, its group or setup id, its
+// partition and its coverage (`page_id_for`), so two rows share one only if two random ids collide, and the page rows publish no `board_id`.
 const leaderboardPageRelations = relationships(leaderboardPages, /** A Standard page's keys: the rows that share its page id. */ ({many}) => ({
   keys: many({sourceField: ['pageId'], destField: ['pageId'], destSchema: analyzePageKeys}),
 }));

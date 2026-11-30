@@ -44,7 +44,12 @@ def test_analyze_page_keys_migration_round_trip(database_url: str) -> None:
                 inspector = sa.inspect(connection)
                 assert set(inspector.get_table_names()) - TABLES == before
                 asks = inspector.get_columns("analyze_page_key_asks")
-                assert {column["name"] for column in asks} == {"ask_id", "board_id"}
+                assert {column["name"] for column in asks} == {
+                    "ask_id",
+                    "board_id",
+                    "benchmark_id",
+                    "task_id",
+                }
                 keyed = inspector.get_pk_constraint("analyze_page_keys")
                 assert keyed["constrained_columns"] == ["board_id", "page_id", "key"]
                 assert tuple(connection.execute(INSTALLED).one()) == (2, 2)

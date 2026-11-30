@@ -43,9 +43,8 @@ BEGIN
         UNION ALL SELECT board_id, page_id, task_ids FROM analyze_dataset_stats
         UNION ALL SELECT board_id, page_id, task_ids FROM analyze_dataset_model_stats),
     asked AS (
-        INSERT INTO analyze_page_key_asks (board_id)
-        SELECT DISTINCT p.board_id FROM page p
-        WHERE EXISTS (SELECT 1 FROM lost l WHERE l.task_id = ANY(p.task_ids))),
+        INSERT INTO analyze_page_key_asks (task_id)
+        SELECT l.task_id FROM lost l),
     stale AS (
         SELECT k.board_id, k.page_id, k.key FROM analyze_page_keys k
         JOIN page p ON p.board_id = k.board_id AND p.page_id = k.page_id
@@ -101,7 +100,12 @@ def upgrade() -> None:
         sa.Column(
             "ask_id", sa.BigInteger(), sa.Identity(always=True), primary_key=True
         ),
-        sa.Column("board_id", sa.Uuid(), nullable=False),
+        sa.Column("board_id", sa.Uuid()),
+        sa.Column("benchmark_id", sa.Uuid()),
+        sa.Column("task_id", sa.Uuid()),
+        sa.CheckConstraint(
+            "num_nonnulls(board_id, benchmark_id, task_id) = 1", name="one_scope"
+        ),
     )
     op.execute(WAKE)
     op.execute(WAKE_TRIGGER)

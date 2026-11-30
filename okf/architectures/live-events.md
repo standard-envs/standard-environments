@@ -457,10 +457,11 @@ page subscribes to it.
 
 A stored leaderboard page's keys are asked for the same way (revision `f4b8d2e6a371`,
 2026-11-30, STA-74). A page key drop that takes no lock, and the `task_keys` trigger that
-narrows a page, append one row per board to `analyze_page_key_asks` in the dropping commit,
-and the row's trigger sends `queue:analyze-page-keys`. The worker's control consumer
-`page_key_asks` reads every ask, takes the board key lock, makes the asked boards' page keys
-the calculated ones and deletes the asks it read, in one commit
+narrows a page, append asks to `analyze_page_key_asks` in the dropping commit (a row names
+a board, a benchmark or a task), and the row's trigger sends `queue:analyze-page-keys`. The
+worker's control consumer `page_key_asks` reads every ask, takes the board key lock, lists
+the boards those asks cover, makes their page keys the calculated ones and deletes the asks
+it read, in one commit
 (`okf/architectures/zero-display-sync.md`, Stored page keys). A pass that fails keeps its
 asks and is retried on `serve_asks`' backoff; no cap bounds it. Nothing on the page
 subscribes to it: the page receives the key rows through Zero.

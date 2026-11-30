@@ -523,10 +523,11 @@ its jobs waits for the measure instead of overlapping it. A shared worker does n
 
 It runs the page key ask consumer (`page_key_asks` in `services/board_keys.py`, added 2026-11-30,
 STA-74) the same way, subscribed to `queue:analyze-page-keys`, which each insert into
-`analyze_page_key_asks` sends. A page key drop that takes no lock stores one ask per board
-(`okf/architectures/zero-display-sync.md`, Stored page keys). A pass reads every ask, takes the
-board key lock, makes the asked boards' stored page keys the calculated ones and deletes the asks
-it read, in one commit, and a pass that fails keeps them for the next. Its start writes no ask,
+`analyze_page_key_asks` sends. A page key drop that takes no lock stores an ask naming a board, a
+benchmark or a task (`okf/architectures/zero-display-sync.md`, Stored page keys). A pass reads every
+ask, takes the board key lock, lists the boards those asks cover, makes their stored page keys the
+calculated ones and deletes the asks it read, in one commit, and a pass that fails keeps them for
+the next. Its start writes no ask,
 because the start commit above keys every stored page. A shared worker does not start it, and a
 consumer that exits stops the worker.
 

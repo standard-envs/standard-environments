@@ -630,6 +630,110 @@ async def test_a_key_landed_after_a_tasks_drop_is_taken_by_the_ask_the_drop_stor
     assert not await session.scalar(sa.select(sa.func.count(AnalyzePageKeyAsk.ask_id)))
 
 
+async def test_a_page_that_lists_a_task_only_after_its_drop_is_found_by_the_tasks_ask(
+    session, users
+) -> None:
+    """A build can commit a page covering a task, keyed from its old keys, after the
+    task's drop read the stored pages; the ask names the task, so its pass finds it."""
+    benchmark, tasks, _group_row = await _scored(session)
+    await _share(session, benchmark, STRANGER)
+    boards = await _keyed_boards(session)
+    shared = f"bench:{benchmark.benchmark_id}"
+    landed = [
+        {"board_id": board, "page_id": page, "key": key}
+        for board, page, key in await _written(session, boards)
+        if key == shared
+    ]
+    assert landed
+    lost = tasks[0].task_id
+
+    async def cover(change: str) -> None:
+        """Take the task off every stored benchmark page (`remove`) or list it again."""
+        for table in (AnalyzeGroupStats, AnalyzeModelStats):
+            covered = getattr(sa.func, f"array_{change}")(table.task_ids, lost)
+            await session.execute(sa.update(table).values(task_ids=covered))
+
+    # No stored page lists the task when its drop's statement reads them.
+    await cover("remove")
+    tasks[0].visibility = TaskVisibility.PRIVATE
+    tasks[0].generated_origin = GENERATED_ORIGIN_UNAPPROVED
+    await session.flush()
+    await cover("append")
+    await session.execute(insert(AnalyzePageKey).on_conflict_do_nothing(), landed)
+
+    assert await drain_page_key_asks(worker_sessions(session)) == (True, False)
+
+    written = await _written(session, boards)
+    assert shared not in _held(written)
+    assert written == await keys.page_keys(session, boards)
+    assert not await session.scalar(sa.select(sa.func.count(AnalyzePageKeyAsk.ask_id)))
+
+
+@pytest.mark.parametrize("action", ["unpublish", "archive"])
+async def test_a_page_stored_after_a_close_read_its_boards_is_found_by_the_closes_ask(
+    client, session, users, monkeypatch, action
+) -> None:
+    """A build can commit a benchmark's new page, keyed public, after the close read
+    its boards; the close asks for the benchmark, so the pass finds that page too."""
+    benchmark, _tasks, _group_row = await _scored(session)
+    await _publish(session, benchmark)
+    await _keyed_boards(session)
+    late = AnalyzeGroupStats(
+        benchmark_id=benchmark.benchmark_id,
+        group_id=uuid4(),
+        partition_id="",
+        trial_ids=[],
+        run_group_ids=[],
+    )
+    read = benchmark_routes.owned_detail
+
+    async def landing(db, principal, benchmark_id):
+        """Store the page and its stale key after the close's drop, then read back."""
+        db.add(late)
+        await db.flush()
+        stale = AnalyzePageKey(
+            board_id=late.board_id, page_id=uuid4(), key=OPEN_BENCHMARK_KEY
+        )
+        db.add(stale)
+        await db.flush()
+        return await read(db, principal, benchmark_id)
+
+    monkeypatch.setattr(benchmark_routes, "owned_detail", landing)
+    path = f"/custom-benchmarks/{benchmark.benchmark_id}/{action}"
+    closed = await client.post(path, headers=as_user(ADMIN))
+
+    assert closed.status_code == 200, closed.text
+    assert _held(await _written(session, [late.board_id])) == {OPEN_BENCHMARK_KEY}
+    assert await drain_page_key_asks(worker_sessions(session)) == (True, False)
+    assert await _written(session, [late.board_id]) == set()
+
+
+async def test_a_page_stored_after_a_deletions_start_is_found_by_its_ask(
+    session, users
+) -> None:
+    """A build can commit a page of a benchmark whose deletion has started, after the
+    start read its boards; the start asks for the benchmark, so the pass finds it."""
+    benchmark, _tasks, _group_row = await _scored(session)
+    await _keyed_boards(session)
+    await board_keys.drop_benchmark_board_keys(session, benchmark.benchmark_id)
+    late = AnalyzeGroupStats(
+        benchmark_id=benchmark.benchmark_id,
+        group_id=uuid4(),
+        partition_id="",
+        trial_ids=[],
+        run_group_ids=[],
+    )
+    session.add(late)
+    await session.flush()
+    stale = AnalyzePageKey(board_id=late.board_id, page_id=uuid4(), key=f"user:{OWNER}")
+    session.add(stale)
+    await session.flush()
+
+    assert await drain_page_key_asks(worker_sessions(session)) == (True, False)
+
+    assert await _written(session, [late.board_id]) == set()
+
+
 async def test_a_key_landed_after_a_definition_mark_is_taken_by_the_ask_it_stored(
     session, users
 ) -> None:

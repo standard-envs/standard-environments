@@ -1834,7 +1834,8 @@ which the worker answers under the lock (`drain_page_key_asks`), so a key a writ
 lands after the mark is taken back. A build takes the
 lock at the end of each board's store and a run pass in its last statements. The deletion's drop
 takes no lock: its commit goes on to lock runs that a run pass key-shares while it waits
-for the lock. The delete instead asks the rule again under the lock once its purge
+for the lock. It stores one ask naming the benchmark, so the worker's pass also keys a page a
+build stores after the drop read the benchmark's pages. The delete instead asks the rule again under the lock once its purge
 returns (`store_benchmark_board_keys`), in a commit of its own made before it locks the
 benchmark's row, so a key landed meanwhile lasts no longer than that purge; after an
 interrupted purge it lasts until the delete is retried or the worker starts. The table has no foreign key, since boards

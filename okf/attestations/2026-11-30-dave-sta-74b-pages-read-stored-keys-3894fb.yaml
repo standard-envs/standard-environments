@@ -138,3 +138,45 @@
   status: unknown
   method: "Dependency-only: Searched okf/architectures/in-app-docs.md with rg for ask, queue:, page key and analyze_page; the two hits are about guide target bindings and say nothing of worker ask queues or page keys."
   details: "Named because it depends on live-events.md, which gained a paragraph on the page key ask queue. The in-app docs note was not read against the code."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T16:05:34.521434Z"
+  kind: reread
+  status: pass
+  method: "Read the narrowing writes paragraph and the task drop paragraph of Stored page keys against drop_page_keys, close_benchmark_pages, asked_boards and _narrow_sql in services/api/src/ge_api/services/page_keys.py, drain_page_key_asks and drop_benchmark_board_keys in board_keys.py, AnalyzePageKeyAsk in db/tables/analyze_stats.py and the asks table in migration 20261130_analyze_page_keys.py; ran services/api/tests/test_page_keys.py (41 tests) and confirmed the four new cases fail with the ask resolved from the dropping statement's own read."
+  details: "The two paragraphs now say an ask names a board, a benchmark or a task (one of three columns, check one_scope), that the close and the deletion's start ask by benchmark and the task trigger by task, and that the pass lists the boards after it holds the board key lock, so a page or coverage a build commits after the dropping statement is keyed again. The rest of the note was not re-read against the code."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T16:05:35.459957Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on unpublish, archive and member tasks against close_benchmark_pages and asked_boards in page_keys.py, drain_page_key_asks in board_keys.py and the trigger SQL; ran test_a_page_stored_after_a_close_read_its_boards_is_found_by_the_closes_ask for both actions and test_a_page_that_lists_a_task_only_after_its_drop_is_found_by_the_tasks_ask."
+  details: "The paragraph now says the close stores one ask naming the benchmark and a narrowing member task one naming the task, and that the pass lists the pages under the lock, which covers a page a build stored after the close read them. Only that paragraph was read against the code."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T16:05:36.378106Z"
+  kind: reread
+  status: pass
+  method: "Read the page key ask consumer paragraph against drain_page_key_asks and page_key_asks in board_keys.py and asked_boards in page_keys.py; ran services/api/tests/test_ask_consumer.py and services/worker/tests/test_display_preparation_lifecycle.py."
+  details: "The paragraph now says an ask names a board, a benchmark or a task and that a pass lists the boards those asks cover after taking the lock. Only that paragraph was read against the code."
+- note: "okf/architectures/live-events.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T16:05:37.322812Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on analyze_page_key_asks against the asks table, WAKE and WAKE_TRIGGER in migration 20261130_analyze_page_keys.py and drain_page_key_asks in board_keys.py; ran services/api/tests/test_live_changes.py and test_a_committed_ask_wakes_the_running_consumer_which_serves_it."
+  details: "The paragraph now says a row names a board, a benchmark or a task and that the consumer lists the boards the asks cover under the lock. Only that paragraph was read against the code."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T16:05:38.291322Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences on the deletion's page key drop against drop_benchmark_board_keys in board_keys.py and drop_page_keys in page_keys.py; ran test_a_page_stored_after_a_deletions_start_is_found_by_its_ask and test_starting_a_benchmarks_deletion_drops_its_pages_keys."
+  details: "The note now says the deletion's drop stores one ask naming the benchmark, so the worker's pass keys a page a build stores after the drop read the benchmark's pages. Only those sentences were read against the code."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T16:05:39.249917Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/in-app-docs.md with rg for ask, queue:, page key and analyze_page; the hits are about guide target bindings and say nothing of worker ask queues or page keys."
+  details: "Named because it depends on live-events.md, whose page key ask paragraph changed. The in-app docs note was not read against the code."
