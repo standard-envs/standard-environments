@@ -106,6 +106,9 @@ def _benchmark_keys(table: Any, *joined: Any) -> list[sa.Select[Any]]:
     )
     # A page is built as its owner sees the benchmark, so no other reader gets it while
     # a run is hidden from the owner, or once the owner's account holds no key.
+    # Review (an emptied owner list or a task key move re-keys no page at once) stands
+    # as a delay, not a wider read: a key is stored only where its holders read every
+    # covered trial, run and task, and the next key write or worker start narrows it.
     whole = (sa.func.cardinality(User.permissions) > 0, ~hidden)
     live = CustomBenchmark.deletion_started_at.is_(None)
     shared = sa.literal("bench:") + sa.cast(table.benchmark_id, sa.Text)
@@ -267,8 +270,10 @@ async def store_page_keys(session: AsyncSession, board_ids: Collection[UUID]) ->
 async def drop_page_keys(
     session: AsyncSession, board_ids: Collection[UUID], key: str | None = None
 ) -> None:
-    """Drop the page keys of *board_ids*, only *key* when given, without the key lock,
-    leaving any row another write holds: that write's own commit decides it."""
+    """Drop the page keys of *board_ids*, only *key* when given, without the key lock; a
+    row another write holds is left to its commit, or the next key write if it fails."""
+    # Review (a skipped row survives its holder's rollback) stands as a bound: waiting
+    # here would wait under the caller's row locks, which a locked key write may need.
     if not board_ids:
         return
     triple = (AnalyzePageKey.board_id, AnalyzePageKey.page_id, AnalyzePageKey.key)

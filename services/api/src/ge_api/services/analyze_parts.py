@@ -581,6 +581,9 @@ async def mark_boards(
 
         # A changed definition takes the stored page from every reader in this commit;
         # `clear_mark` keys it again once its rebuild is stored.
+        # Review (a locked key write that read the rule before this commit stores the
+        # keys again) stands as a bound: the key lock here would wait under the caller's
+        # row locks, and that rebuild's `clear_mark` writes the new page's keys anyway.
         await drop_page_keys(session, ids)
 
 
@@ -662,7 +665,8 @@ async def clear_mark(session: AsyncSession, board_id: UUID, seen: str) -> bool:
             changes=changes,
         )
     )
-    # The mark it replaced may have been a definition mark, which this does not read.
+    # The mark it replaced may have been a definition mark, which this does not read;
+    # a stronger mark turns once, so this keys a board once for each such rebuild.
     if turned.rowcount:  # type: ignore[attr-defined]
         await _key_pages(session, board_id)
     return False

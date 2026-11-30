@@ -260,6 +260,9 @@ async def _key(session: AsyncSession, group_ids: Collection[UUID] | None) -> Non
     """Write the keys of *group_ids*, every group's when None, then key again each
     stored benchmark page that reads a run this write moved or its owner cannot see."""
     moved = await store_group_keys(session, group_ids)
+    # Review (a pass over every group names none, so a hidden run it does not move
+    # narrows no page) does not hold: only worker start passes None, and its run pass
+    # keys every stored page from these same group keys (`store_board_keys`).
     await store_run_page_keys(session, group_ids or (), moved)
 
 

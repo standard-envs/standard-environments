@@ -61,3 +61,10 @@
   status: unknown
   method: "Dependency-only: Searched okf/research/zero-comparison-2026-10-20.md with rg for page key, analyze_page_keys, allowedLeaderboardPages, leaderboards.page and sync/authorize; no hit."
   details: "Named because it depends on zero-display-sync.md. A dated research note; it was not read against the code."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-74b-pages-read-stored-keys"
+  at: "2026-11-30T08:22:55.723266Z"
+  kind: reread
+  status: pass
+  method: "Read the model-page, Standard-page, evidence, dataset-page and ROW_HOLD_MS paragraphs and the new Stored page keys section against services/api/src/ge_api/services/page_keys.py, board_keys.py, analyze_parts.py, run_group_summaries.py, benchmark_publishing.py, custom_benchmarks.py, stored_leaderboard.py (viewer_may_read_stored_page) and services/zero/src/schema.ts, queries.ts and handler.ts; ran services/api/tests/test_page_keys.py (23 tests) and broke each hook in turn with a 13-case mutation script, every case caught; ran the Zero handler, page-keys and publication tests (100 pass); the production figure comes from a read-only count on 2026-11-30."
+  details: "Those paragraphs now say the four page tables and evidence parts match stored keys in analyze_page_keys instead of asking the authorize endpoint, how each key is derived, which writes are locked and which are unlocked drops, and when a key arrives late. The rest of the note was not re-read against the code."
