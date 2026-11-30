@@ -624,8 +624,10 @@ name is the user's choice, so no name length is safe.
 
 ## Merge-result check
 
-Before a merge, the merger may run `uv run python scripts/merge_check.py <pr>` under Git rule 14
-from a checkout of this repository, which tests the PR on the branch it will land
+Git rule 14 stopped running this check before merges on 2026-11-30, so a merge
+goes straight to `gh pr merge <pr> --squash --match-head-commit <vetted head>`. The
+script stays for a run by hand: `uv run python scripts/merge_check.py <pr>`,
+from a checkout of this repository, tests the PR on the branch it will land
 on. The hook tests a branch head against that branch's own merge base, so two PRs
 that each pass can still break main once both are squashed onto it (#2272 and
 #2273, 2026-11-19). The check asks `gh pr view` for the PR's base branch, which is
