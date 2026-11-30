@@ -1,0 +1,20 @@
+# Every Terraform root under infra/: the deploy.yml job that applies it, or why none does.
+# Deploy's terraform job applies its roots in this order; scripts/terraform_roots.py
+# refuses a root missing here (okf/runbooks/main-vm.md, "After a merge that changes the VM's config").
+
+[[roots]]
+path = "infra/control-plane/dev"
+job = "terraform"
+
+[[roots]]
+path = "infra/gcpbatch"
+job = "terraform"
+
+# A targeted apply of the service and the files it mounts, behind gateway_plan_guard.py.
+[[roots]]
+path = "infra/litellm/gcp"
+job = "gateway"
+
+[[roots]]
+path = "infra/gcpbatch/bootstrap"
+exempt = "One-time: creates the bucket every other root keeps its state in, on local state, so no runner can plan it."

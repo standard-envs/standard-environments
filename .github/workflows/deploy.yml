@@ -666,3 +666,76 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/deployments/${DEPLOYMENT_ID}/statuses" \
             -f state="$OUTCOME" \
             -f log_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
+
+  # Every root infra/terraform-roots.toml gives this job, in its order: each merge plans the
+  # whole root, applies a non-empty plan, and fails red when a fresh plan still shows changes.
+  terraform:
+    needs: pending
+    # A rollback re-releases images only; Terraform is applied only from merges.
+    if: github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'
+    concurrency:
+      group: terraform-apply
+      cancel-in-progress: false
+    environment: production
+    runs-on: [self-hosted, beast]
+    # Beast's own gcloud login applies, as in the gateway job; GH_TOKEN only reads main's tip.
+    permissions:
+      contents: read
+    env:
+      COMMIT: ${{ needs.pending.outputs.commit }}
+      TF_IN_AUTOMATION: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.pending.outputs.commit }}
+          persist-credentials: false
+
+      - name: Refuse a Terraform root the registry does not name
+        run: uv run python scripts/terraform_roots.py check
+
+      # Plans are whole-root, so an older merge would undo a newer one; main's tip carries
+      # every merge, and its own Deploy applies it.
+      - name: Apply only main's tip
+        id: tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tip="$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha)"
+          if [ "$tip" = "$COMMIT" ]; then
+            echo "apply=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "main is at $tip, past $COMMIT; that commit's Deploy applies Terraform"
+            echo "apply=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # mise.toml states the Terraform pin once, as CI reads it.
+      - name: Read the Terraform pin
+        if: steps.tip.outputs.apply == 'true'
+        id: terraform-pin
+        run: >-
+          python3 -c 'import tomllib;
+          print("version=" + tomllib.load(open("mise.toml", "rb"))["tools"]["terraform"])'
+          >> "$GITHUB_OUTPUT"
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        if: steps.tip.outputs.apply == 'true'
+        with:
+          terraform_version: ${{ steps.terraform-pin.outputs.version }}
+          terraform_wrapper: false
+
+      - name: Plan, apply and re-plan each root
+        if: steps.tip.outputs.apply == 'true'
+        run: |
+          set -euo pipefail
+          GOOGLE_OAUTH_ACCESS_TOKEN="$(gcloud auth print-access-token)"
+          echo "::add-mask::$GOOGLE_OAUTH_ACCESS_TOKEN"
+          export GOOGLE_OAUTH_ACCESS_TOKEN
+          uv run python scripts/terraform_roots.py deploy > "$RUNNER_TEMP/terraform-roots.txt"
+          while read -r root; do
+            scripts/terraform_apply_root.sh "$root"
+          done < "$RUNNER_TEMP/terraform-roots.txt"
+
+      - name: Remove the saved plans
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/terraform"

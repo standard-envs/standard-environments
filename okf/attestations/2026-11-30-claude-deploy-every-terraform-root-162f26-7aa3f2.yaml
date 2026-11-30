@@ -1,0 +1,20 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/deploy-every-terraform-root"
+  at: "2026-11-30T23:56:10.190376Z"
+  kind: reread
+  status: pass
+  method: "Read 'After a merge that changes the VM's config', the Automatic builds and releases table, 'Tracing a merge's release' and Alerts against deploy.yml's terraform job, scripts/terraform_roots.py, scripts/terraform_apply_root.sh and infra/terraform-roots.toml. Did not reread the rest of the note."
+  details: "Deploy's terraform job applies infra/control-plane/dev then infra/gcpbatch from infra/terraform-roots.toml on every merge's tip, refuses unregistered roots and secret versions an apply would destroy, and fails red on drift after apply; the hand plan/apply steps now plan only."
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "claude/deploy-every-terraform-root"
+  at: "2026-11-30T23:56:11.372078Z"
+  kind: reread
+  status: pass
+  method: "Read the gcpbatch init/plan/apply paragraph against the Makefile tf-plan target and deploy.yml's terraform job. Did not reread the rest of the note."
+  details: "The dataset boot-image apply is now a merge (or a dispatched Migrate after a rebake), not make tf-apply."
+- note: "okf/architectures/network-topology.md"
+  by: "claude/deploy-every-terraform-root"
+  at: "2026-11-30T23:56:12.565645Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because infra/gcpbatch/README.md changed; searched the note for terraform and apply and found no passage about who applies infra/gcpbatch. Did not reread the note."

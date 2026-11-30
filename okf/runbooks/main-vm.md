@@ -328,23 +328,45 @@ It ends by starting `ge-release.service`, which waits for the first release.
 
 ### After a merge that changes the VM's config
 
-The only Terraform a workflow applies is the gateway's: Deploy's `gateway` job applies the
-`infra/litellm/gcp` service and the files it mounts when a merge changes `infra/litellm/`
-([the gateway runbook](platform-gateway-cloud-run.md) section 1). For this VM, Deploy writes the
-release bucket and nothing else. A merge that
-touches `infra/main-vm/` or `infra/control-plane/dev/` reaches the VM only through the two steps
-below. Until both run, the VM keeps its old copy and nothing reports the difference. On 2026-11-03 the API had the landing KV
-token but not the account and namespace IDs that #1415 added to `compose.yaml`, so it skipped
-every push and logged nothing.
+`infra/terraform-roots.toml` names every Terraform root under `infra/` and the Deploy job
+that applies it, or why none does. Deploy's `terraform` job applies `infra/control-plane/dev`,
+then `infra/gcpbatch`; its `gateway` job applies the `infra/litellm/gcp` service and the files it
+mounts ([the gateway runbook](platform-gateway-cloud-run.md) section 1); `infra/gcpbatch/bootstrap`
+is exempt, as the one-time root that creates the state bucket on local state.
 
-1. From the fast-forwarded root `main`, plan with the Terraform that `mise.toml` pins (a newer
-   Homebrew build fails `required_version`), read the plan, then apply that plan file. A
-   metadata change applies in place and does not reboot the VM.
+On every merge (not a rollback, and not while `DEPLOY_PAUSED` is `true`) the `terraform` job:
+
+- fails red when `scripts/terraform_roots.py check` finds a root under `infra/` that the registry
+  does not name (a directory of `.tf` files no other directory uses as a module), an entry that
+  is not a root or names neither a job nor an exemption reason, or a
+  `google_secret_manager_secret_version` without `deletion_policy = "ABANDON"` or `"DISABLE"`,
+  which an apply replacing it would destroy while a running revision still mounts it (2026-11-30:
+  the gateway's first apply destroyed the config and callback versions its serving revision mounted);
+- applies only when the merge is `main`'s tip, because each plan covers the whole root and an
+  older merge's plan would undo a newer one; the tip's own Deploy applies everything before it;
+- for each root in registry order (`scripts/terraform_apply_root.sh`), plans with the Terraform
+  that `mise.toml` pins and beast's own gcloud login, applies a non-empty plan, then plans again
+  and fails red with a `Terraform drift` error when changes remain. A failed init, plan or apply
+  fails it with `Terraform not applied`. The red job fails the Deploy run, which GitHub reports as
+  it does any failed stage, and the next merge's Deploy plans and applies again.
+
+Before this job no workflow applied these two roots. On 2026-11-30 a plan of `main` found #2477's
+alert filter, #2620's and #2623's Error Reporting grants and #2639's deployer grant never
+applied, and #2977's `kernel_boot_images` output missing from state.
+
+Deploy writes this VM nothing but the release bucket, so a change the VM reads only at boot
+(`infra/main-vm/`, and the compose file and env secrets in its metadata) still reaches it only
+through step 2 below. Until it runs, the VM keeps its old copy and nothing reports the
+difference. On 2026-11-03 the API had the landing KV token but not the account and namespace IDs
+that #1415 added to `compose.yaml`, so it skipped every push and logged nothing.
+
+1. Deploy's `terraform` job applies `infra/control-plane/dev`; never apply it by hand. To see
+   what the next Deploy will apply, plan from the fast-forwarded root `main` with the Terraform
+   that `mise.toml` pins (a newer Homebrew build fails `required_version`). A metadata change
+   applies in place and does not reboot the VM.
 
    ```
-   mkdir -p $HOME/.cache/ge-tf
-   mise exec -- terraform -chdir=infra/control-plane/dev plan -out=$HOME/.cache/ge-tf/main.tfplan
-   mise exec -- terraform -chdir=infra/control-plane/dev apply $HOME/.cache/ge-tf/main.tfplan
+   mise exec -- terraform -chdir=infra/control-plane/dev plan -lock=false
    ```
 
 2. Run the VM step for what changed:
@@ -565,7 +587,7 @@ An eligible merge can start three workflows in turn.
 |---|---|---|
 | Build images | CI's successful `merged` marker for the current commit on `main` | admits the commit on a hosted runner, supersedes older waiting Build runs, then on `beast`, builds or reuses each image by its own inputs and labels the digest with `sha-<commit>` when the release has deployable changes. A Zero build failure emits a warning |
 | Migrate database | after Build images succeeds, or `gh workflow run migrate-database.yml` | a merge's run is skipped while `DEPLOY_PAUSED` is `true`; applies `main`'s migrations if any landed since the last applied run, or if the newest run failed |
-| Deploy | after Migrate database, or dispatched with `-f release=<sha>` | on `beast`, names the images by digest (reusing the merge's build), releases Zero first and waits for the Zero VM's report (a rollback releases Zero after the main VM), writes the release to the bucket, points the `ge-plugin-run` job at its image, moves beast's orchestrator and checks it stays up for 30 s, records a GitHub Deployment. Its separate `gateway` job, which does not run on a rollback, applies the LiteLLM gateway's Cloud Run service and the secret versions it mounts when `infra/litellm/` changed since the last successful `gateway-release` Deployment (2026-11-30). As the last step of a release that landed (a skipped older merge prunes nothing, and Zero's image is skipped when a rollback could not point the Zero VM), inside the release's turn, the release job runs `scripts/prune_hosted_images.py --delete`, which keeps each hosted image's two newest `sha-` builds and deletes every older version, by exact package name (2026-11-10). It also keeps the release's own build and every build whose commit descends from the release's (`git merge-base --is-ancestor`), because a queued release reuses its merge's push, and a release that rebuilt an older commit's image gives that build a newer creation time: on 2026-11-14 the 05:46 prune deleted `sha-71061008`, and its release failed at the Zero step with `not found`. A reused image carries each release's `sha-` tag. The cleanup also holds the current and previous successful release payloads' exact digests and their child manifests. If the previous successful payload is unreadable, the release skips cleanup. The prune reads those tags from the paged `gcloud artifacts docker tags list`, since `images list --include-tags` names at most 100 tags a version and one such build would have collected 154 in the 30 days to 2026-11-16. The descent hold forks one `git merge-base` per tag, which took 6.5 ms on 2026-11-16, so those 154 tags add 1-2 s to a pass. A tag whose commit the checkout cannot place is judged by age alone; a checkout that cannot place the release itself, or a shallow one, prunes nothing, and the step warns; a dry pass (no `--delete`) reports such an image as not pruned and goes on to the next. A delete counts as refused only when its version is still listed afterwards, since beast's login may start a delete it cannot read back. After the prune, Deploy resolves the Error Reporting group a merged fix names: it reads the pull request's `Error-Group:` marker, impersonates `alert-triage-resolver`, changes only `resolutionStatus`, and turns every failure into a warning. When the deployer cannot mint the resolver token, it marks the pending checkpoint retry and copies it to the fresh object too, so the next deploy retries those groups instead of resolving them unresolved |
+| Deploy | after Migrate database, or dispatched with `-f release=<sha>` | on `beast`, names the images by digest (reusing the merge's build), releases Zero first and waits for the Zero VM's report (a rollback releases Zero after the main VM), writes the release to the bucket, points the `ge-plugin-run` job at its image, moves beast's orchestrator and checks it stays up for 30 s, records a GitHub Deployment. Its separate `gateway` job, which does not run on a rollback, applies the LiteLLM gateway's Cloud Run service and the secret versions it mounts when `infra/litellm/` changed since the last successful `gateway-release` Deployment (2026-11-30). Its `terraform` job, which also skips rollbacks and pauses with `DEPLOY_PAUSED`, applies every root `infra/terraform-roots.toml` gives it, `infra/control-plane/dev` and then `infra/gcpbatch`, and turns red on what a fresh plan still shows ("After a merge that changes the VM's config"). As the last step of a release that landed (a skipped older merge prunes nothing, and Zero's image is skipped when a rollback could not point the Zero VM), inside the release's turn, the release job runs `scripts/prune_hosted_images.py --delete`, which keeps each hosted image's two newest `sha-` builds and deletes every older version, by exact package name (2026-11-10). It also keeps the release's own build and every build whose commit descends from the release's (`git merge-base --is-ancestor`), because a queued release reuses its merge's push, and a release that rebuilt an older commit's image gives that build a newer creation time: on 2026-11-14 the 05:46 prune deleted `sha-71061008`, and its release failed at the Zero step with `not found`. A reused image carries each release's `sha-` tag. The cleanup also holds the current and previous successful release payloads' exact digests and their child manifests. If the previous successful payload is unreadable, the release skips cleanup. The prune reads those tags from the paged `gcloud artifacts docker tags list`, since `images list --include-tags` names at most 100 tags a version and one such build would have collected 154 in the 30 days to 2026-11-16. The descent hold forks one `git merge-base` per tag, which took 6.5 ms on 2026-11-16, so those 154 tags add 1-2 s to a pass. A tag whose commit the checkout cannot place is judged by age alone; a checkout that cannot place the release itself, or a shallow one, prunes nothing, and the step warns; a dry pass (no `--delete`) reports such an image as not pruned and goes on to the next. A delete counts as refused only when its version is still listed afterwards, since beast's login may start a delete it cannot read back. After the prune, Deploy resolves the Error Reporting group a merged fix names: it reads the pull request's `Error-Group:` marker, impersonates `alert-triage-resolver`, changes only `resolutionStatus`, and turns every failure into a warning. When the deployer cannot mint the resolver token, it marks the pending checkpoint retry and copies it to the fresh object too, so the next deploy retries those groups instead of resolving them unresolved |
 
 The surviving release moves production's code and schema together. Migrate runs before Deploy,
 because the worker's schema gate needs the exact Alembic head. CI → Build images →
