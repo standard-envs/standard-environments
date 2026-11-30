@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # The newest successful production release among GitHub Deployments (KTD9), the one for
 # <commit>, the newest attempt's state or commit, the commit whose migrations the database holds,
-# or one Deployment's state.
-# Usage: last-release.sh sha | payload [<commit>] | billing-digest <commit> | newest-state | newest-sha | schema-sha | state <id>
+# the commit Deploy's gateway job last applied or last failed to apply, or one Deployment's state.
+# Usage: last-release.sh sha | payload [<commit>] | billing-digest <commit> | newest-state | newest-sha | schema-sha | gateway-sha | gateway-failed | state <id>
 set -euo pipefail
 
-mode="${1:?usage: last-release.sh sha | payload [<commit>] | billing-digest <commit> | newest-state | newest-sha | schema-sha | state <id>}"
+mode="${1:?usage: last-release.sh sha | payload [<commit>] | billing-digest <commit> | newest-state | newest-sha | schema-sha | gateway-sha | gateway-failed | state <id>}"
 want="${2:-}"
 repo="${GITHUB_REPOSITORY:?set GITHUB_REPOSITORY (owner/name)}"
 
@@ -123,6 +123,26 @@ if [[ "${mode}" == schema-sha ]]; then
     exit 1
   fi
   echo "${newest#*:}"
+  exit 0
+fi
+
+if [[ "${mode}" == gateway-failed ]]; then
+  # The newest gateway apply's commit when that attempt did not succeed, so Deploy retries it.
+  newest="$(gh api "repos/${repo}/deployments?environment=production&task=gateway-release&per_page=1" \
+    --jq '.[0] // empty | "\(.id):\(.sha)"')"
+  [[ -z "${newest}" ]] && exit 0
+  state="$(state_of "${newest%%:*}")"
+  [[ "${state}" == success ]] || echo "${newest#*:}"
+  exit 0
+fi
+
+if [[ "${mode}" == gateway-sha ]]; then
+  # Deploy's gateway job records each apply as task gateway-release; empty with none on record.
+  # Review finding declined (PR 3039 r4, forgeable records): Deployments write is repository
+  # write here, and `sha` trusts the app release baseline the same way; one who could forge
+  # this record could push the gateway change itself.
+  applied="$(newest_success production "&task=gateway-release")"
+  [[ -z "${applied}" ]] || echo "${applied#*:}"
   exit 0
 fi
 

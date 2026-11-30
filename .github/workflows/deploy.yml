@@ -529,3 +529,126 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/deployments/${DEPLOYMENT_ID}/statuses" \
             -f state="$OUTCOME" \
             -f log_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
+
+  # The LiteLLM gateway's mounted files (config, header filter, callbacks) and the revision
+  # that mounts them, applied when infra/litellm/ changed since the last apply.
+  gateway:
+    needs: pending
+    # A rollback re-releases images only; the gateway is applied only from merges.
+    if: github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'
+    concurrency:
+      group: gateway-apply
+      cancel-in-progress: false
+    environment: production
+    runs-on: [self-hosted, beast]
+    # Review finding declined (PR 3039 r5, timeout-minutes): no deploy job sets one, and no
+    # incident is on record that a cap would answer (CLAUDE.md Code rule 12).
+    # Beast's own gcloud login applies, so no OIDC grant; only Deployment steps hold GH_TOKEN.
+    permissions:
+      contents: read
+      deployments: write
+    env:
+      COMMIT: ${{ needs.pending.outputs.commit }}
+      TF_ROOT: infra/litellm/gcp
+      SERVICE: google_cloud_run_v2_service.gateway
+      TF_IN_AUTOMATION: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.pending.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # A merge older than the last apply changes nothing, so merges may arrive out of order.
+      - name: Decide whether infra/litellm/ changed since the gateway's last apply
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          since="$(infra/main-vm/last-release.sh gateway-sha)"
+          failed="$(infra/main-vm/last-release.sh gateway-failed)"
+          uv run --no-project python scripts/deploy_decide.py gateway \
+            --since "$since" --head "$COMMIT" --failed "$failed" >> "$GITHUB_OUTPUT"
+
+      # mise.toml states the Terraform pin once, as CI reads it.
+      - name: Read the Terraform pin
+        if: steps.decide.outputs.gateway == 'true'
+        id: terraform-pin
+        run: >-
+          python3 -c 'import tomllib;
+          print("version=" + tomllib.load(open("mise.toml", "rb"))["tools"]["terraform"])'
+          >> "$GITHUB_OUTPUT"
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        if: steps.decide.outputs.gateway == 'true'
+        with:
+          terraform_version: ${{ steps.terraform-pin.outputs.version }}
+          terraform_wrapper: false
+
+      - name: Open the Deployment
+        if: steps.decide.outputs.gateway == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          id="$(jq -n --arg ref "$COMMIT" \
+            '{ref: $ref, environment: "production", task: "gateway-release", auto_merge: false,
+              required_contexts: [], description: "LiteLLM gateway apply"}' \
+            | gh api "repos/${GITHUB_REPOSITORY}/deployments" --input - --jq .id)"
+          echo "DEPLOYMENT_ID=$id" >> "$GITHUB_ENV"
+          gh api "repos/${GITHUB_REPOSITORY}/deployments/$id/statuses" -f state=in_progress >/dev/null
+
+      # Beast's own login (the project owner's, as Build images uses); no step here sets another.
+      - name: Plan the gateway service and the files it mounts
+        if: steps.decide.outputs.gateway == 'true'
+        id: plan
+        run: |
+          set -euo pipefail
+          GOOGLE_OAUTH_ACCESS_TOKEN="$(gcloud auth print-access-token)"
+          echo "::add-mask::$GOOGLE_OAUTH_ACCESS_TOKEN"
+          export GOOGLE_OAUTH_ACCESS_TOKEN TF_DATA_DIR="$RUNNER_TEMP/gateway-terraform"
+          project="$(awk -F'"' '/^project_id *=/ {print $2}' "$TF_ROOT"/*.auto.tfvars)"
+          test -n "$project"
+          terraform -chdir="$TF_ROOT" init -input=false -backend-config="bucket=${project}-tfstate"
+          # The provider keys (variables.tf) stay what the state holds, so the plan keeps them.
+          state="$(terraform -chdir="$TF_ROOT" show -json)"
+          for name in openrouter_api_key cheaperinference_api_key; do
+            value="$(printf '%s' "$state" | jq -er --arg a "google_secret_manager_secret_version.$name" \
+              '.values.root_module.resources[] | select(.address == $a) | .values.secret_data')"
+            echo "::add-mask::$value"
+            export "TF_VAR_$name=$value"
+          done
+          unset state value
+          terraform -chdir="$TF_ROOT" plan -input=false -no-color -target="$SERVICE" \
+            -out="$RUNNER_TEMP/gateway.tfplan"
+          terraform -chdir="$TF_ROOT" show -json "$RUNNER_TEMP/gateway.tfplan" \
+            | uv run --no-project python scripts/gateway_plan_guard.py --service "$SERVICE" >> "$GITHUB_OUTPUT"
+          # The whole root's plan names, as warnings, every change Deploy leaves for a hand apply;
+          # it only warns, so its own failure never blocks the admitted apply.
+          if ! terraform -chdir="$TF_ROOT" plan -input=false -no-color \
+              -out="$RUNNER_TEMP/gateway-all.tfplan" >/dev/null \
+            || ! terraform -chdir="$TF_ROOT" show -json "$RUNNER_TEMP/gateway-all.tfplan" \
+              | uv run --no-project python scripts/gateway_plan_guard.py --service "$SERVICE" --pending; then
+            echo "::warning::the whole-root plan failed, so changes left for a hand apply are not listed"
+          fi
+
+      - name: Apply the gateway plan
+        if: steps.plan.outputs.apply == 'true'
+        run: |
+          set -euo pipefail
+          GOOGLE_OAUTH_ACCESS_TOKEN="$(gcloud auth print-access-token)"
+          echo "::add-mask::$GOOGLE_OAUTH_ACCESS_TOKEN"
+          export GOOGLE_OAUTH_ACCESS_TOKEN TF_DATA_DIR="$RUNNER_TEMP/gateway-terraform"
+          terraform -chdir="$TF_ROOT" apply -input=false -no-color "$RUNNER_TEMP/gateway.tfplan"
+
+      - name: Record the outcome
+        if: always() && env.DEPLOYMENT_ID != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTCOME: ${{ job.status == 'success' && 'success' || 'failure' }}
+        run: |
+          rm -f "$RUNNER_TEMP/gateway.tfplan" "$RUNNER_TEMP/gateway-all.tfplan"
+          gh api "repos/${GITHUB_REPOSITORY}/deployments/${DEPLOYMENT_ID}/statuses" \
+            -f state="$OUTCOME" \
+            -f log_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null

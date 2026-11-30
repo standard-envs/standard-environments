@@ -1,0 +1,282 @@
+"""Deploy's gateway job: when it applies, what it applies, and the release records
+it reads (`last-release.sh gateway-sha` and `gateway-failed`)."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+from test_deploy_workflow_script import ROOT, _commit, _git, _load, _repo, _workflow
+from test_release_helpers_script import _api, _github, _last, _retire
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    """A git repo with one base commit on main."""
+    return _repo(tmp_path)
+
+
+@pytest.fixture
+def github(tmp_path: Path) -> dict[str, str]:
+    """The environment that puts the fake `gh` and its releases first on PATH."""
+    return _github(tmp_path)
+
+
+#: `terraform show -json` of state: the two provider keys and one file version.
+STATE = {
+    "values": {
+        "root_module": {
+            "resources": [
+                {
+                    "address": f"google_secret_manager_secret_version.{name}",
+                    "values": {"secret_data": data},
+                }
+                for name, data in (
+                    ("openrouter_api_key", "or-key"),
+                    ("cheaperinference_api_key", "ci-key"),
+                    ("callbacks", "file"),
+                )
+            ]
+        }
+    }
+}
+
+
+def _read_keys(tmp_path: Path, state: dict) -> subprocess.CompletedProcess[str]:
+    """Run the plan step's state-key lines against *state* with a stub `terraform`,
+    printing each exported key after them."""
+    plan = _workflow()["jobs"]["gateway"]["steps"]
+    run = next(s["run"] for s in plan if s.get("id") == "plan")
+    start = run.index('state="$(terraform')
+    end = run.index("unset state value")
+    stub = tmp_path / "terraform"
+    stub.write_text(f"#!/usr/bin/env bash\ncat <<'JSON'\n{json.dumps(state)}\nJSON\n")
+    stub.chmod(0o755)
+    script = (
+        "set -euo pipefail\n"
+        + run[start:end]
+        + 'printf "%s\\n" "$TF_VAR_openrouter_api_key"'
+        + ' "$TF_VAR_cheaperinference_api_key"'
+    )
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "TF_ROOT": "."}
+    return subprocess.run(
+        ["bash", "-c", script], env=env, capture_output=True, text=True, check=False
+    )
+
+
+def test_the_plan_reads_each_provider_key_from_state_and_masks_it(
+    tmp_path: Path,
+) -> None:
+    """Review finding 2026-11-30: the keys reach Terraform as TF_VARs from the state's
+    own secret versions, each masked before it is exported."""
+    done = _read_keys(tmp_path, STATE)
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == [
+        "::add-mask::or-key",
+        "::add-mask::ci-key",
+        "or-key",
+        "ci-key",
+    ]
+
+
+def test_a_state_without_a_provider_key_stops_the_plan(tmp_path: Path) -> None:
+    """A key missing from state fails the step rather than planning it empty."""
+    state = json.loads(json.dumps(STATE))
+    state["values"]["root_module"]["resources"].pop(1)
+
+    done = _read_keys(tmp_path, state)
+
+    assert done.returncode != 0
+    assert "ci-key" not in done.stdout
+
+
+def test_a_gateway_change_applies_and_nothing_else_does(repo: Path) -> None:
+    """Only infra/litellm/ moves the gateway; an older merge than the last apply, or
+    a change elsewhere, applies nothing, and a first apply always runs."""
+    mod = _load()
+    base = _git(repo, "rev-parse", "HEAD")
+    code = _commit(repo, "services/api/src/ge_api/main.py")
+    callback = _commit(repo, "infra/litellm/callbacks/ge_call_records.py")
+
+    assert mod.gateway_decision(base, code, cwd=repo) == (
+        False,
+        f"nothing under infra/litellm/ changed in {base}...{code}",
+    )
+    assert mod.gateway_decision(base, callback, cwd=repo) == (
+        True,
+        f"{base}...{callback} changes infra/litellm/callbacks/ge_call_records.py",
+    )
+    assert mod.gateway_decision(callback, code, cwd=repo)[0] is False
+    assert mod.gateway_decision("", code, cwd=repo) == (
+        True,
+        "no successful gateway apply on record",
+    )
+
+
+def test_a_merge_older_than_a_failed_gateway_apply_is_skipped(repo: Path) -> None:
+    """Review finding 2026-11-30: with A applied and C's apply failed part way, an
+    older queued B (A, B, C) diffed from A and applied, rolling the gateway back."""
+    mod = _load()
+    applied = _git(repo, "rev-parse", "HEAD")
+    older = _commit(repo, "infra/litellm/config.yaml")
+    failed = _commit(repo, "infra/litellm/callbacks.py")
+
+    assert mod.gateway_decision(applied, older, failed=failed, cwd=repo) == (
+        False,
+        f"the newer gateway apply attempt at {failed} already carries {older}",
+    )
+    assert mod.gateway_decision(applied, failed, failed=failed, cwd=repo)[0] is True
+
+
+def test_a_merge_after_a_failed_gateway_apply_retries_it(repo: Path) -> None:
+    """Review finding 2026-11-30: an apply of B that failed part way, then a merge
+    reverting B, diffed empty from the last success and left the gateway on B."""
+    mod = _load()
+    base = _git(repo, "rev-parse", "HEAD")
+    failed = _commit(repo, "infra/litellm/config.yaml")
+    _git(repo, "revert", "--no-edit", failed)
+    revert = _git(repo, "rev-parse", "HEAD")
+
+    assert mod.gateway_decision(base, revert, cwd=repo)[0] is False
+    assert mod.gateway_decision(base, revert, failed=failed, cwd=repo) == (
+        True,
+        f"the newest gateway apply attempt, at {failed}, did not succeed",
+    )
+    assert mod.gateway_decision(base, base, failed=failed, cwd=repo)[0] is False
+
+
+def test_only_the_steps_that_call_github_hold_its_token() -> None:
+    """Review finding 2026-11-30: Terraform and the actions it runs get no GitHub token
+    and no OIDC grant; only the Deployment reads and writes hold the token."""
+    job = _workflow()["jobs"]["gateway"]
+    holders = {
+        step.get("id") or step.get("name") or step["uses"]
+        for step in job["steps"]
+        if "GH_TOKEN" in (step.get("env") or {})
+    }
+
+    assert job["permissions"] == {"contents": "read", "deployments": "write"}
+    assert "GH_TOKEN" not in job["env"]
+    assert holders == {"decide", "Open the Deployment", "Record the outcome"}
+
+
+def test_the_gateway_job_applies_only_the_plan_its_guard_admitted() -> None:
+    """2026-11-30: the callback secret was 19 days behind main because no workflow
+    applied infra/litellm/gcp; Deploy now applies the gateway's files and revision."""
+    job = _workflow()["jobs"]["gateway"]
+    steps = {
+        step.get("id") or step.get("name") or step["uses"]: step
+        for step in job["steps"]
+    }
+
+    assert job["needs"] == "pending"
+    assert job["if"] == (
+        "github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'"
+    )
+    assert job["concurrency"] == {"group": "gateway-apply", "cancel-in-progress": False}
+    assert "last-release.sh gateway-sha" in steps["decide"]["run"]
+    assert (
+        'failed="$(infra/main-vm/last-release.sh gateway-failed)"'
+        in (steps["decide"]["run"])
+    )
+    assert '--failed "$failed"' in steps["decide"]["run"]
+    assert "deploy_decide.py gateway" in steps["decide"]["run"]
+    plan = steps["plan"]["run"]
+    assert '-target="$SERVICE"' in plan and "gateway_plan_guard.py" in plan
+    assert '-out="$RUNNER_TEMP/gateway-all.tfplan"' in plan
+    assert 'gateway_plan_guard.py --service "$SERVICE" --pending' in plan
+    # Review finding 2026-11-30: the whole-root plan only warns, never blocking the
+    # apply, and its own failure is named in a warning rather than passed over.
+    assert 'if ! terraform -chdir="$TF_ROOT" plan' in plan
+    assert "::warning::the whole-root plan failed" in plan
+    assert job["env"]["SERVICE"] == "google_cloud_run_v2_service.gateway"
+    apply = steps["Apply the gateway plan"]
+    assert apply["if"] == "steps.plan.outputs.apply == 'true'"
+    # Review finding 2026-11-30: the step must run Terraform's apply on the saved plan.
+    assert (
+        apply["run"]
+        .rstrip()
+        .endswith(
+            'terraform -chdir="$TF_ROOT" apply -input=false -no-color'
+            ' "$RUNNER_TEMP/gateway.tfplan"'
+        )
+    )
+    assert "-target" not in apply["run"] and "auto-approve" not in apply["run"]
+    record = steps["Record the outcome"]
+    assert (
+        'rm -f "$RUNNER_TEMP/gateway.tfplan" "$RUNNER_TEMP/gateway-all.tfplan"'
+        in record["run"]
+    )
+    opened = steps["Open the Deployment"]["run"]
+    assert 'task: "gateway-release"' in opened
+    assert (
+        '"&task=gateway-release"'
+        in (ROOT / "infra/main-vm/last-release.sh").read_text()
+    )
+
+
+def _gateway_applies(tmp_path: Path, runs: list[tuple[int, str, str]]) -> None:
+    """Deploy's gateway applies among the releases, newest first: (id, sha, state)."""
+    repo = "repos/davidbzyk/general-environments"
+    listed = json.loads(
+        (tmp_path / "api" / f"{repo.replace('/', '_')}_deployments.json").read_text()
+    )
+    applies = [
+        {"id": id_, "sha": sha, "task": "gateway-release"} for id_, sha, _ in runs
+    ]
+    _api(tmp_path, f"{repo}/deployments", applies + listed)
+    for id_, _, state in runs:
+        _api(tmp_path, f"{repo}/deployments/{id_}/statuses", [{"state": state}])
+
+
+def test_the_gateway_reads_its_own_last_successful_apply(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """A failed apply is skipped so its change is applied again, a retired one counts,
+    and a release of the VM is never taken for a gateway apply."""
+    _gateway_applies(tmp_path, [(31, "c" * 40, "failure"), (30, "d" * 40, "success")])
+    _retire(tmp_path, 30)
+
+    done = _last(github, "gateway-sha")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "d" * 40
+
+
+def test_a_newest_gateway_apply_that_failed_is_named_for_a_retry(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """The newest attempt's commit when it did not succeed, so Deploy retries it."""
+    _gateway_applies(tmp_path, [(31, "c" * 40, "failure"), (30, "d" * 40, "success")])
+
+    done = _last(github, "gateway-failed")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "c" * 40
+
+
+def test_a_newest_gateway_apply_that_succeeded_names_nothing(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """A retired success is a success, so there is nothing to retry."""
+    _gateway_applies(tmp_path, [(31, "c" * 40, "success")])
+    _retire(tmp_path, 31)
+
+    done = _last(github, "gateway-failed")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == ""
+
+
+def test_with_no_gateway_apply_on_record_the_answer_is_empty(
+    github: dict[str, str],
+) -> None:
+    """An empty answer is "nothing on record", so the first run applies."""
+    done = _last(github, "gateway-sha")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == ""

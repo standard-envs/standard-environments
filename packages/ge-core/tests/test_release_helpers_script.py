@@ -73,6 +73,12 @@ def _payload(commit: str, head: str, billing: str | None = None) -> dict[str, st
 
 @pytest.fixture
 def github(tmp_path: Path) -> dict[str, str]:
+    """The environment that puts the fake `gh` and its releases first on PATH."""
+    return _github(tmp_path)
+
+
+def _github(tmp_path: Path) -> dict[str, str]:
+    """Write the fake `gh` and its recorded releases under *tmp_path*."""
     (tmp_path / "api").mkdir()
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
