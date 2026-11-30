@@ -3,6 +3,7 @@ trial outcomes that total each configuration and count each run's grades like RE
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -409,8 +410,8 @@ async def test_a_changed_outcome_asks_for_its_run(session, users, column) -> Non
 
 
 def test_the_outcome_migration_installs_the_live_ask(monkeypatch) -> None:
-    """The migration is a frozen copy of the registry's `trial_outcomes` row: it
-    installs that row's live `ask_sql`, whole statements in order."""
+    """The migration, a frozen copy of the registry's `trial_outcomes` row, installs
+    that row's live `ask_sql` in order and adds both part columns in one rewrite."""
     installed = _migration(OUTCOME_MIGRATION)
     steps = MagicMock()
     monkeypatch.setattr(installed, "op", steps)
@@ -426,3 +427,10 @@ def test_the_outcome_migration_installs_the_live_ask(monkeypatch) -> None:
     assert asks[:4] == list(
         stored.ask_sql(table, stored.ask_key(table), seeds, columns)
     )
+    rewrites = [
+        args[0]
+        for name, args, _kwargs in steps.mock_calls
+        if name == "execute"
+        and re.search(r"ALTER TABLE\s+run_list_parts\s+ADD", args[0])
+    ]
+    assert len(rewrites) == 1

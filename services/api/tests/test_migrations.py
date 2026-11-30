@@ -120,9 +120,11 @@ def test_preference_projection_backfills_existing_parts_in_one_rewrite(
 
     sa.event.listen(sa.engine.Engine, "before_cursor_execute", record)
     try:
-        command.upgrade(config, "head")
+        command.upgrade(config, "e91a76c4b2d8")
     finally:
         sa.event.remove(sa.engine.Engine, "before_cursor_execute", record)
+    # Later revisions that add their own part columns each rewrite once on their own.
+    command.upgrade(config, "head")
     with engine.connect() as connection:
         rows = connection.execute(
             sa.text(
