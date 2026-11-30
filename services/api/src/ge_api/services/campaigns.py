@@ -97,7 +97,7 @@ from ge_api.services.visibility import (
     public_task_clause,
     public_task_trial_clause,
 )
-from ge_core.harbor.harness_releases import UNPINNED_VERSION, harness_release
+from ge_core.harbor.harness_releases import UNPINNED_VERSION
 from ge_core.harbor.launch_options import provider_row_for_harness
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.model_shapes import (
@@ -1894,12 +1894,8 @@ async def start_campaign(
         enabled=harness_versions_enabled,
         refusal=CampaignRefused,
     )
-    version = frozen.get(harness)
-    if version is None:
-        if harness_release(harness) is not None:
-            raise CampaignRefused(f"{harness} has no versioned release to lock")
-        # A harness with no release row runs unpinned; any version it records counts.
-        version = UNPINNED_VERSION
+    # A harness with no frozen release runs unpinned; any version it records counts.
+    version = frozen.get(harness) or UNPINNED_VERSION
     effort = _picked_setup(body.run)["reasoning_effort"]
     launched = body.run.model_dump(mode="json", exclude_none=True)
 

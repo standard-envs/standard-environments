@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -324,10 +323,9 @@ async def test_a_join_runs_on_the_campaigns_named_judge(
 
 
 async def test_a_harness_with_no_release_to_lock_starts_and_joins_unpinned(
-    client, session, users, fake_catalogs, monkeypatch
+    client, session, users, fake_catalogs
 ) -> None:
-    """A harness with no release row runs unpinned, and a join launches as well."""
-    monkeypatch.setattr("ge_api.services.campaigns.harness_release", lambda _: None)
+    """A harness with no release to freeze runs unpinned, and a join launches too."""
     request = await _versioned_codex_launch(
         client, session, fake_catalogs, enabled=False, count=6
     )
@@ -698,29 +696,6 @@ async def test_a_start_refuses_what_a_campaign_cannot_lock(
     assert refused.status_code == 409, refused.text
     assert reason in refused.json()["detail"]
     assert await session.scalar(sa.select(sa.func.count()).select_from(Campaign)) == 0
-
-
-async def test_a_start_refuses_a_harness_with_a_release_row_but_nothing_to_lock(
-    client, session, users, fake_catalogs
-) -> None:
-    """A harness with a release row keeps its exact lock: none frozen refuses."""
-    dataset_id, run = await _bench(client, session, fake_catalogs)
-    app = client._transport.app  # type: ignore[attr-defined]
-    app.state.services = replace(
-        app.state.services,
-        settings=app.state.services.settings.model_copy(
-            update={"harness_versions_enabled": False}
-        ),
-    )
-
-    refused = await client.post(
-        "/campaigns",
-        json=_range(run, 0, 1, "start", dataset_id=dataset_id),
-        headers=as_user(USER),
-    )
-
-    assert refused.status_code == 409, refused.text
-    assert "versioned release" in refused.json()["detail"]
 
 
 async def test_a_start_identifies_the_uncataloged_version(
