@@ -179,7 +179,7 @@ async def require_task_compose(
                 raise TaskComposeRunRefused(f"{lane} refused task: {exc}") from exc
             await _validate_task_compose_off_loop(root, allow_privileged_verifier=True)
     except ValueError as exc:
-        raise TaskComposeRunRefused(f"{lane} refused at submit: {exc}") from exc
+        raise TaskComposeRunRefused(f"{lane} refused task: {exc}") from exc
 
 
 async def _enter_view(

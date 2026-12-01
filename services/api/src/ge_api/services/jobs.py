@@ -149,13 +149,13 @@ from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import OPENROUTER_PROVIDER_ID, ModelCatalogService
 from ge_core.bundle import (
     SKILL_OVERLAY_CONFIG_KEY,
+    managed_task_reference_digest,
     materialise_bundle,
     skill_reference_digests,
     task_reference,
-    task_reference_digest,
 )
 from ge_core.config import get_settings, retired_lane_refusal
-from ge_core.gcp_batch.manifest import GRADED_IN_PLACE, TASK_PATH_SCHEME
+from ge_core.gcp_batch.manifest import GRADED_IN_PLACE
 from ge_core.gcp_batch.shape import phase_seconds, trial_waves
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.compaction import CompactionSetting
@@ -5407,24 +5407,25 @@ async def submit_task_job(
 
 
 async def prepare_task_job(
-    job: JobSubmission, *, storage: ObjectStorage, bundle_root: Path
+    job: JobSubmission,
+    *,
+    storage: ObjectStorage,
+    bundle_root: Path,
+    task_bundle_root: Path | None = None,
 ) -> list[Path]:
-    """Materialise every bundle the job names under this host's *bundle_root*
-    and return the roots; called from the local lane's claim path."""
+    """Materialise managed tasks for this launch and cache its skills separately."""
     root = Path(bundle_root).resolve()
     materialised: list[Path] = []
     for entry in job.harbor_job_config.get("tasks") or []:
         raw = entry.get("path") if isinstance(entry, dict) else None
         if not isinstance(raw, str) or not raw:
             continue
-        digest = task_reference_digest(raw)
+        digest = managed_task_reference_digest(raw, root)
         if digest is None:
             continue
-        # A legacy path is ours only directly under the root, so a config cannot
-        # aim a digest-named directory elsewhere and have us unpack into it.
-        if not raw.startswith(TASK_PATH_SCHEME) and Path(raw).parent.resolve() != root:
-            continue
-        materialised.append(await materialise_bundle(storage, digest, root))
+        materialised.append(
+            await materialise_bundle(storage, digest, task_bundle_root or root)
+        )
     # Skill overlays sit beside the bundles; `resolve_task_references` names them.
     for digest in skill_reference_digests(job.harbor_job_config):
         materialised.append(await materialise_bundle(storage, digest, root))

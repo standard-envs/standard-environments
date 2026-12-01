@@ -159,17 +159,24 @@ reason = "ships a run folder for the GCP Batch runner and the local Docker lane"
 
 [[allow]]
 module = "services/worker/src/ge_worker/service.py"
-function = "JobService.claim_and_launch"
+function = "JobService._claim_and_launch"
 names = ["bundle_root", "runner_work_dir"]
 host = "EH"
 reason = "local-lane preparers and claim-time reference resolution; image builds run on beast"
 
 [[allow]]
 module = "services/worker/src/ge_worker/service.py"
+function = "JobService._fresh_launch_task_root"
+names = ["tempfile", "bundle_root", "runner_work_dir"]
+host = "EH"
+reason = "Local Docker and GKE store verified copies beside runner output for the lifetime of one launch. Remote lanes return before any disk access."
+
+[[allow]]
+module = "services/worker/src/ge_worker/service.py"
 function = "JobService._require_job_compose"
 names = ["bundle_root"]
 host = "EH"
-reason = "Docker and GKE read their materialized bundle for Compose admission. Batch reads only its bounded CAS view."
+reason = "Docker and GKE check the same private task copy Harbor opens. Batch reads only its bounded CAS view."
 
 [[allow]]
 module = "services/worker/src/ge_worker/service.py"

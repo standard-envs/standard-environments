@@ -96,3 +96,10 @@
   status: pass
   method: "Compared the edited guide text with RunnerEnvironment and the shared worker-local launch guard. Did not re-read unrelated sections."
   details: "The Task format guide explicitly names GKE workers under Docker."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T07:34:17.280899Z"
+  kind: reread
+  status: pass
+  method: "Compared the bundle-cache and launch section with JobService claim, gate preparation, CAS materialisation, JobSpec path resolution and LocalHarborRunner terminal cleanup. Did not reread other sections."
+  details: "Round four stages managed local task archives per launch, checks that tree and hands it to Harbor."

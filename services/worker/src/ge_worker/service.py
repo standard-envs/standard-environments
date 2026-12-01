@@ -244,7 +244,11 @@ from ge_core.adapters.litellm_proxy import (
     LiteLlmProxyError,
     validated_runtime_base_url,
 )
-from ge_core.adapters.local_runner import EvidenceCleanupIncomplete, LocalHarborRunner
+from ge_core.adapters.local_runner import (
+    LOCAL_TASK_INPUTS_SUBDIR,
+    EvidenceCleanupIncomplete,
+    LocalHarborRunner,
+)
 from ge_core.adapters.model_catalogs import (
     ModelCatalogService,
     build_model_catalog_service,
@@ -253,6 +257,7 @@ from ge_core.bundle import (
     SKILL_OVERLAY_CONFIG_KEY,
     admission_view,
     evict_bundles,
+    managed_task_reference_digest,
     read_bundle_files,
     resolve_task_path,
     resolve_task_references,
@@ -2278,6 +2283,23 @@ class JobService:
         claimed_job: JobSubmission,
         run_id: str,
     ) -> JobSubmission:
+        """Discard private task inputs if the worker stops before runner handoff."""
+        async with contextlib.AsyncExitStack() as unstarted_inputs:
+            return await self._claim_and_launch(
+                session,
+                claimed_job=claimed_job,
+                run_id=run_id,
+                unstarted_inputs=unstarted_inputs,
+            )
+
+    async def _claim_and_launch(
+        self,
+        session: AsyncSession,
+        *,
+        claimed_job: JobSubmission,
+        run_id: str,
+        unstarted_inputs: contextlib.AsyncExitStack,
+    ) -> JobSubmission:
         """Compose image builds, or persist a runner handle before post-launch work."""
         # The capacity reservation is committed before slow materialisation.
         # Re-read immediately before launch work so cancellation committed in
@@ -2395,6 +2417,7 @@ class JobService:
         # bytes are pulled out of the store. Done here rather than at enqueue
         # because the process that runs Harbor is the one that has to have
         # Harbor's inputs on a filesystem it can see (D12).
+        task_bundle_root = None
         try:
             if job.attempts == 1:
                 # Mark the run before preparation can fail and retry.
@@ -2402,6 +2425,7 @@ class JobService:
                     session, job, JobSpec(job_id=job.job_id, harbor_job_config={})
                 )
                 await session.commit()
+            task_bundle_root = self._fresh_launch_task_root(job, unstarted_inputs)
             if job.kind == GATE_KIND:
                 # The gate has a `validity_gate_runs` row naming the task, and
                 # checking it here is what stops a gate result being written
@@ -2411,6 +2435,7 @@ class JobService:
                     job,
                     storage=self._services.storage,
                     bundle_root=self._services.settings.bundle_root,
+                    task_bundle_root=task_bundle_root,
                 )
             elif job.kind == TRIAL_ANALYZE_KIND:
 
@@ -2435,8 +2460,11 @@ class JobService:
                     job,
                     storage=self._services.storage,
                     bundle_root=self._services.settings.bundle_root,
+                    task_bundle_root=task_bundle_root,
                 )
-            await self._require_job_compose(session, job)
+            await self._require_job_compose(
+                session, job, task_bundle_root=task_bundle_root
+            )
             if job.kind not in (GATE_KIND, TRIAL_ANALYZE_KIND):
                 await prepare_grading_retry(
                     session,
@@ -2691,7 +2719,9 @@ class JobService:
                 job.harbor_job_config
                 if job.environment in REMOTE_PHASE_LANES
                 else resolve_task_references(
-                    job.harbor_job_config, self._services.settings.bundle_root
+                    job.harbor_job_config,
+                    self._services.settings.bundle_root,
+                    task_bundle_root=task_bundle_root,
                 )
             ),
             environment=job.environment,
@@ -2757,6 +2787,9 @@ class JobService:
                 return job
             # Batch can still park an unstarted trial on its next status look.
             # Local Docker has no reservation and continues once submit begins.
+            # A failed handoff can still leave a live runtime. Its normal
+            # teardown owns the inputs once we enter runner.submit.
+            unstarted_inputs.pop_all()
             handle = await self._with_observer(job, runner, runner.submit, spec)
         except store.StaleRun:
             raise
@@ -5695,7 +5728,11 @@ class JobService:
         return await privileged_verifier_approved(session, task_id, archive_digest)
 
     async def _require_job_compose(
-        self, session: AsyncSession, job: JobSubmission
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        *,
+        task_bundle_root: Path | None = None,
     ) -> None:
         """Check the actual inputs before every local launch or new Batch phase."""
         for entry in job.harbor_job_config.get("tasks") or []:
@@ -5716,10 +5753,47 @@ class JobService:
                         )
             else:
                 await require_task_compose(
-                    resolve_task_path(path, self._services.settings.bundle_root),
+                    resolve_task_path(
+                        path,
+                        self._services.settings.bundle_root,
+                        task_bundle_root=task_bundle_root,
+                    ),
                     job.environment,
                     approve_verifier=approve_verifier,
                 )
+
+    def _fresh_launch_task_root(
+        self, job: JobSubmission, unstarted_inputs: contextlib.AsyncExitStack
+    ) -> Path | None:
+        """Isolate managed archives from the shared cache and every other attempt."""
+        import tempfile
+
+        if job.environment in REMOTE_PHASE_LANES:
+            return None
+        settings = self._services.settings
+        if not any(
+            isinstance(entry, dict)
+            and isinstance(path := entry.get("path"), str)
+            and managed_task_reference_digest(path, settings.bundle_root)
+            for entry in job.harbor_job_config.get("tasks") or []
+        ):
+            return None
+        parent = (
+            settings.runner_work_dir.resolve()
+            / LOCAL_TASK_INPUTS_SUBDIR
+            / str(job.job_id)
+        )
+        parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        root = Path(tempfile.mkdtemp(dir=parent))
+
+        def discard() -> None:
+            """Remove this attempt's directory after an unstarted launch."""
+            shutil.rmtree(root, ignore_errors=True)
+            with contextlib.suppress(OSError):
+                parent.rmdir()
+
+        unstarted_inputs.push_async_callback(asyncio.to_thread, discard)
+        return root
 
     async def _task_secret_names(self, job: JobSubmission) -> set[str]:
         """The registry variables this job's tasks require, read from each task's

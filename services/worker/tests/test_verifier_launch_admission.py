@@ -1,6 +1,6 @@
 """The shared worker launch path refuses a job without verifier approval."""
 
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -9,11 +9,148 @@ import pytest
 
 from ge_api.db.tables import DraftRevisionRun, ValidityGateRun
 from ge_api.services import sandbox
+from ge_api.services.jobs import prepare_task_job
 from ge_api.services.sandbox import TaskComposeRunRefused
-from ge_core.bundle import task_reference
+from ge_core.adapters.local_runner import LocalHarborRunner
+from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.bundle import materialise_bundle, resolve_task_references, task_reference
 from ge_core.harbor.compose_networks import VerifierApprovalRequired
 from ge_core.runner_images import prepare_before_launch
 from ge_worker import service as worker
+
+
+@pytest.mark.parametrize("environment", ["docker", "gke"])
+async def test_local_launch_uses_fresh_archive_bytes(
+    tmp_path, environment, monkeypatch
+):
+    """Launch and admission read the same source snapshot after cache drift."""
+    storage = LocalFileStorage(tmp_path / "store")
+    source = tmp_path / "source"
+    (source / "environment").mkdir(parents=True)
+    (source / "task.toml").write_text("")
+    (source / "environment" / "docker-compose.yaml").write_text("services: {}\n")
+    stored = await storage.put_dir_layered(source)
+    ref = task_reference(stored.digest)
+    cache = tmp_path / "cache"
+    cached = await materialise_bundle(storage, stored.digest, cache)
+    (cached / "task.toml").write_text("# stale local copy\n")
+    job = SimpleNamespace(
+        job_id=uuid4(),
+        environment=environment,
+        harbor_job_config={"tasks": [{"path": ref}]},
+    )
+    service = object.__new__(worker.JobService)
+    service._services = SimpleNamespace(
+        storage=storage,
+        settings=SimpleNamespace(bundle_root=cache, runner_work_dir=tmp_path / "runs"),
+    )
+    session = AsyncMock()
+    guard = AsyncMock(wraps=sandbox.require_task_compose)
+    monkeypatch.setattr(worker, "require_task_compose", guard)
+
+    async with AsyncExitStack() as inputs:
+        first = service._fresh_launch_task_root(job, inputs)
+        second = service._fresh_launch_task_root(job, inputs)
+        assert first is not None and second is not None and first != second
+        for launch_root in (first, second):
+            [snapshot] = await prepare_task_job(
+                job, storage=storage, bundle_root=cache, task_bundle_root=launch_root
+            )
+            await service._require_job_compose(
+                session, job, task_bundle_root=launch_root
+            )
+            config = resolve_task_references(
+                job.harbor_job_config, cache, task_bundle_root=launch_root
+            )
+            assert config["tasks"] == [{"path": str(snapshot)}]
+            assert guard.await_args.args == (snapshot, environment)
+            assert snapshot.parent == launch_root
+            assert (snapshot / "task.toml").read_text() == ""
+            (snapshot / "task.toml").write_text("# changed by the run\n")
+
+    assert not first.exists() and not second.exists()
+    assert (cached / "task.toml").read_text() == "# stale local copy\n"
+    session.scalar.assert_not_awaited()
+
+
+def test_runner_removes_task_inputs_at_terminal_cleanup(tmp_path):
+    """Inputs handed to the runner are kept through execution and removed at cleanup."""
+    service = object.__new__(worker.JobService)
+    service._services = SimpleNamespace(
+        settings=SimpleNamespace(
+            bundle_root=tmp_path / "cache", runner_work_dir=tmp_path
+        )
+    )
+    job = SimpleNamespace(
+        job_id=uuid4(),
+        environment="docker",
+        harbor_job_config={"tasks": [{"path": task_reference("sha256:" + "a" * 64)}]},
+    )
+    root = service._fresh_launch_task_root(job, AsyncExitStack())
+    assert root is not None and root.is_dir()
+    runner = LocalHarborRunner(tmp_path)
+    assert runner.discard_secrets(job.job_id).complete
+    assert not root.exists()
+
+
+@pytest.mark.parametrize("environment", ["docker", "gke", "gcpbatch"])
+@pytest.mark.parametrize("exact_archive", [False, True])
+async def test_worker_bundle_approval_matches_the_archive(
+    tmp_path, environment, exact_archive
+):
+    """Both worker paths run real Compose admission against the pinned archive."""
+    storage = LocalFileStorage(tmp_path / "store")
+    source = tmp_path / "source"
+    (source / "tests").mkdir(parents=True)
+    (source / "task.toml").write_text(
+        "[verifier]\nenvironment_mode = 'separate'\n"
+        "[verifier.environment]\nnetwork_mode = 'public'\n"
+    )
+    (source / "tests" / "Dockerfile").write_text("FROM scratch\n")
+    (source / "tests" / "docker-compose.yaml").write_text(
+        "services:\n  main:\n    cgroup: host\n"
+    )
+    stored = await storage.put_dir_layered(source)
+    ref = task_reference(stored.digest)
+    job = SimpleNamespace(
+        job_id=uuid4(),
+        task_id=uuid4(),
+        kind=worker.HARBOR_RUN_KIND,
+        environment=environment,
+        harbor_job_config={"tasks": [{"path": ref}]},
+    )
+    service = object.__new__(worker.JobService)
+    cache = tmp_path / "cache"
+    service._services = SimpleNamespace(
+        storage=storage,
+        settings=SimpleNamespace(bundle_root=cache, runner_work_dir=tmp_path / "runs"),
+    )
+    approved_digest = stored.digest if exact_archive else "sha256:" + "b" * 64
+
+    async def lookup(query):
+        """Approve the one exact stored subject and digest."""
+        values = query.compile().params.values()
+        if approved_digest in values and job.task_id in values:
+            return job.task_id
+        return None
+
+    session = AsyncMock(
+        get=AsyncMock(return_value=None), scalar=AsyncMock(side_effect=lookup)
+    )
+    async with AsyncExitStack() as inputs:
+        root = service._fresh_launch_task_root(job, inputs)
+        if root is not None:
+            await prepare_task_job(
+                job, storage=storage, bundle_root=cache, task_bundle_root=root
+            )
+        if exact_archive:
+            await service._require_job_compose(session, job, task_bundle_root=root)
+        else:
+            with pytest.raises(
+                TaskComposeRunRefused, match="requires reviewer approval"
+            ):
+                await service._require_job_compose(session, job, task_bundle_root=root)
+    session.scalar.assert_awaited_once()
 
 
 @pytest.mark.parametrize("environment", ["docker", "gke", "gcpbatch"])
@@ -32,7 +169,8 @@ async def test_worker_refuses_unapproved_verifier_before_launch(
     )
     service = object.__new__(worker.JobService)
     service._services = SimpleNamespace(
-        storage=object(), settings=SimpleNamespace(bundle_root=tmp_path)
+        storage=object(),
+        settings=SimpleNamespace(bundle_root=tmp_path, runner_work_dir=tmp_path),
     )
     for name in ("_stopped_before_launch", "_owner_suspended", "_prepare_pledge_quote"):
         monkeypatch.setattr(service, name, AsyncMock(return_value=False))
@@ -116,6 +254,7 @@ async def test_batch_phase_cancels_a_compose_refusal(monkeypatch, tmp_path, refu
 
     service._runner_cancel.assert_awaited_once()
     assert str(refusal) in outcome.error
+    assert outcome.error.startswith("gcpbatch refused task:")
     assert job.last_error == outcome.error
 
 

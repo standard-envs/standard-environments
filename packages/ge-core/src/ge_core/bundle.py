@@ -360,10 +360,27 @@ def task_reference_digest(value: Path | str) -> str | None:
     return None if match is None else f"{match['algorithm']}:{match['hex']}"
 
 
-def resolve_task_path(value: Path | str, bundle_root: Path) -> Path:
+def managed_task_reference_digest(value: str, bundle_root: Path) -> str | None:
+    """The digest of a CAS reference or legacy path managed by this worker."""
+    digest = task_reference_digest(value)
+    if digest is not None and (
+        value.startswith(TASK_PATH_SCHEME)
+        or Path(value).parent.resolve() == bundle_root.resolve()
+    ):
+        return digest
+    return None
+
+
+def resolve_task_path(
+    value: Path | str, bundle_root: Path, *, task_bundle_root: Path | None = None
+) -> Path:
     """Where a task reference lives on this execution host; a legacy row's path
     is already a host path and is returned unchanged."""
     text = str(value)
+    if task_bundle_root is not None and (
+        digest := managed_task_reference_digest(text, bundle_root)
+    ):
+        return bundle_path(task_bundle_root, digest)
     if text.startswith(TASK_PATH_SCHEME):
         digest = task_reference_digest(text)
         if digest is None:
@@ -378,7 +395,10 @@ def resolve_task_path(value: Path | str, bundle_root: Path) -> Path:
 
 
 def resolve_task_references(
-    config: Mapping[str, object], bundle_root: Path
+    config: Mapping[str, object],
+    bundle_root: Path,
+    *,
+    task_bundle_root: Path | None = None,
 ) -> dict[str, object]:
     """A copy of a Harbor job config whose task references and skill overlay entries
     are host paths under *bundle_root*; what the local lane hands Harbor."""
@@ -386,7 +406,14 @@ def resolve_task_references(
     tasks = config.get("tasks")
     if isinstance(tasks, list):
         resolved["tasks"] = [
-            {**task, "path": str(resolve_task_path(task["path"], bundle_root))}
+            {
+                **task,
+                "path": str(
+                    resolve_task_path(
+                        task["path"], bundle_root, task_bundle_root=task_bundle_root
+                    )
+                ),
+            }
             if isinstance(task, dict) and isinstance(task.get("path"), str)
             else task
             for task in tasks

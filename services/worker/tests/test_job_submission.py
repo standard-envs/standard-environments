@@ -7449,9 +7449,16 @@ class TestCommittedPrelaunchSuspension:
 
         real_prepare_task_job = service_module.prepare_task_job
 
-        async def suspending_prepare_task_job(job, *, storage, bundle_root):
+        async def suspending_prepare_task_job(
+            job, *, storage, bundle_root, task_bundle_root=None
+        ):
             """Commit the suspension after staging, before the owner is rechecked."""
-            await real_prepare_task_job(job, storage=storage, bundle_root=bundle_root)
+            await real_prepare_task_job(
+                job,
+                storage=storage,
+                bundle_root=bundle_root,
+                task_bundle_root=task_bundle_root,
+            )
             async with factory() as admin:
                 await admin.execute(
                     sa.update(User)

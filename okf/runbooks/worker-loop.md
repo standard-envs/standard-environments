@@ -400,12 +400,15 @@ The claim path's `prepare_task_job` materialises those overlays beside the bundl
 deleting it and puts it back when a launch reused it after the scan; a hit that
 finds its directory gone rebuilds it. A filesystem error is logged and the launch goes on.
 
-At launch, the worker checks verifier approval against the actual task inputs. Docker
-and GKE read the materialized tree, and Batch reads the bounded admission view of the
-pinned archive. The check covers retries, regrades and runs released from holds. Batch
-checks again before starting another phase. For a refusal about verifier approval,
-get the exact committed version accepted, record owner trust for it, or remove the
-named Compose setting.
+At launch, the worker checks verifier approval against the actual task inputs. For a
+managed archive on Docker or GKE, each launch rebuilds a private copy from verified
+storage and gives Harbor the directory that passed admission. The worker removes it
+if launch stops and the runner removes it after the runtime exits. Writes in one
+attempt cannot alter the next attempt's copy. Batch checks the pinned archive's
+bounded admission view and checks again before another phase starts. These checks
+cover retries, regrades and runs released from holds. For a verifier approval
+refusal, get the exact committed version accepted, record owner trust for it, or
+remove the named Compose setting.
 
 ## Start and inspect
 
