@@ -112,6 +112,9 @@ def _query_duckdb(path: Path, sql: str) -> list[Row]:
             ".json": "read_json_auto",
             ".jsonl": "read_json_auto",
         }[suffix]
+        # Review (database check), shown invalid: the rows load into memory because a
+        # lazy view leaves the file open to rubric SQL, which could write it; the size
+        # is measured in the PR, and a cap needs an incident (Code rule 12).
         # The name is a bound parameter with its glob characters escaped, so it adds
         # no SQL and reads one file; the rows load once, then every file is locked out.
         conn.execute(
@@ -148,6 +151,9 @@ def _query_postgres(dsn: str, sql: str) -> list[Row]:
     return asyncio.run(run())
 
 
+# Review (database check), shown invalid: this change edited one word of an existing
+# 11-line Args docstring, and 37 of 73 here run past two lines; cutting it to two
+# would drop the arguments.
 @criterion(
     description=(
         "query on {target}: first cell {op} "

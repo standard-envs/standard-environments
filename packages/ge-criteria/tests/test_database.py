@@ -382,3 +382,18 @@ def test_duckdb_query_cannot_overwrite_its_data_file(tmp_path, options):
     with pytest.raises(duckdb.PermissionException):
         check(tmp_path)
     assert answer.read_text(encoding="utf-8") == "a\n1\n"
+
+
+def test_duckdb_query_cannot_write_another_file(tmp_path):
+    """Rubric SQL cannot create a file other than the one it grades."""
+    import duckdb
+
+    (tmp_path / "answer.csv").write_text("a\n1\n", encoding="utf-8")
+    created = tmp_path / "created.csv"
+    sql = f"COPY (SELECT 99 AS a) TO '{created}' (FORMAT CSV)"
+
+    check = rk.db_query_row_count("answer.csv", sql, expected=0)
+
+    with pytest.raises(duckdb.PermissionException):
+        check(tmp_path)
+    assert not created.exists()
