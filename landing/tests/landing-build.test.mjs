@@ -791,15 +791,17 @@ test(
   },
 );
 
+/** Checks the built terms page has its title and all sixteen sections. */
 test("the terms page is built at /terms/ with its title and the sections it covers", () => {
   const html = readBuilt(site.out, "terms/index.html");
   assert.ok(html, "terms/index.html was not built");
   assert.match(html, /<h1>Terms of service<\/h1>/);
-  for (const heading of ["Accounts and access", "Your content and model providers", "Fees", "Privacy", "Copyright complaints", "Dispute resolution", "Contact us"]) {
+  for (const heading of ["Accounts and access", "Your content and model providers", "The platform and its library", "Acceptable use", "Fees", "Privacy", "Beta and early access", "Availability and changes", "Disclaimers and liability", "Indemnification", "Third-party services", "Feedback", "Copyright complaints", "Suspension and termination", "Dispute resolution", "Contact us"]) {
     assert.match(html, new RegExp(`<h2[^>]*>${heading}</h2>`), `no "${heading}" section`);
   }
 });
 
+/** Checks the built terms page has no placeholder and names the Worker's contact address. */
 test("the terms page has no placeholder left, and names the Worker's contact address", () => {
   const html = readBuilt(site.out, "terms/index.html");
   assert.doesNotMatch(html, /\[pending/, "a placeholder is still in the page");
@@ -808,6 +810,7 @@ test("the terms page has no placeholder left, and names the Worker's contact add
   assert.ok(html.includes(`href="mailto:${contact}"`), "the contact link does not name the Worker's CONTACT_TO");
 });
 
+/** Checks each built footer, outside the terms page, links to /terms/. */
 test("every built page with a footer other than the terms page links to the terms page", () => {
   const pages = readdirSync(site.out, { recursive: true }).filter((file) => file.endsWith(".html"));
   const withFooter = pages.filter((file) => /<footer\b/.test(readBuilt(site.out, file)));
@@ -820,11 +823,13 @@ test("every built page with a footer other than the terms page links to the term
   }
 });
 
+/** Checks the terms page footer links the security policy. */
 test("the terms page footer links the security policy, like the other footers", () => {
   const { document } = parseHTML(readBuilt(site.out, "terms/index.html"));
   assert.ok(document.querySelector("footer").querySelector('a[href="/security-policy/"]'), "the terms page footer does not link the security policy");
 });
 
+/** Checks every link in the terms page body is styled as a button. */
 test("every link in the terms page body is a button, as the UI rule asks", () => {
   const { document } = parseHTML(readBuilt(site.out, "terms/index.html"));
   for (const link of document.querySelectorAll("main a")) {
@@ -832,10 +837,12 @@ test("every link in the terms page body is a button, as the UI rule asks", () =>
   }
 });
 
+/** Checks the shared stylesheet holds the one body button-link rule. */
 test("the body button-link rule lives once, in the shared stylesheet", () => {
   assert.match(readAssets(site.out, ".css"), /\.prose a\.button\{color:var\(--button-fg\);text-decoration:none\}/, "the shared stylesheet has no body button-link rule");
 });
 
+/** Checks every internal link on the terms page points at a built page. */
 test("every internal link on the terms page points at a page that was built", () => {
   const { document } = parseHTML(readBuilt(site.out, "terms/index.html"));
   for (const link of document.querySelectorAll('a[href^="/"]')) {
@@ -845,6 +852,7 @@ test("every internal link on the terms page points at a page that was built", ()
   }
 });
 
+/** Checks the terms source takes its mailing address from the brand constant, written once. */
 test("the terms page takes its mailing address from the brand constant, written once", () => {
   const terms = readFileSync(new URL("../src/pages/terms.astro", import.meta.url), "utf8");
   const brand = readFileSync(new URL("../src/lib/brand.ts", import.meta.url), "utf8");
@@ -853,6 +861,7 @@ test("the terms page takes its mailing address from the brand constant, written 
   assert.match(brand, /export const MAILING_ADDRESS = "407 Lincoln Rd\., Suite 6H PMB 1161, Miami Beach, FL 33139";/, "brand.ts does not define MAILING_ADDRESS");
 });
 
+/** Checks the built terms page renders the mailing address in both sections. */
 test("the built terms page renders the mailing address in both its sections", () => {
   const address = readFileSync(new URL("../src/lib/brand.ts", import.meta.url), "utf8").match(/export const MAILING_ADDRESS = "([^"]+)";/)?.[1];
   assert.ok(address, "brand.ts does not define MAILING_ADDRESS");
