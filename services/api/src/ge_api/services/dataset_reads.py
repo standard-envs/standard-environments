@@ -267,8 +267,8 @@ def _scored_run_conditions(
 
 def _ranking_row_current() -> sa.ColumnElement[bool]:
     """Whether the job has a row of this build's shape with no waiting rewrite."""
-    # Review: both module import orders work with the deferred shape lookup. The
-    # projection worker owns the shape and imports this module for its summaries.
+    # Read the shape after initialization because the projection worker imports
+    # this module for its dataset summaries.
     from ge_api.services.run_list_rows import SHAPE
 
     return sa.and_(

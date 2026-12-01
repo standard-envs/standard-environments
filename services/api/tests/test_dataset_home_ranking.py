@@ -38,6 +38,7 @@ class _Job:
     stored_visible: bool
     live_graded: bool
     live_visible: bool
+    shared_visible: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,6 +163,10 @@ class _Session:
         assert _contains(pending.element.whereclause, current.is_not(True))
         assert _contains(fresh.whereclause, RunListRow.graded.is_(True))
         assert _contains(fresh.whereclause, self.evidence_guard)
+        stored_key_guard = sa.exists().where(
+            RunListKey.job_id == RunListRow.job_id,
+            RunListKey.key == sa.any_(self.viewer_keys),
+        )
         key_readable = _contains(
             fresh.whereclause, RunListKey.key == sa.any_(self.viewer_keys)
         )
@@ -173,7 +178,10 @@ class _Session:
             assert _contains(fresh.whereclause, RunListKey.job_id == RunListRow.job_id)
             assert key_readable
             if self.principal is not None:
-                assert _contains(fresh.whereclause, self.shared_guard)
+                assert _contains(
+                    fresh.whereclause,
+                    sa.or_(stored_key_guard, self.shared_guard),
+                )
         assert all(
             _contains(live_select.whereclause, guard) for guard in self.live_guards
         )
@@ -190,7 +198,12 @@ class _Session:
                 and job.shape == SHAPE
                 and job.job_id not in self.asked_ids
             )
-            stored_ok = job.stored_graded and job.stored_visible
+            shared_ok = (
+                self.principal is not None
+                and not self.principal.is_admin
+                and job.shared_visible
+            )
+            stored_ok = job.stored_graded and (job.stored_visible or shared_ok)
             if (current_row and stored_ok) or (not current_row and live_ok):
                 eligible.append(job)
         self.ranked_job_ids = {job.job_id for job in eligible}
@@ -250,6 +263,7 @@ async def test_home_ranking_uses_stored_current_rows_and_live_fallbacks(
         stored_visible: bool = True,
         live_graded: bool = True,
         live_visible: bool = True,
+        shared_visible: bool = False,
     ) -> _Job:
         """Create one fake Harbor run and assign its publication membership."""
         job_id, task_id = uuid4(), uuid4()
@@ -262,6 +276,7 @@ async def test_home_ranking_uses_stored_current_rows_and_live_fallbacks(
             stored_visible=stored_visible,
             live_graded=live_graded,
             live_visible=live_visible,
+            shared_visible=shared_visible,
         )
         publication_by_task[task_id] = dataset_id
         return run
@@ -278,11 +293,12 @@ async def test_home_ranking_uses_stored_current_rows_and_live_fallbacks(
         live_graded=True,
         live_visible=True,
     )
-    current_private = job(
+    current_shared = job(
         current_publication,
         stored_visible=False,
         live_graded=True,
         live_visible=True,
+        shared_visible=True,
     )
     asked_live = job(
         current_publication,
@@ -307,7 +323,7 @@ async def test_home_ranking_uses_stored_current_rows_and_live_fallbacks(
     jobs = (
         current_stored,
         current_ungraded,
-        current_private,
+        current_shared,
         asked_live,
         missing_live,
         stale_hidden_live,
@@ -385,25 +401,31 @@ async def test_home_ranking_uses_stored_current_rows_and_live_fallbacks(
 
     assert len(session.statements) == 2
     expected_job_ids = (
-        {
-            current_stored.job_id,
-            asked_live.job_id,
-            missing_live.job_id,
-        }
+        (
+            {
+                current_stored.job_id,
+                asked_live.job_id,
+                missing_live.job_id,
+            }
+            | ({current_shared.job_id} if principal_kind == "reader" else set())
+        )
         if build_shape == SHAPE
         else {
             current_ungraded.job_id,
-            current_private.job_id,
+            current_shared.job_id,
             asked_live.job_id,
             missing_live.job_id,
         }
     )
     assert session.ranked_job_ids == expected_job_ids
+    if principal_kind == "reader" and build_shape == SHAPE:
+        assert current_stored.job_id in session.ranked_job_ids
+        assert current_shared.job_id in session.ranked_job_ids
     assert [
         (row.publication.dataset_id, row.scored_run_count) for row in listing.rows
     ] == (
         [
-            (current_publication, 2),
+            (current_publication, 3 if principal_kind == "reader" else 2),
             (next_publication, 1),
             (empty_publication, 0),
         ]
