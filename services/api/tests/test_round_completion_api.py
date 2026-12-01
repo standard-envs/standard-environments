@@ -724,7 +724,7 @@ async def test_completion_refuses_when_versions_cannot_be_pinned(
     assert "cannot pin a CLI version" in refused.json()["detail"]
 
 
-async def test_completion_refuses_a_round_no_platform_run_produced(
+async def test_completion_refuses_a_round_whose_source_cannot_be_replayed(
     client, session, users, fake_catalogs
 ) -> None:
     """A round whose source job cannot be replayed has no launch to copy."""
@@ -736,7 +736,7 @@ async def test_completion_refuses_a_round_no_platform_run_produced(
     refused = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
 
     assert refused.status_code == 409
-    assert "no platform run produced this round" in refused.json()["detail"]
+    assert "no run of this round is one you may replay" in refused.json()["detail"]
 
 
 async def test_completion_refuses_a_round_only_a_retired_lane_produced(
@@ -753,7 +753,8 @@ async def test_completion_refuses_a_round_only_a_retired_lane_produced(
 
     assert refused.status_code == 409, refused.text
     assert refused.json()["detail"] == (
-        "this round ran only on a retired lane (ec2), so there is no launch to replay"
+        "a run you can see is on a retired lane (ec2), and no run of this round"
+        " is one you may replay, so there is no launch to replay"
     )
 
 
@@ -1041,7 +1042,7 @@ async def test_completion_names_no_retired_lane_when_another_source_cannot_repla
     refused = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
 
     assert refused.status_code == 409, refused.text
-    assert "no platform run produced this round" in refused.json()["detail"]
+    assert "no run of this round is one you may replay" in refused.json()["detail"]
 
 
 async def test_completion_requires_a_signed_in_caller(

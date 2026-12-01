@@ -22,6 +22,7 @@ from ge_api.db.tables import (
     TaskDraft,
     User,
 )
+from ge_api.services.identity import can_sign_in
 from ge_api.services.lock_order import lock_keys
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import ADMIN_ROLES
@@ -495,10 +496,22 @@ async def add_member(
     row = await _owned(session, user_id, org)
     matches = (
         await session.scalars(
-            sa.select(User.user_id).where(sa.func.lower(User.email) == email.lower())
+            sa.select(User.user_id).where(
+                sa.func.lower(User.email) == email.lower(),
+                can_sign_in(),
+            )
         )
     ).all()
     if not matches:
+        closed = (
+            await session.scalars(
+                sa.select(User.user_id)
+                .where(sa.func.lower(User.email) == email.lower())
+                .limit(1)
+            )
+        ).all()
+        if closed:
+            raise OrgRefused(f"{email} cannot sign in")
         raise OrgRefused(f"nobody has signed in with {email}")
     if len(matches) > 1:
         raise OrgRefused(f"more than one account uses {email}; ask them for another")
