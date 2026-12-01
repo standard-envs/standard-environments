@@ -610,6 +610,10 @@ from test_terraform_roots import (
                 ("{ false || false; }; ", ""),
                 # A substitution in single quotes is text.
                 ("echo '$(", ")'"),
+                # Bash finds a called function by its definition when the call runs.
+                ("g() { f; }; f() { false() { :; }; }; g; false || ", ""),
+                # A subshell's pipefail decides only its own status.
+                ("(set -o pipefail; true) | false | true || ", ""),
             )
         ),
         # The root is the apply's own argument, not another command's in its pipeline.
@@ -743,6 +747,8 @@ from test_terraform_roots import (
         "apply-after-or-after-false-redefined-by-function-called-through-another",
         "apply-after-group-ending-on-final-false-under-errexit",
         "apply-in-single-quoted-substitution-text",
+        "apply-after-or-after-false-redefined-by-function-defined-after-caller",
+        "apply-after-or-after-pipeline-led-by-subshell-with-own-pipefail",
         "root-only-in-another-command-of-the-apply-pipeline",
     ],
 )
@@ -953,6 +959,12 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         # Bash runs the first command of a substitution too.
         'X=$( terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan) true',
         'echo "$(terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan)"',
+        # A subshell's pipefail decides only its own status.
+        "(set -o pipefail; true) | false | true && "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # A replaced function no longer redefines what its old body did.
+        "f() { g; }; g() { false() { :; }; }; g() { :; }; f; false || "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
     ],
     ids=[
         "after-and",
@@ -1029,6 +1041,8 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         "after-negated-group-under-errexit",
         "in-substitution-of-assignment",
         "in-double-quoted-substitution",
+        "after-and-after-pipeline-led-by-subshell-with-own-pipefail",
+        "after-or-after-false-whose-redefining-function-was-replaced",
     ],
 )
 def test_an_apply_joined_to_another_command_applies(tmp_path: Path, run: str) -> None:

@@ -148,6 +148,8 @@ FUNCTION_HEAD = re.compile(
 )
 #: The builtins whose status the scan knows: `false` fails, `true` and `:` succeed.
 KNOWN_STATUS = frozenset({"false", "true", ":"})
+#: The word a closed subshell is read as in its pipeline: fails, runs or unknown.
+SUBSHELL_STATUS: dict[str, bool | None] = {"\0F": True, "\0T": False, "\0U": None}
 #: A function head naming one of those builtins, whose status is unknown after it.
 REDEFINED = re.compile(
     r"(?<![^\s;&|(){}])"
@@ -395,6 +397,8 @@ def _status(
         return substituted if last and code[i:].strip() else None
     if words[0] in CLOSERS:
         return failed
+    if words[0] in SUBSHELL_STATUS:
+        return SUBSHELL_STATUS[words[0]]
     # Bash runs `'false'` as `false`.
     name = WORD_QUOTING.sub(_unquote, words[0])
     return name == "false" if name in known else None
@@ -709,30 +713,61 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
     # A builtin the step defines as a function has no known status from there on, and
     # one a function defines, from when it is called; the function being defined.
     known = KNOWN_STATUS
-    deferred: dict[str, frozenset[str]] = {}
+    # Each function's own builtin definitions and the names it calls, looked up when
+    # it runs, since bash finds a called function by its definition at that time.
+    own: dict[str, frozenset[str]] = {}
+    calls: dict[str, frozenset[str]] = {}
     defining: str | None = None
     # Whether the last command run in the current list is known to succeed, and
     # whether it failed where -e is ignored: before `&&` or `||`, or under `!`.
     succeeded = False
     exempt = False
-    # The options each open subshell started with, back in force when it closes, and
-    # those of the last one closed, restored once its last command's status is read.
-    scopes: list[tuple[bool, bool]] = []
-    restore: tuple[bool, bool] | None = None
+    # Each open subshell's starting options, back when it closes, and its `(` in `code`
+    # (None once a command in it ended); each closed one's span and its own pipefail.
+    scopes: list[tuple[bool, bool, int | None]] = []
+    spans: list[tuple[int, int, bool]] = []
     # The line a `set -e` shell exits before, after a failed command.
     exited: int | None = None
 
-    def status_text() -> str:
-        """The current command's text, rejoined across the substitutions in it."""
-        return head[0] + code[head[1] :] if head else code
+    def status_text(source: str | None = None) -> str:
+        """The current command's text (or *source*, laid out as `code`), rejoined
+        across the substitutions in it."""
+        source = code if source is None else source
+        return head[0] + source[head[1] :] if head else source
 
-    def command_text() -> str:
+    def command_text(source: str | None = None) -> str:
         """The text of the command an operator ends: in a substitution where no command
         ended yet, the substitution's own text, else the current command's."""
         inner = frames[-1]
         if len(frames) > 1 and not inner.arithmetic and not inner.split:
-            return code[inner.start :]
-        return status_text()
+            return (code if source is None else source)[inner.start :]
+        return status_text(source)
+
+    def called(name: str) -> frozenset[str]:
+        """The builtins calling *name* now redefines, through the functions it calls
+        as they are defined now."""
+        found: frozenset[str] = frozenset()
+        seen: set[str] = set()
+        todo = [name]
+        while todo:
+            if (function := todo.pop()) in own and function not in seen:
+                seen.add(function)
+                found |= own[function]
+                todo.extend(calls[function])
+        return found
+
+    def masked(closer: bool | None, leads: bool) -> str:
+        """`code` with each closed subshell read under its own options and replaced,
+        at the same length, by a word with that status."""
+        shown = code
+        for start, end, inner_pipefail in spans:
+            inner = shown[start : end - 1]
+            status = _outcome(
+                inner, leads and not start, closer, substituted, known, inner_pipefail
+            )
+            word = next(w for w, s in SUBSHELL_STATUS.items() if s is status)
+            shown = shown[:start] + word.ljust(end - start) + shown[end:]
+        return shown
 
     def close() -> _Frame:
         """Close the innermost substitution, back to the enclosing command's status."""
@@ -765,8 +800,8 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
     def split(leads: bool, operator: str) -> None:
         """End the current command at *operator* (`;` is "", a newline "\\n"): keep it,
         then take its status, its `set -e` change and whether -e exits on it."""
-        nonlocal failed, succeeded, known, errexit, pipefail, exited, restore, defining
-        nonlocal exempt
+        nonlocal failed, succeeded, known, errexit, pipefail, exited, defining, exempt
+        nonlocal scopes, spans
         words = _leading(code, frames[0].start_pattern)
         nested = len(frames) > 1
         # A definition runs only outside a function body, and a head after the first
@@ -782,7 +817,7 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
             closer = _bodies(frames[-1], subwords, succeeded, False, failed)
         lines.extend([kept] if code.strip() else [])
         if (code.strip() or operator != "\n") and not kept.lstrip().startswith("||"):
-            text = command_text()
+            text = command_text(masked(closer, leads))
             status = _outcome(text, leads, closer, substituted, known, pipefail)
             failed, succeeded = status is True, status is False
             # A compound that ends on such a failure ends exempt too, as in
@@ -794,24 +829,22 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
             if outside and heads:
                 known -= _redefined(heads[:1])
                 defining = heads[0][2:].split("(")[0].split()[-1]
-                deferred[defining] = frozenset()
+                own[defining], calls[defining] = frozenset(), frozenset()
             # A call in a subshell, a pipeline or a substitution redefines nothing here.
             name = "" if nested else _call_name(text, leads)
-            called = deferred.get(name, frozenset())
             if outside and not heads:
-                known -= called
+                known -= called(name)
             elif defining:
-                deferred[defining] |= _redefined(heads[outside:]) | called
-            errexit, pipefail = restore or (errexit, pipefail)
-            restore = None
+                own[defining] |= _redefined(heads[outside:])
+                calls[defining] |= {name} - {""}
             # A `set` in a function body runs only when it is called.
             if len(frames) == 1 and all(k != "()" for k, _ in frames[0].bodies):
                 errexit, pipefail = _set_options(text, leads, errexit, pipefail)
             if operator in ("", "\n") and errexit and failed and exited is None:
                 exited = len(lines) if _exits(frames, kept, exempt) else None
         failed, succeeded = failed and not cleared, succeeded or cleared
-        errexit, pipefail = restore or (errexit, pipefail)
-        restore = None
+        scopes = [(on, piped, None) for on, piped, _ in scopes]
+        spans = []
         ended()
 
     while i < n:
@@ -923,11 +956,15 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
             frame.pattern = False
         elif ch == "(" and not frame.pattern:
             frame.parens += 1
-            scopes += [(errexit, pipefail)] if len(frames) == 1 else []
+            scopes += [(errexit, pipefail, len(code))] if len(frames) == 1 else []
         elif ch == ")" and frame.parens:
             frame.parens -= 1
             if len(frames) == 1 and scopes:
-                restore = scopes.pop()
+                *outer_options, start = scopes.pop()
+                # A function head's empty `()` is no subshell.
+                if start is None or code[start + 1 :].strip():
+                    spans.append((start or 0, len(code) + 1, pipefail))
+                errexit, pipefail = outer_options
         # Inside an open `case`, an unpaired `)` ends a pattern, not the substitution.
         elif ch == ")" and frame.closer == ")" and not frame.cases:
             glued = -1 if close().command else len(code) + 1
