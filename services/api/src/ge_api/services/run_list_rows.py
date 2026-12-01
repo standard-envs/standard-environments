@@ -856,6 +856,8 @@ async def calculate_runs(
     readers = {fact.trial_id: _readers(fact, shares(fact.job_id)) for fact in trials}
     # Per root run trial, each grade trial and the keys that read it (None: everyone);
     # a grading job's `live:` share is never followed, so no part depends on the batch.
+    # Review: "keep grades a live share opens" was shown invalid: no Zero viewer holds
+    # a `live:` key (`queries.ts`, `withRunPreferences`), so its part reaches no reader.
     grade_readers: dict[UUID, dict[UUID, set[str] | None]] = {}
     for fact in grade_facts:
         grade_readers.setdefault(fact.run_trial_id, {})[fact.trial_id] = _readers(

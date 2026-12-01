@@ -75,3 +75,10 @@
   status: unknown
   method: "Dependency-only: named because it lists services/api/tests/test_migrations.py among its sources. Searched it for test_migrations, preference projection, run_list_parts and e91a76c4b2d8; only the source list matched. The note was not re-read."
   details: "test_migrations.py's preference rewrite test now records only its own revision's upgrade; nothing Skill2Env describes changes."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude-code"
+  at: "2026-12-01T03:28:20.539751Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the run-list paragraphs against queries.ts withRunPreferences/withRunOutcomes and run_list_rows.py grade_readers: no viewer holds a live: key, so runs.byFamily omits a grade only a grading job's live share opens."

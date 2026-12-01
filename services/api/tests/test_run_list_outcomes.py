@@ -375,6 +375,7 @@ async def test_a_runs_outcome_parts_do_not_depend_on_its_batch(session, users):
 
     alone = await outcome_parts([job.job_id])
     assert alone == await outcome_parts([job.job_id, regrade.job_id])
+    await _assert_rest_parity(session, task)
 
 
 async def test_a_run_with_no_job_task_adds_nothing(session, users):
