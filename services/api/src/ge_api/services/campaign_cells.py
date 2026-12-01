@@ -321,12 +321,11 @@ async def follow_new_versions(
         )
         if (new_task_id := moved.scalar_one_or_none()) is not None:
             current_keys[campaign_id, task_id] = (campaign_id, new_task_id)
-    from ge_api.services.campaign_comparison import mark_campaign_comparisons
-
-    await mark_campaign_comparisons(
-        session,
-        campaigns={key[0] for key, moved in current_keys.items() if key != moved},
-    )
+    changed = {key[0] for key, moved in current_keys.items() if key != moved}
+    # Callers can still upgrade campaign locks on recount; the ask recounts before
+    # marking comparisons, including releases that have no inline recount.
+    if changed:
+        session.add(CampaignFollowAsk(job_ids=[], campaign_ids=sorted(changed)))
     return current_keys
 
 

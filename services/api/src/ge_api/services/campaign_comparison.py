@@ -238,6 +238,8 @@ def comparison_campaign_targets(
         .join(Task, Task.task_id == CampaignTask.task_id)
         .where(names)
     )
+    # On 2026-12-01 production held 40 campaigns, at most 36 in one pool.
+    # Repeated marks coalesce per campaign before the separate comparison drain starts.
     return sa.select(Campaign.campaign_id).where(
         Campaign.status != "starting",
         sa.or_(

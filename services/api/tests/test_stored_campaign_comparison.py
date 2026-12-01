@@ -17,6 +17,7 @@ from ge_api.services import (
     benchmark_publishing,
     campaign_cells,
     campaign_comparison,
+    campaign_follow_asks,
     score_projection,
 )
 from ge_api.services.campaign_comparison import (
@@ -228,6 +229,45 @@ async def test_recount_after_adopting_a_trial_queues_the_comparison(monkeypatch)
 
     assert session.execute.await_count == 2
     assert "INSERT INTO campaign_comparisons" in str(session.execute.await_args.args[0])
+
+
+async def test_version_follow_defers_comparison_until_its_ask_recounts(monkeypatch):
+    """A tile move queues durable work without locking its comparison before recount."""
+    task_id, newest = UUID(int=2), UUID(int=3)
+    moves = Mock()
+    moves.all.return_value = [(CAMPAIGN_ID, task_id, newest)]
+    moved = Mock()
+    moved.scalar_one_or_none.return_value = newest
+    session = AsyncMock()
+    session.add = Mock()
+    session.execute.side_effect = [moves, moved, None]
+
+    assert await campaign_cells.follow_new_versions(
+        session, [(CAMPAIGN_ID, task_id)]
+    ) == {(CAMPAIGN_ID, task_id): (CAMPAIGN_ID, newest)}
+
+    assert session.execute.await_count == 2
+    session.add.assert_called_once()
+    ask = session.add.call_args.args[0]
+    assert ask.job_ids == []
+    assert ask.campaign_ids == [CAMPAIGN_ID]
+    ask.family_orgs, ask.family_names, ask.comparison_configs = [], [], []
+    replay = AsyncMock()
+    replay.execute.return_value.one_or_none = Mock(return_value=(ask, []))
+    replay.scalars.return_value = []
+    ordered = Mock()
+    for name in ("recount_campaigns", "mark_campaign_comparisons"):
+        operation = AsyncMock()
+        ordered.attach_mock(operation, name)
+        monkeypatch.setattr(campaign_follow_asks, name, operation)
+    monkeypatch.setattr(campaign_follow_asks, "lock_families", AsyncMock())
+    monkeypatch.setattr(campaign_follow_asks, "project_before_locks", AsyncMock())
+
+    assert await campaign_follow_asks.finish_ask(replay, 1) == []
+    assert [call[0] for call in ordered.mock_calls] == [
+        "recount_campaigns",
+        "mark_campaign_comparisons",
+    ]
 
 
 async def test_new_observed_level_marks_comparisons_using_its_digest():

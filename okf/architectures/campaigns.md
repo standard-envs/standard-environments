@@ -166,10 +166,12 @@ A reservation still `starting` expires 15 minutes after its creation. A claim st
   slot counts on a pinned tile of the same task at that version or later. The newest
   graded version per setup and tile supplies its mean.
 
-Campaign starts, pin changes, and projected evidence mark the comparisons they affect
-in the input commit. The campaign follow query also finds comparison ids, so a job with no
-campaign work still pays one read. If that query fails, the durable follow ask discovers
-its targets on replay. A join, expiry, or repair that carries an outside trial
+Campaign starts and projected evidence mark the comparisons they affect in the input
+commit. A pin change queues its campaign in the same commit. The follow worker recounts
+before marking its comparison, keeping campaign locks before comparison locks. The
+campaign follow query finds comparison ids, so a job with no campaign work still pays one
+read. If that query fails, the durable follow ask discovers its targets on replay. A
+join, expiry, or repair that carries an outside trial
 marks its comparison after recounting the campaign. Republishing marks the benchmark's
 historical campaigns by benchmark id, even if their pinned tasks differ from its members.
 New observed reasoning levels queue the digest. The follow worker marks comparisons
