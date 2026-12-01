@@ -1416,8 +1416,6 @@ class CredentialGuard:
             executable, argv, env = args[:2] + args[-1:]
             whole = isinstance(argv, str | bytes | os.PathLike)
             program = os.fsdecode(executable or (argv if whole else argv[0]))
-            if os.path.basename(program) != "security":
-                return
             search = (env or os.environ).get("PATH")
             found = program if os.sep in program else _which(program, path=search)
             if found is None or os.path.realpath(found) != self.security:

@@ -374,8 +374,8 @@ Since 2026-12-01 no API or worker test can read those files on the machine runni
 per process. While a test runs, the hook refuses to open anything in the folders holding
 the three files, by the path a test names or the one it resolves to, so a symlink kept
 anywhere else is refused too, and refuses to start the
-`security` binary that the test process's starting `PATH` resolves to, before anything
-is read. The test then fails even if the
+`security` binary that the test process's starting `PATH` resolves to, under any name
+or link it is run by, before anything is read. The test then fails even if the
 code under test swallowed the refusal.
 Before, a test that patched the keychain but not the file read the real
 `~/.claude/.credentials.json`, and its failure printed the token. An expired access token on a refreshable sign-in reports

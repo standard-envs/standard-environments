@@ -179,6 +179,26 @@ def test_spawning_the_guarded_security_directly_is_refused(
     assert credential_guard.take() == [os.path.realpath(security)]
 
 
+def test_a_link_to_the_guarded_security_under_another_name_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, credential_guard: CredentialGuard
+) -> None:
+    """Running the guarded `security` through a link with another name is refused, by
+    path and by bare name on `PATH`, since the resolved program is what is compared."""
+    security = _stand_in_security(tmp_path)
+    links = tmp_path / "links"
+    links.mkdir()
+    (links / "keychain").symlink_to(security)
+    monkeypatch.setenv("PATH", f"{links}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(credential_guard, "security", os.path.realpath(security))
+
+    with pytest.raises(RealCredentialRead):
+        subprocess.run([str(links / "keychain")], check=False)
+    with pytest.raises(RealCredentialRead):
+        subprocess.run(["keychain"], check=False)
+
+    assert credential_guard.take() == [os.path.realpath(security)] * 2
+
+
 def test_a_test_stubbing_shutil_which_does_not_break_the_guard(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, credential_guard: CredentialGuard
 ) -> None:
