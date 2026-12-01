@@ -325,7 +325,8 @@ export function mountCards(root: HTMLElement) {
     const waiting = list.hasChildNodes() ? "" : CONNECTING;
     showStatus(status, connection === "unavailable" ? UNAVAILABLE : cards === null ? waiting : cards.length ? "" : "No benchmark is listed right now.");
     if (cards === null) return;
-    const shown = [...cards].sort((a, b) => (a.content as PublicCard).name.localeCompare((b.content as PublicCard).name, "en"));
+    const shown = [...cards].sort((a, b) => (a.content as PublicCard).name.localeCompare((b.content as PublicCard).name, "en")
+      || a.listingId.localeCompare(b.listingId, "en"));
     redraw(list, ...shown.map(row => benchmarkCard(doc, row)));
   }
 
@@ -333,7 +334,7 @@ export function mountCards(root: HTMLElement) {
   return {
     /** Take the stored cards; `complete` says the server has answered in full. */
     setCards(rows: StoredPart[], complete: boolean): void {
-      cards = rows.length > 0 || complete ? rows : cards;
+      cards = complete || (rows.length > 0 && !adopted) ? rows : cards;
       render();
     },
     /** Take the socket's state. */

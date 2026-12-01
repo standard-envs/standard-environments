@@ -217,6 +217,7 @@ class SiteCountsPublisher:
         # Review finding shown invalid: skipping an unchanged list needs a held copy
         # (Code rule 13), and a part is written only when its digest changed
         # (public_benchmarks.py), so a pass is one read and one PUT, batched by _wake.
+        # Every pass pushes, so a failed push needs no owed flag: the next pass retries.
         try:
             async with self._sessionmaker() as session:
                 cards = await read_site_benchmarks(session)

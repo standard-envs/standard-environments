@@ -204,6 +204,27 @@ test("the live client adopts the server-written page: one heading, the cards kep
   assert.deepEqual([...main.querySelectorAll(".cardCount")].map(count => count.textContent), ["3 tasks"]);
 });
 
+test("a partial first batch from Zero leaves the server-written cards until the complete batch replaces them", () => {
+  const { main } = parsed(fillBenchmarks(PAGE, ROW.cards));
+  const view = mountCards(main);
+  const rows = [{ listingId: ALPHA, part: "card", content: { name: "Alpha", owner: null, task_count: 3 } }];
+  view.setCards(rows, false);
+  assert.equal(main.querySelectorAll(".benchmarkCard").length, 2);
+  view.setCards(rows, true);
+  assert.equal(main.querySelectorAll(".benchmarkCard").length, 1);
+});
+
+test("two cards with one name keep one order on the Worker and the live client: by listing id", () => {
+  const later = "99999999-2222-4333-8444-555555555555";
+  const cards = [later, ALPHA].map(listing_id => ({ listing_id, name: "Same", owner: null, task_count: 1 }));
+  const rows = cards.map(card => ({ listingId: card.listing_id, part: "card", content: { name: card.name, owner: null, task_count: 1 } }));
+  const order = list => [...list.querySelectorAll(".benchmarkCard")].map(link => link.getAttribute("href").split("=")[1]);
+  const live = parsed(PAGE);
+  mountCards(live.main).setCards(rows, true);
+  assert.deepEqual(order(parsed(fillBenchmarks(PAGE, cards)).list), [ALPHA, later]);
+  assert.deepEqual(order(live.document.querySelector(".benchmarkCards")), [ALPHA, later]);
+});
+
 test("the live client keeps the server-written cards when the socket is unavailable and says so", () => {
   const { main } = parsed(fillBenchmarks(PAGE, ROW.cards));
   const view = mountCards(main);

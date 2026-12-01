@@ -32,6 +32,9 @@ function isCard(value: unknown): value is Card {
 
 /** The last cards the API stored, or null before its first push, when the value is malformed or when none is listed. */
 export async function readCards(env: BenchmarksEnv): Promise<Card[] | null> {
+  // Review finding shown invalid: one malformed card serves the page as built, because a list
+  // missing cards would pass for the whole catalog; the API writes only whole PublicCards,
+  // so a bad card means the two sides disagree, and Zero then fills in the true list.
   if (!env.COUNTS) return null;
   try {
     const body = (await env.COUNTS.get("site-benchmarks", "json")) as { cards?: unknown } | null;
@@ -57,7 +60,8 @@ function cardHtml(card: Card): string {
 
 /** The empty page with the heading, the status line and one link per card, in the order the live client draws them. */
 export function fillBenchmarks(html: string, cards: Card[]): string {
-  const sorted = [...cards].sort(/** Orders cards by name in English, as the live client does. */ (a, b) => a.name.localeCompare(b.name, "en"));
+  const sorted = [...cards].sort(/** Orders cards by name in English, then listing id, as the live client does. */
+    (a, b) => a.name.localeCompare(b.name, "en") || a.listing_id.localeCompare(b.listing_id, "en"));
   const inner = '<h1>Benchmarks</h1><p class="benchmarkName">Some examples from the lab</p>'
     + `<p class="benchmarkStatus" role="status" hidden></p><div class="benchmarkCards">${sorted.map(cardHtml).join("")}</div>`;
   return html.replace(EMPTY_MAIN, /** Writes the catalog between the main element's tags. */ (_, open: string, close: string) => open + inner + close);
