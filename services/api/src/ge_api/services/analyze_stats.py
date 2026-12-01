@@ -2237,6 +2237,9 @@ async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) ->
     # caps nothing without a measured problem.
     # The round check (read-only, 2026-11-02) finds 13 boards: 10 group, 2 dataset and
     # 1 model, in 34 to 61 ms; a rebuilt round has the fields, so each is marked once.
+    # Review finding (rebuild boards whose task rows lack `discrimination_significant`)
+    # does not hold: it shipped with `task_corr_marks` (#1437), which this checked until
+    # STA-110, and no stored board's scored task row lacks it (2026-12-01: 0 of 11).
     built = sa.union_all(
         sa.select(AnalyzeGroupStats.board_id), sa.select(AnalyzeDatasetStats.board_id)
     )
