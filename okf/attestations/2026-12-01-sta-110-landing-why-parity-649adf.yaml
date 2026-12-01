@@ -1,0 +1,31 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-110-landing-why-parity"
+  at: "2026-12-01T11:18:41.423351Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because main-vm.md maps landing/** for the landing deploy. Searched its landing section (lines 273-290: se-landing Worker, deploy-landing.yml, pnpm build); this PR changes only (i) card text in about.ts and its test, not the build or deploy. The rest of the note was not read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-110-landing-why-parity"
+  at: "2026-12-01T11:18:42.903899Z"
+  kind: reread
+  status: pass
+  method: "Read the Analysis section's (i) sentences (lines 643-645 and 671-674) against about.ts, the (i) renderer at about.ts:58-60 and the parity test in public-analysis-more.test.mjs; the reward (i) sentence stays true, and the tile sentence now names the four what-only cards."
+  details: "The four token measures whose app cards lost Why it matters in #3058 show only What it is on the public page."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-110-landing-why-parity"
+  at: "2026-12-01T11:19:40.365144Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md changed (one clause on the public page's what-only (i) cards). Searched this note for about.ts, ABOUT, 'Why it matters' and public-benchmark: no hits, so nothing here describes the changed text. The note was not otherwise read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-110-landing-why-parity"
+  at: "2026-12-01T11:19:41.722670Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md changed (one clause on the public page's what-only (i) cards). Searched this note for about.ts, ABOUT, 'Why it matters' and public-benchmark: no hits, so nothing here describes the changed text. The note was not otherwise read."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/sta-110-landing-why-parity"
+  at: "2026-12-01T11:19:42.943784Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md changed (one clause on the public page's what-only (i) cards). Searched this note for about.ts, ABOUT, 'Why it matters' and public-benchmark: no hits, so nothing here describes the changed text. The note was not otherwise read."
