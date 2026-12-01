@@ -451,11 +451,8 @@ def _iter_companion_entries(
     *,
     allow_missing: bool = False,
 ) -> Iterator[tuple[Path, Path, int, Path, str, os.stat_result | None]]:
-    """Yield companion entries under pinned *cur_fd*, refusing symlinks.
-
-    Callers still verify regular files via ``open_regular_at``; when
-    *allow_missing* is true, vanished names yield ``stat=None``.
-    """
+    """Yield *cur_fd* entries, refusing symlinks (callers still use
+    ``open_regular_at``; *allow_missing* yields ``stat=None``)."""
     dir_stack: list[tuple[Any, Path, Path, int, Path, Iterator[str]]] = [
         (None, rel_dir, cur_dir, cur_fd, cur_resolved, iter(sorted(os.listdir(cur_fd))))
     ]
@@ -553,6 +550,9 @@ def _xls_cache_key(artifact: OpenedArtifact, workspace: Path | None) -> tuple[An
                                 )
                             )
                 companion_stats = tuple(entries)
+    # Review (_xls_cache_key), shown invalid: Harbor calls ge_criteria.verifier.run on
+    # a finished workspace with no concurrent writer under xls_conversion_cache(), so
+    # create+delete of <stem>_files across key checks cannot occur in grading.
     return (artifact.stat_key(), str(artifact.path), root_id, companion_stats)
 
 
@@ -598,9 +598,37 @@ _CSS_REF_RE = re.compile(
     r"|url\(\s*['\"]?([^'\")\s]+)",
     re.IGNORECASE,
 )
-_ACTIVE_XLS_ROOT: contextvars.ContextVar[Path | None] = contextvars.ContextVar(
-    "ge_criteria_active_xls_root", default=None
+
+
+@dataclass
+class _ActiveXlsState:
+    """Per-conversion offline guard root and active CSS ``@import`` stack."""
+
+    root: Path
+    active_css_uris: set[str] = field(default_factory=set)
+    refused: RefusedArtifact | None = None
+
+    def refuse(self, error: RefusedArtifact) -> RefusedArtifact:
+        """Retain the first refusal across ``xls2xlsx`` exception wrappers."""
+        if self.refused is None:
+            self.refused = error
+        return error
+
+
+_ACTIVE_XLS_STATE: contextvars.ContextVar[_ActiveXlsState | None] = (
+    contextvars.ContextVar("ge_criteria_active_xls_state", default=None)
 )
+
+
+@contextlib.contextmanager
+def _active_xls_conversion(temp_root: Path) -> Iterator[_ActiveXlsState]:
+    """Bind per-conversion offline guard and CSS ``@import`` cycle tracking."""
+    state = _ActiveXlsState(temp_root)
+    token = _ACTIVE_XLS_STATE.set(state)
+    try:
+        yield state
+    finally:
+        _ACTIVE_XLS_STATE.reset(token)
 
 
 def _check_css_refs(css_text: str, base_dir: Path, temp_root: Path, label: str) -> None:
@@ -726,17 +754,17 @@ def _validate_mht_payload(
             _validate_tabstrip_anchors(html_part, part_dir, temp_root, label)
 
 
-def _should_inspect_staged_file(file_path: Path, is_source: bool) -> tuple[bool, bytes]:
+def _should_inspect_staged_file(file_path: Path, is_source: bool) -> bool:
     """Peek a staged file header and skip obvious binary assets cleanly."""
     with file_path.open("rb") as handle:
         head = handle.read(64)
     if is_source and head.startswith(_OLE2_MAGIC):
-        return False, head
+        return False
     if not is_source and file_path.suffix.lower() not in _TEXT_PREFLIGHT_SUFFIXES:
         trimmed = head.lstrip()
         if not trimmed.startswith((b"MIME-Version:", b"<", b"@import")):
-            return False, head
-    return True, head
+            return False
+    return True
 
 
 def _validate_staged_xls_tree(
@@ -752,8 +780,7 @@ def _validate_staged_xls_tree(
         if not file_path.is_file() or file_path == destination:
             continue
         is_source = file_path == source
-        should_read, _head = _should_inspect_staged_file(file_path, is_source)
-        if not should_read:
+        if not _should_inspect_staged_file(file_path, is_source):
             continue
         raw = file_path.read_bytes()
         is_css = file_path.suffix.lower() == ".css"
@@ -792,6 +819,8 @@ def _validate_staged_xls_tree(
 
 def _offline_xls2xlsx_factory():
     """Return ``XLS2XLSX`` hardened against network fetches in conversion."""
+    import urllib.parse
+
     import cssutils
     import xls2xlsx.htmlxls2xlsx as htmlxls2xlsx_mod
     import xls2xlsx.xls2xlsx as xls2xlsx_mod
@@ -799,13 +828,39 @@ def _offline_xls2xlsx_factory():
     if not getattr(htmlxls2xlsx_mod, "_ge_offline_hardened", False):
         orig_css_read = htmlxls2xlsx_mod.CSSStyle.read
         orig_xls_read = xls2xlsx_mod.XLS2XLSX.read
+        css_sheet_cls = cssutils.css.cssstylesheet.CSSStyleSheet
+        orig_set_css_text = css_sheet_cls._setCssTextWithEncodingOverride
+
+        def _track_css_import_stack(sheet_self: Any, *args: Any, **kwargs: Any):
+            """Push active ``@import`` URI while parsing a staged stylesheet."""
+            state = _ACTIVE_XLS_STATE.get()
+            sheet_uri: str | None = None
+            raw_href = getattr(sheet_self, "_href", None)
+            if state is not None and isinstance(raw_href, str):
+                parsed_href = urllib.parse.urlparse(raw_href)
+                if parsed_href.scheme.lower() == "file" and not parsed_href.netloc:
+                    candidate = Path(urllib.parse.unquote(parsed_href.path)).resolve(
+                        strict=False
+                    )
+                    if candidate.is_file():
+                        sheet_uri = candidate.as_uri()
+            if state is None or sheet_uri is None or sheet_uri in state.active_css_uris:
+                return orig_set_css_text(sheet_self, *args, **kwargs)
+            state.active_css_uris.add(sheet_uri)
+            try:
+                return orig_set_css_text(sheet_self, *args, **kwargs)
+            finally:
+                state.active_css_uris.discard(sheet_uri)
 
         def _guard_target(target: Any) -> Path | None:
             """Refuse URL schemes and out-of-temp-dir local reads during conversion."""
-            active_root = _ACTIVE_XLS_ROOT.get()
-            if active_root is None or not isinstance(target, str):
+            state = _ACTIVE_XLS_STATE.get()
+            if state is None or not isinstance(target, str):
                 return None
-            return _check_staged_ref(target, active_root, active_root, "xls")
+            try:
+                return _check_staged_ref(target, state.root, state.root, "xls")
+            except RefusedArtifact as err:
+                raise state.refuse(err) from err
 
         def _offline_css_read(
             f: Any, mode: str = "", quiet: bool = False, retries: int = 3
@@ -832,25 +887,25 @@ def _offline_xls2xlsx_factory():
             @staticmethod
             def parseString(cssText: Any, validate: bool = True):
                 """Parse CSS cleanly with local-only ``@import`` resolution."""
-                active_root = _ACTIVE_XLS_ROOT.get()
-                if active_root is None:
+                state = _ACTIVE_XLS_STATE.get()
+                if state is None:
                     return cssutils.parseString(cssText, validate=validate)
 
                 blocked: list[RefusedArtifact] = []
 
                 def _local_fetch(url: str):
-                    """Resolve only local staged ``@import`` files under active dir."""
-                    import urllib.parse
-
+                    """Resolve acyclic staged ``@import`` files under active dir."""
                     from bs4 import UnicodeDammit
 
                     parsed = urllib.parse.urlparse(url)
                     resolved: Path | None
                     if parsed.scheme:
                         if parsed.scheme.lower() != "file" or parsed.netloc:
-                            ext_err = RefusedArtifact(
-                                "agent artifact 'xls' refused: "
-                                "external CSS @import fetches are not allowed"
+                            ext_err = state.refuse(
+                                RefusedArtifact(
+                                    "agent artifact 'xls' refused: "
+                                    "external CSS @import fetches are not allowed"
+                                )
                             )
                             blocked.append(ext_err)
                             raise ext_err
@@ -861,19 +916,31 @@ def _offline_xls2xlsx_factory():
                         try:
                             resolved = _guard_target(url)
                         except RefusedArtifact as err:
-                            blocked.append(err)
+                            blocked.append(state.refuse(err))
                             raise
                         if resolved is None:
                             return ("utf-8", "")
-                    if not resolved.is_relative_to(active_root):
-                        esc_err = RefusedArtifact(
-                            "agent artifact 'xls' refused: "
-                            "CSS @import path escapes conversion directory"
+                    if not resolved.is_relative_to(state.root):
+                        esc_err = state.refuse(
+                            RefusedArtifact(
+                                "agent artifact 'xls' refused: "
+                                "CSS @import path escapes conversion directory"
+                            )
                         )
                         blocked.append(esc_err)
                         raise esc_err
                     if not resolved.is_file():
                         return ("utf-8", "")
+                    resolved_uri = resolved.as_uri()
+                    if resolved_uri in state.active_css_uris:
+                        cyc_err = state.refuse(
+                            RefusedArtifact(
+                                "agent artifact 'xls' refused: "
+                                "cyclic CSS @import is not allowed"
+                            )
+                        )
+                        blocked.append(cyc_err)
+                        raise cyc_err
                     css_body = (
                         UnicodeDammit(
                             resolved.read_bytes(), is_html=False
@@ -883,11 +950,12 @@ def _offline_xls2xlsx_factory():
                     return ("utf-8", css_body)
 
                 parser = cssutils.CSSParser(fetcher=_local_fetch, validate=validate)
-                sheet = parser.parseString(cssText, href=f"{active_root.as_uri()}/")
+                sheet = parser.parseString(cssText, href=f"{state.root.as_uri()}/")
                 if blocked:
                     raise blocked[0]
                 return sheet
 
+        css_sheet_cls._setCssTextWithEncodingOverride = _track_css_import_stack
         htmlxls2xlsx_mod.CSSStyle.read = staticmethod(_offline_css_read)
         xls2xlsx_mod.XLS2XLSX.read = staticmethod(_offline_xls_read)
         htmlxls2xlsx_mod.cssutils = _OfflineCSSUtils
@@ -910,11 +978,10 @@ def _convert_xls_to(
     if workspace is not None:
         _stage_xls_companions(workspace, artifact.path, temp_dir, artifact=artifact)
     _validate_staged_xls_tree(temp_dir, source, destination, artifact.name)
-    token = _ACTIVE_XLS_ROOT.set(temp_dir.resolve())
-    try:
+    with _active_xls_conversion(temp_dir.resolve()) as state:
         XLS2XLSX(str(source), dirname=str(temp_dir)).to_xlsx(str(destination))
-    finally:
-        _ACTIVE_XLS_ROOT.reset(token)
+        if state.refused is not None:
+            raise state.refused
     return destination
 
 

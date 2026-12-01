@@ -930,8 +930,7 @@ def test_offline_xls2xlsx_guards_refuse_network_and_escape_directly(
     outside = tmp_path.parent / "outside.htm"
     outside.write_text("bad", encoding="utf-8")
 
-    token = _sheets._ACTIVE_XLS_ROOT.set(temp_root)
-    try:
+    with _sheets._active_xls_conversion(temp_root):
         with pytest.raises(_sheets.RefusedArtifact):
             htmlxls2xlsx_mod.CSSStyle.read("http://127.0.0.1:9/x.css")
         with pytest.raises(_sheets.RefusedArtifact):
@@ -946,10 +945,8 @@ def test_offline_xls2xlsx_guards_refuse_network_and_escape_directly(
             htmlxls2xlsx_mod.cssutils.parseString(
                 '@import url("file:///etc/passwd");', validate=False
             )
-    finally:
-        _sheets._ACTIVE_XLS_ROOT.reset(token)
 
-    # Prove non-.css stylesheets (<link href="styles.txt">) never fetch either.
+    # Prove non-.css stylesheets (<link href="styles.txt">) never fetch and refuse SSRF.
     ws = tmp_path / "ws_txt_css"
     ws.mkdir()
     comp = ws / "report_files"
@@ -971,7 +968,8 @@ def test_offline_xls2xlsx_guards_refuse_network_and_escape_directly(
         "<table><tr><td>safe-cell</td></tr></table>",
         encoding="utf-8",
     )
-    assert _sheets.load_grid(ws, "report.xls", sheet="Details").rows == [["safe-cell"]]
+    with pytest.raises(_sheets.RefusedArtifact):
+        _sheets.load_grid(ws, "report.xls", sheet="Details")
 
     # Local CSS @import staged inside the conversion dir resolves locally cleanly.
     local_comp = ws / "local_css_files"
@@ -985,18 +983,15 @@ def test_offline_xls2xlsx_guards_refuse_network_and_escape_directly(
         encoding="utf-8",
     )
     assert _sheets.load_grid(ws, "local_css.xls").rows == [["bold-cell"]]
-    token = _sheets._ACTIVE_XLS_ROOT.set(ws.resolve())
-    try:
+    with _sheets._active_xls_conversion(ws.resolve()):
         imported_sheet = htmlxls2xlsx_mod.cssutils.parseString(
             '@import "local_css_files/local.css";', validate=False
         )
         nested = imported_sheet.cssRules[0].styleSheet.cssRules
         assert any(getattr(r, "selectorText", None) == ".accent" for r in nested)
-    finally:
-        _sheets._ACTIVE_XLS_ROOT.reset(token)
 
 
-def test_open_verified_artifact_closes_pinned_root_fd_on_exit(tmp_path):
+def test_open_verified_artifact_closes_pinned_root_fd_on_exit(tmp_path, monkeypatch):
     """Exiting or failing open_verified_artifact releases the duplicated root_fd."""
     import errno
     import os
@@ -1016,3 +1011,120 @@ def test_open_verified_artifact_closes_pinned_root_fd_on_exit(tmp_path):
     with pytest.raises(OSError) as exc_info:
         os.fstat(pinned_fd)
     assert exc_info.value.errno == errno.EBADF
+
+    # Also verify failed open_regular after os.dup(root_fd) closes the duplicated fd.
+    duplicated: list[int] = []
+    real_dup = os.dup
+
+    def track_dup(fd: int) -> int:
+        """Record duplicated descriptor for post-failure close verification."""
+        new_fd = real_dup(fd)
+        duplicated.append(new_fd)
+        return new_fd
+
+    def fail_open_regular(*args, **kwargs):
+        """Force ``open_regular`` refusal after ``os.dup`` runs."""
+        raise _sheets.NotRegularFileError("forced regular-file refusal")
+
+    monkeypatch.setattr(os, "dup", track_dup)
+    monkeypatch.setattr(_sheets, "open_regular", fail_open_regular)
+    with pytest.raises(_sheets.RefusedArtifact, match="forced regular-file refusal"):
+        _sheets.open_verified_artifact(ws, target, "book.xls")
+    assert len(duplicated) == 1
+    with pytest.raises(OSError) as exc_info:
+        os.fstat(duplicated[0])
+    assert exc_info.value.errno == errno.EBADF
+
+
+def test_html_xls_refuses_self_importing_css(tmp_path):
+    """Self-referential staged CSS @import raises RefusedArtifact."""
+    from ge_criteria import _sheets
+
+    ws = tmp_path / "ws_self_cycle"
+    ws.mkdir()
+    comp = ws / "self_cycle_files"
+    comp.mkdir()
+    (comp / "self.css").write_text('@import "self.css";\n', encoding="utf-8")
+    (ws / "self_cycle.xls").write_text(
+        '<style>@import "self_cycle_files/self.css";</style>'
+        "<table><tr><td>ok</td></tr></table>",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(_sheets.RefusedArtifact, match="cyclic CSS @import"):
+        _sheets.load_grid(ws, "self_cycle.xls")
+
+
+def test_html_xls_refuses_mutual_css_import_cycle(tmp_path):
+    """Mutual two-file staged CSS @import cycle raises RefusedArtifact."""
+    from ge_criteria import _sheets
+
+    ws = tmp_path / "ws_mutual_cycle"
+    ws.mkdir()
+    comp = ws / "mutual_cycle_files"
+    comp.mkdir()
+    (comp / "a.css").write_text('@import "b.css";\n', encoding="utf-8")
+    (comp / "b.css").write_text('@import "a.css";\n', encoding="utf-8")
+    (ws / "mutual_cycle.xls").write_text(
+        '<style>@import "mutual_cycle_files/a.css";</style>'
+        "<table><tr><td>ok</td></tr></table>",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(_sheets.RefusedArtifact, match="cyclic CSS @import"):
+        _sheets.load_grid(ws, "mutual_cycle.xls")
+
+
+def test_html_xls_allows_diamond_css_import(tmp_path):
+    """Non-cyclic diamond CSS @import graph succeeds without false cycle refusal."""
+    from ge_criteria import _sheets
+
+    ws = tmp_path / "ws_diamond"
+    ws.mkdir()
+    comp = ws / "diamond_files"
+    comp.mkdir()
+    (comp / "d.css").write_text(".accent { font-weight: bold; }\n", encoding="utf-8")
+    (comp / "b.css").write_text('@import "d.css";\n', encoding="utf-8")
+    (comp / "c.css").write_text('@import "d.css";\n', encoding="utf-8")
+    (ws / "diamond.xls").write_text(
+        '<style>@import "diamond_files/b.css"; @import "diamond_files/c.css";</style>'
+        '<table><tr><td class="accent">diamond-ok</td></tr></table>',
+        encoding="utf-8",
+    )
+
+    assert _sheets.load_grid(ws, "diamond.xls").rows == [["diamond-ok"]]
+
+
+def test_html_xls_allows_shared_css_across_styles_and_sheets(tmp_path):
+    """Shared CSS imported across multiple styles and sheets is allowed."""
+    from ge_criteria import _sheets
+
+    ws = tmp_path / "ws_shared"
+    ws.mkdir()
+    comp = ws / "shared_files"
+    comp.mkdir()
+    (comp / "common.css").write_text(".hdr { font-weight: bold; }\n", encoding="utf-8")
+    (comp / "tabstrip.htm").write_text(
+        '<table><tr><td><a href="sheet001.htm">S1</a></td>'
+        '<td><a href="sheet002.htm">S2</a></td></tr></table>',
+        encoding="utf-8",
+    )
+    (comp / "sheet001.htm").write_text(
+        '<style>@import "shared_files/common.css";</style>'
+        '<style>@import "shared_files/common.css";</style>'
+        "<table><tr><td>s1-ok</td></tr></table>",
+        encoding="utf-8",
+    )
+    (comp / "sheet002.htm").write_text(
+        '<style>@import "shared_files/common.css";</style>'
+        "<table><tr><td>s2-ok</td></tr></table>",
+        encoding="utf-8",
+    )
+    (ws / "shared.xls").write_text(
+        '<html><frameset><frame src="shared_files/tabstrip.htm">'
+        "</frameset><table></table></html>",
+        encoding="utf-8",
+    )
+
+    assert _sheets.load_grid(ws, "shared.xls", sheet="S1").rows == [["s1-ok"]]
+    assert _sheets.load_grid(ws, "shared.xls", sheet="S2").rows == [["s2-ok"]]
