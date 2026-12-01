@@ -2461,7 +2461,7 @@ def _clone_gateway_route(
         token_id=None,
         secret_ref=lifecycle.secret_ref(replacement_job_id),
         judge_secret_ref=judge_key_secret_ref(
-            lifecycle, replacement_job_id, source.judge_model
+            lifecycle, replacement_job_id, source.model, source.judge_model
         ),
         funding_route=source.funding_route,
         credential_id=source.credential_id,

@@ -2862,8 +2862,8 @@ A route that names a gateway judge also records where its judge-only key is stor
 (STA-101, TM-26). `PlatformGatewayIntent.route_row` and both retry paths set
 `job_gateway_routes.judge_secret_ref` through `judge_key_secret_ref`, named by the job's
 judge role. The worker mints that key for the verifier, and the agent's key lists the
-agent's model alone (`platform-gateway.md`). A regrade's judge-only route and an
-agent-only retry set none. The secret sweep counts `judge_secret_ref` as owned
+agent's model alone (`platform-gateway.md`). A route whose judge is its own model, as
+a regrade's is, and an agent-only retry set none. The secret sweep counts `judge_secret_ref` as owned
 (`credentials._SECRET_REFERENCE_COLUMNS`).
 
 A self-hosted run does the same since 2026-10-06: `model` and the Harbor config hold

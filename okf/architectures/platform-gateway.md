@@ -342,10 +342,12 @@ gets only the virtual key, the gateway URL and the canonical model.
 A run that names a gateway judge (self-hosted or CheaperInference) gets a second key for
 its verifier (STA-101, TM-26). Submission stores that key's secret path in
 `job_gateway_routes.judge_secret_ref`, named by the job's judge role (`role_route_id`, as
-plugin role keys are). The agent's key then lists the agent's model alone. The worker mints
-the judge key after the agent's, with the judge alias as its only model
-(`_activate_judge_key`), saves its token in `judge_token_id` and passes it to the verifier
-as `judge_gateway_runtime`. Release revokes
+plugin role keys are). The agent's key then lists the agent's model alone. A route whose
+judge is its own model, as a regrade's is, stores none. The worker mints the judge key
+after the agent's, in the same transaction and behind the same job-row lock and run check
+(`_gateway_runtime` takes them while either key is unminted), with the judge alias as its
+only model (`_activate_judge_key`). It saves the token in `judge_token_id` and passes the
+key to the verifier as `judge_gateway_runtime`. Release revokes
 both keys and a pause hand-back drops both tokens. A route submitted before this change has
 no `judge_secret_ref`, so its one key still lists the judge through `extra_models`.
 

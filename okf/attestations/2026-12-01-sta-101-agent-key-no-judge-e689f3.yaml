@@ -1,0 +1,49 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-101-agent-key-no-judge"
+  at: "2026-12-01T05:03:24.102708Z"
+  kind: reread
+  status: pass
+  method: "Read the TM-26 row and the TM-05 and TM-10 sentences this PR changed against judge_key_secret_ref (jobs.py), _agent_key_extra_models, _judge_key_route, _activate_judge_key and _release_gateway_route (worker service.py), LocalHarborRunner._credential_channels and credentials._SECRET_REFERENCE_COLUMNS; the rest of the note was not re-read."
+  details: "TM-26 marked Implemented by STA-101 (a judge-only key for the verifier), rescored 1x3 Low, new review date 2027-01-15; TM-05 and TM-10 cite it."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-101-agent-key-no-judge"
+  at: "2026-12-01T05:03:25.767896Z"
+  kind: reread
+  status: pass
+  method: "Read the new judge-key paragraph, the redirect parenthetical and the REWARDKIT_JUDGE bullet against PlatformGatewayIntent.route_row, _agent_key_extra_models, _activate_judge_key, _judge_gateway_runtime, _release_gateway_route, the pause hand-back and local_runner._credential_channels; the rest of each note was not re-read."
+  details: "A gateway-judged run's verifier gets a judge-only key; the agent's key lists the agent's model alone except on a route from before STA-101."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/sta-101-agent-key-no-judge"
+  at: "2026-12-01T05:03:25.767896Z"
+  kind: reread
+  status: pass
+  method: "Read the new judge-key paragraph, the redirect parenthetical and the REWARDKIT_JUDGE bullet against PlatformGatewayIntent.route_row, _agent_key_extra_models, _activate_judge_key, _judge_gateway_runtime, _release_gateway_route, the pause hand-back and local_runner._credential_channels; the rest of each note was not re-read."
+  details: "A gateway-judged run's verifier gets a judge-only key; the agent's key lists the agent's model alone except on a route from before STA-101."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-101-agent-key-no-judge"
+  at: "2026-12-01T05:03:27.446206Z"
+  kind: reread
+  status: pass
+  method: "Read the judge_secret_ref paragraph against route_row, _retry_gateway_route, _clone_gateway_route and _SECRET_REFERENCE_COLUMNS, the zero-counter sentence against regrade.source_job_trial_counts, and the worker-loop pause sentence against the hand-back update in service.py; the rest of each note was not re-read."
+  details: "Routes record the judge key's secret path on submit and retry; a pause drops judge_token_id too; gateway-judged jobs stay out of the zero-counter count."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-101-agent-key-no-judge"
+  at: "2026-12-01T05:03:27.446206Z"
+  kind: reread
+  status: pass
+  method: "Read the judge_secret_ref paragraph against route_row, _retry_gateway_route, _clone_gateway_route and _SECRET_REFERENCE_COLUMNS, the zero-counter sentence against regrade.source_job_trial_counts, and the worker-loop pause sentence against the hand-back update in service.py; the rest of each note was not re-read."
+  details: "Routes record the judge key's secret path on submit and retry; a pause drops judge_token_id too; gateway-judged jobs stay out of the zero-counter count."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-101-agent-key-no-judge"
+  at: "2026-12-01T05:11:54.230513Z"
+  kind: reread
+  status: pass
+  method: "After the review round, read the judge-key paragraph and the judge_secret_ref paragraph against judge_key_secret_ref (now None when the judge is the route's model), its three callers, and the widened lock condition in _gateway_runtime; the rest of each note was not re-read."
+  details: "A route whose judge is its own model stores no judge key; the judge mint runs behind the agent mint's job-row lock and run check."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-101-agent-key-no-judge"
+  at: "2026-12-01T05:11:54.230513Z"
+  kind: reread
+  status: pass
+  method: "After the review round, read the judge-key paragraph and the judge_secret_ref paragraph against judge_key_secret_ref (now None when the judge is the route's model), its three callers, and the widened lock condition in _gateway_runtime; the rest of each note was not re-read."
+  details: "A route whose judge is its own model stores no judge key; the judge mint runs behind the agent mint's job-row lock and run check."

@@ -6,8 +6,10 @@ from __future__ import annotations
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
+import pytest
 from gateway_route_stubs import GatewayRouteLifecycleStubs
 
 from ge_api.db.tables import JobGatewayRoute
@@ -17,6 +19,7 @@ from ge_core.ports.gateway_route import (
     GatewayRuntime,
 )
 from ge_core.run_plugins import JUDGE_ROLE, role_route_id
+from ge_worker import store
 from ge_worker.service import JobService, _agent_key_extra_models
 
 AGENT_MODEL = "openrouter/openai/gpt-4.1"
@@ -229,3 +232,30 @@ async def test_a_failed_judge_revoke_keeps_the_route_unreleased() -> None:
     assert released is False
     assert route.released_at is None
     assert route.release_attempts == 1
+
+
+def _locked(job_id: UUID, run_id: str) -> SimpleNamespace:
+    """The job row as the launch's locked read finds it, owned by *run_id*."""
+    return SimpleNamespace(job_id=job_id, workflow_run_id=run_id)
+
+
+async def test_an_unminted_judge_key_is_minted_only_by_the_run_owning_the_job() -> None:
+    """A relaunch after a failed judge mint takes the agent mint's run fence: a stale
+    run is refused before anything is minted, and the owning run goes on."""
+    gateway = KeyMinter()
+    job_id = uuid4()
+    route = _route(gateway, job_id, protocol="openai_compatible")
+    job = _job(route)
+    job.workflow_run_id = "run-owner"
+    stale = SimpleNamespace(scalar=AsyncMock(return_value=_locked(job_id, "run-new")))
+
+    with pytest.raises(store.StaleRun):
+        await _service(gateway)._gateway_runtime(stale, job)
+    assert gateway.prepared == []
+
+    owner = SimpleNamespace(
+        scalar=AsyncMock(side_effect=[_locked(job_id, "run-owner"), route])
+    )
+    runtime = await _service(gateway)._gateway_runtime(owner, job)
+    assert runtime is not None and runtime.key == f"sk-{job_id}"
+    assert owner.scalar.await_count == 2

@@ -21,14 +21,18 @@ def _lifecycle() -> SimpleNamespace:
     )
 
 
-def _source(judge_model: str | None) -> JobGatewayRoute:
+AGENT_MODEL = "openrouter/openai/gpt-4.1"
+JUDGE_MODEL = "sh-1a2b3c4d-gemma"
+
+
+def _source(judge_model: str | None, model: str = AGENT_MODEL) -> JobGatewayRoute:
     """A platform route as a finished run left it."""
     job_id = uuid4()
     return JobGatewayRoute(
         job_id=job_id,
         gateway_id="https://gateway.test",
         key_alias=f"ge-job-{job_id}",
-        model="openrouter/openai/gpt-4.1",
+        model=model,
         judge_model=judge_model,
         protocol="openai_compatible",
         token_id="token",
@@ -42,11 +46,21 @@ def test_a_gateway_judge_gets_its_own_secret_path_apart_from_the_agents() -> Non
     lifecycle = _lifecycle()
     job_id = uuid4()
 
-    ref = judge_key_secret_ref(lifecycle, job_id, "sh-1a2b3c4d-gemma")
+    ref = judge_key_secret_ref(lifecycle, job_id, AGENT_MODEL, JUDGE_MODEL)
 
     assert ref == f"vault:gateway:{role_route_id(job_id, JUDGE_ROLE)}"
     assert ref != lifecycle.secret_ref(job_id)
-    assert judge_key_secret_ref(lifecycle, job_id, None) is None
+    assert judge_key_secret_ref(lifecycle, job_id, AGENT_MODEL, None) is None
+
+
+def test_a_route_whose_judge_is_its_model_gets_no_second_key() -> None:
+    """A regrade route's one key already names only the judge, so a second is never
+    stored for it, as `_agent_key_extra_models` adds nothing for that shape."""
+    lifecycle = _lifecycle()
+
+    clone = _clone_gateway_route(_source(JUDGE_MODEL, JUDGE_MODEL), lifecycle, uuid4())
+    assert clone is not None and clone.judge_secret_ref is None
+    assert judge_key_secret_ref(lifecycle, uuid4(), JUDGE_MODEL, JUDGE_MODEL) is None
 
 
 def test_a_run_group_replacement_keeps_its_judge_on_a_key_of_its_own() -> None:
@@ -54,7 +68,7 @@ def test_a_run_group_replacement_keeps_its_judge_on_a_key_of_its_own() -> None:
     lifecycle = _lifecycle()
     replacement = uuid4()
 
-    judged = _clone_gateway_route(_source("sh-1a2b3c4d-gemma"), lifecycle, replacement)
+    judged = _clone_gateway_route(_source(JUDGE_MODEL), lifecycle, replacement)
     plain = _clone_gateway_route(_source(None), lifecycle, replacement)
 
     assert judged is not None and plain is not None

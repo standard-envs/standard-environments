@@ -513,11 +513,11 @@ class ActiveJobInvariantError(RuntimeError):
 
 
 def judge_key_secret_ref(
-    lifecycle: GatewayRouteLifecycle, job_id: UUID, judge_model: str | None
+    lifecycle: GatewayRouteLifecycle, job_id: UUID, model: str, judge_model: str | None
 ) -> str | None:
     """Where a run's judge-only key is stored (STA-101, TM-26), so an agent phase
-    never holds a gateway judge's alias. None when the run names no such judge."""
-    if judge_model is None:
+    never holds a gateway judge's alias. None without one, or when it is *model*."""
+    if judge_model is None or judge_model == model:
         return None
     return lifecycle.secret_ref(role_route_id(job_id, JUDGE_ROLE))
 
@@ -603,7 +603,7 @@ class PlatformGatewayIntent:
             protocol=self.plan.protocol.value,
             secret_ref=self.lifecycle.secret_ref(job_id),
             judge_secret_ref=judge_key_secret_ref(
-                self.lifecycle, job_id, self.judge_model
+                self.lifecycle, job_id, self.plan.gateway_model, self.judge_model
             ),
             funding_route=("byo_api_key" if self.credential_id else "platform"),
             credential_id=self.credential_id,
@@ -1768,7 +1768,10 @@ async def _retry_gateway_route(
         token_id=None,
         secret_ref=lifecycle.secret_ref(replacement_job_id),
         judge_secret_ref=judge_key_secret_ref(
-            lifecycle, replacement_job_id, None if agent_only else source.judge_model
+            lifecycle,
+            replacement_job_id,
+            source.model,
+            None if agent_only else source.judge_model,
         ),
         funding_route=source.funding_route,
         credential_id=source.credential_id,

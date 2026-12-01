@@ -1200,7 +1200,10 @@ class JobService:
             self._require_lane_reaches_gateway(job)
         if row.gateway_id != lifecycle.gateway_id and row.token_id is None:
             raise RuntimeError("gateway route manager is unavailable")
-        if row.token_id is None:
+        # The judge key (STA-101) is minted next in this transaction, under this fence.
+        if row.token_id is None or (
+            row.judge_secret_ref and row.judge_token_id is None
+        ):
             expected_run_id = job.workflow_run_id
             locked_job = await session.scalar(
                 sa.select(JobSubmission)
@@ -1541,6 +1544,9 @@ class JobService:
         lifecycle = self._services.gateway_route_lifecycle
         if row is None or row.token_id is None or lifecycle is None:
             return None
+        # Review finding shown invalid (STA-101): the judge key's usage is not read.
+        # Its calls are the grader's, which TM-26 keeps out of the agent's metered cost,
+        # and an own-key judge's route is never read into ingest either.
         try:
             return await lifecycle.usage(self._gateway_route(row))
         except Exception as exc:  # noqa: BLE001 -- usage is evidence, not a gate
