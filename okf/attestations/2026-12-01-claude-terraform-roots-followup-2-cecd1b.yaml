@@ -33,3 +33,10 @@
   status: pass
   method: "reread"
   details: "Reread the registry-check bullet against _commands and _read_names after review round 4: each unquoted line inside $(...) is its own command; read skips redirections and their operands."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup-2"
+  at: "2026-12-01T05:58:38.685098Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the registry-check bullet against _commands after review round 5: arithmetic tracked as a frame closed when its parentheses balance; $'...' strings honor backslash escapes."

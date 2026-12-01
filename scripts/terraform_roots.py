@@ -92,11 +92,10 @@ def _commands(run: str) -> list[str]:
     """A step's shell commands, one per line once continuations and quotes spanning
     lines are joined, without comments or heredoc bodies, which are data."""
     lines: list[str] = []
-    # `bare` is the line's unquoted text, where `((` and `))` mark arithmetic.
-    code, bare, i, n = "", "", 0, len(run)
-    # One [quote, open parens] frame per `$(`, which quotes apart from its enclosing
-    # string; the bottom frame is the command line itself.
-    frames: list[list[Any]] = [[None, 0]]
+    code, i, n = "", 0, len(run)
+    # One [quote, open parens, arithmetic] frame per `$(` or `((`, which quotes apart
+    # from its enclosing string; the bottom frame is the command line itself.
+    frames: list[list[Any]] = [[None, 0, False]]
     heredoc: tuple[str, bool, bool] | None = None
     while i < n:
         ch, frame = run[i], frames[-1]
@@ -105,24 +104,34 @@ def _commands(run: str) -> list[str]:
         # line inside one, and a heredoc's body starts after it.
         if ch == "\n" and quote is None:
             lines += [code] if code.strip() else []
-            code, bare = "", ""
+            code = ""
             i = _heredoc_end(run, i + 1, *heredoc) if heredoc else i + 1
             heredoc = None
             continue
         if ch == "\\" and quote != "'":
-            # Bash drops a backslash-newline outside single quotes, joining the lines.
+            # Bash drops a backslash-newline outside single quotes, joining the lines;
+            # inside `$'...'` a backslash escapes the next character, `'` included.
             code += " " if run.startswith("\n", i + 1) else run[i : i + 2]
             i += 2
             continue
-        if ch == "$" and quote != "'" and run.startswith("(", i + 1):
-            frames.append([None, 0])
-            code, bare, i = code + "$(", bare + "$(", i + 2
+        if ch == "$" and quote is None and run.startswith("'", i + 1):
+            frame[0] = "$'"
+            code, i = code + "$'", i + 2
+            continue
+        # `$((` and a bare `((` open arithmetic, closed by its frame's last `)`.
+        if ch == "$" and quote in (None, '"') and run.startswith("(", i + 1):
+            frames.append([None, 0, run.startswith("(", i + 2)])
+            code, i = code + "$(", i + 2
+            continue
+        if ch == "(" and quote is None and not frame[2] and run.startswith("(", i + 1):
+            frames.append([None, 0, True])
+            code, i = code + "(", i + 1
             continue
         # An unpaired `'` (`echo it's`) runs to the next `'` in bash too,
         # taking later lines into one string, so keeping quote state across lines
         # matches bash; such a step would hide its apply from bash as well.
         if quote:
-            frame[0] = None if ch == quote else quote
+            frame[0] = None if ch == quote[-1] else quote
         elif ch in "'\"":
             frame[0] = ch
         elif ch == "(":
@@ -135,19 +144,17 @@ def _commands(run: str) -> list[str]:
             end = run.find("\n", i)
             i = n if end < 0 else end
             continue
+        # Inside arithmetic, `<<` is a shift, never a heredoc.
         elif (
             ch == "<"
             and heredoc is None
-            # Inside `((` or `$((`, `<<` is a shift, never a heredoc.
-            and bare.count("((") <= bare.count("))")
+            and not frame[2]
             and (opened := SHELL_HEREDOC.match(run, i))
         ):
             # Any quoting in the word, a backslash included, keeps the body as written.
             word = opened.group(2)
             marker = WORD_QUOTING.sub(lambda m: "".join(filter(None, m.groups())), word)
             heredoc = (marker, bool(opened.group(1)), marker != word)
-        if quote is None and frame[0] is None:
-            bare += ch
         code += ch
         i += 1
     return lines + ([code] if code.strip() else [])

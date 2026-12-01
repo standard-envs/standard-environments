@@ -281,6 +281,17 @@ jobs:
                 "          EOF",
             ),
         ),
+        # A closed `$((...))` with nested parentheses leaves the `<<EOF` a heredoc.
+        (
+            "gateway",
+            DEPLOY.replace(
+                '      - run: terraform -chdir="$TF_ROOT" apply -input=false '
+                "gateway.tfplan",
+                "      - run: |\n          echo $(( ((1) + 2) + 3 )); cat <<EOF > x\n"
+                '          terraform -chdir="$TF_ROOT" apply gateway.tfplan\n'
+                "          EOF",
+            ),
+        ),
     ],
     ids=[
         "check-only",
@@ -307,6 +318,7 @@ jobs:
         "hyphenated-heredoc-marker",
         "in-multiline-string",
         "after-quoted-parens",
+        "after-nested-arithmetic",
     ],
 )
 def test_a_job_whose_apply_steps_were_removed_applies_nothing(
@@ -469,14 +481,24 @@ def test_a_job_that_exports_its_root_at_run_time_applies_that_root(
     assert _roots().problems(repo) == problems
 
 
-def test_an_apply_on_its_own_line_inside_a_substitution_applies(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("out=$(", ")"),
+        # `$'...'` lets `\'` escape the quote, so the string ends on its line.
+        ("echo $'it\\'s'", ""),
+    ],
+    ids=["in-substitution", "after-ansi-c-string"],
+)
+def test_an_apply_bash_runs_on_its_own_line_applies(
+    tmp_path: Path, before: str, after: str
 ) -> None:
-    """Bash runs each line inside `$(...)` as a command, so an apply there counts."""
+    """Bash runs each line inside `$(...)` and after a closed `$'...'` string as a
+    command, so an apply there counts."""
     deploy = EXPORTING.replace(
         "      - run: terraform",
-        "      - run: |\n          out=$(\n          terraform",
-    ).replace("gateway.tfplan\n", "gateway.tfplan\n          )\n")
+        f"      - run: |\n          {before}\n          terraform",
+    ).replace("gateway.tfplan\n", f"gateway.tfplan\n          {after}\n")
     registry = REGISTRY_TWO.replace('job = "terraform"', 'job = "gateway"')
     repo = _write(_repo(tmp_path, registry), {".github/workflows/deploy.yml": deploy})
 
