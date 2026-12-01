@@ -4329,6 +4329,19 @@
         "title": "CalibrationSummaryRead",
         "type": "object"
       },
+      "CampaignComparisonBuilding": {
+        "description": "A readable campaign whose shared comparison is being built.",
+        "properties": {
+          "status": {
+            "const": "building",
+            "default": "building",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "CampaignComparisonBuilding",
+        "type": "object"
+      },
       "CampaignComparisonRead": {
         "description": "What a campaign's standings need beyond its own cells.",
         "properties": {
@@ -37956,7 +37969,7 @@
     },
     "/campaigns/{campaign_id}/comparison": {
       "get": {
-        "description": "Each other run group's mean per task on this benchmark, queued before its first\nread with the live leaderboard reads it shares a calculation with.",
+        "description": "Return the shared snapshot, or Building while the first one is owed.",
         "operationId": "readCampaignComparisonRoute",
         "parameters": [
           {
@@ -37980,6 +37993,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignComparisonBuilding"
+                }
+              }
+            },
+            "description": "Accepted"
           },
           "422": {
             "content": {
