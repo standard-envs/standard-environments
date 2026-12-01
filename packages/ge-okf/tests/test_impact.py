@@ -170,6 +170,31 @@ def test_deleted_required_source_may_leave_covers_with_its_note_edit(
     assert report.required_unmapped_paths == ()
 
 
+def test_deleting_a_required_source_while_retiring_its_note_passes(
+    repository: Path,
+) -> None:
+    """Retiring the note is its edit, so a required source deleted beside it is not
+    left unmapped."""
+    policy = _policy(repository, ["services/**/*.py"])
+    _write_concept(repository, "covers:\n  - services/api/tests/test_old.py\n")
+    source = repository / "services/api/tests/test_old.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("before\n", encoding="utf-8")
+    base = _commit(repository, "baseline")
+
+    source.unlink()
+    _write_concept(
+        repository, "status: deprecated\ncovers:\n  - services/api/tests/test_old.py\n"
+    )
+
+    report = check_impact(
+        repository / "okf", base=base, workspace_root=repository, policy=policy
+    )
+
+    assert report.is_current
+    assert report.required_unmapped_paths == ()
+
+
 def test_deleted_source_still_needs_every_covering_note_changed(
     repository: Path,
 ) -> None:
@@ -289,6 +314,179 @@ def test_removing_coverage_does_not_disable_enforcement(repository: Path) -> Non
     assert concept.relative_to(repository).as_posix() in report.changed_concepts
     assert not report.is_current
     assert report.missing_updates[0].source_path == "services/api/src/service.py"
+
+
+@pytest.mark.parametrize("status", ["deprecated", "superseded", "archived"])
+@pytest.mark.parametrize(
+    "metadata,source",
+    [
+        ("resource: services/api/src/service.py\n", "services/api/src/service.py"),
+        (
+            "sources:\n  - resource: services/api/src/service.py\n",
+            "services/api/src/service.py",
+        ),
+        ("covers:\n  - services/api/src/**/*.py\n", "services/api/src/nested/job.py"),
+    ],
+)
+def test_a_retired_tombstone_governs_no_source(
+    repository: Path, status: str, metadata: str, source: str
+) -> None:
+    """A removed feature's tombstone lists code it once read; changing that code asks
+    nothing of the tombstone."""
+    _write_concept(repository, f"status: {status}\n{metadata}")
+    source_path = repository / source
+    source_path.parent.mkdir(parents=True, exist_ok=True)
+    source_path.write_text("before\n", encoding="utf-8")
+    base = _commit(repository, "baseline")
+
+    source_path.write_text("after\n", encoding="utf-8")
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert report.is_current
+    assert report.missing_updates == ()
+
+
+def test_retiring_a_note_with_its_source_edit_passes(repository: Path) -> None:
+    """The diff that marks a note deprecated edits it, which meets the obligation its
+    merge-base version set on a source changed in the same diff."""
+    _write_concept(repository, "resource: services/api/src/service.py\n")
+    source = repository / "services/api/src/service.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("before\n", encoding="utf-8")
+    base = _commit(repository, "baseline")
+
+    _write_concept(
+        repository, "status: deprecated\nresource: services/api/src/service.py\n"
+    )
+    source.write_text("after\n", encoding="utf-8")
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert report.is_current
+    assert report.missing_updates == ()
+
+
+def test_retiring_one_of_two_covering_notes_counts_as_the_update(
+    repository: Path,
+) -> None:
+    """Retiring note A is an edit of A, so it meets a source's update even while an
+    unchanged live note B also covers it."""
+    _write_concept(repository, "resource: services/api/src/service.py\n")
+    other = repository / "okf/architectures/other.md"
+    other.write_text(
+        "---\ntype: architecture\ntitle: Other\ndescription: Also covers it.\n"
+        "resource: services/api/src/service.py\n---\n# Other\n",
+        encoding="utf-8",
+    )
+    source = repository / "services/api/src/service.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("before\n", encoding="utf-8")
+    base = _commit(repository, "baseline")
+
+    _write_concept(
+        repository, "status: deprecated\nresource: services/api/src/service.py\n"
+    )
+    source.write_text("after\n", encoding="utf-8")
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert report.is_current
+    assert report.missing_updates == ()
+
+
+def test_deleting_a_source_still_needs_its_live_note_when_another_retires(
+    repository: Path,
+) -> None:
+    """A deleted source's live note must change even when the diff retires the other
+    note covering it, so it cannot keep describing removed code."""
+    _write_concept(repository, "resource: services/api/src/service.py\n")
+    other = repository / "okf/architectures/other.md"
+    other.write_text(
+        "---\ntype: architecture\ntitle: Other\ndescription: Also covers it.\n"
+        "resource: services/api/src/service.py\n---\n# Other\n",
+        encoding="utf-8",
+    )
+    source = repository / "services/api/src/service.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("before\n", encoding="utf-8")
+    base = _commit(repository, "baseline")
+
+    _write_concept(
+        repository, "status: deprecated\nresource: services/api/src/service.py\n"
+    )
+    source.unlink()
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert not report.is_current
+    assert report.missing_updates[0].concept_paths == ("okf/architectures/other.md",)
+
+
+def test_deleting_a_source_while_retiring_a_note_needs_every_live_note(
+    repository: Path,
+) -> None:
+    """With three notes on a deleted source, retiring one and editing another still
+    leaves the third owed, as dropping coverage of a deleted file always does."""
+    _write_concept(repository, "resource: services/api/src/service.py\n")
+    for name in ("edited", "untouched"):
+        (repository / f"okf/architectures/{name}.md").write_text(
+            f"---\ntype: architecture\ntitle: {name}\ndescription: Covers it.\n"
+            f"resource: services/api/src/service.py\n---\n# {name}\n",
+            encoding="utf-8",
+        )
+    source = repository / "services/api/src/service.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("before\n", encoding="utf-8")
+    base = _commit(repository, "baseline")
+
+    _write_concept(
+        repository, "status: deprecated\nresource: services/api/src/service.py\n"
+    )
+    edited = repository / "okf/architectures/edited.md"
+    edited.write_text(edited.read_text() + "\nUpdated.\n", encoding="utf-8")
+    source.unlink()
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert not report.is_current
+    assert report.missing_updates[0].concept_paths == (
+        "okf/architectures/untouched.md",
+    )
+
+
+def test_a_required_source_left_only_to_a_retired_note_is_unmapped(
+    repository: Path,
+) -> None:
+    """Retiring a live required source's only note leaves it unmapped, since a
+    tombstone governs nothing."""
+    policy = _policy(repository, ["services/**/*.py"])
+    _write_concept(repository, "resource: services/api/src/service.py\n")
+    source = repository / "services/api/src/service.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("before\n", encoding="utf-8")
+    base = _commit(repository, "baseline")
+
+    _write_concept(
+        repository, "status: deprecated\nresource: services/api/src/service.py\n"
+    )
+    source.write_text("after\n", encoding="utf-8")
+
+    report = check_impact(
+        repository / "okf", base=base, workspace_root=repository, policy=policy
+    )
+
+    assert not report.is_current
+    assert report.required_unmapped_paths == ("services/api/src/service.py",)
+
+
+def test_a_retired_note_still_rejects_an_invalid_pattern(repository: Path) -> None:
+    """Retiring a note stops it governing, not the checks on what it declares."""
+    _write_concept(repository, "status: deprecated\ncovers:\n  - ../outside/**\n")
+    base = _commit(repository, "baseline")
+
+    with pytest.raises(ImpactConfigurationError):
+        check_impact(repository / "okf", base=base, workspace_root=repository)
 
 
 def test_removing_one_of_multiple_covering_concepts_fails_closed(

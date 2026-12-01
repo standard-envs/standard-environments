@@ -14,6 +14,7 @@ from typing import Any, NamedTuple
 
 from ge_okf.attestations import CONFIRMING, AttestationRecord, load_attestations
 from ge_okf.models import (
+    RETIRED_STATUSES,
     ConfidenceLevel,
     GraphEdge,
     GraphNode,
@@ -218,6 +219,7 @@ class KnowledgeGraphBuilder:
         return own
 
     def _create_node_from_doc(self, doc: OKFDocument, *, as_of: datetime) -> GraphNode:
+        """Build a note's graph node and trust tier; a retired note is deprecated."""
         fm = doc.frontmatter
         rel_path = self._to_rel_path(doc.path)
         is_index = doc.path.name.lower() in ("index.md", "readme.md")
@@ -228,7 +230,7 @@ class KnowledgeGraphBuilder:
         attested = self._attested.get(rel_path, [])
         # Determine trust tier
         trust_tier = TrustTier.UNVERIFIED
-        if fm.status in ("deprecated", "superseded", "archived"):
+        if fm.status in RETIRED_STATUSES:
             trust_tier = TrustTier.DEPRECATED
         elif verified_list := [
             *(v for v in (fm.verified or []) if _claims_a_check(v)),
