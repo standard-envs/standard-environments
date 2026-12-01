@@ -68,17 +68,24 @@ export function FailureTrace({
               try {
                 return await fetchTrialFileDownload(trialId, root);
               } catch (error) {
-                const steps = await fetchTrialFiles(trialId, "steps");
+                const steps = await fetchTrialFiles(
+                  trialId,
+                  `${trial.trial_name}/steps`,
+                );
+                const withVerifier: string[] = [];
                 for (const step of steps.directories) {
-                  const listing = await fetchTrialFiles(trialId, `steps/${step}`);
-                  if (listing.directories.includes("verifier")) {
-                    return fetchTrialFileDownload(
-                      trialId,
-                      `${trial.trial_name}/steps/${step}/verifier/test-stdout.txt`,
-                    );
+                  const listing = await fetchTrialFiles(trialId, step);
+                  if (listing.directories.some((dir) => dir.endsWith("/verifier"))) {
+                    withVerifier.push(step);
                   }
                 }
-                throw error;
+                // One step's log is evidence; two cannot be attributed to this
+                // failure, so report the failed download rather than the wrong log.
+                if (withVerifier.length !== 1) throw error;
+                return fetchTrialFileDownload(
+                  trialId,
+                  `${withVerifier[0]}/verifier/test-stdout.txt`,
+                );
               }
             }}
           />

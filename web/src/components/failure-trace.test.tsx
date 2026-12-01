@@ -61,6 +61,45 @@ it("downloads the grader's stored stdout from the failed trial's run folder", as
   expect(saveBlob).toHaveBeenCalledWith(file.filename, file.blob);
 });
 
+/** Two step logs cannot be attributed to one failure; the download fails instead. */
+it("refuses to pick between two step verifier logs", async () => {
+  vi.mocked(client.fetchApiTrial).mockResolvedValue({
+    trial_name: TRIAL_FOLDER,
+  } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
+  vi.mocked(trialStream.fetchTrialFileDownload).mockRejectedValue(
+    new Error("404"),
+  );
+  vi.mocked(trialStream.fetchTrialFiles).mockImplementation(
+    async (_trialId, directory) => ({
+      files: [],
+      truncated: false,
+      directories:
+        directory === `${TRIAL_FOLDER}/steps`
+          ? [`${TRIAL_FOLDER}/steps/one`, `${TRIAL_FOLDER}/steps/two`]
+          : directory.endsWith("/verifier")
+            ? []
+            : [`${directory}/verifier`],
+    }),
+  );
+  render(
+    <FailureTrace
+      stage="grader"
+      reason="verifier_not_scored"
+      message="the verifier refused"
+      trialId={TRIAL}
+      devUserId="dev-contributor"
+      canReadRunFolder
+    />,
+  );
+
+  await userEvent.click(
+    screen.getByRole("button", { name: "Download verifier log" }),
+  );
+
+  expect(await screen.findByText("Download failed")).toBeVisible();
+  expect(saveBlob).not.toHaveBeenCalled();
+});
+
 /** A step-only log is found from the run folder listing, not guessed from text. */
 it("finds a failed step's verifier log from the folder listing", async () => {
   const file = {
@@ -80,11 +119,12 @@ it("finds a failed step's verifier log from the folder listing", async () => {
     async (_trialId, directory) => ({
       files: [],
       truncated: false,
-      directories: directory.includes("tests:unit")
-        ? ["verifier"]
-        : directory.includes("steps")
-          ? ["tests:unit"]
-          : [],
+      directories:
+        directory === `${TRIAL_FOLDER}/steps`
+          ? [`${TRIAL_FOLDER}/steps/tests:unit`]
+          : directory === `${TRIAL_FOLDER}/steps/tests:unit`
+            ? [`${TRIAL_FOLDER}/steps/tests:unit/verifier`]
+            : [],
     }),
   );
   render(
