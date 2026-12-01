@@ -450,7 +450,7 @@ async def measure_comparison(
 
 # Review finding shown invalid (no high-cardinality test): the automatic retry bind test
 # drains through this lookup and fails if either id list binds one parameter per id;
-# test_comparison_verdicts.py's verdict tests fail if it finds nothing.
+# the verdict tests that failed if it found nothing were deleted in STA-107.
 async def _comparisons_of(
     session: AsyncSession, job_ids: Collection[UUID]
 ) -> list[UUID]:

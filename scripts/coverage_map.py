@@ -8,6 +8,7 @@ import json
 import re
 import sqlite3
 from collections import Counter, defaultdict
+from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
@@ -119,13 +120,20 @@ def python_areas(root: Path, rc: Path, data_file: Path) -> dict[str, dict[str, f
     }
 
 
+def test_module(context: str, stems: Collection[str]) -> str | None:
+    """The test file stem in a `module.[Class.]function` context, or None when the
+    context is a source function whose name only starts with `test`."""
+    return next((part for part in context.split(".")[:-1] if part in stems), None)
+
+
 def by_test_file(root: Path, tests: list[str]) -> dict[str, int]:
     """Count *tests* per test file; a stem two files share is reported as ambiguous."""
     files = test_files(root)
     counts: Counter[str] = Counter()
     for test in tests:
-        paths = files.get(test.split(".")[0], [])
-        counts[paths[0] if len(paths) == 1 else f"ambiguous: {test.split('.')[0]}"] += 1
+        if (stem := test_module(test, files)) is not None:
+            paths = files[stem]
+            counts[paths[0] if len(paths) == 1 else f"ambiguous: {stem}"] += 1
     return dict(counts.most_common())
 
 
@@ -188,23 +196,25 @@ def wall(folder: Path) -> int | None:
 
 def report(root: Path, out: Path) -> dict[str, Any]:
     """Combine the Python data under *out* and write report.json with every suite."""
-    from coverage import Coverage
-
+    result: dict[str, Any] = {}
     rc, data_file = out / "coveragerc", out / "py" / ".coverage"
-    cov = Coverage(data_file=str(data_file), config_file=str(rc))
-    cov.combine(keep=False)
-    cov.save()
-    found = redundancy(read_contexts(data_file))
-    result: dict[str, Any] = {
-        "python": {
+    if rc.exists():
+        from coverage import Coverage
+
+        cov = Coverage(data_file=str(data_file), config_file=str(rc))
+        cov.combine(keep=False)
+        cov.save()
+        stems = test_files(root)
+        lines = read_contexts(data_file)
+        found = redundancy({t: c for t, c in lines.items() if test_module(t, stems)})
+        result["python"] = {
             "areas": python_areas(root, rc, data_file),
             **found,
             "no_unique_by_file": by_test_file(root, found["no_unique_lines"]),
         }
-    }
-    log = out / "py" / "run.log"
-    if log.exists():
-        result["python"]["times"] = pytest_times(log.read_text())
+        log = out / "py" / "run.log"
+        if log.exists():
+            result["python"]["times"] = pytest_times(log.read_text())
     web = out / "web" / "coverage-summary.json"
     if web.exists():
         result["web"] = json.loads(web.read_text())["total"]
@@ -235,12 +245,12 @@ def main() -> None:
         print(write_rc(ROOT, out))
         return
     result = report(ROOT, out)
-    python = result["python"]
-    no_unique, groups = python["no_unique_lines"], python["identical_footprints"]
-    print(
-        f"{python['tests']} tests, {len(no_unique)} with no unique line, "
-        f"{len(groups)} identical-footprint groups: {out / 'report.json'}"
-    )
+    if python := result.get("python"):
+        no_unique, groups = python["no_unique_lines"], python["identical_footprints"]
+        print(
+            f"{python['tests']} tests, {len(no_unique)} with no unique line, "
+            f"{len(groups)} identical-footprint groups: {out / 'report.json'}"
+        )
     for suite, summary in result.items():
         times = summary.get("times", {})
         spent = times.get("test_seconds")

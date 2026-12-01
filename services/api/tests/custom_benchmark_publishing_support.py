@@ -1,5 +1,4 @@
-"""An admin's publish opens a custom benchmark to every signed-in account: read, run
-and fork, never edit; the owner's own changes wait for an admin."""
+"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
 
 import sqlalchemy as sa
 from skill2env_support import stamp_historical_unapproved_tasks

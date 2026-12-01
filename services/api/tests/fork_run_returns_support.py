@@ -1,4 +1,4 @@
-"""A returned fork's runs count on the Library benchmark its parent belongs to."""
+"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
 
 from __future__ import annotations
 

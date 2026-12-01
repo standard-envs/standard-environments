@@ -1,5 +1,4 @@
-"""A campaign's last writers on two real connections count it once, and a follow that
-fails after its score commits is finished later from the ask that commit kept."""
+"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
 
 import asyncio
 from collections.abc import Awaitable, Callable

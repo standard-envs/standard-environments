@@ -1,5 +1,4 @@
-"""A report's readers after its run changes: a private run whose submitter was deleted
-still hides it, and a purge hides it from nobody."""
+"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
 
 from __future__ import annotations
 

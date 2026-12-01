@@ -1,5 +1,4 @@
-"""Campaigns on a published custom benchmark: start and join on the real launch, a pin
-a drop or reorder never moves (adds: `test_campaigns_custom_added.py`), and close."""
+"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
 
 from __future__ import annotations
 

@@ -43,7 +43,7 @@ it("keeps the count of a pair's tasks each cell averages, and reads a board stor
 });
 
 it("assembles the parts the API splits a board into back into that board", () => {
-  // The parts fixture is pinned to `analyze_parts.split` by test_analyze_board.
+  // The parts fixture matches `analyze_parts.split`; STA-107 deleted the API test that pinned it.
   expect(sorted(assembleBoard(parts))).toEqual(sorted(stored));
 });
 

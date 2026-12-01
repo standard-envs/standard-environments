@@ -1,4 +1,4 @@
-"""A fork's task read names its origin version and the origin's newer accepted one."""
+"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
 
 from __future__ import annotations
 

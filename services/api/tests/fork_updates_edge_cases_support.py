@@ -1,5 +1,4 @@
-"""An Update at its edges: a superseded version, the image each side binds, an edit both
-sides made, and a version the owner may only view."""
+"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
 
 from __future__ import annotations
 

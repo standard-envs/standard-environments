@@ -322,8 +322,7 @@ Python test outside `services/api/tests` that reads a guide is not checked, so a
 another package does not run the guard's `tools` shard (`test_ci_gate.py`). Before then, an
 edit to a guide alone ran none of its Python checks. The four tests that load every guide
 (`GUIDE_READERS`) now run from one `SHARED_GUARD_INPUTS` row matching the manifest and
-`docs_seed/*.json` (`GUIDE_FILES`), and `test_credentials.py` and `test_custom_benchmark_rounds_api.py`
-spell their guide's path whole. `test_docs_seed.py`'s row also matches `docs_seed/media/*`, since it
+`docs_seed/*.json` (`GUIDE_FILES`), and `test_credentials.py` spells its guide's path whole. `test_docs_seed.py`'s row also matches `docs_seed/media/*`, since it
 serves every file there through `SEED_MEDIA` without naming it, each video from the video route and
 each image from the image route; before, a video edit ran none of the tests that play it, and the
 test played only the first `.mp4`. A guard row selects its test but, as for source files, does not take

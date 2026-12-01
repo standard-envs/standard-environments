@@ -1,4 +1,4 @@
-"""Benchmark authorization changes serialize with committed task authoring writes."""
+"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
 
 import asyncio
 from uuid import uuid4

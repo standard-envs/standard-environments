@@ -1,5 +1,4 @@
-"""A drain given rows logs one line of its size and the milliseconds of each step, the
-only record production has of where a job end's seconds go."""
+"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
 
 from __future__ import annotations
 

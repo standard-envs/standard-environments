@@ -1,4 +1,4 @@
-"""Query-work regressions for catalog reads on a growing publication list."""
+"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
 
 from collections.abc import Iterator
 from typing import Any

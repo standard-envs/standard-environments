@@ -1490,7 +1490,7 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   and in a Library dataset's or a comparison's group, the root's own version. The press
   (`_trial_regrade_job`) names that version as `task_id`, so an owner's newer version
   outside the benchmark, such as a private successor, never grades a slot its readers read
-  (`test_benchmark_sharing_group_version_pins.py`). In a custom benchmark's group, a root
+  (untested since STA-107 deleted `test_benchmark_sharing_group_version_pins.py`). In a custom benchmark's group, a root
   version the owner can no longer see (a private version the benchmark replaced) still
   grades on that newer member: its `org/name` and version are read only to find it. A view
   or withdrawn grant runs no member, so it gets none. A root version the owner cannot see
@@ -3950,7 +3950,7 @@ group. It finds the slots a newer version would replace with `settled_failed_or_
 the same selection `newer_version_task_ids` uses, and not from the summary's counts, because
 a task's status can read queued over a failed slot. A pass over a quiet campaign group costs
 2 added statements (14 to 16), and a pass over a failed group costs 7 (14 to 21,
-`test_campaign_newer_versions_stored.py`). An ask row holds only its group, not what
+measured by `test_campaign_newer_versions_stored.py` before STA-107 deleted it). An ask row holds only its group, not what
 moved, so every pass over a campaign group recomputes the list, at most once per
 `SPACING_SECONDS`. The REST reads drop the key. Raising `CALCULATION_VERSION` to 4
 makes worker start ask once for every stored row, so each run summary is recalculated once
@@ -4281,7 +4281,7 @@ compares the rows' counts with the live statement for every viewer and share sta
 `test_run_audience_keys` corpus, where it pins the two live-checked runs' open counts by hand.
 The live and stored counts are equal by design, so only a statement capture can see which one a
 read uses: the same file asserts that `list_members` and `search_catalog` each run the count
-gate once, and `test_catalog_query_work.py` asserts it for `list_publication_tasks`.
+gate once; STA-107 deleted `test_catalog_query_work.py`, which asserted it for `list_publication_tasks`.
 
 The stored read costs more statements than the live one: the owner's and a stranger's counts
 call runs 5 against the live 3, the member's and the operator's 2. On the local seed DB time

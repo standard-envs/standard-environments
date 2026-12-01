@@ -1,5 +1,4 @@
-"""Analyses of a run group or chosen jobs: published, listed and read only by whoever
-may read the runs they name."""
+"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
 
 from __future__ import annotations
 

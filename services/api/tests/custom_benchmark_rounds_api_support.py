@@ -1,13 +1,4 @@
-"""`GET /custom-benchmarks/{id}/rounds`: a private benchmark's scores per run group.
-
-Rows are built the way production writes them: a run group with `run_group_tasks`
-and one initial `run_group_jobs` row per job (services/run_groups.py:858-890), agent
-retries as extra jobs that are NOT group members (services/jobs.py:1492), trials
-carrying the `evaluation_config` document `evaluation_config()` stores and the token
-totals `results.py::_token_cost_totals` produces (input includes cache; None is
-"not reported", 0 is "measured zero"), and a scored timeout flagged by
-`_ge_timeout_zero` (results.py:1542).
-"""
+"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
 
 from __future__ import annotations
 

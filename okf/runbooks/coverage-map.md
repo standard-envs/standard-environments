@@ -18,7 +18,9 @@ related:
 
 `make coverage` runs the pytest, web Vitest and Zero suites under coverage, then
 `make coverage-map` summarizes them. Reports go to `COVERAGE_DIR`, which defaults to
-`~/.cache/ge-coverage`, never the repo. Coverage is report-only: no push, merge or gate
+`~/.cache/ge-coverage/<worktree folder>`, so two worktrees never share one, and never the
+repo. Each suite's recipe clears its own output first, so a failed run leaves no stale
+report. `coverage-map` summarizes whichever suites ran. Coverage is report-only: no push, merge or gate
 reads it, and nothing sets a threshold (Dave, STA-107, 2026-11-30).
 
 ## Targets
@@ -67,5 +69,8 @@ line. `report.json`'s `python` section lists:
 
 A test on either list is a candidate, not a duplicate: it may assert a different outcome
 on the same lines. Read it beside the tests it overlaps before deleting it. A context is
-named `module_stem.function`, so parametrized cases share one entry, and a stem two test
-files share is reported as `ambiguous: <stem>`. Lines run at import time belong to no test.
+named by its module, any class and the function, so parametrized cases share one entry.
+The report takes the test file from the dotted part that names one (`tests.test_x.fn` is
+`test_x`), drops contexts of source functions whose names only start with `test`, and
+reports a stem two test files share as `ambiguous: <stem>`. Lines run at import time belong
+to no test.

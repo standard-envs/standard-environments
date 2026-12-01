@@ -1,5 +1,4 @@
-"""Groups on a public dataset: an admin's public groups every signed-in user reads, and
-each user's custom groups only their creator reads, scored from the matching scope."""
+"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
 
 import hashlib
 from decimal import Decimal

@@ -1,5 +1,4 @@
-"""Converting an incomplete leaderboard round into a campaign: the round's scored tasks
-start as finished tiles, and the converter pledges the rest on the round's setup."""
+"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
 
 from __future__ import annotations
 

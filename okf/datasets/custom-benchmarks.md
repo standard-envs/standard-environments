@@ -1182,7 +1182,7 @@ origin version's or records a catch-up, which is how the chip clears), and
 `name`), or null when there is none. A version in review, a private save (it lands as `draft`) and
 a rejected one do not count. The origin version itself is named in any review state the reader
 may open, so a fork of a draft, in-review or rejected version still names it to its forker
-(`test_fork_origin.py` fails if the origin query adds an accepted-only filter). Both versions are
+(untested since STA-107 deleted `test_fork_origin.py`). Both versions are
 read through `visible_to` for the caller, the rule the task pages use. A newer version the reader
 cannot open is never named, so the fork reads as current. An origin version the reader cannot
 open makes `fork_origin` null. An admin sees every
@@ -1239,7 +1239,7 @@ shared; none for an admin or the target's owner) and the owner's benchmarks that
 which `repoint_members` later moves. That is `fork_for_user`'s single sorted source-and-destination
 lock, so a grant downgrade either waits for the update or refuses it, and two owners updating forks
 of each other's origins through reciprocal Edit grants run one after the other instead of
-deadlocking (`test_fork_update_locks.py`).
+deadlocking (untested since STA-107 deleted `test_fork_update_locks.py`).
 Then it locks the draft and writes the fork line's next version directly, with no draft step:
 `index_prepared_bundle(..., forked_from_digest=target.digest, extend_line=True)`. `extend_line` lets a
 row with a lineage digest take an identity that already has versions, which forking refuses.
@@ -1286,7 +1286,7 @@ with 200 (version, state, images, labels and memberships untouched; a new versio
 "now follows origin vN (no new version)". Lineage stays fixed: trigger
 `trg_tasks_source_fork_lineage` refuses any change to it. A concurrent Update waits on the identity
 lock, reads the origin the first recorded and is refused as "current with its origin", as a repeat after it is
-(`test_fork_update_locks.py`). A later save or push copies the lineage, so
+(untested since STA-107). A later save or push copies the lineage, so
 it stays caught up, and a version older than `from_version` stays behind. Deleting a version
 (`task_deletion.remove_version`, which draft deletion also runs) deletes the line's catch-ups whose
 `from_version` exceeds its highest surviving version, all of them when the line empties: only a new
@@ -1308,7 +1308,7 @@ already holds the merged digest exactly ("already has exactly this content"), si
 is unique (so the chip stays when the origin's copy wins and returns the fork to bytes an earlier
 version holds); an in-place update of a version a benchmark keeps through a save (above;
 `test_a_benchmark_a_save_leaves_on_a_version_keeps_it_through_an_update`); the fork is
-superseded; the fork is current or not a fork. `test_fork_update.py` and `test_fork_updates_edge_cases.py` cover each rule.
+superseded; the fork is current or not a fork. `test_fork_update.py` covers these rules; STA-107 deleted `test_fork_updates_edge_cases.py`.
 A current fork's preview answers 409 with its existing `detail` and the code `fork_up_to_date`. The dialog
 shows that the fork is up to date and offers Close. The "Update fork" button
 (`components/fork-update.tsx`) appears on every version with a `forked_from_digest`, including a fork with an inaccessible origin,
@@ -1343,7 +1343,7 @@ revision changes. Each page reads its revision and candidate rows in one SQL sna
 last page; the revision is the benchmark update timestamp, which membership writes advance under their
 existing lock. Stable-revision duplicate task IDs are refused before opening the dialog. Cancelling the
 list read stops further pages. This bounds each request before
-origin enrichment and avoids full task/membership objects (`test_fork_origin.py`). The header's menu
+origin enrichment and avoids full task/membership objects. The header's menu
 (`RowMenu label="Benchmark actions"`) shows "Update all to latest version" only when the benchmark is
 the caller's, `editable` (live, and unpublished unless the caller is an admin), and
 `GET /custom-benchmarks/{id}/behind-forks/summary` returns `{has_updates: true}`. The summary uses

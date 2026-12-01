@@ -1,5 +1,4 @@
-"""A void trial in a run group's succeeded job is rerun as a slot replacement, and the
-new trial counts in the same group's rounds beside the job's graded trials."""
+"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
 
 from __future__ import annotations
 

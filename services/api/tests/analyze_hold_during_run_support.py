@@ -1,5 +1,4 @@
-"""A job scored in a run still going asks for no pass, so a board's statistics and its
-stored leaderboard page stay as they were; the run's end asks once and builds them."""
+"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
 
 import sqlalchemy as sa
 from analyze_board_support import THREE, _scored

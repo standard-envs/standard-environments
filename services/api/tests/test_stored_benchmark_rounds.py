@@ -1,5 +1,5 @@
 """Stored Run scores pages: the rows a rebuild wrote and the flags a read raises.
-The live rounds build stays in test_custom_benchmark_rounds_api."""
+STA-107 deleted the live rounds build tests."""
 
 from __future__ import annotations
 

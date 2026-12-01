@@ -1,5 +1,4 @@
-"""A pause or cancel that ends a run for its boards: which passes it asks for, in which
-lock order, and what a rollback leaves behind."""
+"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
 
 from datetime import UTC, datetime
 

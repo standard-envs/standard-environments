@@ -1,4 +1,4 @@
-"""The batched pass that repairs what a commit missed and publishes campaigns."""
+"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
 
 from __future__ import annotations
 

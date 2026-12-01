@@ -1,7 +1,4 @@
-"""Deleting a custom benchmark with its runs (D1-D9 of the 2026-10-12 delete plan).
-
-Run groups, members and jobs are seeded with the rounds tests' helpers, which build
-them as production writes them (services/run_groups.py)."""
+"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
 
 from __future__ import annotations
 

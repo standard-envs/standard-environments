@@ -1,5 +1,4 @@
-"""A campaign's open task finishes on a counted score its setup ran outside it, and a
-campaign keeps one judge."""
+"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
 
 from __future__ import annotations
 

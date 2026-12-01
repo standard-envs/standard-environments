@@ -1,5 +1,4 @@
-"""Stored benchmark facets' query plans: a rebuild and a read reach member tables only
-by index, on a catalog sized so Postgres would rather scan."""
+"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
 
 from __future__ import annotations
 

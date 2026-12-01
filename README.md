@@ -241,7 +241,7 @@ export GE_API_TEST_DATABASE_URL="postgresql+asyncpg://ge:ge@localhost:5432/ge_te
 | Command | Runs |
 | --- | --- |
 | `make check` | Lint, types, all Python suites, Vitest and the production web build |
-| `make test-api`, `test-worker`, `test-orchestrator`, `test-cli`, `test-criteria`, `test-okf` | One Python surface |
+| `make test-api`, `test-worker`, `test-orchestrator`, `test-cli`, `test-criteria`, `test-adapter-apex`, `test-okf` | One Python surface |
 | `make test-web` | Vitest |
 | `make lint` | ruff, mypy, `tsc` and eslint |
 | `make contracts` | Dependency policy, OKF validate, impact and freshness, lockfiles, OpenAPI drift, the single Alembic head, and the LiteLLM Terraform tests |

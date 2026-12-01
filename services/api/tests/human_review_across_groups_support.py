@@ -1,4 +1,4 @@
-"""A task's review compares its runs across every run group on the benchmark."""
+"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
 
 from datetime import timedelta
 from uuid import uuid4

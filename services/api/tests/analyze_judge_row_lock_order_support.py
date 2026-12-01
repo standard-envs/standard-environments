@@ -1,5 +1,4 @@
-"""A judge pairing's first stored row against a member append: the rebuild holds
-the owner lock, then its insert needs a key share on the row an append holds."""
+"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
 
 from uuid import UUID, uuid4
 

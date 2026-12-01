@@ -1,5 +1,5 @@
 """Stored benchmark facets: parity with the live statement, the marks each write
-leaves, and per-publication rebuilds; plans are in `test_benchmark_facet_plans`."""
+leaves, and per-publication rebuilds."""
 
 from __future__ import annotations
 

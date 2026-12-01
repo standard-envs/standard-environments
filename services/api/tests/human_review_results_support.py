@@ -1,4 +1,4 @@
-"""Saved review decisions read back onto the trials and runs they judged."""
+"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
 
 import sqlalchemy as sa
 from test_human_reviews import (

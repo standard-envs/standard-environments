@@ -1,5 +1,4 @@
-"""The Analyze board is calculated in the commit that scores a run, stored per group,
-and read back whole; the page calculates nothing."""
+"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
 
 import json
 from datetime import timedelta

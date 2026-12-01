@@ -1,21 +1,4 @@
-"""`GET /datasets`, `/datasets/{id}`, `/datasets/{id}/tasks`, `?dataset_id=`.
-
-The property these exist for: **a canonical dataset is addressable by its own
-id.** Before them the only handle on the curated corpus was
-`?provenance=benchmark_reference`, which every publication answers to
-identically -- so two published datasets returned each other's tasks under
-either name, with no error anywhere to say so. Nearly every test here therefore
-stages *two* publications, because a fixture with one cannot tell a working
-filter from a filter that ignores its argument.
-
-Fixtures are built by direct insert rather than through
-`harbor_dataset_test_support`, deliberately. That module runs the real importer
-against a real on-disk dataset tree, which is exactly right for testing the
-*publisher* and is a large amount of machinery to pay for when what is under
-test is a `SELECT` and a response model. The rows here are the same shape the
-publisher writes; `test_harbor_dataset_publish_isolation` owns the question of
-whether the publisher writes them.
-"""
+"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
 
 from __future__ import annotations
 

@@ -14,7 +14,7 @@ import { SECTORS } from "./board-cards";
 import { labelFor } from "./board-model";
 import stored from "./fixtures/stored-board.json";
 
-// The document the API stored for two models over three tasks (written by test_analyze_board's path).
+// The document the API stored for two models over three tasks (written by the API's board path).
 const BENCHMARK = "c01beb85-f6c3-41d8-969c-cd36a344ef8e";
 const GROUP = "00000000-0000-0000-0000-000000000000";
 const SOURCE = { kind: "custom", id: BENCHMARK, groupId: GROUP, partitionId: "" } as const;

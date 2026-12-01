@@ -159,3 +159,43 @@ def test_vitest_times_keys_tests_by_their_file_under_web(tmp_path: Path) -> None
         {"file": "src/b.test.ts", "seconds": 3.0, "tests": 1},
         {"file": "src/a.test.ts", "seconds": 1.5, "tests": 2},
     ]
+
+
+def test_a_context_names_its_test_file_through_packages_and_classes(
+    tmp_path: Path,
+) -> None:
+    """Fails if a packaged or class-held test reads as ambiguous, or a source function
+    named `test_*` counts as a test."""
+    for rel in ("packages/a/tests/test_x.py", "packages/b/tests/test_y.py"):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("")
+    counts = coverage_map.by_test_file(
+        tmp_path,
+        [
+            "tests.test_x.test_one",
+            "test_y.TestThing.test_two",
+            "ge_api.testing.test_url",
+        ],
+    )
+    assert counts == {"packages/a/tests/test_x.py": 1, "packages/b/tests/test_y.py": 1}
+
+
+def test_report_without_a_python_run_still_writes_the_zero_section(
+    tmp_path: Path,
+) -> None:
+    """Fails if `coverage-map` needs Python data to summarize the Zero suite alone."""
+    (tmp_path / "zero").mkdir()
+    (tmp_path / "zero/lcov.info").write_text("LF:4\nLH:3\n")
+    result = coverage_map.report(tmp_path, tmp_path)
+    assert result == {
+        "zero": {"lines": 4, "covered": 3, "pct": 75.0, "wall_seconds": None}
+    }
+
+
+def test_each_suite_recipe_clears_its_last_output_and_worktrees_differ() -> None:
+    """Fails if a failed run can leave the last run's reports, or two worktrees share
+    one coverage folder."""
+    make = (ROOT / "Makefile").read_text()
+    assert "COVERAGE_DIR ?= $(HOME)/.cache/ge-coverage/$(notdir $(CURDIR))" in make
+    for suite in ("py", "web", "zero"):
+        assert f"rm -rf $(COVERAGE_DIR)/{suite}\n" in make
