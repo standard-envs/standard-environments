@@ -337,14 +337,14 @@ async def test_post_commit_requeues_a_manual_deletion_after_a_late_notice() -> N
     )
 
 
-def test_index_insert_rejects_late_notices_past_retention() -> None:
-    """An old finalize notice cannot bring back an index row for an expired object."""
+def test_expired_notice_can_be_indexed_for_cleanup() -> None:
+    """An expired notice remains discoverable until storage cleanup completes."""
     from sqlalchemy.dialects import postgresql
 
     row = {"object_name": "users/owner/x", "user_id": "owner", "object_created_at": NOW}
-    statement = call_record_insert([row], retention_cutoff=NOW)
+    statement = call_record_insert([row])
     sql = str(statement.compile(dialect=postgresql.dialect())).lower()
-    assert "object_created_at" in sql and ">" in sql
+    assert "object_created_at" in sql and " > " not in sql
 
 
 def test_nullable_values_are_cast_to_their_database_column_types() -> None:
@@ -508,6 +508,81 @@ def test_notice_without_creation_time_is_not_acknowledged_as_indexed() -> None:
         call_record_notice(message)
 
 
+async def test_malformed_time_nacks_only_its_notice() -> None:
+    """One bad creation time cannot hold valid call notices in the batch."""
+    import json
+    from unittest.mock import AsyncMock
+
+    from ge_worker.batch_events import GATEWAY_CALL_EVENTS, EventConsumer, Received
+
+    metadata = {"user_id": "u", "call_id": "c", "status": "ok", "key_kind": "saved"}
+    attributes = {"eventType": "OBJECT_FINALIZE", "objectId": "users/u/c"}
+    bad = Received("bad", attributes, json.dumps({"metadata": metadata}).encode())
+    good = Received(
+        "good",
+        attributes,
+        json.dumps({"metadata": metadata, "timeCreated": NOW.isoformat()}).encode(),
+    )
+    sub = Mock(ack=AsyncMock(), nack=AsyncMock())
+    consumer = EventConsumer(Mock(), "test", AsyncMock(), [])
+    consumer._commit = AsyncMock(return_value={})
+
+    await consumer.handle(GATEWAY_CALL_EVENTS, sub, [bad, good])
+
+    sub.ack.assert_awaited_once_with(["good"])
+    sub.nack.assert_awaited_once_with(["bad"])
+    assert len(consumer._commit.await_args.args[1]) == 1
+
+    sub.reset_mock()
+    await consumer.handle(GATEWAY_CALL_EVENTS, sub, [bad])
+    sub.ack.assert_not_awaited()
+    sub.nack.assert_awaited_once_with(["bad"])
+
+
+async def test_expired_notice_is_indexed_and_queued_before_ack(monkeypatch) -> None:
+    """An old first notice must leave a durable route to the storage object."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.dialects import postgresql
+
+    from ge_worker import settings
+    from ge_worker.batch_events import CallRecordNotice, store_call_records
+
+    monkeypatch.setattr(
+        settings,
+        "get_worker_settings",
+        lambda: SimpleNamespace(gateway_calls_retention_days=30),
+    )
+    notice = CallRecordNotice(
+        "users/u/c",
+        tuple(
+            sorted(
+                {
+                    "user_id": "u",
+                    "call_id": "c",
+                    "status": "ok",
+                    "key_kind": "saved",
+                }.items()
+            )
+        ),
+        1,
+        NOW - timedelta(days=90),
+    )
+    session = Mock(execute=AsyncMock())
+
+    await store_call_records(session, {notice})
+
+    statements = [str(call.args[0]).lower() for call in session.execute.await_args_list]
+    assert len(statements) == 2
+    assert "insert into gateway_call_records" in statements[0]
+    assert "insert into gateway_call_work" in statements[1]
+    queued = (
+        session.execute.await_args_list[1].args[0].compile(dialect=postgresql.dialect())
+    )
+    assert ["users/u/c"] in queued.params.values()
+
+
 async def test_expiry_deletes_only_the_named_expired_generation() -> None:
     """A queued expiry lists only its exact name and verifies the stored object."""
     from unittest.mock import AsyncMock
@@ -631,6 +706,30 @@ async def test_deletion_ends_read_transaction_before_storage_io() -> None:
     assert events.call_args_list[0:2] == [call("commit"), call("storage")]
 
 
+async def test_account_deletion_removes_records_on_both_sides_of_cutoff() -> None:
+    """An account tombstone removes all owned records, including later uploads."""
+    from unittest.mock import AsyncMock
+
+    from ge_worker.call_record_deletion import settle_deletion
+
+    older = blob("owner", NOW - timedelta(seconds=1))
+    newer = blob("owner", NOW + timedelta(seconds=1))
+    bucket = Mock()
+    bucket.list_blobs.return_value = [older, newer]
+    session = Mock()
+    session.get = AsyncMock(
+        return_value=Mock(cutoff=NOW, pending=True, account_deleted=True, generation=1)
+    )
+    session.scalars = AsyncMock(return_value=[])
+    session.commit = AsyncMock()
+    session.execute = AsyncMock(return_value=Mock(rowcount=1))
+
+    await settle_deletion(session, "owner", bucket)
+
+    older.delete.assert_called_once_with(if_generation_match=7)
+    newer.delete.assert_called_once_with(if_generation_match=7)
+
+
 async def test_slow_record_work_does_not_hold_gateway_revocations() -> None:
     """A blocked storage handler runs separately from the existing key consumer."""
     import asyncio
@@ -653,9 +752,11 @@ async def test_slow_record_work_does_not_hold_gateway_revocations() -> None:
 
     @asynccontextmanager
     async def records():
+        """Supply the two mocked record-work sessions."""
         yield next(record_sessions)
 
     async def storage(_session, _kind, _subject):
+        """Keep storage work in flight until the revocation has run."""
         entered.set()
         await blocked.wait()
 
@@ -667,6 +768,7 @@ async def test_slow_record_work_does_not_hold_gateway_revocations() -> None:
 
         @asynccontextmanager
         async def sync_sessions():
+            """Supply the mocked legacy key-consumer session."""
             yield sync_read
 
         assert await drain_sync_asks(

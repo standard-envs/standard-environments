@@ -200,6 +200,10 @@ class CallRecordNotice:
     object_created_at: datetime | None = None
 
 
+class InvalidCallRecordTime(ValueError):
+    """A notice must retry because its storage creation time is unusable."""
+
+
 def call_record_notice(message: Received) -> CallRecordNotice | None:
     """The record an object's notice names, from the resource the notice carries (the
     object is never read); None for another object or one with no owner or status."""
@@ -228,7 +232,7 @@ def call_record_notice(message: Received) -> CallRecordNotice | None:
     except ValueError:
         created = None
     if created is None:
-        raise ValueError("call-record notice has no valid creation time")
+        raise InvalidCallRecordTime("call-record notice has no valid creation time")
     return CallRecordNotice(
         name,
         tuple(sorted((str(k), str(v)) for k, v in fields.items())),
@@ -299,17 +303,25 @@ async def store_call_records(
     """Add one index row per record object and confirm unminted SE keys in one batch
     UPDATE guarded by minted_at IS NULL."""
     rows = [_call_record_row(n) for n in notices]
+    from ge_worker.call_record_deletion import expiry_asks
     from ge_worker.settings import get_worker_settings
 
     days = get_worker_settings().gateway_calls_retention_days
     cutoff = datetime.now(UTC) - timedelta(days=days) if days is not None else None
-    await session.execute(call_record_insert(rows, retention_cutoff=cutoff))
+    await session.execute(call_record_insert(rows))
+    expired = [
+        n.object_name
+        for n in notices
+        if cutoff is not None
+        and n.object_created_at is not None
+        and n.object_created_at < cutoff
+    ]
+    if cutoff is not None and expired:
+        await session.execute(expiry_asks(cutoff, names=expired))
     await confirm_se_keys(session, rows)
 
 
-def call_record_insert(
-    rows: list[dict[str, Any]], *, retention_cutoff: datetime | None = None
-) -> Any:
+def call_record_insert(rows: list[dict[str, Any]]) -> Any:
     """Insert each notice unless its owner has already been tombstoned."""
     table = GatewayCallRecord.__table__
     keys = list(rows[0])
@@ -329,18 +341,13 @@ def call_record_insert(
             created <= GatewayCallDeletion.cutoff,
         ),
     )
-    retained = (
-        sa.or_(created.is_(None), created > retention_cutoff)
-        if retention_cutoff is not None
-        else sa.true()
-    )
     return (
         insert(GatewayCallRecord)
         .from_select(
             keys,
             sa.select(
                 *(sa.cast(source.c[key], table.c[key].type) for key in keys)
-            ).where(~tombstoned(source.c.user_id), ~deleted, retained),
+            ).where(~tombstoned(source.c.user_id), ~deleted),
         )
         .on_conflict_do_nothing(index_elements=["object_name"])
     )
@@ -516,8 +523,14 @@ class EventConsumer:
         database failure nacks the batch; messages naming no row of ours are acked."""
         try:
             names: set[Any] = set()
+            retry: list[str] = []
             for message in batch:
-                if (name := route.parse(message)) is not None:
+                try:
+                    name = route.parse(message)
+                except InvalidCallRecordTime:
+                    retry.append(message.ack_id)
+                    continue
+                if name is not None:
                     names.add(name)
                 elif not route.skips_are_normal:
                     logger.info(
@@ -529,7 +542,11 @@ class EventConsumer:
         except Exception:
             await sub.nack([m.ack_id for m in batch])
             raise
-        await sub.ack([m.ack_id for m in batch])
+        accepted = [m.ack_id for m in batch if m.ack_id not in retry]
+        if accepted:
+            await sub.ack(accepted)
+        if retry:
+            await sub.nack(retry)
         for table, keys in woken.items():
             try:
                 await self._wake(keys, table)

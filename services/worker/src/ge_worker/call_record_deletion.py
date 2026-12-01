@@ -151,7 +151,7 @@ async def bucket_for_subscription(
     ).bucket(name)
 
 
-def expiry_asks(cutoff: datetime) -> Any:
+def expiry_asks(cutoff: datetime, *, names: list[str] | None = None) -> Any:
     """Queue expired index rows with no outstanding expiry ask."""
     # Review (2026-12-01): a cap has no measured incident; this single DB statement
     # holds no rows in the worker and does not scan the bucket (Code rule 12).
@@ -162,6 +162,11 @@ def expiry_asks(cutoff: datetime) -> Any:
     due = sa.select(sa.literal("expiry"), GatewayCallRecord.object_name).where(
         GatewayCallRecord.object_created_at < cutoff, ~asked
     )
+    if names is not None:
+        due = due.where(
+            GatewayCallRecord.object_name
+            == sa.any_(sa.literal(names, sa.ARRAY(sa.Text)))
+        )
     return insert(GatewayCallWork).from_select(["kind", "subject"], due)
 
 
