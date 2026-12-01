@@ -5,8 +5,14 @@ from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
+from custom_benchmark_rounds_api_support import (
+    OWNER,
+    STRANGER,
+    _benchmark,
+    _group,
+    _trial,
+)
 from starlette.requests import Request
-from test_custom_benchmark_rounds_api import OWNER, STRANGER, _benchmark, _group, _trial
 
 from ge_api.db.tables import RunGroup, RunGroupJob
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare

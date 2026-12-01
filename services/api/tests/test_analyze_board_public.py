@@ -14,10 +14,8 @@ import pytest
 import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from skill2env_support import add_generation, stamp_historical_unapproved_tasks
-from sqlalchemy.orm import undefer
-from test_custom_benchmark_rounds_api import STRANGER
-from test_dataset_reads_api import (
+from custom_benchmark_rounds_api_support import STRANGER
+from dataset_reads_api_support import (
     READER,
     _digest,
     _member,
@@ -25,6 +23,8 @@ from test_dataset_reads_api import (
     _run,
     _score,
 )
+from skill2env_support import add_generation, stamp_historical_unapproved_tasks
+from sqlalchemy.orm import undefer
 from test_score_projection import _sessions
 from test_stored_leaderboard_page import EVIDENCE
 from test_sync_reads import _token, sync_enabled  # noqa: F401  (the fixture)

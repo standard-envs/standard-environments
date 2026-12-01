@@ -6,8 +6,8 @@ from datetime import timedelta
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from custom_benchmark_rounds_api_support import FINISHED, _benchmark, _digest, _trial
 from test_custom_benchmark_leaderboard import _launch
-from test_custom_benchmark_rounds_api import FINISHED, _benchmark, _digest, _trial
 
 from ge_api.db.tables import LeaderboardGroup, Task
 from ge_api.services.group_owners import benchmark_owner

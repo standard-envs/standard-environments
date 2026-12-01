@@ -8,8 +8,8 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from dataset_reads_api_support import _classify, _digest, _member, _publication
 from fastapi import HTTPException
-from test_dataset_reads_api import _classify, _digest, _member, _publication
 from test_task_catalog_search import PUBLISHED_STATE, community, describe
 
 from ge_api.db.tables import (

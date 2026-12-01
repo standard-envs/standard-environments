@@ -6,14 +6,14 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from test_analyze_board import _boards, _scored
+from analyze_board_support import _boards, _scored
+from analyze_hold_during_run_support import LATE, _going_run
+from custom_benchmark_rounds_api_support import ADMIN, STRANGER, _benchmark, _trial
+from custom_benchmark_rounds_api_support import _group as _run_group
+from dataset_reads_api_support import CURATOR, READER, _run, _score
+from fork_run_returns_support import _fork
 from test_analyze_board_public import _board, _dataset, _group, _round
-from test_analyze_hold_during_run import LATE, _going_run
 from test_custom_benchmark_leaderboard import _launch
-from test_custom_benchmark_rounds_api import ADMIN, STRANGER, _benchmark, _trial
-from test_custom_benchmark_rounds_api import _group as _run_group
-from test_dataset_reads_api import CURATOR, READER, _run, _score
-from test_fork_run_returns import _fork
 from test_leaderboard_model_lifetime import _setup
 from test_leaderboard_model_refresh import _current, _settings
 from test_run_ends import _slot

@@ -5,10 +5,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 import sqlalchemy as sa
-from fastapi import FastAPI, HTTPException, Request
-from pydantic import SecretStr
-from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_custom_benchmark_rounds_api import (
+from custom_benchmark_rounds_api_support import (
     OWNER,
     STRANGER,
     _benchmark,
@@ -16,6 +13,9 @@ from test_custom_benchmark_rounds_api import (
     _slot_revision,
     _trial,
 )
+from fastapi import FastAPI, HTTPException, Request
+from pydantic import SecretStr
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_leaderboard_model_refresh import _settings
 
 from ge_api.db.tables import LeaderboardModelSettings, TrialReward, User

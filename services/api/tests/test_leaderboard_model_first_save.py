@@ -7,9 +7,15 @@ from uuid import UUID
 import httpx
 import pytest
 import sqlalchemy as sa
+from custom_benchmark_rounds_api_support import (
+    ADMIN,
+    OWNER,
+    STRANGER,
+    _benchmark,
+    _group,
+)
 from fastapi import FastAPI, Request
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_custom_benchmark_rounds_api import ADMIN, OWNER, STRANGER, _benchmark, _group
 from test_leaderboard_model_groups import _body
 from test_leaderboard_model_groups import _group as _model_group
 from test_leaderboard_model_membership import _dataset

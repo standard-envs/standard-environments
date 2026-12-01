@@ -8,7 +8,7 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from test_analyses_api import OWNER, STRANGER, _custom_run_group
+from analyses_api_support import OWNER, STRANGER, _custom_run_group
 
 from ge_api.db.tables import (
     Analysis,

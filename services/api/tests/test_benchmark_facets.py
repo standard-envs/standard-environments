@@ -12,8 +12,7 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from test_dataset_reads_api import (
+from dataset_reads_api_support import (
     CURATOR,
     READER,
     STRANGER,
@@ -22,6 +21,7 @@ from test_dataset_reads_api import (
     _member,
     _publication,
 )
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import BenchmarkFacetPair as Pair
 from ge_api.db.tables import BenchmarkFacetStale as Stale

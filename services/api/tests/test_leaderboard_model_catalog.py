@@ -4,19 +4,19 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_analyze_board_public import _round
-from test_custom_benchmark_rounds_api import (
+from custom_benchmark_rounds_api_support import (
     ADMIN,
     OWNER,
     STRANGER,
     _benchmark,
     _slot_revision,
 )
-from test_custom_benchmark_rounds_api import (
+from custom_benchmark_rounds_api_support import (
     _group as _benchmark_group,
 )
-from test_dataset_reads_api import _run, _score
+from dataset_reads_api_support import _run, _score
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_analyze_board_public import _round
 from test_leaderboard_model_membership import _dataset
 from test_leaderboard_model_refresh import _settings
 from test_leaderboard_model_trial_scope import _catalog_trial_insert, _save_audience

@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from test_analyses_api import _job
+from analyses_api_support import _job
 from test_plugin_runs_api import ADMIN
 from test_plugin_runs_api import run_files as run_files  # noqa: F401
 from test_task_qa_api import qa as qa  # noqa: F401
@@ -2592,7 +2592,7 @@ async def test_private_refinement_evidence_survives_revision_deletion(
         with pytest.raises(HTTPException):
             await visible_trial(session, foreign, trial_id)
     else:
-        from test_analyses_api import _report
+        from analyses_api_support import _report
 
         published = await client.post(
             f"/analyses?job_id={job.job_id}&producer=run-analysis",
@@ -3235,7 +3235,7 @@ async def test_preparation_accepts_uploaded_reports_without_analyst_execution(
     client, session, bundle_storage, refinement
 ):
     """An uploaded report has no analyst execution, and that alone never refuses it."""
-    from test_analyses_api import _custom_run_group
+    from analyses_api_support import _custom_run_group
 
     from ge_api.db.tables import RunGroupJob, RunGroupTask, Task
     from ge_api.db.tables.task_qa import TaskQaSession

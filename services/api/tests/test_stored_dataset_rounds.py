@@ -11,9 +11,7 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from test_dataset_reads_api import (
+from dataset_reads_api_support import (
     CURATOR,
     READER,
     _member,
@@ -22,6 +20,8 @@ from test_dataset_reads_api import (
     _score,
     two_publications,  # noqa: F401  (fixture)
 )
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_leaderboard_versions import _complete_round, _first_alpha_tasks, _republish
 from test_owned_run_deletion_feedback import stop_tasks
 from test_round_lineage_root import _lineages

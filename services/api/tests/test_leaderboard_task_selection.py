@@ -2,8 +2,8 @@
 
 import pytest
 import sqlalchemy as sa
+from custom_benchmark_rounds_api_support import OWNER, STRANGER, _benchmark, _trial
 from test_custom_benchmark_leaderboard import _launch, _read
-from test_custom_benchmark_rounds_api import OWNER, STRANGER, _benchmark, _trial
 
 from ge_api.db.tables import CustomBenchmarkTask
 from ge_api.testing import as_user
@@ -368,7 +368,7 @@ async def test_any_version_pools_draft_revisions_and_preserves_history(
     client, session, users
 ):
     """Exact versions isolate attempts; Any version combines them."""
-    from test_custom_benchmark_rounds_api import _slot_revision
+    from custom_benchmark_rounds_api_support import _slot_revision
 
     benchmark, tasks = await _benchmark(session, 1)
     original = await _launch(session, benchmark, tasks, tasks)
@@ -412,7 +412,7 @@ async def test_any_version_matches_published_versions_in_same_namespace(
     """Published task IDs can change; equal names in other namespaces stay excluded."""
     from uuid import uuid4
 
-    from test_custom_benchmark_rounds_api import _digest
+    from custom_benchmark_rounds_api_support import _digest
 
     from ge_api.db.tables import Task
 
@@ -474,7 +474,7 @@ async def test_group_sources_enforce_benchmark_and_private_evidence_access(
     client, session, users
 ):
     """A benchmark admin cannot select another owner's private run group."""
-    from test_custom_benchmark_rounds_api import ADMIN
+    from custom_benchmark_rounds_api_support import ADMIN
 
     benchmark, tasks = await _benchmark(session, 1)
     private = await _launch(session, benchmark, tasks, tasks)
@@ -495,7 +495,7 @@ async def test_private_group_selection_does_not_publish_snapshot_metadata(
     client, session, users
 ):
     """Saving a subset or wildcard comparison cannot expose hidden group task sets."""
-    from test_custom_benchmark_rounds_api import ADMIN
+    from custom_benchmark_rounds_api_support import ADMIN
 
     benchmark, tasks = await _benchmark(session, 3)
     private = await _launch(session, benchmark, tasks[:2], tasks)
@@ -568,7 +568,7 @@ async def test_explicit_task_sets_pool_proven_slots_without_full_snapshot(
     client, session, users, mode
 ):
     """Legacy slots fill selected tasks without inventing full membership."""
-    from test_custom_benchmark_rounds_api import _group
+    from custom_benchmark_rounds_api_support import _group
 
     benchmark, tasks = await _benchmark(session, 3)
     group = await _group(session, benchmark, tasks[:2])
@@ -603,7 +603,7 @@ async def test_new_source_versions_cannot_change_between_preview_and_save(
     client, session, users
 ):
     """A selected group's draft override cannot change unnoticed before saving."""
-    from test_custom_benchmark_rounds_api import _slot_revision
+    from custom_benchmark_rounds_api_support import _slot_revision
 
     benchmark, tasks = await _benchmark(session, 1)
     group = await _launch(session, benchmark, tasks, tasks)
@@ -635,7 +635,7 @@ async def test_any_version_history_survives_representative_deletion(
     client, session, users
 ):
     """Retained families find surviving trials after the selected version is deleted."""
-    from test_custom_benchmark_rounds_api import _digest
+    from custom_benchmark_rounds_api_support import _digest
 
     from ge_api.db.tables import Task
     from ge_api.services.task_deletion import remove_version
@@ -676,7 +676,7 @@ async def test_deleted_private_source_preserves_owner_history(
     """Owners retain deleted-source history without exposing it to peer admins."""
     from datetime import UTC, datetime
 
-    from test_custom_benchmark_rounds_api import ADMIN
+    from custom_benchmark_rounds_api_support import ADMIN
 
     from ge_api.db.tables import RunGroup, RunGroupTask
 
@@ -728,7 +728,7 @@ async def test_public_selection_reuse_does_not_disclose_private_evidence(
     client, session, users, private_first
 ):
     """Publicly selected task rules stay readable without disclosing private runs."""
-    from test_custom_benchmark_rounds_api import ADMIN
+    from custom_benchmark_rounds_api_support import ADMIN
 
     benchmark, tasks = await _benchmark(session, 2)
     group = await _launch(session, benchmark, tasks[:1], tasks)
@@ -768,7 +768,7 @@ async def test_source_less_comparison_reuses_private_launch_history(
     client, session, users, launch_first
 ):
     """Independent current selections stay readable regardless of launch reuse order."""
-    from test_custom_benchmark_rounds_api import ADMIN
+    from custom_benchmark_rounds_api_support import ADMIN
 
     benchmark, tasks = await _benchmark(session, 2)
     if not launch_first:

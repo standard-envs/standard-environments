@@ -4,8 +4,8 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from test_custom_benchmark_rounds_api import OWNER, _benchmark, _digest
-from test_dataset_reads_api import STRANGER
+from custom_benchmark_rounds_api_support import OWNER, _benchmark, _digest
+from dataset_reads_api_support import STRANGER
 from test_leaderboard_model_consistency import _save
 from test_leaderboard_model_membership import (
     _change_membership,

@@ -9,9 +9,9 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import uuid4
 
+import custom_benchmark_rounds_api_support as rounds
 import pytest
 import sqlalchemy as sa
-import test_custom_benchmark_rounds_api as rounds
 import test_draft_gate_schema as gates
 import test_draft_review_submission as submissions
 import test_run_groups_drafts as drafts

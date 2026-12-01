@@ -10,9 +10,9 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
+from benchmark_facet_plans_support import _plan_nodes
+from dataset_reads_api_support import _member, _publication, _run, _score
 from sqlalchemy.ext.asyncio import AsyncSession
-from test_benchmark_facet_plans import _plan_nodes
-from test_dataset_reads_api import _member, _publication, _run, _score
 
 from ge_api.services.dataset_leaderboard import DatasetLeaderboard, dataset_leaderboard
 from ge_api.testing import drain_score_queue

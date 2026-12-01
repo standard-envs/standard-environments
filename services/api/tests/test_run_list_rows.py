@@ -17,12 +17,12 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from custom_benchmark_rounds_api_support import ADMIN, STRANGER, _benchmark, _group
+from custom_benchmark_rounds_api_support import _trial as _graded_trial
+from dataset_reads_api_support import _digest as _dataset_digest
+from dataset_reads_api_support import _publication
+from human_review_results_support import _save, _trial_of
 from sqlalchemy.dialects import postgresql
-from test_custom_benchmark_rounds_api import ADMIN, STRANGER, _benchmark, _group
-from test_custom_benchmark_rounds_api import _trial as _graded_trial
-from test_dataset_reads_api import _digest as _dataset_digest
-from test_dataset_reads_api import _publication
-from test_human_review_results import _save, _trial_of
 from test_human_reviews import OWNER, _cohort, _open
 from test_run_audience_keys import (
     LIVE_ONLY,

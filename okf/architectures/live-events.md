@@ -73,7 +73,6 @@ covers:
   - "infra/gcpbatch/relay_events.tf"
   - "services/api/tests/test_trial_stream_invalidation.py"
   - "services/api/tests/test_trial_stream_close.py"
-  - "services/api/tests/test_authorization_hint_triggers.py"
   - "services/api/src/ge_api/services/worker_wakes.py"
   - "services/api/migrations/versions/20261105_worker_user_wakes.py"
   - "services/api/migrations/versions/20261105_cli_listing_queue_wakes.py"
@@ -160,8 +159,6 @@ covers:
   - "scripts/polling_guard/parser/pnpm-workspace.yaml"
   - "scripts/probe_cli_self_update.py"
   - "mise.toml"
-  - "services/api/tests/test_benchmark_sharing_authoring_locks.py"
-  - "services/api/tests/test_human_review_open_serialization.py"
   - "services/api/tests/test_harbor_dataset_import.py"
   - "services/api/tests/test_task_qa_wakes.py"
   - "services/worker/tests/test_plugin_run_workflow.py"
@@ -1413,9 +1410,8 @@ The local-runner `_await_terminal` helpers in `packages/ge-core/tests/test_local
 50 ms despite `on_supervisor_exit`. Several concurrency tests also loop over an existing
 event and task state, including `services/api/tests/test_harbor_dataset_import.py`;
 plugin workflow tests inspect a fake's call list in a loop. PostgreSQL lock helpers still
-query `pg_stat_activity` every 10 ms. The `before_cursor_execute` hook in
-`services/api/tests/test_human_review_open_serialization.py` only shows that a statement
-reached the cursor; it does not prove lock contention. Keep
+query `pg_stat_activity` every 10 ms. A `before_cursor_execute` hook only shows that a
+statement reached the cursor; it does not prove lock contention. Keep
 an actual PostgreSQL lock-wait observation such as `wait_event_type = 'Lock'` as the
 contention proof.
 

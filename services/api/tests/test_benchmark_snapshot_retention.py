@@ -1,7 +1,7 @@
 """Snapshot retention is bounded across an owner's benchmark revisions."""
 
 import pytest
-from test_custom_benchmark_rounds_api import _benchmark, _digest
+from custom_benchmark_rounds_api_support import _benchmark, _digest
 
 from ge_api import custom_benchmark_limits
 from ge_api.db.tables import BenchmarkMembershipSnapshot
@@ -41,8 +41,8 @@ async def test_concurrent_revisions_share_atomic_owner_quota(
     """Two concurrent revisions cannot both consume the owner's final slot."""
     import asyncio
 
+    from custom_benchmark_rounds_api_support import OWNER
     from sqlalchemy.ext.asyncio import async_sessionmaker
-    from test_custom_benchmark_rounds_api import OWNER
 
     from ge_api.db.tables import User
     from ge_core.ports.identity import Role
@@ -79,7 +79,7 @@ async def test_concurrent_revisions_share_atomic_owner_quota(
 
 async def test_uncompressed_bytes_accumulate_per_owner(session, users, monkeypatch):
     """Two individually affordable revisions exceed one owner's combined byte cap."""
-    from test_custom_benchmark_rounds_api import STRANGER
+    from custom_benchmark_rounds_api_support import STRANGER
 
     benchmark, tasks = await _benchmark(session, 1)
     members = {str(tasks[0].task_id): tasks[0].digest}

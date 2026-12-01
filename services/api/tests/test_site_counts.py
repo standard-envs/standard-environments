@@ -13,9 +13,9 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 import sqlalchemy as sa
+from dataset_reads_api_support import _digest, _member, _publication
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, async_sessionmaker
 from test_benchmark_facets import _without_apps
-from test_dataset_reads_api import _digest, _member, _publication
 
 import ge_api.services.site_counts as site_counts_service
 from ge_api.db.tables import BenchmarkFacetPair as Pair

@@ -778,7 +778,7 @@ async def test_comparison_stages_exact_source_reports_and_rechecks_access(
     """Synthesis reads immutable reports under the launcher's permissions."""
     from uuid import uuid4
 
-    from test_analyses_api import OWNER, STRANGER, _custom_run_group
+    from analyses_api_support import OWNER, STRANGER, _custom_run_group
 
     from ge_api.db.tables import Analysis
     from ge_api.plugin_inputs import comparison_inputs
@@ -904,8 +904,8 @@ async def test_previous_recommendations_reach_published_skill_input(
     from unittest.mock import AsyncMock
     from uuid import uuid4
 
+    from analyses_api_support import OWNER, _custom_run_group
     from sqlalchemy.ext.asyncio import async_sessionmaker
-    from test_analyses_api import OWNER, _custom_run_group
 
     from ge_api import plugin_inputs
     from ge_api.db.tables import Analysis
@@ -1332,8 +1332,8 @@ async def test_a_stage_publishes_the_list_and_no_raw_run_file(
     from unittest.mock import AsyncMock
     from uuid import uuid4
 
+    from analyses_api_support import OWNER, _custom_run_group
     from sqlalchemy.ext.asyncio import async_sessionmaker
-    from test_analyses_api import OWNER, _custom_run_group
     from test_trial_artifacts_api import LEAKED
 
     from ge_api import plugin_inputs

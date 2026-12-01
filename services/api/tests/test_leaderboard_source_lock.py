@@ -2,10 +2,10 @@
 
 import pytest
 import sqlalchemy as sa
+from custom_benchmark_rounds_api_support import OWNER, _benchmark, _slot_revision
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_custom_benchmark_leaderboard import _launch
-from test_custom_benchmark_rounds_api import OWNER, _benchmark, _slot_revision
 
 from ge_api.db.tables import RunGroupTaskRevision, TaskDraft, User
 from ge_api.schemas import BenchmarkLeaderboardSettingsWrite

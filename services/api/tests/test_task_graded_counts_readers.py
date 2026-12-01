@@ -7,8 +7,8 @@ from typing import Any
 
 import pytest
 import sqlalchemy as sa
+from custom_benchmark_rounds_api_support import _group
 from sqlalchemy.ext.asyncio import AsyncSession
-from test_custom_benchmark_rounds_api import _group
 from test_run_audience_keys import STATES, VIEWERS, _grant_state
 from test_run_list_rows import _asked, _parity_corpus, _stored
 from test_runs_surface import (

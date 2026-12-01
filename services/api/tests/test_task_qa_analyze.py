@@ -6,14 +6,14 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from analyses_api_support import _job
+from custom_benchmark_rounds_api_support import OWNER, _trial
 from fastapi import HTTPException
 from leaderboard_groups_support import (
     comparison_document,
     seed_comparison_evidence,
     store_groups,
 )
-from test_analyses_api import _job
-from test_custom_benchmark_rounds_api import OWNER, _trial
 from test_leaderboard_groups import _save, _settings
 from test_leaderboard_model_lifetime import _setup
 from test_task_qa_api import qa as qa  # noqa: F401 -- fixture
@@ -362,8 +362,8 @@ async def test_small_handoff_skips_unrelated_usage(
     client, session, users, request, comparison
 ):
     """An off-page row resolves without the receipt reads for 59 sibling models."""
+    from custom_benchmark_rounds_api_support import _benchmark
     from test_custom_benchmark_leaderboard import _launch
-    from test_custom_benchmark_rounds_api import _benchmark
 
     benchmark, tasks = await _benchmark(session, 1)
     run = await _launch(session, benchmark, tasks, tasks)

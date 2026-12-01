@@ -7,8 +7,8 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import sqlalchemy as sa
-from test_analyze_board import _scored
-from test_custom_benchmark_rounds_api import FINISHED, OWNER, _trial
+from analyze_board_support import _scored
+from custom_benchmark_rounds_api_support import FINISHED, OWNER, _trial
 
 from ge_api.db.tables import (
     JobSubmission,

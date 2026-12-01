@@ -15,8 +15,14 @@ import httpx
 import pytest
 import sqlalchemy as sa
 from alembic import command
+from fork_origin_support import (
+    ADMIN,
+    FORKER,
+    NEW_BENCHMARK,
+    OWNER,
+    _fork_into_benchmark,
+)
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from test_fork_origin import ADMIN, FORKER, NEW_BENCHMARK, OWNER, _fork_into_benchmark
 from test_fork_update import _behind, _edit, _save, _update
 from test_migrations import _alembic_config
 from test_run_groups_api_regrade import _fail, _keep_trial

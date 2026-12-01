@@ -10,9 +10,9 @@ from uuid import uuid4
 
 import sqlalchemy as sa
 from alembic import command
+from analyses_api_support import _custom_run_group
+from custom_benchmark_rounds_api_support import OWNER, _benchmark, _group
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from test_analyses_api import _custom_run_group
-from test_custom_benchmark_rounds_api import OWNER, _benchmark, _group
 from test_live_changes import _heard, _job, _registry, _sent, _shadow, _subjects
 from test_migrations import _alembic_config
 

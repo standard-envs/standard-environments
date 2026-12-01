@@ -4,16 +4,16 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from leaderboard_groups_support import seed_comparison_evidence
-from sqlalchemy.dialects.postgresql import asyncpg
-from test_custom_benchmark_leaderboard import _launch
-from test_custom_benchmark_rounds_api import (
+from custom_benchmark_rounds_api_support import (
     OWNER,
     STRANGER,
     _benchmark,
     _digest,
     _trial,
 )
+from leaderboard_groups_support import seed_comparison_evidence
+from sqlalchemy.dialects.postgresql import asyncpg
+from test_custom_benchmark_leaderboard import _launch
 from test_leaderboard_model_groups import _body, _group, _settings, _url
 
 from ge_api.db.tables import Task

@@ -4,7 +4,7 @@ import hashlib
 from uuid import UUID
 
 import pytest
-from test_custom_benchmark_rounds_api import OWNER, STRANGER
+from custom_benchmark_rounds_api_support import OWNER, STRANGER
 from test_private_versions import _fork
 
 from ge_api.db.tables import Task

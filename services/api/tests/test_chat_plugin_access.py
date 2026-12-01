@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from test_analyses_api import OWNER
+from analyses_api_support import OWNER
 from test_plugin_runs_api import ADMIN, CODEX_PICK, DEV, LAB, _credential
 from test_task_qa_api import chat as chat  # noqa: F401 -- fixture
 from test_task_qa_api import qa as qa  # noqa: F401 -- fixture
@@ -212,7 +212,7 @@ async def test_a_users_run_choices_are_the_runs_they_may_attach(
 ) -> None:
     """The run picker lists a user's own runs on their task and leaves out someone
     else's, which saving the selection would refuse."""
-    from test_analyses_api import _job
+    from analyses_api_support import _job
 
     task_id = UUID(qa[1]["task_ids"][0])
     await session.execute(

@@ -8,14 +8,14 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from test_analyses_api import (  # noqa: F401 (fixture)
+from analyses_api_support import (  # noqa: F401 (fixture)
     GZIP,
     OWNER,
     STRANGER,
     _job,
     public_metric_reports,
 )
-from test_dataset_reads_api import two_publications  # noqa: F401 (fixture)
+from dataset_reads_api_support import two_publications  # noqa: F401 (fixture)
 from test_plugin_results import REPORT, _filed
 from test_sync_reads import _token, sync_enabled  # noqa: F401 (fixture)
 

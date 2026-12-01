@@ -5,8 +5,8 @@ from __future__ import annotations
 
 import logging
 
+from campaigns_convert_api_support import _convert_library
 from test_campaigns_api import _cells
-from test_campaigns_convert_api import _convert_library
 
 from ge_api.services.campaign_reconcile import reconcile_campaigns
 

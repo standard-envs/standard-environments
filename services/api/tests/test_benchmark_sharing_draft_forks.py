@@ -5,8 +5,8 @@ from contextlib import suppress
 
 import pytest
 import sqlalchemy as sa
+from benchmark_sharing_authoring_locks_support import _change, _seed, _wait_locked
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_benchmark_sharing_authoring_locks import _change, _seed, _wait_locked
 from test_benchmark_sharing_forks import _shared_parent
 from test_forks_api import FORKER, STRANGER
 

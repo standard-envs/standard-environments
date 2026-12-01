@@ -4,9 +4,9 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from custom_benchmark_rounds_api_support import ADMIN, OWNER
 from leaderboard_groups_support import seed_comparison_evidence
 from test_analyze_board_public import _dataset, _round
-from test_custom_benchmark_rounds_api import ADMIN, OWNER
 from test_leaderboard_model_groups import _body, _group, _settings, _url
 
 from ge_api.db.tables import LeaderboardModelGroup, LeaderboardModelSettings

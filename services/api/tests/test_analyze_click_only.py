@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
-from test_analyze_board import _scored
+from analyze_board_support import _scored
+from custom_benchmark_rounds_api_support import ADMIN, OWNER
 from test_analyze_board_public import _dataset, _group
-from test_custom_benchmark_rounds_api import ADMIN, OWNER
 from test_run_ends import _saved_group
 
 from ge_api.testing import as_user, drain_score_queue

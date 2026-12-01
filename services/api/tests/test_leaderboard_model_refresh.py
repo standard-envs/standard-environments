@@ -5,8 +5,8 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from test_analyze_board import _scored
-from test_custom_benchmark_rounds_api import OWNER, STRANGER, _benchmark
+from analyze_board_support import _scored
+from custom_benchmark_rounds_api_support import OWNER, STRANGER, _benchmark
 
 from ge_api.db.tables import (
     Trial,
@@ -245,8 +245,8 @@ async def test_task_policy_commit_invalidates_model_metadata_and_live_scope(
     client, session, users, monkeypatch, audience, source, selection
 ):
     """Task policy commits signal model views through the existing score queue."""
+    from custom_benchmark_rounds_api_support import ADMIN
     from test_analyze_board_public import _dataset, _round
-    from test_custom_benchmark_rounds_api import ADMIN
     from test_leaderboard_model_groups import _body, _group, _url
     from test_leaderboard_model_groups import _settings as api_settings
 
@@ -271,7 +271,7 @@ async def test_task_policy_commit_invalidates_model_metadata_and_live_scope(
         )
         await _round(session, tasks, rewards=(0.75,) * len(tasks))
         if audience == "custom" and source == "shared":
-            from test_dataset_groups import _own_round
+            from dataset_groups_support import _own_round
 
             await _own_round(session, owner_id, tasks, OWNER)
         url = f"/datasets/{owner_id}/leaderboard/model-groups"
@@ -488,8 +488,8 @@ async def test_dataset_event_marks_the_public_page_and_asks_for_its_rebuild(
     session, users
 ):
     """The dataset board event prepares the public page again through the workflow."""
+    from custom_benchmark_rounds_api_support import ADMIN
     from test_analyze_board_public import _dataset, _round
-    from test_custom_benchmark_rounds_api import ADMIN
     from test_leaderboard_model_consistency import _save
 
     dataset, tasks, _ = await _dataset(session, tasks=1)

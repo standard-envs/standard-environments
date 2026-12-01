@@ -8,10 +8,16 @@ from datetime import UTC, datetime
 
 import pytest
 import sqlalchemy as sa
+from custom_benchmark_rounds_api_support import (
+    OWNER,
+    STRANGER,
+    _benchmark,
+    _group,
+    _trial,
+)
+from group_void_rerun_support import _replace_slot, _slots
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import aliased
-from test_custom_benchmark_rounds_api import OWNER, STRANGER, _benchmark, _group, _trial
-from test_group_void_rerun import _replace_slot, _slots
 
 from ge_api.db.tables import (
     CustomBenchmark,

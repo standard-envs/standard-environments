@@ -13,17 +13,16 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 import sqlalchemy as sa
-from harbor_dataset_test_support import LockRecorder
-from harbor_dataset_test_support import lock_recorder as lock_recorder
-from test_benchmark_delete_push_lock_order import (
+from benchmark_delete_push_lock_order_support import (
     SetupStop,
     _backend,
-    _some_lock_waits,
     no_files,  # noqa: F401  (autouse: keeps the run purge off real files)
 )
-from test_campaign_follow_asks import _committed
+from campaign_follow_asks_support import _committed
+from custom_benchmark_rounds_api_support import ADMIN, OWNER, _group, _trial
+from harbor_dataset_test_support import LockRecorder
+from harbor_dataset_test_support import lock_recorder as lock_recorder
 from test_corpus_ingest import fake_resolver, write_build_context, write_dataset
-from test_custom_benchmark_rounds_api import ADMIN, OWNER, _group, _trial
 from test_transaction_lock_order import _deadlocks
 
 from ge_api import cli
@@ -42,6 +41,7 @@ from ge_api.services.images import record_image
 from ge_api.services.ingest import DatasetIngestReport, ingest_dataset
 from ge_api.services.orgs import lock_orgs
 from ge_api.testing import as_user, write_bundle
+from ge_api.testing import some_lock_waits as _some_lock_waits
 from ge_core.ports.identity import Principal, Role
 
 _ACTOR: ContextVar[str | None] = ContextVar("ingest_delete_actor", default=None)

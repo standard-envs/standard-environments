@@ -7,10 +7,10 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
-from test_analyze_board import _boards, _scored
+from analyze_board_support import _boards, _scored
+from custom_benchmark_rounds_api_support import ADMIN, OWNER, STRANGER
+from dataset_reads_api_support import READER
 from test_analyze_board_public import _board, _dataset, _group, _round
-from test_custom_benchmark_rounds_api import ADMIN, OWNER, STRANGER
-from test_dataset_reads_api import READER
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
 from ge_api.db.tables import (

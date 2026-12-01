@@ -9,9 +9,9 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from benchmark_sharing_authoring_locks_support import _wait_locked
 from run_group_summary_support import _migration
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from test_benchmark_sharing_authoring_locks import _wait_locked
 
 from ge_api.db.tables import Task, TaskKey, TaskRunReturn, TaskShare, User
 from ge_api.db.tables.custom_benchmarks import (

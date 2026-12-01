@@ -9,6 +9,13 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from asyncpg.exceptions import DeadlockDetectedError
+from custom_benchmark_rounds_api_support import (
+    OWNER,
+    _benchmark,
+    _group,
+    _replaced_slot,
+    _trial,
+)
 from run_groups_api_support import USER, _request
 from run_groups_api_support import _benchmark as _route_benchmark
 from sqlalchemy.dialects import postgresql
@@ -16,13 +23,6 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_attempt_outcome_ingest import _trial_result
-from test_custom_benchmark_rounds_api import (
-    OWNER,
-    _benchmark,
-    _group,
-    _replaced_slot,
-    _trial,
-)
 
 from ge_api.db.tables import (
     Job,

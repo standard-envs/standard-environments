@@ -7,14 +7,14 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
+from analyze_board_support import _copied, _metric_rows, _rebuilt, _scored
+from analyze_judge_row_lock_order_support import _scene
+from custom_benchmark_delete_api_support import _confirm, _preview, _seeded
+from custom_benchmark_rounds_api_support import ADMIN, OWNER, STRANGER
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from test_analyze_board import _copied, _metric_rows, _rebuilt, _scored
 from test_analyze_board_marks import _statements
 from test_analyze_board_public import _board, _dataset, _group, _round
-from test_analyze_judge_row_lock_order import _scene
-from test_custom_benchmark_delete_api import _confirm, _preview, _seeded
-from test_custom_benchmark_rounds_api import ADMIN, OWNER, STRANGER
 from test_leaderboard_model_lifetime import _setup
 from test_transaction_lock_order import _waits_on_a_lock
 

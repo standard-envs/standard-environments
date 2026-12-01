@@ -1,8 +1,8 @@
 """A task share that decides whether a custom dataset group is available to its creator
 reaches the group's stored board."""
 
+from dataset_reads_api_support import CURATOR, READER
 from test_analyze_board_public import _dataset, _group, _page, _round
-from test_dataset_reads_api import CURATOR, READER
 
 from ge_api.testing import as_user, drain_score_queue
 from ge_core.models.task import TaskVisibility

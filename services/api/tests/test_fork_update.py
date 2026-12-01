@@ -8,9 +8,15 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
+from fork_origin_support import (
+    ADMIN,
+    FORKER,
+    NEW_BENCHMARK,
+    OWNER,
+    _fork_into_benchmark,
+)
 from skill2env_support import accepted_parent
 from taxonomy_support import label_task, task_labels
-from test_fork_origin import ADMIN, FORKER, NEW_BENCHMARK, OWNER, _fork_into_benchmark
 from test_run_groups_api_regrade import _fail, _keep_trial
 
 from ge_api.db.tables import (

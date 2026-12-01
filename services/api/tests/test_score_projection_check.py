@@ -5,9 +5,9 @@ from contextlib import asynccontextmanager
 
 import pytest
 import sqlalchemy as sa
+from custom_benchmark_rounds_api_support import _benchmark, _group, _trial
 from harbor_dataset_test_support import session_scope_for
 from sqlalchemy.ext.asyncio import AsyncSession
-from test_custom_benchmark_rounds_api import _benchmark, _group, _trial
 from test_score_projection import _commit
 
 from ge_api import cli as api_cli

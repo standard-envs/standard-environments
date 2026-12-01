@@ -10,13 +10,13 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
+from analyze_board_support import _metric_rows, _scored
+from custom_benchmark_rounds_api_support import OWNER
+from dataset_groups_support import _definition
+from dataset_reads_api_support import CURATOR
 from leaderboard_groups_support import comparison_document
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_analyze_board import _metric_rows, _scored
 from test_analyze_board_public import _dataset, _round
-from test_custom_benchmark_rounds_api import OWNER
-from test_dataset_groups import _definition
-from test_dataset_reads_api import CURATOR
 from test_rebuild_holds_no_lock import _users
 
 from ge_api.db.session import SESSION_AUTOFLUSH

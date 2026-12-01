@@ -8,9 +8,9 @@ from pathlib import Path
 import asyncpg
 import pytest
 import sqlalchemy as sa
+from dataset_reads_api_support import _classify, _member, _publication
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.sql import visitors
-from test_dataset_reads_api import _classify, _member, _publication
 from test_task_catalog_search import _admit, _catalog, community, describe
 
 from ge_api.db.tables import CatalogSearchIndexVersion, Task

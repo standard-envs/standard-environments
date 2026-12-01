@@ -4,8 +4,8 @@ from datetime import UTC, datetime
 
 import pytest
 import sqlalchemy as sa
+from custom_benchmark_rounds_api_support import OWNER, _benchmark, _group, _trial
 from skill2env_support import add_generation
-from test_custom_benchmark_rounds_api import OWNER, _benchmark, _group, _trial
 
 from ge_api.db.tables import JobSubmission, RunGroup, Skill2EnvTaskOrigin, Task, Trial
 from ge_api.schemas import RunAdmission

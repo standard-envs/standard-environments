@@ -469,7 +469,7 @@ async def test_group_missing_metadata_cannot_skip_missing_source_bundle(
 async def test_org_source_readiness_keeps_only_current_or_pinned_accepted_versions(
     session, users, bundle_storage, tmp_path, monkeypatch, scope
 ):
-    from test_dataset_reads_api import _publication
+    from dataset_reads_api_support import _publication
 
     from ge_api.db.tables.canonical_datasets import CanonicalDatasetTask
     from ge_api.services import dataset_images as di

@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 import sqlalchemy as sa
+from custom_benchmark_rounds_api_support import ADMIN, OWNER, _benchmark
 from fastapi import HTTPException
 from leaderboard_groups_support import comparison_document, seed_comparison_evidence
 from sqlalchemy.exc import DBAPIError
@@ -18,7 +19,6 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 from sqlalchemy.pool import NullPool
-from test_custom_benchmark_rounds_api import ADMIN, OWNER, _benchmark
 from test_leaderboard_model_consistency import _save as _save_setup
 from test_leaderboard_model_membership import _dataset
 

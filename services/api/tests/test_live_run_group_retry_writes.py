@@ -11,11 +11,11 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from custom_benchmark_rounds_api_support import OWNER, _benchmark, _digest, _group
 from run_groups_api_support import _benchmark as _library
 from sqlalchemy.dialects.postgresql.dml import Insert, OnConflictDoUpdate
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from statement_columns import raising_unplaced, statement_columns
-from test_custom_benchmark_rounds_api import OWNER, _benchmark, _digest, _group
 from test_live_changes import _heard, _sent
 from test_live_run_group_retry import RETRY_PLACES, RETRY_READ
 

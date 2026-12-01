@@ -3,9 +3,9 @@
 from datetime import UTC, datetime
 
 import pytest
+from custom_benchmark_rounds_api_support import ADMIN, STRANGER, _benchmark, _group
+from group_void_rerun_support import _shared_job
 from run_groups_api_support import USER
-from test_custom_benchmark_rounds_api import ADMIN, STRANGER, _benchmark, _group
-from test_group_void_rerun import _shared_job
 from test_sync_reads import _token, sync_enabled  # noqa: F401 (fixture)
 
 from ge_api.db.tables import RunGroupSummary

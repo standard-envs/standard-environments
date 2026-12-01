@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 import test_z_harbor_dataset_concurrency as concurrency
+from dataset_reads_api_support import CURATOR, _member, _publication
 from run_groups_api_support import (
     USER,
     _children,
@@ -21,7 +22,6 @@ from run_groups_api_support import (
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from test_dataset_reads_api import CURATOR, _member, _publication
 from test_jobs_api import _with_anthropic_byok, _with_gateway_registry
 from test_platform_catalogs import _catalog, _Gateway
 from test_round_completion_api import OTHER, _own_api_key

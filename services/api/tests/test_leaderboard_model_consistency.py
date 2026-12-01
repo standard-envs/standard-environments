@@ -3,9 +3,15 @@
 from uuid import uuid4
 
 import pytest
+from custom_benchmark_rounds_api_support import (
+    ADMIN,
+    OWNER,
+    STRANGER,
+    _benchmark,
+    _group,
+)
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_analyze_board_public import _dataset
-from test_custom_benchmark_rounds_api import ADMIN, OWNER, STRANGER, _benchmark, _group
 from test_leaderboard_model_refresh import _current, _settings
 
 from ge_api.db.tables import User

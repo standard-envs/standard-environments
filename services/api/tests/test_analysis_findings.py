@@ -12,8 +12,8 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from test_analyses_api import OWNER, _custom_run_group, _job
-from test_custom_benchmark_rounds_api import _benchmark, _group, _trial
+from analyses_api_support import OWNER, _custom_run_group, _job
+from custom_benchmark_rounds_api_support import _benchmark, _group, _trial
 from test_plugin_results import _stored
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, IssueState

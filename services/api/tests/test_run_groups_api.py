@@ -2795,9 +2795,9 @@ async def test_group_control_commits_while_the_worker_holds_its_job(
     isolated_engine, action
 ) -> None:
     """A writer holding a Batch job row cannot block a group control commit."""
+    from analyze_hold_pause_cancel_support import OWNER, _job, _launch, _submitter
+    from custom_benchmark_rounds_api_support import _benchmark as comparison_benchmark
     from sqlalchemy.ext.asyncio import async_sessionmaker
-    from test_analyze_hold_pause_cancel import OWNER, _job, _launch, _submitter
-    from test_custom_benchmark_rounds_api import _benchmark as comparison_benchmark
 
     from ge_api.db.tables import User
     from ge_core.ports.identity import Role

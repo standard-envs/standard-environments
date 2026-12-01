@@ -8,9 +8,8 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_benchmark_sharing_authoring_locks import _wait_locked
-from test_custom_benchmark_rounds_api import (
+from benchmark_sharing_authoring_locks_support import _wait_locked
+from custom_benchmark_rounds_api_support import (
     ADMIN,
     OWNER,
     _benchmark,
@@ -18,7 +17,8 @@ from test_custom_benchmark_rounds_api import (
     _group,
     _trial,
 )
-from test_drain_timing import _drain_lines, _fields
+from drain_timing_support import _drain_lines, _fields
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import (
     CustomBenchmark,

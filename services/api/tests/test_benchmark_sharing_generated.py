@@ -2,8 +2,14 @@
 
 import pytest
 import sqlalchemy as sa
+from custom_benchmark_rounds_api_support import (
+    OWNER,
+    STRANGER,
+    _benchmark,
+    _group,
+    _trial,
+)
 from skill2env_support import stamp_historical_unapproved_tasks
-from test_custom_benchmark_rounds_api import OWNER, STRANGER, _benchmark, _group, _trial
 
 from ge_api.db.tables import (
     Skill2EnvGeneration,

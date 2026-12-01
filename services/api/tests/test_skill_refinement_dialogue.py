@@ -524,7 +524,7 @@ async def test_discussion_coverage_counts_bytes_beyond_the_turn_cap(
 
 async def scoped_discussion_candidate(client, session, refinement):
     """Prepare a packet with an older answer after switching to a healthy job scope."""
-    from test_analyses_api import _job
+    from analyses_api_support import _job
 
     from ge_api.db.tables import JobSubmission
     from ge_api.task_qa_schemas import QaContext

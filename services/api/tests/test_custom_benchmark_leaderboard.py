@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from test_custom_benchmark_rounds_api import (
+from custom_benchmark_rounds_api_support import (
     ADMIN,
     FINISHED,
     OWNER,

@@ -1,7 +1,7 @@
 """Retries and regrades outside launch membership reach the prepared model page."""
 
 import pytest
-from test_custom_benchmark_rounds_api import ADMIN
+from custom_benchmark_rounds_api_support import ADMIN
 from test_leaderboard_model_consistency import _save
 
 from ge_api.db.tables import Trial
@@ -55,9 +55,9 @@ async def test_retry_and_regrade_invalidate_prepared_model_evidence(
     """A replacement outside launch membership refreshes its retained root sample."""
     from datetime import timedelta
 
+    from custom_benchmark_rounds_api_support import FINISHED, _benchmark, _trial
     from leaderboard_groups_support import page_with_evidence
     from test_custom_benchmark_leaderboard import _launch
-    from test_custom_benchmark_rounds_api import FINISHED, _benchmark, _trial
     from test_leaderboard_model_refresh import _settings
 
     from ge_api.testing import drain_score_queue, stored_setup, worker_sessions

@@ -42,9 +42,6 @@ covers:
   - "web/src/components/campaign-board/running-now.tsx"
   - "web/src/components/campaign-board/scoreboard.tsx"
   - "web/src/components/campaign-board/run-now-toggle.tsx"
-  - "services/api/tests/test_campaigns_convert_api.py"
-  - "services/api/tests/test_campaign_expiry.py"
-  - "services/api/tests/test_campaign_outside_scores.py"
 ---
 
 # Campaigns: a public benchmark run by a team

@@ -10,6 +10,17 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from custom_benchmark_rounds_api_support import (
+    STRANGER,
+    _slot_revision,
+)
+from group_void_rerun_support import (
+    _RECORD_DIGEST,
+    _RECORD_DOCUMENT,
+    _api_trial,
+    _group_with_voids,
+    _rerun,
+)
 from run_group_summary_support import (
     ASK_COLUMN_CHANGES,
     VISIBILITY_MIGRATION,
@@ -19,17 +30,6 @@ from run_group_summary_support import (
 )
 from run_groups_api_support import USER, _benchmark, _request
 from statement_columns import statement_columns
-from test_custom_benchmark_rounds_api import (
-    STRANGER,
-    _slot_revision,
-)
-from test_group_void_rerun import (
-    _RECORD_DIGEST,
-    _RECORD_DOCUMENT,
-    _api_trial,
-    _group_with_voids,
-    _rerun,
-)
 
 from ge_api.db.tables import (
     GcpZoneStockout,

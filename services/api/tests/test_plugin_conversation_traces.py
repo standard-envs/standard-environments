@@ -9,7 +9,7 @@ import zipfile
 from uuid import uuid4
 
 import pytest
-from test_analyses_api import OWNER
+from analyses_api_support import OWNER
 from test_chat_plugin_access import CHAT, _launch, _own_pick, _start
 from test_plugin_runs_api import ADMIN
 from test_task_qa_api import chat as chat  # noqa: F401 -- fixture

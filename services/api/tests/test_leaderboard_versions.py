@@ -11,8 +11,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession
-from test_dataset_reads_api import (
+from dataset_reads_api_support import (
     READER,
     _digest,
     _publication,
@@ -20,6 +19,7 @@ from test_dataset_reads_api import (
     _score,
     two_publications,  # noqa: F401  (fixture)
 )
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
     CLI_TASK_RUN,

@@ -2,8 +2,8 @@
 
 import pytest
 import sqlalchemy as sa
-from test_custom_benchmark_rounds_api import OWNER, STRANGER, _benchmark, _group
-from test_group_void_rerun import _shared_job
+from custom_benchmark_rounds_api_support import OWNER, STRANGER, _benchmark, _group
+from group_void_rerun_support import _shared_job
 
 from ge_api.db.tables import Trial
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare

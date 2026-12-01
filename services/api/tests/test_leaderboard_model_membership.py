@@ -4,8 +4,8 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from test_custom_benchmark_rounds_api import ADMIN, OWNER
-from test_dataset_reads_api import _member, _publication
+from custom_benchmark_rounds_api_support import ADMIN, OWNER
+from dataset_reads_api_support import _member, _publication
 from test_leaderboard_model_consistency import _save
 
 from ge_api.db.tables import CanonicalDatasetTask, Dataset

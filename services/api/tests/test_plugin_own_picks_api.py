@@ -9,8 +9,8 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from analyses_api_support import OWNER, _custom_run_group
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_analyses_api import OWNER, _custom_run_group
 from test_plugin_runs_api import (
     ADMIN,
     CODEX_PICK,

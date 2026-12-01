@@ -9,7 +9,7 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from test_fork_origin import ADMIN, FORKER, _fork_into_benchmark
+from fork_origin_support import ADMIN, FORKER, _fork_into_benchmark
 from test_fork_update import (
     DOCKERFILE,
     FIXED_DOCKERFILE,

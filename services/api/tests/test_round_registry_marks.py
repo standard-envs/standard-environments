@@ -11,6 +11,15 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
+from dataset_reads_api_support import (
+    _complete_round,
+    _digest,
+    _member,
+    _publication,
+    _run,
+    _score,
+    two_publications,  # noqa: F401  (fixture)
+)
 from harbor_dataset_test_support import (
     CanonicalFixture,
     dataset_id_for,
@@ -23,15 +32,6 @@ from harbor_dataset_test_support import (
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Session
-from test_dataset_reads_api import (
-    _complete_round,
-    _digest,
-    _member,
-    _publication,
-    _run,
-    _score,
-    two_publications,  # noqa: F401  (fixture)
-)
 from test_leaderboard_versions import (
     _complete_round as _complete_tasks,
 )

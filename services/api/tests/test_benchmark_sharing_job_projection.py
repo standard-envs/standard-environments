@@ -2,7 +2,13 @@
 
 import pytest
 import sqlalchemy as sa
-from test_custom_benchmark_rounds_api import OWNER, STRANGER, _benchmark, _group, _trial
+from custom_benchmark_rounds_api_support import (
+    OWNER,
+    STRANGER,
+    _benchmark,
+    _group,
+    _trial,
+)
 
 from ge_api.db.tables import JobEnv, JobGatewayRoute
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare

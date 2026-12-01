@@ -865,7 +865,7 @@ async def _definition(session, catalog_dataset_id: str, root: str) -> None:
 
 async def _imported(session, catalog_dataset_id: str, org: str, seed: str) -> None:
     """One stored task of *org*, imported through *catalog_dataset_id*'s publication."""
-    from test_dataset_reads_api import _member, _publication
+    from dataset_reads_api_support import _member, _publication
 
     from ge_api.db.tables.canonical_datasets import CanonicalDatasetTask
     from ge_core.models.review import ReviewState

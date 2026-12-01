@@ -12,10 +12,10 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from analyze_board_support import _boards, _scored
+from custom_benchmark_rounds_api_support import FINISHED, OWNER, _benchmark, _trial
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_analyze_board import _boards, _scored
-from test_custom_benchmark_rounds_api import FINISHED, OWNER, _benchmark, _trial
 from test_run_ends import _slot
 
 from ge_api.db import background

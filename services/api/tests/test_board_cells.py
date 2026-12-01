@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
-from test_analyze_board import REWARDS, SAMPLED, _boards, _rebuilt, _scored
-from test_custom_benchmark_rounds_api import FINISHED, _trial
+from analyze_board_support import REWARDS, SAMPLED, _boards, _rebuilt, _scored
+from custom_benchmark_rounds_api_support import FINISHED, _trial
 from test_run_ends import _slot
 
 from ge_api.db.tables import (
@@ -295,7 +295,7 @@ async def test_a_scoring_commit_in_a_going_run_marks_the_board_with_its_digests(
 async def test_a_trial_moved_to_another_digest_marks_both_digests(session, users):
     """A re-keyed trial (the worker start's `rekey_recent_trials`) leaves its old
     configuration: the mark names the digest it left as well as its new one."""
-    from test_custom_benchmark_rounds_api import _digest as rekeyed
+    from custom_benchmark_rounds_api_support import _digest as rekeyed
 
     from ge_api.db.tables import Trial
 
@@ -362,8 +362,8 @@ async def test_a_model_board_stores_one_row_per_group_and_holds_them_in_a_run(
     still going changes none of them."""
     from uuid import uuid4
 
-    from test_analyze_board import THREE
-    from test_custom_benchmark_rounds_api import OWNER
+    from analyze_board_support import THREE
+    from custom_benchmark_rounds_api_support import OWNER
 
     from ge_api.leaderboard_model_schemas import (
         LeaderboardModelGroupDefinition,
@@ -433,8 +433,8 @@ async def test_a_model_board_stores_one_row_per_group_and_holds_them_in_a_run(
 async def test_a_going_run_builds_no_setup_until_it_ends(session, users, monkeypatch):
     """A model setup is not rebuilt for a job of a run still going, whether or not its
     saved tasks hold the job's family; the run's end rebuilds it once."""
-    from test_analyze_board import THREE
-    from test_custom_benchmark_rounds_api import OWNER
+    from analyze_board_support import THREE
+    from custom_benchmark_rounds_api_support import OWNER
 
     from ge_api.leaderboard_model_schemas import LeaderboardModelSettingsWrite
     from ge_api.services import leaderboard_model_groups as groups
@@ -487,8 +487,8 @@ async def _one_group_board(session):
     """A model board with one saved group, model-a across two harness versions."""
     from uuid import uuid4
 
-    from test_analyze_board import THREE
-    from test_custom_benchmark_rounds_api import OWNER
+    from analyze_board_support import THREE
+    from custom_benchmark_rounds_api_support import OWNER
 
     from ge_api.leaderboard_model_schemas import (
         LeaderboardModelGroupDefinition,
@@ -535,7 +535,7 @@ async def test_a_group_losing_its_only_sample_at_one_digest_keeps_its_others(
 ):
     """A model group holds several digests; when the one sample at a changed digest
     stops counting, the pass rebuilds the group from its samples at the others."""
-    from test_custom_benchmark_rounds_api import _digest
+    from custom_benchmark_rounds_api_support import _digest
 
     from ge_api.db.tables import ScoreRefreshQueue, Trial, TrialReward
     from ge_api.testing import stored_setup

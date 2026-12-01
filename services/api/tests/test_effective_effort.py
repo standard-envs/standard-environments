@@ -8,11 +8,11 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from test_analyze_board import _boards
+from analyze_board_support import _boards
+from custom_benchmark_rounds_api_support import FINISHED, OWNER, _benchmark, _trial
 from test_attempt_outcome_backfill_replacements import _batch_job
 from test_attempt_outcome_ingest import _trial_result
 from test_custom_benchmark_leaderboard import _launch, _read
-from test_custom_benchmark_rounds_api import FINISHED, OWNER, _benchmark, _trial
 from test_leaderboard_model_groups import _body, _group, _settings, _setup_row, _url
 from test_payload_key_writers import SUMMARY as RETAINED
 

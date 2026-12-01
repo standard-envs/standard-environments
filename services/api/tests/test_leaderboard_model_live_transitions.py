@@ -5,8 +5,14 @@ from datetime import UTC, datetime
 import httpx
 import pytest
 import sqlalchemy as sa
+from custom_benchmark_rounds_api_support import (
+    OWNER,
+    STRANGER,
+    _benchmark,
+    _group,
+    _trial,
+)
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_custom_benchmark_rounds_api import OWNER, STRANGER, _benchmark, _group, _trial
 from test_leaderboard_model_reader_scope import _app
 from test_leaderboard_model_refresh import _settings
 

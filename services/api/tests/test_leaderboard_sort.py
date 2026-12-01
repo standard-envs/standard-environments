@@ -5,9 +5,9 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
+from custom_benchmark_rounds_api_support import _benchmark, _trial
 from leaderboard_groups_support import comparison_document as saved_group
 from test_custom_benchmark_leaderboard import _launch, _read
-from test_custom_benchmark_rounds_api import _benchmark, _trial
 from test_leaderboard_groups import _save, _settings
 
 from ge_api.schemas import BenchmarkLeaderboardRow

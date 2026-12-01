@@ -19,9 +19,6 @@ covers:
   - "services/api/tests/test_human_review_assets.py"
   - "services/api/tests/test_human_review_artifact_lifecycle.py"
   - "services/api/tests/human_review_artifact_fixtures.py"
-  - "services/api/tests/test_human_review_credential_security.py"
-  - "services/api/tests/test_human_review_common_original.py"
-  - "services/api/tests/test_human_review_open_serialization.py"
   - "services/api/tests/test_human_review_renderer_boundaries.py"
 ---
 

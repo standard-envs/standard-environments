@@ -136,10 +136,9 @@ view, 60-second TTL or reset call any more. An `asyncio.Lock` keeps one rebuild
 (`build_harness_registry`, off the event loop) per process, and readers during a
 rebuild get the stored rows, which cannot route once expired. A failed first build
 stores its error and a failed refresh stores the snapshot marked stale; either waits
-`HARNESS_REGISTRY_RETRY_SECONDS` (30 s) before any replica tries again
-(`services/api/tests/test_harness_registry_rows.py`). An unreadable Harbor pin leaves no
-key to store a row under, so it answers an unavailable view and nothing is saved
-(`test_an_unreadable_harbor_pin_is_an_unavailable_registry_not_a_500`). The API reads proofs only from
+`HARNESS_REGISTRY_RETRY_SECONDS` (30 s) before any replica tries again. An unreadable
+Harbor pin leaves no key to store a row under, so it answers an unavailable view and
+nothing is saved. The API reads proofs only from
 the seed ledger shipped in its image. The operator CLI (`se registry
 refresh-harnesses`, `smoke-gateway`) keeps its local `harnesses.json` and
 `gateway-smokes.json` and shares `build_harness_registry`, `stale_harness_registry` and

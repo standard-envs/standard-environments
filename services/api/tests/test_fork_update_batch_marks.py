@@ -4,11 +4,11 @@ import asyncio
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from benchmark_sharing_authoring_locks_support import _wait_locked
+from custom_benchmark_rounds_api_support import OWNER, _benchmark, _digest
 from leaderboard_groups_support import store_groups
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_analyze_board_marks import _statements
-from test_benchmark_sharing_authoring_locks import _wait_locked
-from test_custom_benchmark_rounds_api import OWNER, _benchmark, _digest
 
 from ge_api.db.tables import (
     AnalyzeGroupStats,

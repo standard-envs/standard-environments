@@ -5,15 +5,15 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_custom_benchmark_rounds_api import (
+from custom_benchmark_rounds_api_support import (
     ADMIN,
     OWNER,
     STRANGER,
     _digest,
     _trial,
 )
-from test_dataset_reads_api import _member, _publication
+from dataset_reads_api_support import _member, _publication
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_leaderboard_model_consistency import _save
 
 from ge_api.db.tables import (

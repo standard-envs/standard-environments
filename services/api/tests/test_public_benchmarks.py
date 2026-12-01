@@ -13,15 +13,8 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from harbor_dataset_test_support import canonical_fixture as canonical_fixture
-from harbor_dataset_test_support import canonical_import as canonical_import
-from harbor_dataset_test_support import publisher_factory as publisher_factory
-from harbor_dataset_test_support import valid_storage
-from sqlalchemy.ext.asyncio import async_sessionmaker
-from taxonomy_support import label_task
-from test_analyze_board import _next_version, _scored
-from test_cost_metrics_backfill import _trajectory
-from test_custom_benchmark_rounds_api import (
+from analyze_board_support import _next_version, _scored
+from custom_benchmark_rounds_api_support import (
     ADMIN,
     FINISHED,
     OWNER,
@@ -32,6 +25,13 @@ from test_custom_benchmark_rounds_api import (
     _slot_revision,
     _trial,
 )
+from harbor_dataset_test_support import canonical_fixture as canonical_fixture
+from harbor_dataset_test_support import canonical_import as canonical_import
+from harbor_dataset_test_support import publisher_factory as publisher_factory
+from harbor_dataset_test_support import valid_storage
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from taxonomy_support import label_task
+from test_cost_metrics_backfill import _trajectory
 from test_harbor_pricing_backfill import _ingested_summary
 from test_leaderboard_model_refresh import _settings
 

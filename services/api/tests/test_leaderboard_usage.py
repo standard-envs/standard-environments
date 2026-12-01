@@ -6,14 +6,14 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from leaderboard_groups_support import comparison_document
-from test_custom_benchmark_leaderboard import _launch, _read
-from test_custom_benchmark_rounds_api import (
+from custom_benchmark_rounds_api_support import (
     FINISHED,
     _benchmark,
     _replaced_slot,
     _trial,
 )
+from leaderboard_groups_support import comparison_document
+from test_custom_benchmark_leaderboard import _launch, _read
 from test_leaderboard_groups import _preview, _settings
 
 from ge_api.db.tables import JobSubmission, RunGroupAttemptExecution, Trial

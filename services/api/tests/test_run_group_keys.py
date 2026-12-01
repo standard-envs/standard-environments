@@ -10,20 +10,20 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from run_group_summary_support import _asked
-from run_groups_api_support import USER, _comparison, _versioned_codex_launch
-from run_groups_api_support import _benchmark as _task_set
-from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_benchmark_sharing_authoring_locks import _wait_locked
-from test_custom_benchmark_rounds_api import (
+from benchmark_sharing_authoring_locks_support import _wait_locked
+from custom_benchmark_rounds_api_support import (
     ADMIN,
     OWNER,
     STRANGER,
     _slot_revision,
 )
-from test_custom_benchmark_rounds_api import _benchmark as _custom_benchmark
-from test_custom_benchmark_rounds_api import _group as _custom_group
-from test_group_void_rerun import _shared_job, _slots
+from custom_benchmark_rounds_api_support import _benchmark as _custom_benchmark
+from custom_benchmark_rounds_api_support import _group as _custom_group
+from group_void_rerun_support import _shared_job, _slots
+from run_group_summary_support import _asked
+from run_groups_api_support import USER, _comparison, _versioned_codex_launch
+from run_groups_api_support import _benchmark as _task_set
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_run_audience_keys import READER, _origin
 from test_run_group_summaries import _launched
 

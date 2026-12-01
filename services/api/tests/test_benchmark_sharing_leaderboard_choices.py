@@ -5,8 +5,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from leaderboard_groups_support import store_groups, stored_groups
-from test_custom_benchmark_rounds_api import (
+from custom_benchmark_rounds_api_support import (
     ADMIN,
     OWNER,
     STRANGER,
@@ -14,6 +13,7 @@ from test_custom_benchmark_rounds_api import (
     _group,
     _trial,
 )
+from leaderboard_groups_support import store_groups, stored_groups
 
 from ge_api.db.tables import (
     CustomBenchmarkTask,

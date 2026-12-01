@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from dataset_reads_api_support import _run, _score
 from harbor_dataset_test_support import (
     admin_principal,
     committed_session_scope,
@@ -13,7 +14,6 @@ from harbor_dataset_test_support import (
     write_unique_fixture,
 )
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_dataset_reads_api import _run, _score
 from test_owned_run_deletion_feedback import blocked_by, stop_tasks
 
 from ge_api.db.tables import (

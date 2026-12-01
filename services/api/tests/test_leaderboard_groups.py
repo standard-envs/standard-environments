@@ -5,14 +5,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from leaderboard_groups_support import (
-    comparison_document,
-    seed_comparison_evidence,
-    store_groups,
-    stored_groups,
-)
-from test_custom_benchmark_leaderboard import _launch, _read
-from test_custom_benchmark_rounds_api import (
+from custom_benchmark_rounds_api_support import (
     OWNER,
     STRANGER,
     _benchmark,
@@ -20,6 +13,13 @@ from test_custom_benchmark_rounds_api import (
     _slot_revision,
     _trial,
 )
+from leaderboard_groups_support import (
+    comparison_document,
+    seed_comparison_evidence,
+    store_groups,
+    stored_groups,
+)
+from test_custom_benchmark_leaderboard import _launch, _read
 
 from ge_api.db.tables import CustomBenchmarkTask, LeaderboardGroup
 from ge_api.schemas import LeaderboardComparisonGroup
@@ -359,7 +359,7 @@ async def test_hidden_runs_mask_group_choices_and_refuse_partial_rankings(
     client, session, users
 ):
     """A peer admin cannot read private saved source IDs or rank a shrunken task set."""
-    from test_custom_benchmark_rounds_api import ADMIN
+    from custom_benchmark_rounds_api_support import ADMIN
 
     benchmark, versions, runs = await seed_comparison_evidence(session)
     settings = await _settings(client, benchmark)
@@ -449,7 +449,7 @@ async def test_unlaunched_representative_survives_a_visible_new_version(
     client, session, users
 ):
     """Retain family availability when an unlaunched version leaves."""
-    from test_custom_benchmark_rounds_api import _benchmark, _digest
+    from custom_benchmark_rounds_api_support import _benchmark, _digest
 
     from ge_api.db.tables import Task
 
@@ -712,7 +712,7 @@ async def test_internal_family_identity_is_server_derived_and_visibility_bound(
     for run in runs:
         run.owner_only = True
     await session.flush()
-    from test_custom_benchmark_rounds_api import ADMIN
+    from custom_benchmark_rounds_api_support import ADMIN
 
     response = await client.get(
         f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/groups",
@@ -845,7 +845,7 @@ async def test_revoked_task_share_removes_choices_and_saved_family_access(
     client, session, users
 ):
     """Revocation removes a member's choice and its saved family access."""
-    from test_custom_benchmark_rounds_api import _benchmark
+    from custom_benchmark_rounds_api_support import _benchmark
 
     from ge_api.db.tables import TaskShare
     from ge_core.models.task import TaskVisibility
@@ -879,7 +879,7 @@ async def test_saving_the_list_back_keeps_an_unavailable_groups_stored_definitio
 ):
     """A group whose tasks the saver can no longer see reads back masked; saving the
     list unchanged keeps its stored tasks and families, not the masked copy."""
-    from test_custom_benchmark_rounds_api import _benchmark
+    from custom_benchmark_rounds_api_support import _benchmark
 
     from ge_api.db.tables import TaskShare
     from ge_core.models.task import TaskVisibility

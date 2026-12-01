@@ -16,9 +16,9 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from test_analyses_api import OWNER, STRANGER, _custom_run_group, _job
-from test_analysis_input_privacy import _make_private, _purge
-from test_dataset_reads_api import two_publications  # noqa: F401  (fixture)
+from analyses_api_support import OWNER, STRANGER, _custom_run_group, _job
+from analysis_input_privacy_support import _make_private, _purge
+from dataset_reads_api_support import two_publications  # noqa: F401  (fixture)
 
 from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import Analysis, JobSubmission, PluginRunGatewayRoute
@@ -884,7 +884,7 @@ async def test_a_round_launch_is_for_contributors_and_names_its_round(
 ) -> None:
     """A contributor's round launch ties the analysis to that round at its revision; a
     lab user, who may read the leaderboard but not publish to it, queues nothing."""
-    from test_dataset_reads_api import _stored_round
+    from dataset_reads_api_support import _stored_round
 
     await _set_up(client)
     await _own_pick(client, LAB)
@@ -1229,7 +1229,7 @@ async def test_the_legacy_round_route_lists_only_published_analyses(
 ) -> None:
     """`GET /rounds/{id}/analyses` predates in-app runs and promises published reports
     with a file count; a queued launch on the round stays off it."""
-    from test_dataset_reads_api import _stored_round
+    from dataset_reads_api_support import _stored_round
 
     await _set_up(client)
     stored = await _stored_round(session, two_publications["alpha"])
@@ -1254,7 +1254,7 @@ async def test_the_legacy_round_route_limits_published_reports_not_launches(
     ready report off a page of one."""
     from datetime import timedelta
 
-    from test_dataset_reads_api import _stored_round
+    from dataset_reads_api_support import _stored_round
 
     await _set_up(client)
     stored = await _stored_round(session, two_publications["alpha"])
@@ -1295,7 +1295,7 @@ async def test_a_queued_round_run_stops_once_its_launcher_lost_the_contributor_r
 ) -> None:
     """Security review (PR 827): the worker reads the launch's rules again before a
     queued run starts, the round's contributor rule included."""
-    from test_dataset_reads_api import _stored_round
+    from dataset_reads_api_support import _stored_round
 
     from ge_api.db.tables import User
     from ge_core.models.user import Role as UserRole
@@ -1439,7 +1439,7 @@ async def test_only_the_launcher_and_admins_are_offered_cancel_on_a_round_analys
 ) -> None:
     """Every signed-in user reads a round analysis, but only its launcher or an admin
     may cancel it, so the read says which: `can_cancel`."""
-    from test_dataset_reads_api import _stored_round
+    from dataset_reads_api_support import _stored_round
 
     await _set_up(client)
     stored = await _stored_round(session, two_publications["alpha"])
@@ -1502,7 +1502,7 @@ async def test_a_round_report_that_read_a_private_run_is_for_admins_and_its_laun
 ) -> None:
     """Principal (PR 827): a benchmark round's report is open to all; once it read a
     private run, only admins and its launcher may read it."""
-    from test_dataset_reads_api import _stored_round
+    from dataset_reads_api_support import _stored_round
 
     await _set_up(client)
     stored = await _stored_round(session, two_publications["alpha"])
@@ -1539,7 +1539,7 @@ async def test_a_private_round_report_never_hides_an_older_public_one(
     limit, so a member still sees the newest report they may read."""
     from datetime import UTC, datetime, timedelta
 
-    from test_dataset_reads_api import _stored_round
+    from dataset_reads_api_support import _stored_round
 
     await _set_up(client)
     stored = await _stored_round(session, two_publications["alpha"])
@@ -1960,7 +1960,7 @@ async def test_the_legacy_round_route_lists_every_published_report_by_default(
     default of 50, so the Analyze picker can offer each one."""
     from datetime import timedelta
 
-    from test_dataset_reads_api import _stored_round
+    from dataset_reads_api_support import _stored_round
 
     await _set_up(client)
     stored = await _stored_round(session, two_publications["alpha"])

@@ -10,10 +10,10 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from analyses_api_support import DIGEST, OWNER, STRANGER, _custom_run_group
+from custom_benchmark_rounds_api_support import _benchmark, _group, _trial
 from fastapi import HTTPException
-from test_analyses_api import DIGEST, OWNER, STRANGER, _custom_run_group
 from test_analyze_board_public import _dataset, _round
-from test_custom_benchmark_rounds_api import _benchmark, _group, _trial
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, IssueState
 from ge_api.db.tables import (

@@ -8,14 +8,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from leaderboard_groups_support import (
-    comparison_document,
-    page_with_evidence,
-    seed_comparison_evidence,
-)
-from sqlalchemy.orm import undefer
-from test_custom_benchmark_leaderboard import _launch, _read
-from test_custom_benchmark_rounds_api import (
+from custom_benchmark_rounds_api_support import (
     ADMIN,
     FINISHED,
     OWNER,
@@ -23,7 +16,14 @@ from test_custom_benchmark_rounds_api import (
     _benchmark,
     _trial,
 )
-from test_dataset_groups import _pool
+from dataset_groups_support import _pool
+from leaderboard_groups_support import (
+    comparison_document,
+    page_with_evidence,
+    seed_comparison_evidence,
+)
+from sqlalchemy.orm import undefer
+from test_custom_benchmark_leaderboard import _launch, _read
 from test_leaderboard_groups import _preview as _group_preview
 from test_leaderboard_groups import _settings as _group_settings
 
@@ -735,7 +735,7 @@ async def test_a_row_with_no_complete_round_counts_one_mean_per_task_family(
 ):
     """Model groups combine a task's versions into one selected task, so two versions'
     attempts there give that task one mean, as `covered_tasks` counts it once."""
-    from test_custom_benchmark_rounds_api import _digest
+    from custom_benchmark_rounds_api_support import _digest
 
     from ge_api.db.tables import Task
 
