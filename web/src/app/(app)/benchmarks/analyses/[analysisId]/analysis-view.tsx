@@ -46,6 +46,13 @@ function modelRoleLabel(targetKind: AnalysisDetail["targetKind"]): string {
   return targetKind === "event" || targetKind === "refinement" ? "model" : "analyst";
 }
 
+/** Link back to the evaluated task (and exact job for single-job analyses), or /tasks. */
+function taskBackHref(detail: AnalysisDetail): string {
+  if (!detail.taskId) return "/tasks";
+  if (detail.jobIds.length === 1) return `/tasks/${detail.taskId}?job=${detail.jobIds[0]}`;
+  return `/tasks/${detail.taskId}`;
+}
+
 /** The header's link back, title and what the analysis read, per target kind. */
 function heading(detail: AnalysisDetail): { href: string; eyebrow: string; title: string } {
   // Event and refinement analyses are plugin runs, stored as `name@version` (plugin_runs.py).
@@ -77,11 +84,7 @@ function heading(detail: AnalysisDetail): { href: string; eyebrow: string; title
   }
   const count = detail.jobIds.length;
   const config = targetConfigLabel(detail);
-  const href = detail.taskId
-    ? count === 1
-      ? `/tasks/${detail.taskId}?job=${detail.jobIds[0]}`
-      : `/tasks/${detail.taskId}`
-    : "/tasks";
+  const href = taskBackHref(detail);
   const eyebrow = detail.taskId ? "task / analysis" : "evaluations / analysis";
   if (detail.taskName) {
     const base = config ? `${detail.taskName} · ${config}` : detail.taskName;

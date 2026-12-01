@@ -13,8 +13,8 @@ from sqlalchemy.dialects import postgresql
 from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import AnalysisTarget
 from ge_api.routers.analyses import read_analysis
-from ge_api.services.analyses import (
-    AnalysisFacts,
+from ge_api.services.analyses import AnalysisFacts
+from ge_api.services.analysis_target_context import (
     JobsTargetContext,
     jobs_target_context,
 )
@@ -30,6 +30,11 @@ def _session_with_results(*results: list[tuple]) -> AsyncMock:
         MagicMock(all=MagicMock(return_value=rows)) for rows in results
     ]
     return session
+
+
+def _compile_pg(statement: object) -> str:
+    """Compile a SQLAlchemy statement against PostgreSQL for predicate checks."""
+    return str(statement.compile(dialect=postgresql.dialect()))  # type: ignore[attr-defined]
 
 
 def _job_row(
@@ -50,6 +55,7 @@ def _trial_row(
     agent_name: str,
     model_name: str | None,
     *,
+    model_provider: str | None = "openai",
     trial_readable: bool = True,
 ) -> tuple:
     """Return one mocked Trial row matching jobs_target_context's SELECT."""
@@ -60,6 +66,7 @@ def _trial_row(
         task_name,
         agent_name,
         model_name,
+        model_provider,
         trial_readable,
     )
 
@@ -83,6 +90,7 @@ async def test_jobs_target_context_single_trial() -> None:
                 "dev-admin/remotion-video-gen",
                 "codex",
                 "gpt-6.2-sol",
+                model_provider="openai",
             )
         ],
         [_task_row(task_id, "dev-admin", "remotion-video-gen")],
@@ -94,15 +102,69 @@ async def test_jobs_target_context_single_trial() -> None:
         task_id=task_id,
         task_name="dev-admin/remotion-video-gen",
         target_agent="codex",
-        target_model="gpt-6.2-sol",
+        target_model="openai/gpt-6.2-sol",
     )
-    # Compile every SQL statement against PostgreSQL to catch correlation errors.
-    compiled = [
-        str(call.args[0].compile(dialect=postgresql.dialect()))
-        for call in session.execute.await_args_list
-    ]
+    compiled = [_compile_pg(c.args[0]) for c in session.execute.await_args_list]
     assert len(compiled) == 3
     assert "tasks.visibility" in compiled[2]
+
+
+@pytest.mark.asyncio
+async def test_jobs_target_context_agrees_across_ingested_and_pre_ingest_jobs() -> None:
+    """An ingested trial and a pre-ingest job with the same model resolve uniformly."""
+    job_a, job_b, task_id = uuid4(), uuid4(), uuid4()
+    config = {"agents": [{"name": "codex", "model_name": "openai/gpt-6.2-sol"}]}
+    session = _session_with_results(
+        [_job_row(job_a, task_id), _job_row(job_b, task_id, config=config)],
+        [
+            _trial_row(
+                uuid4(),
+                job_a,
+                task_id,
+                "dev-admin/remotion-video-gen",
+                "codex",
+                "gpt-6.2-sol",
+                model_provider="openai",
+            )
+        ],
+        [_task_row(task_id, "dev-admin", "remotion-video-gen")],
+    )
+
+    found = await jobs_target_context(session, VIEWER, [job_a, job_b], [])
+
+    assert found == JobsTargetContext(
+        task_id=task_id,
+        task_name="dev-admin/remotion-video-gen",
+        target_agent="codex",
+        target_model="openai/gpt-6.2-sol",
+    )
+
+
+@pytest.mark.asyncio
+async def test_jobs_target_context_does_not_double_prefix_qualified_trial_model() -> (
+    None
+):
+    """A trial model_name already carrying a provider prefix is kept as-is."""
+    job_id, task_id = uuid4(), uuid4()
+    session = _session_with_results(
+        [_job_row(job_id, task_id)],
+        [
+            _trial_row(
+                uuid4(),
+                job_id,
+                task_id,
+                "dev-admin/task",
+                "antigravity-cli",
+                "antigravity/gemini-4-neon",
+                model_provider="gemini",
+            )
+        ],
+        [_task_row(task_id, "dev-admin", "task")],
+    )
+
+    found = await jobs_target_context(session, VIEWER, [job_id], [])
+
+    assert found.target_model == "antigravity/gemini-4-neon"
 
 
 @pytest.mark.asyncio
@@ -114,7 +176,13 @@ async def test_jobs_target_context_mixed_models_on_one_task() -> None:
         [
             _trial_row(uuid4(), job_a, task_id, "org/task", "codex", "gpt-6.2-sol"),
             _trial_row(
-                uuid4(), job_b, task_id, "org/task", "claude-code", "claude-sonnet-5-5"
+                uuid4(),
+                job_b,
+                task_id,
+                "org/task",
+                "claude-code",
+                "claude-sonnet-5-5",
+                model_provider="anthropic",
             ),
         ],
         [_task_row(task_id, "org", "task")],
@@ -150,7 +218,7 @@ async def test_jobs_target_context_uniform_config_across_tasks() -> None:
         task_id=None,
         task_name=None,
         target_agent="codex",
-        target_model="gpt-6.2-sol",
+        target_model="openai/gpt-6.2-sol",
     )
 
 
@@ -176,6 +244,26 @@ async def test_jobs_target_context_falls_back_to_job_submission_before_ingest() 
 
 
 @pytest.mark.asyncio
+async def test_jobs_target_context_handles_non_list_agents_in_config() -> None:
+    """A malformed non-list agents field in harbor_job_config does not raise."""
+    job_id, task_id = uuid4(), uuid4()
+    session = _session_with_results(
+        [_job_row(job_id, task_id, config={"agents": 42})],
+        [],
+        [_task_row(task_id, "dev-admin", "remotion-video-gen")],
+    )
+
+    found = await jobs_target_context(session, VIEWER, [job_id], [])
+
+    assert found == JobsTargetContext(
+        task_id=task_id,
+        task_name="dev-admin/remotion-video-gen",
+        target_agent=None,
+        target_model=None,
+    )
+
+
+@pytest.mark.asyncio
 async def test_jobs_target_context_deleted_task_preserves_task_name() -> None:
     """A trial whose task row was deleted keeps task_name with task_id as None."""
     job_id = uuid4()
@@ -194,7 +282,7 @@ async def test_jobs_target_context_deleted_task_preserves_task_name() -> None:
         task_id=None,
         task_name="dev-admin/deleted-task",
         target_agent="codex",
-        target_model="gpt-6.2-sol",
+        target_model="openai/gpt-6.2-sol",
     )
     assert session.execute.await_count == 2
 
@@ -215,7 +303,7 @@ async def test_jobs_target_context_row_scoped_trials_ignore_sibling_jobs() -> No
         task_id=task_id,
         task_name="org/task",
         target_agent="codex",
-        target_model="gpt-6.2-sol",
+        target_model="openai/gpt-6.2-sol",
     )
 
 
@@ -261,9 +349,7 @@ async def test_jobs_target_context_hides_private_task_from_non_reader() -> None:
     found = await jobs_target_context(session, VIEWER, [job_id], [])
 
     assert found == JobsTargetContext()
-    task_sql = str(
-        session.execute.await_args_list[2].args[0].compile(dialect=postgresql.dialect())
-    )
+    task_sql = _compile_pg(session.execute.await_args_list[2].args[0])
     assert "tasks.visibility" in task_sql
 
 
@@ -293,6 +379,10 @@ async def test_jobs_target_context_returns_nulls_for_unreadable_job() -> None:
 
     assert found == JobsTargetContext()
     assert session.execute.await_count == 1
+    job_sql = _compile_pg(session.execute.await_args_list[0].args[0])
+    assert "job_submissions.submitted_by" in job_sql
+    assert "job_submissions.harbor_job_config" in job_sql
+    assert "run_group_jobs" in job_sql
 
 
 @pytest.mark.asyncio
@@ -318,6 +408,10 @@ async def test_jobs_target_context_returns_nulls_for_unreadable_trial() -> None:
 
     assert found == JobsTargetContext()
     assert session.execute.await_count == 2
+    trial_sql = _compile_pg(session.execute.await_args_list[1].args[0])
+    assert "AS trial_readable" in trial_sql
+    assert "trials.owner_only" in trial_sql
+    assert "trials.submitted_by" in trial_sql
 
 
 @pytest.mark.asyncio
@@ -362,7 +456,7 @@ async def test_read_analysis_attaches_jobs_target_context() -> None:
         task_id=task_id,
         task_name="dev-admin/remotion-video-gen",
         target_agent="codex",
-        target_model="gpt-6.2-sol",
+        target_model="openai/gpt-6.2-sol",
     )
 
     with (
@@ -382,5 +476,5 @@ async def test_read_analysis_attaches_jobs_target_context() -> None:
     assert detail.task_id == task_id
     assert detail.task_name == "dev-admin/remotion-video-gen"
     assert detail.target_agent == "codex"
-    assert detail.target_model == "gpt-6.2-sol"
+    assert detail.target_model == "openai/gpt-6.2-sol"
     assert detail.model == "xai/grok-4.7"

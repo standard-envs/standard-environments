@@ -51,7 +51,6 @@ from ge_api.services.analyses import (
     AnalysisTargetSpec,
     analysis_facts,
     analysis_file_page,
-    jobs_target_context,
     list_analyses,
     may_read_analysis_file,
     may_read_analysis_metrics,
@@ -61,6 +60,7 @@ from ge_api.services.analyses import (
     target_spec,
 )
 from ge_api.services.analysis_deletion import delete_analysis, preview_analysis_deletion
+from ge_api.services.analysis_target_context import jobs_target_context
 from ge_api.services.bundle_stream import UploadRefused
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.dataset_leaderboard import contributor_label
