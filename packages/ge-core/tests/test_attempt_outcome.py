@@ -372,7 +372,7 @@ def test_a_root_dimension_is_not_mistaken_for_a_step() -> None:
     from ge_core.harbor.attempt_outcome import classify_grader_refusal
 
     failure = classify_grader_refusal(
-        {"quality": {"unscored": f"1 of 1 checks errored: {_ARG_LIMIT}"}}
+        {"quality/score": {"unscored": f"1 of 1 checks errored: {_ARG_LIMIT}"}}
     )
 
     assert failure is not None

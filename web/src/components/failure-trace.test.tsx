@@ -70,8 +70,22 @@ it("refuses to pick between two step verifier logs", async () => {
     new Error("404"),
   );
   vi.mocked(trialStream.fetchTrialFiles).mockImplementation(
+    /** Serve the step folder; its listing names the verifier log file. */
     async (_trialId, directory) => ({
-      files: [],
+      files:
+        directory === `${TRIAL_FOLDER}/steps/one` ||
+        directory === `${TRIAL_FOLDER}/steps/two`
+          ? [
+              {
+                path: `${directory}/verifier/test-stdout.txt`,
+                mediaType: "text/plain",
+                sizeBytes: 12,
+                modifiedAt: null,
+                previewable: true,
+                downloadable: true,
+              },
+            ]
+          : [],
       truncated: false,
       directories:
         directory === `${TRIAL_FOLDER}/steps`
@@ -110,14 +124,28 @@ it("finds a failed step's verifier log from the folder listing", async () => {
     trial_name: TRIAL_FOLDER,
   } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
   vi.mocked(trialStream.fetchTrialFileDownload).mockImplementation(
+    /** Serve only the step log; the root call fails. */
     async (_trialId, path) => {
       if (path.includes("/steps/tests:unit/verifier/test-stdout.txt")) return file;
       throw new Error("404");
     },
   );
   vi.mocked(trialStream.fetchTrialFiles).mockImplementation(
+    /** Serve the step folder; its listing names the verifier log file. */
     async (_trialId, directory) => ({
-      files: [],
+      files:
+        directory === `${TRIAL_FOLDER}/steps/tests:unit`
+          ? [
+              {
+                path: `${directory}/verifier/test-stdout.txt`,
+                mediaType: "text/plain",
+                sizeBytes: 12,
+                modifiedAt: null,
+                previewable: true,
+                downloadable: true,
+              },
+            ]
+          : [],
       truncated: false,
       directories:
         directory === `${TRIAL_FOLDER}/steps`
@@ -152,7 +180,6 @@ it("finds a failed step's verifier log from the folder listing", async () => {
 });
 
 /** A grader exception keeps its retained verifier log available. */
-/** A grader exception keeps its retained verifier log available. */
 it("offers the verifier log for any grader failure with a linked trial", () => {
   render(
     <FailureTrace
@@ -170,7 +197,6 @@ it("offers the verifier log for any grader failure with a linked trial", () => {
   ).toBeVisible();
 });
 
-/** An agent failure never offers the verifier log, even with a linked trial. */
 /** An agent failure never offers the verifier log, even with a linked trial. */
 it("withholds the verifier log from an agent failure", () => {
   render(

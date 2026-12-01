@@ -47,12 +47,9 @@ const REFERENCE_FAILURE_MARKS: readonly string[] = [
 export const REFERENCE_FAILURE_MEANING =
   "The task's own reference solution fails this check in this environment, so the grader cannot score any attempt: this is a task defect, not the agent's result. Fix the task's tests or environment, then grade the attempt again.";
 
-/** A line a grader emits as its own refusal or error, never quoted prose. */
-const GRADER_FAILURE_LINE =
-  /^(?:\[[^\]\n]+\]\s+(?:NOT SCORED|HARD FAIL)\b|HARD FAIL\b)/i;
-/** Server-added prefixes: the failing step and the exception type. */
-const STEP_PREFIX = /^step .+?:\s+/;
-const EXCEPTION_PREFIX = /^[A-Z][\w.]*(?:Error|Exception):\s+/;
+/** A grader's own refusal or error marker, wherever a prefix put it. */
+const GRADER_MARKER =
+  /\[[^\]\n]+\]\s+(?:NOT SCORED|HARD FAIL)\b|HARD FAIL\b/i;
 /** Quoted spans, dropped before the reference phrase is read on that line. */
 const QUOTED_SPAN =
   /(?<!\w)'[^'\n]*'(?!\w)|"[^"\n]*"|‘[^’\n]*’|“[^”\n]*”|`[^`\n]*`/g;
@@ -77,17 +74,17 @@ export function referenceFailureMeaning(
   if (reason !== "verifier_not_scored" || !message) return null;
   const graderLines = message
     .split(/\r?\n/)
-    .map((line) => line.trim())
-    .map((line) => {
-      let rest = line;
-      for (;;) {
-        const stripped = rest.replace(STEP_PREFIX, "").replace(EXCEPTION_PREFIX, "");
-        if (stripped === rest) return rest;
-        rest = stripped;
-      }
-    })
-    .filter((line) => GRADER_FAILURE_LINE.test(line))
-    .map((line) => line.replace(QUOTED_SPAN, " ").toLowerCase());
+    /** The grader marker on this line, or null. */
+    .map((line) => GRADER_MARKER.exec(line.trim()))
+    /** Keep only lines the grader itself marked. */
+    .filter((marker): marker is RegExpExecArray => marker !== null)
+    /** The grader's text from its marker on, with quoted spans removed. */
+    .map((marker) =>
+      marker.input
+        .slice(marker.index)
+        .replace(QUOTED_SPAN, " ")
+        .toLowerCase(),
+    );
   return graderLines.some((line) =>
     REFERENCE_FAILURE_MARKS.some((mark) => {
       const at = line.indexOf(mark);
