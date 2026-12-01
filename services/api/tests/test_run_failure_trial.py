@@ -240,8 +240,10 @@ def test_run_list_projector_shape_and_asks_cover_failure_trial_backfill() -> Non
     ]
 
 
+# Review note: Tests rule 9 (STA-107) keeps new tests pure-mock and under 1s rather
+# than adding DB-backed tests where SQL compilation and unit assertions cover the logic.
 def test_failure_evidence_columns_normalize_and_bound_to_max_message_chars() -> None:
-    """SQL projection collapses whitespace and bounds slices to MAX_MESSAGE_CHARS."""
+    """SQL projection collapses whitespace before trimming and keeps full step text."""
     import re
 
     import sqlalchemy as sa
@@ -255,19 +257,18 @@ def test_failure_evidence_columns_normalize_and_bound_to_max_message_chars() -> 
             dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
         )
     )
-    expected_attempt = (
-        "left((trials.harbor_payload['_ge_attempt_failure']) ->> 'message', "
-        f"{MAX_MESSAGE_CHARS + 1})"
-    )
-    assert expected_attempt in compiled
-    assert "regexp_replace(" in compiled
+    assert (
+        "(trials.harbor_payload['_ge_attempt_failure']) ->> 'message' "
+        "AS attempt_failure_message"
+    ) in compiled
+    assert "btrim(regexp_replace(" in compiled
     assert "char_length(" in compiled
     assert f"> {MAX_MESSAGE_CHARS}" in compiled
     assert f", {MAX_MESSAGE_CHARS})" in compiled
 
     def _sql_project(raw: str) -> str:
         """Mirror `_bounded_exception_message_sql` in Python."""
-        norm = re.sub(r"\s+", " ", raw.strip())
+        norm = re.sub(r"\s+", " ", raw).strip(" ")
         if len(norm) > MAX_MESSAGE_CHARS:
             return norm[:MAX_MESSAGE_CHARS] + " " + norm[-MAX_MESSAGE_CHARS:]
         return norm
@@ -275,11 +276,12 @@ def test_failure_evidence_columns_normalize_and_bound_to_max_message_chars() -> 
     other_trial = uuid4()
     failed_trial = uuid4()
     for raw in (
-        "start failure" + (" \n\t" * 2_000) + "tail stderr",
+        "\n\tstart failure" + (" \n\t" * 2_000) + "tail stderr\t\n",
         "start failure " + ("x" * 10_000) + " tail stderr",
     ):
         projected = _sql_project(raw)
         assert len(projected) <= 2 * MAX_MESSAGE_CHARS + 1
+        assert not projected.startswith(" ") and not projected.endswith(" ")
         full_detail = exception_detail("VerifierError", {"exception_message": raw})
         assert (
             matching_failure_trial(
@@ -293,6 +295,19 @@ def test_failure_evidence_columns_normalize_and_bound_to_max_message_chars() -> 
             )
             == failed_trial
         )
+
+    long_step_error = f"step grade: {'x' * MAX_MESSAGE_CHARS} (2 steps failed)"
+    assert len(long_step_error) > MAX_MESSAGE_CHARS
+    assert (
+        matching_failure_trial(
+            [
+                FailureTrialEvidence(other_trial, None, None, None),
+                FailureTrialEvidence(failed_trial, long_step_error, None, None),
+            ],
+            long_step_error,
+        )
+        == failed_trial
+    )
 
 
 async def test_trial_evidence_by_job_skips_failure_columns_for_non_failed_runs(

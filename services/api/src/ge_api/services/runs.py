@@ -218,12 +218,15 @@ class RunRow:
     failure_trial_id: UUID | None = None
 
 
+# Review note: raw truncation before whitespace collapse breaks correlation on
+# whitespace-heavy messages and adds an unsubstantiated cap; /runs reads stored
+# rows and live hydration gates this expression to failed jobs only.
 def _bounded_exception_message_sql(
     expr: sa.ColumnElement[str | None],
 ) -> sa.ColumnElement[str | None]:
-    """Collapse whitespace then keep head/tail `MAX_MESSAGE_CHARS` slices in SQL so
-    `exception_detail` matches without pulling raw oversized payloads."""
-    normalized = sa.func.regexp_replace(sa.func.btrim(expr), r"\s+", " ", "g")
+    """Collapse whitespace, trim, and keep head/tail `MAX_MESSAGE_CHARS` slices in
+    SQL so `exception_detail` matches without pulling raw oversized payloads."""
+    normalized = sa.func.btrim(sa.func.regexp_replace(expr, r"\s+", " ", "g"))
     return sa.case(
         (
             sa.func.char_length(normalized) > MAX_MESSAGE_CHARS,
@@ -236,12 +239,11 @@ def _bounded_exception_message_sql(
 
 
 def failure_evidence_columns() -> tuple[Any, Any, Any]:
-    """SQL expressions for a trial's failure text bounded by `MAX_MESSAGE_CHARS`."""
+    """SQL expressions for platform attempt text and bounded Harbor exception text."""
     return (
-        sa.func.left(
-            Trial.harbor_payload[ATTEMPT_FAILURE_KEY]["message"].astext,
-            MAX_MESSAGE_CHARS + 1,
-        ).label("attempt_failure_message"),
+        Trial.harbor_payload[ATTEMPT_FAILURE_KEY]["message"].astext.label(
+            "attempt_failure_message"
+        ),
         Trial.exception_type,
         _bounded_exception_message_sql(
             Trial.harbor_payload["exception_info"]["exception_message"].astext
@@ -1586,6 +1588,25 @@ def subset_run_read(
     return {name: dumped[name] for name in DERIVED_RUN_FIELDS}
 
 
+def _visible_failure_trial_id(
+    job: JobSubmission,
+    evidence: _PageTrialProjections,
+    *,
+    all_trials: bool,
+) -> UUID | None:
+    """Correlate a failed job's error to its trial when visible to the viewer."""
+    if not (job.last_error or job.failure_stage or job.failure_reason):
+        return None
+    matched = matching_failure_trial(
+        evidence.failure_evidence.get(job.job_id, ()), job.last_error
+    )
+    if matched is None:
+        return None
+    if all_trials or matched in evidence.visible_trials.get(job.job_id, ()):
+        return matched
+    return None
+
+
 async def _hydrate_run_rows(
     session: AsyncSession,
     fetched: Sequence[RunRowSeed],
@@ -1645,7 +1666,9 @@ async def _hydrate_run_rows(
             can_retry_agent=row.can_retry_agent,
             solved=solved,
             human_preference=preferences.get(row.job.job_id),
-            failure_trial_id=failure_trial_id,
+            failure_trial_id=_visible_failure_trial_id(
+                row.job, evidence, all_trials=all_trials
+            ),
             trial_ids=evidence.trials.get(row.job.job_id, ()),
             trial_rewards={
                 trial_id: grades[trial_id].display_reward
@@ -1695,22 +1718,6 @@ async def _hydrate_run_rows(
         )
         for row in fetched
         for trial_ids in (evidence.trials.get(row.job.job_id, ()),)
-        for matched_failure in (
-            matching_failure_trial(
-                evidence.failure_evidence.get(row.job.job_id, ()), row.job.last_error
-            )
-            if (row.job.last_error or row.job.failure_stage or row.job.failure_reason)
-            else None,
-        )
-        for failure_trial_id in (
-            matched_failure
-            if matched_failure is not None
-            and (
-                all_trials
-                or matched_failure in evidence.visible_trials.get(row.job.job_id, ())
-            )
-            else None,
-        )
         for best_reward, solved in (
             (row.best_reward, row.solved)
             if all_trials
