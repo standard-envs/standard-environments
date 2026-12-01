@@ -296,6 +296,18 @@ it("keeps navigation and evidence mounted while a new page loads", async () => {
   await waitFor(() => expect(screen.getByRole("region", { name: "Overall leaderboard" })).toHaveAttribute("aria-busy", "false"));
 });
 
+it("does not skip a page when Next is pressed again while the next page loads", async () => {
+  let finish!: (value: object) => void;
+  const fetch = mount((url) => (url.includes("offset=50") ? new Promise<object>((resolve) => { finish = resolve; }) : page({ total: 51 })));
+  const next = await screen.findByRole("button", { name: "Next" });
+  fireEvent.click(next);
+  await waitFor(() => expect(lastPageRead(fetch)).toContain("offset=50"));
+  fireEvent.click(next);
+  expect(fetch.mock.calls.some(([url]) => String(url).includes("offset=100"))).toBe(false);
+  finish(page({ total: 51, offset: 50 }));
+  await waitFor(() => expect(screen.getByRole("region", { name: "Overall leaderboard" })).toHaveAttribute("aria-busy", "false"));
+});
+
 it("refreshes the current leaderboard when repository membership changes", async () => {
   let reads = 0;
   const fetch = mount(() => page({ items: [row({ mean_score: ++reads === 1 ? 0.14 : 0.42 })] }));
