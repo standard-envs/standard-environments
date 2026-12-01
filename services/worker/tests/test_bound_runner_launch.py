@@ -15,6 +15,7 @@ class _CountingImages(FakeImages):
     """Count every registry read and still answer like the stock fake."""
 
     def __init__(self, digest: str) -> None:
+        """Start the registry-call counter at zero."""
         super().__init__(digest)
         self.calls = 0
 
@@ -64,23 +65,32 @@ async def test_a_bound_launch_pins_the_stored_digest_without_a_probe(
     inspected = 0
 
     async def inspect(reference=None):
+        """Count a probe and report the stored digest missing."""
         nonlocal inspected
+        del reference
         inspected += 1
         return [f"runner_image_missing: {digest}"], None
 
     def pin(reference):
+        """Remember the digest this launch would submit."""
         pinned = FakeRunner()
         pinned._job_runner_image = reference
         return pinned
 
+    def request(_provider):
+        """The repository this stored digest belongs to."""
+        return RunnerImageRequest("gcpbatch", repository, "a" * 16, "b" * 40)
+
+    def runner_for(*_args, **_kwargs):
+        """The fake runner standing in for this job."""
+        return runner
+
     runner.inspect_runner_image = inspect
     runner.for_runner_image = pin
-    runner.runner_image_request = lambda _provider: RunnerImageRequest(
-        "gcpbatch", repository, "a" * 16, "b" * 40
-    )
+    runner.runner_image_request = request
     service = make_service(SimpleNamespace(), runner, WorkerSettings())
     identity = "workflow"
-    monkeypatch.setattr(service, "_runner_for", lambda *_args, **_kwargs: runner)
+    monkeypatch.setattr(service, "_runner_for", runner_for)
     monkeypatch.setattr(
         service, "_runner_policy_identity", AsyncMock(return_value=identity)
     )
@@ -102,6 +112,7 @@ async def test_a_job_pin_skips_the_registry(tmp_path) -> None:
     images = _CountingImages("sha256:" + "b" * 64)
 
     async def clients():
+        """Hand back the counting image client."""
         return SimpleNamespace(images=images)
 
     runner = GcpBatchRunner(
