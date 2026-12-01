@@ -71,10 +71,14 @@ async def run_pass(
 ) -> tuple[int, int]:
     """Sync Catalog prices (when configured), import the bill, then price the books."""
     if catalog is not None:
-        synced = await sync_catalog_prices(
-            sessions, catalog, today=now.astimezone(BILL_DAY).date()
-        )
-        logger.info("catalog price sync wrote=%d", synced)
+        try:
+            synced = await sync_catalog_prices(
+                sessions, catalog, today=now.astimezone(BILL_DAY).date()
+            )
+        except Exception:  # noqa: BLE001 -- catalog outage must not halt bill import
+            logger.exception("catalog price sync failed; continuing with bill import")
+        else:
+            logger.info("catalog price sync wrote=%d", synced)
     imported = await sync_billing(sessions, export, now=now)
     allocated = await allocate_usage(sessions, now=now)
     return imported, allocated

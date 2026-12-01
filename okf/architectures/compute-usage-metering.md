@@ -183,8 +183,10 @@ The `ge-billing` Cloud Run job (`ge_worker.billing_job`, `billing_job.tf`) runs 
 from the Cloud Billing Catalog API (`ge_core.adapters.price_catalog`, `ge_worker.price_catalog`,
 Compute Engine `6F81-5844-456A` and Cloud Run `152E-C115-5142`, using ADC with no API key and
 expanding multi-region SKUs per region), imports the bill, then
-prices the books. It starts half an hour after the midnight `usage-close` sweep, which
-stays on the worker because only the worker reads a lane's phase report. Accounting left
+prices the books. A failed Catalog API read is logged and does not stop the bill import or
+allocation. The worker's `usage-close` sweep still runs on its own 6-hour interval because
+only the worker reads a lane's phase report (attempts closed there wait up to a day for the
+next billing pass, while live closes write their estimate at close). Accounting left
 the worker on 2026-10-30, after a pass starved the dispatcher and no job started for 22
 minutes. Since 2026-11-14 a failed or timed-out execution emails the "GE billing pass
 failed" alert in `alerting.tf`; the next pass starts from the import's watermark.

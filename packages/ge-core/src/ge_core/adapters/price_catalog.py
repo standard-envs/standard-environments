@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any, Protocol
 
 import requests
@@ -134,6 +134,22 @@ class PriceCatalog:
         return found
 
 
+def _tier_usd(tier: Any, display_qty: Decimal) -> Decimal | None:
+    """One tiered rate's USD unit price, or None when non-USD or malformed."""
+    if not isinstance(tier, Mapping):
+        return None
+    money = tier.get("unitPrice") or {}
+    if not isinstance(money, Mapping) or money.get("currencyCode") != "USD":
+        return None
+    try:
+        units = Decimal(str(money.get("units") or "0"))
+        nanos = Decimal(str(money.get("nanos") or 0))
+    except InvalidOperation:
+        return None
+    price = (units + nanos / _NANOS_PER_DOLLAR) / display_qty
+    return None if price < 0 else price
+
+
 def _parse_sku(raw: Any) -> list[CatalogPrice]:
     """Expand one raw Catalog SKU into one `CatalogPrice` per `serviceRegions` entry."""
     if not isinstance(raw, Mapping):
@@ -150,21 +166,17 @@ def _parse_sku(raw: Any) -> list[CatalogPrice]:
     tiers = expr.get("tieredRates") or []
     if not unit or not isinstance(tiers, list) or not tiers:
         return []
-    tier = next(
-        (t for t in tiers if (t or {}).get("startUsageAmount", 0) == 0),
-        tiers[-1],
-    )
-    money = (tier or {}).get("unitPrice") or {}
-    if money.get("currencyCode") != "USD":
+    try:
+        display_qty = Decimal(str(expr.get("displayQuantity") or 1))
+    except InvalidOperation:
         return []
-    units = Decimal(str(money.get("units") or "0"))
-    nanos = Decimal(str(money.get("nanos") or 0))
-    display_qty = Decimal(str(expr.get("displayQuantity") or 1))
     if display_qty <= 0:
         return []
-    unit_price = (units + nanos / _NANOS_PER_DOLLAR) / display_qty
-    if unit_price < 0:
+    prices = [p for tier in tiers if (p := _tier_usd(tier, display_qty)) is not None]
+    if not prices:
         return []
+    # Prefer the first positive tier so a free allowance never prices a paid SKU at $0.
+    unit_price = next((p for p in prices if p > 0), prices[-1])
     regions = raw.get("serviceRegions") or []
     seen: set[str] = set()
     rows: list[CatalogPrice] = []

@@ -74,7 +74,7 @@ resource "google_cloud_run_v2_job_iam_member" "scheduler_runs_billing" {
   member   = "serviceAccount:${google_service_account.billing_scheduler[each.key].email}"
 }
 
-# Daily at 00:30 UTC, half an hour after the midnight `usage-close` sweep.
+# Daily at 00:30 UTC; live closes price themselves and usage-close sweeps every 6 hours.
 resource "google_cloud_scheduler_job" "billing" {
   for_each  = local.main_vm
   name      = "ge-billing"

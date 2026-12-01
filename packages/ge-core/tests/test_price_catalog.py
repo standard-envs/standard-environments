@@ -241,3 +241,89 @@ async def test_catalog_raises_on_http_error() -> None:
     )
     with pytest.raises(PriceCatalogError, match="429: rate limited"):
         await catalog.prices()
+
+
+async def test_catalog_skips_free_tier_and_malformed_numbers() -> None:
+    """A free first tier yields the paid tier; malformed numeric fields are skipped."""
+    url = (
+        "https://cloudbilling.googleapis.com/v1/services/"
+        f"{CATALOG_SERVICES['Cloud Run']}/skus"
+    )
+    session = _FakeSession(
+        {
+            (url, None): _Response(
+                200,
+                {
+                    "skus": [
+                        {
+                            "skuId": "TIERED-1",
+                            "description": "Jobs CPU in us-east1",
+                            "serviceRegions": ["us-east1"],
+                            "pricingInfo": [
+                                {
+                                    "pricingExpression": {
+                                        "usageUnitDescription": "second",
+                                        "displayQuantity": 1,
+                                        "tieredRates": [
+                                            {
+                                                "startUsageAmount": 0,
+                                                "unitPrice": {
+                                                    "currencyCode": "USD",
+                                                    "units": "0",
+                                                    "nanos": 0,
+                                                },
+                                            },
+                                            {
+                                                "startUsageAmount": 180000,
+                                                "unitPrice": {
+                                                    "currencyCode": "USD",
+                                                    "units": "0",
+                                                    "nanos": 18000,
+                                                },
+                                            },
+                                        ],
+                                    }
+                                }
+                            ],
+                        },
+                        {
+                            "skuId": "BAD-1",
+                            "description": "Jobs Memory in us-east1",
+                            "serviceRegions": ["us-east1"],
+                            "pricingInfo": [
+                                {
+                                    "pricingExpression": {
+                                        "usageUnitDescription": "gibibyte second",
+                                        "displayQuantity": 1,
+                                        "tieredRates": [
+                                            {
+                                                "startUsageAmount": 0,
+                                                "unitPrice": {
+                                                    "currencyCode": "USD",
+                                                    "units": "not-a-number",
+                                                    "nanos": 0,
+                                                },
+                                            }
+                                        ],
+                                    }
+                                }
+                            ],
+                        },
+                    ]
+                },
+            )
+        }
+    )
+    catalog = PriceCatalog(
+        services={"Cloud Run": CATALOG_SERVICES["Cloud Run"]}, session=session
+    )
+    got = await catalog.prices()
+    assert got == [
+        CatalogPrice(
+            sku="Jobs CPU in us-east1",
+            sku_id="TIERED-1",
+            region="us-east1",
+            unit="second",
+            unit_price=Decimal("0.000018"),
+        )
+    ]

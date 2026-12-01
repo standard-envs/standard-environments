@@ -262,3 +262,43 @@ async def test_run_pass_syncs_catalog_before_bill_import_and_allocation(
 
     assert got == (2, 1)
     assert order == ["catalog:2026-12-01", "billing", "allocate"]
+
+
+async def test_run_pass_continues_bill_import_when_catalog_fails(
+    monkeypatch,
+    caplog,  # noqa: ANN001
+) -> None:
+    """A Catalog API failure is logged and does not block bill import or allocation."""
+    order: list[str] = []
+
+    async def _fail_catalog(_sessions, _catalog, *, today: date) -> int:  # noqa: ANN001
+        """Simulate a Catalog API outage."""
+        del today
+        raise RuntimeError("catalog unavailable")
+
+    async def _sync_billing(_sessions, _export, *, now: datetime) -> int:  # noqa: ANN001
+        """Record bill import still running."""
+        del now
+        order.append("billing")
+        return 4
+
+    async def _allocate(_sessions, *, now: datetime) -> int:  # noqa: ANN001
+        """Record allocation still running."""
+        del now
+        order.append("allocate")
+        return 2
+
+    monkeypatch.setattr(billing_job, "sync_catalog_prices", _fail_catalog)
+    monkeypatch.setattr(billing_job, "sync_billing", _sync_billing)
+    monkeypatch.setattr(billing_job, "allocate_usage", _allocate)
+
+    got = await billing_job.run_pass(
+        object(),  # type: ignore[arg-type]
+        object(),  # type: ignore[arg-type]
+        now=datetime(2026, 12, 1, 10, 0, tzinfo=UTC),
+        catalog=object(),  # type: ignore[arg-type]
+    )
+
+    assert got == (4, 2)
+    assert order == ["billing", "allocate"]
+    assert "catalog price sync failed" in caplog.text
