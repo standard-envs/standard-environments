@@ -12,7 +12,7 @@ before(/** Builds the public site once for the policy checks. */ () => {
 test("the security policy is built at /security-policy/ with its sections and report address", /** Checks the public policy route and its navigation targets. */ () => {
   const html = readBuilt(site.out, "security-policy/index.html");
   assert.ok(html, "security-policy/index.html was not built");
-  const policyStyles = [...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)].map(([, rules]) => rules).join("\n");
+  const policyStyles = [...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)].map(/** Returns the CSS from each inline style block. */ ([, rules]) => rules).join("\n");
   assert.match(html, /<h1[^>]*>Security policy<\/h1>/);
   const toc = html.match(/<nav\b[^>]*aria-labelledby="policy-toc-heading"[^>]*>[\s\S]*?<\/nav>/)?.[0] ?? "";
   assert.ok(toc, "security policy table of contents was not built");
