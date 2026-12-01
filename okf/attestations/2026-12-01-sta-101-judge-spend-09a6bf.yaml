@@ -145,3 +145,10 @@
   status: pass
   method: "Read the retry-ceiling passage against run_group_retries._retained_group_spend, _paid_judge_spend and _judge_above_share at the round-4 change, retained_job_metrics.project_retained_job_metrics (gateway spend_usd written as Job.cost_usd), jobs.judge_key_secret_ref and jobs._regrade_judge_route."
   details: "STA-101 #3146 round 4 (TN0b, TLVb): the share floor applies only to a judge with its own key; an unmeasured retry adds judge spend past its share; a judge on the agent's key whose cost came from the harness stays uncounted."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T22:34:19.460382Z"
+  kind: reread
+  status: pass
+  method: "Read the retry-ceiling passage against run_group_retries._retained_group_spend at the U-4d change (judge_token_id outer-join column), worker service.py where launch sets judge_token_id (:1542), _forget_agent_token_without_judge_key (:611) and the pause hand-back that clears it (:4538); release keeps it."
+  details: "STA-101 #3146 round 5 (U-4d): the share floor needs a minted judge-only key (judge_token_id), so a route a pre-STA-101 worker claimed mid-deploy, which has judge_secret_ref but no token, counts its judge in the agent key's metered spend only."

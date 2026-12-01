@@ -2365,7 +2365,7 @@ async def _retained_group_spend(
                     JobSubmission.judge_estimated_usd,
                     lineage_jobs.c.attempt_number,
                     JobEnv.value.label("judge_selector"),
-                    JobGatewayRoute.judge_secret_ref.is_not(None).label("judge_key"),
+                    JobGatewayRoute.judge_token_id.is_not(None).label("judge_key"),
                 )
                 .select_from(JobSubmission)
                 .join(lineage_jobs, lineage_jobs.c.job_id == JobSubmission.job_id)

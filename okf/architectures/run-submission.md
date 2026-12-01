@@ -1583,11 +1583,12 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   counts the larger of its `judge_cost_usd` and that share (`_paid_judge_spend`), since
   the worker reads the judge key once and that read can return nothing or less than the
   judge spent. A retry with no `cost_usd` counts its estimate, which holds that share,
-  plus any `judge_cost_usd` past it (`_judge_above_share`). The share counts only when the
-  job's route holds a judge-only key (`job_gateway_routes.judge_secret_ref`, read by an
-  outer join in the same query). A judge that rides the agent's key has no such key: a
-  route whose judge model is its model, a regrade's route serving only its judge, or a
-  route from before STA-101. Its calls are in that key's metered spend, which
+  plus any `judge_cost_usd` past it (`_judge_above_share`). The share counts only when a
+  judge-only key was minted for the job (`job_gateway_routes.judge_token_id`, read by an
+  outer join in the same query). A judge that rides the agent's key has none: a route
+  whose judge model is its model, a regrade's route serving only its judge, a route from
+  before STA-101, or a route a worker from before STA-101 claimed mid-deploy, which has a
+  `judge_secret_ref` but never mints its key. Its calls are in that key's metered spend, which
   `project_retained_job_metrics` writes as `cost_usd` when the harness reported no cost
   of its own, so nothing is added for it. When that `cost_usd` came from the harness
   instead, such a judge stays uncounted, as before STA-101. A row

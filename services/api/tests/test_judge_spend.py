@@ -208,6 +208,18 @@ async def test_the_ceiling_joins_hold_their_predicates() -> None:
     ) in sql
 
 
+async def test_the_share_floor_needs_a_minted_judge_key() -> None:
+    """U-4d: a route a pre-STA-101 worker claimed mid-deploy has a judge secret but no
+    judge token, so only a minted `judge_token_id` marks a judge on its own key."""
+    session = _lineage((1.0, None, Decimal("2"), None, 0, _PAID_JUDGE))
+
+    await _retained_group_spend(session, uuid4())
+
+    statement = session.execute.await_args.args[0]
+    (judge_key,) = [c for c in statement.selected_columns if c.name == "judge_key"]
+    assert str(judge_key.element) == "job_gateway_routes.judge_token_id IS NOT NULL"
+
+
 def _frozen_source(**columns: Any) -> JobSubmission:
     """A run-group source with two targets of two attempts each, four slots."""
     return JobSubmission(
