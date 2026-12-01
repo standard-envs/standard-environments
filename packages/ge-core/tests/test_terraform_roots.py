@@ -157,8 +157,33 @@ jobs:
             DEPLOY.replace("    scripts/terraform", "    # scripts/terraform"),
         ),
         ("gateway", DEPLOY.replace(" apply -input", " plan -input")),
+        # Review finding 2026-12-01: these read as applying too.
+        (
+            "gateway",
+            DEPLOY.replace('terraform -chdir="$TF_ROOT" apply', "echo terraform apply"),
+        ),
+        (
+            "terraform",
+            DEPLOY.replace(
+                'root.sh "$root"', 'root.sh \\\n              --check "$root"'
+            ),
+        ),
+        (
+            "gateway",
+            DEPLOY.replace(
+                "      - run: terraform", "      - if: false\n        run: terraform"
+            ),
+        ),
     ],
-    ids=["check-only", "no-registry-loop", "commented-out", "plan-only"],
+    ids=[
+        "check-only",
+        "no-registry-loop",
+        "commented-out",
+        "plan-only",
+        "echo-only",
+        "check-on-continuation",
+        "step-off",
+    ],
 )
 def test_a_job_whose_apply_steps_were_removed_applies_nothing(
     tmp_path: Path, job: str, deploy: str
@@ -277,6 +302,36 @@ def test_only_the_versions_own_policy_keeps_it(tmp_path: Path, data: str) -> Non
         "infra/app/secrets.tf: google_secret_manager_secret_version.pw strands a "
         'revision mounting it when replaced; set deletion_policy = "ABANDON"'
     ]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # A `/*` in a string ran to a cron's `*/6` and took the policy with it.
+        '  secret_data = "projects/*/secrets"\n'
+        '  deletion_policy = "ABANDON"\n'
+        '  labels = { cron = "17 */6 * * *" }\n',
+        # A `}` in a real block comment ended the resource before its policy.
+        '  /* } */\n  secret_data = "a"\n  deletion_policy = "ABANDON"\n',
+        # A `/*` in a line comment opened nothing.
+        '  # see /* below\n  deletion_policy = "ABANDON"\n  // done */\n',
+        # A `/*` in a heredoc body is data.
+        '  secret_data = <<EOT\n/*\nEOT\n  deletion_policy = "ABANDON"\n  # */\n',
+    ],
+    ids=["in-string", "brace-in-comment", "in-line-comment", "in-heredoc"],
+)
+def test_a_comment_marker_inside_a_string_or_comment_hides_no_policy(
+    tmp_path: Path, body: str
+) -> None:
+    """Review finding 2026-12-01: block comments were stripped by regex, so a `/*` that
+    opened no comment hid the version's own ABANDON and failed the check."""
+    kept = (
+        'resource "google_secret_manager_secret_version" "pw" {\n'
+        f'  secret = "a"\n{body}}}\n'
+    )
+    repo = _repo(tmp_path, **{"infra/app/secrets.tf": kept})
+
+    assert _roots().problems(repo) == []
 
 
 def test_the_release_waits_for_the_terraform_apply() -> None:

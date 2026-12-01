@@ -12,3 +12,10 @@
   status: pass
   method: "Re-read the ABANDON paragraph's hand-apply step against Terraform's -target semantics and gateway_plan_guard.py's in-place admission."
   details: "The hand apply now puts the other inputs back and applies only a plan whose one change is the in-place deletion_policy update."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup"
+  at: "2026-12-01T02:25:57.364071Z"
+  kind: reread
+  status: pass
+  method: "Re-read the terraform job's registry-check bullet against terraform_roots.py _runs_apply, APPLY, STEP_OFF and _strip_comments, and the healer passage against release_healer.py chain_decision, _repair(again) and terraform_displaced."
+  details: "The check counts an apply only as a command on an enabled step's uncommented line (continuations joined), requires the terraform job's deploy listing, and blanks #, // and /* */ comments outside strings and heredocs; the healer re-dispatches Migrate only for a terraform job cancelled before any step ran."

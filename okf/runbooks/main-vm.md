@@ -343,12 +343,14 @@ On every merge (not a rollback, and not while `DEPLOY_PAUSED` is `true`) the `te
   is not a root, names neither a job nor an exemption reason, or names a job that does not
   apply it (only `terraform`, or a job whose `TF_ROOT` is that root, does: set in the job's
   `env`, or written to `$GITHUB_ENV` by a step, as the gateway job does for its archived
-  copy of the merge's `infra/litellm/gcp`; either job counts only while an uncommented step
-  line runs `terraform ... apply` or `scripts/terraform_apply_root.sh` without `--check`, and
+  copy of the merge's `infra/litellm/gcp`; either job counts only while a step not turned off
+  with `if: false` has an uncommented line, continuations joined, whose command is
+  `terraform [-chdir=...] apply` or `scripts/terraform_apply_root.sh` without `--check`, and
   the `terraform` job also lists its roots with `terraform_roots.py deploy`), or a
   `google_secret_manager_secret_version` in a root or module without its own top-level
-  `deletion_policy = "ABANDON"` (one inside `secret_data`'s object, a heredoc or a `/* */`
-  block comment does not count), which an apply
+  `deletion_policy = "ABANDON"` (one inside `secret_data`'s object, a heredoc or a `#`, `//`
+  or `/* */` comment does not count, and comment markers inside strings or heredocs are
+  text), which an apply
   replacing it would destroy (or, with `DISABLE`, disable) while a running revision still
   mounts it (2026-11-30: the gateway's first apply destroyed the config and callback versions
   its serving revision mounted);

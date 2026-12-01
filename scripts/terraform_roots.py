@@ -24,11 +24,14 @@ SECRET_VERSION = re.compile(
 KEPT = re.compile(r'^\s*deletion_policy\s*=\s*"ABANDON"', re.MULTILINE)
 #: A line opening a heredoc (`<<EOT` or `<<-EOT`), whose body is data, not attributes.
 HEREDOC = re.compile(r"<<-?\s*([A-Za-z_]\w*)\s*$")
-#: An HCL block comment, which sets no attribute however its lines read.
-BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
-#: A step line that applies Terraform: `terraform ... apply` or the apply script, not
-#: its read-only `--check`.
-APPLY = re.compile(r"\bterraform\b.*\sapply\b|terraform_apply_root\.sh\b(?!.*--check)")
+#: A step line whose command applies Terraform: `terraform [-chdir=...] apply`, or the
+#: apply script without its read-only `--check`.
+APPLY = re.compile(
+    r"^\s*(?:terraform(?:\s+-chdir=\S+)?\s+apply\b"
+    r"|\S*terraform_apply_root\.sh\b(?!.*--check))"
+)
+#: A step's `if:` that turns it off.
+STEP_OFF = {"false", "${{ false }}"}
 #: The terraform job's registry-driven list of the roots it applies.
 DEPLOY_LIST = "terraform_roots.py deploy"
 #: `TF_ROOT=<anything>/infra/<root>` as a step writes it to $GITHUB_ENV.
@@ -67,12 +70,13 @@ def _applied_roots(repo: Path) -> dict[str, str | None] | None:
 
 
 def _runs_apply(name: str, spec: dict[str, Any]) -> bool:
-    """Whether a job's steps apply Terraform outside a comment; the terraform job must
-    also list its roots from the registry, since that list is what it applies."""
+    """Whether a job's enabled steps run an apply command (continuation lines joined);
+    the terraform job must also list its roots from the registry, which it applies."""
     lines = [
         line
         for step in spec.get("steps") or []
-        for line in (step.get("run") or "").splitlines()
+        if str(step.get("if", "")).strip().lower() not in STEP_OFF
+        for line in (step.get("run") or "").replace("\\\n", " ").splitlines()
         if not line.lstrip().startswith("#")
     ]
     applies = any(APPLY.search(line) for line in lines)
@@ -107,12 +111,48 @@ def _block(text: str, start: int) -> str:
     return text[start:]
 
 
+def _strip_comments(text: str) -> str:
+    """The HCL text with every comment blanked to spaces (newlines kept), skipping
+    strings and heredoc bodies, so offsets and lines still match the file."""
+    out, i, n, heredoc = list(text), 0, len(text), None
+    while i < n:
+        line_end = text.find("\n", i)
+        line_end = n if line_end < 0 else line_end
+        if heredoc is not None:
+            heredoc = None if text[i:line_end].strip() == heredoc else heredoc
+            i = line_end + 1
+            continue
+        ch = text[i]
+        if ch == '"':
+            i += 1
+            while i < n and text[i] not in '"\n':
+                i += 2 if text[i] == "\\" else 1
+            i += 1
+            continue
+        if ch == "#" or text.startswith("//", i):
+            end = line_end
+        elif text.startswith("/*", i):
+            close = text.find("*/", i + 2)
+            end = n if close < 0 else close + 2
+        else:
+            if ch == "\n":
+                opened = HEREDOC.search("".join(out[text.rfind("\n", 0, i) + 1 : i]))
+                heredoc = opened.group(1) if opened else None
+            i += 1
+            continue
+        for j in range(i, end):
+            if out[j] != "\n":
+                out[j] = " "
+        i = end
+    return "".join(out)
+
+
 def _own_lines(body: str) -> str:
-    """The lines of a block body at its own depth, without nested objects, lists,
-    heredocs or block comments, so only the resource's own attributes are read."""
+    """The lines of a comment-free block body at its own depth, without nested
+    objects, lists or heredocs, so only the resource's own attributes are read."""
     kept: list[str] = []
     depth, heredoc = 0, None
-    for line in BLOCK_COMMENT.sub("", body).splitlines():
+    for line in body.splitlines():
         if heredoc:
             heredoc = None if line.strip() == heredoc else heredoc
             continue
@@ -128,7 +168,7 @@ def _destroyed_secret_versions(repo: Path, directory: str) -> list[str]:
     """Each secret version in *directory* that an apply replacing it would destroy."""
     found = []
     for tf in sorted((repo / directory).glob("*.tf")):
-        text = tf.read_text()
+        text = _strip_comments(tf.read_text())
         for match in SECRET_VERSION.finditer(text):
             if not KEPT.search(_own_lines(_block(text, match.end()))):
                 where = tf.relative_to(repo).as_posix()
