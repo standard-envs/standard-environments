@@ -187,6 +187,8 @@ function withLiveDeadline(body: ReadableStream<Uint8Array>, clear: () => void, e
     /** Schedule the notice even when the upstream is idle. */
     start(controller) {
       startNotice(() => {
+        // Review: an outstanding read has delivered no bytes to the caller; with no pending frame,
+        // the notice precedes its first bytes. A partial frame stays buffered until its boundary.
         if (pending) announce = true;
         else controller.enqueue(encoder.encode(`event: expiring\ndata: ${expiry}\n\n`));
       });

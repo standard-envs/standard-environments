@@ -133,6 +133,23 @@ describe("authenticated API bridge", () => {
     await reader.cancel();
   });
 
+  it("keeps a frame arriving after an idle expiry notice intact", async () => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-05T12:00:00Z"));
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => new Response(new ReadableStream({
+      start(controller) { stream = controller; },
+    }), { headers: { "content-type": "text/event-stream" } }));
+    const response = await forwardAuthenticatedRequest(new Request("https://ge.test/api/ge/live/stream"), ["live", "stream"], configuration, tokenExpiringAt(Math.floor(Date.now() / 1000) + 60), fetcher);
+    const reader = response.body!.getReader();
+    const notice = reader.read();
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(new TextDecoder().decode((await notice).value)).toContain("event: expiring\n");
+    const change = reader.read();
+    stream.enqueue(new TextEncoder().encode("data: [\"job:a\"]\n\n"));
+    expect(new TextDecoder().decode((await change).value)).toBe("data: [\"job:a\"]\n\n");
+    await reader.cancel();
+  });
+
   it("clears the live deadline when headers fail or the client leaves before them", /** Check failed or cancelled headers clear the deadline. */ async () => {
     vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-05T12:00:00Z"));
     const token = tokenExpiringAt(Math.floor(Date.now() / 1000) + 60);

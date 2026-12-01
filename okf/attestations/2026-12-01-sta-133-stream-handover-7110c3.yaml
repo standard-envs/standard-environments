@@ -5,3 +5,24 @@
   status: pass
   method: "Read browser stream and token deadline sections against live-events.tsx, api-transport.ts and focused tests; other sections were not re-read."
   details: "Document expiry notice, stream handover, recovery and overlap edge."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/sta-133-stream-handover"
+  at: "2026-12-01T04:14:59.156194Z"
+  kind: reread
+  status: pass
+  method: "Read the AuthKit regression and frontend verification passages against the new real-proxy refresh test and route; the remaining runbook text was not re-read."
+  details: "The existing AuthKit regression gains a synthetic live-stream refresh case; local sign-in setup is unchanged."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-133-stream-handover"
+  at: "2026-12-01T04:14:59.156194Z"
+  kind: reread
+  status: pass
+  method: "Read the AuthKit regression and frontend verification passages against the new real-proxy refresh test and route; the remaining runbook text was not re-read."
+  details: "The existing AuthKit regression gains a synthetic live-stream refresh case; local sign-in setup is unchanged."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-133-stream-handover"
+  at: "2026-12-01T04:15:05.593779Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for stream, expiry, reconnect, subjects and notifications; read the live-subject section only, not the rest of the note."
+  details: "The shared live-event note changes token handover; documentation subject rules do not change."
