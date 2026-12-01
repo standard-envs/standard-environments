@@ -2458,6 +2458,7 @@ def test_a_lock_change_runs_every_test_that_reads_installed_harbor(
     readers = set(gate.HARBOR_READERS)
     assert "packages/ge-core/tests/test_harness_launch_snapshot.py" in readers
     assert "packages/ge-core/tests/test_harbor_pin_artifacts.py" in readers
+    assert "packages/ge-core/tests/test_harbor_pin_criteria.py" in readers
     assert "packages/ge-core/tests/test_harbor_pin_reasoning.py" in readers
     assert "packages/ge-core/tests/test_harbor_pin_refusals.py" in readers
     assert "packages/ge-core/tests/test_harbor_pin_multistep.py" in readers

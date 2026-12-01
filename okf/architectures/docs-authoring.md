@@ -163,10 +163,10 @@ opening reaches the model's minimum length for prompt caching, the provider serv
 the first; the guide says a shorter opening is sent in full with every request. The first request for each set of evidence
 files goes out before the rest. In `batched` mode the judge returns the scores of criteria that share a score format as one list
 (RewardKit's `_scores_as_array` in `judges.py`). Its Programmatic criteria section
-(STA-82) says an output that is a symbolic link, resolves outside the workspace, sits under `tests/reference` or is a
-directory scores 0.0 in the `ge_criteria` checks in every grading mode. Judge evidence that is a link, climbs out of the workspace, sits under `tests/reference` or is neither a file nor a folder errors its reward, RewardKit's own
-checks such as `rk.file_exists` are not covered, and a rubric's own reference and schema files still resolve
-(`ge_criteria/_evidence.py`, `resolve_artifact` in `_sheets.py`). The
+(STA-82, STA-142) says an output that is a symbolic link, resolves outside the workspace, sits under `tests/reference` or is a
+directory scores 0.0 in the `ge_criteria` checks in every grading mode. Judge evidence that is a link, climbs out of the workspace, sits under `tests/reference` or is neither a file nor a folder errors its reward. RewardKit's own file-reading built-in
+checks such as `rk.file_exists` enforce the same four refusals on the agent path, `rk.file_not_exists` checks `lstat` so a dangling symlink counts as present and fails, and a rubric's own reference and schema files (such as `expected_path` and `rk.image_similarity` `path2`) still resolve
+(`ge_criteria/_evidence.py`, `resolve_artifact` in `_sheets.py`, RewardKit `_evidence.py`). The
 Admin guide's Compute usage section lists the page's parts, which months the list holds, each line of the month's books, what a closed month
 shows (Invoice, Difference, Credits difference), the three amounts and the five states a missing amount names
 (`compute-usage-metering.md`). The Plugins guide's Skill refinement section says Refine skills
