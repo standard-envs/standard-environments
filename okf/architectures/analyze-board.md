@@ -1964,9 +1964,9 @@ who has chosen no lineup sees them drawn instead of "Add a run group". The discr
 shows 30 tasks at a time with a slider, since RandomBench's 254 tasks drew a 7,780 px task heatmap. Long lists under a card (measures
 holding one value, saturated tasks) open from a one-line count. Rank intervals say "tied"
 where run groups share a stored rank, whose chance of first counts the ties.
-Since 2026-11-30 (STA-110) only Each run group in each sector's picker offers reward, among the
-sector measures (`analyze_sectors.KEYS`), and no picker offers a grader's reward dimensions, a
-`judge:` criterion or the Rubric rows. Failure signals offers the failure rate and the registry's
+Since 2026-11-30 (STA-110) one picker offers reward: the Each run group in each sector card's
+(`sec-grid`), which lists the sector measures (`analyze_sectors.KEYS`). No picker offers a
+grader's reward dimensions, a `judge:` criterion or the Rubric rows. Failure signals offers the failure rate and the registry's
 Reliability rows, Time and speed's By task offers the registry's timed Efficiency rows, Behaviour's
 cards offer its Behaviour rows, and Per round and Retries per round offer the round usage. The page's code names no grader criterion or
 benchmark; the measures it names itself (reward, cost, time, pass@k and the like) are ones
