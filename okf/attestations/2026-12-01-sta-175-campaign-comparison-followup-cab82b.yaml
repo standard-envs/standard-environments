@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-175-campaign-comparison-followup"
+  at: "2026-12-01T20:52:43.180112Z"
+  kind: reread
+  status: pass
+  method: "Reread the comparison data-flow and access sections against the selector, reconcile, board, and mocked regressions."
+  details: "Document historical slot invalidation, orphaned carry repair, reauthorization of stored standings, and Refresh after completion."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-175-campaign-comparison-followup"
+  at: "2026-12-01T20:54:17.904543Z"
+  kind: reread
+  status: pass
+  method: "Reread the campaign publication and fallback sections against the campaign query, the board and the key withdrawal test."
+  details: "Document comparison revocation joining the existing read authorization path; confirm the Zero key test still checks withdrawal."

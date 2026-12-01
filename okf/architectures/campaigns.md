@@ -174,8 +174,11 @@ campaign follow query finds comparison ids, so a job with no campaign work still
 read. If that query fails, the durable follow ask discovers its targets on replay. A later
 tile write failure keeps the already discovered comparison ids available for invalidation.
 Task visibility and review state changes mark campaigns through the affected task family.
-A join, expiry, or repair that carries an outside trial
-marks its comparison after recounting the campaign. Republishing marks the benchmark's
+A Community pool is also marked when a historical run group's slot belongs to that family.
+Approval of a generated task can admit the group's scores for other pinned tasks.
+A join, expiry, or repair that carries an outside trial marks its comparison after
+recounting the campaign. The repair also marks a comparison when it reopens a carry
+whose trial was deleted. Republishing marks the benchmark's
 historical campaigns by benchmark id, even if their pinned tasks differ from its members.
 New observed reasoning levels queue the digest. The follow worker marks saved comparisons
 that contain it and pending builds in pools reached by its eligible scores.
@@ -204,7 +207,11 @@ same payload through the campaign's stored key.
 Standings show Building until the first result arrives, then rank the live tiles with
 `campaignStanding`. An empty comparison in a connected Zero view updates when the snapshot
 replicates. When Zero disconnects during Building, REST reads the stored snapshot.
-When REST still shows Building, Refresh is available for campaigns of any status.
+A revoked campaign, tile, or comparison read hides the board until a fresh REST read
+authorizes the campaign. Standings then come from a fresh comparison read while the
+revocation marker remains. A refusal leaves the previous standings hidden.
+Refresh is available while REST shows Building and when a completed campaign shows a
+saved REST snapshot.
 Neither read runs the aggregate or asks the worker to build.
 
 ## Joining

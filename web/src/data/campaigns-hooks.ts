@@ -34,9 +34,10 @@ export function useCampaigns(userId: string, offset: number) {
 }
 
 /** One campaign with this viewer's own fields, which the replica never carries. */
-export function useCampaign(userId: string, campaignId: string) {
+export function useCampaign(userId: string, campaignId: string, revokedAt?: number) {
+  const detail = campaignKeys.detail(userId, campaignId);
   return useQuery({
-    queryKey: campaignKeys.detail(userId, campaignId),
+    queryKey: revokedAt === undefined ? detail : [...detail, "reauthorize", revokedAt],
     queryFn: ({ signal }) => fetchCampaign(campaignId, signal),
   });
 }
@@ -50,10 +51,13 @@ export function useCampaignTasks(userId: string, campaignId: string, enabled: bo
   });
 }
 
-/** The shared comparison when the replica cannot serve it. */
-export function useCampaignComparison(userId: string, campaignId: string, status: Campaign["status"] | undefined, enabled: boolean) {
+/** Read shared standings, with a separate cache entry after a revocation. */
+export function useCampaignComparison(
+  userId: string, campaignId: string, status: Campaign["status"] | undefined, enabled: boolean, revokedAt?: number,
+) {
+  const comparison = [...campaignKeys.comparison(userId, campaignId), status];
   return useQuery({
-    queryKey: [...campaignKeys.comparison(userId, campaignId), status],
+    queryKey: revokedAt === undefined ? comparison : [...comparison, revokedAt],
     queryFn: ({ signal }) => fetchCampaignComparison(campaignId, signal),
     enabled: enabled && status !== undefined,
   });

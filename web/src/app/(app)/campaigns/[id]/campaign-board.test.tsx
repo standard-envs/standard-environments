@@ -258,6 +258,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("campaign standings", () => {
+  /** Missing rows and empty snapshots both build until the payload arrives. */
   it.each([
     { state: "no comparison row", rows: [] },
     { state: "a row with no payload", rows: [{ payload: null }] },
@@ -290,6 +291,7 @@ describe("campaign standings", () => {
     expect(campaignsApi.fetchCampaignComparison).not.toHaveBeenCalled();
   });
 
+  /** A disconnect during Building restarts the read from the saved snapshot. */
   it("reads the stored standings if Zero disconnects while the comparison is Building", async () => {
     zero.comparison = [{ payload: null }];
     const { rerender, client } = renderBoard(campaign(), [finished(0, 1)], [run("other", 1, 0.5)]);
@@ -306,6 +308,7 @@ describe("campaign standings", () => {
     expect(campaignsApi.fetchCampaignComparison).toHaveBeenCalledTimes(1);
   });
 
+  /** A Zero snapshot replaces the previous REST failure in the standings panel. */
   it("clears the REST comparison error when Zero supplies a snapshot", async () => {
     const { rerender, client } = renderBoard(campaign(), [finished(0, 1)], [], {
       comparisonError: new Error("comparison unavailable"),
@@ -712,7 +715,8 @@ describe("a filling campaign", () => {
 });
 
 describe("the finish", () => {
-  it("leaves what only a live board needs off a finished one", async () => {
+  /** A finished board can show REST tiles without offering live campaign controls. */
+  it("keeps the saved score and hides live controls on a finished campaign", async () => {
     zero.client = undefined;
     vi.spyOn(campaignsApi, "fetchCampaignTasks").mockResolvedValue([finished(0, 0.5)]);
     renderBoard(campaign({ status: "complete", publishedAt: 5 }), []);
@@ -720,10 +724,11 @@ describe("the finish", () => {
 
     await waitFor(() => expect(screen.getByRole("region", { name: "Scoreboard" })).toHaveTextContent("0.50"));
     expect(screen.getByRole("region", { name: "Scoreboard" })).not.toHaveTextContent("running now");
-    expect(screen.queryByText(/Live updates are paused/)).not.toBeInTheDocument();
+    expect(await screen.findByText(/Live updates are paused/)).toBeInTheDocument();
     expect(screen.queryByText("Drag across open tasks to pick a range.")).not.toBeInTheDocument();
   });
 
+  /** Refresh remains available while a completed campaign awaits a saved comparison. */
   it("refreshes a finished REST comparison that is still building", async () => {
     zero.client = {};
     zero.tiles = [finished(0, 1)];
@@ -743,6 +748,22 @@ describe("the finish", () => {
 
     expect(await screen.findByText("1st of 2 on these 1 tasks")).toBeInTheDocument();
     expect(comparison).toHaveBeenCalledTimes(2);
+  });
+
+  /** A completed campaign can pick up newly scored peers through its REST fallback. */
+  it("refreshes saved standings on a completed campaign while Zero is unavailable", async () => {
+    zero.client = undefined;
+    zero.connected = false;
+    renderBoard(campaign({ status: "complete", publishedAt: 5 }), [finished(0, 1)], [run("old model", 1, 0.5)]);
+    expect(await screen.findByText("openai/old model")).toBeInTheDocument();
+
+    vi.mocked(campaignsApi.fetchCampaignComparison).mockResolvedValueOnce({
+      rows: [run("new model", 1, 0.7)], outsideTrials: 0,
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Refresh" }, { timeout: 300 }));
+
+    expect(await screen.findByText("openai/new model")).toBeInTheDocument();
+    expect(screen.queryByText("openai/old model")).toBeNull();
   });
 
   it("marks the score provisional only while the campaign runs", async () => {
@@ -1469,15 +1490,46 @@ describe("joining", () => {
 });
 
 describe("losing access", () => {
+  /** A comparison-only revocation hides the old rankings until both fresh REST reads finish. */
+  it("reauthorizes and reloads standings when only the comparison is revoked", async () => {
+    zero.campaign = campaign();
+    const { rerender, client } = renderBoard(campaign(), [finished(0, 1)], [run("old model", 1, 0.5)]);
+    expect(await screen.findByText("openai/old model")).toBeInTheDocument();
+
+    const authorization = deferred<Campaign>();
+    const latest = deferred<campaignsApi.CampaignComparison>();
+    vi.mocked(campaignsApi.fetchCampaign).mockReturnValueOnce(authorization.promise);
+    vi.mocked(campaignsApi.fetchCampaignComparison).mockReturnValueOnce(latest.promise);
+    zero.comparison = { zeroReadRevokedAt: Date.now() };
+    rerender(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(campaignsApi.fetchCampaign).toHaveBeenCalledTimes(2), { timeout: 300 });
+    expect(screen.queryByText("openai/old model")).toBeNull();
+    expect(campaignsApi.fetchCampaignComparison).toHaveBeenCalledTimes(1);
+
+    authorization.resolve(campaign());
+    await waitFor(() => expect(campaignsApi.fetchCampaignComparison).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText("openai/old model")).toBeNull();
+
+    latest.resolve({ rows: [run("new model", 1, 0.7)], outsideTrials: 0 });
+    expect(await screen.findByText("openai/new model")).toBeInTheDocument();
+  });
+
   /** Show the board, then take its replica reads away while it stays open. */
-  async function revokeBoard(nextRead: () => Promise<Campaign>) {
+  async function revokeBoard(nextRead: () => Promise<Campaign>, comparisonOnly = false) {
     const { rerender, client } = renderBoard(campaign(), [finished(0, 1)]);
     await screen.findByRole("region", { name: "Task grid" });
     vi.mocked(campaignsApi.fetchCampaign).mockImplementation(nextRead);
-    await new Promise((settle) => setTimeout(settle, 5));
-    const revokedAt = Date.now();
-    zero.campaign = { zeroReadRevokedAt: revokedAt };
-    zero.tiles = { zeroReadRevokedAt: revokedAt };
+    const revoked = { zeroReadRevokedAt: Date.now() };
+    if (comparisonOnly) zero.comparison = revoked;
+    else {
+      zero.campaign = revoked;
+      zero.tiles = revoked;
+    }
     rerender(
       <QueryClientProvider client={client}>
         <CampaignBoard campaignId={ID} duplicateOf={null} />
@@ -1485,11 +1537,16 @@ describe("losing access", () => {
     );
   }
 
-  it("shows the refusal in place of the cached board when the reread is refused", async () => {
-    await revokeBoard(() => Promise.reject(new Error("gone")));
+  /** Either a revoked board read or a revoked comparison requires fresh authority. */
+  it.each([
+    { read: "campaign and tiles", comparisonOnly: false },
+    { read: "comparison", comparisonOnly: true },
+  ])("shows the refusal when the $read is revoked and REST denies access", async ({ comparisonOnly }) => {
+    await revokeBoard(() => Promise.reject(new Error("gone")), comparisonOnly);
 
     expect(await screen.findByRole("alert")).toHaveTextContent("gone");
     expect(screen.queryByRole("region", { name: "Task grid" })).not.toBeInTheDocument();
+    expect(campaignsApi.fetchCampaignComparison).toHaveBeenCalledTimes(1);
   });
 
   it("hides the cached board until the reread lands", async () => {
