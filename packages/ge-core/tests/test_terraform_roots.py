@@ -230,6 +230,9 @@ jobs:
         # A `read` whose input is another file or descriptor never reads the listing.
         ("terraform", DEPLOY.replace("read -r root;", "read -r < /dev/null root;")),
         ("terraform", DEPLOY.replace("read -r root;", "read -r -u 3 root;")),
+        # `-n`, `-N` and `-d` read part of a listed line, never a whole root.
+        ("terraform", DEPLOY.replace("read -r root;", "read -r -n 3 root;")),
+        ("terraform", DEPLOY.replace("read -r root;", "read -r -d / root;")),
         # `<<E'OF'` closes on `EOF`, so an `E` line is still body.
         (
             "gateway",
@@ -331,6 +334,8 @@ jobs:
         "applies-quoted-read-prompt",
         "read-from-another-file",
         "read-from-another-descriptor",
+        "read-part-by-count",
+        "read-part-by-delimiter",
         "partly-quoted-heredoc-marker",
         "numeric-heredoc-marker",
         "hyphenated-heredoc-marker",

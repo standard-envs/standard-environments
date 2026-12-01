@@ -19,3 +19,10 @@
   status: pass
   method: "reread against code"
   details: "Reread the read-loop clause against READ_NAME and VARIABLE_ROOT: an array element read target (roots[0]) matches a braced ${roots[0]} apply argument."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup-3"
+  at: "2026-12-01T06:34:41.250300Z"
+  kind: reread
+  status: pass
+  method: "reread against code"
+  details: "Reread the read-loop clause against _read_names: -n, -N and -d read part of a listed line, so they give no root."

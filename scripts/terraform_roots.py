@@ -7,6 +7,7 @@ import argparse
 import re
 import shlex
 import tomllib
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -97,18 +98,29 @@ def _applied_roots(repo: Path) -> dict[str, str | None] | None:
     }
 
 
+@dataclass
+class _Frame:
+    """The scan state of one `$(`, `((` or backtick substitution, which quotes apart
+    from its enclosing string, or of the line itself."""
+
+    quote: str | None = None
+    parens: int = 0
+    arithmetic: bool = False
+    closer: str | None = None
+    cases: int = 0
+
+
 def _commands(run: str) -> list[str]:
     """A step's shell commands, one per line once continuations and quotes spanning
     lines are joined, without comments or heredoc bodies, which are data."""
     lines: list[str] = []
     code, i, n = "", 0, len(run)
-    # A [quote, open parens, arithmetic, closer, open cases] frame per `$(`, `((` or
-    # backtick, quoting apart from its enclosing string; the bottom one is the line.
-    frames: list[list[Any]] = [[None, 0, False, None, 0]]
+    # The bottom frame is the line itself.
+    frames = [_Frame()]
     heredocs: list[tuple[str, bool, bool]] = []
     while i < n:
         ch, frame = run[i], frames[-1]
-        quote = frame[0]
+        quote = frame.quote
         # An unquoted newline ends a command at any `$(` depth, since bash runs each
         # line inside one, and the line's heredoc bodies follow it in turn.
         if ch == "\n" and quote is None:
@@ -125,47 +137,56 @@ def _commands(run: str) -> list[str]:
             i += 2
             continue
         if ch == "$" and quote is None and run.startswith("'", i + 1):
-            frame[0] = "$'"
+            frame.quote = "$'"
             code, i = code + "$'", i + 2
             continue
         # `$((` and a bare `((` open arithmetic, closed by its frame's last `)`.
         if ch == "$" and quote in (None, '"') and run.startswith("(", i + 1):
-            frames.append([None, 0, run.startswith("(", i + 2), ")", 0])
+            frames.append(_Frame(arithmetic=run.startswith("(", i + 2), closer=")"))
             code, i = code + "$(", i + 2
             continue
-        if ch == "(" and quote is None and not frame[2] and run.startswith("(", i + 1):
-            frames.append([None, 0, True, ")", 0])
+        if (
+            ch == "("
+            and quote is None
+            and not frame.arithmetic
+            and run.startswith("(", i + 1)
+        ):
+            frames.append(_Frame(arithmetic=True, closer=")"))
             code, i = code + "(", i + 1
             continue
         # A backtick substitution, unquoted or in `"..."`, ends at the next backtick.
-        if ch == "`" and (frame[3] == "`" or quote in (None, '"')):
-            if frame[3] == "`":
+        if ch == "`" and (frame.closer == "`" or quote in (None, '"')):
+            if frame.closer == "`":
                 frames.pop()
             else:
-                frames.append([None, 0, False, "`", 0])
+                frames.append(_Frame(closer="`"))
             code, i = code + ch, i + 1
             continue
         # An unpaired `'` (`echo it's`) takes later lines into one string in bash too,
         # so quote state carries across lines and such a step hides its apply from both.
         if quote:
-            frame[0] = None if ch == quote[-1] else quote
+            frame.quote = None if ch == quote[-1] else quote
         elif ch in "'\"":
-            frame[0] = ch
+            frame.quote = ch
         elif ch == "(":
-            frame[1] += 1
-        elif ch == ")" and frame[1]:
-            frame[1] -= 1
+            frame.parens += 1
+        elif ch == ")" and frame.parens:
+            frame.parens -= 1
         # Inside an open `case`, an unpaired `)` ends a pattern, not the substitution.
-        elif ch == ")" and frame[3] == ")" and not frame[4]:
+        elif ch == ")" and frame.closer == ")" and not frame.cases:
             frames.pop()
         elif ch == "#" and (not code or code[-1].isspace() or code[-1] in ";|&()<>"):
             end = run.find("\n", i)
             i = n if end < 0 else end
             continue
         elif (cased := CASE_WORD.match(run, i)) and _starts_command(code):
-            frame[4] = max(0, frame[4] + (1 if cased[1] == "case" else -1))
+            frame.cases = max(0, frame.cases + (1 if cased[1] == "case" else -1))
         # Inside arithmetic, `<<` is a shift, never a heredoc.
-        elif ch == "<" and not frame[2] and (opened := SHELL_HEREDOC.match(run, i)):
+        elif (
+            ch == "<"
+            and not frame.arithmetic
+            and (opened := SHELL_HEREDOC.match(run, i))
+        ):
             # Any quoting in the word, a backslash included, keeps the body as written.
             word = opened.group(2)
             marker = WORD_QUOTING.sub(lambda m: "".join(filter(None, m.groups())), word)
@@ -234,8 +255,9 @@ def _read_names(opener: re.Match[str] | None) -> set[str]:
             taking = next((k for k, c in enumerate(word) if c in READ_ARGUMENT), None)
             if taking is not None:
                 argument = word[taking + 1 :] or next(words, "")
-                # `-u` other than 0 reads another descriptor, not the loop's input.
-                if word[taking] == "u" and argument != "0":
+                # `-n`, `-N` and `-d` read part of a line, and `-u` other than 0 reads
+                # another descriptor, so neither reads a whole listed root.
+                if word[taking] in "nNd" or (word[taking] == "u" and argument != "0"):
                     return set()
         elif READ_NAME.fullmatch(word):
             names.add(word)
