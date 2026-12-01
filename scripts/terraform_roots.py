@@ -23,15 +23,33 @@ SECRET_VERSION = re.compile(
 KEPT = re.compile(r'^\s*deletion_policy\s*=\s*"ABANDON"', re.MULTILINE)
 
 
+def _tf_dirs(repo: Path) -> set[str]:
+    """Every directory under infra/ with .tf files, roots and modules alike."""
+    return {
+        tf.parent.relative_to(repo).as_posix() for tf in (repo / "infra").rglob("*.tf")
+    }
+
+
 def find_roots(repo: Path) -> set[str]:
     """Directories under infra/ with .tf files that no directory uses as a module."""
-    dirs = {tf.parent for tf in (repo / "infra").rglob("*.tf")}
     modules = {
         (tf.parent / source).resolve()
         for tf in (repo / "infra").rglob("*.tf")
         for source in MODULE_SOURCE.findall(tf.read_text())
     }
-    return {d.relative_to(repo).as_posix() for d in dirs if d.resolve() not in modules}
+    return {d for d in _tf_dirs(repo) if (repo / d).resolve() not in modules}
+
+
+def _applied_roots(repo: Path) -> dict[str, str | None] | None:
+    """Each deploy.yml job and the one root its TF_ROOT applies, or None without one."""
+    workflow = repo / WORKFLOW
+    if not workflow.exists():
+        return None
+    jobs = yaml.safe_load(workflow.read_text())["jobs"]
+    return {
+        name: ((spec or {}).get("env") or {}).get("TF_ROOT")
+        for name, spec in jobs.items()
+    }
 
 
 def _entries(repo: Path) -> list[dict[str, str]]:
@@ -49,10 +67,10 @@ def _block(text: str, start: int) -> str:
     return text[start:]
 
 
-def _destroyed_secret_versions(repo: Path, root: str) -> list[str]:
-    """Each secret version in *root* that an apply replacing it would destroy."""
+def _destroyed_secret_versions(repo: Path, directory: str) -> list[str]:
+    """Each secret version in *directory* that an apply replacing it would destroy."""
     found = []
-    for tf in sorted((repo / root).glob("*.tf")):
+    for tf in sorted((repo / directory).glob("*.tf")):
         text = tf.read_text()
         for match in SECRET_VERSION.finditer(text):
             if not KEPT.search(_block(text, match.end())):
@@ -66,13 +84,10 @@ def _destroyed_secret_versions(repo: Path, root: str) -> list[str]:
 
 
 def problems(repo: Path = REPO_ROOT) -> list[str]:
-    """Each way the registry and infra/ disagree, or a root strands a mounted secret."""
+    """Each way the registry and infra/ disagree, or a version strands its revision."""
     roots = find_roots(repo)
     entries = _entries(repo)
-    workflow = repo / WORKFLOW
-    jobs = (
-        set(yaml.safe_load(workflow.read_text())["jobs"]) if workflow.exists() else None
-    )
+    applies = _applied_roots(repo)
     named = {entry.get("path", "") for entry in entries}
     found = [
         f"{root} is a Terraform root that {REGISTRY} does not name"
@@ -87,11 +102,17 @@ def problems(repo: Path = REPO_ROOT) -> list[str]:
             found.append(f"{path} names both a job and exempt")
         elif not job and not exempt:
             found.append(f"{path} names neither a job nor exempt with its reason")
-        elif job and jobs is not None and job not in jobs:
-            found.append(f"{path} names job {job}, which deploy.yml does not have")
-    for root in sorted(roots):
-        found += _destroyed_secret_versions(repo, root)
+        elif job and applies is not None and not _applies(applies, job, path):
+            found.append(f"{path} names job {job}, which does not apply it")
+    for directory in sorted(_tf_dirs(repo)):
+        found += _destroyed_secret_versions(repo, directory)
     return found
+
+
+def _applies(applies: dict[str, str | None], job: str, path: str) -> bool:
+    """Whether *job* applies *path*: the terraform job applies every root it is named
+    for, and any other job applies only the one root its TF_ROOT names."""
+    return job in applies and (job == TERRAFORM_JOB or applies[job] == path)
 
 
 def deployed(repo: Path = REPO_ROOT) -> list[str]:

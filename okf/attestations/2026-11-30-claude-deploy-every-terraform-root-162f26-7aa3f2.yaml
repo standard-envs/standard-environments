@@ -89,3 +89,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only through ADR-0007. Searched the note for deletion_policy, secret version, destroy and abandon; the one hit (the config secret version pinned in the service template) still holds, since ABANDON changes only what happens to a replaced version. The rest of the body was not read."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/deploy-every-terraform-root-162f26"
+  at: "2026-12-01T00:37:32.315038Z"
+  kind: reread
+  status: pass
+  method: "Re-read section 1's ABANDON and guard paragraphs against gateway_plan_guard.py's judge after the round 1 change."
+  details: "The guard paragraph now says a state-only change is admitted on any secret version, since -target brings the env-var secrets' versions in through depends_on."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/deploy-every-terraform-root-162f26"
+  at: "2026-12-01T00:37:33.606031Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'After a merge that changes the VM's config' against terraform_roots.py problems() and _applies()."
+  details: "The check list now names a job that does not apply its root (only terraform or a job whose TF_ROOT is that root) and scans module directories for secret versions too."

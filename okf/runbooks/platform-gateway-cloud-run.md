@@ -88,8 +88,9 @@ under `$RUNNER_TEMP`, which the job deletes when it ends. It plans only
 the `apply` job does, and plans the merge's own `infra/litellm/` files, taken with `git archive`, with the
 Terraform that merge's `mise.toml` pins, since its root requires that exact version.
 `scripts/gateway_plan_guard.py` admits the plan only when every change is a new
-version of a secret the service mounts, a change to such a version that only
-Terraform's state holds (its `deletion_policy`, with nothing else changed or unknown),
+version of a secret the service mounts, a change to any secret version that only
+Terraform's state holds (its `deletion_policy`, with nothing else changed or unknown;
+the env-var secrets' versions are in the plan through the service's `depends_on`),
 or an in-place update of the service. It admits a replaced version only when the state
 already holds `ABANDON` for it. Any
 other change (a provider key, the database, a bucket, a replaced service) fails the

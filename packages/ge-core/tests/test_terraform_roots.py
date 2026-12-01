@@ -102,7 +102,11 @@ def test_an_entry_for_a_missing_root_is_refused(tmp_path: Path) -> None:
         ('job = "terraform"\nexempt = "both"', "names both a job and exempt"),
         ("", "names neither a job nor exempt with its reason"),
         ('exempt = "  "', "names neither a job nor exempt with its reason"),
-        ('job = "nightly"', "names job nightly, which deploy.yml does not have"),
+        ('job = "nightly"', "names job nightly, which does not apply it"),
+        # Review finding 2026-11-30: a job that exists but applies no registered root,
+        # or another fixed root, left the entry passing and the root unapplied.
+        ('job = "build"', "names job build, which does not apply it"),
+        ('job = "gateway"', "names job gateway, which does not apply it"),
     ],
 )
 def test_each_entry_is_applied_by_a_deploy_job_or_exempt_with_a_reason(
@@ -113,9 +117,42 @@ def test_each_entry_is_applied_by_a_deploy_job_or_exempt_with_a_reason(
         '[[roots]]\npath = "infra/app/bootstrap"\nexempt = "one-time"\n'
     )
     repo = _repo(tmp_path, registry)
-    _write(repo, {".github/workflows/deploy.yml": "jobs:\n  terraform: {}\n"})
+    _write(repo, {".github/workflows/deploy.yml": DEPLOY})
 
     assert _roots().problems(repo) == [f"infra/app {problem}"]
+
+
+#: A deploy.yml with the registry's job, a job that applies no root, and a job that
+#: applies one fixed root through its TF_ROOT.
+DEPLOY = """
+jobs:
+  terraform: {}
+  build: {}
+  gateway:
+    env: {TF_ROOT: infra/other}
+"""
+
+
+def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> None:
+    registry = REGISTRY_TWO.replace('job = "terraform"', 'job = "gateway"')
+    repo = _repo(tmp_path, registry)
+    _write(repo, {".github/workflows/deploy.yml": DEPLOY.replace("other", "app")})
+
+    assert _roots().problems(repo) == []
+
+
+def test_a_secret_version_inside_a_module_is_checked_too(tmp_path: Path) -> None:
+    """Review finding 2026-11-30: only roots were scanned, so a module's version could
+    lack ABANDON and pass."""
+    unsafe = (
+        'resource "google_secret_manager_secret_version" "pw" {\n  secret = "a"\n}\n'
+    )
+    repo = _repo(tmp_path, **{"infra/modules/db/secrets.tf": unsafe})
+
+    assert _roots().problems(repo) == [
+        "infra/modules/db/secrets.tf: google_secret_manager_secret_version.pw "
+        'strands a revision mounting it when replaced; set deletion_policy = "ABANDON"'
+    ]
 
 
 def test_a_secret_version_an_apply_would_destroy_is_refused(tmp_path: Path) -> None:

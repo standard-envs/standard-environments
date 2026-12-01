@@ -1,5 +1,5 @@
-"""Admit a gateway plan Deploy may apply: new or state-only changes to the secret
-versions the gateway mounts, and any in-place update of the service's revision."""
+"""Admit a gateway plan Deploy may apply: new versions of the files the gateway mounts,
+state-only changes to any secret version, and in-place updates of the service."""
 
 from __future__ import annotations
 
@@ -77,13 +77,14 @@ def judge(plan: dict[str, Any], service: str) -> tuple[bool, list[str]]:
         # PR is the review for a revision change, as it is for an image release.
         if change["address"] == service and actions == ["update"]:
             continue
-        if (
-            change["type"] == SECRET_VERSION
-            and _secret_id(change) in mounted
-            and (
-                (actions in VERSION_ACTIONS and _kept(change))
-                or (actions == ["update"] and _state_only(change))
+        if change["type"] == SECRET_VERSION and (
+            (
+                _secret_id(change) in mounted
+                and actions in VERSION_ACTIONS
+                and _kept(change)
             )
+            # Any version: -target also pulls in the env-var secrets in depends_on.
+            or (actions == ["update"] and _state_only(change))
         ):
             continue
         refused.append(f"{change['address']} ({'/'.join(actions)})")

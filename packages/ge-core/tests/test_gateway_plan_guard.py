@@ -127,12 +127,21 @@ def test_any_other_change_is_refused_with_the_runbook(
     assert "okf/runbooks/platform-gateway-cloud-run.md" in err
 
 
-def test_abandoning_a_mounted_version_is_applied(
-    capsys: pytest.CaptureFixture[str],
+@pytest.mark.parametrize(
+    ("name", "secret"),
+    [
+        ("config", "ge-litellm-poc-config"),
+        # Review finding 2026-11-30: -target pulls in the service's depends_on, so the
+        # env-var secrets' versions are in the gateway job's plan too.
+        ("database_url", "ge-litellm-poc-database-url"),
+    ],
+)
+def test_abandoning_any_secret_version_is_applied(
+    name: str, secret: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A new `deletion_policy` on a mounted version only rewrites the state, so Deploy
+    """A new `deletion_policy` on any secret version only rewrites the state, so Deploy
     applies it; any other in-place change to that version still goes by hand."""
-    abandon = _version("config", "ge-litellm-poc-config", ["update"])
+    abandon = _version(name, secret, ["update"])
     secret = abandon["change"]["before"]
     abandon["change"]["before"] = {**secret, "deletion_policy": "DELETE"}
     abandon["change"]["after"] = {**secret, "deletion_policy": "ABANDON"}
