@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { buttonVariants } from "@/components/ui/button";
 import { safeReturnPath, workosEnabled } from "@/lib/auth-config";
 import { cn } from "@/lib/utils";
-import { SITE_NAME } from "@/lib/site";
+import { SITE_NAME, TERMS_URL } from "@/lib/site";
 
 export default async function SignIn({ searchParams }: { searchParams: Promise<{ returnTo?: string }> }) {
   if (!workosEnabled()) notFound();
@@ -17,6 +17,12 @@ export default async function SignIn({ searchParams }: { searchParams: Promise<{
       <h1 className="mt-6 text-xl font-semibold tracking-[-0.02em]">Sign in to {SITE_NAME.toLowerCase()}</h1>
       <p className="mt-2 text-sm text-muted">
         Access is by invitation. Use the email your invite went to, or the Google or GitHub account with that email.
+      </p>
+      <p className="mt-3 text-sm text-muted">
+        By signing in you agree to the{" "}
+        <a href={TERMS_URL} className={cn(buttonVariants({ variant: "default", size: "sm" }), "align-middle")}>
+          Terms
+        </a>
       </p>
       {/* A plain anchor: prefetching the handoff would start a WorkOS sign-in. */}
       <a

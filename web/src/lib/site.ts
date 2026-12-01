@@ -9,3 +9,9 @@ export const ANALYZE_NAME = `${SITE_SHORT_NAME} Analyze`;
 
 /** The one-line summary under that name in search results and link previews. */
 export const SITE_DESCRIPTION = "Task authoring, execution, and grading.";
+
+/** The public landing site; its wrangler.jsonc SITE_ORIGIN must name the same origin (site.test.ts). */
+export const LANDING_ORIGIN = "https://standardenvs.com";
+
+/** The landing site's terms of service page. */
+export const TERMS_URL = `${LANDING_ORIGIN}/terms/`;

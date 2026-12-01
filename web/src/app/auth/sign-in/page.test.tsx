@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 vi.mock("next/navigation", () => ({ notFound: vi.fn(() => { throw new Error("not-found"); }) }));
 
+import { TERMS_URL } from "@/lib/site";
 import SignIn from "./page";
 
 beforeEach(() => {
@@ -20,9 +21,18 @@ it("says access is by invitation and continues to the WorkOS handoff with the re
   );
 });
 
+/** Signing in agrees to the terms, and the terms page is linked from the sign-in page. */
+it("says that signing in agrees to the terms, with the terms linked", async () => {
+  render(await SignIn({ searchParams: Promise.resolve({}) }));
+  const agreement = screen.getByText(/By signing in you agree to the/);
+  expect(agreement).toHaveTextContent("By signing in you agree to the Terms");
+  expect(agreement).toContainElement(screen.getByRole("link", { name: "Terms" }));
+  expect(screen.getByRole("link", { name: "Terms" })).toHaveAttribute("href", TERMS_URL);
+});
+
 it("offers no way in without an account", async () => {
   render(await SignIn({ searchParams: Promise.resolve({}) }));
-  expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(["/auth/start?returnTo=%2Fbenchmarks"]);
+  expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([TERMS_URL, "/auth/start?returnTo=%2Fbenchmarks"]);
 });
 
 it("drops a hostile return path before it reaches the handoff link", async () => {
