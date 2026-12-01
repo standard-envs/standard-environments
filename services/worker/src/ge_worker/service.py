@@ -6691,7 +6691,7 @@ class JobService:
             if row.workflow_run_id is None:
                 row.workflow_run_id = run_id
                 # Review: main already clears the dead owner's hold on rebind;
-                # test_a_replacement_bind_does_not_inherit_a_stale_retry covers it.
+                # STA-107 deleted the test that covered it.
                 if (
                     row.runner_image_held_at is not None
                     or row.runner_image_retry_at is not None

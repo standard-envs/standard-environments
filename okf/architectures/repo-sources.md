@@ -25,7 +25,6 @@ covers:
   - "services/api/migrations/versions/20261009_repo_sources.py"
   - "services/api/migrations/versions/20261021_repo_prompt_cache.py"
   - "services/api/migrations/versions/20261104_se_toml_manifest_paths.py"
-  - "services/api/tests/test_se_toml_manifest_migration.py"
   - "services/api/src/ge_api/services/repo_sources.py"
   - "services/api/src/ge_api/routers/repo_sources.py"
   - "services/api/tests/test_repo_sources_api.py"

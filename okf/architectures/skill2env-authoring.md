@@ -247,7 +247,6 @@ covers:
 - services/api/src/ge_api/db/tables/run_purges.py
 - services/api/src/ge_api/services/run_purge.py
 - services/api/tests/test_skill2env_evidence.py
-- services/api/tests/test_skill2env_683_feedback.py
 - services/api/src/ge_api/services/dataset_reads.py
 - services/api/src/ge_api/services/dataset_leaderboard.py
 - services/api/src/ge_api/db/schema_revision.py
@@ -256,7 +255,6 @@ covers:
 - services/api/src/ge_api/services/custom_benchmarks.py
 - services/api/src/ge_api/services/forks.py
 - services/api/tests/test_skill2env_benchmark_feedback.py
-- services/api/tests/test_skill2env_fork_feedback.py
 - services/api/src/ge_api/services/run_visibility.py
 - services/api/src/ge_api/services/trial_artifacts.py
 - services/api/src/ge_api/services/trial_policy.py
@@ -270,10 +268,8 @@ covers:
 - services/api/src/ge_api/main.py
 - services/api/src/ge_api/services/jobs.py
 - services/api/src/ge_api/services/trial_analysis.py
-- services/api/tests/test_owned_run_deletion_feedback.py
 - services/api/tests/test_skill2env_portfolio.py
 - services/api/tests/test_skill2env_684_retention.py
-- services/api/tests/test_skill2env_review.py
 - services/api/src/ge_api/plugins/__init__.py
 - services/worker/src/ge_worker/service.py
 - services/worker/src/ge_worker/settings.py

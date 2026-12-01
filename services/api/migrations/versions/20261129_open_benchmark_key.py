@@ -69,7 +69,7 @@ _FIRST_REFRESH = _REFRESH.format(
 _EVERY_ACCOUNT = "SELECT refresh_user_permissions(ARRAY(SELECT user_id FROM users))"
 
 # A frozen copy of the `custom_benchmarks` row of `services/run_list_rows.py`'s
-# `ASK_TABLES`, held equal by `test_the_benchmark_migration_installs_the_live_ask`.
+# `ASK_TABLES` (its equality test was deleted in STA-107).
 _LINEAGE_STEP = """
     SELECT s.retry_of_job_id FROM job_submissions s WHERE s.job_id = walked.job_id
     UNION ALL SELECT s.source_agent_job_id FROM job_submissions s

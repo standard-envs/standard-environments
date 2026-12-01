@@ -5,8 +5,8 @@ from __future__ import annotations
 
 import pytest
 import sqlalchemy as sa
-from test_run_list_rows import _asked, _runs
-from test_run_withheld import _asked as _waiting
+from run_list_rows_support import _asked, _runs
+from run_withheld_test_support import _asked as _waiting
 
 from ge_api.db.tables import RunListRow, RunListState
 from ge_api.services import run_list_rows as stored

@@ -9,7 +9,7 @@ branch_labels = None
 depends_on = None
 
 #: A frozen copy of the `trial_outcomes` row of `services/run_list_rows.py`'s
-#: `ASK_TABLES`, held equal by `test_the_outcome_migration_installs_the_live_ask`.
+#: `ASK_TABLES` (its equality test was deleted in STA-107).
 ASK_TABLES = (
     (
         "trial_outcomes",

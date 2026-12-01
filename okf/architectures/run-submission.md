@@ -3894,17 +3894,17 @@ but operators) (`store_covering_board_keys`;
 the `run_list_keys` rows that commit wrote, and calculated only for asked runs with no
 stored row. `_withhold` drops a run's trial keys with its stored row and asks the board
 rule for each stored board covering its trials (`store_job_board_keys`)
-(`test_a_run_that_cannot_be_rewritten_loses_its_trials_keys_until_it_is_stored`), and
+(`test_a_run_that_cannot_be_rewritten_loses_its_trials_keys_until_it_is_stored`, deleted in STA-107), and
 with them every key but its submitter's of each trial whose job row is gone, since a
 trial that left the failed run names no job and would otherwise keep the run's share
 keys; the submitter's key is the rule's for any trial with no job, so that row stays as
 it was and a failed pass rewrites no other such trial
-(`test_a_failed_pass_leaves_a_jobless_trial_only_its_submitters_key`). A key write that fails in the pass
+(`test_a_failed_pass_leaves_a_jobless_trial_only_its_submitters_key`, deleted in STA-107). A key write that fails in the pass
 commits no rewritten row: the run is withheld the same way and its ask stays for the pass
 that succeeds
-(`test_a_pass_whose_trial_key_write_fails_commits_no_row_and_keeps_its_ask`). At
+(`test_a_pass_whose_trial_key_write_fails_commits_no_row_and_keeps_its_ask`, deleted in STA-107). At
 worker start `ask_for_stale_rows` writes every trial's keys from the rule under the same
-lock (`test_worker_start_writes_every_trials_keys`), in the commit that asks for stale
+lock (`test_worker_start_writes_every_trials_keys`, deleted in STA-107), in the commit that asks for stale
 runs, so a start whose key write fails commits no ask
 (`test_a_start_whose_key_write_fails_commits_none_of_its_asks`).
 
@@ -4106,7 +4106,7 @@ ids. `assemble_run` skips a part that holds nothing but `trial_outcomes`, since 
 grade counts `POST /runs/by-tasks` computes per request (`run_totals.py`), held equal by
 `test_run_list_outcomes.py` for the run owner and a stranger. A grading job's share keys come
 from `_keys` on that job, and a `live:` share of it is never followed, so a run's parts do not
-change with the batch that stores it (`test_a_runs_outcome_parts_do_not_depend_on_its_batch`). A
+change with the batch that stores it (`test_a_runs_outcome_parts_do_not_depend_on_its_batch`, deleted in STA-107). A
 regrade's `human_preference` points at its source run's answer only in `row` when everyone reads
 the source trial; otherwise each reader key of the source trial gets the pointed answer in its
 part, written only where it differs from the run's own. `can_retry_agent` is never stored and
@@ -4159,7 +4159,7 @@ the graded-runs read refuses an unlisted job-column load.
 The consumer `run_list_rows` runs under the worker's control queue. At start it asks, in one
 statement, for every listed run with no row or a row of another shape (the backfill). A pass
 reads every ask present and answers them in commits of `RUN_BATCH` (500) runs, oldest ask
-first, and before each commit after the first it reads the asks committed since and answers them next, in commits that hold no run of the backlog (a run that fails whenever it is asked for would otherwise send each batch of a rebuild to one-at-a-time commits; `test_a_run_asked_during_a_pass_shares_its_commit_with_no_waiting_run`), and one batch of the backlog follows each such commit, so a run asked for again during every commit cannot hold a rebuild (`test_a_run_asked_for_during_every_commit_does_not_hold_the_waiting_runs`), and a
+first, and before each commit after the first it reads the asks committed since and answers them next, in commits that hold no run of the backlog (a run that fails whenever it is asked for would otherwise send each batch of a rebuild to one-at-a-time commits; `test_a_run_asked_during_a_pass_shares_its_commit_with_no_waiting_run` (deleted in STA-107)), and one batch of the backlog follows each such commit, so a run asked for again during every commit cannot hold a rebuild (`test_a_run_asked_for_during_every_commit_does_not_hold_the_waiting_runs`, deleted in STA-107), and a
 run made private during a rebuild is rewritten within two commits and not after the rebuild
 (2026-11-29; Zero lists a run by its stored keys alone, `zero-display-sync.md`); a run whose rewrite fails alone has its stored row, keys and parts dropped in its own commit (`_withhold`), on every lane, while one of the asks the pass read for it is left (none left means a commit stored the run after all, its reply lost or another worker's, so the row stays), so no Zero list shows a dropped run until a later pass stores it, while REST lists it by the live rule, because a run whose ask waits with no stored row sends the read to the live queries (`_moving`, below), and it keeps its asks; a drop that fails is logged and holds up no run after it, and that run keeps its old row and keys, which Zero still lists it by, until a later pass rewrites or drops it from the asks it kept; each commit takes advisory lock class 1526, recalculates its runs, rewrites a run only
 when its digest moved (the digest covers the parts), and deletes the asks it read for them. A
@@ -4253,7 +4253,7 @@ with the requested family it is listed under: the live side by `run_family`, the
 the row's `family:` keys. When the two sets differ (`_moving`), the whole read is the live
 queries' and logs `run_list_live_read reason=pending`, so a run submitted after the build,
 purged, made private, finishing, moving into or out of a filter, or returned from a fork to its
-parent's history is listed or left out at once, total included (`test_run_list_waiting.py`).
+parent's history is listed or left out at once, total included (`test_run_list_waiting.py`, deleted in STA-107).
 Both directions of the comparison read the same materialized sets. On 2026-11-27,
 this cut the local by-tasks build check from 11.3 s to 0.4 s. PostgreSQL's JIT was
 compiling each input twice, even when the unfinished build skipped them.
@@ -4267,16 +4267,16 @@ logged `run_list_live_read job=<id> reason=shape`, `schema` or `asked`; `_stale`
 That read applies the page's live rule again (`run_conditions` under the page's filters, or
 `graded_run_conditions`), so a run that left the page after `_moving` looked, because its ask
 committed between the two statements, is left out rather than shown with its new values
-(`test_a_run_that_leaves_the_page_after_the_check_looked_is_left_off`). By-tasks keeps each
+(`test_a_run_that_leaves_the_page_after_the_check_looked_is_left_off`, deleted in STA-107). By-tasks keeps each
 task's first `limit` fetched rows and says more follow from the rows it fetched, so a run
 deleted or left out between its page and its live read leaves a hole and moves no other run
-onto the page (`test_by_tasks_pages_by_the_rows_it_fetched_when_a_run_vanishes`).
+onto the page (`test_by_tasks_pages_by_the_rows_it_fetched_when_a_run_vanishes`, deleted in STA-107).
 
 What the stored row hides these routes hide on those lanes, so the two cases under "Where this
 differs from the plan" are what they show. A run `withheld_runs` names (next section) is left
 out of the stored page; when the live rule still lists it, such as a run whose trial turned
 owner-only, its read is the live one, which shows each reader only the rewards it may read
-(`test_a_trial_turned_owner_only_is_read_live_for_every_reader_until_the_pass`). Zero's list
+(`test_a_trial_turned_owner_only_is_read_live_for_every_reader_until_the_pass`, deleted in STA-107). Zero's list
 cannot read live and withholds that run until the pass (`okf/architectures/zero-display-sync.md`).
 The order of a stored page still comes from the stored columns, so a change to a value a sort
 reads moves the run when the pass writes its row (one pass over all 10,670 runs of the
@@ -4292,12 +4292,12 @@ now differ from what REST showed before it read these rows. The live read's sign
 a regrade's source has no unpurged check on the source run, which a signed-in non-admin read
 has, so for a purged source it shows a visitor the pointed answer and the stored row does not;
 copying it would show a visitor what a signed-in non-admin is refused
-(`test_the_stored_row_has_no_redirect_to_a_purged_source_for_a_visitor`). An admin who submitted
+(`test_the_stored_row_has_no_redirect_to_a_purged_source_for_a_visitor`, deleted in STA-107). An admin who submitted
 an `owner_only` trial of a purged run gets no key for its reward, which the live read shows them
 when the run allows evidence (`trial_evidence_allowed` admits a trial's own submitter); no key
 tells that admin from another submitter, whom the live read refuses a purged run's trial. The
 same holds for any trial of a purged `owner_only` run that admin submitted, which only ownership
-opens (`test_an_admins_own_trial_read_only_by_ownership_has_no_key_once_purged`, both cases).
+opens (both cases of `test_an_admins_own_trial_read_only_by_ownership_has_no_key_once_purged`, deleted in STA-107).
 
 Cost, measured on 2026-11-15 on a local copy of production (data to 2026-11-09, 10,670
 listed runs) with each rebuild rolled back, at a load average of 60 to 236, so single timings
@@ -4341,10 +4341,10 @@ answers it (PR 2210 review, 2026-11-18). A trial that does not count is in neith
 its run still serves from the rows. In production (census of 2026-11-18: 16
 benchmarks, 519 families, 477 with a graded run) no run holds a counted trial some reader of the
 run cannot read, so no family answers live today; the rule stays for when one does.
-`test_task_graded_counts_readers.py` holds the figures: nine families, four readers (owner,
+`test_task_graded_counts_readers.py` held the figures until STA-107 deleted it: nine families, four readers (owner,
 grantee, stranger, operator) and a visitor, counts written by hand, run on the live statement
 and on the rows. The ninth family is a private-evidence run with no submitter. No key reaches
-it, so its row is stored as open and no reader counts it. The same file holds the waiting-ask
+it, so its row is stored as open and no reader counts it. The same file held the waiting-ask
 cases (a run that stays graded, and one that leaves the graded set, which logs `pending`) and
 compares the rows' counts with the live statement for every viewer and share state over the
 `test_run_audience_keys` corpus, where it pins the two live-checked runs' open counts by hand.
@@ -4375,7 +4375,7 @@ statement is not listed there, and production is not measured.
 The asked families reach the statements as two `unnest` arrays. A `VALUES` list had no
 SQLAlchemy cache key, so the gate was rebuilt and compiled on every call and added 30 to 50 ms
 of wall time for the owner and a stranger (2026-11-18, local seed);
-`test_the_count_gate_is_cached_whatever_families_it_asks` holds the key.
+`test_the_count_gate_is_cached_whatever_families_it_asks` held the key until STA-107 deleted it.
 
 Revision `3a2668370544` adds both columns as nullable, a catalog change with no table rewrite,
 and `CALCULATION_VERSION` 2 makes worker start ask for every row again. That pass runs on the
@@ -4411,20 +4411,20 @@ of until the pass rewrites it and deletes the ask. A run is named when:
 - one of its parts still holds a trial's reward that `_readers` no longer gives that part: a
   share or evidence part once the trial is owner-only, a share or submitter part once the run
   is purged. It is named to every reader who reaches the run, not only that part's key holders
-  (`test_a_trial_turned_owner_only_withholds_a_share_part_holding_its_reward`);
+  (`test_a_trial_turned_owner_only_withholds_a_share_part_holding_its_reward`, deleted in STA-107);
 - it is a regrade whose row holds a preference and the trial it regrades stopped being
-  everyone's (`test_a_regrade_whose_source_turned_owner_only_is_withheld_with_its_preference`).
+  everyone's (`test_a_regrade_whose_source_turned_owner_only_is_withheld_with_its_preference`, deleted in STA-107).
   The row takes its source run's preference while that trial is everyone's, and `withheld_runs`
   cannot tell that preference from the regrade's own, so a regrade holding its own is held too
   until the pass: the rule errs toward withholding and never toward showing;
 - a preference part the reader's key opens still points to a source trial the reader can no
-  longer read (`test_a_regrade_with_a_shared_preference_is_withheld_when_its_source_closes`).
+  longer read (`test_a_regrade_with_a_shared_preference_is_withheld_when_its_source_closes`, deleted in STA-107).
   After the pass, Zero lists the run by the keys stored with its rewritten row.
 
 The rule is read once per asked run, in a one-row lateral inside `withheld_runs`, so what
 a call reads of `trials` follows the asked runs and not the table, for Zero's authorize
 answer and the stored REST pages alike
-(`test_the_withheld_rule_reads_the_asked_runs_trials_not_every_trial`). As a plain filter
+(`test_the_withheld_rule_reads_the_asked_runs_trials_not_every_trial`, deleted in STA-107). As a plain filter
 the visitor rule could be planned as one hashed set of every qualifying trial, built when
 the first asked row reaches the rule (2026-11-27: 1,741-2,741 ms per anonymous authorize call with 2,200
 asks pending).
@@ -4434,7 +4434,7 @@ The rule applies to every run that has a stored row, so to a run of every lane (
 outside it are the ones with no row, an additional grading and any job whose kind is not
 `harbor_run`. That is read from the code, not tested lane by lane. A run is named only to a
 reader who holds a key of it or a live share of it
-(`test_a_run_whose_row_no_key_of_the_reader_opens_is_not_named_to_it`), so the rule discloses
+(`test_a_run_whose_row_no_key_of_the_reader_opens_is_not_named_to_it`, deleted in STA-107), so the rule discloses
 no run's id to a stranger.
 
 The withholding ends with the ask. Until 2026-11-30 the pass also wrote a release floor
@@ -4446,7 +4446,7 @@ with its row, and the writer (`run_list_floors.py`) went with the endpoint (STA-
 match a run by `bench:open` since 2026-11-29 (STA-71: `viewer_run_keys` returns the stored list),
 so on a Zero replica an unpublish closes a run to other accounts when its pass rewrites the row
 and that row arrives, and until then the replica lists the row stored before the unpublish
-(`test_an_unpublish_closes_a_run_to_other_accounts_once_its_row_is_rewritten`). `GET /runs`
+(`test_an_unpublish_closes_a_run_to_other_accounts_once_its_row_is_rewritten`, deleted in STA-107). `GET /runs`
 leaves the run out from the unpublish's own commit: its waiting ask withholds it from an account
 the live rule refuses (`withheld_runs`), on every lane. Zero's side of the
 rule is in `okf/architectures/zero-display-sync.md`.

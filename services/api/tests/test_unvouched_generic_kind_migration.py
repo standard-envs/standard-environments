@@ -2,8 +2,8 @@
 
 import sqlalchemy as sa
 from alembic import command
+from confirmed_server_kind_migration_support import CONFIRMED, _store
 from length_checks_migration_support import _engine
-from test_confirmed_server_kind_migration import CONFIRMED, _store
 from test_migrations import _alembic_config
 
 from ge_api.testing import temporary_migrated_database

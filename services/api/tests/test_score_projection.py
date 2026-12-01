@@ -640,9 +640,8 @@ async def test_a_failed_projection_keeps_the_write_and_the_next_change_retries_i
     assert (await _outcome(session, second)).eligible
 
 
-# Review (Devin) does not hold: the rollback that releases a lock and its record is
-# `test_a_rolled_back_savepoints_lock_is_forgotten_and_asked_again` and, with a real
-# advisory lock, the lower-owner test in `test_transaction_lock_order.py`.
+# Review (Devin) does not hold: tests STA-107 deleted covered the rollback that releases
+# a lock and its record, one of them with a real advisory lock.
 def _deadlocked_family_locks(monkeypatch, times: int) -> list[int]:
     """Make the first *times* family lock calls fail as a deadlock does; returns a
     list that gains one item per call."""

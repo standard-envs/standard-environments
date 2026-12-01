@@ -2566,7 +2566,7 @@ root passes the root check without a second read of the scope's trials, and Post
 up a regrade's root in one hashed read of them. The check's cost now grows with the scope's
 trials, not with their square. On a 10,626-task test database the old check took 1.2 s of a
 1.4 s rounds read, and production's plans for a 240-task dataset show the same hashed read;
-`test_round_lineage_root.py` fails if a read of the scope repeats per trial. The rows are
+`test_round_lineage_root.py` failed if a read of the scope repeated per trial, until STA-107 deleted its tests. The rows are
 derived and never edited: `eligible` is the expression the leaderboards used to rebuild
 on every request (the round statement, which includes `completed_graded_run` and
 `authoritative_trial`; a job's own `eligible` also requires it unpurged), and `outcome_class` follows the run-group precedence of failed,

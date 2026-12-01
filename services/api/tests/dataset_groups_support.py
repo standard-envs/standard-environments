@@ -1,11 +1,10 @@
-"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
+"""Helpers for tests of public and custom groups on a dataset."""
 
 import hashlib
 from decimal import Decimal
 from uuid import uuid4
 
 from dataset_reads_api_support import _run, _score
-from test_analyze_board_public import _dataset, _round
 
 from ge_api.db.tables import (
     RunGroup,
@@ -14,45 +13,7 @@ from ge_api.db.tables import (
     RunGroupTarget,
     RunGroupTask,
 )
-from ge_api.testing import as_user, drain_score_queue
 from ge_core.ports.runner import RunStatus
-
-LAB = "dev-lab"
-
-
-def _definition(members, name="Codex 1.0", **changes):
-    """A group comparing every member under the setup `_round` runs by default."""
-    return {
-        "group_id": str(uuid4()),
-        "name": name,
-        "task_ids": [str(task.task_id) for task in members],
-        "task_version_from": 1,
-        "task_version_to": 1,
-        "harness_versions": {"codex": ["1.0.0"]},
-        **changes,
-    }
-
-
-async def _pool(session):
-    """A public dataset with one public round, so its harness version is observed."""
-    dataset, members, families = await _dataset(session)
-    await _round(session, members)
-    await drain_score_queue(session)
-    return dataset, members, families
-
-
-def _groups(dataset):
-    """The dataset's group collection route."""
-    return f"/datasets/{dataset}/leaderboard/groups"
-
-
-async def _create(client, dataset, user, definition, kind="custom"):
-    """Create one group as `user`."""
-    return await client.post(
-        _groups(dataset),
-        headers=as_user(user),
-        json={"kind": kind, "group": definition},
-    )
 
 
 async def _own_round(session, dataset, members, user, *, start=50):
@@ -110,25 +71,3 @@ async def _own_round(session, dataset, members, user, *, start=50):
         trials.append(trial)
     await session.flush()
     return trials
-
-
-async def _page(client, dataset, group_id, user):
-    """A group's ranked page as `user` reads it."""
-    return await client.get(
-        f"{_groups(dataset)}/{group_id}/leaderboard", headers=as_user(user)
-    )
-
-
-def _counted(page):
-    """Every trial id the page's rows count, once per row that counts it."""
-    return [
-        item["trial_id"]
-        for row in page.json()["items"]
-        for item in row["evidence"]
-        if item["included"]
-    ]
-
-
-def _analyze(dataset, group_id):
-    """A group's stored Analyze board route."""
-    return f"/datasets/{dataset}/analyze?group_id={group_id}"

@@ -1,4 +1,4 @@
-"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
+"""Helpers for tests of leaderboard model page rebuilds."""
 
 from uuid import uuid4
 
@@ -44,9 +44,3 @@ async def _settings(session, benchmark, tasks):
         ),
     )
     return context.row, context
-
-
-async def _current(session, settings):
-    """Read the worker's writes past the caller's identity map."""
-    await session.refresh(settings)
-    return settings

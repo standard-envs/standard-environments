@@ -5,15 +5,15 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
-from test_content_store_sweep import _tree
-from test_owned_run_deletion_feedback import (
+from owned_run_deletion_feedback_support import (
     admit,
     preview,
     replacement_trial,
 )
-from test_owned_run_deletion_feedback import (
+from owned_run_deletion_feedback_support import (
     evidence as evidence,
 )
+from test_content_store_sweep import _tree
 
 from ge_api.db.tables import JobSubmission
 from ge_api.services import owned_run_deletion as deletion

@@ -1,27 +1,8 @@
-"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
+"""Helpers for tests of leaderboard task selections."""
 
 from custom_benchmark_rounds_api_support import OWNER
 
 from ge_api.testing import as_user
-
-
-async def _settings(client, benchmark, user=OWNER):
-    """Read the current selection and membership concurrency token."""
-    return await client.get(
-        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/settings",
-        headers=as_user(user),
-    )
-
-
-async def _save(client, benchmark, task_ids, version=None, user=OWNER):
-    """Save an explicit task set or restore all-current mode."""
-    if version is None:
-        version = (await _settings(client, benchmark)).json()["version"]
-    return await client.put(
-        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/settings",
-        headers=as_user(user),
-        json={"version": version, "task_ids": task_ids},
-    )
 
 
 async def _save_source(

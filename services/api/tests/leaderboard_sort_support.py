@@ -1,4 +1,4 @@
-"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
+"""Helpers for tests of leaderboard sorting and paging."""
 
 import json
 from pathlib import Path
@@ -29,18 +29,3 @@ def _rows(**changes: dict[str, object]) -> list[BenchmarkLeaderboardRow]:
                 setattr(row, key, value)
         rows.append(row)
     return rows
-
-
-def _names(rows: list[BenchmarkLeaderboardRow]) -> list[str]:
-    """Each row's model name, in order."""
-    return [row.configuration.model_name for row in rows]
-
-
-def _names_of(page: dict) -> list[str]:
-    """Each served row's model name, in order."""
-    return [row["configuration"]["model_name"] for row in page["items"]]
-
-
-def _ordered_by_list(rows, indexes):
-    """The rows a client shows when it applies a stored order list to the page."""
-    return [rows[i] for i in indexes]

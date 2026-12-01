@@ -1,0 +1,69 @@
+"""Helpers for tests of the round identity migration."""
+
+from __future__ import annotations
+
+from argparse import Namespace
+from datetime import datetime
+from uuid import UUID, uuid4
+
+import sqlalchemy as sa
+from dataset_reads_api_support import _member, _publication
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from ge_api.db.tables.identity import User
+from ge_api.testing import API_ROOT
+from ge_core.ports.identity import Role
+
+
+def _alembic(url: str):
+    """Alembic aimed at `url` through the documented `-x url=` override."""
+    from alembic.config import Config
+
+    config = Config(str(API_ROOT / "alembic.ini"))
+    config.set_main_option("script_location", str(API_ROOT / "migrations"))
+    config.cmd_opts = Namespace(x=[f"url={url}"])
+    return config
+
+
+async def _dataset(url: str) -> UUID:
+    """One published dataset the completed-round rows may reference."""
+    engine = create_async_engine(url)
+    try:
+        async with async_sessionmaker(engine)() as session:
+            session.add(User(user_id="dev-admin", role=Role.ADMIN))
+            await session.flush()
+            dataset = await _publication(session, name="pb", seed="pb", task_count=2)
+            for ordinal in range(2):
+                await _member(session, dataset, ordinal=ordinal, seed="pb")
+            # A committed dataset must bind each app identity; these tasks name none.
+            await session.execute(
+                sa.text("UPDATE canonical_dataset_tasks SET app_identities = '{}'")
+            )
+            await session.commit()
+            return dataset
+    finally:
+        await engine.dispose()
+
+
+def _insert_round(
+    conn: sa.Connection, dataset: UUID, members: list[UUID], digest: str, at: datetime
+) -> UUID:
+    """A completed round row the registrar stored under `digest` at position 1."""
+    round_id = uuid4()
+    conn.execute(
+        sa.text(
+            "INSERT INTO completed_rounds (round_id, dataset_id, config_digest, "
+            "round_pool, round_number, member_trial_ids, membership_digest, "
+            "revision, completed_at) VALUES (:id, :dataset, :digest, 'community', "
+            "1, :members, :membership, 1, :at)"
+        ),
+        {
+            "id": round_id,
+            "dataset": dataset,
+            "digest": digest,
+            "members": members,
+            "membership": "sha256:" + "0" * 64,
+            "at": at,
+        },
+    )
+    return round_id

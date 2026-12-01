@@ -10,8 +10,6 @@ sources:
 depends_on: []
 covers:
   - "services/api/src/ge_api/services/task_qa_comparisons.py"
-  - "services/api/tests/test_task_qa_collection_comparison_lock.py"
-  - "services/api/tests/test_task_qa_comparison_budget.py"
   - "services/api/tests/test_task_qa_prompt_experiments.py"
 ---
 

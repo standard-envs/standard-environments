@@ -1,8 +1,7 @@
-"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
+"""Helpers for tests of owner-only custom benchmarks."""
 
 from __future__ import annotations
 
-from pathlib import Path
 from uuid import uuid4
 
 from ge_api.db.tables import CustomBenchmark, Task
@@ -11,11 +10,6 @@ from ge_api.services.lock_order import forget_for_harness
 from ge_api.services.score_projection import project_before_locks
 from ge_api.testing import as_user
 from ge_core.models.review import ReviewState
-
-#: The taxonomy route's body as the web tests serve it.
-WEB_TAXONOMY = (
-    Path(__file__).parents[3] / "web/src/data/__fixtures__/benchmark-taxonomy.json"
-)
 
 OWNER = "dev-contributor"
 STRANGER = "dev-reviewer"
@@ -87,11 +81,6 @@ async def _benchmark_with_forks(session, client, count: int):
     forks = await _forks(session, OWNER, count)
     await _appended(session, benchmark, forks)
     return created["benchmark_id"], forks
-
-
-def _versions(tasks) -> list[dict]:
-    """The exact versions of *tasks* as a create or append body names them."""
-    return [{"task_id": str(task.task_id), "digest": task.digest} for task in tasks]
 
 
 def _runnable(tasks: list[Task]) -> list[Task]:

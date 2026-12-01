@@ -34,7 +34,7 @@ QUEUE_SHARED = (
 # `SHARE_SCOPED` into this SQL and go stale, and an unchanged rebuild moves no stamp.
 
 # The two triggers also mark dataset boards: a share decides whether a custom group's
-# creator reads every member (`test_share_grant_dataset_board.py`).
+# creator reads every member (`test_share_grant_dataset_board.py`, deleted in STA-107).
 
 #: No UPDATE trigger: a repeat grant sets only `can_edit` and `granted_by`, and no
 #: viewer's read of a stored page depends on either.

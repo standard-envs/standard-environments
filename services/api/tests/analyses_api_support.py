@@ -1,4 +1,4 @@
-"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
+"""Helpers for tests of run-group analyses and who may read them."""
 
 from __future__ import annotations
 
@@ -6,11 +6,9 @@ from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
-import pytest
 from dataset_reads_api_support import two_publications  # noqa: F401 (fixture)
 
 from ge_api.db.tables import (
-    Analysis,
     CustomBenchmark,
     JobSubmission,
     RunGroup,
@@ -75,62 +73,3 @@ async def _job(session, owner: str) -> JobSubmission:
     await session.flush()
     await session.commit()
     return job
-
-
-#: The round routes' operation ids as main published them before /analyses.
-ROUND_OPERATIONS = {
-    ("GET", "/rounds/{round_id}/analyses"): "listAnalyses",
-    ("POST", "/rounds/{round_id}/analyses"): "publishRoundAnalysis",
-    ("GET", "/round-analyses/{analysis_id}"): "readRoundAnalysis",
-    ("GET", "/round-analyses/{analysis_id}/files/content"): "readRoundAnalysisFile",
-}
-
-
-@pytest.fixture
-async def public_metric_reports(session, users, api_app, two_publications):  # noqa: F811
-    """Two hosted public round reports containing confidential execution metrics."""
-    from dataset_reads_api_support import _stored_round
-
-    from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
-
-    publications = two_publications
-    stored = await _stored_round(session, publications["alpha"])
-    storage = api_app.state.services.storage
-    entries = []
-    for name, raw in {
-        "SUMMARY.md": b"# Public summary",
-        "sections/review/analysis.md": b"# Public narrative",
-        "run.json": b'{"executions":[{"model":"private-model"}]}',
-        "results.csv": b"task_id,reward\nprivate-task,0.5",
-        "ledger.tsv": b"trial_id\nprivate-trial",
-        "raw/trial.json": b'{"prompt":"private-prompt"}',
-        "facts/trial.md": b"Private trial facts",
-        "briefs/trial.md": b"Private analyst input",
-        "metrics.json": (
-            b'{"schema":1,"extractor_version":1,"executions":[],"hidden":"rubric-hint"}'
-        ),
-        "recommendations.json": b'{"suggestions":[]}',
-    }.items():
-        blob = await storage.put_bytes(raw)
-        entries.append(LayerEntry(name, blob.digest, len(raw)))
-    manifest = await storage.put_bytes(encode_layer_manifest(entries))
-    rows = [
-        Analysis(
-            target_kind="round",
-            round_id=stored.round_id,
-            round_revision=stored.revision,
-            membership_digest=stored.membership_digest,
-            submitted_by=OWNER,
-            public_inputs=True,
-            producer="run-analysis@0.4.0",
-            agent="codex",
-            status="ready",
-            manifest_digest=manifest.digest,
-            file_count=len(entries),
-            unpacked_bytes=sum(e.size for e in entries),
-        )
-        for _ in range(2)
-    ]
-    session.add_all(rows)
-    await session.commit()
-    return rows

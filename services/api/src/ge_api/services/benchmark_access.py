@@ -294,7 +294,7 @@ def shared_job(
     # Review (pre-push, the walk now runs per row and may slow bulk reads) checked on
     # production 2026-11-13: only a job naming a parent starts a walk (456 of 14,531),
     # and bulk reads got faster (count over every job 292 to 70 ms, every trial 164 to
-    # 98 ms); `test_shared_job_walk_up.py` holds the walk to those jobs.
+    # 98 ms); `test_shared_job_walk_up.py` held the walk to them until STA-107.
     shared = (
         sa.select(RunGroup.group_id)
         .where(shared_group(principal, benchmark_id=benchmark_id))

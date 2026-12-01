@@ -47,8 +47,8 @@ def start_score_drain() -> None:
     the rows stay queued for the start pass's retry."""
     starter = _starter
     # Review (PR 04a, a commit with no running loop skips the start unretried) does not
-    # hold: each process naming a starter commits on async sessions inside its loop, and
-    # `test_a_failed_start_is_retried_until_it_succeeds` starts from a real commit.
+    # hold: each process naming a starter commits on async sessions inside its loop; a
+    # test STA-107 deleted showed a failed start after a real commit is retried.
     if starter is not None:
         run_beside(partial(_start, starter), "score drain start")
 
