@@ -833,7 +833,7 @@ class JobActivities:
 
     def _reconcile_steps(
         self,
-    ) -> tuple[tuple[str, Callable[[], Awaitable[Any]]], ...]:
+    ) -> tuple[tuple[str, Callable[[], Awaitable[int | None]]], ...]:
         """Isolated recovery steps folded into the deployment's single reconcile."""
         return (
             ("local_recovery", self.recover_local),
@@ -853,7 +853,7 @@ class JobActivities:
             except Exception:  # noqa: BLE001 -- one recovery step never skips the next
                 logger.exception("reconcile step %s failed", name)
                 continue
-            if isinstance(result, int):
+            if result is not None:
                 woken += result
         return woken
 

@@ -1561,6 +1561,31 @@ async def test_reconcile_cancels_lost_leases_even_when_secret_listing_fails(
     assert ghost_name in h.batch.cancelled
 
 
+async def test_reconcile_cancels_lost_leases_even_when_reservation_listing_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Compute reservation listing outage must not prevent lost-lease cancellation."""
+    h = _reserving(tmp_path, {("us-east1-b", "e2-standard-4")})
+    ghost = h.spec()
+    await h.launch(ghost)
+    ghost_name = h.job_name(ghost.job_id, BatchPhase.AGENT)
+    h.batch.set_state(ghost_name, RUNNING)
+    monkeypatch.setattr(
+        h.reservations,
+        "list_reservations",
+        AsyncMock(side_effect=RuntimeError("compute reservations unavailable")),
+    )
+
+    async def lookup(ids: set[UUID]) -> set[UUID]:
+        """Mark the ghost job id as known."""
+        return {job_id for job_id in ids if job_id == ghost.job_id}
+
+    with pytest.raises(RuntimeError, match="compute reservations unavailable"):
+        await h.runner.reconcile([], lookup, live_only=True)
+
+    assert ghost_name in h.batch.cancelled
+
+
 async def test_google_batch_list_jobs_reads_regions_concurrently() -> None:
     """`GoogleBatchClient.list_jobs` queries candidate regions in parallel."""
     import threading
