@@ -1293,10 +1293,8 @@ def _gone_unread(tree: str, path: str) -> bool:
     # A module outside any package has only a bare name, too short to search for.
     if not names:
         return False
-    # The file name finds every path form, `cd pkg && python name.py` included.
-    # Review (PR 3132), shown not a defect: a module loaded by a name built at run time
-    # is not seen. Searching its quoted stem would refuse the deletion this was written
-    # for: a migration names the table "run_list_floors".
+    # The file name finds every path form, `cd pkg && python name.py` included; a name
+    # built at run time is not seen, since its quoted stem also matches table names.
     needles = [Path(path).name, *names]
     named = subprocess.run(
         [
