@@ -624,7 +624,9 @@ async def test_lifespan_closes_the_secret_store(monkeypatch, tmp_path) -> None:
 
 
 @pytest.mark.parametrize("connected", [True, False])
-async def test_lifespan_listens_for_task_qa_events(monkeypatch, connected: bool) -> None:
+async def test_lifespan_listens_for_task_qa_events(
+    monkeypatch, connected: bool
+) -> None:
     """Register live and worker channels with their connection lifecycle."""
     from ge_api.services.catalog_search import (
         CHANGED_CHANNEL,
