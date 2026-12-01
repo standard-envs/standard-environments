@@ -211,6 +211,11 @@ describe("losing access", () => {
     comparison.resolve({ rows: [run("confirmed", 1, 0.7)], outsideTrials: 0 });
     expect(await screen.findByText("openai/replica")).toBeInTheDocument();
     expect(campaignsApi.fetchCampaignComparison).toHaveBeenCalledTimes(2);
+
+    zero.campaign = { status: "complete" };
+    redraw();
+    expect(screen.getByText("openai/replica")).toBeInTheDocument();
+    expect(campaignsApi.fetchCampaignComparison).toHaveBeenCalledTimes(2);
   });
 
   /** A comparison-only revocation hides the old rankings until both fresh REST reads finish. */

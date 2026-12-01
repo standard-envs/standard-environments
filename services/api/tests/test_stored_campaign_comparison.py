@@ -375,14 +375,15 @@ async def test_republication_rebuilds_by_source_even_after_all_pins_change(monke
     assert [UUID(int=9)] in statement.params.values()
 
 
-async def test_the_sweep_marks_a_comparison_after_reopening_an_orphaned_carry(
+async def test_the_sweep_marks_comparisons_after_freeing_and_refollowing_carries(
     monkeypatch,
 ):
-    """A deleted carried trial queues its campaign even without a replacement score."""
+    """An orphaned carry and a refollowed score each queue their own campaign."""
     now = datetime(2026, 12, 1, tzinfo=UTC)
+    refollowed_campaign_id = UUID(int=3)
     session = AsyncMock()
     session.execute.return_value = [(CAMPAIGN_ID, UUID(int=2))]
-    session.scalars.return_value = [CAMPAIGN_ID]
+    session.scalars.return_value = [CAMPAIGN_ID, refollowed_campaign_id]
     monkeypatch.setattr(campaign_reconcile, "database_now", AsyncMock(return_value=now))
     monkeypatch.setattr(score_projection, "project_before_locks", AsyncMock())
     monkeypatch.setattr(campaign_reconcile, "hold_campaigns", AsyncMock())
@@ -393,12 +394,16 @@ async def test_the_sweep_marks_a_comparison_after_reopening_an_orphaned_carry(
     for operation in (
         "readopt_open_returned",
         "_repair_cells",
-        "_refollow_carried",
         "adopt_scored",
     ):
         monkeypatch.setattr(
             campaign_reconcile, operation, AsyncMock(return_value=set())
         )
+    monkeypatch.setattr(
+        campaign_reconcile,
+        "_refollow_carried",
+        AsyncMock(return_value={refollowed_campaign_id}),
+    )
     recount = AsyncMock()
     monkeypatch.setattr(campaign_reconcile, "recount_campaigns", recount)
     monkeypatch.setattr(campaign_reconcile, "_publish", AsyncMock(return_value=0))
@@ -407,8 +412,9 @@ async def test_the_sweep_marks_a_comparison_after_reopening_an_orphaned_carry(
 
     session.execute.assert_awaited_once()
     assert "campaign_tasks.trial_id IS NULL" in str(session.execute.await_args.args[0])
+    changed_campaigns = {CAMPAIGN_ID, refollowed_campaign_id}
     recount.assert_awaited_once_with(
-        session, {CAMPAIGN_ID}, comparison_changed={CAMPAIGN_ID}
+        session, changed_campaigns, comparison_changed=changed_campaigns
     )
 
 

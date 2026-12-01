@@ -1,5 +1,6 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryStatus } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
+import { useState } from "react";
 
 import {
   CampaignDuplicateError,
@@ -59,14 +60,23 @@ export function useCampaignComparison(
   { canRead, fallbackNeeded, revokedAt }: { canRead: boolean; fallbackNeeded: boolean; revokedAt?: number },
 ) {
   const key = [...campaignKeys.comparison(userId, campaignId), status];
+  // Status changes refresh a REST fallback without opening a new revocation scope.
+  const [confirmation, setConfirmation] = useState<{ userId: string; campaignId: string; revokedAt: number }>();
+  const confirmed = confirmation?.userId === userId && confirmation.campaignId === campaignId && confirmation.revokedAt === revokedAt;
   /** A returning replica waits for its scoped REST comparison to succeed. */
-  const needsRest = (confirmed: boolean) => fallbackNeeded || (revokedAt !== undefined && !confirmed);
+  const needsRest = (status: QueryStatus) => fallbackNeeded ||
+    (revokedAt !== undefined && status !== "success" && (!confirmed || status === "error"));
   const comparison = useQuery({
     queryKey: revokedAt === undefined ? key : [...key, revokedAt],
     queryFn: ({ signal }) => fetchCampaignComparison(campaignId, signal),
-    enabled: (query) => canRead && status !== undefined && needsRest(query.state.status === "success"),
+    enabled: (query) => canRead && status !== undefined && needsRest(query.state.status),
   });
-  return { comparison, usesRest: needsRest(comparison.isSuccess) };
+  if (revokedAt !== undefined && comparison.isSuccess && !confirmed) {
+    setConfirmation({ userId, campaignId, revokedAt });
+  } else if (confirmed && comparison.isError) {
+    setConfirmation(undefined);
+  }
+  return { comparison, usesRest: needsRest(comparison.status) };
 }
 
 /** Start a campaign's range and land on its board: a duplicate lands on the live one, and

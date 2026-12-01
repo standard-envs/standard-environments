@@ -61,3 +61,10 @@
   status: pass
   method: "Read the replica revocation note against both fresh REST reads and their recovery tests."
   details: "Record the campaign authorization retry on replica return and the REST comparison gate before resuming replica standings."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-175-campaign-comparison-followup"
+  at: "2026-12-01T23:09:56.828270Z"
+  kind: reread
+  status: pass
+  method: "Read the replica recovery note against the successful scoped comparison and later status change."
+  details: "The live comparison stays visible when an already authorized campaign completes."
