@@ -956,10 +956,12 @@ has the section and its rules.
 
 The publication list evaluates completed, visible, unpurged run eligibility once
 per request, groups counts by dataset, then applies the existing global ordering
-and page slicing. Duplicate memberships of one task do not multiply its run count.
+and page slicing. Keyword searches first select the current publications that
+match the filters, then evaluate eligibility only for jobs that can count toward
+their pinned task members. A run can count under each distinct pinned member it
+matches. Duplicate memberships of one task do not multiply its run count.
 The list and detail share the same eligibility predicate; ordering digests and
-filtered totals retain their existing meaning. Query-work tests bound examined
-rows across all scan executions, including filtered rows and empty probes.
+filtered totals retain their existing meaning.
 
 The browser reads completed rounds from `GET /datasets/{id}/leaderboard/snapshot`,
 which returns at most 1,000 rows and a generation timestamp. Progress is a separate
