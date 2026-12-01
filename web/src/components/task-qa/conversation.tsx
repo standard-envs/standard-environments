@@ -223,15 +223,20 @@ export function Conversation({
   const openedChat = useRef(false);
   /** Queue a builder chat once on mount; this page does not ask again after a later idle. */
   useEffect(() => {
-    if (openedChat.current || row?.plugin !== BUILDER.name) return;
+    if (openedChat.current || !row || row.plugin !== BUILDER.name) return;
     openedChat.current = true;
+    const openedStatus = row.status;
+    const openedError = row.error;
     void qaRequest<QaSession>(`/sessions/${sessionId}/open`, "POST").then((saved) => {
+      // A newer read wins. This response is the state from when the chat opened.
       client.setQueryData<QaSession>(["task-qa", identity.userId, sessionId], (current) =>
-        current ? { ...current, status: saved.status, error: saved.error } : current);
+        !current || current.status !== openedStatus || current.error !== openedError
+          ? current
+          : { ...current, status: saved.status, error: saved.error });
     }).catch((cause: unknown) => {
       setError(cause instanceof Error ? cause.message : String(cause));
     });
-  }, [client, identity.userId, row?.plugin, sessionId]);
+  }, [client, identity.userId, row, sessionId]);
 
   /** Record where revision *id*'s card renders, or forget it when its place unmounts. */
   const registerSlot = useCallback((id: string, element: HTMLElement | null) => {

@@ -307,6 +307,18 @@ async def test_opening_a_builder_chat_queues_it_and_opening_task_qa_does_not(
     assert "Benchmark builder is disabled" in closed.json()["detail"]
     assert (builder.status, wakes) == ("idle", [])
 
+    settings.launch = "admins"
+    builder.credential_id = None
+    await settle(builder, "idle")
+    missing = await client.post(
+        f"/task-qa/sessions/{builder.session_id}/open", headers=as_user(ADMIN)
+    )
+    await flushed()
+    await session.refresh(builder)
+    assert missing.status_code == 409, missing.text
+    assert "no longer available" in missing.json()["detail"]
+    assert (builder.status, wakes) == ("idle", [])
+
 
 async def test_a_session_keeps_the_plugin_it_named(session, qa, chat):
     """A new row freezes its plugin's skill and title; Task QA stays the default."""

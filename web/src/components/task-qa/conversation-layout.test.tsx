@@ -42,11 +42,14 @@ function Harness({ objective }: { objective?: string }) {
 /** Render the conversation with its saved session and a single available task. */
 function mount(objective?: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
-    <QueryClientProvider client={client}>
-      <Harness objective={objective} />
-    </QueryClientProvider>,
-  );
+  return {
+    ...render(
+      <QueryClientProvider client={client}>
+        <Harness objective={objective} />
+      </QueryClientProvider>,
+    ),
+    client,
+  };
 }
 
 /** Capture only the observer attached to the conversation layout element. */
@@ -509,6 +512,31 @@ it("drops a failed builder chat's warning after it starts", async () => {
   mount();
   await screen.findByRole("textbox", { name: "Message Benchmark builder" });
   await waitFor(() => expect(screen.queryByText("launch failed")).not.toBeInTheDocument());
+});
+
+/** A late open response must not cover a failure read while it was in flight. */
+it("keeps a newer launch failure when the open response arrives late", async () => {
+  row = {
+    ...row,
+    plugin: "benchmark-builder",
+    plugin_title: "Benchmark builder",
+    evidence: false,
+    status: "failed",
+    error: "launch failed",
+  };
+  let finish!: (saved: typeof row) => void;
+  const pending = new Promise<typeof row>((resolve) => { finish = resolve; });
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body) => {
+    if (path === "/sessions/session/open" && method === "POST") return pending;
+    return previous(path, method, body);
+  });
+  const { client } = mount();
+  expect(await screen.findByRole("alert")).toHaveTextContent("launch failed");
+  client.setQueryData(["task-qa", "admin", "session"], (current: typeof row | undefined) =>
+    current ? { ...current, status: "failed", error: "setup refused" } : current);
+  finish({ ...row, status: "queued", error: null });
+  expect(await screen.findByRole("alert")).toHaveTextContent("setup refused");
 });
 
 /** A refused open is the reason the page shows, which the guide promises. */
