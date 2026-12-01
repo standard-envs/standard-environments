@@ -21,6 +21,7 @@ from ge_api.db.tables import (
     CanonicalDatasetTask,
     JobSubmission,
     RunGroup,
+    RunGroupTask,
     Task,
     TaskRunReturn,
     Trial,
@@ -215,6 +216,14 @@ def comparison_campaign_targets(
         text_array(org for org, _ in ordered),
         text_array(name for _, name in ordered),
     )
+    # Approval of a historical slot can make the whole group eligible in its pool.
+    historical = (
+        sa.select(RunGroup.custom_benchmark_id)
+        .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
+        .join(Task, Task.task_id == RunGroupTask.task_id)
+        .where(RunGroup.custom_benchmark_id.is_not(None), names)
+    )
+    community = groups.union_all(historical) if ordered else groups
     returned = (
         sa.select(TaskRunReturn.parent_org, TaskRunReturn.parent_name)
         .join(Task, Task.task_id == TaskRunReturn.fork_task_id)
@@ -242,7 +251,7 @@ def comparison_campaign_targets(
         Campaign.status != "starting",
         sa.or_(
             Campaign.dataset_id.in_(library),
-            Campaign.custom_benchmark_id.in_(groups),
+            Campaign.custom_benchmark_id.in_(community),
             Campaign.campaign_id.in_(pinned),
         ),
     )

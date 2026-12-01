@@ -1,12 +1,13 @@
+// Install the replica mock before importing the board.
+import { campaign, deferred, finished, groupLists, ID, plainLists, push, renderBoard, run, RUN, tile, tileAt, TRIAL, zero } from "./campaign-board.test-support";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useEffect, useRef, type ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { CampaignTaskGrid, sameTile } from "@/components/campaign-board/task-grid";
 import * as campaignsApi from "@/data/campaigns-client";
-import type { Campaign, CampaignComparisonRow, CampaignTask } from "@/data/campaigns-client";
+import type { Campaign, CampaignTask } from "@/data/campaigns-client";
 import { campaignKeys } from "@/data/campaigns-hooks";
 import * as runGroupsApi from "@/data/run-groups-client";
 import * as identityStore from "@/lib/identity-store";
@@ -16,133 +17,7 @@ import { openWithRetainedFailure } from "@/test/retained-failure";
 
 import { CampaignBoard } from "./campaign-board";
 
-const ID = "11111111-1111-4111-8111-111111111111";
 const JOB = "55555555-5555-4555-8555-555555555555";
-const TRIAL = "66666666-6666-4666-8666-666666666666";
-const ME = "my-ref";
-const RUN = { agents: ["codex"], nAttempts: 1, sandbox: "docker" };
-
-const push = vi.hoisted(() => vi.fn());
-const zero = vi.hoisted(() => ({
-  client: {} as object | undefined,
-  campaign: undefined as unknown,
-  tiles: undefined as unknown,
-  comparison: undefined as unknown,
-  connected: true,
-  groups: undefined as unknown,
-  saving: undefined as Promise<void> | undefined,
-}));
-const groupLists = vi.hoisted(() => vi.fn());
-const plainLists = vi.hoisted(() => vi.fn());
-
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
-vi.mock("@/lib/zero-reads", () => ({
-  useZeroReadClient: () => zero.client,
-  useZeroCampaign: () => zero.campaign,
-  useZeroCampaignTasks: () => zero.tiles,
-  useZeroCampaignComparison: () => zero.comparison,
-  useZeroConnected: () => zero.connected,
-  useZeroOwnRunGroupList: (source: unknown, enabled: boolean) => {
-    groupLists(source, enabled);
-    return enabled ? zero.groups : undefined;
-  },
-  useZeroRunGroupList: (source: unknown, enabled: boolean) => plainLists(source, enabled),
-}));
-vi.mock("@/app/(app)/runs/benchmark-run-launcher", () => ({
-  /** Like the real launcher: report the start, await the model save, then submit unless the selection moved. */
-  BenchmarkRunLauncher: ({ campaign, selectedTaskCount, totalTaskCount, resultKey, onLaunchingChange }: { campaign: { action: string; notice: ReactNode; submit: (run: unknown, key: string) => Promise<void> }; selectedTaskCount: number; totalTaskCount: number; resultKey: string; onLaunchingChange: (launching: boolean) => void }) => {
-    const current = useRef(resultKey);
-    /** Track the key this launcher was last rendered with. */
-    useEffect(() => {
-      current.current = resultKey;
-    });
-    return (
-      <div>
-        <p>launching {selectedTaskCount} of {totalTaskCount}</p>
-        <p>{campaign.notice}</p>
-        <button
-          type="button"
-          onClick={() => {
-            const launchedFor = resultKey;
-            onLaunchingChange(true);
-            void Promise.resolve(zero.saving)
-              .then(() => (current.current === launchedFor ? campaign.submit(RUN, "key") : undefined))
-              .catch(() => undefined)
-              .finally(() => onLaunchingChange(false));
-          }}
-        >
-          {campaign.action}
-        </button>
-      </div>
-    );
-  },
-}));
-
-/** An open campaign as a single read returns it. */
-function campaign(overrides: Partial<Campaign> = {}): Campaign {
-  return {
-    campaignId: ID,
-    datasetId: "22222222-2222-4222-8222-222222222222",
-    customBenchmarkId: null,
-    benchmark: "apex-agents/apex-agents",
-    benchmarkOrg: "mercor",
-    status: "open",
-    harness: "codex",
-    harnessVersion: "0.156.1",
-    provider: "openai",
-    model: "gpt-6-luna",
-    reasoningEffort: "high",
-    taskTotal: 10,
-    finishedCount: 0,
-    runningCount: 0,
-    claimedCount: 0,
-    contributorCount: 1,
-    scoreSoFar: null,
-    publishError: null,
-    createdAt: 1,
-    updatedAt: 1,
-    firedAt: 1,
-    completedAt: null,
-    endedAt: null,
-    publishedAt: null,
-    setup: {
-      harness: "codex",
-      harnessVersion: "0.156.1",
-      provider: "openai",
-      model: "gpt-6-luna",
-      reasoningEffort: "high",
-      options: {},
-      nAttempts: 1,
-      judge: {},
-      lane: "gcpbatch",
-    },
-    viewerRef: ME,
-    viewerGroupIds: [],
-    viewerCanEnd: false,
-    ...overrides,
-  };
-}
-
-/** One tile of a board. */
-function tile(ordinal: number, overrides: Partial<CampaignTask> = {}): CampaignTask {
-  return {
-    campaignId: ID,
-    taskId: `${String(ordinal).padStart(8, "0")}-4444-4444-8444-444444444444`,
-    ordinal,
-    taskName: `task-${ordinal}`,
-    state: "claimed",
-    contributorRef: ME,
-    contributorLabel: "Ana",
-    jobId: null,
-    trialId: null,
-    reward: null,
-    returnCount: 0,
-    lastFailure: null,
-    finishedAt: null,
-    updatedAt: 1,
-    ...overrides,
-  };
-}
 
 /** A group's retry state that names *moved* as its failed tasks with a newer version. */
 function retryState(moved: readonly string[]): runGroupsApi.RunGroupOperatorRetryState {
@@ -181,83 +56,8 @@ function synced(moved: Record<string, readonly string[]>): void {
 /** An open tile nobody has claimed, which a moved task needs. */
 const OPEN_TILE = tile(1, { state: "open", contributorRef: null, contributorLabel: null });
 
-/** A finished tile at *reward*. */
-function finished(ordinal: number, reward: number, overrides: Partial<CampaignTask> = {}): CampaignTask {
-  return tile(ordinal, { state: "finished", reward, trialId: TRIAL, finishedAt: 1000 + ordinal, ...overrides });
-}
-
-/** Another run group with *reward* on the first *count* tasks. */
-function run(digest: string, count: number, reward: number): CampaignComparisonRow {
-  return {
-    configDigest: digest,
-    harness: "codex",
-    harnessVersion: "0.150.0",
-    modelProvider: "openai",
-    modelName: digest,
-    reasoningEffort: "high",
-    taskMeans: Object.fromEntries(Array.from({ length: count }, (_unused, ordinal) => [String(ordinal), reward])),
-  };
-}
-
-/** Render a board with these stored and live rows. */
-function renderBoard(
-  stored: Campaign,
-  tiles: readonly CampaignTask[],
-  rows: readonly CampaignComparisonRow[] = [],
-  {
-    duplicateOf = null,
-    outsideTrials = 0,
-    comparisonError,
-  }: { duplicateOf?: readonly string[] | null; outsideTrials?: number; comparisonError?: Error } = {},
-) {
-  zero.tiles = tiles;
-  vi.spyOn(campaignsApi, "fetchCampaign").mockResolvedValue(stored);
-  const comparison = vi.spyOn(campaignsApi, "fetchCampaignComparison");
-  if (comparisonError) comparison.mockRejectedValue(comparisonError);
-  else comparison.mockResolvedValue({ rows, outsideTrials });
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-  return {
-    client,
-    ...render(
-      <QueryClientProvider client={client}>
-        <CampaignBoard campaignId={ID} duplicateOf={duplicateOf} />
-      </QueryClientProvider>,
-    ),
-  };
-}
-
-/** The tile for a benchmark ordinal. */
-function tileAt(ordinal: number): HTMLElement {
-  const element = document.querySelector<HTMLElement>(`[data-ordinal="${ordinal}"]`);
-  if (!element) throw new Error(`no tile ${ordinal}`);
-  return element;
-}
-
-/** A promise with the function that settles it, so a test decides when a step ends. */
-function deferred<T = void>(): { promise: Promise<T>; resolve: (value: T) => void } {
-  let resolve: (value: T) => void = () => undefined;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
-
-beforeEach(() => {
-  identityStore.setIdentity(identityStore.PRESETS.contributor);
-  push.mockClear();
-  zero.client = {};
-  zero.campaign = undefined;
-  zero.tiles = undefined;
-  zero.comparison = undefined;
-  zero.connected = true;
-  zero.groups = undefined;
-  zero.saving = undefined;
-  groupLists.mockClear();
-  plainLists.mockClear();
-});
-afterEach(() => vi.restoreAllMocks());
-
 describe("campaign standings", () => {
+  /** Missing rows and empty snapshots both build until the payload arrives. */
   it.each([
     { state: "no comparison row", rows: [] },
     { state: "a row with no payload", rows: [{ payload: null }] },
@@ -290,6 +90,7 @@ describe("campaign standings", () => {
     expect(campaignsApi.fetchCampaignComparison).not.toHaveBeenCalled();
   });
 
+  /** A disconnect during Building restarts the read from the saved snapshot. */
   it("reads the stored standings if Zero disconnects while the comparison is Building", async () => {
     zero.comparison = [{ payload: null }];
     const { rerender, client } = renderBoard(campaign(), [finished(0, 1)], [run("other", 1, 0.5)]);
@@ -306,6 +107,7 @@ describe("campaign standings", () => {
     expect(campaignsApi.fetchCampaignComparison).toHaveBeenCalledTimes(1);
   });
 
+  /** A Zero snapshot replaces the previous REST failure in the standings panel. */
   it("clears the REST comparison error when Zero supplies a snapshot", async () => {
     const { rerender, client } = renderBoard(campaign(), [finished(0, 1)], [], {
       comparisonError: new Error("comparison unavailable"),
@@ -712,7 +514,8 @@ describe("a filling campaign", () => {
 });
 
 describe("the finish", () => {
-  it("leaves what only a live board needs off a finished one", async () => {
+  /** A finished board can show REST tiles without offering live campaign controls. */
+  it("keeps the saved score and hides live controls on a finished campaign", async () => {
     zero.client = undefined;
     vi.spyOn(campaignsApi, "fetchCampaignTasks").mockResolvedValue([finished(0, 0.5)]);
     renderBoard(campaign({ status: "complete", publishedAt: 5 }), []);
@@ -720,29 +523,9 @@ describe("the finish", () => {
 
     await waitFor(() => expect(screen.getByRole("region", { name: "Scoreboard" })).toHaveTextContent("0.50"));
     expect(screen.getByRole("region", { name: "Scoreboard" })).not.toHaveTextContent("running now");
+    expect(await screen.findByRole("button", { name: "Refresh" })).toBeInTheDocument();
     expect(screen.queryByText(/Live updates are paused/)).not.toBeInTheDocument();
     expect(screen.queryByText("Drag across open tasks to pick a range.")).not.toBeInTheDocument();
-  });
-
-  it("refreshes a finished REST comparison that is still building", async () => {
-    zero.client = {};
-    zero.tiles = [finished(0, 1)];
-    vi.spyOn(campaignsApi, "fetchCampaign").mockResolvedValue(campaign({ status: "complete", publishedAt: 5 }));
-    const comparison = vi.spyOn(campaignsApi, "fetchCampaignComparison")
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ rows: [run("other", 1, 0.5)], outsideTrials: 0 });
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-    render(
-      <QueryClientProvider client={client}>
-        <CampaignBoard campaignId={ID} duplicateOf={null} />
-      </QueryClientProvider>,
-    );
-
-    expect(await screen.findByText("Building")).toBeInTheDocument();
-    await userEvent.setup().click(screen.getByRole("button", { name: "Refresh" }));
-
-    expect(await screen.findByText("1st of 2 on these 1 tasks")).toBeInTheDocument();
-    expect(comparison).toHaveBeenCalledTimes(2);
   });
 
   it("marks the score provisional only while the campaign runs", async () => {
@@ -1465,46 +1248,6 @@ describe("joining", () => {
     finish({} as never);
     expect(await screen.findByRole("alert")).toHaveTextContent("refused");
     await waitFor(() => expect(vi.mocked(campaignsApi.fetchCampaign).mock.calls.length).toBeGreaterThan(reads));
-  });
-});
-
-describe("losing access", () => {
-  /** Show the board, then take its replica reads away while it stays open. */
-  async function revokeBoard(nextRead: () => Promise<Campaign>) {
-    const { rerender, client } = renderBoard(campaign(), [finished(0, 1)]);
-    await screen.findByRole("region", { name: "Task grid" });
-    vi.mocked(campaignsApi.fetchCampaign).mockImplementation(nextRead);
-    await new Promise((settle) => setTimeout(settle, 5));
-    const revokedAt = Date.now();
-    zero.campaign = { zeroReadRevokedAt: revokedAt };
-    zero.tiles = { zeroReadRevokedAt: revokedAt };
-    rerender(
-      <QueryClientProvider client={client}>
-        <CampaignBoard campaignId={ID} duplicateOf={null} />
-      </QueryClientProvider>,
-    );
-  }
-
-  it("shows the refusal in place of the cached board when the reread is refused", async () => {
-    await revokeBoard(() => Promise.reject(new Error("gone")));
-
-    expect(await screen.findByRole("alert")).toHaveTextContent("gone");
-    expect(screen.queryByRole("region", { name: "Task grid" })).not.toBeInTheDocument();
-  });
-
-  it("hides the cached board until the reread lands", async () => {
-    await revokeBoard(() => new Promise(() => undefined));
-
-    await waitFor(() => expect(screen.queryByRole("region", { name: "Task grid" })).not.toBeInTheDocument());
-  });
-
-  it("keeps the board when the reread still allows it", async () => {
-    vi.spyOn(campaignsApi, "fetchCampaignTasks").mockResolvedValue([finished(0, 1)]);
-    await revokeBoard(() => Promise.resolve(campaign()));
-
-    await waitFor(() => expect(campaignsApi.fetchCampaign).toHaveBeenCalledTimes(2));
-    expect(await screen.findByRole("region", { name: "Task grid" })).toBeInTheDocument();
-    expect(tileAt(0)).toHaveAttribute("title", expect.stringContaining("finished"));
   });
 });
 

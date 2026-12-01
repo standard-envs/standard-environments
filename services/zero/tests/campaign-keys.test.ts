@@ -71,6 +71,7 @@ test('a campaign follows its key row as it changes', async () => {
   assert.deepEqual(await given(delegate, VIEWER), {got: [CLOSED], listed: [CLOSED], comparisons: [CLOSED], tiles: {[OPEN]: [], [CLOSED]: [0, 1], [OTHER]: []}});
 });
 
+/** A saved standings row withdraws when the viewer loses the campaign's key. */
 test('a revoked campaign key withdraws its stored comparison', async () => {
   const {db, delegate} = replica();
   const comparison = mustGetQuery(queries, 'campaigns.comparison').fn({args: {campaignId: OPEN} as any, ctx: asking(VIEWER)}) as any;

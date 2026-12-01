@@ -328,7 +328,9 @@ Campaign boards (2026-10-31) are published from `campaigns` and `campaign_tasks`
 Campaign standings (STA-134) receive `campaign_comparisons.campaign_id` and `payload`
 through `campaigns.comparison`, gated by the same stored campaign key. Pending generations
 and worker state stay in Postgres. The page shows Building until the authorized payload is
-ready and updates on replica changes. See [campaigns](campaigns.md) for the shared scope.
+ready and updates on replica changes. A revocation on the comparison read triggers the
+same REST reauthorization as a revocation on the campaign or its tiles. See
+[campaigns](campaigns.md) for the shared scope and fallback.
 
 Improvement issues are read over REST since 2026-11-30 (STA-76): `GET /improvement-issues` lists them for the Analyze panel, and a new or deleted issue, or a change of an issue's `state` or `dismissed_reason`, notifies the live subject `benchmark_analyses:<custom_benchmark_id or dataset_id>` (function `live_change_improvement_issues`, revision `e7b3c1d9a4f2`). The panel listens to that one subject of its benchmark (`AnalyzeIssues` in `web/src/components/analyze-issues.tsx`), so a dismissal made elsewhere, or the delete of a report that takes its issues with it, reaches an open panel as an event and the list is read again. A verdict that leaves its issue's state as it was moves neither watched column, so `project_findings` sends the same subject itself (`notify_benchmark_analyses`) in the transaction that writes a report's issues and verdicts, once per report in a benchmark's scope. The panel takes one subject because the subject of the report that raised an issue would not outlive that report, and one subject per raising report would grow the stream's URL with the list. From 2026-11-01 until then Zero published `improvement_issues` (`issue_id`, `state`, `last_seen_at`, `dismissed_reason`, `dismissed_at`) and `improvementIssues.viewport` kept up to 100 listed rows live under the per-id `improvement_issue` grant of `/sync/authorize`; the table left the publication with the endpoint. A new issue appears when a report is filed, because the panel's REST key follows the newest reports.
 

@@ -1,0 +1,70 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-175-campaign-comparison-followup"
+  at: "2026-12-01T20:52:43.180112Z"
+  kind: reread
+  status: pass
+  method: "Reread the comparison data-flow and access sections against the selector, reconcile, board, and mocked regressions."
+  details: "Document historical slot invalidation, orphaned carry repair, reauthorization of stored standings, and Refresh after completion."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-175-campaign-comparison-followup"
+  at: "2026-12-01T20:54:17.904543Z"
+  kind: reread
+  status: pass
+  method: "Reread the campaign publication and fallback sections against the campaign query, the board and the key withdrawal test."
+  details: "Document comparison revocation joining the existing read authorization path; confirm the Zero key test still checks withdrawal."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-175-campaign-comparison-followup"
+  at: "2026-12-01T21:20:26.731984Z"
+  kind: reread
+  status: pass
+  method: "Read the Refresh condition against the board's error handling, its browser retry, and the matching in-app guide text."
+  details: "Record that a completed campaign can refresh after a REST comparison error."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-175-campaign-comparison-followup"
+  at: "2026-12-01T21:22:31.507273Z"
+  kind: reread
+  status: pass
+  method: "Read Initial guides and the seed update flow against the Campaigns seed and the guide import and target binding check results."
+  details: "Record the completed campaign Refresh instructions in Reading the board."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-175-campaign-comparison-followup"
+  at: "2026-12-01T21:27:39.072019Z"
+  kind: reread
+  status: pass
+  method: "Checked the completed-board display and retry behavior against the guide and the browser and mocked regressions."
+  details: "Document where Refresh appears and the completed states that display only the button."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-175-campaign-comparison-followup"
+  at: "2026-12-01T21:27:39.072019Z"
+  kind: reread
+  status: pass
+  method: "Checked the completed-board display and retry behavior against the guide and the browser and mocked regressions."
+  details: "Document where Refresh appears and the completed states that display only the button."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-175-campaign-comparison-followup"
+  at: "2026-12-01T21:54:17.281609Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign revocation and Refresh notes against the retained authorization scope and completed-board regressions."
+  details: "Name every lane, describe the fresh REST gate after replica rows return, and preserve the button-only error view."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-175-campaign-comparison-followup"
+  at: "2026-12-01T22:14:38.111561Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign comparison handling against the separated browser-component regressions and the Campaigns guide."
+  details: "Record REST-refusal suppression, live comparison retry, and the conditions for Refresh on completed boards."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-175-campaign-comparison-followup"
+  at: "2026-12-01T22:39:23.430620Z"
+  kind: reread
+  status: pass
+  method: "Read the replica revocation note against both fresh REST reads and their recovery tests."
+  details: "Record the campaign authorization retry on replica return and the REST comparison gate before resuming replica standings."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-175-campaign-comparison-followup"
+  at: "2026-12-01T23:09:56.828270Z"
+  kind: reread
+  status: pass
+  method: "Read the replica recovery note against the successful scoped comparison and later status change."
+  details: "The live comparison stays visible when an already authorized campaign completes."
