@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { FourRowScroll, heightWithDetailRows } from "@/components/four-row-scroll";
+import { FailureTrace } from "@/components/failure-trace";
 import { OrgSlot, rawTitle } from "@/components/task-label";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
@@ -33,6 +34,7 @@ import type { ZeroRunCursor } from "@/lib/zero-run-types";
 import { cn, formatViewerTimestamp } from "@/lib/utils";
 
 import { isOwnRun, runHref, runLogsHref } from "./run-link";
+import { useIdentity } from "@/lib/identity";
 import { LeaderboardUnrecordedNotice } from "@/components/leaderboard-unrecorded-notice";
 import { PreferenceOrReward } from "@/components/preference-or-reward";
 import { PreferenceVotesRow } from "@/components/preference-votes";
@@ -60,27 +62,6 @@ const SINCE_CHOICES = [
 function runStageTone(run: Run): ChipProps["tone"] {
   return stageTone(run.stage, STATUS_TONE[run.status]);
 }
-
-const FAILURE_REASON_LABEL: Readonly<Record<string, string>> = {
-  agent_execution: "The agent stopped before grading completed.",
-  batch_job_failed: "The phase's Batch VM exited with an error before finishing.",
-  bundle_unavailable: "The task bundle could not be prepared.",
-  credential_configuration: "The run credential configuration is invalid.",
-  credential_unusable: "A required run credential is unavailable.",
-  environment_configuration: "The selected execution environment is unavailable.",
-  grader_exception: "The grader raised an error; its text is shown above.",
-  grader_transport: "The grader could not complete because its connection failed.",
-  prelaunch_cleanup: "Prior run cleanup could not be completed.",
-  provider_unavailable:
-    "The model provider failed or dropped the connection during the run.",
-  rate_limit: "The model provider rate-limited the run.",
-  run_result_missing: "The run ended without a readable result.",
-  runner_transport: "The run could not be started or monitored reliably.",
-  task_secret_missing:
-    "A secret this task declares is not saved; add it in Settings > Credentials.",
-  source_evidence_invalid: "The retained grading evidence is unavailable or invalid.",
-  verifier_not_scored: "The verifier did not score the run.",
-};
 
 interface SortableColumn {
   readonly key: RunSort;
@@ -433,6 +414,7 @@ function RunRow({
   // launch with more than one attempt per model, and production held none on 2026-11-03.
   const voteTrialId = soleTrialId(run.trialIds);
   const own = isOwnRun(run, devUserId);
+  const { capabilities } = useIdentity();
   const active = run.status === "pending" || run.status === "running";
   const hasRowError = Boolean(
     cancelError || retryError || run.lastError || run.failureReason,
@@ -594,18 +576,11 @@ function RunRow({
         <tr className="border-b border-border-soft">
           <td colSpan={8} className="px-3.5 pb-2.5">
             <div className="grid gap-1.5">
-              {run.lastError ? (
-                <RunError label="run error" message={run.lastError} />
-              ) : null}
-              {run.failureReason ? (
-                <RunError
-                  label={`${run.failureStage ?? "run"} failed`}
-                  message={
-                    FAILURE_REASON_LABEL[run.failureReason] ??
-                    "The run failed for an unrecognized reason."
-                  }
-                />
-              ) : null}
+              <RunFailure
+                run={run}
+                devUserId={devUserId}
+                canReadRunFolder={own || capabilities.isAdmin}
+              />
               {cancelError ? (
                 <RunError label="cancellation error" message={cancelError} />
               ) : null}
@@ -618,6 +593,31 @@ function RunRow({
       ) : null}
       {votesShown && voteTrialId ? <PreferenceVotesRow trialId={voteTrialId} colSpan={8} /> : null}
     </>
+  );
+}
+
+/** A run's own failure as a trace: its stage and reason, and the stored text when there is one. */
+function RunFailure({
+  run,
+  devUserId,
+  canReadRunFolder,
+}: {
+  run: Run;
+  devUserId: string;
+  canReadRunFolder: boolean;
+}) {
+  if (!run.lastError && run.failureStage === null && run.failureReason === null) {
+    return null;
+  }
+  return (
+    <FailureTrace
+      stage={run.failureStage}
+      reason={run.failureReason}
+      message={run.lastError}
+      trialId={soleTrialId(run.trialIds)}
+      devUserId={devUserId}
+      canReadRunFolder={canReadRunFolder}
+    />
   );
 }
 

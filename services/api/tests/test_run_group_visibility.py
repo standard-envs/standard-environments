@@ -501,6 +501,37 @@ async def test_withheld_group_redacts_execution_state_and_progress(
     assert row.summary["has_nonterminal_child"] is False
     assert row.summary["has_analyzable_slots"] is False
 
+    # STA-67: a failed child's trace fields are trial-derived, so a withheld read
+    # blanks them with the error they describe.
+    job.status = RunStatus.FAILED
+    job.terminal_status = RunStatus.FAILED
+    job.last_error = "grader refused to score"
+    job.failure_stage = "grader"
+    job.failure_reason = "verifier_not_scored"
+    await session.flush()
+    [failed] = await _run_group_reads(
+        session, (group,), principal=Principal(user_id=USER, role=Role.CONTRIBUTOR)
+    )
+    assert failed.children[0].error == "grader refused to score"
+    assert failed.children[0].failure_stage == "grader"
+    assert failed.children[0].failure_reason == "verifier_not_scored"
+    await session.flush()
+    [withheld] = await _run_group_reads(session, (group,))
+    assert withheld.root_error is None
+    assert withheld.root_error_task_id is None
+    assert withheld.children[0].error is None
+    assert withheld.children[0].failure_stage is None
+    assert withheld.children[0].failure_reason is None
+    assert withheld.children[0].failure_trial_id is None
+    session.add(RunGroupSummaryAsk(group_id=group_id))
+    await session.flush()
+    await drain_group_asks(session)
+    row = await _row(session, group_id)
+    assert row.summary["root_error"] is None
+    assert row.detail["children"][0]["failure_stage"] is None
+    assert row.detail["children"][0]["failure_reason"] is None
+    assert row.detail["children"][0]["failure_trial_id"] is None
+
 
 async def test_withheld_lineage_route_uses_a_non_owner_reader(
     client, session, users

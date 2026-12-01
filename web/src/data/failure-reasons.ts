@@ -1,0 +1,68 @@
+/**
+ * What a failed run's reason means, in one registry: the runs page and a run
+ * group's failure trace read the same sentence for the same code.
+ */
+
+/** The server's failure reason codes, each as the sentence a reader needs. */
+const FAILURE_REASON_LABEL: Readonly<Record<string, string>> = {
+  agent_execution: "The agent stopped before grading completed.",
+  batch_job_failed: "The phase's Batch VM exited with an error before finishing.",
+  bundle_unavailable: "The task bundle could not be prepared.",
+  credential_configuration: "The run credential configuration is invalid.",
+  credential_unusable: "A required run credential is unavailable.",
+  environment_configuration: "The selected execution environment is unavailable.",
+  grader_exception: "The grader raised an error; its text is shown with this failure.",
+  grader_transport: "The grader could not complete because its connection failed.",
+  prelaunch_cleanup: "Prior run cleanup could not be completed.",
+  provider_unavailable:
+    "The model provider failed or dropped the connection during the run.",
+  rate_limit: "The model provider rate-limited the run.",
+  run_result_missing: "The run ended without a readable result.",
+  runner_transport: "The run could not be started or monitored reliably.",
+  task_secret_missing:
+    "A secret this task declares is not saved; add it in Settings > Credentials.",
+  source_evidence_invalid: "The retained grading evidence is unavailable or invalid.",
+  verifier_not_scored: "The verifier did not score the run.",
+};
+
+/** *reason*'s sentence; an unknown code still says the run failed. */
+export function failureReasonSentence(reason: string | null | undefined): string {
+  if (reason && Object.hasOwn(FAILURE_REASON_LABEL, reason)) {
+    return FAILURE_REASON_LABEL[reason];
+  }
+  return "The run failed for an unrecognized reason.";
+}
+
+/** Grader refusals that name the task's own reference solution failing. */
+const REFERENCE_FAILURE_MARKS: readonly string[] = [
+  "the reference fails",
+  "the reference failed",
+  "reference solution fails",
+  "reference solution failed",
+  "reference solution does not pass",
+];
+
+/** What a refusal naming the reference solution means for every reader of it. */
+export const REFERENCE_FAILURE_MEANING =
+  "The task's own reference solution fails this check in this environment, so the grader cannot score any attempt: this is a task defect, not the agent's result. Fix the task's tests or environment, then grade the attempt again.";
+
+
+/** The reference-failure meaning when a grading phase reports *message*; null otherwise.
+ * Review (2026-12-01), shown out of scope: the server stores no reference-failure
+ * field and STA-67's ruling barred a new ingest heuristic, so the stored message
+ * is the only fact this reads.
+ */
+export function referenceFailureMeaning(
+  message: string | null | undefined,
+  phase: string | null | undefined,
+  reason: string | null | undefined,
+): string | null {
+  // The stored code proves grading was refused, the phase proves where; only then
+  // does the grader's own text say the task's reference failed.
+  if (phase !== "grader" && phase !== "verifier") return null;
+  if (reason !== "verifier_not_scored" || !message) return null;
+  const lowered = message.toLowerCase();
+  return REFERENCE_FAILURE_MARKS.some((mark) => lowered.includes(mark))
+    ? REFERENCE_FAILURE_MEANING
+    : null;
+}

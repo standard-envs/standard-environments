@@ -1,0 +1,142 @@
+"""The failure trace's execution and evidence choice, without a database (STA-67)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from uuid import uuid4
+
+from run_group_summary_support import _migration
+
+from ge_api.services.run_groups import (
+    ChildJobState,
+    FailureTrialEvidence,
+    _failed_execution,
+    _matching_failure_trial,
+)
+from ge_core.ports.runner import RunStatus
+
+
+def test_the_failed_state_and_its_job_come_from_one_execution() -> None:
+    """The trace takes the erroring state and its job at one index, never mixed."""
+    first = ChildJobState(RunStatus.SUCCEEDED, None, None, None, None)
+    failed = ChildJobState(
+        RunStatus.FAILED,
+        RunStatus.FAILED,
+        "grader refused to score",
+        "grader",
+        "verifier_not_scored",
+    )
+    jobs = [uuid4(), uuid4()]
+    assert _failed_execution([first, failed], jobs) == (failed, jobs[1])
+    assert _failed_execution([first], jobs[:1]) is None
+
+
+def test_error_text_outranks_a_stage_only_execution() -> None:
+    """A later failed execution with text keeps its error and trial link."""
+    stage_only = ChildJobState(
+        RunStatus.FAILED,
+        RunStatus.FAILED,
+        None,
+        "agent",
+        "run_result_missing",
+    )
+    with_text = ChildJobState(
+        RunStatus.FAILED,
+        RunStatus.FAILED,
+        "grader refused",
+        "grader",
+        "verifier_not_scored",
+    )
+    jobs = [uuid4(), uuid4()]
+    assert _failed_execution([stage_only, with_text], jobs) == (with_text, jobs[1])
+
+
+def test_a_failed_execution_without_error_text_keeps_its_reason() -> None:
+    """A classified failure with no Harbor text is still the child's trace."""
+    failed = ChildJobState(
+        RunStatus.FAILED,
+        RunStatus.FAILED,
+        None,
+        "agent",
+        "run_result_missing",
+    )
+    job = uuid4()
+    assert _failed_execution([failed], [job]) == (failed, job)
+
+
+def test_a_cancelled_sibling_never_outranks_the_failed_execution() -> None:
+    """Fail-fast writes the same text on a cancelled sibling; the failed row wins."""
+    cancelled = ChildJobState(
+        RunStatus.CANCELLED,
+        RunStatus.CANCELLED,
+        "the group stopped",
+        None,
+        None,
+    )
+    failed = ChildJobState(
+        RunStatus.FAILED,
+        RunStatus.FAILED,
+        "the group stopped",
+        "agent",
+        "agent_execution",
+    )
+    jobs = [uuid4(), uuid4()]
+    assert _failed_execution([cancelled, failed], jobs) == (failed, jobs[1])
+
+
+def test_only_the_attempt_that_named_the_error_is_linked() -> None:
+    """Two attempts' evidence is never swapped; an unknown text links nothing."""
+    other, named = uuid4(), uuid4()
+    rows = [
+        FailureTrialEvidence(other, "agent crashed", None, None),
+        FailureTrialEvidence(named, "grader refused to score", None, None),
+    ]
+    assert _matching_failure_trial(rows, "grader refused to score") == named
+    assert _matching_failure_trial(rows, "a code no attempt stored") is None
+
+
+def test_an_exception_detail_also_names_its_trial() -> None:
+    """A grader-stage failure's text is the exception detail it was stored as."""
+    passed, failed = uuid4(), uuid4()
+    rows = [
+        FailureTrialEvidence(passed, None, None, None),
+        FailureTrialEvidence(failed, None, "RegradeError", "evidence was refused"),
+    ]
+    assert _matching_failure_trial(rows, "RegradeError: evidence was refused") == failed
+
+
+def test_identical_failure_text_in_two_trials_links_neither() -> None:
+    """The same generic text on two attempts names no single verifier log."""
+    first, second = uuid4(), uuid4()
+    rows = [
+        FailureTrialEvidence(first, "grader refused", None, None),
+        FailureTrialEvidence(second, "grader refused", None, None),
+    ]
+    assert _matching_failure_trial(rows, "grader refused") is None
+
+
+def test_a_single_trial_is_linked_when_no_text_matches() -> None:
+    """One attempt is the only evidence there is, whatever the stored text says."""
+    only = uuid4()
+    assert (
+        _matching_failure_trial(
+            [FailureTrialEvidence(only, None, None, None)], "agent_execution"
+        )
+        == only
+    )
+
+
+def test_the_ask_trigger_names_the_failure_columns(monkeypatch) -> None:
+    """The upgrade's trigger watches the stage and reason the summary now reads."""
+    migration = _migration(
+        Path(__file__).resolve().parents[3]
+        / "services/api/migrations/versions/20261201_run_group_failure_trace_asks.py"
+    )
+    calls: list[str] = []
+    monkeypatch.setattr(migration.op, "execute", lambda sql: calls.append(str(sql)))
+
+    migration.upgrade()
+
+    assert len(calls) == 1
+    assert "OLD.failure_stage" in calls[0]
+    assert "NEW.failure_reason" in calls[0]

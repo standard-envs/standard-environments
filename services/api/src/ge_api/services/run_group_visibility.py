@@ -381,6 +381,7 @@ def withhold_trial_derived_data(read: RunGroupRead) -> RunGroupRead:
             "trial_data_visible": False,
             "root_error": None,
             "root_error_trial_id": None,
+            "root_error_task_id": None,
             # Review finding (withheld children keep task and job ids) shown invalid:
             # they name what the group ran, not scores (Analyze groups by task id,
             # `campaigns.py` reads `job_id`, `get_job` checks access, `_readable_job`);
@@ -393,6 +394,9 @@ def withhold_trial_derived_data(read: RunGroupRead) -> RunGroupRead:
                         "stage": None,
                         "phase": None,
                         "error": None,
+                        "failure_stage": None,
+                        "failure_reason": None,
+                        "failure_trial_id": None,
                         "outcomes": None,
                         "void_trials": [],
                     }

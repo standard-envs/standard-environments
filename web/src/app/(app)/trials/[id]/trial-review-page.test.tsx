@@ -131,6 +131,29 @@ it("names a refusal's 0 in the trial header", async () => {
   expect(screen.queryByText("no answer")).toBeNull();
 });
 
+/** STA-67: a refusal that blames the task's own reference solution says what that means. */
+it("says a reference-solution refusal is a task defect", async () => {
+  renderPage(TRIAL, undefined, {
+    attempt_failure: {
+      phase: "verifier",
+      code: "verifier_not_scored",
+      message: "[grade] NOT SCORED: the reference fails here too",
+      retryable: true,
+    },
+  });
+  vi.mocked(fetch).mockImplementation(async (url) =>
+    String(url).endsWith("/rewards")
+      ? Response.json([])
+      : new Response("{}", { status: 404 }),
+  );
+
+  expect(
+    await screen.findByText(
+      /The task's own reference solution fails this check in this environment/,
+    ),
+  ).toBeVisible();
+});
+
 /** The trial page header names why a scored trial has no leaderboard record. */
 it("says why a scored trial is not on the leaderboard", async () => {
   // TrialRead.leaderboard_unrecorded, as `trial_read` sets it for a trial with no record.

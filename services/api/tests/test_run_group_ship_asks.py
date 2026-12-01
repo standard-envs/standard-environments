@@ -133,7 +133,9 @@ async def test_a_run_tree_dir_recorded_after_its_ship_row_asks_for_the_group(
     await drain_group_asks(session)
     assert _regrade(await _row(session, group_id), ran) is False
 
-    job.failure_reason = "not read by the stored row"
+    # STA-67: the failure trace reads `failure_reason`, so the skipped column is one
+    # the calculator still does not read.
+    job.failure_retryable = False
     assert await _asked(session, group_id) == 0
     job.output_dir = f"/srv/ge/runs/{job.job_id}/jobs/{job.job_id}"
     assert await _asked(session, group_id) == 1

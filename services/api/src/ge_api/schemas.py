@@ -1735,6 +1735,12 @@ class RunGroupChildRead(BaseModel):
     #: Which VM `stage` describes (428); None when `stage` is None.
     phase: SandboxPhase | None = None
     error: str | None = None
+    #: The failed execution's own stage and reason, from the same job row as
+    #: `error`, so a trace never prints a bare third-party line.
+    failure_stage: SandboxPhase | None = None
+    failure_reason: str | None = None
+    #: The trial whose stored evidence carries `error`, if one is indexed.
+    failure_trial_id: UUID | None = None
     #: The task's trials by outcome, net of reruns; its void trials not yet rerun.
     outcomes: TrialOutcomeCountsRead | None = Field(
         default_factory=TrialOutcomeCountsRead
@@ -1930,6 +1936,8 @@ class RunGroupRead(BaseModel):
     root_error: str | None = None
     #: #2281: the trial of the failed child whose error is *root_error*, if indexed.
     root_error_trial_id: UUID | None = None
+    #: STA-67: the failed child whose error is *root_error*, so the trace names it.
+    root_error_task_id: UUID | None = None
     targets: list[RunGroupTargetRead]
     #: The skill overlay every child injects; None runs the image's own skills.
     skill_overlay: RunSkillOverlayRead | None = None

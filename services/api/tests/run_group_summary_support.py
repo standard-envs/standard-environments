@@ -55,4 +55,6 @@ ASK_COLUMN_CHANGES = (
     VISIBILITY_MIGRATION,
     Path(__file__).resolve().parents[3]
     / "services/api/migrations/versions/20261127_slot_regrade_newer_version.py",
+    Path(__file__).resolve().parents[3]
+    / "services/api/migrations/versions/20261201_run_group_failure_trace_asks.py",
 )
