@@ -68,6 +68,19 @@ test("a malformed email or a missing message is refused naming the field, and se
   }
 });
 
+/** Reject email characters the mail transport only removes from display names. */
+test("quotes and backslashes in email are refused before verification", /** Refuse malformed local parts before the spam check. */ async () => {
+  for (const email of ['ada"@example.com', "ada\\@example.com"]) {
+    const { env, sent } = envWith();
+    let verified = false;
+    const res = await handleContact(submission({ email }), env, /** Record whether verification was reached. */ async () => { verified = true; return Response.json({ success: true }); });
+    assert.equal(res.status, 400);
+    assert.equal((await res.json()).field, "email");
+    assert.deepEqual(sent, []);
+    assert.equal(verified, false);
+  }
+});
+
 test("a request type inherited from Object.prototype is refused, not mailed", async () => {
   for (const type of ["constructor", "toString", "__proto__"]) {
     const { env, sent } = envWith();
@@ -112,4 +125,22 @@ test("GET is not a form handler, and an unconfigured endpoint says so instead of
   const res = await handleContact(submission(), { ...env, CONTACT_TO: "" }, turnstile(true));
   assert.equal(res.status, 503);
   assert.equal((await res.json()).status, "unavailable");
+});
+
+test("valid quoted local parts remain valid reply-to addresses", /** Preserve quoted addresses through the handler. */ async () => {
+  for (const email of ['"ada"@example.com', '"ada\\"lovelace"@example.com']) {
+    const { env, sent } = envWith();
+    const res = await handleContact(submission({ email }), env, turnstile(true));
+    assert.equal(res.status, 200);
+    assert.equal(sent[0].replyTo.email, email);
+  }
+});
+
+test("malformed quoted emails cannot break the reply-to header", /** Refuse malformed addresses before sending. */ async () => {
+  for (const email of ['"ada@example.com', 'ada"@example.com', 'ada\\@example.com', 'ada>@example.com', '"ada"<>@example.com', 'ada,other@example.com', 'ada;other@example.com']) {
+    const { env, sent } = envWith();
+    const res = await handleContact(submission({ email }), env, turnstile(true));
+    assert.equal(res.status, 400, email);
+    assert.equal(sent.length, 0);
+  }
 });
