@@ -159,16 +159,66 @@ function liveTokenExpiry(token: string): number | null {
   } catch { return null; }
 }
 
-/** Clear the stream deadline when its response finishes or its reader leaves. */
-function withLiveDeadline(body: ReadableStream<Uint8Array>, clear: () => void): ReadableStream<Uint8Array> {
+// AuthKit 4.6.3 refreshes within 30 seconds for short-lived tokens; the lead is not a setup deadline.
+// A slower replacement recovers once at ready after the old stream drops.
+const LIVE_EXPIRING_LEAD_MS = 20_000;
+
+/** The end of the first complete SSE frame, treating CRLF as one line ending. */
+function liveFrameEnd(text: string): number {
+  let line = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== "\r" && text[i] !== "\n") continue;
+    if (text[i] === "\r" && i + 1 === text.length) return -1;
+    const end = i + (text[i] === "\r" && text[i + 1] === "\n" ? 2 : 1);
+    if (i === line) return end;
+    line = end;
+    i = end - 1;
+  }
+  return -1;
+}
+
+/** Relay complete frames and announce expiry between them, never inside a split frame. */
+function withLiveDeadline(body: ReadableStream<Uint8Array>, clear: () => void, expiry: number, startNotice: (send: () => void) => void): ReadableStream<Uint8Array> {
   const reader = body.getReader();
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  let pending = "";
+  let announce = false;
   return new ReadableStream({
-    /** Relay the next chunk and clear the deadline at EOF or failure. */
+    /** Schedule the notice even when the upstream is idle. */
+    start(controller) {
+      startNotice(/** Announce expiry at an SSE frame boundary. */ () => {
+        // Review: an outstanding read has delivered no bytes to the caller; with no pending frame,
+        // the notice precedes its first bytes. A partial frame stays buffered until its boundary.
+        if (pending) announce = true;
+        else controller.enqueue(encoder.encode(`event: expiring\ndata: ${expiry}\n\n`));
+      });
+    },
+    /** Read until complete SSE frames arrive or the stream ends. */
     async pull(controller) {
       try {
-        const result = await reader.read();
-        if (result.done) { clear(); controller.close(); }
-        else controller.enqueue(result.value);
+        for (;;) {
+          const result = await reader.read();
+          if (result.done) {
+            pending += decoder.decode();
+            if (pending) controller.enqueue(encoder.encode(pending));
+            clear(); controller.close();
+            return;
+          }
+          pending += decoder.decode(result.value, { stream: true });
+          let end: number;
+          let sent = false;
+          while ((end = liveFrameEnd(pending)) >= 0) {
+            controller.enqueue(encoder.encode(pending.slice(0, end)));
+            pending = pending.slice(end);
+            sent = true;
+            if (announce) {
+              controller.enqueue(encoder.encode(`event: expiring\ndata: ${expiry}\n\n`));
+              announce = false;
+            }
+          }
+          if (sent) return;
+        }
       } catch (error) { clear(); controller.error(error); }
     },
     /** Cancel the upstream reader and clear its deadline. */
@@ -195,8 +245,9 @@ export async function forwardAuthenticatedRequest(
   }
   const deadline = live ? new AbortController() : undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let noticeTimer: ReturnType<typeof setTimeout> | undefined;
   /** Release the one-shot expiry deadline after the stream ends or disconnects. */
-  function clear() { clearTimeout(timer); request.signal.removeEventListener("abort", clear); }
+  function clear() { clearTimeout(timer); clearTimeout(noticeTimer); request.signal.removeEventListener("abort", clear); }
   if (deadline && remaining !== null) {
     timer = setTimeout(/** Abort the upstream when its credential expires. */ () => { clear(); deadline.abort(new DOMException("Live credential expired", "AbortError")); }, remaining);
     request.signal.addEventListener("abort", clear, { once: true });
@@ -209,7 +260,9 @@ export async function forwardAuthenticatedRequest(
     ));
     if (!deadline || !response.ok || !response.body || !response.headers.get("content-type")?.toLowerCase().startsWith("text/event-stream")) return response;
     streaming = true;
-    return new Response(withLiveDeadline(response.body, clear), { status: response.status, statusText: response.statusText, headers: response.headers });
+    return new Response(withLiveDeadline(response.body, clear, expiry!, /** Schedule the one-shot expiry notice. */ (send) => {
+      noticeTimer = setTimeout(send, Math.max(0, expiry! - Date.now() - LIVE_EXPIRING_LEAD_MS));
+    }), { status: response.status, statusText: response.statusText, headers: response.headers });
   } finally { if (!streaming) clear(); }
 }
 
