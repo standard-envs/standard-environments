@@ -514,18 +514,19 @@ class GoogleBatchClient:
     async def list_jobs(
         self, label_filter: str, *, regions: Sequence[str]
     ) -> list[BatchJobView]:
-        def _run() -> list[BatchJobView]:
-            views: list[BatchJobView] = []
-            for region in regions:
-                request = batch_v1.ListJobsRequest(
-                    parent=self._parent(region), filter=label_filter
-                )
-                views.extend(
-                    _view(job) for job in self._client.list_jobs(request=request)
-                )
-            return views
+        """List matching jobs across *regions* concurrently, preserving region order."""
 
-        return await asyncio.to_thread(_run)
+        def _list_region(region: str) -> list[BatchJobView]:
+            """Fetch every matching job page in one *region*."""
+            request = batch_v1.ListJobsRequest(
+                parent=self._parent(region), filter=label_filter
+            )
+            return [_view(job) for job in self._client.list_jobs(request=request)]
+
+        pages = await asyncio.gather(
+            *(asyncio.to_thread(_list_region, region) for region in regions)
+        )
+        return [view for page in pages for view in page]
 
 
 def read_secret_version(version: str) -> str:
@@ -649,9 +650,15 @@ class GoogleSecretClient:
         await asyncio.to_thread(_SECRET_RETRY(_run))
 
     async def list_secret_ids(self, prefix: str) -> list[str]:
+        """List secret ids starting with *prefix*, filtering server-side first."""
+
         def _run() -> list[str]:
+            """Query Secret Manager with a substring filter and confirm the prefix."""
+            request: dict[str, str] = {"parent": f"projects/{self._project}"}
+            if prefix:
+                request["filter"] = f'name:"{prefix}"'
             ids: list[str] = []
-            for secret in self._client.list_secrets(parent=f"projects/{self._project}"):
+            for secret in self._client.list_secrets(request=request):
                 secret_id = str(secret.name).rsplit("/", 1)[-1]
                 if secret_id.startswith(prefix):
                     ids.append(secret_id)
@@ -777,10 +784,14 @@ class GoogleReservationClient:
         return int(reservation.specific_reservation.in_use_count)
 
     async def list_reservations(self, prefix: str) -> list[tuple[str, str]]:
+        """List `(name, zone)` reservations matching *prefix*, filtered server-side."""
         found: list[tuple[str, str]] = []
-        pages = await asyncio.to_thread(
-            self._client.aggregated_list, project=self._project
-        )
+        kwargs: dict[str, Any] = {"project": self._project}
+        if prefix:
+            safe = re.sub(r"([.^$*+?()[\]{}|\\])", r"\\\1", prefix)
+            kwargs["filter"] = f'name eq "^{safe}.*"'
+        request = self._compute.AggregatedListReservationsRequest(**kwargs)
+        pages = await asyncio.to_thread(self._client.aggregated_list, request=request)
         for scope, scoped in pages:
             for reservation in scoped.reservations or []:
                 if reservation.name.startswith(prefix):

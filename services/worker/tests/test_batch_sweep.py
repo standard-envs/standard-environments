@@ -758,8 +758,7 @@ async def test_a_reconcile_run_logs_each_step_and_what_it_read(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """The remote-lane reconcile's line adds the rows each lane is handed and the Batch
-    jobs its look read, so the log shows which part slows the pass."""
+    """The single reconcile logs folded local recovery and live remote-lane steps."""
     from ge_worker import runner_build_events
 
     for _ in range(3):
@@ -769,19 +768,89 @@ async def test_a_reconcile_run_logs_each_step_and_what_it_read(
     elsewhere.deployment = "another-stack"
     session.add_all([ended, elsewhere])
     await session.flush()
+    reconcile_mock = AsyncMock(return_value=ReconcileReport())
     monkeypatch.setattr(runner_build_events, "publish_build_reconcile", AsyncMock())
-    monkeypatch.setattr(
-        batch.runner, "reconcile", AsyncMock(return_value=ReconcileReport())
-    )
+    monkeypatch.setattr(batch.runner, "reconcile", reconcile_mock)
     service = _service(session, {"gcpbatch": batch.runner})
     activities = JobActivities(service, _Client(), TemporalSettings(), host_queue=None)
     _ticking(monkeypatch)
 
     line = await _housekeeping_line(activities, "reconcile_remote_lanes", caplog)
 
-    steps: tuple[str, ...] = ("publish", "lane_rows", "lane_reconcile", "batch_rows")
+    _, args, kwargs = reconcile_mock.mock_calls[0]
+    assert kwargs == {"live_only": True}
+    assert callable(args[1])
+    steps: tuple[str, ...] = ("revoked", "exited", "deleted", "held", "wake")
+    steps += ("publish", "lane_rows", "lane_reconcile", "batch_rows")
     steps += ("batch_list", "batch_marks", "cloud_run", "refinements")
-    counts = "lanes=1 active=3 known=4 live=2 listed=2 due=2"
-    assert re.fullmatch(
-        _timed("reconcile_remote_lanes", "None", counts, steps), line
-    ), line
+    counts = "held=0 deleted=0 woken=0 lanes=1 active=3 known=0 live=2 listed=2 due=2"
+    assert re.fullmatch(_timed("reconcile_remote_lanes", "0", counts, steps), line), (
+        line
+    )
+
+
+async def test_reconcile_isolates_local_recovery_and_remote_lane_failures(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failure in one folded recovery step never skips the other."""
+    remote = AsyncMock()
+    service = SimpleNamespace(reconcile_remote_lanes=remote)
+    activities = JobActivities(
+        service,  # type: ignore[arg-type]
+        _Client(),
+        TemporalSettings(),
+        host_queue=None,
+    )
+    monkeypatch.setattr(
+        activities, "recover_local", AsyncMock(side_effect=RuntimeError("local down"))
+    )
+
+    assert await activities.reconcile_remote_lanes() == 0
+    remote.assert_awaited_once_with()
+
+    local = AsyncMock(return_value=3)
+    monkeypatch.setattr(activities, "recover_local", local)
+    service.reconcile_remote_lanes = AsyncMock(
+        side_effect=RuntimeError("provider down")
+    )
+    assert await activities.reconcile_remote_lanes() == 3
+    local.assert_awaited_once_with()
+
+
+async def test_reconcile_at_zero_interval_runs_local_recovery_and_skips_remote_scans(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`reconcile_interval_seconds=0` keeps local recovery on and skips providers."""
+    from ge_worker import runner_build_events
+
+    publish = AsyncMock()
+    monkeypatch.setattr(runner_build_events, "publish_build_reconcile", publish)
+    service = JobService.__new__(JobService)
+    service._settings = WorkerSettings(
+        deployment_name=DEPLOYMENT, reconcile_interval_seconds=0
+    )
+    service._maybe_reconcile_remote_lanes = AsyncMock()  # type: ignore[method-assign]
+    service.mark_batch_looks = AsyncMock()  # type: ignore[method-assign]
+    service.mark_revoked_runs = AsyncMock(return_value=([], []))  # type: ignore[method-assign]
+    service.mark_exited_supervisors = AsyncMock(return_value=[])  # type: ignore[method-assign]
+    held_id = uuid4()
+    service.held_heads = AsyncMock(return_value=[held_id])  # type: ignore[method-assign]
+    activities = JobActivities(service, _Client(), TemporalSettings(), host_queue=None)
+    monkeypatch.setattr(activities, "wake_deleted_rows", AsyncMock(return_value=0))
+    woken_ids: list[list[UUID]] = []
+
+    async def fake_wake(ids: list[Any], *_args: Any, **_kwargs: Any) -> int:
+        """Record non-empty wake batches without touching Postgres."""
+        if ids:
+            woken_ids.append(list(ids))
+        return len(ids)
+
+    monkeypatch.setattr(activities, "wake", fake_wake)
+
+    woken = await activities.reconcile_remote_lanes()
+
+    assert woken == 1
+    assert woken_ids == [[held_id]]
+    publish.assert_not_awaited()
+    service._maybe_reconcile_remote_lanes.assert_not_awaited()
+    service.mark_batch_looks.assert_not_awaited()

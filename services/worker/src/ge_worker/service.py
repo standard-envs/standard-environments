@@ -1660,28 +1660,45 @@ class JobService:
                         )
                     )
                 )
-                # Deliberately every deployment's rows: stacks sharing a database
-                # share one Batch estate, and `reconcile` deletes jobs, hosts and
-                # secrets no known row names, so a deployment-scoped set would let
-                # one stack reap the other's live VMs.
-                known = list(
-                    await session.scalars(
-                        sa.select(JobSubmission.job_id).where(
-                            JobSubmission.environment == environment,
-                            *([JobSubmission.kind == kind] if kind else []),
-                        )
-                    )
-                )
-            # Commit the reads so no pool connection idles through the provider calls.
+            # Commit the read so no pool connection idles through the provider calls.
             # Review (2026-11-19), shown invalid: a failed commit stops the pass as a
             # failed read above does; its time falls in the row's untimed remainder.
             await session.commit()
             pass_count("lanes")
             pass_count("active", len(active))
-            pass_count("known", len(known))
+
+            async def _lookup_known(
+                ids: Collection[UUID],
+                *,
+                _env: str = environment,
+                _kind: str | None = kind,
+            ) -> set[UUID]:
+                """Check only the listed ids across every deployment sharing this DB."""
+                if not ids:
+                    return set()
+                async with self._sessionmaker() as lookup:
+                    found = set(
+                        await lookup.scalars(
+                            sa.select(JobSubmission.job_id).where(
+                                JobSubmission.environment == _env,
+                                *([JobSubmission.kind == _kind] if _kind else []),
+                                JobSubmission.job_id.in_(ids),
+                            )
+                        )
+                    )
+                pass_count("known", len(found))
+                return found
+
+            params = inspect.signature(reconcile).parameters
+            accepts_live_only = "live_only" in params or any(
+                p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
+            )
             try:
                 with pass_lap("lane_reconcile"):
-                    report = await reconcile(active, known)
+                    if accepts_live_only:
+                        report = await reconcile(active, _lookup_known, live_only=True)
+                    else:
+                        report = await reconcile(active, _lookup_known)
             except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
                 logger.exception("reconcile failed for lane %s", environment)
                 continue
@@ -8321,6 +8338,8 @@ class JobService:
 
     async def reconcile_remote_lanes(self) -> None:
         """Sweep each remote lane, then catch run ends whose event never came."""
+        if self._settings.reconcile_interval_seconds <= 0:
+            return
         from ge_worker.runner_build_events import publish_build_reconcile
 
         try:
@@ -8341,21 +8360,20 @@ class JobService:
         # the copied-database switch (ticket 121, `test_gcp_batch_lane.py`), no stack
         # sets it, and it already stopped the Cloud Run look and the ended-job look, so
         # main's 10 s status-only look at 0 never caught a lost end either.
-        if self._settings.reconcile_interval_seconds > 0:
-            try:
-                await self.mark_batch_looks()
-            except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
-                logger.exception("batch event reconcile failed")
-            try:
-                with pass_lap("cloud_run"):
-                    await self.mark_cloud_run_looks()
-            except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
-                logger.exception("cloud run event reconcile failed")
-            try:
-                with pass_lap("refinements"):
-                    await self.collect_refinements()
-            except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
-                logger.exception("refinement collection reconcile failed")
+        try:
+            await self.mark_batch_looks()
+        except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
+            logger.exception("batch event reconcile failed")
+        try:
+            with pass_lap("cloud_run"):
+                await self.mark_cloud_run_looks()
+        except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
+            logger.exception("cloud run event reconcile failed")
+        try:
+            with pass_lap("refinements"):
+                await self.collect_refinements()
+        except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
+            logger.exception("refinement collection reconcile failed")
 
     def _local_runners(self) -> dict[str, LocalHarborRunner]:
         """The local runners this worker serves, by lane: empty without `host` scope,

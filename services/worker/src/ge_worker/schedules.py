@@ -133,30 +133,17 @@ def housekeeping(
             Kind.OUTSIDE_SYSTEM,
             "A crashed workflow sends no message, so its rows wait to be released.",
         ),
-        # Its own row, so a provider scan still open at a tick never skips it.
-        # Review note: 300 s accepted as built (2026-11-28). A cancel or revoke stops
-        # its deployment's run when Temporal delivers it, at once or after an outage,
-        # unless a probe rejection finds its row locked. Waiting on another deployment
-        # takes a second app copy on this database, and users reach only one deployment.
+        # Single bounded reconcile per deployment (Code rule 10); at interval 0 it keeps
+        # running every 300 s for local recovery while skipping remote provider scans.
         Sweep(
-            "local-recovery",
+            "remote-lane-reconcile",
             reconcile,
-            "recover_local",
+            "reconcile_remote_lanes",
             Kind.OWN_EVENT | Kind.OUTSIDE_SYSTEM,
-            "Re-sends revoke and delete wakes our own writes owe; local exits and held "
-            "heads send no message.",
+            "Re-sends revoke and delete wakes, wakes local exits and held heads, and "
+            "catches lost provider end events.",
         ),
     ]
-    if settings.reconcile_interval_seconds > 0:
-        rows.append(
-            Sweep(
-                "remote-lane-reconcile",
-                reconcile,
-                "reconcile_remote_lanes",
-                Kind.OUTSIDE_SYSTEM,
-                "Batch and Cloud Run send no message when a run's end event is lost.",
-            )
-        )
     if settings.plugin_trigger_project:
         # A lease keepalive (Code rule 11): Gmail's watch lasts 7 days, renewed daily.
         rows.append(

@@ -114,6 +114,7 @@ def boundary[**P, T](fn: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]
 _ACTIVITY_SWEEPS = frozenset(
     {
         "reconcile_orphans",
+        "reconcile_remote_lanes",
         "recover_local",
         "sweep_batch_status",
         "wake_dispatcher",
@@ -829,6 +830,28 @@ class JobActivities:
     async def sweep_batch_status(self) -> int:
         """Keep this removed child callable while a pre-deploy history is open."""
         return await self.recover_local()
+
+    def _reconcile_steps(
+        self,
+    ) -> tuple[tuple[str, Callable[[], Awaitable[Any]]], ...]:
+        """Isolated recovery steps folded into the deployment's single reconcile."""
+        return (
+            ("local_recovery", self.recover_local),
+            ("remote_lanes", self._service.reconcile_remote_lanes),
+        )
+
+    async def reconcile_remote_lanes(self) -> int:
+        """Run the deployment's single bounded reconcile, isolating each folded step."""
+        woken = 0
+        for name, step in self._reconcile_steps():
+            try:
+                result = await step()
+            except Exception:  # noqa: BLE001 -- one recovery step never skips the next
+                logger.exception("reconcile step %s failed", name)
+                continue
+            if isinstance(result, int):
+                woken += result
+        return woken
 
     async def recover_local(self) -> int:
         """Recover revoked, exited, deleted and held rows for this deployment."""

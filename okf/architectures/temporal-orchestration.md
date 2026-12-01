@@ -232,7 +232,7 @@ patch marker; the 30 s pause of older histories was deleted): the execution's `/
 execution listing, a status change on its `analyses` row or an access-changing write's
 `look_at` mark wakes it. Analysis deletion signals each deleted workflow after commit; its
 next activity read sees no row and ends the execution. If that signal fails, the next
-`local-recovery` reconcile (every `reconcile_interval_seconds`, never under 60 s, and every
+`remote-lane-reconcile` pass (every `reconcile_interval_seconds`, never under 60 s, and every
 300 s when that is 0) recovers it. It then retries finish with its secret intact until
 hand-back and filing succeed, before deleting the secret
 (`okf/architectures/run-submission.md`). Staging
@@ -580,10 +580,10 @@ first the counts that scale the row, then each step's milliseconds. `timed_row` 
 `ROW_FIELDS` in `pass_timing.py` write them from the same kind of tally the rebuild pass
 keeps, and every other row's line is unchanged.
 
-- `recover_local` (the `local-recovery` row): `held` (the oldest held row of each run group),
-  `deleted` (deleted-row workflows woken) and `woken` (workflows signalled), then
-  `revoked_ms`, `exited_ms` (post-reap local exits when the worker serves `host`),
-  `deleted_ms`, `held_ms` and `wake_ms`.
+- `recover_local` (legacy standalone history; folded into `remote-lane-reconcile`): `held`
+  (the oldest held row of each run group), `deleted` (deleted-row workflows woken) and
+  `woken` (workflows signalled), then `revoked_ms`, `exited_ms` (post-reap local exits when
+  the worker serves `host`), `deleted_ms`, `held_ms` and `wake_ms`.
 - `sweep_batch_status`: legacy fields for an already-open history: `held` (the oldest held
   row of each run group) and `woken` (workflows signalled), then `revoked_ms`, `exited_ms`,
   `deleted_ms`, `held_ms` and `wake_ms`. New runs do not start this row. Until 2026-11-27
@@ -599,18 +599,20 @@ keeps, and every other row's line is unchanged.
   Until 2026-11-27 the sweep also ran the one-day re-key, and its line carried `trials`
   and `rekey_ms`; each job worker start now logs `re-keyed recent trials read=N moved=N ms=N`
   (`okf/runbooks/worker-loop.md`).
-- `reconcile_remote_lanes`: `lanes`, then `active` and `known` (the rows each lane's
-  `reconcile` is handed; `known` is every row the lane ever ran, in every deployment), then
-  `live` (this stack's running Batch rows looked at), `listed` (Batch jobs read, one by
-  name for each of those rows whose handle names a live job; a job Batch no longer has is
+- `reconcile_remote_lanes`: the deployment's single reconcile, running isolated steps
+  (`local_recovery`, then `remote_lanes`). Logs `held`, `deleted`, `woken`, `lanes`,
+  `active`, `known` (matched rows from the lazy lookup over listed non-active ids, 0 when
+  idle), `live` (this stack's running Batch rows looked at), `listed` (Batch jobs read, one
+  by name for each of those rows whose handle names a live job; a job Batch no longer has is
   not counted) and `due` (rows marked for a look) from `mark_batch_looks()`, which also
-  counts a job that ended or is gone, then `publish_ms`, `lane_rows_ms`,
-  `lane_reconcile_ms` (each lane's own `reconcile`, which for GCP Batch still lists every
-  managed job), `batch_rows_ms`, `batch_list_ms` (reading the running rows' jobs by name,
-  concurrently; the step kept the name it had as one list call), `batch_marks_ms`,
-  `cloud_run_ms` and `refinements_ms`. Since 2026-11-19 each lane's two reads commit before its
-  `reconcile` runs, so no database connection idles in an open transaction during its
-  provider calls.
+  counts a job that ended or is gone, then `revoked_ms`, `exited_ms`, `deleted_ms`,
+  `held_ms`, `wake_ms`, `publish_ms`, `lane_rows_ms`, `lane_reconcile_ms` (each lane's own
+  `reconcile`, which for GCP Batch lists only `LIVE_STATES` jobs across candidate regions
+  concurrently and prefix-filters reservations and secrets), `batch_rows_ms`,
+  `batch_list_ms` (reading the running rows' jobs by name, concurrently; the step kept the
+  name it had as one list call), `batch_marks_ms`, `cloud_run_ms` and `refinements_ms`.
+  Since 2026-11-19 each lane's active read commits before its `reconcile` runs, so no
+  database connection idles in an open transaction during its provider calls.
 
 The steps do not overlap, so `ms` minus their sum is the time spent outside them. A step
 that raises still shows its time, and the counts show what was counted before the raise.
@@ -619,11 +621,11 @@ reconcile tick starts no row whose last run is still going (`_start_row` returns
 `WorkflowAlreadyStartedError`) and queues nothing, so a row that runs longer than its period
 runs less often than its period says.
 
-`schedules.housekeeping(settings)` lists the rows: `local-recovery` and
-`remote-lane-reconcile` run every `max(reconcile_interval_seconds, 60)` seconds when the value
-is positive; `local-recovery` runs every 300 seconds when it is 0. At 0 no
-`remote-lane-reconcile` row is listed, so no provider scan runs, while local-exit,
-deleted-workflow and held-head recovery go on. Since 2026-10-30 the remote-lane reconcile also
+`schedules.housekeeping(settings)` lists the rows: `remote-lane-reconcile` is unconditional
+and runs every `max(reconcile_interval_seconds, 60)` seconds when the value is positive, or
+every 300 seconds when it is 0. At 0 its remote-lane step skips all provider scans while its
+local-recovery step (revoked, local-exit, deleted-workflow and held-head recovery) still
+runs. Since 2026-10-30 the remote-lane reconcile also
 wakes rows whose Batch job changed with no event received, logging `batch event missed`
 for the `ge/missed_events` metric when a job's state moved and its latest status event (its creation when it has none) is over `EVENT_DELIVERY_SECONDS` (120 s) old on
 a stack reading that subscription. The other rows are image-build progress recovery, campaign reconcile (`campaign-reconcile`, every
@@ -734,21 +736,21 @@ launched one is cancelled by its owner's reconcile, and a failure there is logge
 undoing the revocation. A writer cannot wake another deployment's workflows. A run it cancels
 there gets a `look_at` from the status trigger, and that deployment's next dispatcher pass
 (nudged every 30 s) wakes it. Its Task QA chats, and plugin runs no write cancelled or
-marked, wait for the `local-recovery` row (`JobActivities.recover_local`), which runs
-`mark_revoked_runs` for its own deployment, then the `exited`, `deleted` and `held` steps,
-and signals what they find. It is its own `HousekeepingWorkflow` child beside
-`remote-lane-reconcile`, which only publishes and scans providers, so a scan that is slow,
-failing or disabled holds none of those steps back. It runs every
+marked, wait for `remote-lane-reconcile` (`JobActivities.reconcile_remote_lanes`), which
+runs `recover_local` (`mark_revoked_runs` for its own deployment, then the `exited`,
+`deleted` and `held` steps, signalling what they find) as an isolated step before
+`JobService.reconcile_remote_lanes`, so a scan that is slow, failing or disabled holds none
+of those steps back, and later ER-5 slices fold into the same step list. It runs every
 `reconcile_interval_seconds` (300 s by default and when set to 0, never under 60 s); a run
 still open at a tick is not started again until it ends, within its activity's 30-minute
-limit and heartbeat timeout. The legacy `sweep_batch_status` activity remains callable for
-already-open histories and calls the same method; no registry row starts it. Analysis
+limit and heartbeat timeout. The legacy `recover_local` and `sweep_batch_status` activities
+remain callable for already-open histories; no registry row starts them. Analysis
 deletion and benchmark deletion signal exact PluginRun or Task QA workflows after commit,
 concurrently; the benchmark-deletion service deletes its Task QA rows with `RETURNING` and
 gives its route the workflow id of each `starting` or `running` one, including a generation the
 dispatcher commits during the deletion. The next activity read sees a missing row and ends that
 workflow. If a signal
-fails, `local-recovery`'s open-workflow-versus-row check signals it at its next run. Its
+fails, `remote-lane-reconcile`'s open-workflow-versus-row check signals it at its next run. Its
 `held` step wakes one oldest held row per group.
 Until `zombie-fence` provides a post-reap event, its `exited` step marks and wakes local
 rows whose last runtime member was reaped; it runs only where the worker serves both
@@ -783,7 +785,7 @@ Local supervisor and surviving-runtime exits set their row's `look_at` from kern
 (`watch_supervisors`), and a `host` worker adopts every running local row once at start
 (`wake_exited_beside`), adopting each row off the event loop after its read session closes.
 `_local_runners` is empty when `host` is not in `WorkerSettings.serves`. Until ticket
-`zombie-fence` provides a post-reap event, the `local-recovery` row's and legacy history's
+`zombie-fence` provides a post-reap event, `remote-lane-reconcile`'s `local_recovery` step and legacy histories'
 `mark_exited_supervisors` step wake rows whose supervisor is dead, re-waking on every pass a
 row whose runtime is still live under an armed waiter. `live-events.md` item 9 describes the
 waiters, startup adoption, staged publication recovery and this step in full.
@@ -960,7 +962,7 @@ and is never refreshed (a `SUBSCRIPTION_REFRESH` sign-in, which each launch refr
 the reconcile's execution listing, a status or generation change on the session row, or a
 supported write that ends its access (tombstone, credential revoke or probe rejection, plugin
 settings save, role change) sets `look_at` and asks the owning dispatcher after commit. The
-credential writer marks only its deployment's rows; each deployment's `local-recovery` row
+credential writer marks only its deployment's rows; each deployment's `remote-lane-reconcile` row
 also marks and wakes its own rows when another stack revokes their credential. The removed
 batch-status row is not part of this path; the legacy activity remains for already-open
 histories. It stops revoked runtimes and cleans its secret; late generations cannot update

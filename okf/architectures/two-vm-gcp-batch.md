@@ -1078,8 +1078,8 @@ look began (a spent budget while a Batch cancel is pending), asks for no pass; t
 picks it up, at latest on the 30 s `dispatcher-wake` row.
 `RunHandle.placement_held` marks a phase holding no live Batch job, waiting for capacity or
 a runner image, including a zone hop that still carries its ended job's name until the next
-job exists; no event can wake such a phase, so each `local-recovery` reconcile pass
-retries one oldest held row per run group through `held_heads`. The 10 s batch status sweep
+job exists; no event can wake such a phase, so each `remote-lane-reconcile` pass's
+local-recovery step retries one oldest held row per run group through `held_heads`. The 10 s batch status sweep
 did that until its schedule was removed. Capacity freed outside this system now reaches a
 held head within 300 s by default. A held sibling that places (`_arm_poll`) or ends (`finish`:
 cancelled, failed or out of hold time) still wakes it at once (`_wake_next_held`). The ended
@@ -1109,6 +1109,15 @@ absent from the views, and any other failed read fails the pass, as a failed lis
 list covered only the regions the settings name, so the reconcile counted that job missing.
 `BatchPluginJobs.executions`, the look for plugin runs on Batch, reads each wanted job by name
 the same way.
+Since 2026-11-30 (STA-128), the scheduled `remote-lane-reconcile` pass calls
+`GcpBatchRunner.reconcile(..., live_only=True)` with a lazy `known` lookup over only the
+non-active ids the provider returns (zero `known` database queries when idle), listing
+only `LIVE_STATES` Batch jobs concurrently across candidate regions and pushing prefix
+filters to Compute reservations (`name eq "^ge-.*"`) and Secret Manager (`name:"ge-job-"`).
+It still cancels lost-lease live jobs, reports foreign live jobs without touching them, and
+cleans leaked reservations and secrets; terminal jobs past `job_retention_seconds` are no
+longer deleted by the 5-minute pass and are cleaned by Batch's retention TTL or by the
+operator CLI (`ge-api gcpbatch reconcile`, which keeps default `live_only=False`).
 
 ## Skill2Env (removed)
 

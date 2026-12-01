@@ -903,8 +903,8 @@ deletion reads a generation a pass committed first. After commit the API signals
 or `running` generation, whose next activity sees the missing row and stops. A signal that
 arrives before its workflow has started finds none and is dropped: that launch finds no row and
 starts nothing, and a launch already past its first read cancels the container it started
-(`test_task_qa_benchmark_deletion.py`). If a signal fails, the next `local-recovery`
-reconcile (interval: `temporal-orchestration.md`, Schedules) finds its open workflow with no
+(`test_task_qa_benchmark_deletion.py`). If a signal fails, the next `remote-lane-reconcile`
+pass (interval: `temporal-orchestration.md`, Schedules) finds its open workflow with no
 session row and signals it.
 The 10 s batch status sweep was removed on 2026-11-27. A credential that is never refreshed
 (an API key given an expiry in Settings, an imported Claude Code sign-in) sets a one-shot `wait_condition`
