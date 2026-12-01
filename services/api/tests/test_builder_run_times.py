@@ -21,13 +21,18 @@ from ge_api.db.tables import (
     RunListKey,
     Task,
     Trial,
+    TrialMetricValue,
 )
 from ge_api.services import benchmark_builder_tools
 from ge_api.services.run_list_rows import store_runs
 from ge_api.services.run_visibility import OPEN_BENCHMARK_KEY
 from ge_api.services.score_projection import project_family
 from ge_api.services.task_run_times import spread
-from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
+from ge_core.harbor.attempt_outcome import (
+    ATTEMPT_OUTCOME_KEY,
+    NO_ANSWER,
+    SCORE_REASON_KEY,
+)
 
 
 async def _benchmark_of(session, task: Task) -> CustomBenchmark:
@@ -222,6 +227,46 @@ async def test_a_failure_counts_only_when_the_agent_worked(session, users) -> No
     )
 
 
+async def _version_two(session, first: Task) -> Task:
+    """A stored version 2 of *first*, outside the catalog the tests ask about."""
+    second = Task(
+        org=first.org,
+        name=first.name,
+        version=2,
+        digest=first.digest[:-4] + "beef",
+        archive_digest=first.archive_digest[:-4] + "beef",
+        contributor_id=first.contributor_id,
+        title=first.title,
+        domain=first.domain,
+        state=first.state,
+        provenance=first.provenance,
+    )
+    second.visibility = first.visibility
+    session.add(second)
+    await session.flush()
+    return second
+
+
+async def test_a_newer_versions_runs_count_for_the_listed_one(session, users) -> None:
+    """Every version of a task pools its runs: a run of an unlisted version 2 counts
+    when the catalog's version 1 is asked about."""
+    (first,) = await _catalog(session, 1, name="bench", seed="ver")
+    second = await _version_two(session, first)
+    _fork, holder = await _forked(session, first)
+    jobs = [
+        await _ran(session, holder, first, agent=100.0),
+        await _ran(session, holder, second, agent=300.0),
+    ]
+    await _settle(session, jobs)
+
+    found = await _tools(session).call("task_times", {"task_ids": [str(first.task_id)]})
+
+    assert (found["items"][0]["runs"], found["items"][0]["median_seconds"]) == (
+        2,
+        200.0,
+    )
+
+
 async def test_benchmark_pages_follow_on_without_repeats_or_gaps(
     session, users, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -384,6 +429,127 @@ async def test_a_regraded_run_counts_once_with_its_agent_runs_time(
 
     row = found["items"][0]
     assert (row["runs"], row["median_seconds"], row["timing"]) == (1, 500.0, "agent")
+
+
+async def test_a_failed_regrade_leaves_its_run_counted_once(session, users) -> None:
+    """A regrade that fails replaces nothing, so both trials stay authoritative; the
+    run they share is still one run, timed once."""
+    (task,) = await _catalog(session, 1, name="bench", seed="fr")
+    _fork, holder = await _forked(session, task)
+    first = await _ran(session, holder, task, agent=500.0, output_tokens=40)
+    original = await session.scalar(sa.select(Trial).where(Trial.job_id == first))
+    group = await _group(session, holder, [task])
+    regrade, graded = await _regrade(
+        session, group, task, original, reward=None, status="failed", at=FINISHED
+    )
+    regrade.failure_reason = "verifier_not_scored"
+    graded.harbor_payload = {**graded.harbor_payload, ATTEMPT_OUTCOME_KEY: "failed"}
+    await session.flush()
+    await _settle(session, [first, regrade.job_id])
+
+    found = await _tools(session).call("task_times", {"task_ids": [str(task.task_id)]})
+
+    row = found["items"][0]
+    assert (row["runs"], row["median_seconds"]) == (1, 500.0)
+
+
+async def test_a_failed_regrade_on_another_version_counts_its_run_once(
+    session, users
+) -> None:
+    """A regrade graded against a newer version still regrades one run, so the pair
+    counts once wherever each outcome's task id points."""
+    (task,) = await _catalog(session, 1, name="bench", seed="fv")
+    newer = await _version_two(session, task)
+    _fork, holder = await _forked(session, task)
+    first = await _ran(session, holder, task, agent=500.0, output_tokens=40)
+    original = await session.scalar(sa.select(Trial).where(Trial.job_id == first))
+    group = await _group(session, holder, [newer])
+    regrade, graded = await _regrade(
+        session, group, newer, original, reward=None, status="failed", at=FINISHED
+    )
+    regrade.failure_reason = "verifier_not_scored"
+    graded.harbor_payload = {**graded.harbor_payload, ATTEMPT_OUTCOME_KEY: "failed"}
+    await session.flush()
+    await _settle(session, [first, regrade.job_id])
+
+    found = await _tools(session).call("task_times", {"task_ids": [str(task.task_id)]})
+
+    row = found["items"][0]
+    assert (row["runs"], row["median_seconds"]) == (1, 500.0)
+
+
+async def test_a_purged_run_stays_out_though_its_regrade_survives(
+    session, users
+) -> None:
+    """The time is the purged run's own, so its regrade does not bring it back."""
+    (task,) = await _catalog(session, 1, name="bench", seed="pr")
+    _fork, holder = await _forked(session, task)
+    first = await _ran(session, holder, task, agent=500.0)
+    original = await session.scalar(sa.select(Trial).where(Trial.job_id == first))
+    group = await _group(session, holder, [task])
+    regrade, _graded = await _regrade(
+        session, group, task, original, reward=0.5, status="succeeded", at=FINISHED
+    )
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == first)
+        .values(purged_at=datetime.now(UTC))
+    )
+    await _settle(session, [first, regrade.job_id])
+
+    found = await _tools(session).call("task_times", {"task_ids": [str(task.task_id)]})
+
+    assert (found["items"][0]["runs"], found["items"][0]["timing"]) == (0, None)
+
+
+async def test_a_no_answer_counts_only_after_real_work(session, users) -> None:
+    """A scored no-answer with no model output is left out, as scoring leaves it out;
+    one after real work counts, like any failure that shows the task's length."""
+    (task,) = await _catalog(session, 1, name="bench", seed="na")
+    _fork, holder = await _forked(session, task)
+    idle = await _ran(session, holder, task, agent=5.0)
+    worked = await _ran(session, holder, task, agent=800.0, output_tokens=40)
+    for job in (idle, worked):
+        trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job))
+        trial.harbor_payload = {**trial.harbor_payload, SCORE_REASON_KEY: NO_ANSWER}
+    await session.flush()
+    await _settle(session, [idle, worked])
+
+    found = await _tools(session).call("task_times", {"task_ids": [str(task.task_id)]})
+
+    assert (found["items"][0]["runs"], found["items"][0]["median_seconds"]) == (
+        1,
+        800.0,
+    )
+
+
+async def test_a_partial_agent_time_gives_way_to_the_whole_trial(
+    session, users
+) -> None:
+    """An agent time missing a step's timing is stored incomplete, so the task is timed
+    by its whole trial and never ranked short on a partial figure."""
+    (task,) = await _catalog(session, 1, name="bench", seed="pt")
+    _fork, holder = await _forked(session, task)
+    job = await _ran(session, holder, task, agent=30.0, wall=700.0)
+    await _settle(session, [job])
+    await session.execute(
+        sa.update(TrialMetricValue)
+        .where(
+            TrialMetricValue.trial_id
+            == sa.select(Trial.trial_id).where(Trial.job_id == job).scalar_subquery(),
+            TrialMetricValue.metric_key == "agent_execution_seconds",
+        )
+        .values(complete=False)
+    )
+
+    found = await _tools(session).call("task_times", {"task_ids": [str(task.task_id)]})
+
+    row = found["items"][0]
+    assert (row["runs"], row["median_seconds"], row["timing"]) == (
+        1,
+        700.0,
+        "whole_trial",
+    )
 
 
 async def test_agent_timed_tasks_lead_and_alone_make_the_figures(
