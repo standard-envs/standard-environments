@@ -63,6 +63,11 @@ An edit to `infra/litellm/config.yaml` creates a config secret version and chang
 the gateway service template to that version. Apply rolls a new revision so
 LiteLLM loads the changed configuration at startup.
 
+Every secret version in this root sets `deletion_policy = "ABANDON"`, so an apply that
+replaces one leaves the old version enabled for the revision still serving with it
+(2026-11-30: the first Deploy apply destroyed the versions the serving revision mounted).
+Deploy's `terraform` job refuses a secret version in any root without it.
+
 A merge that changes anything under `infra/litellm/` is applied by Deploy's `gateway`
 job (2026-11-30); before that no workflow applied this root, and the callbacks secret
 stayed at its 2026-11-11 version while main moved on. The job runs on beast with
