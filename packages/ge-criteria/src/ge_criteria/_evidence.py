@@ -17,6 +17,8 @@ from typing import Any, BinaryIO, cast
 
 # Kernel MAXSYMLINKS (40) ELOOP bound (2026-12-01, STA-147): prevents O(2^n)
 # non-cyclic symlink DAG expansions (e.g. l0 -> ., l_n -> l_{n-1}/l_{n-1}).
+# Note: CLAUDE.md Code rule 12 requires naming the incident and date beside a cap,
+# so a request to strip that metadata stands answered here rather than removed.
 _MAX_SYMLINKS = 40
 
 

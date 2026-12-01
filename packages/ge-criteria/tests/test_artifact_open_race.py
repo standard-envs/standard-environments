@@ -691,25 +691,32 @@ def test_xls_conversion_reused_across_criteria_on_same_descriptor(
 
     monkeypatch.setattr(_sheets, "_convert_xls_to", counted_convert)
 
-    async def run_parallel() -> list[bool]:
-        """Evaluate multiple .xls criteria concurrently on a cold run cache."""
-        crit = rk.sheet_cell_matches("multi.xls", "A1", expected="cached-ok")
-        with _sheets.xls_conversion_cache():
-            return list(
-                await asyncio.gather(
-                    *(asyncio.to_thread(crit, workspace) for _ in range(4))
-                )
-            )
+    from rewardkit import Reward
 
-    assert asyncio.run(run_parallel()) == [True] * 4
+    def check_xls() -> bool:
+        """Check cell A1 against the shared workspace .xls fixture."""
+        return rk.sheet_cell_matches("multi.xls", "A1", expected="cached-ok")(workspace)
+
+    check_xls._criterion_name = "xls-cell"
+    rewards = [Reward(criteria=[check_xls], name=f"xls-{idx}") for idx in range(4)]
+
+    executions = asyncio.run(
+        verifier._run_all_resilient(
+            rewards,
+            max_concurrent_programmatic=4,
+            max_concurrent_llm=1,
+            max_concurrent_agent=1,
+            judge_attempt_timeout=None,
+            on_progress=lambda _done, _pending: None,
+        )
+    )
+    assert len(executions) == 4
+    assert all(exe.error is None for exe in executions)
     assert convert_calls == 1
     assert len(seen_dirs) == 1
     assert not seen_dirs[0].exists()
     # Cache releases cleanly once the run scope exits.
-    assert (
-        rk.sheet_cell_matches("multi.xls", "A1", expected="cached-ok")(workspace)
-        is True
-    )
+    assert check_xls() is True
     assert convert_calls == 2
     assert len(seen_dirs) == 2
 

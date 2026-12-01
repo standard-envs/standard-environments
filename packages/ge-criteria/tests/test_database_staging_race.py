@@ -144,3 +144,79 @@ def test_database_special_filenames_are_escaped_across_sqlite_and_duckdb(
         is True
     )
     assert database._query_duckdb(tricky_csv, "SELECT v FROM data") == [("clean",)]
+
+
+def test_duckdb_explicit_engine_preserves_catalog_basename(tmp_path: Path) -> None:
+    """Explicit ``engine='duckdb'`` preserves basename so catalog queries resolve."""
+    import duckdb
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    db_path = workspace / "warehouse.db"
+    conn = duckdb.connect(str(db_path))
+    try:
+        conn.execute("CREATE TABLE items (v TEXT)")
+        conn.execute("INSERT INTO items VALUES ('duck-catalog')")
+    finally:
+        conn.close()
+
+    assert (
+        rk.db_query_matches(
+            "warehouse.db",
+            "SELECT v FROM warehouse.main.items",
+            expected="duck-catalog",
+            engine="duckdb",
+        )(workspace)
+        is True
+    )
+
+
+def test_transient_wal_symlink_before_copy_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Transient WAL symlink during initial stat propagates RefusedArtifact."""
+    from ge_criteria._sheets import RefusedArtifact
+
+    workspace = tmp_path / "workspace"
+    outside = tmp_path / "outside.wal"
+    outside.write_bytes(b"outside")
+    workspace.mkdir()
+    db_path = workspace / "transient.sqlite"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("CREATE TABLE items (v TEXT)")
+        conn.execute("INSERT INTO items VALUES ('stale')")
+    conn_wal = sqlite3.connect(db_path)
+    try:
+        conn_wal.execute("PRAGMA wal_autocheckpoint=0")
+        conn_wal.execute("UPDATE items SET v = 'fresh'")
+        conn_wal.commit()
+        wal_path = workspace / "transient.sqlite-wal"
+        assert wal_path.exists()
+
+        real_open = database.open_verified_artifact
+
+        def transient_symlink_wal(ws: Path, path: Path, label: str) -> Any:
+            """Expose a symlinked WAL during _stat_wal_key, then unlink it."""
+            if path == wal_path:
+                wal_path.unlink()
+                wal_path.symlink_to(outside)
+                try:
+                    return real_open(ws, path, label)
+                finally:
+                    wal_path.unlink(missing_ok=True)
+            return real_open(ws, path, label)
+
+        monkeypatch.setattr(database, "open_verified_artifact", transient_symlink_wal)
+        with pytest.raises(RefusedArtifact):
+            database._query(
+                workspace, "transient.sqlite", "SELECT v FROM items", "sqlite"
+            )
+        # Criterion wrapper fails on RefusedArtifact rather than grading 'stale'.
+        wal_path.write_bytes(b"restored")
+        query = rk.db_query_matches(
+            "transient.sqlite", "SELECT v FROM items", expected="stale"
+        )
+        assert query(workspace) is False
+    finally:
+        conn_wal.close()

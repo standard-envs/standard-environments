@@ -97,6 +97,8 @@ def _stat_wal_key(
     try:
         with open_verified_artifact(workspace, wal_path, wal_path.name) as wal_artifact:
             key = wal_artifact.stat_key()
+    except RefusedArtifact:
+        raise
     except MissingArtifact:
         return None
     _verify_db_generation(workspace, artifact)
@@ -164,7 +166,10 @@ def _stage_database(
             _check_rollback_journal(workspace, artifact)
         wal_before = _stat_wal_key(workspace, artifact, wal_path)
         staged_name = (
-            artifact.name if artifact.suffix.lower() in _DUCKDB_SUFFIXES else None
+            artifact.name
+            if wal_suffix == ".wal"
+            and artifact.suffix.lower() not in _DUCKDB_FILE_SUFFIXES
+            else None
         )
         copy = artifact.temp_copy(temp_dir, filename=staged_name)
         wal_copy = copy.with_name(f"{copy.name}{wal_suffix}")
