@@ -1,0 +1,19 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agy/sta-165-zero-swap-speed"
+  at: "2026-12-01T13:54:53.755245Z"
+  kind: reread
+  status: pass
+  method: "Read the Release swaps and Wire size sections against services/zero/src/config.ts, services/zero/tests/config.test.ts, infra/zero/README.md, and Zero 1.12 zero-config.js, change-source-init.js, and recorder.js; did not re-read unrelated key-write sections."
+  details: "Documented swapEnvironment setting ZERO_UPSTREAM_PG_RESUME_ORPHANED_SLOT_GRACE_PERIOD_MS=0 and ZERO_REPLICATION_LAG_INITIAL_READINESS_THRESHOLD_MS=5000, the 48 s baseline on ge-dev-zero, and that a just-started replica may serve up to 5 s of lag."
+- note: "okf/architectures/campaigns.md"
+  by: "agy/sta-165-zero-swap-speed"
+  at: "2026-12-01T13:54:55.149126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/campaigns.md and okf/research/zero-comparison-2026-10-20.md with rg for swapEnvironment, ZERO_UPSTREAM_PG_RESUME_ORPHANED_SLOT_GRACE_PERIOD_MS, ZERO_REPLICATION_LAG_INITIAL_READINESS_THRESHOLD_MS, pgResumeOrphanedSlotGracePeriodMs, initialReadinessThresholdMs, ge-zero-release, and Release swaps (0 matches); neither note was re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agy/sta-165-zero-swap-speed"
+  at: "2026-12-01T13:54:55.149126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/campaigns.md and okf/research/zero-comparison-2026-10-20.md with rg for swapEnvironment, ZERO_UPSTREAM_PG_RESUME_ORPHANED_SLOT_GRACE_PERIOD_MS, ZERO_REPLICATION_LAG_INITIAL_READINESS_THRESHOLD_MS, pgResumeOrphanedSlotGracePeriodMs, initialReadinessThresholdMs, ge-zero-release, and Release swaps (0 matches); neither note was re-read."

@@ -52,6 +52,21 @@ export function transportEnvironment(environment: NodeJS.ProcessEnv = process.en
 /** zero-cache's two auth timers, which no Zero child starts with, whatever the operator's environment holds. */
 const AUTH_INTERVALS = ['ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS', 'ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS'];
 
+// Review note: Code rule 12 requires the incident date beside this cap (2026-12-01 STA-165: 1,205 ms and 1,046 ms startup lag on ge-dev-zero).
+const STARTUP_LAG_READINESS_THRESHOLD_MS = '5000';
+
+/** Resume the lone Recreate replica immediately and count its startup lag report as ready unless overridden. */
+export function swapEnvironment(environment: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  // An empty operator value falls back to Zero's defaults, matching transportEnvironment.
+  // 0 ms grace assumes one Recreate container; a multi-replica setup needs the upstream default.
+  return {
+    ZERO_UPSTREAM_PG_RESUME_ORPHANED_SLOT_GRACE_PERIOD_MS:
+      environment.ZERO_UPSTREAM_PG_RESUME_ORPHANED_SLOT_GRACE_PERIOD_MS ?? '0',
+    ZERO_REPLICATION_LAG_INITIAL_READINESS_THRESHOLD_MS:
+      environment.ZERO_REPLICATION_LAG_INITIAL_READINESS_THRESHOLD_MS ?? STARTUP_LAG_READINESS_THRESHOLD_MS,
+  };
+}
+
 /** Build the environment both Zero children start with: the operator's values, then the launcher's fixed settings. */
 export function zeroEnvironment(environment: NodeJS.ProcessEnv, operatorDirectory: string, queryPort: number): NodeJS.ProcessEnv {
   // Neither auth interval is set or passed through: zero-cache keeps its own 300 s token check, and a changed
@@ -61,7 +76,7 @@ export function zeroEnvironment(environment: NodeJS.ProcessEnv, operatorDirector
   const inherited = Object.fromEntries(Object.entries(environment).filter(([name]) => !AUTH_INTERVALS.includes(name)));
   return {...inherited, ZERO_APP_ID: 'ge_display', ZERO_APP_PUBLICATIONS: PUBLICATION_NAME,
     ZERO_ENABLE_TELEMETRY: 'false', ...storageEnvironment(operatorDirectory), ...transportEnvironment(environment),
-    ZERO_ENABLE_CRUD_MUTATIONS: 'false', ZERO_NUM_SYNC_WORKERS: '1',
+    ...swapEnvironment(environment), ZERO_ENABLE_CRUD_MUTATIONS: 'false', ZERO_NUM_SYNC_WORKERS: '1',
     ZERO_QUERY_URL: `http://127.0.0.1:${queryPort}${QUERY_PATH}`, ZERO_MUTATE_URL: `http://127.0.0.1:${queryPort}${MUTATE_PATH}`};
 }
 
