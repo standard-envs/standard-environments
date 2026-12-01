@@ -276,6 +276,15 @@ from test_terraform_roots import (
                 '"$root" <', '"${roots[0]}" <'
             ),
         ),
+        # A redirection after `IFS=/` leaves it in force too.
+        (
+            "terraform",
+            DEPLOY.replace(
+                "read -r root;", "IFS=/ 2>/dev/null read -ra roots;"
+            ).replace('"$root" <', '"${roots[0]}" <'),
+        ),
+        # A redirection before `read` replaces its input as one after it does.
+        ("terraform", DEPLOY.replace("read -r root;", "<other.txt read -r root;")),
         # Inside `[[ ... ]]`, `&&` joins tests, so the apply there is a string.
         (
             "gateway",
@@ -352,6 +361,8 @@ from test_terraform_roots import (
         "read-whole-count",
         "array-read-split-at-slash",
         "array-read-split-at-slash-before-assignment",
+        "array-read-split-at-slash-before-redirection",
+        "read-from-another-file-before-read",
         "apply-inside-test",
         "apply-after-or",
         "apply-after-or-on-next-line",
@@ -537,6 +548,8 @@ def test_an_unquoted_marker_with_a_bash_quote_byte_closes_on_its_line() -> None:
         ("while IFS= read -r root rest; do", "$root", True),
         # `$IFS` is the shell's own value, unknown here, so it may split the root.
         ("while IFS=$IFS read -ra roots; do", "${roots[0]}", False),
+        # A `$` that starts no expansion is literal, so the root stays whole.
+        ('while IFS="$" read -ra roots; do', "${roots[0]}", True),
     ],
     ids=[
         "lone-name",
@@ -545,6 +558,7 @@ def test_an_unquoted_marker_with_a_bash_quote_byte_closes_on_its_line() -> None:
         "array-read-empty-ifs",
         "first-of-two-names-empty-ifs",
         "array-read-expanded-ifs",
+        "array-read-literal-dollar-ifs",
     ],
 )
 def test_a_root_split_by_ifs_is_whole_only_in_a_lone_name(

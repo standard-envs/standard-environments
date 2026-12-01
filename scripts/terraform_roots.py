@@ -45,12 +45,17 @@ VARIABLE_ROOT = re.compile(
 #: A `while ... read` loop's opener with the rest of its line after the first `read`,
 #: and its `done` with the file it reads, if any.
 READ_LOOP = re.compile(r"\bwhile\b(?P<prefix>.*?)\bread\b(?P<args>.*)")
-#: One `NAME=word` assignment word, as a command's prefix holds them.
-ASSIGNMENT = re.compile(
-    r"(?<!\S)([A-Za-z_]\w*)=((?:'[^']*'|\"[^\"]*\"|\\.|[^\s'\"\\])*)"
+#: One word a command's prefix holds: a `NAME=word` assignment, or a redirection
+#: such as `2>/dev/null`, `<&0` or `> log`.
+PREFIX_WORD = re.compile(
+    r"(?<!\S)(?:(?P<name>[A-Za-z_]\w*)=(?P<value>(?:'[^']*'|\"[^\"]*\"|\\.|[^\s'\"\\])*)"
+    r"|(?P<redirect>\d*(?:<<<|&>>|&>|>>|<>|>\||<&|>&|<|>)\s*"
+    r"(?:'[^']*'|\"[^\"]*\"|\\.|[^\s'\"\\;&|()<>])+))"
 )
 #: The parts of a word that never expand: single quotes, `$'...'` and escapes.
 LITERAL_PART = re.compile(r"\$'(?:\\.|[^'\\])*'|'[^']*'|\\.")
+#: A `$` that starts an expansion, or a backtick; any other `$` is literal.
+EXPANSION = re.compile(r"\$[{(\[\w@*#?$!-]|`")
 #: A variable or array element `read` assigns.
 READ_NAME = re.compile(r"[A-Za-z_]\w*(?:\[[^]]*\])?")
 #: `read` options whose next word is their argument rather than a variable.
@@ -329,19 +334,23 @@ def _commands(run: str) -> list[str]:
     return lines + ([code] if code.strip() else [])
 
 
-def _read_split(prefix: str) -> str | None:
-    """The characters a read splits its line at: the `IFS` its prefix assigns last,
-    whitespace with none, and None when that value expands, as `$IFS` does."""
-    end = len(prefix.rstrip())
-    for word in reversed(list(ASSIGNMENT.finditer(prefix))):
+def _read_prefix(prefix: str) -> tuple[str | None, list[str]]:
+    """A read's prefix words: the characters its line splits at (the `IFS` it assigns
+    last, else whitespace, None when that expands) and its redirections."""
+    split: str | None = None
+    redirections: list[str] = []
+    end, assigned = len(prefix.rstrip()), False
+    for word in reversed(list(PREFIX_WORD.finditer(prefix))):
         if word.end() != end:
             break
-        if word[1] == "IFS":
-            if re.search(r"[$`]", LITERAL_PART.sub("", word[2])):
-                return None
-            return WORD_QUOTING.sub(_unquote, word[2])
+        if word["redirect"]:
+            redirections.insert(0, word["redirect"])
+        elif word["name"] == "IFS" and not assigned:
+            value, assigned = word["value"], True
+            expands = EXPANSION.search(LITERAL_PART.sub("", value))
+            split = None if expands else WORD_QUOTING.sub(_unquote, value)
         end = len(prefix[: word.start()].rstrip())
-    return " \t\n"
+    return (split if assigned else " \t\n"), redirections
 
 
 def _unquote(part: re.Match[str]) -> str:
@@ -414,7 +423,9 @@ def _read_names(opener: re.Match[str] | None, roots: list[str]) -> set[str]:
         return set()
     # A descriptor number touching its `<` or `>` becomes `@N`, set apart from a
     # numeric word, which shlex would otherwise read the same.
-    text = IO_NUMBER.sub(r"@\1", opener["args"])
+    split, redirections = _read_prefix(opener["prefix"])
+    # Bash applies a redirection before `read` as it does one after it.
+    text = IO_NUMBER.sub(r"@\1", " ".join([*redirections, opener["args"]]))
     # shlex reads `$'\n'` as `$\n`, so decode it into a plain quoted string first.
     text = ANSI_C.sub(lambda m: shlex.quote(_ansi_c(m[1])), text)
     lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
@@ -467,7 +478,6 @@ def _read_names(opener: re.Match[str] | None, roots: list[str]) -> set[str]:
         previous = word
     # Bash splits a line at IFS characters: `-a` gives each word its own element,
     # and the first of several names takes one word, so a root split there fits neither.
-    split = _read_split(opener["prefix"])
     spaced = any(split is None or set(root) & set(split) for root in roots)
     if array:
         return set() if spaced else {array, f"{array}[0]"}
