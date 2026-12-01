@@ -784,9 +784,15 @@ async def test_fetching_a_git_repo_that_starts_with_a_dash_is_refused(
 
 
 async def test_fetching_a_git_source_with_an_escaping_subdir_is_refused(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch
 ) -> None:
     """The clone helper re-checks the subdir before joining it onto the clone."""
+
+    async def no_git(*_args, **_kwargs):
+        """The guard must run before any git command."""
+        raise AssertionError("git ran for an escaping subdir")
+
+    monkeypatch.setattr(image_compose_module, "_run", no_git)
     source = McpSource(
         kind=McpSourceKind.GIT,
         repo="https://github.com/someone/mcp",

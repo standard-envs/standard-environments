@@ -46,6 +46,7 @@ class SourceBudgetExceeded(ValueError):
 class _HarnessTarInfo(BoundedTarInfo):
     """Harness archive headers, refused as an exceeded source budget."""
 
+    # Pen test 2026-11, hardening note 2: this path skipped the shared tar caps.
     refusal = SourceBudgetExceeded
     subject = "Harness archive"
 
