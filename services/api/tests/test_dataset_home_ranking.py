@@ -187,11 +187,12 @@ class _Session:
         kind_guard = JobSubmission.kind == run_visibility.HARBOR_RUN_KIND
         assert _contains(fresh.whereclause, current)
         assert _contains(pending.element.whereclause, current.is_not(True))
-        assert _contains(fresh.whereclause, purged_guard)
-        assert _contains(pending.element.whereclause, purged_guard)
+        for arm in (fresh, pending.element, fallback.element):
+            assert any(
+                predicate.compare(purged_guard) for predicate in arm._where_criteria
+            ), "ranking arm must independently exclude purged jobs"
         assert _contains(fresh.whereclause, kind_guard)
         assert _contains(pending.element.whereclause, kind_guard)
-        assert _contains(fallback.element.whereclause, purged_guard)
         assert _contains(fallback.element.whereclause, kind_guard)
         assert _contains(fresh.whereclause, RunListRow.graded.is_(True))
         assert _contains(fresh.whereclause, self.evidence_guard)
