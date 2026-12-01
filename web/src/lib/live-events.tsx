@@ -219,7 +219,7 @@ export class LiveEvents {
       if (this.streamIds.has(stream)) this.open(true);
       else this.waitingForStreamId = stream;
     });
-    stream.addEventListener("ready", /** Retire old streams and re-read subjects that need recovery. */ (event: MessageEvent<string>) => {
+    stream.addEventListener("ready", /** Record readiness; a handover also waits for the old stream to drain. */ (event: MessageEvent<string>) => {
       if (stream !== this.stream) return;
       const handover = Boolean(this.handoverOwner);
       if (handover) this.handoverReady = true;

@@ -499,7 +499,7 @@ class LiveWakes:
     def notify(self, subject: str) -> None:
         """Mark the subject changed on every stream that subscribed to it."""
         for stream in self._by_subject.get(subject, ()):
-            if stream.retiring:
+            if stream.retiring and stream.safe_to_end:
                 continue
             stream.changed.add(subject)
             stream.wake.set()

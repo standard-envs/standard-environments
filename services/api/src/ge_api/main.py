@@ -365,6 +365,7 @@ async def _ports_lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.trial_stream_authorization_listener = listener
         await listener.start()
         if listener.connected:
+            live_wakes.resync()
             worker_wakes.resync()
         else:
             live_wakes.disconnect()

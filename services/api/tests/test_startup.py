@@ -663,10 +663,13 @@ async def test_lifespan_listens_for_task_qa_events(monkeypatch) -> None:
     monkeypatch.setattr(main_module, "TaskShareAuthorizationListener", Listener)
     monkeypatch.setattr(main_module, "dispose_engine", dispose_engine)
     worker_wakes.disconnect()
+    live_wakes.disconnect()
 
     async with lifespan(create_app(ApiSettings())):
         channels = seen["channels"]
         assert worker_wakes.available
+        with live_wakes.subscribe(frozenset({"docs"})) as stream:
+            assert stream.safe_to_end
         with worker_wakes.subscription(["queue:test"]) as changed:
             channels[QUEUE_CHANNEL](None, 0, QUEUE_CHANNEL, "queue:test")
             assert changed.is_set()

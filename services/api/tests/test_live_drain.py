@@ -43,6 +43,71 @@ async def test_disconnect_makes_existing_and_new_streams_unsafe_until_reconnect(
             wakes.receive(None, 0, LIVE_CHANNEL, retirement("alice", "new"))
             assert not old.safe_to_end
             assert not new.safe_to_end
+            with wakes.subscribe(
+                frozenset({"job:a"}), user_id="alice", stream_id="after"
+            ) as after:
+                assert after.safe_to_end
+
+
+@pytest.mark.asyncio
+async def test_unsafe_retiring_stream_continues_receiving_after_reconnect():
+    """A gap removes the drain guarantee, not the old stream's event delivery."""
+    wakes = LiveWakes()
+    with wakes.subscribe(
+        frozenset({"job:a"}), user_id="alice", stream_id="old"
+    ) as old:
+        wakes.receive(None, 0, LIVE_CHANNEL, retirement("alice", "old"))
+        wakes.notify("job:a")
+        assert old.take()[0] == []
+        wakes.disconnect()
+        wakes.resync()
+        assert old.take()[1]
+        wakes.notify("job:a")
+        assert old.take()[0] == ["job:a"]
+
+
+@pytest.mark.asyncio
+async def test_unsafe_retiring_stream_sends_changes_after_resync(monkeypatch):
+    """After a listener gap the old stream resyncs and continues sending changes."""
+    import asyncio
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_api.routers import live as router
+
+    wakes = LiveWakes()
+    monkeypatch.setattr(router, "live_wakes", wakes)
+    monkeypatch.setattr(router, "BATCH_SECONDS", 0)
+    subjects = frozenset({"docs"})
+    monkeypatch.setattr(router, "readable_subjects", AsyncMock(return_value=subjects))
+    monkeypatch.setattr(
+        router, "refresh_privileged_subjects", AsyncMock(return_value=subjects)
+    )
+
+    @asynccontextmanager
+    async def factory():
+        """Supply an unused mock session."""
+        yield SimpleNamespace()
+
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(sessionmaker=factory)),
+        headers={},
+        is_disconnected=AsyncMock(return_value=False),
+    )
+    response = await router.stream_changes(
+        request, SimpleNamespace(user_id="alice"), s=["docs"], drain=True
+    )
+    frames = aiter(response.body_iterator)
+    stream_id = (await anext(frames)).split("data: ")[1].strip()
+    assert await anext(frames) == 'event: ready\ndata: ["docs"]\n\n'
+    wakes.receive(None, 0, LIVE_CHANNEL, retirement("alice", stream_id))
+    wakes.disconnect()
+    wakes.resync()
+    assert await asyncio.wait_for(anext(frames), 0.5) == "event: resync\ndata: {}\n\n"
+    wakes.notify("docs")
+    assert await asyncio.wait_for(anext(frames), 0.5) == 'data: ["docs"]\n\n'
+    await frames.aclose()
 
 
 @pytest.mark.asyncio
