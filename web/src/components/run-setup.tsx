@@ -608,8 +608,9 @@ export function useTargetPick(
     () => rosterWithListings([...agents.rows.values()], credentialListings),
     [agents.rows, credentialListings],
   );
-  // Review note: keep the selector empty/disabled when the roster errors instead of merging the
-  // catalog alone, which would mark runtime harnesses unavailable with "no integration yet".
+  // Skip the catalog merge while the roster is pending or errored: an initial roster failure
+  // has no verdicts and would mark runtime harnesses as unintegrated, while a failed refetch
+  // keeps cached verdicts intact without adding unmerged catalog rows.
   const selectorAgents = useMemo(
     () =>
       pluginPicks || agents.isPending || agents.isError

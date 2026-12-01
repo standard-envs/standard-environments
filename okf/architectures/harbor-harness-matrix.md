@@ -976,6 +976,7 @@ succeeds (`!agents.isPending && !agents.isError`), `withCatalogHarnesses` in
 `web/src/lib/harness-routing.ts` appends any catalog entry absent from `verdicts` and
 `unreadable` as a disabled `unavailable` `AgentVerdict` carrying its catalog `blockers` (or
 a status-derived fallback) so `AgentSelector` shows every library harness without admitting
-unadapted agents to the runtime roster; a pending or failed roster read leaves the selector
-empty/disabled, and a pending or failed catalog read leaves the runtime roster intact without
-blocking launch. Settings › Plugins (`pluginPicks = true`) disables the catalog read.
+unadapted agents to the runtime roster; a pending or failed initial roster read leaves the
+selector empty/disabled (while a failed refetch preserves cached verdicts without adding
+unmerged catalog rows), and a pending or failed catalog read leaves the runtime roster intact
+without blocking launch. Settings › Plugins (`pluginPicks = true`) disables the catalog read.

@@ -5132,5 +5132,6 @@ once the roster read succeeds (`!agents.isPending && !agents.isError`), merge mi
 Unintegrated catalog harnesses render as disabled `unavailable` options in `AgentSelector` with
 their catalog blockers or status in `title` and `Harness compatibility`, keeping every `/harnesses`
 library entry visible on launch forms while `GET /agents` remains the runtime-discoverable roster;
-a pending or failed roster read leaves the selector unpopulated, and a pending or failed catalog read
-leaves the runtime roster intact without blocking launch.
+a pending or failed initial roster read leaves the selector unpopulated (while a failed refetch
+preserves cached verdicts without merging unverified catalog rows), and a pending or failed catalog
+read leaves the runtime roster intact without blocking launch.

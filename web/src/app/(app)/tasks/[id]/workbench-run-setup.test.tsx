@@ -1423,8 +1423,14 @@ describe("gcpbatch boot disk (ticket 415)", () => {
 
 describe("continue until budget", () => {
   /** Renders the task workbench over one accepted task. */
-  function renderWorkbench() {
+  function renderWorkbench(options?: {
+    canRun?: boolean;
+    rosterItems?: AgentRosterEntry[];
+    resolveJudgeCatalog?: boolean;
+    credentials?: Awaited<ReturnType<typeof api.fetchCredentials>>;
+  }) {
     const task: Task = {
+      ...(options?.canRun ? { canRun: true } : {}),
       id: "6e1d2f30-0000-4000-8000-00000000c0de",
       org: "proximal-evals",
       name: "flash-fs",
@@ -1450,9 +1456,11 @@ describe("continue until budget", () => {
     vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [] });
     vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(task.id);
     vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
-    stubAgentRoster({ items: [], total: 0, limit: 100, offset: 0 });
-    vi.spyOn(api, "fetchJudgeCatalog").mockReturnValue(new Promise(() => undefined));
-    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    const rosterItems = options?.rosterItems ?? [];
+    stubAgentRoster({ items: rosterItems, total: rosterItems.length, limit: 100, offset: 0 });
+    if (options?.resolveJudgeCatalog) vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([]);
+    else vi.spyOn(api, "fetchJudgeCatalog").mockReturnValue(new Promise(() => undefined));
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue(options?.credentials ?? []);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
@@ -1470,35 +1478,101 @@ describe("continue until budget", () => {
     ).toBeNull();
   });
 
-  it("lists catalog-only harnesses as disabled unavailable options with their blocker", async () => {
-    vi.spyOn(agentCatalogApi, "fetchAgentCatalog").mockResolvedValue({
-      schemaVersion: 1,
-      items: [
-        {
-          id: "handbook-openhands",
-          name: "Handbook OpenHands",
-          family: "handbook",
-          origin: "benchmark_native",
-          description: "Handbook",
-          upstreamUrl: null,
-          upstreamRevision: null,
-          sourcePaths: [],
-          license: null,
-          benchmarkIds: ["handbook"],
-          status: "discovered",
-          blockers: ["Handbook SDK decision pending."],
-          runtimeRequirements: [],
-          docsPath: null,
-          evidence: [],
-          variants: [],
-        },
-      ],
-    });
-    renderWorkbench();
+  it(
+    "lists catalog-only harnesses as disabled unavailable options with their blocker",
+    /** Render Workbench with mocked catalog entries and verify disabled unavailable options. */
+    async () => {
+      vi.spyOn(agentCatalogApi, "fetchAgentCatalog").mockResolvedValue({
+        schemaVersion: 1,
+        items: [
+          {
+            id: "handbook-openhands",
+            name: "Handbook OpenHands",
+            family: "handbook",
+            origin: "benchmark_native",
+            description: "Handbook",
+            upstreamUrl: null,
+            upstreamRevision: null,
+            sourcePaths: [],
+            license: null,
+            benchmarkIds: ["handbook"],
+            status: "discovered",
+            blockers: ["Handbook SDK decision pending."],
+            runtimeRequirements: [],
+            docsPath: null,
+            evidence: [],
+            variants: [],
+          },
+        ],
+      });
+      renderWorkbench();
 
-    const option = await screen.findByRole("option", { name: "handbook-openhands — unavailable" });
-    expect(option).toBeDisabled();
-    expect(option).toHaveAttribute("title", "Handbook SDK decision pending.");
-    expect(screen.getByText(/handbook-openhands — .*Handbook SDK decision pending\./)).toBeInTheDocument();
-  });
+      const option = await screen.findByRole("option", { name: "handbook-openhands — unavailable" });
+      expect(option).toBeDisabled();
+      expect(option).toHaveAttribute("title", "Handbook SDK decision pending.");
+      expect(screen.getByText(/handbook-openhands — .*Handbook SDK decision pending\./)).toBeInTheDocument();
+    },
+  );
+
+  it(
+    "keeps runtime harnesses selectable when the catalog request fails",
+    /** Reject fetchAgentCatalog on Workbench and verify a roster harness remains selectable and launchable. */
+    async () => {
+      vi.spyOn(agentCatalogApi, "fetchAgentCatalog").mockRejectedValueOnce(new Error("catalog unavailable"));
+      const base = openRouterAgent("aider", "vendor/model");
+      const credentialId = base.satisfyingCredentialId!;
+      const routed = {
+        ...base,
+        credentialProvider: undefined,
+        satisfyingCredentialId: undefined,
+        satisfyingCredentialSource: undefined,
+        modelCatalog: { state: "gateway_proven" as const, choices: [] },
+        modelRoutes: [{
+          provider: "openrouter" as const,
+          credentialId,
+          credentialLabel: "Own key",
+          gateway: "litellm" as const,
+          catalog: { state: "gateway_proven" as const, choices: ["vendor/model"], freshness: "fresh" as const },
+        }],
+      };
+      vi.spyOn(api, "fetchCredentialModels").mockResolvedValue({
+        items: base.modelCatalog.models ?? [],
+        total: 1,
+        freshness: "fresh",
+        liveAccountCatalog: true,
+      });
+      const user = userEvent.setup();
+      renderWorkbench({
+        canRun: true,
+        rosterItems: [routed],
+        resolveJudgeCatalog: true,
+        credentials: [{
+          id: credentialId,
+          provider: "openrouter",
+          kind: "api_key",
+          label: "Own key",
+          fingerprint: "test",
+          hint: "test",
+          credentialSource: "byo_api_key",
+          health: "valid",
+          usable: true,
+          isDefault: true,
+          createdAt: "2026-10-01T00:00:00Z",
+        }],
+      });
+
+      const option = await screen.findByRole("option", { name: "aider" });
+      expect(option).toBeEnabled();
+      expect(screen.queryByText(/catalog unavailable/i)).not.toBeInTheDocument();
+      const select = screen.getByRole("combobox", { name: "Harness" });
+      expect(select).toBeEnabled();
+      await user.selectOptions(select, "aider");
+      expect(screen.getByText("vendor/model", { selector: '[data-entity-kind="model"]' })).toBeInTheDocument();
+      await waitFor(() => {
+        for (const button of screen.getAllByRole("button", { name: "▸ Run" })) {
+          expect(button).toBeEnabled();
+        }
+      });
+    },
+  );
 });

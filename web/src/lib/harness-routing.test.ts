@@ -1074,7 +1074,10 @@ describe("withSatisfyingCredential (488)", () => {
 });
 
 describe("withCatalogHarnesses (STA-108)", () => {
-  it("appends catalog-only entries as unavailable verdicts without duplicating roster or unreadable rows", () => {
+  it(
+    "appends catalog-only entries as unavailable verdicts without duplicating roster or unreadable rows",
+    /** Verify catalog entries merge once, respect unreadable names, and derive reasons by status/origin. */
+    () => {
     const base = [agent({ name: "goose" })];
     const catalog = [
       {
@@ -1189,7 +1192,7 @@ describe("withCatalogHarnesses (STA-108)", () => {
     expect(withCatalogHarnesses(base, undefined)).toBe(base);
     expect(withCatalogHarnesses(base, [catalog[0]], [{ name: "broken-agent", error: "bad row" }])).toBe(base);
     const merged = withCatalogHarnesses(base, catalog, [{ name: "broken-agent", error: "bad row" }]);
-    expect(merged.map((entry) => entry.name)).toEqual([
+    expect(merged.map(/** Read each verdict's harness identifier for order verification. */ (entry) => entry.name)).toEqual([
       "goose",
       "ale-claw",
       "handbook-openhands",
