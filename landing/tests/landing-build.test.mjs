@@ -852,3 +852,11 @@ test("the terms page takes its mailing address from the brand constant, written 
   assert.match(terms, /import \{[^}]*\bMAILING_ADDRESS\b[^}]*\} from "\.\.\/lib\/brand"/, "terms.astro does not import MAILING_ADDRESS from brand");
   assert.match(brand, /export const MAILING_ADDRESS = "407 Lincoln Rd\., Suite 6H PMB 1161, Miami Beach, FL 33139";/, "brand.ts does not define MAILING_ADDRESS");
 });
+
+test("the built terms page renders the mailing address in both its sections", () => {
+  const address = readFileSync(new URL("../src/lib/brand.ts", import.meta.url), "utf8").match(/export const MAILING_ADDRESS = "([^"]+)";/)?.[1];
+  assert.ok(address, "brand.ts does not define MAILING_ADDRESS");
+  const { document } = parseHTML(readBuilt(site.out, "terms/index.html"));
+  const text = document.querySelector("main").textContent;
+  assert.equal(text.split(address).length - 1, 2, "the built terms page does not render the mailing address in both the copyright and contact sections");
+});
