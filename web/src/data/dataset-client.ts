@@ -1641,7 +1641,7 @@ export interface TaskRun {
   readonly agent: string;
   readonly model: string | null;
   /** The task version it ran on; null when no API row names a corpus run's task (TrialRead.task_version). */
-  readonly taskVersion?: number | null;
+  readonly taskVersion: number | null;
   /** Null is a void trial. It is drawn as a dash, never as a failing 0.00. */
   readonly reward: number | null;
   /** The dimension `reward` was read from; not `reward` when the verifier wrote none (TrialRead.reward_dimension). */
