@@ -6,8 +6,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 from test_deploy_workflow_script import ROOT, _commit, _git, _load, _repo, _workflow
@@ -145,20 +147,7 @@ def _step(
 def test_the_plan_step_targets_and_admits_the_runtime_proxy(tmp_path: Path) -> None:
     """2026-12-01: Deploy only warned of runtime_proxy's unapplied image (#2479); the
     plan step now targets both services and the guard admits the facade's new image."""
-    plan = {
-        "resource_changes": [
-            {
-                "address": "google_cloud_run_v2_service.gateway",
-                "type": "google_cloud_run_v2_service",
-                "change": {"actions": ["no-op"], "after": {"template": [{}]}},
-            },
-            {
-                "address": "google_cloud_run_v2_service.runtime_proxy",
-                "type": "google_cloud_run_v2_service",
-                "change": {"actions": ["update"], "before": {}, "after": {}},
-            },
-        ]
-    }
+    plan = _services({"actions": ["update"], "before": {}, "after": {}})
 
     done, calls = _step(tmp_path, "plan", [0], plan)
 
@@ -168,6 +157,51 @@ def test_the_plan_step_targets_and_admits_the_runtime_proxy(tmp_path: Path) -> N
     assert len(planned) == 1
     assert "-target=google_cloud_run_v2_service.gateway" in planned[0]
     assert "-target=google_cloud_run_v2_service.runtime_proxy" in planned[0]
+
+
+def _services(proxy: dict[str, Any], *changes: dict[str, Any]) -> dict[str, Any]:
+    """A saved gateway plan's JSON (Terraform 1.16.4) with the gateway mounting its
+    config file, runtime_proxy's *proxy* change and *changes*."""
+    volumes = [{"name": "config", "secret": [{"secret": "ge-litellm-poc-config"}]}]
+    gateway = {"actions": ["no-op"], "after": {"template": [{"volumes": volumes}]}}
+    services = [
+        {
+            "address": f"google_cloud_run_v2_service.{name}",
+            "mode": "managed",
+            "type": "google_cloud_run_v2_service",
+            "change": change,
+        }
+        for name, change in (("gateway", gateway), ("runtime_proxy", proxy))
+    ]
+    return {"format_version": "1.2", "resource_changes": [*services, *changes]}
+
+
+def test_the_plan_step_refuses_a_file_version_on_delete(tmp_path: Path) -> None:
+    """The guard admits a new mounted file version on DELETE, which a later replace
+    would destroy, so check-plan stops the step red first and logs no secret value."""
+    version = {
+        "address": "google_secret_manager_secret_version.config",
+        "mode": "managed",
+        "type": "google_secret_manager_secret_version",
+        "change": {
+            "actions": ["create"],
+            "before": None,
+            "after": {
+                "secret": "projects/p/secrets/ge-litellm-poc-config",
+                "secret_data": "config-in-clear",
+                "deletion_policy": "DELETE",
+            },
+        },
+    }
+    plan = _services({"actions": ["no-op"], "after": {}}, version)
+
+    done, _ = _step(tmp_path, "plan", [0], plan)
+
+    output = tmp_path / "output"
+    assert done.returncode != 0
+    assert not output.exists() or "apply=true" not in output.read_text()
+    assert "::error title=Secret version not kept::" in done.stdout
+    assert "config-in-clear" not in done.stdout + done.stderr
 
 
 @pytest.mark.parametrize("left", [True, False])
@@ -467,33 +501,78 @@ def test_the_gateway_job_runs_this_revisions_helpers_on_the_commits_inputs() -> 
     )
 
 
-def test_the_inputs_step_plans_the_commits_own_gateway_tree(
-    repo: Path, tmp_path: Path
-) -> None:
-    """Run the step itself, so Terraform reads the merge's
-    infra/litellm/ files, not the checkout's, and nothing outside that tree."""
-    target = _commit(repo, "infra/litellm/gcp/main.tf", "services/api/app.py")
-    _commit(repo, "infra/litellm/gcp/main.tf", "infra/litellm/gcp/later.tf")
-    (repo / "infra/litellm/gcp/main.tf").write_text("working tree\n")
+def _gateway_registry(repo: Path, root: str) -> None:
+    """Write a registry into *repo* that gives the gateway job *root*."""
+    registry = repo / "infra" / "terraform-roots.toml"
+    registry.parent.mkdir(parents=True, exist_ok=True)
+    registry.write_text(f'[[roots]]\npath = "{root}"\njob = "gateway"\n')
+
+
+def _inputs(repo: Path, tmp_path: Path, commit: str) -> subprocess.CompletedProcess:
+    """Run the inputs step in *repo* for *commit*, with this revision's helpers copied
+    into the working tree as the job's checkout holds it."""
+    (repo / "scripts").mkdir(exist_ok=True)
+    for script in ("terraform_roots.py", "deploy_decide.py"):
+        shutil.copy(ROOT / "scripts" / script, repo / "scripts")
     step = next(
         s for s in _workflow()["jobs"]["gateway"]["steps"] if s.get("id") == "inputs"
     )
-    temp, env_file = tmp_path / "runner", tmp_path / "github_env"
-    temp.mkdir()
-    env = {**os.environ, "COMMIT": target, "RUNNER_TEMP": str(temp)}
-
-    subprocess.run(
+    temp = tmp_path / "runner"
+    temp.mkdir(exist_ok=True)
+    env = {
+        **os.environ,
+        "COMMIT": commit,
+        "RUNNER_TEMP": str(temp),
+        "GITHUB_ENV": str(tmp_path / "github_env"),
+    }
+    return subprocess.run(
         ["bash", "-c", step["run"]],
         cwd=repo,
-        env={**env, "GITHUB_ENV": str(env_file)},
-        check=True,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
     )
 
-    root = Path(env_file.read_text().strip().removeprefix("TF_ROOT="))
-    assert root == temp / "target/infra/litellm/gcp"
+
+def test_the_inputs_step_plans_the_commits_own_gateway_tree(
+    repo: Path, tmp_path: Path
+) -> None:
+    """Run the step itself, so Terraform plans the root the merge's own registry gives
+    the gateway job, from the merge's infra/litellm/ files and nothing outside them."""
+    _gateway_registry(repo, "infra/litellm/gw")
+    target = _commit(repo, "infra/litellm/gw/main.tf", "services/api/app.py")
+    _gateway_registry(repo, "infra/litellm/gcp")
+    _commit(repo, "infra/litellm/gw/main.tf", "infra/litellm/gw/later.tf")
+    (repo / "infra/litellm/gw/main.tf").write_text("working tree\n")
+
+    done = _inputs(repo, tmp_path, target)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    env = (tmp_path / "github_env").read_text().strip()
+    root = Path(env.removeprefix("TF_ROOT="))
+    temp = tmp_path / "runner"
+    assert root == temp / "target/infra/litellm/gw"
     assert sorted(p.name for p in root.iterdir()) == ["main.tf"]
-    assert (root / "main.tf").read_text() == "infra/litellm/gcp/main.tf\n"
+    assert (root / "main.tf").read_text() == "infra/litellm/gw/main.tf\n"
     assert not (temp / "target/services").exists()
+
+
+def test_the_inputs_step_stops_unless_the_registry_gives_one_gateway_root(
+    repo: Path, tmp_path: Path
+) -> None:
+    """A merge whose registry gives the gateway job no root, or two, stops red before
+    Terraform runs instead of planning a root nobody named."""
+    registry = repo / "infra" / "terraform-roots.toml"
+    _gateway_registry(repo, "infra/litellm/gcp")
+    registry.write_text(registry.read_text().replace("gateway", "terraform"))
+    target = _commit(repo, "infra/litellm/gcp/main.tf")
+
+    done = _inputs(repo, tmp_path, target)
+
+    assert done.returncode != 0
+    assert "::error title=Terraform root not deployed::" in done.stderr
+    assert not (tmp_path / "github_env").exists()
 
 
 def test_the_terraform_pin_comes_from_the_merge_it_plans(

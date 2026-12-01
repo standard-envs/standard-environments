@@ -107,8 +107,9 @@ and the platform must refuse, loudly, a lane it cannot serve.
    job and, since 2026-11-07 (#1623), the OpenRouter sync job take as
    `GE_METER__LITELLM_MASTER_KEY`. Since 2026-11-30 every secret version sets
    `deletion_policy = "ABANDON"`, so replacing one leaves the version the serving
-   revision mounts in Secret Manager; `scripts/terraform_roots.py` refuses a
-   version without it.
+   revision mounts in Secret Manager; Deploy's `scripts/terraform_roots.py
+   check-plan` refuses a saved plan that destroys a version whose state holds
+   another policy, or leaves one on a policy other than `ABANDON`.
 5. **Lane-aware addresses remain for development.**
    `GE_METER__LITELLM_RUNTIME_BASE_URLS` maps a lane to its own runtime origin
    (`{"gcpbatch": "https://<tunnel>"}`) so a laptop gateway plus an `ngrok`

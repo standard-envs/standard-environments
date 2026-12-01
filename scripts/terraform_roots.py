@@ -1,48 +1,24 @@
-"""Check that infra/terraform-roots.toml names every Terraform root under infra/, and
-list the roots Deploy's terraform job applies, in order."""
+"""Check infra/terraform-roots.toml against the .tf directories under infra/, list the
+roots a Deploy job applies, and refuse a saved plan that would lose a secret version."""
 
 from __future__ import annotations
 
 import argparse
-import re
+import json
+import sys
 import tomllib
 from pathlib import Path
 from typing import Any
 
-import yaml
+from deploy_decide import GATEWAY
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = "infra/terraform-roots.toml"
-WORKFLOW = ".github/workflows/deploy.yml"
-#: The deploy.yml job this script lists roots for.
-TERRAFORM_JOB = "terraform"
-MODULE_SOURCE = re.compile(r'^\s*source\s*=\s*"(\.\.?/[^"]+)"', re.MULTILINE)
-SECRET_VERSION = re.compile(
-    r'^resource\s+"google_secret_manager_secret_version"\s+"([^"]+)"\s*\{', re.MULTILINE
-)
+#: The deploy.yml jobs that apply the roots the registry gives them.
+JOBS = ("terraform", "gateway")
+SECRET_VERSION = "google_secret_manager_secret_version"
 #: The one policy that leaves a replaced version mountable: DISABLE strands it too.
-KEPT = re.compile(r'^\s*deletion_policy\s*=\s*"ABANDON"', re.MULTILINE)
-#: A line opening a heredoc (`<<EOT` or `<<-EOT`), whose body is data, not attributes.
-HEREDOC = re.compile(r"<<-?\s*([A-Za-z_]\w*)\s*$")
-#: A step line whose command applies Terraform: `terraform [-chdir=...] apply`, or the
-#: apply script without its read-only `--check`.
-APPLY = re.compile(
-    r"^\s*(?:terraform(?:\s+-chdir=\S+)?\s+apply\b"
-    r"|\S*terraform_apply_root\.sh\b(?!.*--check))"
-)
-#: A job's or step's `if:`, whitespace removed, that turns it off.
-OFF = {"false", "${{false}}"}
-#: The terraform job's registry listing and its output: a file, or (no group) a pipe.
-LISTED = re.compile(r"terraform_roots\.py deploy\s*(?:>\s*(\S+)|\|)")
-#: The apply script given a shell variable as its root, as a loop over a listing does.
-VARIABLE_ROOT = re.compile(r'terraform_apply_root\.sh\s+"?\$')
-#: A `while ... read` loop's opener, and its `done` with the file it reads, if any.
-READ_LOOP = re.compile(r"\bwhile\b.*\bread\b")
-DONE = re.compile(r"^\s*done\b\s*(?:<\s*(\S+))?")
-#: A shell heredoc opener (`<<EOF`, `<<-'EOF'`), not a `<<<` here-string.
-SHELL_HEREDOC = re.compile(r"(?<!<)<<(-?)(?!<)\s*(['\"]?)(\w+)\2")
-#: `TF_ROOT=<anything>/infra/<root>` as a step writes it to $GITHUB_ENV.
-EXPORTED_ROOT = re.compile(r"TF_ROOT=\S*?(infra/[\w./-]*\w)")
+KEPT = "ABANDON"
 
 
 def _tf_dirs(repo: Path) -> set[str]:
@@ -52,287 +28,145 @@ def _tf_dirs(repo: Path) -> set[str]:
     }
 
 
-def find_roots(repo: Path) -> set[str]:
-    """Directories under infra/ with .tf files that no directory uses as a module."""
-    modules = {
-        (tf.parent / source).resolve()
-        for tf in (repo / "infra").rglob("*.tf")
-        for source in MODULE_SOURCE.findall(tf.read_text())
-    }
-    return {d for d in _tf_dirs(repo) if (repo / d).resolve() not in modules}
+def _registry(repo: Path) -> dict[str, Any]:
+    """The registry's `[[roots]]` and `[[modules]]` tables, read from *repo*."""
+    return tomllib.loads((repo / REGISTRY).read_text())
 
 
-def _applied_roots(repo: Path) -> dict[str, str | None] | None:
-    """Each deploy.yml job with an apply step and the one root its TF_ROOT names, or
-    None without a deploy.yml."""
-    workflow = repo / WORKFLOW
-    if not workflow.exists():
-        return None
-    jobs = yaml.safe_load(workflow.read_text())["jobs"]
-    return {
-        name: _job_root(spec or {})
-        for name, spec in jobs.items()
-        if _runs_apply(name, spec or {})
-    }
-
-
-def _commands(run: str) -> list[str]:
-    """A step's shell lines with continuations joined, without comment lines or
-    heredoc bodies, which are data the step writes rather than commands it runs."""
-    lines: list[str] = []
-    heredoc: tuple[str, bool] | None = None
-    for line in run.replace("\\\n", " ").splitlines():
-        if heredoc is not None:
-            # Bash ends `<<EOF` only on an exact `EOF` line; `<<-` strips only tabs.
-            marker, tabs = heredoc
-            heredoc = (
-                None if (line.lstrip("\t") if tabs else line) == marker else heredoc
-            )
-            continue
-        code, heredoc = _shell_code(line)
-        if code.strip():
-            lines.append(code)
-    return lines
-
-
-def _shell_code(line: str) -> tuple[str, tuple[str, bool] | None]:
-    """A shell line up to its comment, and the delimiter of the heredoc it opens with
-    an unquoted `<<` (and whether `<<-` strips its tabs); quoted `#` or `<<` is text."""
-    quote, i, heredoc = None, 0, None
-    while i < len(line):
-        ch = line[i]
-        if quote:
-            quote = None if ch == quote else quote
-            i += 2 if ch == "\\" and quote == '"' else 1
-            continue
-        if ch == "#" and (i == 0 or line[i - 1].isspace()):
-            return line[:i], heredoc
-        opened = SHELL_HEREDOC.match(line, i) if ch == "<" and not heredoc else None
-        heredoc = (opened.group(3), bool(opened.group(1))) if opened else heredoc
-        quote = ch if ch in "'\"" else None
-        i += 2 if ch == "\\" else 1
-    return line, heredoc
-
-
-def _applies_listing(lines: list[str]) -> bool:
-    """Whether a step applies each listed root: a `while read` loop fed the listing,
-    piped or by its `done <` from the file it wrote, applies a variable root."""
-    for k, line in enumerate(lines):
-        listed = LISTED.search(line)
-        if not listed:
-            continue
-        out, piped, body = listed.group(1), line[listed.end() :], k + 1
-        # A line ending in `|` continues on the next, which then opens the loop.
-        if out is None and not piped.strip() and body < len(lines):
-            piped, body = lines[body], body + 1
-        # A piped listing feeds the loop it opens; a written one, a later loop.
-        if out is None and not READ_LOOP.search(piped):
-            continue
-        inside, applies = out is None, False
-        for later in lines[body:]:
-            if not inside:
-                inside = out is not None and bool(READ_LOOP.search(later))
-                continue
-            done = DONE.match(later)
-            if done is None:
-                applies |= bool(APPLY.search(later) and VARIABLE_ROOT.search(later))
-            elif applies and done.group(1) == out:
-                return True
-            else:
-                inside, applies = False, False
-    return False
-
-
-def _off(node: dict[str, Any]) -> bool:
-    """Whether a job's or step's `if:` turns it off."""
-    return re.sub(r"\s", "", str(node.get("if", ""))).lower() in OFF
-
-
-def _runs_apply(name: str, spec: dict[str, Any]) -> bool:
-    """Whether a job that is on runs an apply command in a step that is on; the
-    terraform job's must apply the roots the registry lists, since it applies those."""
-    if _off(spec):
-        return False
-    steps = [
-        _commands(step.get("run") or "")
-        for step in spec.get("steps") or []
-        if not _off(step)
-    ]
-    if name == TERRAFORM_JOB:
-        return any(_applies_listing(lines) for lines in steps)
-    return any(APPLY.search(line) for lines in steps for line in lines)
-
-
-def _job_root(spec: dict[str, Any]) -> str | None:
-    """A job's TF_ROOT as a repo path: set in its env, or exported to $GITHUB_ENV by a
-    step that plans an archived copy (the gateway job, since PR 3040)."""
-    root = (spec.get("env") or {}).get("TF_ROOT")
-    if root:
-        return str(root)
-    for step in spec.get("steps") or []:
-        exported = EXPORTED_ROOT.search(step.get("run") or "")
-        if exported:
-            return exported.group(1)
-    return None
-
-
-def _entries(repo: Path) -> list[dict[str, str]]:
-    """The registry's [[roots]] entries, in file order."""
-    return list(tomllib.loads((repo / REGISTRY).read_text()).get("roots", []))
-
-
-def _block(text: str, start: int) -> str:
-    """The brace-balanced block whose opening brace ends at *start*."""
-    depth = 1
-    for i in range(start, len(text)):
-        depth += {"{": 1, "}": -1}.get(text[i], 0)
-        if depth == 0:
-            return text[start:i]
-    return text[start:]
-
-
-def _string_end(text: str, i: int) -> int:
-    """The index after the quoted string opening at `text[i]`, stepping over `${...}`
-    and `%{...}` templates and the strings and comments in them."""
-    n = len(text)
-    i += 1
-    while i < n and text[i] not in '"\n':
-        if text[i] == "\\" or text.startswith(("$${", "%%{"), i):
-            i += 2 if text[i] == "\\" else 3
-        elif text.startswith(("${", "%{"), i):
-            i, depth = i + 2, 1
-            while i < n and depth:
-                if text[i] == '"':
-                    i = _string_end(text, i)
-                    continue
-                if text.startswith("/*", i):
-                    close = text.find("*/", i + 2)
-                    i = n if close < 0 else close + 2
-                    continue
-                if text.startswith(("//", "#"), i):
-                    close = text.find("\n", i)
-                    i = n if close < 0 else close + 1
-                    continue
-                depth += {"{": 1, "}": -1}.get(text[i], 0)
-                i += 1
-        else:
-            i += 1
-    return i + 1
-
-
-def _strip_comments(text: str) -> str:
-    """The HCL text with every comment blanked to spaces (newlines kept), skipping
-    strings and heredoc bodies, so offsets and lines still match the file."""
-    out, i, n, heredoc = list(text), 0, len(text), None
-    while i < n:
-        line_end = text.find("\n", i)
-        line_end = n if line_end < 0 else line_end
-        if heredoc is not None:
-            heredoc = None if text[i:line_end].strip() == heredoc else heredoc
-            i = line_end + 1
-            continue
-        ch = text[i]
-        if ch == '"':
-            i = _string_end(text, i)
-            continue
-        if ch == "#" or text.startswith("//", i):
-            end = line_end
-        elif text.startswith("/*", i):
-            close = text.find("*/", i + 2)
-            end = n if close < 0 else close + 2
-        else:
-            if ch == "\n":
-                opened = HEREDOC.search("".join(out[text.rfind("\n", 0, i) + 1 : i]))
-                heredoc = opened.group(1) if opened else None
-            i += 1
-            continue
-        for j in range(i, end):
-            if out[j] != "\n":
-                out[j] = " "
-        i = end
-    return "".join(out)
-
-
-def _own_lines(body: str) -> str:
-    """The lines of a comment-free block body at its own depth, without nested
-    objects, lists or heredocs, so only the resource's own attributes are read."""
-    kept: list[str] = []
-    depth, heredoc = 0, None
-    for line in body.splitlines():
-        if heredoc:
-            heredoc = None if line.strip() == heredoc else heredoc
-            continue
-        if depth == 0:
-            kept.append(line)
-        depth += sum(map(line.count, "{[(")) - sum(map(line.count, "}])"))
-        opened = HEREDOC.search(line)
-        heredoc = opened.group(1) if opened else None
-    return "\n".join(kept)
-
-
-def _destroyed_secret_versions(repo: Path, directory: str) -> list[str]:
-    """Each secret version in *directory* that an apply replacing it would destroy."""
-    found = []
-    for tf in sorted((repo / directory).glob("*.tf")):
-        text = _strip_comments(tf.read_text())
-        for match in SECRET_VERSION.finditer(text):
-            if not KEPT.search(_own_lines(_block(text, match.end()))):
-                where = tf.relative_to(repo).as_posix()
-                name = f"google_secret_manager_secret_version.{match.group(1)}"
-                found.append(
-                    f"{where}: {name} strands a revision mounting it when replaced; "
-                    'set deletion_policy = "ABANDON"'
-                )
-    return found
+def _one_root(job: str, count: int) -> str:
+    """Why *job*, which applies exactly one root, cannot take *count* of them."""
+    return f"{REGISTRY} gives job {job} {count} roots; it applies exactly one"
 
 
 def problems(repo: Path = REPO_ROOT) -> list[str]:
-    """Each way the registry and infra/ disagree, or a version strands its revision."""
-    roots = find_roots(repo)
-    entries = _entries(repo)
-    applies = _applied_roots(repo)
-    named = {entry.get("path", "") for entry in entries}
+    """Each way the registry and the .tf directories under infra/ disagree."""
+    # Review 2026-12-01 asked for the old ABANDON scan of .tf files: STA-164 reads no
+    # HCL, and this check runs only in Deploy's terraform job, as check-plan does, so
+    # the scan gave no earlier signal than check-plan's on the plan Deploy applies.
+    registry = _registry(repo)
+    roots, modules = registry.get("roots", []), registry.get("modules", [])
+    dirs = _tf_dirs(repo)
+    paths = [entry.get("path", "") for entry in roots + modules]
     found = [
-        f"{root} is a Terraform root that {REGISTRY} does not name"
-        for root in sorted(roots - named)
+        f"{path} has .tf files that {REGISTRY} names neither as a root nor a module"
+        for path in sorted(dirs - set(paths))
     ]
-    for entry in entries:
+    found += [
+        f"{path} is in {REGISTRY} but has no .tf files"
+        for path in paths
+        if path not in dirs
+    ]
+    found += [
+        f"{path} is in {REGISTRY} more than once"
+        for path in sorted({path for path in paths if paths.count(path) > 1})
+    ]
+    for entry in roots:
         path = entry.get("path", "")
         job, exempt = entry.get("job"), str(entry.get("exempt", "")).strip()
-        if path not in roots:
-            found.append(f"{path} is in {REGISTRY} but is not a Terraform root")
-        elif job and exempt:
+        if job and exempt:
             found.append(f"{path} names both a job and exempt")
         elif not job and not exempt:
             found.append(f"{path} names neither a job nor exempt with its reason")
-        elif job and applies is not None and not _applies(applies, job, path):
-            found.append(f"{path} names job {job}, which does not apply it")
-    for directory in sorted(_tf_dirs(repo)):
-        found += _destroyed_secret_versions(repo, directory)
+        elif job and job not in JOBS:
+            found.append(
+                f"{path} names job {job}, which takes no roots from {REGISTRY}"
+            )
+    gateway = [
+        entry.get("path", "") for entry in roots if entry.get("job") == "gateway"
+    ]
+    if len(gateway) != 1:
+        found.append(_one_root("gateway", len(gateway)))
+    trigger = " or ".join(GATEWAY)
+    found += [
+        f"{path} names job gateway, which runs only on a change under {trigger}"
+        for path in gateway
+        if not f"{path}/".startswith(GATEWAY)
+    ]
     return found
 
 
-def _applies(applies: dict[str, str | None], job: str, path: str) -> bool:
-    """Whether *job* applies *path*: the terraform job applies every root it is named
-    for, and any other job applies only the one root its TF_ROOT names."""
-    return job in applies and (job == TERRAFORM_JOB or applies[job] == path)
+def deployed(repo: Path = REPO_ROOT, job: str = "terraform") -> list[str]:
+    """The roots the registry gives Deploy's *job*, in registry order."""
+    roots = _registry(repo).get("roots", [])
+    return [entry["path"] for entry in roots if entry.get("job") == job]
 
 
-def deployed(repo: Path = REPO_ROOT) -> list[str]:
-    """The roots Deploy's terraform job applies, in registry order."""
-    return [
-        entry["path"] for entry in _entries(repo) if entry.get("job") == TERRAFORM_JOB
-    ]
+def lost_versions(plan: dict[str, Any]) -> list[str]:
+    """Each managed secret version the plan destroys on a state policy but ABANDON, or
+    leaves on such a policy for a later replace; names addresses, never values."""
+    found = []
+    for resource in plan.get("resource_changes") or []:
+        if resource.get("mode") != "managed" or resource.get("type") != SECRET_VERSION:
+            continue
+        change = resource["change"]
+        actions = "/".join(change["actions"])
+        address = resource["address"] + (
+            f" (deposed {resource['deposed']})" if resource.get("deposed") else ""
+        )
+        # Terraform destroys with the policy its state holds, not the config's.
+        held = (change.get("before") or {}).get("deletion_policy") or "unset"
+        after = change.get("after")
+        planned = (after or {}).get("deletion_policy") or "unset"
+        if (change.get("after_unknown") or {}).get("deletion_policy"):
+            planned = "unknown"
+        if "delete" in change["actions"] and held != KEPT:
+            found.append(
+                f"{address} ({actions}) is destroyed on deletion_policy {held}; "
+                f'apply deletion_policy = "{KEPT}" to its state first'
+            )
+        elif after is not None and planned != KEPT:
+            found.append(
+                f"{address} ({actions}) is planned on deletion_policy {planned}; "
+                f'set deletion_policy = "{KEPT}"'
+            )
+    return found
+
+
+def _check_plan() -> int:
+    """Read `terraform show -json <saved plan>` on stdin and print an error annotation
+    for each lost version, or one pass line."""
+    plan = json.load(sys.stdin)
+    version = str(plan.get("format_version", ""))
+    if not version.startswith("1."):
+        print(
+            "::error title=Terraform plan not read::the saved plan's JSON format is "
+            f"{version or 'missing'}; this check reads format 1.x only"
+        )
+        return 1
+    lost = lost_versions(plan)
+    for problem in lost:
+        print(f"::error title=Secret version not kept::{problem}")
+    if not lost:
+        print(
+            "the plan destroys no secret version and leaves none on a policy "
+            f"but {KEPT}"
+        )
+    return 1 if lost else 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    """`check` prints an error annotation per problem; `deploy` lists the roots."""
+    """`check` prints an error annotation per problem, `deploy` lists a job's roots
+    and `check-plan` judges a saved plan's JSON on stdin."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["check", "deploy"])
+    parser.add_argument("command", choices=["check", "deploy", "check-plan"])
     parser.add_argument("--repo", type=Path, default=REPO_ROOT)
+    parser.add_argument("--job", choices=JOBS, default="terraform")
+    parser.add_argument(
+        "--one", action="store_true", help="exit red unless the job has one root"
+    )
     args = parser.parse_args(argv)
+    if args.command == "check-plan":
+        return _check_plan()
     if args.command == "deploy":
-        print("\n".join(deployed(args.repo)))
+        roots = deployed(args.repo, args.job)
+        if args.one and len(roots) != 1:
+            print(
+                "::error title=Terraform root not deployed::"
+                + _one_root(args.job, len(roots)),
+                file=sys.stderr,
+            )
+            return 1
+        print("\n".join(roots))
         return 0
     found = problems(args.repo)
     for problem in found:

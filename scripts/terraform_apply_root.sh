@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Deploy's apply of one Terraform root: plan the whole root, apply a non-empty plan, then
-# fail if a fresh plan still shows changes; --check runs only that fresh plan.
+# Deploy's apply of one Terraform root: plan the whole root, check the saved plan, apply it
+# when non-empty, then fail if a fresh plan still shows changes; --check runs only that plan.
 set -uo pipefail
 check=false
 if [ "${1:-}" = "--check" ]; then
@@ -34,11 +34,19 @@ terraform -chdir="$root" init -input=false -no-color -backend-config="bucket=${p
   || fail "Terraform not applied" "init failed"
 if [ "$check" = false ]; then
   terraform -chdir="$root" plan -input=false -no-color -detailed-exitcode -out="$plan"
-  case $? in
-    0) echo "$root: no changes"; exit 0 ;;
-    2) ;;
+  planned=$?
+  case $planned in
+    0 | 2) ;;
     *) fail "Terraform not applied" "plan failed" ;;
   esac
+  # The saved plan's JSON holds secret values in clear, so it goes only to the check.
+  terraform -chdir="$root" show -json "$plan" \
+    | uv run --no-project python "$(dirname "$0")/terraform_roots.py" check-plan \
+    || fail "Terraform not applied" "its saved plan was refused or could not be read"
+  if [ "$planned" -eq 0 ]; then
+    echo "$root: no changes"
+    exit 0
+  fi
   mint "Terraform not applied"
   terraform -chdir="$root" apply -input=false -no-color "$plan" || fail "Terraform not applied" "apply failed"
 fi

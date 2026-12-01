@@ -1,0 +1,42 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-164-terraform-roots-from-registry"
+  at: "2026-12-01T14:10:20.632381Z"
+  kind: reread
+  status: pass
+  method: "STA-164: read the 'After a merge that changes the VM's config' section (registry paragraph, check bullet, per-root apply bullet, check-plan bullet) and the Deploy table row against scripts/terraform_roots.py (problems, deployed, lost_versions, _check_plan, main --job/--one), scripts/terraform_apply_root.sh and deploy.yml's terraform and gateway jobs; test_terraform_roots.py and test_gateway_release.py red then green. The rest of the note was not re-read."
+  details: "terraform_roots.py check reads only the registry ([[roots]] and [[modules]]) and the .tf directory listing; Deploy checks every saved plan with check-plan before any apply; the gateway job takes its one root from the merge's registry."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/sta-164-terraform-roots-from-registry"
+  at: "2026-12-01T14:10:21.959149Z"
+  kind: reread
+  status: pass
+  method: "STA-164: read the ABANDON paragraph and the gateway-job paragraph against deploy.yml's gateway inputs and plan steps, scripts/terraform_roots.py lost_versions and scripts/gateway_plan_guard.py judge (_abandons and _kept removed); test_the_plan_step_refuses_a_file_version_on_delete and the inputs-step tests red then green. The rest of the runbook was not re-read."
+  details: "check-plan, run before the guard, refuses a destroyed version or one on a policy other than ABANDON; the guard no longer checks deletion_policy; the job's root comes from the merge's registry."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/sta-164-terraform-roots-from-registry"
+  at: "2026-12-01T14:10:23.343142Z"
+  kind: reread
+  status: pass
+  method: "STA-164: read decision item 4's ABANDON sentence against scripts/terraform_roots.py lost_versions and its two call sites (terraform_apply_root.sh, deploy.yml gateway plan step). The rest of the ADR was not re-read."
+  details: "The refusal moved from a source scan of .tf files to check-plan on the saved plan."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-164-terraform-roots-from-registry"
+  at: "2026-12-01T14:10:24.825940Z"
+  kind: reread
+  status: pass
+  method: "STA-164: read the 'How a callback change reaches the gateway' paragraph against deploy.yml's gateway plan step (check-plan, then the guard). The rest of the note was not re-read."
+  details: "The gateway job applies only after check-plan and the guard both pass."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-164-terraform-roots-from-registry"
+  at: "2026-12-01T14:15:21.696620Z"
+  kind: reread
+  status: pass
+  method: "STA-164 review fixes: re-read the check bullet, the per-root apply bullet and the check-plan bullet against scripts/terraform_roots.py problems (duplicate paths) and lost_versions (after_unknown), and terraform_apply_root.sh; test_a_path_named_twice_is_refused and test_a_policy_known_only_after_apply_is_refused_as_unknown red then green. The rest of the note was not re-read."
+  details: "check also refuses a path named more than once; the 'red job fails the Deploy run' sentence is back on the per-root apply bullet it describes."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-164-terraform-roots-from-registry"
+  at: "2026-12-01T15:25:39.519075Z"
+  kind: reread
+  status: pass
+  method: "STA-164 review round 2: re-read the check bullet of 'After a merge that changes the VM's config' against scripts/terraform_roots.py problems() (the new gateway count and infra/litellm/ rule, _one_root shared with deploy --one) and scripts/deploy_decide.py GATEWAY; test_check_refuses_gateway_roots_the_gateway_job_cannot_apply red then green. The rest of the note was not re-read."
+  details: "terraform_roots.py check also refuses a registry that gives the gateway job other than exactly one root, or one outside infra/litellm/, the tree deploy_decide.py's GATEWAY names."

@@ -150,32 +150,12 @@ def test_abandoning_any_secret_version_is_applied(
     disabled["change"]["after"]["enabled"] = False
     unchanged = copy.deepcopy(abandon)
     unchanged["change"]["after"]["deletion_policy"] = "DELETE"
-    # Review finding 2026-11-30: a state-only change back to DELETE is refused too.
-    lowered = copy.deepcopy(abandon)
-    lowered["change"]["before"]["deletion_policy"] = "ABANDON"
-    lowered["change"]["after"]["deletion_policy"] = "DELETE"
     rest = [c for c in STALE_CALLBACK if c["address"] != abandon["address"]]
 
     assert _run(rest + [abandon], capsys)[:2] == (0, "apply=true")
-    for refused in (disabled, unchanged, lowered):
+    for refused in (disabled, unchanged):
         code, _, err = _run(rest + [refused], capsys)
         assert code == 1 and abandon["address"] in err
-
-
-def test_a_replace_while_the_state_still_destroys_is_refused(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """Terraform destroys a replaced version with the policy in its state, so a replace
-    of a version still on DELETE (the 2026-11-30 apply) goes by hand."""
-    plan = copy.deepcopy(STALE_CALLBACK)
-    plan[1]["change"]["before"] = {
-        **plan[1]["change"]["before"],
-        "deletion_policy": "DELETE",
-    }
-
-    code, _, err = _run(plan, capsys)
-
-    assert code == 1 and plan[1]["address"] in err
 
 
 def test_a_plan_without_the_service_is_refused(
