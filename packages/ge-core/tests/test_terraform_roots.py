@@ -4,6 +4,7 @@ every Terraform root is applied by Deploy or exempt with a reason."""
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import stat
 import subprocess
@@ -12,6 +13,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from test_release_helpers_script import _api, _github, _last
 
 ROOT = Path(__file__).resolve().parents[3]
 APPLY = ROOT / "scripts" / "terraform_apply_root.sh"
@@ -178,10 +180,23 @@ def _fake_terraform(tmp_path: Path, plans: list[int], apply_code: int = 0) -> Pa
     return bin_dir
 
 
-def _apply(tmp_path: Path, plans: list[int], apply_code: int = 0):
-    """Run the apply script on a root in *tmp_path* with a fake terraform."""
+def _fake_gcloud(bin_dir: Path, tmp_path: Path, code: int = 0) -> None:
+    """A `gcloud` that logs each token it mints as `gcloud mint` and exits *code*."""
+    script = bin_dir / "gcloud"
+    script.write_text(
+        "#!/usr/bin/env bash\n"
+        f'echo "gcloud mint" >> "{tmp_path}/calls"\n'
+        f"[ {code} -eq 0 ] && echo token-$RANDOM\n"
+        f"exit {code}\n"
+    )
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+
+
+def _apply(tmp_path: Path, plans: list[int], apply_code: int = 0, gcloud: int = 0):
+    """Run the apply script on a root in *tmp_path* with a fake terraform and gcloud."""
     _write(tmp_path, {"infra/app/x.auto.tfvars": 'project_id = "proj-1"\n'})
     bin_dir = _fake_terraform(tmp_path, plans, apply_code)
+    _fake_gcloud(bin_dir, tmp_path, gcloud)
     env = {
         **os.environ,
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
@@ -203,7 +218,7 @@ def test_an_empty_plan_applies_nothing(tmp_path: Path) -> None:
     done, calls = _apply(tmp_path, [0])
 
     assert done.returncode == 0, done.stdout + done.stderr
-    assert calls == ["init", "plan"]
+    assert calls == ["mint", "init", "plan"]
 
 
 def test_a_non_empty_plan_is_applied_and_checked_by_a_fresh_plan(
@@ -212,16 +227,32 @@ def test_a_non_empty_plan_is_applied_and_checked_by_a_fresh_plan(
     done, calls = _apply(tmp_path, [2, 0])
 
     assert done.returncode == 0, done.stdout + done.stderr
-    assert calls == ["init", "plan", "apply", "plan"]
-    init = (tmp_path / "calls").read_text().splitlines()[0]
+    assert calls == ["mint", "init", "plan", "mint", "apply", "mint", "plan"]
+    init = (tmp_path / "calls").read_text().splitlines()[1]
     assert "-backend-config=bucket=proj-1-tfstate" in init
+
+
+def test_each_token_is_masked_in_the_log(tmp_path: Path) -> None:
+    """Review finding 2026-11-30: one token for every root could expire mid-apply."""
+    done, _ = _apply(tmp_path, [2, 0])
+
+    masks = [line for line in done.stdout.splitlines() if "::add-mask::" in line]
+    assert len(masks) == 3 and all(m.startswith("::add-mask::token-") for m in masks)
+
+
+def test_no_token_stops_the_root_before_terraform_runs(tmp_path: Path) -> None:
+    done, calls = _apply(tmp_path, [0], gcloud=1)
+
+    assert done.returncode == 1
+    assert calls == ["mint"]
+    assert "no gcloud access token" in done.stdout
 
 
 def test_changes_left_after_the_apply_turn_the_step_red(tmp_path: Path) -> None:
     done, calls = _apply(tmp_path, [2, 2])
 
     assert done.returncode == 1
-    assert calls == ["init", "plan", "apply", "plan"]
+    assert calls == ["mint", "init", "plan", "mint", "apply", "mint", "plan"]
     assert "::error title=Terraform drift::infra/app" in done.stdout
 
 
@@ -229,7 +260,7 @@ def test_a_failed_apply_turns_the_step_red(tmp_path: Path) -> None:
     done, calls = _apply(tmp_path, [2], apply_code=1)
 
     assert done.returncode == 1
-    assert calls == ["init", "plan", "apply"]
+    assert calls == ["mint", "init", "plan", "mint", "apply"]
     assert "::error title=Terraform not applied::infra/app" in done.stdout
 
 
@@ -237,7 +268,7 @@ def test_a_failed_plan_turns_the_step_red(tmp_path: Path) -> None:
     done, calls = _apply(tmp_path, [1])
 
     assert done.returncode == 1
-    assert calls == ["init", "plan"]
+    assert calls == ["mint", "init", "plan"]
     assert "::error title=Terraform not applied::infra/app" in done.stdout
 
 
@@ -273,14 +304,91 @@ def test_the_job_refuses_unregistered_roots_before_it_applies_any() -> None:
     assert "terraform_roots.py deploy" in runs[apply]
 
 
-def test_the_job_applies_only_mains_tip_so_an_older_merge_never_undoes_a_newer() -> (
-    None
-):
-    steps = _job()["steps"]
-    tip = next(step for step in steps if step.get("id") == "tip")
-    apply = next(
-        step for step in steps if "terraform_apply_root.sh" in step.get("run", "")
+def _steps() -> dict[str, dict]:
+    """The terraform job's steps by name."""
+    return {step.get("name", ""): step for step in _job()["steps"]}
+
+
+def test_an_older_merge_is_skipped_only_when_a_newer_apply_attempt_carries_it() -> None:
+    """Review finding 2026-11-30: applying only main's tip left nothing applied
+    when the tip's own Deploy never reached this job (a failed Migrate, say)."""
+    job, steps = _job(), _steps()
+    order = steps["Skip a merge a newer Terraform apply already carries"]["run"]
+
+    assert job["steps"][0]["with"]["fetch-depth"] == 0
+    assert 'last="$(infra/main-vm/last-release.sh terraform-sha)"' in order
+    assert (
+        'scripts/deploy_decide.py superseded --commit "$COMMIT" --last "$last"'
+        ' >> "$GITHUB_ENV"' in order
+    )
+    gated = [step for step in job["steps"] if "if" in step]
+    assert "commits/main" not in WORKFLOW.read_text().split("  terraform:")[1]
+    assert {step["if"] for step in gated} == {
+        "env.SUPERSEDED != 'true'",
+        "always() && env.DEPLOYMENT_ID != ''",
+        "always()",
+    }
+
+
+def test_each_apply_is_recorded_as_a_terraform_release_deployment() -> None:
+    job, steps = _job(), _steps()
+    opened = steps["Open the Deployment"]["run"]
+    record = steps["Record the outcome"]
+
+    assert job["permissions"] == {"contents": "read", "deployments": "write"}
+    assert 'task: "terraform-release"' in opened
+    assert 'echo "DEPLOYMENT_ID=$id" >> "$GITHUB_ENV"' in opened
+    assert record["if"] == "always() && env.DEPLOYMENT_ID != ''"
+    assert 'state="$OUTCOME"' in record["run"]
+
+
+def test_each_root_gets_its_own_tokens_and_no_stdin() -> None:
+    """Review finding 2026-11-30: a root could read the loop's root list as stdin."""
+    run = _steps()["Plan, apply and re-plan each root"]["run"]
+
+    assert 'scripts/terraform_apply_root.sh "$root" < /dev/null' in run
+    assert "gcloud" not in run
+
+
+# -- last-release.sh terraform-sha, against the fake gh ------------------------
+
+
+def _attempts(tmp_path: Path, runs: list[tuple[int, str, str]]) -> None:
+    """Terraform apply attempts ahead of the recorded releases, newest first."""
+    repo = "repos/davidbzyk/general-environments"
+    listed = tmp_path / "api" / f"{repo.replace('/', '_')}_deployments.json"
+    attempts = [{"id": i, "sha": sha, "task": task} for i, sha, task in runs]
+    _api(tmp_path, f"{repo}/deployments", attempts + json.loads(listed.read_text()))
+
+
+def test_the_newest_terraform_attempt_counts_even_when_it_failed(
+    tmp_path: Path,
+) -> None:
+    """A failed apply may have changed part of its commit; an older merge must not
+    undo it."""
+    github = _github(tmp_path)
+    _attempts(
+        tmp_path,
+        [(42, "e" * 40, "gateway-release"), (41, "c" * 40, "terraform-release")],
+    )
+    _api(
+        tmp_path,
+        "repos/davidbzyk/general-environments/deployments/41/statuses",
+        [{"state": "failure"}],
     )
 
-    assert "commits/main" in tip["run"]
-    assert apply["if"] == "steps.tip.outputs.apply == 'true'"
+    done = _last(github, "terraform-sha")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "c" * 40
+
+
+def test_with_no_terraform_attempt_on_record_the_answer_is_empty(
+    tmp_path: Path,
+) -> None:
+    """Empty means nothing on record, so the first merge applies; a VM release is
+    not an attempt."""
+    done = _last(_github(tmp_path), "terraform-sha")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == ""

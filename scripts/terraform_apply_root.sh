@@ -10,6 +10,13 @@ fail() {
   exit 1
 }
 
+# Beast's own gcloud login, minted before each Terraform stage: a token lasts an hour.
+mint() {
+  GOOGLE_OAUTH_ACCESS_TOKEN="$(gcloud auth print-access-token)" || fail "$1" "no gcloud access token"
+  echo "::add-mask::$GOOGLE_OAUTH_ACCESS_TOKEN"
+  export GOOGLE_OAUTH_ACCESS_TOKEN
+}
+
 # Every root keeps its state in <project_id>-tfstate, the project its *.auto.tfvars names.
 project="$(awk -F'"' '/^project_id *=/ {print $2}' "$root"/*.auto.tfvars)"
 [ -n "$project" ] || fail "Terraform not applied" "no project_id in its *.auto.tfvars"
@@ -17,6 +24,7 @@ export TF_DATA_DIR="${RUNNER_TEMP:?}/terraform/${root//\//-}"
 mkdir -p "$TF_DATA_DIR"
 plan="$TF_DATA_DIR/deploy.tfplan"
 
+mint "Terraform not applied"
 terraform -chdir="$root" init -input=false -no-color -backend-config="bucket=${project}-tfstate" \
   || fail "Terraform not applied" "init failed"
 terraform -chdir="$root" plan -input=false -no-color -detailed-exitcode -out="$plan"
@@ -25,7 +33,9 @@ case $? in
   2) ;;
   *) fail "Terraform not applied" "plan failed" ;;
 esac
+mint "Terraform not applied"
 terraform -chdir="$root" apply -input=false -no-color "$plan" || fail "Terraform not applied" "apply failed"
+mint "Terraform drift"
 terraform -chdir="$root" plan -input=false -no-color -detailed-exitcode
 case $? in
   0) echo "$root: applied, and a fresh plan shows no changes" ;;

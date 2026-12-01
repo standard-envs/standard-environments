@@ -27,7 +27,7 @@ Terraform: `infra/control-plane/modules/temporal-server`, called from
 
 ```bash
 mise run control-plane:tf:plan            # expect only temporal-server resources
-GE_CONTROL_PLANE_APPLY_CONFIRM=create-ge-dev-pg mise run control-plane:tf:apply
+# merge it: Deploy's terraform job applies infra/control-plane/dev
 # grants, once, as the migrator (see okf/runbooks/temporal-server.md)
 mise run temporal:provision               # second run prints "no changes"
 mise run temporal:tunnel                  # frontend on localhost:17233

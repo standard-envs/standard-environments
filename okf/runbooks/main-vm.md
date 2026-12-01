@@ -342,10 +342,14 @@ On every merge (not a rollback, and not while `DEPLOY_PAUSED` is `true`) the `te
   `google_secret_manager_secret_version` without `deletion_policy = "ABANDON"` or `"DISABLE"`,
   which an apply replacing it would destroy while a running revision still mounts it (2026-11-30:
   the gateway's first apply destroyed the config and callback versions its serving revision mounted);
-- applies only when the merge is `main`'s tip, because each plan covers the whole root and an
-  older merge's plan would undo a newer one; the tip's own Deploy applies everything before it;
+- skips a merge that the newest apply attempt already carries (`last-release.sh terraform-sha`,
+  read by `deploy_decide.py superseded`), because each plan covers the whole root and an older
+  merge's plan would undo a newer one. The newest attempt counts even when it failed, since it
+  may have applied part of its commit, and each attempt is a `terraform-release` Deployment
+  whose status is the job's outcome;
 - for each root in registry order (`scripts/terraform_apply_root.sh`), plans with the Terraform
-  that `mise.toml` pins and beast's own gcloud login, applies a non-empty plan, then plans again
+  that `mise.toml` pins and beast's own gcloud login, minting a fresh token before the first plan,
+  the apply and the second plan, applies a non-empty plan, then plans again
   and fails red with a `Terraform drift` error when changes remain. A failed init, plan or apply
   fails it with `Terraform not applied`. The red job fails the Deploy run, which GitHub reports as
   it does any failed stage, and the next merge's Deploy plans and applies again.

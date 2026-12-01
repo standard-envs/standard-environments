@@ -1,6 +1,5 @@
-# Every Terraform root under infra/: the deploy.yml job that applies it, or why none does.
-# Deploy's terraform job applies its roots in this order; scripts/terraform_roots.py
-# refuses a root missing here (okf/runbooks/main-vm.md, "After a merge that changes the VM's config").
+# Every Terraform root under infra/, in the order Deploy applies them, with the deploy.yml job
+# that applies it or why none does; scripts/terraform_roots.py refuses a root missing here.
 
 [[roots]]
 path = "infra/control-plane/dev"
