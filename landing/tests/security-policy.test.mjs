@@ -12,6 +12,7 @@ before(/** Builds the public site once for the policy checks. */ () => {
 test("the security policy is built at /security-policy/ with its sections and report address", /** Checks the public policy route and its navigation targets. */ () => {
   const html = readBuilt(site.out, "security-policy/index.html");
   assert.ok(html, "security-policy/index.html was not built");
+  const policyStyles = [...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)].map(([, rules]) => rules).join("\n");
   assert.match(html, /<h1[^>]*>Security policy<\/h1>/);
   const toc = html.match(/<nav\b[^>]*aria-labelledby="policy-toc-heading"[^>]*>[\s\S]*?<\/nav>/)?.[0] ?? "";
   assert.ok(toc, "security policy table of contents was not built");
@@ -29,6 +30,9 @@ test("the security policy is built at /security-policy/ with its sections and re
   }
   assert.ok(hasReportLink, "policy body has no reporting email link");
   assert.ok(hasContactLink, "policy body has no general contact link");
+  assert.match(policyStyles, /\.prose\[data-astro-cid-[\w-]+\]\s+a\[data-astro-cid-[\w-]+\]\.button\{[^}]*color:var\(--button-fg\)[^}]*text-decoration:none\}/);
+  assert.match(policyStyles, /\.prose\[data-astro-cid-[\w-]+\]\s+a\[data-astro-cid-[\w-]+\]\.button:hover,[^{}]*:focus-visible\{[^}]*background:var\(--button-hover\)[^}]*color:var\(--button-fg\)[^}]*text-decoration:none\}/);
+  assert.doesNotMatch(policyStyles, /\.footer\[data-astro-cid-[\w-]+\]\s+a\[data-astro-cid-[\w-]+\]\.button\{[^}]*text-decoration:none\}/);
   const footer = html.match(/<footer\b[^>]*>[\s\S]*?<\/footer>/)?.[0] ?? "";
   assert.ok(footer, "security policy footer was not built");
   let hasAboutLink = false;
