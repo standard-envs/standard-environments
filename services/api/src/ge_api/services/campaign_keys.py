@@ -82,8 +82,8 @@ $$"""
 # task writers. A write that takes two members out of id order can meet a campaign's
 # share lock in a cycle; PostgreSQL ends one of the two with an error and its rollback
 # leaves no key stale. Ordering task writers is a rule each new one would have to keep.
-#: At commit: holds a queued campaign's member tasks against their writers, locks the
-#: datasets and benchmarks the queued ids reach, then finds and rewrites each campaign.
+#: At commit: holds the member tasks of a queued campaign, or of a queued dataset's
+#: campaigns, locks what the queued ids reach, then finds and rewrites each campaign.
 _SETTLE = """CREATE FUNCTION settle_campaign_keys() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -102,7 +102,7 @@ BEGIN
     PERFORM 1 FROM tasks t WHERE t.task_id IN (
             SELECT m.task_id FROM campaigns c
                 JOIN canonical_dataset_tasks m ON m.dataset_id = c.dataset_id
-                WHERE c.campaign_id = ANY(named))
+                WHERE c.campaign_id = ANY(named) OR c.dataset_id = ANY(moved))
         ORDER BY t.task_id FOR SHARE;
     SELECT array_agg(reached.id) INTO moved FROM (
         SELECT p.dataset_id AS id FROM canonical_dataset_publications p

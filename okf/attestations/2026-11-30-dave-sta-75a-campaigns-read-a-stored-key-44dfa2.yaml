@@ -75,3 +75,10 @@
   status: pass
   method: "Read the Campaign boards paragraph against settle_campaign_keys in services/api/src/ge_api/services/campaign_keys.py (the FOR SHARE statement in task_id order) and the multi-row task update in supersede in services/api/src/ge_api/services/bundles.py, which takes its rows in scan order. The rest of the note was not re-read."
   details: "Campaign boards now states the lock cycle a task write can form with a campaign's rewrite when it takes two member rows out of id order, and that PostgreSQL ends one of the two with an error whose rollback leaves no key stale."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-75a-campaigns-read-a-stored-key"
+  at: "2026-12-01T02:53:25.917092Z"
+  kind: reread
+  status: pass
+  method: "Read the Campaign boards paragraph against settle_campaign_keys in services/api/src/ge_api/services/campaign_keys.py (the FOR SHARE statement, whose condition now also takes a queued dataset's campaigns) and the one place membership rows are built, services/api/src/ge_api/services/harbor_dataset_publish.py; ran the two-session tests in tests/test_campaign_keys.py as written and with that clause removed. The rest of the note was not re-read."
+  details: "Campaign boards now says a write to a dataset's membership takes the share lock on member task rows when the dataset already holds a campaign, and that a new dataset holds none, so a publication takes no such lock."

@@ -67,6 +67,10 @@ LANGUAGE sql AS $$
             FROM unnest(targets) AS named(id)
         ON CONFLICT DO NOTHING
 $$"""
+# Review finding shown invalid (2026-12-01): no retry here and no ordered row locks in
+# task writers. A write that takes two members out of id order can meet a campaign's
+# share lock in a cycle; PostgreSQL ends one of the two with an error and its rollback
+# leaves no key stale. Ordering task writers is a rule each new one would have to keep.
 SETTLE = """CREATE FUNCTION settle_campaign_keys() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -85,7 +89,7 @@ BEGIN
     PERFORM 1 FROM tasks t WHERE t.task_id IN (
             SELECT m.task_id FROM campaigns c
                 JOIN canonical_dataset_tasks m ON m.dataset_id = c.dataset_id
-                WHERE c.campaign_id = ANY(named))
+                WHERE c.campaign_id = ANY(named) OR c.dataset_id = ANY(moved))
         ORDER BY t.task_id FOR SHARE;
     SELECT array_agg(reached.id) INTO moved FROM (
         SELECT p.dataset_id AS id FROM canonical_dataset_publications p

@@ -697,6 +697,46 @@ async def test_a_start_waits_for_a_hide_that_settled_before_its_member_was_linke
     assert keys == set()
 
 
+async def test_a_member_linked_to_a_campaigns_dataset_waits_for_its_settled_hide(
+    isolated_engine,
+) -> None:
+    """A write that links a member to a dataset holding a campaign, after that member's
+    hide settled, commits only after the hide and takes the campaign's key."""
+    _dataset_id, _benchmark_id, members, _hidden = await _sources(isolated_engine)
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    member, pending = members[0], None
+    async with factory() as setup:
+        later, _tasks = await _dataset(setup, "later", CURATED)
+        own = CanonicalDatasetTask.dataset_id == later
+        await _set(setup, CanonicalDatasetTask, own, app_identities=[])
+        campaign_id = await _campaign(setup, "filling", dataset_id=later)
+        await setup.commit()
+    async with factory() as hiding, factory() as linking, factory() as observer:
+        try:
+            opened = await _keys(observer, campaign_id)
+            await observer.rollback()
+            shown = Task.task_id == member.task_id
+            await _set(hiding, Task, shown, visibility=PRIVATE)
+            # The hide has resolved the member's datasets, as inside its commit.
+            await hiding.execute(
+                sa.text("SET CONSTRAINTS campaign_keys_settle IMMEDIATE")
+            )
+            link = {"task_id": member.task_id, "task_digest": member.digest}
+            await asyncio.wait_for(_set(linking, CanonicalDatasetTask, own, **link), 5)
+            pid = await linking.scalar(sa.text("SELECT pg_backend_pid()"))
+            pending = asyncio.create_task(linking.commit())
+            await _wait_locked(observer, pid, pending)
+            await hiding.commit()
+            await asyncio.wait_for(pending, 5)
+
+            keys = await _keys(observer, campaign_id)
+        finally:
+            await _finish(pending, hiding, linking)
+
+    assert opened == {SIGNED_IN}
+    assert keys == set()
+
+
 async def test_a_rewrite_waits_for_a_campaigns_delete_and_stores_it_no_key(
     isolated_engine,
 ) -> None:
