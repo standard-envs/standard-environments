@@ -8,9 +8,10 @@ branch_labels = None
 depends_on = None
 
 #: Only this revision's added table; shipped live-change registries stay frozen.
-# Review finding (wake on `last_seen_at` and `dismissed_at` too) shown invalid: the list
-# never followed them live; the Zero rows these triggers replace moved only the state
-# and the reason on screen, and a regrade showed at the next read (PR 1368).
+# Review finding (wake on `last_seen_at` and `dismissed_at` too) stands: the Zero rows
+# these triggers replace moved only the state and the reason on screen, and a regrade's
+# dates and verdicts follow the one notice `project_findings` sends per report, where
+# `last_seen_at` here would send one per issue and still miss an "improved" verdict.
 LIVE_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     # The benchmark's subject, not the raising report's: it outlives that report's
     # delete, and a panel follows one subject however many reports raised its issues.

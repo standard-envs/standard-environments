@@ -100,8 +100,8 @@ export function AnalyzeIssues({ source, reports, canRefine = false }: { source: 
   const issuesOptions = issuesQuery(identity.userId, source, reports.map((report) => `${report.analysisId}:${report.status}`).join());
   const listed = useQuery(issuesOptions);
   const issues = listed.data ?? [];
-  // A report's findings are recorded after it reads ready, a verdict or dismissal moves its issue's row, and a deleted
-  // report takes its issues: each write notifies the benchmark's one subject, which outlives the report that raised the issue.
+  // A report's findings are recorded after it reads ready, a dismissal moves its issue's row, and a deleted report takes its
+  // issues: the projection and each of those writes notify the benchmark's one subject, which outlives the raising report.
   useLiveSubjects([liveSubject.benchmarkAnalyses(source.id)], issuesOptions.queryKey);
   if (listed.error) return <p role="alert">{listed.error.message}</p>;
   if (!issues.length) return null;
