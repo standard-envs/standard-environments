@@ -526,6 +526,15 @@ describe("Repositories", () => {
     let adds = 0;
     routes({
       [`GET ${apiUrl("/repo-sources")}`]: () => response([]),
+      [`GET ${apiUrl(`/repo-sources/${sourceWire.source_id}/manifest`)}`]: /** The new row's missing manifest. */ () =>
+        response({
+          status: "missing",
+          commit: null,
+          reason: "no se.toml",
+          sets: [{ path: "se.toml", status: "missing", reason: "no se.toml" }],
+          full_name: sourceWire.full_name,
+          default_branch: "main",
+        }),
       [`GET ${apiUrl(`/repo-sources/github/start?${githubCallbackQuery()}`)}`]: () =>
         response(startWire),
       [`POST ${apiUrl("/repo-sources")}`]: () =>

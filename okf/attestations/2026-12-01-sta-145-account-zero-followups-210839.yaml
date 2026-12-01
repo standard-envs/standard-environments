@@ -1,0 +1,136 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "pi/agent10-sta-145"
+  at: "2026-12-01T07:02:47.838927Z"
+  kind: reread
+  status: pass
+  method: "Re-read the profile-row paragraph and covers list against the one-writer migration and write_account_profile; the rest of the note was not re-read."
+  details: "STA-145: the trigger and SQL rules are gone; one application writer owns the profile row."
+- note: "okf/architectures/repo-sources.md"
+  by: "pi/agent10-sta-145"
+  at: "2026-12-01T07:03:41.935462Z"
+  kind: reread
+  status: pass
+  method: "Re-read the source-list sentence and the Repositories page behavior against the pending-write store and the repo connect/remove paths; the rest of the note was not re-read."
+  details: "STA-145: a repository write shows until the replica matches it or the one shot ends."
+- note: "okf/architectures/campaigns.md"
+  by: "pi/agent10-sta-145"
+  at: "2026-12-01T07:04:09.420525Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes this note describes; the touched paths are the one-writer profile helper, its callers and the pending-write store, and this note was not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "pi/agent10-sta-145"
+  at: "2026-12-01T07:04:09.420525Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes this note describes; the touched paths are the one-writer profile helper, its callers and the pending-write store, and this note was not re-read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "pi/agent10-sta-145"
+  at: "2026-12-01T07:04:09.420525Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes this note describes; the touched paths are the one-writer profile helper, its callers and the pending-write store, and this note was not re-read."
+- note: "okf/architectures/live-events.md"
+  by: "pi/agent10-sta-145"
+  at: "2026-12-01T07:04:09.420525Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes this note describes; the touched paths are the one-writer profile helper, its callers and the pending-write store, and this note was not re-read."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "pi/agent10-sta-145"
+  at: "2026-12-01T07:04:09.420525Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes this note describes; the touched paths are the one-writer profile helper, its callers and the pending-write store, and this note was not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "pi/agent10-sta-145"
+  at: "2026-12-01T07:04:09.420525Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes this note describes; the touched paths are the one-writer profile helper, its callers and the pending-write store, and this note was not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "pi/agent10-sta-145"
+  at: "2026-12-01T07:04:09.420525Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes this note describes; the touched paths are the one-writer profile helper, its callers and the pending-write store, and this note was not re-read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "pi/agent10-sta-145"
+  at: "2026-12-01T07:04:09.420525Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes this note describes; the touched paths are the one-writer profile helper, its callers and the pending-write store, and this note was not re-read."
+- note: "okf/architectures/task-metadata-documents.md"
+  by: "pi/agent10-sta-145"
+  at: "2026-12-01T07:04:09.420525Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes this note describes; the touched paths are the one-writer profile helper, its callers and the pending-write store, and this note was not re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "pi/agent10-sta-145"
+  at: "2026-12-01T07:04:09.420525Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes this note describes; the touched paths are the one-writer profile helper, its callers and the pending-write store, and this note was not re-read."
+- note: "okf/runbooks/controlled-taxonomy-rollout.md"
+  by: "pi/agent10-sta-145"
+  at: "2026-12-01T07:04:09.420525Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes this note describes; the touched paths are the one-writer profile helper, its callers and the pending-write store, and this note was not re-read."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "pi/agent10-sta-145"
+  at: "2026-12-01T07:04:09.420525Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes this note describes; the touched paths are the one-writer profile helper, its callers and the pending-write store, and this note was not re-read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "pi/agent10-sta-145"
+  at: "2026-12-01T07:04:09.420525Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes this note describes; the touched paths are the one-writer profile helper, its callers and the pending-write store, and this note was not re-read."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "pi/agent10-sta-145"
+  at: "2026-12-01T07:04:09.420525Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes this note describes; the touched paths are the one-writer profile helper, its callers and the pending-write store, and this note was not re-read."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "pi/agent10-sta-145"
+  at: "2026-12-01T07:04:09.420525Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes this note describes; the touched paths are the one-writer profile helper, its callers and the pending-write store, and this note was not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "pi/agent10-sta-145"
+  at: "2026-12-01T07:04:09.420525Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes this note describes; the touched paths are the one-writer profile helper, its callers and the pending-write store, and this note was not re-read."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "pi/agent10-sta-145"
+  at: "2026-12-01T07:04:09.420525Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes this note describes; the touched paths are the one-writer profile helper, its callers and the pending-write store, and this note was not re-read."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "pi/agent10-sta-145"
+  at: "2026-12-01T07:04:09.420525Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes this note describes; the touched paths are the one-writer profile helper, its callers and the pending-write store, and this note was not re-read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "pi/agent10-sta-145"
+  at: "2026-12-01T07:49:45.164437Z"
+  kind: reread
+  status: pass
+  method: "Re-read the profile-row paragraph against the staged writer change; the rest of the note was not re-read."
+  details: "STA-145: the application writer is live; the trigger drop is staged for the release after this API deploys."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "pi/agent10-sta-145"
+  at: "2026-12-01T09:18:21.361614Z"
+  kind: reread
+  status: pass
+  method: "Re-read the profile-row paragraph against the staging and pending-write expiry wording; the rest of the note was not re-read."
+  details: "STA-145: the replica may lag and the browser holds a write until its one-shot deadline."

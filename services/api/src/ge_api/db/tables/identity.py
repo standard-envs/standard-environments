@@ -98,8 +98,7 @@ class User(Base):
 class AccountProfileRow(Base):
     """One account's owner-only profile row and call-record switch for the replica.
 
-    The database writes it from `users` in the writing transaction, so the page and
-    the account row never disagree; no email, hash or token is copied here.
+    `write_account_profile` writes it in the user's transaction; no secret is copied.
     """
 
     __tablename__ = "account_profile_rows"

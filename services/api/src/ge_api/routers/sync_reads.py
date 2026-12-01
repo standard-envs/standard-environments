@@ -16,9 +16,8 @@ async def token(
     session: DbSession,
     services: CoreServices,
 ) -> dict[str, str | int]:
-    """Exchange a signed-in session for a five-minute replica-only token; the generation
-    named is a lower bound on the permission list the token's queries will read, and the
-    key prefix lets the owner's page show a key's visible start without a REST read."""
+    """Exchange a signed-in session for a five-minute replica token, the permission list
+    generation it was minted under, and the key prefix the owner's page shows."""
     response.headers["Cache-Control"] = "no-store"
     generation = await permissions_generation(session, principal.user_id)
     return {

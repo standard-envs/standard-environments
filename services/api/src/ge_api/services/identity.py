@@ -14,7 +14,6 @@ from sqlalchemy.orm import aliased
 
 from ge_api.db.base import text_array
 from ge_api.db.tables.identity import (
-    AccountProfileRow,
     Contributor,
     Identity,
     IdentityDeletion,
@@ -22,6 +21,10 @@ from ge_api.db.tables.identity import (
     UserCapability,
 )
 from ge_api.profile_schemas import profile_complete
+from ge_api.services.account_profile import (
+    ensure_account_profile,
+    write_account_profile,
+)
 from ge_api.services.identity_lifecycle import identity_lock, lock_user_identities
 from ge_api.services.workos_users import WorkOSUser, WorkOSUsers
 from ge_core.models.user import ContributorStatus
@@ -78,6 +81,7 @@ async def _create_identity(
         ]
     )
     await session.flush()
+    await ensure_account_profile(session, user.user_id)
     return user
 
 
@@ -235,15 +239,12 @@ async def apply_workos_profile(
                 )
             )
         ).one()
-        await session.execute(
-            sa.update(AccountProfileRow)
-            .where(AccountProfileRow.user_id == user_id)
-            .values(
-                first_name=first,
-                last_name=last,
-                linkedin_url=linkedin,
-                profile_complete=profile_complete(first, last, linkedin),
-            )
+        await write_account_profile(
+            session,
+            user_id,
+            first_name=first,
+            last_name=last,
+            linkedin_url=linkedin,
         )
     if unnamed and any(names):
         # Function-local: `live_changes` imports this module through `sync_reads`.

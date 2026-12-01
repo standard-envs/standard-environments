@@ -67,6 +67,33 @@ async def test_zero_disabled_by_default(client, users):
     assert response.status_code == 503
 
 
+async def test_the_token_route_refuses_an_api_key_principal(client, api_app):
+    """The route takes `SessionUser`, so an API-key principal cannot mint."""
+    from ge_api.deps import get_current_user
+    from ge_core.ports.identity import Principal, Role
+
+    principal = Principal(
+        user_id="dev-contributor",
+        role=Role.CONTRIBUTOR,
+        capabilities=frozenset(),
+        display_name="Dev Contributor",
+        profile_complete=True,
+    )
+
+    def principal_for_route():
+        """The verified principal an API key would resolve to."""
+        return principal
+
+    api_app.dependency_overrides[get_current_user] = principal_for_route
+    try:
+        response = await client.post(
+            "/sync/token", headers={"authorization": "Bearer ge-sk-valid"}
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_current_user, None)
+    assert response.status_code == 403, response.text
+
+
 def test_an_api_key_is_refused_a_session_only_replica_token(monkeypatch):
     """The replica credential takes a browser session; a key cannot mint one."""
     from types import SimpleNamespace

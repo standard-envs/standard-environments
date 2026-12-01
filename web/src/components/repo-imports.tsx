@@ -24,6 +24,8 @@ import {
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
+import { applyPending, usePendingWrites, useWriteExpired } from "@/lib/pending-writes";
+import { zeroQueryStatus } from "@/lib/zero-query";
 import { useZeroRepoSources, type ZeroRepoSource } from "@/lib/zero-reads";
 import { formatRelative } from "@/lib/utils";
 
@@ -35,6 +37,22 @@ export const repoImportKeys = {
   setImports: (userId: string, sourceId: string, manifestPath: string | null) =>
     [...repoImportKeys.imports(userId, sourceId), manifestPath] as const,
 };
+
+/** The pending-write key for one account's repository list. */
+export const repoSourcesWriteKey = (userId: string) => `repo-sources:${userId}`;
+
+/** Whether a replica row carries the fields this repository write returned; a reinstall
+ * keeps the source id but changes the installation, so the id alone is not the write. */
+export function repoSourceMatches(row: unknown, source: RepoSource): boolean {
+  if (!row || typeof row !== "object") return false;
+  const replica = row as Partial<Pick<ZeroRepoSource, "sourceId" | "installationId" | "fullName"
+    | "defaultBranch" | "manifestPath">>;
+  return replica.sourceId === source.source_id
+    && replica.installationId === source.installation_id
+    && replica.fullName === source.full_name
+    && replica.defaultBranch === source.default_branch
+    && replica.manifestPath === source.manifest_path;
+}
 
 /** "12 of 16 read", then the import's own reason when it gives one: why it failed, or
  *  that a finished import could not move its benchmark. */
@@ -127,22 +145,18 @@ export function useRepoSources(enabled = true) {
   const { identity } = useIdentity();
   const zero = useZeroRepoSources(enabled);
   const rows = Array.isArray(zero) ? zero : undefined;
+  const expired = useWriteExpired(repoSourcesWriteKey(identity.userId), rows);
   const rest = useQuery({
     queryKey: repoImportKeys.sources(identity.userId),
-    queryFn: ({ signal }) => fetchRepoSources(signal),
-    enabled: enabled && rows === undefined && zero !== ZERO_PENDING,
+    queryFn: /** REST answers when no replica rows are held. */ ({ signal }) => fetchRepoSources(signal),
+    enabled: enabled && (rows === undefined || expired) && zero !== ZERO_PENDING,
   });
   const fromZero = rows !== undefined;
-  const data = rows ? rows.map(repoSourceFromZero) : rest.data;
-  const pending = !fromZero && rest.isPending;
-  return {
-    ...rest,
-    data,
-    isPending: pending,
-    isLoading: pending,
-    isError: !fromZero && rest.isError,
-    error: fromZero ? null : rest.error,
-  };
+  const base = rows ? rows.map(repoSourceFromZero) : rest.data;
+  // A connect or remove answer stays shown until its commit reaches the replica or its one shot ends.
+  const writes = usePendingWrites<RepoSource[] | undefined>(repoSourcesWriteKey(identity.userId), rows);
+  const data = expired ? applyPending(rest.data ?? base, writes) : applyPending(base, writes);
+  return { ...rest, ...(expired ? rest : zeroQueryStatus(fromZero, rest)), data };
 }
 
 /** One eval set's imports (every set's for a null one), re-read as a running one moves. */

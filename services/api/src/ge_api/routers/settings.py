@@ -101,6 +101,7 @@ from ge_api.schemas import (
     UserCredentialRead,
     UserCredentialUpdate,
 )
+from ge_api.services.account_profile import write_account_profile
 from ge_api.services.analyses import analysis_facts
 from ge_api.services.api_keys import (
     ApiKeyLimited,
@@ -1134,6 +1135,9 @@ async def write_gateway_calls(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="this account has no profile"
         )
+    await write_account_profile(
+        session, principal.user_id, record_gateway_calls=body.record
+    )
     await session.commit()
     return body
 

@@ -3,6 +3,7 @@ import { renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 
+import type { RepoSource } from "@/data/repo-sources-client";
 import type { ZeroRepoSource } from "@/lib/zero-reads";
 
 /** The replica's repository rows for this test. */
@@ -11,14 +12,26 @@ const replica = vi.hoisted(() => ({ sources: undefined as ZeroRepoSource[] | und
 vi.mock("@/lib/zero-reads", () => ({ useZeroRepoSources: /** The rows this test holds. */ () => replica.sources }));
 
 import { IdentityProvider } from "@/lib/identity";
+import { addPendingWrite, usePendingWrites } from "@/lib/pending-writes";
 
-import { useRepoSources } from "./repo-imports";
+import { repoSourceMatches, repoSourcesWriteKey, useRepoSources } from "./repo-imports";
 
 const IDENTITY = { userId: "alice", displayName: "Alice", role: "contributor" as const, canReview: false };
 const SOURCE: ZeroRepoSource = { sourceId: "11111111-1111-4111-8111-111111111111", ownerId: "alice", installationId: 7,
   githubRepoId: 9, fullName: "acme/evals", defaultBranch: "main", manifestPath: "se.toml", createdAt: 1_700_000_000_000,
   benchmarks: [{ benchmarkId: "22222222-2222-4222-8222-222222222222", sourceId: "11111111-1111-4111-8111-111111111111",
     manifestPath: "se.toml", importId: null }] };
+/** The same repository in the page's shape. */
+const PAGE_SOURCE: RepoSource = {
+  source_id: SOURCE.sourceId,
+  installation_id: SOURCE.installationId,
+  github_repo_id: SOURCE.githubRepoId,
+  full_name: SOURCE.fullName,
+  default_branch: SOURCE.defaultBranch,
+  manifest_path: SOURCE.manifestPath,
+  created_at: new Date(SOURCE.createdAt).toISOString(),
+  benchmarks: [],
+};
 
 /** A query client and a signed-in identity around each hook render. */
 function wrapper({ children }: { children: ReactNode }) {
@@ -29,12 +42,12 @@ function wrapper({ children }: { children: ReactNode }) {
   );
 }
 
-beforeEach(() => {
+beforeEach(/** Start each test with no replica rows. */ () => {
   replica.sources = undefined;
   vi.unstubAllGlobals();
 });
 
-it("answers the repository list from the replica with its eval-set links and no REST read", async () => {
+it("answers the repository list from the replica with its eval-set links and no REST read", /** The replica rows are the list. */ async () => {
   replica.sources = [SOURCE];
   const fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);
@@ -47,7 +60,7 @@ it("answers the repository list from the replica with its eval-set links and no 
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
-it("reads the list over REST when the replica holds no rows", async () => {
+it("reads the list over REST when the replica holds no rows", /** No replica rows fall back to REST. */ async () => {
   const fetchMock = vi.fn(async (url: string) => {
     expect(url).toContain("/repo-sources");
     return Response.json([]);
@@ -56,4 +69,25 @@ it("reads the list over REST when the replica holds no rows", async () => {
   const { result } = renderHook(() => useRepoSources(), { wrapper });
   await waitFor(() => expect(result.current.data).toEqual([]));
   expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it("keeps a repository write until the replica carries its fields", /** A stale row is not the write. */ () => {
+  const updated = { ...PAGE_SOURCE, installation_id: 8, full_name: "acme/renamed" };
+  const stale = [{ ...SOURCE, installationId: 7, fullName: "acme/evals" }];
+  const write = {
+    subject: `source:${SOURCE.sourceId}`,
+    kind: "add" as const,
+    apply: /** Put the written repository first. */ (rows: RepoSource[] | undefined) => [
+      { ...PAGE_SOURCE }, ...(rows ?? []).filter((row) => row.source_id !== PAGE_SOURCE.source_id),
+    ],
+    matches: /** The replica must carry the write's fields. */ (replica: unknown) =>
+      Array.isArray(replica) && replica.some((row) => repoSourceMatches(row, updated)),
+  };
+  addPendingWrite(repoSourcesWriteKey("alice"), write);
+  const { result, rerender } = renderHook(/** Render the pending-write view for a replica snapshot. */ ({ rows }) => usePendingWrites<RepoSource[] | undefined>(repoSourcesWriteKey("alice"), rows), {
+    initialProps: { rows: stale },
+  });
+  expect(result.current).toHaveLength(1);
+  rerender({ rows: [{ ...stale[0], installationId: 8, fullName: "acme/renamed" }] });
+  expect(result.current).toHaveLength(0);
 });

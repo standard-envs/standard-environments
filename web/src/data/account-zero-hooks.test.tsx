@@ -3,6 +3,8 @@ import { renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 
+import { clearPendingWrites, pendingWrites } from "@/lib/pending-writes";
+import type { ApiKey } from "./api-keys-client";
 import type { ZeroApiKey, ZeroViewerProfile } from "@/lib/zero-reads";
 
 /** The replica's answers the three hooks read, set per test. */
@@ -19,8 +21,8 @@ vi.mock("@/lib/zero-reads", async (importOriginal) => ({
   useZeroKeyPrefix: /** The prefix the token mint answered with. */ () => replica.prefix,
 }));
 
-import { apiKeyKeys, useApiKeys, useCreateApiKey, useRecordGatewayCalls } from "./api-keys-hooks";
-import { profileKeys, useProfile } from "./profile-hooks";
+import { apiKeysWriteKey, useApiKeys, useCreateApiKey, useRecordGatewayCalls, useRevokeApiKey, useSaveRecordGatewayCalls } from "./api-keys-hooks";
+import { profileWriteKey, useProfile, useWriteProfile } from "./profile-hooks";
 
 /** The query client each test can write a save answer into. */
 let client: QueryClient;
@@ -39,6 +41,7 @@ const profileWire = { first_name: "Alice", last_name: "A", github_username: null
   display_name: "Alice A", email: "alice@example.test", role: "contributor", profile_complete: true };
 
 beforeEach(() => {
+  clearPendingWrites();
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   replica.profile = undefined;
   replica.keys = undefined;
@@ -46,7 +49,7 @@ beforeEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("answers the profile from the replica row with no REST read", async () => {
+it("answers the profile from the replica row with no REST read", /** The replica row is the whole read. */ async () => {
   replica.profile = PROFILE;
   const fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);
@@ -56,7 +59,7 @@ it("answers the profile from the replica row with no REST read", async () => {
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
-it("reads the profile over REST when the replica holds no row", async () => {
+it("reads the profile over REST when the replica holds no row", /** No replica row falls back to REST. */ async () => {
   const fetchMock = vi.fn(async () => Response.json(profileWire));
   vi.stubGlobal("fetch", fetchMock);
   const { result } = renderHook(() => useProfile("alice", OWNER), { wrapper });
@@ -64,7 +67,7 @@ it("reads the profile over REST when the replica holds no row", async () => {
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
-it("shows the deployment prefix on a replica key row and reads no REST list", async () => {
+it("shows the deployment prefix on a replica key row and reads no REST list", /** The token prefix decorates the replica row. */ async () => {
   replica.keys = [KEY];
   const fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);
@@ -74,7 +77,7 @@ it("shows the deployment prefix on a replica key row and reads no REST list", as
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
-it("answers the call-record switch from the same replica profile row", async () => {
+it("answers the call-record switch from the same replica profile row", /** The switch shares the profile row. */ async () => {
   replica.profile = PROFILE;
   const fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);
@@ -83,34 +86,49 @@ it("answers the call-record switch from the same replica profile row", async () 
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
-it("shows a profile save's answer until the replica row catches up", async () => {
+it("shows a profile save's answer until the replica row catches up", /** The write answer precedes its replica row. */ async () => {
   replica.profile = PROFILE;
-  vi.stubGlobal("fetch", vi.fn());
-  const { result } = renderHook(() => useProfile("alice", OWNER), { wrapper });
-  await waitFor(() => expect(result.current.data?.firstName).toBe("Alice"));
-  client.setQueryData(profileKeys.own("alice"), { ...result.current.data, firstName: "Saved" });
-  await waitFor(() => expect(result.current.data?.firstName).toBe("Saved"));
+  const fetchMock = vi.fn(async () => Response.json({ ...profileWire, first_name: "Saved" }));
+  vi.stubGlobal("fetch", fetchMock);
+  const read = renderHook(() => useProfile("alice", OWNER), { wrapper });
+  const write = renderHook(() => useWriteProfile("alice"), { wrapper });
+  await waitFor(() => expect(read.result.current.data?.firstName).toBe("Alice"));
+  write.result.current.mutate({ firstName: "Saved", lastName: "A", githubUsername: "", linkedinUrl: "", websiteUrl: "" });
+  await waitFor(() => expect(read.result.current.data?.firstName).toBe("Saved"));
+  replica.profile = { ...PROFILE, firstName: "Saved", githubUsername: null };
+  read.rerender();
+  await waitFor(() => expect(pendingWrites(profileWriteKey("alice"))).toHaveLength(0));
+  expect(read.result.current.data?.firstName).toBe("Saved");
 });
 
-it("shows a created key until the replica catches up, and keeps the replica's prefix", async () => {
+it("shows a created key until the replica catches up, and keeps the replica's prefix", /** A created key joins the replica list once. */ async () => {
   replica.keys = [KEY];
-  vi.stubGlobal("fetch", vi.fn());
-  const { result } = renderHook(() => useApiKeys("alice"), { wrapper });
-  await waitFor(() => expect(result.current.data).toHaveLength(1));
-  client.setQueryData(apiKeyKeys.own("alice"), [{ ...result.current.data![0], prefix: "newkey", startsWith: "ge-sk-newkey" }]);
-  await waitFor(() => expect(result.current.data?.[0]?.prefix).toBe("newkey"));
+  const fetchMock = vi.fn(async () => Response.json({
+    key: "ge-sk-new.secret",
+    api_key: { prefix: "newkey", starts_with: "ge-sk-newkey", label: "new", created_at: "2026-12-01T00:00:00Z", last_used_at: null, expires_at: null, revoked_at: null, reaches_models: false },
+    reaches_models: false,
+    gateway_base_url: null,
+  }));
+  vi.stubGlobal("fetch", fetchMock);
+  const result = renderHook(() => useApiKeys("alice"), { wrapper });
+  const create = renderHook(() => useCreateApiKey("alice"), { wrapper });
+  await waitFor(() => expect(result.result.current.data).toHaveLength(1));
+  create.result.current.mutate({ label: "new", expiresInDays: 90 });
+  await waitFor(() => expect(result.result.current.data?.[0]?.prefix).toBe("newkey"));
+  expect(result.result.current.data?.[1]?.prefix).toBe("abc123");
 });
 
-it("shows a saved call-record switch until the replica row catches up", async () => {
+it("shows a saved call-record switch until the replica row catches up", /** The saved switch precedes its replica row. */ async () => {
   replica.profile = PROFILE;
-  vi.stubGlobal("fetch", vi.fn());
-  const { result } = renderHook(() => useRecordGatewayCalls("alice"), { wrapper });
-  await waitFor(() => expect(result.current.data).toBe(false));
-  client.setQueryData(apiKeyKeys.recordCalls("alice"), true);
-  await waitFor(() => expect(result.current.data).toBe(true));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ record: true })));
+  const read = renderHook(() => useRecordGatewayCalls("alice"), { wrapper });
+  const write = renderHook(() => useSaveRecordGatewayCalls("alice"), { wrapper });
+  await waitFor(() => expect(read.result.current.data).toBe(false));
+  write.result.current.mutate(true);
+  await waitFor(() => expect(read.result.current.data).toBe(true));
 });
 
-it("does not hide the replica's other keys when a create seeds no REST cache", async () => {
+it("does not hide the replica's other keys when a create seeds no REST cache", /** A create adds to the rows shown. */ async () => {
   replica.keys = [KEY];
   const fetchMock = vi.fn(async () => Response.json({
     key: "ge-sk-new.secret",
@@ -129,4 +147,36 @@ it("does not hide the replica's other keys when a create seeds no REST cache", a
   create.result.current.mutate({ label: "new", expiresInDays: 90 });
   await waitFor(() => expect(create.result.current.isSuccess).toBe(true));
   expect(keys.result.current.data?.map(/** The listed prefix. */ (key) => key.prefix)).toEqual(["newkey", "abc123"]);
+});
+
+it("keeps a key hidden when its create reaches the replica after its revoke", /** The later revoke wins over the create. */ async () => {
+  replica.keys = [KEY];
+  const created = { prefix: "newkey", userId: "alice", label: "new", createdAt: 1_700_000_000_000,
+    lastUsedAt: null, expiresAt: null, revokedAt: null };
+  const fetchMock = vi.fn(/** Answer the create or revoke call. */ async (_url: string, init?: RequestInit) => init?.method === "DELETE"
+    ? new Response(null, { status: 204 })
+    : Response.json({
+        key: "ge-sk-new.secret",
+        api_key: { prefix: "newkey", starts_with: "ge-sk-newkey", label: "new", created_at: "2026-12-01T00:00:00Z", last_used_at: null, expires_at: null, revoked_at: null, reaches_models: false },
+        reaches_models: false,
+        gateway_base_url: null,
+      }));
+  vi.stubGlobal("fetch", fetchMock);
+  const list = renderHook(() => useApiKeys("alice"), { wrapper });
+  const create = renderHook(() => useCreateApiKey("alice"), { wrapper });
+  const revoke = renderHook(() => useRevokeApiKey("alice"), { wrapper });
+  await waitFor(() => expect(list.result.current.data).toHaveLength(1));
+  create.result.current.mutate({ label: "new", expiresInDays: 90 });
+  await waitFor(() => expect(create.result.current.isSuccess).toBe(true));
+  revoke.result.current.mutate("newkey");
+  await waitFor(() => expect(revoke.result.current.isSuccess).toBe(true));
+  const remaining = pendingWrites<ApiKey[] | undefined>(apiKeysWriteKey("alice"));
+  expect(remaining).toHaveLength(1);
+  expect(remaining[0].apply([{ prefix: "abc123" } as ApiKey, { prefix: "newkey" } as ApiKey])).toEqual([{ prefix: "abc123" }]);
+  replica.keys = [KEY, created];
+  list.rerender();
+  await waitFor(() => expect(list.result.current.data?.map(/** The listed prefix. */ (key) => key.prefix)).toEqual(["abc123"]));
+  replica.keys = [KEY, { ...created, revokedAt: 1_700_000_100_000 }];
+  list.rerender();
+  await waitFor(() => expect(list.result.current.data?.find(/** The revoked row. */ (key) => key.prefix === "newkey")?.revokedAt).toBe(new Date(1_700_000_100_000).toISOString()));
 });

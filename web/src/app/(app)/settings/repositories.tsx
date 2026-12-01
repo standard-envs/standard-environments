@@ -4,7 +4,7 @@ import { queryView, useMarkContent } from "@/lib/page-reads";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
-import { RepoImportCell, repoManifestQuery, useRepoSources } from "@/components/repo-imports";
+import { RepoImportCell, repoManifestQuery, repoSourcesWriteKey, repoSourceMatches, useRepoSources } from "@/components/repo-imports";
 import { Button } from "@/components/ui/button";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import { orgKeys } from "@/data/orgs-hooks";
@@ -19,6 +19,7 @@ import {
   type RepoSource,
 } from "@/data/repo-sources-client";
 
+import { addPendingWrite, nextWriteSequence } from "@/lib/pending-writes";
 import { useIdentity } from "@/lib/identity";
 
 import {
@@ -94,12 +95,20 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
   }, [moved, queryClient]);
   const remove = useMutation({
     mutationFn: () => removeRepoSource(source.source_id),
-    onSuccess: () =>
-      Promise.all([
+    onMutate: /** The request's start order, so a late answer cannot win. */ () => ({ sequence: nextWriteSequence() }),
+    onSuccess: /** Drop the removed row until the replica confirms it. */ (_done, _vars, context) => {
+      addPendingWrite(repoSourcesWriteKey(identity.userId), {
+        subject: `source:${source.source_id}`,
+        sequence: context?.sequence,
+        apply: /** Drop the removed source from the rows shown. */ (base: RepoSource[] | undefined) => (base ?? []).filter((each) => each.source_id !== source.source_id),
+        matches: /** The one shot is the evidence; a stale snapshot may predate the delete. */ () => false,
+      });
+      return Promise.all([
         queryClient.invalidateQueries({ queryKey: ["repo-sources"] }),
         // The source's links go with it, and a benchmark read states whether one remains.
         queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.all(identity.userId) }),
-      ]),
+      ]);
+    },
   });
   // One row per eval set; before the read lands, or when the repository is
   // unreadable, a single row says why.
@@ -248,9 +257,22 @@ export function Repositories() {
       if (picked.length === 0) return;
       // An All-repositories pick connects every repository it lists, at once and uncapped;
       // the owner chose automatic connection knowing that.
+      const sequence = nextWriteSequence();
       const results = await Promise.allSettled(
         picked.map((repository) => addRepoSource(installationId, repository)),
       );
+      for (const result of results) {
+        if (result.status !== "fulfilled") continue;
+        const source = result.value;
+        addPendingWrite(repoSourcesWriteKey(userId), {
+          subject: `source:${source.source_id}`,
+          sequence,
+            apply: /** Add the connected source to the rows shown. */ (base: RepoSource[] | undefined) => [source,
+            ...(base ?? []).filter((each) => each.source_id !== source.source_id)],
+          matches: /** Whether the replica holds this write's fields. */ (replica) => Array.isArray(replica)
+            && replica.some((row) => repoSourceMatches(row, source)),
+        });
+      }
       void queryClient.invalidateQueries({ queryKey: ["repo-sources"] });
       const failed = results.flatMap((result, index) =>
         result.status === "rejected"
