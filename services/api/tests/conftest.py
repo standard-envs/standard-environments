@@ -21,6 +21,7 @@ from ge_api.testing import (  # noqa: F401 -- re-exported as fixtures
     bundle_dir,
     bundle_storage,
     client,
+    credential_guard,
     database_url,
     engine,
     isolated_engine,
