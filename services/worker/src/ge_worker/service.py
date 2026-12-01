@@ -2478,7 +2478,7 @@ class JobService:
                 session,
                 job,
                 error=str(exc),
-                failure_reason="environment_configuration",
+                failure_reason=exc.failure_reason,
                 failure_retryable=False,
                 failure_stage=retry_failure_stage(job),
             )
@@ -6244,7 +6244,7 @@ class JobService:
                     try:
                         await self._require_job_compose(session, job)
                         delay = await self._prepare_runner_image(session, job)
-                    except (ValueError, TaskComposeRunRefused) as exc:
+                    except ValueError as exc:
                         raise RunnerPreparationFailed(str(exc)) from exc
                     if delay is not None:
                         raise RunnerPreparationPending()
@@ -6266,8 +6266,13 @@ class JobService:
                         )
                 except RunnerPreparationPending:
                     return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING)
-                except RunnerPreparationFailed as exc:
+                except (RunnerPreparationFailed, TaskComposeRunRefused) as exc:
                     owner = job.workflow_run_id
+                    if not job.runner_image_error and isinstance(
+                        exc, TaskComposeRunRefused
+                    ):
+                        # The next poll may observe shutdown without entering the guard.
+                        job.failure_reason = exc.failure_reason
                     job.runner_image_error = job.runner_image_error or str(exc)
                     job.last_error = str(exc)
                     await session.flush()
@@ -6315,7 +6320,11 @@ class JobService:
                 update={
                     "status": RunStatus.FAILED,
                     "error": job.runner_image_error,
-                    "failure_reason": "runner_image_preparation_failed",
+                    "failure_reason": (
+                        job.failure_reason
+                        if job.failure_reason == TaskComposeRunRefused.failure_reason
+                        else "runner_image_preparation_failed"
+                    ),
                     "failure_retryable": False,
                 }
             )

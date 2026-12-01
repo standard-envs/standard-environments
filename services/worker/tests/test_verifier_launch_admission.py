@@ -16,6 +16,7 @@ from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import materialise_bundle, resolve_task_references, task_reference
 from ge_core.harbor.compose_networks import VerifierApprovalRequired
+from ge_core.ports.runner import RunHandle
 from ge_core.runner_images import prepare_before_launch
 from ge_worker import service as worker
 
@@ -258,6 +259,9 @@ async def test_worker_refuses_unapproved_verifier_before_launch(
     await service.claim_and_launch(session, claimed_job=job, run_id="owner")
 
     terminalize.assert_awaited_once()
+    assert (
+        terminalize.await_args.kwargs["failure_reason"] == "environment_configuration"
+    )
     assert terminalize.await_args.kwargs["failure_retryable"] is False
     assert (
         "requires reviewer approval or owner trust"
@@ -272,17 +276,18 @@ async def test_worker_refuses_unapproved_verifier_before_launch(
         ValueError("invalid Compose structure"),
     ],
 )
-async def test_batch_phase_cancels_a_compose_refusal(monkeypatch, tmp_path, refusal):
-    """A permanent Compose refusal cancels the job instead of retrying the phase."""
-    job = SimpleNamespace(
+@pytest.mark.parametrize("cancel_pending", [False, True], ids=["immediate", "delayed"])
+async def test_batch_phase_cancels_a_compose_refusal(
+    monkeypatch, tmp_path, refusal, cancel_pending
+):
+    """Checkpoint the same Compose refusal classification as the claim path."""
+    job = worker.JobSubmission(
         job_id=uuid4(),
-        cancel_requested_at=None,
+        kind=worker.HARBOR_RUN_KIND,
+        environment="gcpbatch",
+        status=worker.RunStatus.RUNNING,
         external_ref="held",
-        output_dir=None,
-        terminal_status=None,
         workflow_run_id="owner",
-        runner_image_error=None,
-        last_error=None,
     )
     service = object.__new__(worker.JobService)
 
@@ -294,14 +299,20 @@ async def test_batch_phase_cancels_a_compose_refusal(monkeypatch, tmp_path, refu
         """Run the shared Compose check on the phase's admission view."""
         await sandbox.require_task_compose(tmp_path, "gcpbatch", approve_verifier=None)
 
+    cancelled = RunHandle(job_id=job.job_id, status=worker.RunStatus.CANCELLED)
+    runner_cancel = AsyncMock(
+        return_value=(
+            cancelled.model_copy(update={"status": worker.RunStatus.RUNNING})
+            if cancel_pending
+            else cancelled
+        )
+    )
+    prepare_image = AsyncMock()
     monkeypatch.setattr(sandbox, "validate_task_compose", validate)
     monkeypatch.setattr(service, "_require_job_compose", check)
+    monkeypatch.setattr(service, "_prepare_runner_image", prepare_image)
     monkeypatch.setattr(service, "_relock_owned", AsyncMock(return_value=job))
-    monkeypatch.setattr(
-        service,
-        "_runner_cancel",
-        AsyncMock(return_value=SimpleNamespace(status=worker.RunStatus.RUNNING)),
-    )
+    monkeypatch.setattr(service, "_runner_cancel", runner_cancel)
 
     async def status(*_args, **_kwargs):
         """Run the next-phase hook before the runner could create a VM."""
@@ -309,12 +320,25 @@ async def test_batch_phase_cancels_a_compose_refusal(monkeypatch, tmp_path, refu
         pytest.fail("Batch continued to phase launch without verifier approval")
 
     monkeypatch.setattr(service, "_runner_status", status)
-    outcome = await service.poll(AsyncMock(), job)
+    session = AsyncMock()
+    outcome = await service.poll(session, job, finish=False)
 
-    service._runner_cancel.assert_awaited_once()
-    assert str(refusal) in outcome.error
-    assert outcome.error.startswith("gcpbatch refused task:")
-    assert job.last_error == outcome.error
+    if cancel_pending:
+        assert outcome.status is worker.RunStatus.RUNNING
+        assert job.terminal_status is None
+        assert outcome.error == job.last_error
+        monkeypatch.setattr(
+            service, "_runner_status", AsyncMock(return_value=cancelled)
+        )
+        await service.poll(session, job, finish=False)
+
+    runner_cancel.assert_awaited_once()
+    prepare_image.assert_not_awaited()
+    assert job.terminal_status is worker.RunStatus.FAILED
+    assert job.terminal_error.startswith("gcpbatch refused task:")
+    assert str(refusal) in job.terminal_error
+    assert job.failure_retryable is False
+    assert job.failure_reason == "environment_configuration"
 
 
 @pytest.mark.parametrize(

@@ -117,3 +117,17 @@
   status: unknown
   method: "Dependency-only: Searched the survey for analysis, wrapper, saved CAS, materialization, launch paths, source artifacts and run-outcome-classification. Read the linked reward-contract paragraph. The remainder was not reread."
   details: "The linked paragraph describes reward scoring and evidence; the wrapper retry storage change does not alter those claims."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T11:11:33.552853Z"
+  kind: reread
+  status: pass
+  method: "Read the Compose refusal paragraphs against TaskComposeRunRefused, the claim handler, JobService.poll and the four mocked terminal-proof cases. Did not re-read the rest of the notes or launch a live runner."
+  details: "A permanent Compose refusal retains its nonretryable environment_configuration classification after immediate or delayed Batch cancellation."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T11:11:33.552853Z"
+  kind: reread
+  status: pass
+  method: "Read the Compose refusal paragraphs against TaskComposeRunRefused, the claim handler, JobService.poll and the four mocked terminal-proof cases. Did not re-read the rest of the notes or launch a live runner."
+  details: "A permanent Compose refusal retains its nonretryable environment_configuration classification after immediate or delayed Batch cancellation."

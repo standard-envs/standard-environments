@@ -2443,6 +2443,9 @@ The exported [owned-version append route](../datasets/custom-benchmarks.md#owned
 ## Runner preparation (2026-10-01)
 
 Jobs awaiting toolchain preparation report `preparing_runner` before capacity admission. It has the same neutral UI tone as `publishing` and `checking_images`. An exhausted preparation fails an unlaunched job with `runner_image_preparation_failed` and `failure_retryable=false`; it is not a scored trial. A running job must confirm provider shutdown before the worker records a permanent preparation failure.
+When Compose admission refuses a new Batch phase, the worker waits for cancellation
+to be confirmed, then records `environment_configuration` with `failure_retryable=false`,
+the same classification a Compose refusal gets at claim.
 
 ## Continuation runs (2026-10-02)
 

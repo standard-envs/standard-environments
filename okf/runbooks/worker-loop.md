@@ -406,7 +406,9 @@ storage and gives Harbor the directory that passed admission. The worker removes
 if launch stops and the runner removes it after the runtime exits. Writes in one
 attempt cannot alter the next attempt's copy. Batch checks the pinned archive's
 bounded admission view and checks again before another phase starts. These checks
-cover retries, regrades and runs released from holds. For a verifier approval
+cover retries, regrades and runs released from holds. A Compose refusal is nonretryable
+and records `environment_configuration` at claim and after Batch confirms cancellation
+of a refused phase. For a verifier approval
 refusal, get the exact committed version accepted, record owner trust for it, or
 remove the named Compose setting.
 

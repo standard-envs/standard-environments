@@ -63,6 +63,7 @@ def preparation(monkeypatch):
         runner_image_started_at=datetime.now(UTC),
         runner_image_digest=None,
         runner_image_error=None,
+        failure_reason=None,
         # A phase boundary prepares in place; queued rows read the shared verdict.
         status=RunStatus.RUNNING,
         workflow_run_id="owning-job-workflow",

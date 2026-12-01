@@ -141,6 +141,8 @@ class _GroupImageBudget(GroupImageBudget):
 class TaskComposeRunRefused(JobSubmissionRefused):
     """A readable task's Compose configuration cannot run on the lane."""
 
+    failure_reason = "environment_configuration"
+
 
 async def _validate_task_compose_off_loop(
     root: TaskPath, *, allow_privileged_verifier: bool = False
