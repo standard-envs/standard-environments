@@ -602,7 +602,7 @@ On every lane, `render.ts` lays out the leaderboard part's values differently fr
 every row stays reachable and print shows them all. One cell holds the model with its harness, version and reasoning
 beneath, and that heading offers the three stored sorts. Tokens per round read compact at four significant digits
 (454.7M, 1.477B), with the exact count in the cell's title and in screen-reader text. A row with no complete round shows its summed tokens, time and cost
-with no coverage note, shown, spoken or in a title, on every lane, as the app's tables do; its Tasks cell (184/330) states the coverage. A part's `cost_estimated` changes nothing a visitor sees, on every lane and harness: the cost shows no "estimated" label, as the app's leaderboards do (`leaderboard_usage.aggregate_usage` sets the flag for a whole row when any one counted receipt's cost was estimated). Sort headings carry no border, only a tint on hover and keyboard focus. The leaderboard's Next keeps keyboard focus while the next page loads, because a disabled button drops focus: it is disabled only once the shown page is the last, and a click made while a page loads does nothing, so a second press cannot skip a page (STA-140, `custom-benchmark-leaderboard.tsx`). On the route where Zero withdraws the stored page or replaces its client, `pageReadResult` withholds the placeholder rows so no pre-revocation REST result shows; the loading section then replaces the table, Next unmounts and focus still drops. STA-140 leaves that route unfixed. The task list names each task by its name and
+with no coverage note, shown, spoken or in a title, on every lane, as the app's tables do; its Tasks cell (184/330) states the coverage. A part's `cost_estimated` changes nothing a visitor sees, on every lane and harness: the cost shows no "estimated" label, as the app's leaderboards do (`leaderboard_usage.aggregate_usage` sets the flag for a whole row when any one counted receipt's cost was estimated). Sort headings carry no border, only a tint on hover and keyboard focus. The task list names each task by its name and
 version, on every lane, while the app shows `org/name`. Only a name that two orgs in the listing share shows each
 task's org before it, in the cell and in its graded runs' table name (`sharedNames` in `render.ts`). The shared names
 come from the last complete read; a partial read during a reconnect only adds to them, so a name keeps its org until a
@@ -1629,6 +1629,13 @@ choices, concurrency tokens and editor drafts are not persisted. Background
 score refresh errors retain the last result with its timestamp and a retry action.
 When the Standard group summary refuses access, Leaderboard and Analyze retry that
 summary before reading scores again.
+The leaderboard's Next keeps keyboard focus while the next page loads, because a disabled
+button drops focus. It is disabled only once the shown page is the last, and a click made
+while a page loads does nothing, so a second press cannot skip a page (STA-140,
+`custom-benchmark-leaderboard.tsx`). Where Zero withdraws the stored page or replaces its
+client, `pageReadResult` withholds the placeholder rows so no pre-revocation REST result
+shows; the loading section then replaces the table, Next unmounts and focus still drops.
+STA-140 leaves that route unfixed.
 A saved comparison wakes the owner and current explicit recipients. Removing a share
 wakes its old recipient so a denied read clears the comparison. An Edit-to-View change
 wakes the same reader. Standard reloads the benchmark detail to disable its editing

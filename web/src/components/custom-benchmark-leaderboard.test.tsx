@@ -302,10 +302,11 @@ it("does not skip a page when Next is pressed again while the next page loads", 
   const next = await screen.findByRole("button", { name: "Next" });
   fireEvent.click(next);
   await waitFor(() => expect(lastPageRead(fetch)).toContain("offset=50"));
+  expect(next).toBeEnabled();
   fireEvent.click(next);
-  expect(fetch.mock.calls.some(([url]) => String(url).includes("offset=100"))).toBe(false);
   finish(page({ total: 51, offset: 50 }));
   await waitFor(() => expect(screen.getByRole("region", { name: "Overall leaderboard" })).toHaveAttribute("aria-busy", "false"));
+  expect(fetch.mock.calls.some(([url]) => String(url).includes("offset=100"))).toBe(false);
 });
 
 it("refreshes the current leaderboard when repository membership changes", async () => {
