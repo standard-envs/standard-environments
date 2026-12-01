@@ -288,6 +288,9 @@ async def test_opening_a_builder_chat_queues_it_and_opening_task_qa_does_not(
     assert (task_qa.status, wakes) == ("idle", [])
 
     await settle(builder, "idle")
+    # Review finding (local review, one yield can miss the wake) shown invalid: the
+    # wake is scheduled on this commit, and the dispatcher tests yield once the same
+    # way. PluginSettings stays imported here, as the sibling launch-switch test does.
     from ge_api.db.tables import PluginSettings
 
     settings = await session.get(PluginSettings, "benchmark-builder")

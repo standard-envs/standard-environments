@@ -489,6 +489,22 @@ it("starts a builder chat once when it opens", async () => {
   expect(opens()).toHaveLength(1);
 });
 
+/** A refused open is the reason the page shows, which the guide promises. */
+it("shows why a builder chat did not start", async () => {
+  row = { ...row, plugin: "benchmark-builder", plugin_title: "Benchmark builder", evidence: false, status: "idle" };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body) => {
+    if (path === "/sessions/session/open" && method === "POST") {
+      throw new Error("Benchmark builder is disabled or restricted to admins");
+    }
+    return previous(path, method, body);
+  });
+  mount();
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Benchmark builder is disabled or restricted to admins",
+  );
+});
+
 /** Task QA keeps its own rule: opening the chat starts nothing. */
 it("does not start a Task QA chat when it opens", async () => {
   row = { ...row, plugin: "task-qa", plugin_title: "Task QA" };

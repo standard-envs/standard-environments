@@ -802,8 +802,9 @@ message marks the new conversation failed with its error, and its first message 
 it (`submit_message`). Opening an existing Task QA conversation starts nothing. Opening a
 benchmark-builder conversation (`POST /task-qa/sessions/{id}/open`, once when its chat
 mounts) queues it when it is idle or failed, and leaves a queued, starting or running one
-as it is. The launch switch still refuses. A later idle while that page stays open starts
-nothing; the next message requeues it.
+as it is. The launch switch still refuses, and the page shows that reason. The open
+writes no chat event. A later idle while that page stays open starts nothing; the next
+message requeues it.
 
 The image installs every pinned row with run instructions and a download into
 `/opt/ge/conversation-clis`:

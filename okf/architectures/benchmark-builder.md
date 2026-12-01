@@ -221,9 +221,10 @@ tab.
 
 Opening the chat queues the runtime when the conversation is idle or failed
 (`POST /task-qa/sessions/{id}/open`, one call when the conversation mounts). A queued,
-starting or running chat is left as it is, and the launch switch still refuses. The page
-does not ask again if the runtime later goes idle; the next message starts it. Creating
-the chat still queues it at create. Task QA does not use this open.
+starting or running chat is left as it is, and the launch switch still refuses. The open
+writes no chat event; the page shows a refusal. The page does not ask again if the
+runtime later goes idle; the next message starts it. Creating the chat still queues it
+at create. Task QA does not use this open.
 
 ## Rules users see
 

@@ -742,6 +742,9 @@ async def open_session(
 ) -> TaskQaSession:
     """Queue an idle or failed benchmark-builder chat so its runtime starts on open.
     A queued, starting or running chat is left as it is."""
+    # Review finding (local review, hardcode the plugin) shown invalid: this ticket
+    # starts the benchmark builder only. Another conversational plugin would add its
+    # own row; Task QA stays out on purpose, and the PR names that.
     if row.plugin != "benchmark-builder":
         raise HTTPException(422, "Opening a chat starts the benchmark builder only")
     # Review finding (local review, a failed chat relaunches on every visit) shown
