@@ -108,8 +108,6 @@ def test_an_entry_for_a_missing_root_is_refused(tmp_path: Path) -> None:
         ("", "names neither a job nor exempt with its reason"),
         ('exempt = "  "', "names neither a job nor exempt with its reason"),
         ('job = "nightly"', "names job nightly, which does not apply it"),
-        # Review finding 2026-11-30: a job that exists but applies no registered root,
-        # or another fixed root, left the entry passing and the root unapplied.
         ('job = "build"', "names job build, which does not apply it"),
         ('job = "gateway"', "names job gateway, which does not apply it"),
     ],
@@ -132,11 +130,137 @@ def test_each_entry_is_applied_by_a_deploy_job_or_exempt_with_a_reason(
 #: applies one fixed root through its TF_ROOT.
 DEPLOY = """
 jobs:
-  terraform: {}
+  terraform:
+    steps:
+      - run: |
+          uv run python scripts/terraform_roots.py deploy > roots.txt
+          while read -r root; do
+            scripts/terraform_apply_root.sh "$root" < /dev/null
+          done < roots.txt
   build: {}
   gateway:
     env: {TF_ROOT: infra/other}
+    steps:
+      - run: terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan
 """
+
+
+@pytest.mark.parametrize(
+    ("job", "deploy"),
+    [
+        ("terraform", DEPLOY.replace('"$root" <', '--check "$root" <')),
+        ("terraform", DEPLOY.replace("terraform_roots.py deploy", "true")),
+        (
+            "terraform",
+            DEPLOY.replace("    scripts/terraform", "    # scripts/terraform"),
+        ),
+        ("gateway", DEPLOY.replace(" apply -input", " plan -input")),
+        # A mention of apply that runs none.
+        (
+            "gateway",
+            DEPLOY.replace('terraform -chdir="$TF_ROOT" apply', "echo terraform apply"),
+        ),
+        (
+            "terraform",
+            DEPLOY.replace(
+                'root.sh "$root"', 'root.sh \\\n              --check "$root"'
+            ),
+        ),
+        (
+            "gateway",
+            DEPLOY.replace(
+                "      - run: terraform", "      - if: false\n        run: terraform"
+            ),
+        ),
+        (
+            "gateway",
+            DEPLOY.replace(
+                '      - run: terraform -chdir="$TF_ROOT" apply -input=false '
+                "gateway.tfplan",
+                "      - run: |\n          cat <<'EOF' > later.sh\n"
+                '          terraform -chdir="$TF_ROOT" apply gateway.tfplan\n'
+                "          EOF",
+            ),
+        ),
+        # A registry listing that feeds no apply: discarded, or read from another file.
+        (
+            "terraform",
+            DEPLOY.replace("deploy > roots.txt", "deploy > /dev/null").replace(
+                'root.sh "$root"', "root.sh infra/app"
+            ),
+        ),
+        ("terraform", DEPLOY.replace("done < roots.txt", "done < old-roots.txt")),
+        # The listing read by a command that is not the loop applying each root.
+        (
+            "terraform",
+            DEPLOY.replace("done < roots.txt", "done < old-roots.txt").replace(
+                "          while", "          cat < roots.txt\n          while"
+            ),
+        ),
+        (
+            "terraform",
+            DEPLOY.replace(
+                "uv run python scripts/terraform_roots.py deploy",
+                "echo ignored # terraform_roots.py deploy",
+            ),
+        ),
+        ("terraform", DEPLOY.replace('"$root" <', '"$root" --check <')),
+        ("gateway", DEPLOY.replace("  gateway:\n", "  gateway:\n    if: false\n")),
+        (
+            "gateway",
+            DEPLOY.replace(
+                "      - run: terraform",
+                "      - if: ${{false}}\n        run: terraform",
+            ),
+        ),
+        # Bash closes `<<EOF` only on an exact `EOF` line, so ` EOF` is still body.
+        (
+            "terraform",
+            DEPLOY.replace(
+                "          uv run",
+                "          cat <<'EOF' > later.sh\n           EOF\n          uv run",
+                1,
+            ).replace("done < roots.txt", "done < roots.txt\n          EOF"),
+        ),
+    ],
+    ids=[
+        "check-only",
+        "no-registry-loop",
+        "commented-out",
+        "plan-only",
+        "echo-only",
+        "check-on-continuation",
+        "step-off",
+        "in-heredoc",
+        "listing-discarded",
+        "listing-unread",
+        "listing-read-elsewhere",
+        "listing-in-comment",
+        "check-after-root",
+        "job-off",
+        "step-off-unspaced",
+        "in-heredoc-indented-marker",
+    ],
+)
+def test_a_job_whose_apply_steps_were_removed_applies_nothing(
+    tmp_path: Path, job: str, deploy: str
+) -> None:
+    """A job named for a root passed with no apply step, so a root could stay
+    registered while nothing applied it."""
+    path = "infra/other" if job == "gateway" else "infra/app"
+    registry = (
+        '[[roots]]\npath = "infra/app"\njob = "terraform"\n\n'
+        '[[roots]]\npath = "infra/app/bootstrap"\nexempt = "one-time"\n'
+    )
+    files = {".github/workflows/deploy.yml": deploy}
+    if job == "gateway":
+        registry += f'\n[[roots]]\npath = "{path}"\njob = "gateway"\n'
+        files[f"{path}/main.tf"] = 'resource "x" "o" {}\n'
+    repo = _write(_repo(tmp_path, registry), files)
+
+    assert _roots().problems(repo) == [
+        f"{path} names job {job}, which does not apply it"
+    ]
 
 
 def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> None:
@@ -148,6 +272,48 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
     assert _roots().problems(repo) == []
 
 
+@pytest.mark.parametrize(
+    "pipe",
+    ["deploy | while read -r root; do", "deploy |\n          while read -r root; do"],
+    ids=["same-line", "next-line"],
+)
+def test_a_listing_piped_into_the_apply_loop_applies_each_root(
+    tmp_path: Path, pipe: str
+) -> None:
+    """Bash continues a line ending in `|` onto the next, so the loop opener may
+    follow the piped listing on its own line."""
+    deploy = DEPLOY.replace(
+        "deploy > roots.txt\n          while read -r root; do", pipe
+    ).replace("done < roots.txt", "done")
+    repo = _write(
+        _repo(tmp_path, REGISTRY_TWO), {".github/workflows/deploy.yml": deploy}
+    )
+
+    assert _roots().problems(repo) == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'echo "<<EOF"',
+        "echo 'a <<-EOF'",
+        "true  # writes <<EOF later",
+        "cat <<-EOF > notes\n          \tnote\n          \tEOF",
+    ],
+    ids=["double-quoted", "single-quoted", "in-comment", "tab-indented-close"],
+)
+def test_a_heredoc_marker_inside_quotes_or_a_comment_hides_no_apply(
+    tmp_path: Path, line: str
+) -> None:
+    """Only an unquoted `<<` outside a comment opens a heredoc whose body is skipped."""
+    deploy = DEPLOY.replace(
+        "          uv run", f"          {line}\n          uv run", 1
+    )
+    repo = _write(_repo(tmp_path), {".github/workflows/deploy.yml": deploy})
+
+    assert _roots().problems(repo) == []
+
+
 #: The gateway job since PR 3040: no TF_ROOT in its env, set by a step that plans the
 #: merge's own archived tree.
 EXPORTING = """
@@ -155,6 +321,7 @@ jobs:
   gateway:
     steps:
       - run: echo "TF_ROOT=$RUNNER_TEMP/target/infra/app" >> "$GITHUB_ENV"
+      - run: terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan
 """
 
 
@@ -217,16 +384,87 @@ def test_a_secret_version_an_apply_would_destroy_is_refused(tmp_path: Path) -> N
     [
         'jsonencode({\n    deletion_policy = "ABANDON"\n  })',
         '<<EOT\ndeletion_policy = "ABANDON"\nEOT',
+        '"x"\n  /*\n  deletion_policy = "ABANDON"\n  */',
+        '"x" /* deletion_policy = "ABANDON" */',
     ],
 )
 def test_only_the_versions_own_policy_keeps_it(tmp_path: Path, data: str) -> None:
-    """A `deletion_policy` line inside secret_data's object or heredoc passed the scan,
-    though the resource itself kept the default DELETE."""
+    """A `deletion_policy` line inside secret_data's object, a heredoc or a block
+    comment passed the scan, though the resource itself kept the default DELETE."""
     unsafe = (
         'resource "google_secret_manager_secret_version" "pw" {\n'
         f'  secret      = "a"\n  secret_data = {data}\n}}\n'
     )
     repo = _repo(tmp_path, **{"infra/app/secrets.tf": unsafe})
+
+    assert _roots().problems(repo) == [
+        "infra/app/secrets.tf: google_secret_manager_secret_version.pw strands a "
+        'revision mounting it when replaced; set deletion_policy = "ABANDON"'
+    ]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # A `/*` in a string ran to a cron's `*/6` and took the policy with it.
+        '  secret_data = "projects/*/secrets"\n'
+        '  deletion_policy = "ABANDON"\n'
+        '  labels = { cron = "17 */6 * * *" }\n',
+        # A `}` in a real block comment ended the resource before its policy.
+        '  /* } */\n  secret_data = "a"\n  deletion_policy = "ABANDON"\n',
+        # A `/*` in a line comment opened nothing.
+        '  # see /* below\n  deletion_policy = "ABANDON"\n  // done */\n',
+        # A `/*` in a heredoc body is data.
+        '  secret_data = <<EOT\n/*\nEOT\n  deletion_policy = "ABANDON"\n  # */\n',
+    ],
+    ids=["in-string", "brace-in-comment", "in-line-comment", "in-heredoc"],
+)
+def test_a_comment_marker_inside_a_string_or_comment_hides_no_policy(
+    tmp_path: Path, body: str
+) -> None:
+    """Block comments were stripped by regex, so a `/*` that
+    opened no comment hid the version's own ABANDON and failed the check."""
+    kept = (
+        'resource "google_secret_manager_secret_version" "pw" {\n'
+        f'  secret = "a"\n{body}}}\n'
+    )
+    repo = _repo(tmp_path, **{"infra/app/secrets.tf": kept})
+
+    assert _roots().problems(repo) == []
+
+
+@pytest.mark.parametrize(
+    "local",
+    [
+        'pattern = "${join("/*", ["a", "b"])}"',
+        'pattern = "${format("%s/*", var.project_id)}"',
+        'pattern = "%{ if true }${"/*"}%{ endif }"',
+        'pattern = "${{ a = "}" }.a}/*"',
+        'pattern = "${format(/* } */ "%s/*", "project")}"',
+        'pattern = "${format( // } "/*\n    "%s", "project")}"',
+        'pattern = "${format( # } "/*\n    "%s", "project")}"',
+    ],
+    ids=[
+        "join",
+        "format",
+        "directive",
+        "brace-in-inner-string",
+        "brace-in-comment",
+        "brace-in-slash-comment",
+        "brace-in-hash-comment",
+    ],
+)
+def test_a_string_inside_an_interpolation_hides_no_later_resource(
+    tmp_path: Path, local: str
+) -> None:
+    """An inner quote in `${...}` ended the outer string, so
+    its literal `/*` blanked the rest of the file and a later unsafe version passed."""
+    text = (
+        f"locals {{\n  {local}\n}}\n"
+        'resource "google_secret_manager_secret_version" "pw" {\n'
+        '  secret = "a"\n}\n'
+    )
+    repo = _repo(tmp_path, **{"infra/app/secrets.tf": text})
 
     assert _roots().problems(repo) == [
         "infra/app/secrets.tf: google_secret_manager_secret_version.pw strands a "

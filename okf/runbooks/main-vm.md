@@ -343,9 +343,19 @@ On every merge (not a rollback, and not while `DEPLOY_PAUSED` is `true`) the `te
   is not a root, names neither a job nor an exemption reason, or names a job that does not
   apply it (only `terraform`, or a job whose `TF_ROOT` is that root, does: set in the job's
   `env`, or written to `$GITHUB_ENV` by a step, as the gateway job does for its archived
-  copy of the merge's `infra/litellm/gcp`), or a
+  copy of the merge's `infra/litellm/gcp`; either job counts only while the job and a step of
+  it, neither turned off with `if: false` or `${{ false }}` in any spacing, have a
+  line outside a shell heredoc body (opened only by an
+  unquoted `<<` before any comment and closed only by its exact marker line, `<<-` stripping tabs) and before any trailing `#` comment, continuations
+  joined, whose command is `terraform [-chdir=...] apply` or `scripts/terraform_apply_root.sh`
+  without `--check`; the `terraform` job counts only while one step pipes
+  `terraform_roots.py deploy` into a `while ... read` loop on that line or, after a trailing `|`, the next, or writes it to a file a later
+  loop's `done <` reads, and that loop gives the script a `$variable` root), or a
   `google_secret_manager_secret_version` in a root or module without its own top-level
-  `deletion_policy = "ABANDON"` (one inside `secret_data`'s object or heredoc does not count), which an apply
+  `deletion_policy = "ABANDON"` (one inside `secret_data`'s object, a heredoc or a `#`, `//`
+  or `/* */` comment does not count, and comment markers inside strings, strings nested in a
+  `${...}` or `%{...}` template (whose comments hide no brace), or heredocs are
+  text), which an apply
   replacing it would destroy (or, with `DISABLE`, disable) while a running revision still
   mounts it (2026-11-30: the gateway's first apply destroyed the config and callback versions
   its serving revision mounted);
@@ -637,7 +647,17 @@ Deploy a Migrate dispatch starts applies the tip. The same holds for Deploy's te
 (`terraform_owes`): every merge's job records a `terraform-release` attempt, so the tip is owed
 while `last-release.sh terraform-sha` names another commit, as when an older merge's job
 replaced the tip's in `terraform-apply`. A failed read counts as not owing, so a blip never re-releases a live tip; the next
-tick reads it again.
+tick reads it again. The one repair per tip has one exception: when Terraform or the gateway is
+still owed and the tip's newest Deploy, started after its newest Migrate, ended with that lane's
+`terraform` or `gateway` job `cancelled` before any step ran (`displaced_deploy`, which reads
+every page of the run's jobs, as GitHub ends a pending job another merge's job
+replaced) and every other job in that Deploy, the VM release's `apply` included, succeeded, was skipped or was displaced too, the healer
+dispatches Migrate again, since no apply in that Deploy failed and so none can be repeated. A
+Deploy whose other apply failed or stopped mid-run gets only the one repair. It records that retry under the displaced Deploy's run id
+(`<tip>:migrate-database.yml@<run id>`), so a tick that runs before GitHub lists the new Migrate
+sends nothing more for that Deploy. A failed apply records its attempt, a job cancelled while running has steps, and a
+retried Migrate that started no Deploy is newer than that Deploy, so none of them is retried; an
+unreadable job list counts as not displaced, and `DEPLOY_PAUSED` stops the retries.
 Otherwise, 20 minutes after the chain stopped, it sends one repair as the owner
 through beast's `gh` login, chosen by where the chain stopped:
 
@@ -653,9 +673,10 @@ Migrate waits on a successful Build on purpose, since without one it would migra
 image exists, so a Build is re-run rather than skipped. On 2026-10-22 #1150's Deploy finished
 without releasing it and the healer, which then stopped at "reached Deploy", left it for a
 hand dispatch; the live-release test catches that case and any other reason the tip is not
-live. The healer repairs each workflow at most once per commit. It records each repair under
-the worktree's `.ge-data/release-healer/`, because a dispatched run can appear late, and any
-dispatched Migrate for the tip also counts. A second failure is in the journal for the owner.
+live. The healer repairs each workflow at most once per commit, apart from the one Migrate retry per
+displaced Deploy above. It records each repair under the worktree's `.ge-data/release-healer/`,
+because a dispatched run can appear late, and any dispatched Migrate for the tip also counts
+against the one repair. A second failure is in the journal for the owner.
 Just before dispatching, the healer re-reads `main`'s tip and `DEPLOY_PAUSED` and sends
 nothing if either changed, so the next tick judges again. Nothing runs while
 `DEPLOY_PAUSED` is `true`; an unset variable reads as not paused, as in the workflows. A tip with no push CI is only logged, since Migrate's guard

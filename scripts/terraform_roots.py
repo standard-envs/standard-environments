@@ -24,6 +24,23 @@ SECRET_VERSION = re.compile(
 KEPT = re.compile(r'^\s*deletion_policy\s*=\s*"ABANDON"', re.MULTILINE)
 #: A line opening a heredoc (`<<EOT` or `<<-EOT`), whose body is data, not attributes.
 HEREDOC = re.compile(r"<<-?\s*([A-Za-z_]\w*)\s*$")
+#: A step line whose command applies Terraform: `terraform [-chdir=...] apply`, or the
+#: apply script without its read-only `--check`.
+APPLY = re.compile(
+    r"^\s*(?:terraform(?:\s+-chdir=\S+)?\s+apply\b"
+    r"|\S*terraform_apply_root\.sh\b(?!.*--check))"
+)
+#: A job's or step's `if:`, whitespace removed, that turns it off.
+OFF = {"false", "${{false}}"}
+#: The terraform job's registry listing and its output: a file, or (no group) a pipe.
+LISTED = re.compile(r"terraform_roots\.py deploy\s*(?:>\s*(\S+)|\|)")
+#: The apply script given a shell variable as its root, as a loop over a listing does.
+VARIABLE_ROOT = re.compile(r'terraform_apply_root\.sh\s+"?\$')
+#: A `while ... read` loop's opener, and its `done` with the file it reads, if any.
+READ_LOOP = re.compile(r"\bwhile\b.*\bread\b")
+DONE = re.compile(r"^\s*done\b\s*(?:<\s*(\S+))?")
+#: A shell heredoc opener (`<<EOF`, `<<-'EOF'`), not a `<<<` here-string.
+SHELL_HEREDOC = re.compile(r"(?<!<)<<(-?)(?!<)\s*(['\"]?)(\w+)\2")
 #: `TF_ROOT=<anything>/infra/<root>` as a step writes it to $GITHUB_ENV.
 EXPORTED_ROOT = re.compile(r"TF_ROOT=\S*?(infra/[\w./-]*\w)")
 
@@ -46,12 +63,104 @@ def find_roots(repo: Path) -> set[str]:
 
 
 def _applied_roots(repo: Path) -> dict[str, str | None] | None:
-    """Each deploy.yml job and the one root its TF_ROOT applies, or None without one."""
+    """Each deploy.yml job with an apply step and the one root its TF_ROOT names, or
+    None without a deploy.yml."""
     workflow = repo / WORKFLOW
     if not workflow.exists():
         return None
     jobs = yaml.safe_load(workflow.read_text())["jobs"]
-    return {name: _job_root(spec or {}) for name, spec in jobs.items()}
+    return {
+        name: _job_root(spec or {})
+        for name, spec in jobs.items()
+        if _runs_apply(name, spec or {})
+    }
+
+
+def _commands(run: str) -> list[str]:
+    """A step's shell lines with continuations joined, without comment lines or
+    heredoc bodies, which are data the step writes rather than commands it runs."""
+    lines: list[str] = []
+    heredoc: tuple[str, bool] | None = None
+    for line in run.replace("\\\n", " ").splitlines():
+        if heredoc is not None:
+            # Bash ends `<<EOF` only on an exact `EOF` line; `<<-` strips only tabs.
+            marker, tabs = heredoc
+            heredoc = (
+                None if (line.lstrip("\t") if tabs else line) == marker else heredoc
+            )
+            continue
+        code, heredoc = _shell_code(line)
+        if code.strip():
+            lines.append(code)
+    return lines
+
+
+def _shell_code(line: str) -> tuple[str, tuple[str, bool] | None]:
+    """A shell line up to its comment, and the delimiter of the heredoc it opens with
+    an unquoted `<<` (and whether `<<-` strips its tabs); quoted `#` or `<<` is text."""
+    quote, i, heredoc = None, 0, None
+    while i < len(line):
+        ch = line[i]
+        if quote:
+            quote = None if ch == quote else quote
+            i += 2 if ch == "\\" and quote == '"' else 1
+            continue
+        if ch == "#" and (i == 0 or line[i - 1].isspace()):
+            return line[:i], heredoc
+        opened = SHELL_HEREDOC.match(line, i) if ch == "<" and not heredoc else None
+        heredoc = (opened.group(3), bool(opened.group(1))) if opened else heredoc
+        quote = ch if ch in "'\"" else None
+        i += 2 if ch == "\\" else 1
+    return line, heredoc
+
+
+def _applies_listing(lines: list[str]) -> bool:
+    """Whether a step applies each listed root: a `while read` loop fed the listing,
+    piped or by its `done <` from the file it wrote, applies a variable root."""
+    for k, line in enumerate(lines):
+        listed = LISTED.search(line)
+        if not listed:
+            continue
+        out, piped, body = listed.group(1), line[listed.end() :], k + 1
+        # A line ending in `|` continues on the next, which then opens the loop.
+        if out is None and not piped.strip() and body < len(lines):
+            piped, body = lines[body], body + 1
+        # A piped listing feeds the loop it opens; a written one, a later loop.
+        if out is None and not READ_LOOP.search(piped):
+            continue
+        inside, applies = out is None, False
+        for later in lines[body:]:
+            if not inside:
+                inside = out is not None and bool(READ_LOOP.search(later))
+                continue
+            done = DONE.match(later)
+            if done is None:
+                applies |= bool(APPLY.search(later) and VARIABLE_ROOT.search(later))
+            elif applies and done.group(1) == out:
+                return True
+            else:
+                inside, applies = False, False
+    return False
+
+
+def _off(node: dict[str, Any]) -> bool:
+    """Whether a job's or step's `if:` turns it off."""
+    return re.sub(r"\s", "", str(node.get("if", ""))).lower() in OFF
+
+
+def _runs_apply(name: str, spec: dict[str, Any]) -> bool:
+    """Whether a job that is on runs an apply command in a step that is on; the
+    terraform job's must apply the roots the registry lists, since it applies those."""
+    if _off(spec):
+        return False
+    steps = [
+        _commands(step.get("run") or "")
+        for step in spec.get("steps") or []
+        if not _off(step)
+    ]
+    if name == TERRAFORM_JOB:
+        return any(_applies_listing(lines) for lines in steps)
+    return any(APPLY.search(line) for lines in steps for line in lines)
 
 
 def _job_root(spec: dict[str, Any]) -> str | None:
@@ -82,9 +191,71 @@ def _block(text: str, start: int) -> str:
     return text[start:]
 
 
+def _string_end(text: str, i: int) -> int:
+    """The index after the quoted string opening at `text[i]`, stepping over `${...}`
+    and `%{...}` templates and the strings and comments in them."""
+    n = len(text)
+    i += 1
+    while i < n and text[i] not in '"\n':
+        if text[i] == "\\" or text.startswith(("$${", "%%{"), i):
+            i += 2 if text[i] == "\\" else 3
+        elif text.startswith(("${", "%{"), i):
+            i, depth = i + 2, 1
+            while i < n and depth:
+                if text[i] == '"':
+                    i = _string_end(text, i)
+                    continue
+                if text.startswith("/*", i):
+                    close = text.find("*/", i + 2)
+                    i = n if close < 0 else close + 2
+                    continue
+                if text.startswith(("//", "#"), i):
+                    close = text.find("\n", i)
+                    i = n if close < 0 else close + 1
+                    continue
+                depth += {"{": 1, "}": -1}.get(text[i], 0)
+                i += 1
+        else:
+            i += 1
+    return i + 1
+
+
+def _strip_comments(text: str) -> str:
+    """The HCL text with every comment blanked to spaces (newlines kept), skipping
+    strings and heredoc bodies, so offsets and lines still match the file."""
+    out, i, n, heredoc = list(text), 0, len(text), None
+    while i < n:
+        line_end = text.find("\n", i)
+        line_end = n if line_end < 0 else line_end
+        if heredoc is not None:
+            heredoc = None if text[i:line_end].strip() == heredoc else heredoc
+            i = line_end + 1
+            continue
+        ch = text[i]
+        if ch == '"':
+            i = _string_end(text, i)
+            continue
+        if ch == "#" or text.startswith("//", i):
+            end = line_end
+        elif text.startswith("/*", i):
+            close = text.find("*/", i + 2)
+            end = n if close < 0 else close + 2
+        else:
+            if ch == "\n":
+                opened = HEREDOC.search("".join(out[text.rfind("\n", 0, i) + 1 : i]))
+                heredoc = opened.group(1) if opened else None
+            i += 1
+            continue
+        for j in range(i, end):
+            if out[j] != "\n":
+                out[j] = " "
+        i = end
+    return "".join(out)
+
+
 def _own_lines(body: str) -> str:
-    """The lines of a block body at its own depth, without nested objects, lists or
-    heredocs, so only the resource's own attributes are read."""
+    """The lines of a comment-free block body at its own depth, without nested
+    objects, lists or heredocs, so only the resource's own attributes are read."""
     kept: list[str] = []
     depth, heredoc = 0, None
     for line in body.splitlines():
@@ -103,7 +274,7 @@ def _destroyed_secret_versions(repo: Path, directory: str) -> list[str]:
     """Each secret version in *directory* that an apply replacing it would destroy."""
     found = []
     for tf in sorted((repo / directory).glob("*.tf")):
-        text = tf.read_text()
+        text = _strip_comments(tf.read_text())
         for match in SECRET_VERSION.finditer(text):
             if not KEPT.search(_own_lines(_block(text, match.end()))):
                 where = tf.relative_to(repo).as_posix()

@@ -74,7 +74,10 @@ the revision too, since a disabled version cannot be mounted, and Deploy's `terr
 job refuses a secret version in any root without `ABANDON`. Terraform destroys a
 replaced version with the policy in its state, not the one being applied, so a hand
 apply that replaces a version whose state still holds `DELETE` applies the policy alone
-first (`-target` that version).
+first. `-target` picks the resource, not the attribute: with its other inputs (such as
+`secret_data`) put back to their applied values, plan that version (`-target`) and apply
+only when the plan's one change is the in-place `deletion_policy` update, then restore
+the inputs and apply the replacement.
 
 A merge that changes anything under `infra/litellm/` is applied by Deploy's `gateway`
 job (2026-11-30); before that no workflow applied this root, and the callbacks secret

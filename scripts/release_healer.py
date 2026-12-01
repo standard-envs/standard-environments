@@ -9,7 +9,7 @@ import os
 import subprocess
 import sys
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -54,6 +54,9 @@ class Snapshot:
     gateway_owed: bool = False
     #: Whether Deploy's terraform job has yet to attempt the tip (`terraform_owes`).
     terraform_owed: bool = False
+    #: The tip's newest Deploy run when an owed lane's job (terraform or gateway) was
+    #: cancelled while it waited in its apply group (`displaced_deploy`); else None.
+    displaced: int | None = None
 
 
 @dataclass(frozen=True)
@@ -64,6 +67,8 @@ class Decision:
     reason: str
     #: The run of `dispatch` to re-run instead of dispatching a new one.
     rerun: int | None = None
+    #: A second record a sent repair also writes, such as one displaced Deploy's retry.
+    marker: str | None = None
 
 
 def _when(value: object) -> datetime:
@@ -211,11 +216,21 @@ def chain_decision(
             stalled = (
                 f"{missing} after Deploy run {deploy['id']} ({deploy['conclusion']})"
             )
-    if MIGRATE in snap.dispatched or any(
-        run["event"] == "workflow_dispatch" for run in migrates
+    # A displaced job never ran, so dispatching again cannot repeat a failed apply; its
+    # own record keeps that retry to one per displaced Deploy when its run lists late.
+    retry = f"{MIGRATE}@{snap.displaced}"
+    again = (
+        (snap.terraform_owed or snap.gateway_owed)
+        and snap.displaced is not None
+        and retry not in snap.dispatched
+    )
+    if not again and (
+        MIGRATE in snap.dispatched
+        or any(run["event"] == "workflow_dispatch" for run in migrates)
     ):
         return Decision(None, f"Migrate was already dispatched for {snap.tip}")
-    return _repair(snap, now, since, f"{stalled}; dispatching {MIGRATE}", MIGRATE)
+    reason = f"{stalled}; dispatching {MIGRATE}"
+    return _repair(snap, now, since, reason, MIGRATE, marker=retry if again else None)
 
 
 def _repair(
@@ -225,13 +240,15 @@ def _repair(
     reason: str,
     workflow: str,
     rerun: int | None = None,
+    marker: str | None = None,
 ) -> Decision:
-    """The one repair for the tip, once STALL has passed since the chain stopped."""
-    if workflow in snap.dispatched:
+    """The one repair for the tip, once STALL has passed since the chain stopped; a
+    `marker` repeats it for a displaced Deploy, recorded under that marker."""
+    if workflow in snap.dispatched and marker is None:
         return Decision(None, f"{workflow} was already repaired for {snap.tip}")
     if now - since < STALL:
         return Decision(None, f"{snap.tip}'s chain is still inside {STALL}")
-    return Decision(workflow, reason, rerun)
+    return Decision(workflow, reason, rerun, marker)
 
 
 def landing_decision(
@@ -285,6 +302,8 @@ def act(
     if decision.dispatch and send(decision):
         state.mkdir(parents=True, exist_ok=True)
         (state / f"{tip}:{decision.dispatch}").touch()
+        if decision.marker:
+            (state / f"{tip}:{decision.marker}").touch()
 
 
 def _gh(*args: str) -> Any:
@@ -379,6 +398,46 @@ def terraform_owes(repo: str, checkout: Path, tip: str) -> bool:
         return False
 
 
+def displaced_deploy(
+    repo: str, snap: Snapshot, lanes: set[str], gh: Callable[..., Any] = _gh
+) -> int | None:
+    """The tip's newest Deploy run, started after its newest Migrate, when one of its
+    `lanes` jobs was cancelled before any step ran; else (or on a failed read) None."""
+    deploy = _newest(
+        run
+        for run in snap.runs[DEPLOY]
+        if run["event"] == "workflow_run"
+        and run["status"] == "completed"
+        and str(run["display_title"]).endswith(snap.tip)
+    )
+    migrate = _newest(
+        run
+        for run in snap.runs[MIGRATE]
+        if str(run["display_title"]).endswith(snap.tip)
+    )
+    # A Migrate newer than the Deploy is a retry that started no Deploy: wait for it.
+    if deploy is None or (migrate and migrate["created_at"] > deploy["created_at"]):
+        return None
+    try:
+        path = f"repos/{repo}/actions/runs/{deploy['id']}/jobs?per_page=100"
+        jobs = [
+            job for page in gh(path, "--paginate", "--slurp") for job in page["jobs"]
+        ]
+        unstarted = [
+            job
+            for job in jobs
+            if job["conclusion"] == "cancelled" and not job.get("steps")
+        ]
+        # Any other unfinished job, the VM release included, owes the one repair.
+        displaced = any(job["name"] in lanes for job in unstarted) and all(
+            job in unstarted or job["conclusion"] in SUCCEEDED for job in jobs
+        )
+    except (subprocess.CalledProcessError, OSError, ValueError, KeyError) as exc:
+        print(f"release-healer: job read failed ({exc!r}); not displaced", flush=True)
+        return None
+    return int(deploy["id"]) if displaced else None
+
+
 def fetch(repo: str) -> Snapshot:
     """Read the tip, the pause, recent runs and the jobs of every open run."""
     tip = _gh(f"repos/{repo}/commits/main")
@@ -457,6 +516,11 @@ def main(argv: list[str] | None = None) -> int:
         gateway_owed=gateway_owes(args.repo, args.checkout, snap.tip),
         terraform_owed=terraform_owes(args.repo, args.checkout, snap.tip),
     )
+    # Both lanes wait in a one-slot apply group that an older merge's job can take.
+    lanes = {"terraform"} if snap.terraform_owed else set()
+    lanes |= {"gateway"} if snap.gateway_owed else set()
+    if lanes:
+        snap = replace(snap, displaced=displaced_deploy(args.repo, snap, lanes, _gh))
 
     def send(decision: Decision) -> bool:
         """Send the decision's repair for this tick's tip."""
