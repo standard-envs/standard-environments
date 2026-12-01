@@ -230,7 +230,7 @@ async def test_local_key_fault_defers_final_launch_and_refunds_attempt(
         assert await healthy._prepare_runner_image(session, row) is None
         assert row.runner_image_started_at is None
         await healthy._prepared_launch_runner(row, session)
-        assert healthy_runner.inspections == [proof[2], proof[2]]
+        assert healthy_runner.inspections == [proof[2]]
     else:
         with pytest.raises(RunnerPreparationFailed, match=permanent_error):
             await healthy._prepared_launch_runner(row, session)

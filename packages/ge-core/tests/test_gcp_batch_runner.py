@@ -7831,7 +7831,8 @@ async def test_fresh_probe_checks_replacement_after_contract_mismatch(
 async def test_fresh_tag_inspection_returns_the_digest_for_a_job_local_pin(
     tmp_path, monkeypatch
 ):
-    """A moved configured tag gives a later job its own verified digest."""
+    """A moved tag is inspected twice.
+    The pinned launch reads the registry no further."""
     h, resolver, _, _, repository, old, new, _ = _fresh_probe_harness(
         tmp_path, monkeypatch
     )
@@ -7845,7 +7846,7 @@ async def test_fresh_tag_inspection_returns_the_digest_for_a_job_local_pin(
     handle = await candidate.submit(h.spec())
     await candidate.status(handle)
     assert h.batch.requests[0].image == repository + "@" + new
-    assert resolver._head.await_count == 4
+    assert resolver._head.await_count == 2
 
 
 @pytest.mark.parametrize("handoff", ["moved", "concurrent"])
@@ -7901,7 +7902,7 @@ async def test_phase_launch_keeps_its_fresh_digest_during_placement(
 async def test_fifty_simultaneous_launches_keep_exact_pins_and_call_counts(
     tmp_path, monkeypatch
 ):
-    """Keep 50 concurrent launch pins out of shared adapter fields."""
+    """Fifty pins stay off the shared adapter. Submit adds no registry read."""
     from ge_core.runner_images import runner_launch_preparation
 
     repository = "us-east1-docker.pkg.dev/proj/ge/batch-runner"
@@ -7967,8 +7968,6 @@ async def test_fifty_simultaneous_launches_keep_exact_pins_and_call_counts(
         operations = images.calls[f"runner-launch-{index}"]
         assert operations == [
             ("fresh_digest_for", pin),
-            ("confirm", pin),
-            ("metadata_for", pin),
             ("confirm", pin),
             ("metadata_for", pin),
             ("fresh_digest_for", pin),

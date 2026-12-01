@@ -553,10 +553,16 @@ class GcpBatchRunner:
         publication_verifier: PublicationVerifier | None = None,
         refresh: bool = False,
     ) -> str:
-        """The digest every phase launches, refused when the image's toolchain
-        is not the one this worker's code expects."""
+        """The digest every phase launches. A job pin skips the registry; a tag
+        is still resolved and refused when its toolchain does not match."""
         reference = reference or self._job_runner_image or self._settings.runner_image
         assert reference
+        if (
+            not refresh
+            and reference == self._job_runner_image
+            and "@sha256:" in reference
+        ):
+            return reference
         publication_verifier = publication_verifier or self.publication_verifier
         try:
             images = (await self._c()).images

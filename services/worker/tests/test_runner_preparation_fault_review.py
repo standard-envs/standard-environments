@@ -46,10 +46,10 @@ async def test_formatted_digest_absence_uses_original_deadline(preparation, age)
 
 
 @pytest.mark.parametrize("attempt", [1, 3])
-async def test_permanent_launch_image_refusal_restores_charged_attempt(
+async def test_a_permanent_image_refusal_submits_the_stored_digest(
     session, monkeypatch, attempt
 ):
-    """A final immutable image refusal fails without charging first or last launch."""
+    """A fresh refusal is not applied: the stored digest is submitted."""
     request = RunnerImageRequest(
         "gcpbatch", "registry.test/ge/runner", "a" * 16, "b" * 40
     )
@@ -90,11 +90,11 @@ async def test_permanent_launch_image_refusal_restores_charged_attempt(
     await service.claim_and_launch(session, claimed_job=row, run_id="owner")
     await session.commit()
     await session.refresh(row)
-    assert row.status is RunStatus.FAILED
-    assert row.attempts == attempt - 1
-    assert row.failure_reason == "runner_image_preparation_failed"
-    assert row.failure_retryable is False
-    assert row.external_ref is None and not runner.submissions
+    assert row.status is RunStatus.RUNNING
+    assert row.attempts == attempt
+    assert row.runner_image_digest == digest
+    assert row.failure_reason is None
+    assert runner.submissions
 
 
 @pytest.mark.parametrize("lose_owner", [False, True])
@@ -168,11 +168,10 @@ async def test_build_run_persisted_and_owner_fenced_before_result_io(
 
 @pytest.mark.parametrize("attempt", [1, 3])
 @pytest.mark.parametrize("mixed", [False, True])
-async def test_missing_final_launch_digest_preserves_owned_preparation_hold(
+async def test_a_missing_registry_image_still_submits_the_stored_digest(
     session, monkeypatch, attempt, mixed
 ):
-    """Missing exact digests restore attempts and drop the shared verdict that named
-    them, so the row prepares again; permanent mixed reasons still fail."""
+    """Launch submits the stored digest and leaves the ready verdict."""
     request = RunnerImageRequest(
         "gcpbatch", "registry.test/ge/runner", "a" * 16, "b" * 40
     )
@@ -244,25 +243,16 @@ async def test_missing_final_launch_digest_preserves_owned_preparation_hold(
     await service.claim_and_launch(session, claimed_job=row, run_id="owner")
     await session.commit()
     await session.refresh(row)
-    assert row.attempts == attempt - 1
-    # A missing image is dropped so the row prepares again; a mixed refusal keeps it.
-    assert row.runner_image_digest == (digest if mixed else None)
+    assert row.attempts == attempt
+    assert row.runner_image_digest == digest
     assert row.runner_image_run_id == "exact"
     assert row.workflow_run_id == "owner"
-    assert row.external_ref is None and not runner.submissions
-    if mixed:
-        assert row.runner_image_started_at is None
-        assert row.status is RunStatus.FAILED
-        assert row.failure_reason == "runner_image_preparation_failed"
-        assert row.failure_retryable is False
-    else:
-        assert row.status is RunStatus.PENDING
-        assert row.wait_reason == "runner_image"
-        assert row.runner_image_started_at == clock[0]
-        verdict = await session.get(
-            PreparationBuild, (service.deployment, request.workflow_id)
-        )
-        assert verdict is None
+    assert row.status is RunStatus.RUNNING
+    assert runner.submissions
+    verdict = await session.get(
+        PreparationBuild, (service.deployment, request.workflow_id)
+    )
+    assert verdict is not None and verdict.state == "ready" and verdict.digest == digest
 
 
 async def test_unrelated_launch_request_error_keeps_its_type(preparation):
