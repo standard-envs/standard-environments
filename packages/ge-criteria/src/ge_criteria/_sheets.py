@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import csv
+import email
 import errno
 import hashlib
 import io
@@ -561,6 +562,144 @@ def _stage_xls_companions(
                         )
 
 
+_OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+
+
+def _check_staged_ref(
+    ref: str, base_dir: Path, temp_root: Path, label: str
+) -> Path | None:
+    """Validate an HTML/CSS *ref* stays local to *temp_root* without URL schemes."""
+    candidate = ref.strip()
+    if (
+        not candidate
+        or candidate.startswith("#")
+        or candidate.lower().startswith("data:")
+    ):
+        return None
+    if "://" in candidate or candidate.startswith("//") or candidate.startswith("\\"):
+        raise RefusedArtifact(
+            f"agent artifact {label!r} refused: "
+            "external spreadsheet resource references are not allowed"
+        )
+    resolved = (base_dir / candidate).resolve(strict=False)
+    if not resolved.is_relative_to(temp_root):
+        raise RefusedArtifact(
+            f"agent artifact {label!r} refused: "
+            "spreadsheet resource path escapes workspace"
+        )
+    return resolved
+
+
+def _validate_html_resources(
+    html_text: str, base_dir: Path, temp_root: Path, label: str
+) -> list[Path]:
+    """Validate embedded HTML fetch targets and return resolved frame targets."""
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html_text, "html.parser")
+    frame_targets: list[Path] = []
+    for tag in soup.find_all(["frame", "link", "img"]):
+        attr = "href" if tag.name == "link" else "src"
+        value = tag.get(attr)
+        if not isinstance(value, str):
+            continue
+        target = _check_staged_ref(value, base_dir, temp_root, label)
+        if tag.name == "frame" and target is not None:
+            frame_targets.append(target)
+    return frame_targets
+
+
+def _validate_mht_payload(
+    raw: bytes, base_dir: Path, temp_root: Path, label: str
+) -> None:
+    """Validate MHT MIME part destinations and HTML payloads stay inside *temp_root*."""
+    from bs4 import UnicodeDammit
+
+    msg = email.message_from_bytes(raw)
+    for part in msg.walk():
+        if part.get_content_maintype() == "multipart":
+            continue
+        location = part.get_filename() or part.get("Content-Location") or ""
+        if "://" in location and not location.lower().startswith("file://"):
+            raise RefusedArtifact(
+                f"agent artifact {label!r} refused: "
+                "external MHT Content-Location is not allowed"
+            )
+        cleaned = re.sub(
+            r"^[\\/]*[A-Za-z]:[\\/]",
+            "./",
+            location.replace("file://", "").replace("\\", "/"),
+        ).replace(":", "")
+        cleaned = cleaned.lstrip("/")
+        if cleaned and (
+            ".." in Path(cleaned).parts
+            or not (base_dir / cleaned).resolve(strict=False).is_relative_to(temp_root)
+        ):
+            raise RefusedArtifact(
+                f"agent artifact {label!r} refused: "
+                "MHT part path escapes conversion directory"
+            )
+        payload = part.get_payload(decode=True)
+        if isinstance(payload, bytes) and payload:
+            part_dir = (
+                (base_dir / cleaned).parent.resolve(strict=False)
+                if cleaned
+                else base_dir
+            )
+            html_part = UnicodeDammit(payload, is_html=True).unicode_markup or ""
+            _validate_html_resources(html_part, part_dir, temp_root, label)
+
+
+def _validate_staged_xls_tree(
+    temp_dir: Path, source: Path, destination: Path, label: str
+) -> None:
+    """Reject MHT traversal/companions and SSRF/path-escape URLs before conversion."""
+    from bs4 import BeautifulSoup, UnicodeDammit
+
+    temp_root = temp_dir.resolve()
+    frame_targets: set[Path] = set()
+    parsed_html: dict[Path, str] = {}
+    for file_path in sorted(temp_dir.rglob("*")):
+        if not file_path.is_file() or file_path == destination:
+            continue
+        raw = file_path.read_bytes()
+        if file_path == source and raw.startswith(_OLE2_MAGIC):
+            continue
+        decoded = (
+            UnicodeDammit(
+                raw, is_html=not raw.lstrip().startswith(b"MIME-Version:")
+            ).unicode_markup
+            or ""
+        )
+        is_mht = (
+            file_path.suffix.lower() in {".mht", ".mhtml"}
+            or raw.lstrip().startswith(b"MIME-Version:")
+            or decoded.lstrip().startswith("MIME-Version:")
+        )
+        if is_mht:
+            if file_path != source:
+                raise RefusedArtifact(
+                    f"agent artifact {label!r} refused: MHT companions are not allowed"
+                )
+            _validate_mht_payload(raw, file_path.parent.resolve(), temp_root, label)
+            continue
+        base_dir = file_path.parent.resolve()
+        parsed_html[file_path.resolve()] = decoded
+        frame_targets.update(
+            _validate_html_resources(decoded, base_dir, temp_root, label)
+        )
+    for target in frame_targets:
+        tab_html = parsed_html.get(target)
+        if tab_html is None:
+            continue
+        tab_dir = target.parent.resolve()
+        soup = BeautifulSoup(tab_html, "html.parser")
+        for anchor in soup.find_all("a"):
+            href = anchor.get("href")
+            if isinstance(href, str):
+                _check_staged_ref(href, tab_dir, temp_root, label)
+
+
 def _convert_xls_to(
     artifact: OpenedArtifact,
     temp_dir: Path,
@@ -574,6 +713,7 @@ def _convert_xls_to(
     source = artifact.temp_copy(temp_dir, filename="source.xls")
     if workspace is not None:
         _stage_xls_companions(workspace, artifact.path, temp_dir, artifact=artifact)
+    _validate_staged_xls_tree(temp_dir, source, destination, artifact.name)
     XLS2XLSX(str(source), dirname=str(temp_dir)).to_xlsx(str(destination))
     return destination
 
@@ -617,6 +757,7 @@ def _xlsx_stream(
             artifact, work_dir, work_dir / "converted.xlsx", workspace=workspace
         )
         if _xls_cache_key(artifact, workspace) == cache_key:
+            # Slot path uses a SHA-256 digest of cache_key, never agent filenames.
             slot_digest = hashlib.sha256(repr(cache_key).encode("utf-8")).hexdigest()[
                 :24
             ]

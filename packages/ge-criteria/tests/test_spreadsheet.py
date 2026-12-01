@@ -378,14 +378,13 @@ def test_xls_cache_is_lock_free_and_skips_stale_conversion(tmp_path, monkeypatch
         out = real_convert(artifact, temp_dir, destination, workspace=workspace)
         if convert_calls == 1:
             shifted = True
-            xls.write_text("<table><tr><td>v2</td></tr></table>", encoding="utf-8")
         return out
 
     monkeypatch.setattr(_sheets, "_convert_xls_to", shift_during_convert)
     real_stat = real_stat_key
 
     def fake_shifted_key(self):
-        """Return shifted stat_key once after convert #1 to exercise LQKp guard."""
+        """Return shifted stat_key once after convert #1, keeping key1 for call #2."""
         nonlocal shifted
         key = real_stat(self)
         if shifted:
@@ -396,11 +395,15 @@ def test_xls_cache_is_lock_free_and_skips_stale_conversion(tmp_path, monkeypatch
     monkeypatch.setattr(_sheets.OpenedArtifact, "stat_key", fake_shifted_key)
     with _sheets.xls_conversion_cache():
         assert rk.sheet_cell_matches("book.xls", "A1", expected="v1")(ws) is True
-        # Because stat_key shifted during convert #1, cache was not populated:
-        assert rk.sheet_cell_matches("book.xls", "A1", expected="v2")(ws) is True
+        # Because stat_key shifted during convert #1, state.entries remains empty:
+        state = _sheets._XLS_CACHE.get()
+        assert state is not None
+        assert state.entries == {}
+        # With the same key1 on lookup #2, an unguarded store would wrongly cache-hit:
+        assert rk.sheet_cell_matches("book.xls", "A1", expected="v1")(ws) is True
         assert convert_calls == 2
         # Stable conversion #2 IS cached cleanly on repeat read:
-        assert rk.sheet_cell_matches("book.xls", "A1", expected="v2")(ws) is True
+        assert rk.sheet_cell_matches("book.xls", "A1", expected="v1")(ws) is True
         assert convert_calls == 2
 
 
@@ -742,3 +745,47 @@ def test_nested_companion_open_does_not_rewalk_swapped_parent(tmp_path, monkeypa
     monkeypatch.setattr(_sheets, "open_directory", swap_report_files_after_pin)
     grid = load_grid(ws, "report.xls", sheet="Details")
     assert grid.rows[0][0] == "pinned-nested"
+
+
+def test_html_xls_refuses_mht_companion_traversal_and_ssrf_urls(tmp_path, monkeypatch):
+    """Companion validation refuses MHT uploads/escapes and external SSRF URLs."""
+    import requests
+
+    from ge_criteria._sheets import RefusedArtifact, load_grid
+
+    def forbid_requests(*args, **kwargs):
+        """Fail if xls2xlsx ever attempts an outbound HTTP request."""
+        raise AssertionError(f"unexpected HTTP fetch: {args} {kwargs}")
+
+    monkeypatch.setattr(requests, "get", forbid_requests)
+
+    ws = tmp_path / "workspace"
+    ws.mkdir()
+    comp = ws / "report_files"
+    comp.mkdir()
+    (ws / "report.xls").write_text(
+        '<html><frameset><frame src="report_files/tabstrip.htm" name="frTabs">'
+        "</frameset><table></table></html>",
+        encoding="utf-8",
+    )
+    (comp / "tabstrip.htm").write_text(
+        '<table><tr><td><a href="sheet001.htm">Details</a></td></tr></table>',
+        encoding="utf-8",
+    )
+    (comp / "sheet001.htm").write_text(
+        '<table><tr><td><img src="http://127.0.0.1:9/probe.png">hi</td></tr></table>',
+        encoding="utf-8",
+    )
+    with pytest.raises(RefusedArtifact):
+        load_grid(ws, "report.xls", sheet="Details")
+
+    (comp / "sheet001.htm").write_text(
+        "MIME-Version: 1.0\r\n"
+        'Content-Type: multipart/related; boundary="B"\r\n\r\n'
+        "--B\r\n"
+        "Content-Location: ../../../escaped.txt\r\n\r\n"
+        "pwn\r\n--B--\r\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(RefusedArtifact):
+        load_grid(ws, "report.xls", sheet="Details")
