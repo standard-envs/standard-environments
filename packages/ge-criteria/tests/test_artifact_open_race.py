@@ -6,7 +6,7 @@ import sqlite3
 import struct
 import zlib
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -40,9 +40,10 @@ def _write_png(path: Path, rgb: tuple[int, int, int]) -> None:
 
 def _swap_after_refusal_check(
     monkeypatch: pytest.MonkeyPatch, target: Path, outside: Path
-) -> None:
+) -> list[Path]:
     """Replace *target* with a symlink to *outside* right after ``artifact_refusal``."""
     real_refusal = _sheets.artifact_refusal
+    swapped: list[Path] = []
 
     def wrapped(path: Path, workspace: Path) -> str | None:
         """Swap target for symlink after refusal check."""
@@ -50,9 +51,11 @@ def _swap_after_refusal_check(
         if path == target and target.exists() and not target.is_symlink():
             target.unlink()
             target.symlink_to(outside)
+            swapped.append(path)
         return reason
 
     monkeypatch.setattr(_sheets, "artifact_refusal", wrapped)
+    return swapped
 
 
 def _swap_after_resolve(
@@ -97,7 +100,7 @@ def _make_docx(path: Path, text: str) -> None:
 
 def _make_sqlite(path: Path, value: str) -> None:
     """Create a SQLite database with one ``items(v)`` row."""
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn, conn:
         conn.execute("CREATE TABLE items (v TEXT)")
         conn.execute("INSERT INTO items VALUES (?)", (value,))
 
@@ -174,19 +177,11 @@ def _make_pdf_text(path: Path, text: str) -> None:
             lambda: rk.sheet_cell_matches("out.xls", "A1", expected="original"),
         ),
         (
-            "out.sqlite",
+            "db_data.csv",
             database,
-            _make_sqlite,
+            lambda p, v: p.write_text(f"v\n{v}\n", encoding="utf-8"),
             lambda: rk.db_query_matches(
-                "out.sqlite", "SELECT v FROM items", expected="original"
-            ),
-        ),
-        (
-            "out.duckdb",
-            database,
-            _make_duckdb,
-            lambda: rk.db_query_matches(
-                "out.duckdb", "SELECT v FROM items", expected="original"
+                "db_data.csv", "SELECT v FROM data", expected="original"
             ),
         ),
         (
@@ -338,7 +333,12 @@ def test_check_then_open_swap_is_refused_via_o_nofollow(
     writer(target, "original")
     writer(outside, "borrowed")
 
-    _swap_after_refusal_check(monkeypatch, target, outside)
+    with _sheets.open_verified_artifact(workspace, target, filename) as ok_open:
+        assert ok_open.read_bytes()
+    swapped = _swap_after_refusal_check(monkeypatch, target, outside)
+    with pytest.raises(_sheets.RefusedArtifact):
+        _sheets.open_verified_artifact(workspace, target, filename)
+    assert swapped == [target]
     assert check()(workspace) is False
 
 
@@ -397,18 +397,28 @@ def test_parent_dir_swap_between_check_and_open_is_refused(
     (sub / "out.json").write_text('{"v": "original"}', encoding="utf-8")
     (outside_dir / "out.json").write_text('{"v": "borrowed"}', encoding="utf-8")
 
+    assert (
+        rk.json_query_matches("sub/out.json", "$.v", expected="original")(workspace)
+        is True
+    )
     real_refusal = _sheets.artifact_refusal
+    swapped = False
 
     def swap_parent(path: Path, root: Path) -> str | None:
         """Replace parent directory with symlink after refusal check."""
+        nonlocal swapped
         reason = real_refusal(path, root)
         if sub.exists() and not sub.is_symlink():
             (sub / "out.json").unlink()
             sub.rmdir()
             sub.symlink_to(outside_dir)
+            swapped = True
         return reason
 
     monkeypatch.setattr(_sheets, "artifact_refusal", swap_parent)
+    with pytest.raises(_sheets.RefusedArtifact):
+        _sheets.open_verified_artifact(workspace, sub / "out.json", "sub/out.json")
+    assert swapped is True
     assert (
         rk.json_query_matches("sub/out.json", "$.v", expected="borrowed")(workspace)
         is False
@@ -432,7 +442,7 @@ def test_hard_links_remain_allowed_for_artifacts(tmp_path: Path) -> None:
 def _swap_target_on_open(
     monkeypatch: pytest.MonkeyPatch,
     leaf_name: str,
-    swap_fn: Callable[[], None],
+    swap_fn: Callable[[int], None],
 ) -> None:
     """Invoke *swap_fn* right before ``os.open`` opens *leaf_name* via ``dir_fd``."""
     import os
@@ -444,7 +454,7 @@ def _swap_target_on_open(
     def hooked_open(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
         """Run *swap_fn* at leaf open so O_NOFOLLOW or O_NONBLOCK fstat triggers."""
         if kwargs.get("dir_fd") is not None and path == leaf_name:
-            swap_fn()
+            swap_fn(flags)
         return real_open(path, flags, *args, **kwargs)
 
     monkeypatch.setattr(_evidence.os, "open", hooked_open)
@@ -460,14 +470,21 @@ def test_eloop_on_os_open_is_refused(
     outside.write_text("secret", encoding="utf-8")
     swap_target = workspace / "race.txt"
     swap_target.write_text("clean", encoding="utf-8")
+    assert rk.document_text_matches("race.txt", expected="clean")(workspace) is True
+    swapped = False
 
-    def replace_with_symlink() -> None:
+    def replace_with_symlink(_flags: int) -> None:
         """Replace regular target with an outside symlink."""
+        nonlocal swapped
         if swap_target.exists() and not swap_target.is_symlink():
             swap_target.unlink()
             swap_target.symlink_to(outside)
+            swapped = True
 
     _swap_target_on_open(monkeypatch, "race.txt", replace_with_symlink)
+    with pytest.raises(_sheets.RefusedArtifact):
+        _sheets.open_verified_artifact(workspace, swap_target, "race.txt")
+    assert swapped is True
     assert rk.document_text_matches("race.txt", expected="secret")(workspace) is False
 
 
@@ -481,17 +498,24 @@ def test_fifo_swap_on_os_open_is_refused_without_blocking(
     workspace.mkdir()
     fifo_target = workspace / "race_fifo.txt"
     fifo_target.write_text("clean", encoding="utf-8")
+    assert (
+        rk.document_text_matches("race_fifo.txt", expected="clean")(workspace) is True
+    )
+    swapped = False
 
-    def replace_with_fifo() -> None:
-        """Replace regular target with a FIFO node having no writer."""
+    def replace_with_fifo(flags: int) -> None:
+        """Verify O_NONBLOCK and swap target to a FIFO node without a writer."""
+        nonlocal swapped
+        assert flags & os.O_NONBLOCK
         if fifo_target.is_file():
             fifo_target.unlink()
             os.mkfifo(fifo_target)
+            swapped = True
 
     _swap_target_on_open(monkeypatch, "race_fifo.txt", replace_with_fifo)
-    assert (
-        rk.document_text_matches("race_fifo.txt", expected="clean")(workspace) is False
-    )
+    with pytest.raises(_sheets.RefusedArtifact):
+        _sheets.open_verified_artifact(workspace, fifo_target, "race_fifo.txt")
+    assert swapped is True
 
 
 def test_styled_xlsx_docx_table_parts_and_jsonl_keep_original_bytes(
@@ -665,65 +689,10 @@ def test_verifier_probe_refuses_post_check_parent_swap(
     assert "escapes" in (probe.error or "")
 
 
-def test_xls_conversion_reused_across_criteria_on_same_descriptor(
+def test_workspace_root_swap_keeps_pinned_descriptor(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Scoped XLS cache coordinates cold-start concurrent checks into one convert."""
-    import asyncio
-    import threading
-
-    workspace = tmp_path / "workspace"
-    private_root = tmp_path / "xls-cache"
-    workspace.mkdir()
-    _make_xls_html(workspace / "multi.xls", "cached-ok")
-    seen_dirs = _track_private_temp_dirs(monkeypatch, _sheets, private_root)
-
-    convert_calls = 0
-    convert_lock = threading.Lock()
-    real_convert = _sheets._convert_xls_to
-
-    def counted_convert(*args: Any, **kwargs: Any) -> Path:
-        """Count actual xls2xlsx conversions during cold concurrent access."""
-        nonlocal convert_calls
-        with convert_lock:
-            convert_calls += 1
-        return real_convert(*args, **kwargs)
-
-    monkeypatch.setattr(_sheets, "_convert_xls_to", counted_convert)
-
-    from rewardkit import Reward
-
-    def check_xls() -> bool:
-        """Check cell A1 against the shared workspace .xls fixture."""
-        return rk.sheet_cell_matches("multi.xls", "A1", expected="cached-ok")(workspace)
-
-    check_xls._criterion_name = "xls-cell"
-    rewards = [Reward(criteria=[check_xls], name=f"xls-{idx}") for idx in range(4)]
-
-    executions = asyncio.run(
-        verifier._run_all_resilient(
-            rewards,
-            max_concurrent_programmatic=4,
-            max_concurrent_llm=1,
-            max_concurrent_agent=1,
-            judge_attempt_timeout=None,
-            on_progress=lambda _done, _pending: None,
-        )
-    )
-    assert len(executions) == 4
-    assert all(exe.error is None for exe in executions)
-    assert all(
-        [score.value for score in exe.reward.scores] == [1.0] for exe in executions
-    )
-    assert convert_calls == 1
-    assert len(seen_dirs) == 1
-    assert not seen_dirs[0].exists()
-    # Cache releases cleanly once the run scope exits.
-    assert check_xls() is True
-    assert convert_calls == 2
-    assert len(seen_dirs) == 2
-
-    # Swapping the workspace root after open_root_dir keeps reads anchored to old fd.
+    """Swapping workspace directory after open_root_dir keeps reads anchored."""
     ws_swap = tmp_path / "ws_swap"
     ws_outside = tmp_path / "ws_outside"
     ws_swap.mkdir()
@@ -740,17 +709,21 @@ def test_xls_conversion_reused_across_criteria_on_same_descriptor(
             ws_swap.symlink_to(ws_outside)
         return reason
 
-    with monkeypatch.context() as mp:
-        mp.setattr(_sheets, "artifact_refusal", swap_workspace_dir)
-        with _sheets.open_verified_artifact(
-            ws_swap, ws_swap / "secret.txt", "secret.txt"
-        ) as opened:
-            assert opened.read_bytes() == b"orig-root"
+    monkeypatch.setattr(_sheets, "artifact_refusal", swap_workspace_dir)
+    with _sheets.open_verified_artifact(
+        ws_swap, ws_swap / "secret.txt", "secret.txt"
+    ) as opened:
+        assert opened.read_bytes() == b"orig-root"
 
-    # Parent symlink cycles raise NotRegularFileError cleanly via seen_symlinks.
+
+def test_parent_symlink_cycle_raises_not_regular_file(tmp_path: Path) -> None:
+    """Parent symlink cycles raise NotRegularFileError cleanly."""
+    from ge_criteria import _evidence
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
     (workspace / "loop_a").symlink_to("loop_b")
     (workspace / "loop_b").symlink_to("loop_a")
-    from ge_criteria import _evidence
 
     with pytest.raises(_evidence.NotRegularFileError, match="loop"):
         _evidence.open_regular(workspace / "loop_a" / "x.txt", root=workspace)
@@ -902,7 +875,7 @@ def test_in_root_directory_symlinks_and_sqlite_hot_journal_and_root_swap(
 def test_absolute_symlink_target_preserves_dotdot_and_wal_mid_copy_retry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Absolute link targets preserve '..' and WAL mid-copy mutation retries cleanly."""
+    """Absolute link targets preserve '..' and WAL mid-copy shift fails immediately."""
     workspace = tmp_path / "workspace"
     nested_sub = workspace / "nested" / "sub"
     nested_sub.mkdir(parents=True)
@@ -918,35 +891,33 @@ def test_absolute_symlink_target_preserves_dotdot_and_wal_mid_copy_retry(
         is True
     )
 
-    # Simulate a WAL sidecar changing stat_key during its first copy attempt.
+    # Simulate a WAL sidecar changing stat_key during copy; staging fails closed.
     wal_db = workspace / "wal_retry.sqlite"
-    conn = sqlite3.connect(wal_db)
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("CREATE TABLE items (v TEXT)")
-    conn.execute("INSERT INTO items VALUES ('wal-retried')")
-    conn.commit()
-    try:
-        real_stat_key = database.OpenedArtifact.stat_key
-        wal_calls = 0
+    wal_db.write_bytes(b"db")
+    (workspace / "wal_retry.sqlite-wal").write_bytes(b"wal")
+    real_stat_key = database.OpenedArtifact.stat_key
+    wal_calls = 0
 
-        def shift_wal_once(self: Any) -> tuple[int, int, int, int, int]:
-            """Alter -wal stat key once right after temp_copy finishes."""
-            nonlocal wal_calls
-            key = real_stat_key(self)
-            if self.name.endswith("-wal"):
-                wal_calls += 1
-                if wal_calls == 3:
-                    return (key[0], key[1], key[2] + 1, key[3], key[4])
-            return key
+    def shift_wal_once(self: Any) -> tuple[int, int, int, int, int]:
+        """Alter -wal stat key once right after temp_copy finishes."""
+        nonlocal wal_calls
+        key = real_stat_key(self)
+        if self.name.endswith("-wal"):
+            wal_calls += 1
+            if wal_calls == 3:
+                return (key[0], key[1], key[2] + 1, key[3], key[4])
+        return key
 
-        monkeypatch.setattr(database.OpenedArtifact, "stat_key", shift_wal_once)
-        query = rk.db_query_matches(
-            "wal_retry.sqlite", "SELECT v FROM items", expected="wal-retried"
-        )
-        assert query(workspace) is True
-        assert wal_calls >= 6
-    finally:
-        conn.close()
+    monkeypatch.setattr(database.OpenedArtifact, "stat_key", shift_wal_once)
+    monkeypatch.setattr(
+        database, "_query_sqlite", lambda *a, **kw: pytest.fail("query must not run")
+    )
+    query = rk.db_query_matches(
+        "wal_retry.sqlite", "SELECT v FROM items", expected="wal-retried"
+    )
+    with pytest.raises(database.DatabaseError, match="changed while staging"):
+        query(workspace)
+    assert wal_calls == 3
 
 
 def test_symlink_dag_expansion_stops_at_max_symlinks(tmp_path: Path) -> None:

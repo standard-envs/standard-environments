@@ -209,3 +209,48 @@ def test_open_root_dir_succeeds_through_execute_only_ancestor(tmp_path: Path) ->
             assert handle.read() == b"ok"
     finally:
         os.chmod(locked_parent, 0o755)
+
+
+def test_open_regular_reuses_pinned_resolved_root_for_absolute_links(
+    tmp_path: Path,
+) -> None:
+    """Absolute in-root dir symlinks stay anchored to pinned resolved_root on swap."""
+    from ge_criteria import _evidence
+
+    ws = tmp_path / "workspace"
+    other = tmp_path / "other"
+    (ws / "sub").mkdir(parents=True)
+    other.mkdir()
+    (ws / "sub" / "note.txt").write_text("pinned-ok", encoding="utf-8")
+    (ws / "abs_dir").symlink_to(ws / "sub")
+
+    with _evidence.open_root_dir(ws) as (resolved_root, root_fd):
+        ws.rename(tmp_path / "workspace-moved")
+        ws.symlink_to(other)
+        with _evidence.open_regular(
+            ws / "abs_dir" / "note.txt",
+            root=ws,
+            root_fd=root_fd,
+            resolved_root=resolved_root,
+        ) as handle:
+            assert handle.read() == b"pinned-ok"
+
+
+@pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0,
+    reason="root bypasses directory 0o111 permission checks",
+)
+def test_open_regular_traverses_execute_only_subdirectory(tmp_path: Path) -> None:
+    """Intermediate 0o111 search-only dirs below root allow opening leaf files."""
+    from ge_criteria import _evidence
+
+    ws = tmp_path / "workspace"
+    xsub = ws / "xsub"
+    xsub.mkdir(parents=True)
+    (xsub / "note.txt").write_text("xdir-ok", encoding="utf-8")
+    os.chmod(xsub, 0o111)
+    try:
+        with _evidence.open_regular(ws / "xsub" / "note.txt", root=ws) as handle:
+            assert handle.read() == b"xdir-ok"
+    finally:
+        os.chmod(xsub, 0o755)

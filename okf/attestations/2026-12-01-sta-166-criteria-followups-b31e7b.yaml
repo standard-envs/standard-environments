@@ -1,0 +1,7 @@
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "gemini/sta-166-criteria-followups"
+  at: "2026-12-01T17:46:40.238663Z"
+  kind: reread
+  status: pass
+  method: "Re-read ctrf-test-results.md reward-details.json artifact-refusal paragraph (updated with resource-refusal rules and affected programmatic spreadsheet lane) against _evidence.py (open_directory/open_subdirectory_at/open_regular_at, reused resolved_root, O_PATH/O_SEARCH, private_temp_dir docstring, pinned root_fd on OpenedArtifact), _sheets.py (iterative anchored _files companion staging with offline converter isolation, local CSS @import resolution, MHT/SSRF validation, and lock-free lazy xls cache), database.py (WAL-less DB generation verify and zero-retry fail-closed staging), and verifier.py. Remaining sections were not re-read."
+  details: "Documented spreadsheet resource refusals in ctrf-test-results.md and added iterative anchored _files staging, pinned root_fd cleanup, offline XLS converter isolation with local @import support, lock-free lazy xls cache, WAL-less DB generation check, and zero-retry DatabaseError staging (STA-166)."

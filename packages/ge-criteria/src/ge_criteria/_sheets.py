@@ -19,12 +19,15 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import csv
+import email
 import errno
+import hashlib
 import io
+import os
 import re
 import shutil
-import threading
-import uuid
+import stat
+import tempfile
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -34,8 +37,11 @@ from ._evidence import (
     NotRegularFileError,
     OpenedArtifact,
     artifact_refusal,
+    open_directory,
     open_regular,
+    open_regular_at,
     open_root_dir,
+    open_subdirectory_at,
     private_temp_dir,
 )
 
@@ -187,13 +193,21 @@ def resolve_reference(workspace: Path, path: str) -> OpenedArtifact:
 def open_verified_artifact(workspace: Path, target: Path, label: str) -> OpenedArtifact:
     """Validate and open an existing workspace path with ``O_NOFOLLOW`` + ``fstat``."""
     try:
-        with open_root_dir(workspace) as (_resolved_root, root_fd):
+        with open_root_dir(workspace) as (resolved_root, root_fd):
             reason = artifact_refusal(target, workspace)
             if reason is not None:
                 raise RefusedArtifact(f"agent artifact {label!r} refused: {reason}")
-            # Pin workspace fd before validation so root swaps cannot redirect open.
+            # Pin workspace fd across verification and downstream companion staging.
+            pinned_fd = os.dup(root_fd)
+            try:
+                handle = open_regular(
+                    target, root=workspace, root_fd=root_fd, resolved_root=resolved_root
+                )
+            except BaseException:
+                os.close(pinned_fd)
+                raise
             return OpenedArtifact(
-                target, open_regular(target, root=workspace, root_fd=root_fd)
+                target, handle, root_fd=pinned_fd, resolved_root=resolved_root
             )
     except NotRegularFileError as exc:
         raise RefusedArtifact(f"agent artifact {label!r} refused: {exc}") from exc
@@ -234,7 +248,7 @@ def load_grid(workspace: Path, path: str, sheet: str | None = None) -> Grid:
             return _load_delimited(
                 artifact, delimiter="\t" if suffix == ".tsv" else ","
             )
-        return _load_excel_values(artifact, sheet)
+        return _load_excel_values(workspace, artifact, sheet)
 
 
 def _load_delimited(artifact: OpenedArtifact, delimiter: str) -> Grid:
@@ -277,11 +291,13 @@ def _coerce(value: str) -> Any:
         return value
 
 
-def _load_excel_values(artifact: OpenedArtifact, sheet: str | None) -> Grid:
+def _load_excel_values(
+    workspace: Path, artifact: OpenedArtifact, sheet: str | None
+) -> Grid:
     """Read evaluated cell values from an Excel *artifact* stream into a ``Grid``."""
     from openpyxl import load_workbook
 
-    with _xlsx_stream(artifact) as stream:
+    with _xlsx_stream(artifact, workspace) as stream:
         workbook = load_workbook(stream, data_only=True, read_only=True)
         try:
             worksheet = _pick_sheet(workbook, sheet, artifact.name)
@@ -307,7 +323,7 @@ def load_workbook_styled(workspace: Path, path: str, sheet: str | None = None):
                 f"formatting checks require an Excel file, got {artifact.suffix!r}"
             )
 
-        with _xlsx_stream(artifact) as stream:
+        with _xlsx_stream(artifact, workspace) as stream:
             workbook = load_workbook(stream, data_only=False, read_only=False)
             return workbook, _pick_sheet(workbook, sheet, artifact.name)
 
@@ -331,88 +347,630 @@ def _pick_sheet(workbook: Any, sheet: str | None, filename: str):
     return workbook.worksheets[0]
 
 
-_XLS_CACHE: contextvars.ContextVar[
-    tuple[
-        threading.Lock,
-        Path,
-        dict[tuple[int, int, int, int, int], Path],
-        dict[tuple[int, int, int, int, int], threading.Event],
-    ]
-    | None
-] = contextvars.ContextVar("ge_criteria_xls_cache", default=None)
+@dataclass
+class _XlsCacheState:
+    """Lock-free run cache state allocating a temp folder on first ``.xls`` miss."""
+
+    entries: dict[tuple[Any, ...], Path] = field(default_factory=dict)
+    meta: dict[str, Path] = field(default_factory=dict)
+    stacks: list[contextlib.ExitStack] = field(default_factory=list)
+
+
+_XLS_CACHE: contextvars.ContextVar[_XlsCacheState | None] = contextvars.ContextVar(
+    "ge_criteria_xls_cache", default=None
+)
 
 
 @contextlib.contextmanager
 def xls_conversion_cache() -> Iterator[None]:
-    """Scope a single-flight on-disk ``.xls``-to-``.xlsx`` cache to one run."""
+    """Scope a lock-free on-disk ``.xls``-to-``.xlsx`` cache to one run."""
     if _XLS_CACHE.get() is not None:
         yield
         return
-    with private_temp_dir() as cache_dir:
-        token = _XLS_CACHE.set((threading.Lock(), cache_dir, {}, {}))
+    state = _XlsCacheState()
+    token = _XLS_CACHE.set(state)
+    try:
+        yield
+    finally:
+        _XLS_CACHE.reset(token)
+        while state.stacks:
+            state.stacks.pop().close()
+
+
+def _lazy_cache_dir(state: _XlsCacheState) -> Path:
+    """Create the shared cache directory lazily without locks on first ``.xls``."""
+    existing = state.meta.get("dir")
+    if existing is not None:
+        return existing
+    stack = contextlib.ExitStack()
+    candidate = stack.enter_context(private_temp_dir())
+    chosen = state.meta.setdefault("dir", candidate)
+    if chosen is candidate:
+        state.stacks.append(stack)
+    else:
+        stack.close()
+    return chosen
+
+
+@contextlib.contextmanager
+def _translate_companion_refusals(companion_name: str) -> Iterator[None]:
+    """Translate companion symlink/type errors into ``RefusedArtifact``."""
+    try:
+        yield
+    except NotRegularFileError as exc:
+        raise RefusedArtifact(
+            f"agent artifact {companion_name!r} refused: {exc}"
+        ) from exc
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise RefusedArtifact(
+                f"agent artifact {companion_name!r} refused: "
+                "symbolic links are not allowed"
+            ) from exc
+        raise
+
+
+def _open_companion_dir(
+    stack: contextlib.ExitStack,
+    workspace: Path,
+    xls_path: Path,
+    *,
+    artifact: OpenedArtifact | None = None,
+) -> tuple[Path, int, Path, Path, int] | None:
+    """Open pinned ``<stem>_files`` under the workbook root, or ``None`` if absent."""
+    companion_dir = xls_path.with_name(f"{xls_path.stem}_files")
+    with _translate_companion_refusals(companion_dir.name):
+        if artifact is not None and artifact.root_fd is not None:
+            root_fd = artifact.root_fd
+            resolved_root = (
+                artifact.resolved_root
+                if artifact.resolved_root is not None
+                else workspace.resolve(strict=False)
+            )
+        else:
+            resolved_root, root_fd = stack.enter_context(open_root_dir(workspace))
         try:
-            yield
-        finally:
-            _XLS_CACHE.reset(token)
+            comp_fd, comp_resolved = stack.enter_context(
+                open_directory(
+                    companion_dir,
+                    root=workspace,
+                    root_fd=root_fd,
+                    resolved_root=resolved_root,
+                )
+            )
+        except FileNotFoundError:
+            return None
+        return companion_dir, comp_fd, comp_resolved, resolved_root, root_fd
+
+
+def _iter_companion_entries(
+    cur_dir: Path,
+    cur_fd: int,
+    cur_resolved: Path,
+    rel_dir: Path = Path(),
+    *,
+    allow_missing: bool = False,
+) -> Iterator[tuple[Path, Path, int, Path, str, os.stat_result | None]]:
+    """Yield companion entries under pinned *cur_fd*, refusing symlinks.
+
+    Callers still verify regular files via ``open_regular_at``; when
+    *allow_missing* is true, vanished names yield ``stat=None``.
+    """
+    dir_stack: list[tuple[Any, Path, Path, int, Path, Iterator[str]]] = [
+        (None, rel_dir, cur_dir, cur_fd, cur_resolved, iter(sorted(os.listdir(cur_fd))))
+    ]
+    try:
+        while dir_stack:
+            ctx, cur_rel, dir_path, dir_fd, dir_resolved, names_iter = dir_stack[-1]
+            try:
+                name = next(names_iter)
+            except StopIteration:
+                dir_stack.pop()
+                if ctx is not None:
+                    ctx.__exit__(None, None, None)
+                continue
+            try:
+                st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                if not allow_missing:
+                    raise
+                yield (cur_rel, dir_path, dir_fd, dir_resolved, name, None)
+                continue
+            if stat.S_ISLNK(st.st_mode):
+                raise RefusedArtifact(
+                    f"agent artifact {dir_path.name!r} refused: "
+                    "symbolic links are not allowed"
+                )
+            yield (cur_rel, dir_path, dir_fd, dir_resolved, name, st)
+            if stat.S_ISDIR(st.st_mode):
+                try:
+                    sub_ctx = open_subdirectory_at(dir_fd, name, dir_resolved)
+                    sub_fd, sub_resolved = sub_ctx.__enter__()
+                except FileNotFoundError:
+                    if not allow_missing:
+                        raise
+                    continue
+                try:
+                    sub_names = iter(sorted(os.listdir(sub_fd)))
+                except BaseException:
+                    sub_ctx.__exit__(None, None, None)
+                    raise
+                dir_stack.append(
+                    (
+                        sub_ctx,
+                        cur_rel / name,
+                        dir_path / name,
+                        sub_fd,
+                        sub_resolved,
+                        sub_names,
+                    )
+                )
+    finally:
+        while dir_stack:
+            ctx = dir_stack.pop()[0]
+            if ctx is not None:
+                ctx.__exit__(None, None, None)
+
+
+def _xls_cache_key(artifact: OpenedArtifact, workspace: Path | None) -> tuple[Any, ...]:
+    """Build a cache key covering workbook, pinned root inode, and companion stats."""
+    root_id: tuple[int, int] | None = None
+    if artifact.root_fd is not None:
+        root_st = os.fstat(artifact.root_fd)
+        root_id = (root_st.st_dev, root_st.st_ino)
+    companion_stats: tuple[tuple[Any, ...], ...] = ()
+    if workspace is not None:
+        with contextlib.ExitStack() as stack:
+            opened = _open_companion_dir(
+                stack, workspace, artifact.path, artifact=artifact
+            )
+            if opened is not None:
+                companion_dir, comp_fd, comp_resolved, _resolved_root, root_fd = opened
+                if root_id is None:
+                    root_st = os.fstat(root_fd)
+                    root_id = (root_st.st_dev, root_st.st_ino)
+                entries: list[tuple[Any, ...]] = []
+                with _translate_companion_refusals(companion_dir.name):
+                    for rel_dir, _, _, _, name, st in _iter_companion_entries(
+                        companion_dir,
+                        comp_fd,
+                        comp_resolved,
+                        allow_missing=True,
+                    ):
+                        rel_key = (rel_dir / name).as_posix()
+                        if st is None:
+                            entries.append((rel_key, None))
+                        else:
+                            entries.append(
+                                (
+                                    rel_key,
+                                    st.st_mode,
+                                    st.st_dev,
+                                    st.st_ino,
+                                    st.st_size,
+                                    st.st_mtime_ns,
+                                    st.st_ctime_ns,
+                                )
+                            )
+                companion_stats = tuple(entries)
+    return (artifact.stat_key(), str(artifact.path), root_id, companion_stats)
+
+
+def _stage_xls_companions(
+    workspace: Path,
+    xls_path: Path,
+    temp_dir: Path,
+    *,
+    artifact: OpenedArtifact | None = None,
+) -> None:
+    """Copy verified ``<stem>_files`` regular entries and subdirs into *temp_dir*."""
+    with contextlib.ExitStack() as stack:
+        opened = _open_companion_dir(stack, workspace, xls_path, artifact=artifact)
+        if opened is None:
+            return
+        companion_dir, comp_fd, comp_resolved, _resolved_root, _root_fd = opened
+        staged_dir = temp_dir / companion_dir.name
+        staged_dir.mkdir(mode=0o700)
+        with _translate_companion_refusals(companion_dir.name):
+            for (
+                rel_dir,
+                cur_dir,
+                cur_fd,
+                cur_resolved,
+                name,
+                st,
+            ) in _iter_companion_entries(companion_dir, comp_fd, comp_resolved):
+                if st is not None and stat.S_ISDIR(st.st_mode):
+                    (staged_dir / rel_dir / name).mkdir(mode=0o700)
+                else:
+                    with open_regular_at(cur_fd, name, cur_resolved) as handle:
+                        OpenedArtifact(cur_dir / name, handle).temp_copy(
+                            staged_dir / rel_dir, filename=name
+                        )
+
+
+_OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+_TEXT_PREFLIGHT_SUFFIXES = frozenset(
+    {".xls", ".htm", ".html", ".xhtml", ".xml", ".css", ".mht", ".mhtml", ".txt", ""}
+)
+_CSS_REF_RE = re.compile(
+    r"@import\s+(?:url\(\s*['\"]?([^'\")\s;]+)|['\"]([^'\";]+)['\"])"
+    r"|url\(\s*['\"]?([^'\")\s]+)",
+    re.IGNORECASE,
+)
+_ACTIVE_XLS_ROOT: contextvars.ContextVar[Path | None] = contextvars.ContextVar(
+    "ge_criteria_active_xls_root", default=None
+)
+
+
+def _check_css_refs(css_text: str, base_dir: Path, temp_root: Path, label: str) -> None:
+    """Validate CSS ``@import`` and ``url(...)`` targets stay inside *temp_root*."""
+    for match in _CSS_REF_RE.finditer(css_text):
+        ref = match.group(1) or match.group(2) or match.group(3)
+        if ref:
+            _check_staged_ref(ref, base_dir, temp_root, label)
+
+
+def _check_staged_ref(
+    ref: str, base_dir: Path, temp_root: Path, label: str
+) -> Path | None:
+    """Validate an HTML/CSS *ref* stays local to *temp_root* without URL schemes."""
+    candidate = ref.strip()
+    if (
+        not candidate
+        or candidate.startswith("#")
+        or candidate.lower().startswith("data:")
+    ):
+        return None
+    if "://" in candidate or candidate.startswith("//") or candidate.startswith("\\"):
+        raise RefusedArtifact(
+            f"agent artifact {label!r} refused: "
+            "external spreadsheet resource references are not allowed"
+        )
+    resolved = (base_dir / candidate).resolve(strict=False)
+    if not resolved.is_relative_to(temp_root):
+        raise RefusedArtifact(
+            f"agent artifact {label!r} refused: "
+            "spreadsheet resource path escapes workspace"
+        )
+    return resolved
+
+
+def _validate_html_resources(
+    html_text: str, base_dir: Path, temp_root: Path, label: str
+) -> list[Path]:
+    """Validate HTML tags, ``<style>`` blocks, and ``style`` attributes."""
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html_text, "html.parser")
+    frame_targets: list[Path] = []
+    for tag in soup.find_all(["frame", "link", "img"]):
+        attr = "href" if tag.name == "link" else "src"
+        value = tag.get(attr)
+        if not isinstance(value, str):
+            continue
+        target = _check_staged_ref(value, base_dir, temp_root, label)
+        if tag.name == "frame" and target is not None:
+            frame_targets.append(target)
+    for style_tag in soup.find_all("style"):
+        _check_css_refs(style_tag.get_text(), base_dir, temp_root, label)
+    for styled_tag in soup.find_all(style=True):
+        inline_css = styled_tag.get("style")
+        if isinstance(inline_css, str):
+            _check_css_refs(inline_css, base_dir, temp_root, label)
+    return frame_targets
+
+
+def _validate_tabstrip_anchors(
+    tab_html: str, tab_dir: Path, temp_root: Path, label: str
+) -> None:
+    """Validate worksheet links on frame-referenced tabstrip HTML."""
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(tab_html, "html.parser")
+    for anchor in soup.find_all("a"):
+        href = anchor.get("href")
+        if isinstance(href, str):
+            _check_staged_ref(href, tab_dir, temp_root, label)
+
+
+def _validate_mht_payload(
+    raw: bytes, base_dir: Path, temp_root: Path, label: str
+) -> None:
+    """Validate MHT MIME part destinations and payloads stay inside *temp_root*."""
+    from bs4 import UnicodeDammit
+
+    msg = email.message_from_bytes(raw)
+    html_parts: list[tuple[Path, Path, str]] = []
+    frame_targets: set[Path] = set()
+    for part in msg.walk():
+        if part.get_content_maintype() == "multipart":
+            continue
+        location = part.get_filename() or part.get("Content-Location") or ""
+        if "://" in location and not location.lower().startswith("file://"):
+            raise RefusedArtifact(
+                f"agent artifact {label!r} refused: "
+                "external MHT Content-Location is not allowed"
+            )
+        # Mirror xls2xlsx.htmlxls2xlsx path rewriting without stripping leading slashes.
+        cleaned = re.sub(r"/[C-Z]:/", "./", location.replace("file://", "")).replace(
+            ":", ""
+        )
+        if cleaned and (
+            os.path.isabs(cleaned)
+            or "\\" in cleaned
+            or ".." in Path(cleaned).parts
+            or not (base_dir / cleaned).resolve(strict=False).is_relative_to(temp_root)
+        ):
+            raise RefusedArtifact(
+                f"agent artifact {label!r} refused: "
+                "MHT part path escapes conversion directory"
+            )
+        payload = part.get_payload(decode=True)
+        if isinstance(payload, bytes) and payload:
+            part_path = (base_dir / cleaned).resolve(strict=False)
+            part_dir = part_path.parent if cleaned else base_dir
+            if part.get_content_type() == "text/css" or cleaned.lower().endswith(
+                ".css"
+            ):
+                css_text = UnicodeDammit(payload, is_html=False).unicode_markup or ""
+                _check_css_refs(css_text, part_dir, temp_root, label)
+            else:
+                html_part = UnicodeDammit(payload, is_html=True).unicode_markup or ""
+                html_parts.append((part_path, part_dir, html_part))
+                frame_targets.update(
+                    _validate_html_resources(html_part, part_dir, temp_root, label)
+                )
+    for part_path, part_dir, html_part in html_parts:
+        if part_path in frame_targets:
+            _validate_tabstrip_anchors(html_part, part_dir, temp_root, label)
+
+
+def _should_inspect_staged_file(file_path: Path, is_source: bool) -> tuple[bool, bytes]:
+    """Peek a staged file header and skip obvious binary assets cleanly."""
+    with file_path.open("rb") as handle:
+        head = handle.read(64)
+    if is_source and head.startswith(_OLE2_MAGIC):
+        return False, head
+    if not is_source and file_path.suffix.lower() not in _TEXT_PREFLIGHT_SUFFIXES:
+        trimmed = head.lstrip()
+        if not trimmed.startswith((b"MIME-Version:", b"<", b"@import")):
+            return False, head
+    return True, head
+
+
+def _validate_staged_xls_tree(
+    temp_dir: Path, source: Path, destination: Path, label: str
+) -> None:
+    """Reject MHT traversal/companions and SSRF/path-escape URLs before conversion."""
+    from bs4 import UnicodeDammit
+
+    temp_root = temp_dir.resolve()
+    frame_targets: set[Path] = set()
+    html_files: set[Path] = set()
+    for file_path in sorted(temp_dir.rglob("*")):
+        if not file_path.is_file() or file_path == destination:
+            continue
+        is_source = file_path == source
+        should_read, _head = _should_inspect_staged_file(file_path, is_source)
+        if not should_read:
+            continue
+        raw = file_path.read_bytes()
+        is_css = file_path.suffix.lower() == ".css"
+        decoded = (
+            UnicodeDammit(
+                raw,
+                is_html=not is_css and not raw.lstrip().startswith(b"MIME-Version:"),
+            ).unicode_markup
+            or ""
+        )
+        is_mht = (
+            file_path.suffix.lower() in {".mht", ".mhtml"}
+            or raw.lstrip().startswith(b"MIME-Version:")
+            or decoded.lstrip().startswith("MIME-Version:")
+        )
+        if is_mht:
+            if not is_source:
+                raise RefusedArtifact(
+                    f"agent artifact {label!r} refused: MHT companions are not allowed"
+                )
+            _validate_mht_payload(raw, file_path.parent.resolve(), temp_root, label)
+            continue
+        base_dir = file_path.parent.resolve()
+        if is_css:
+            _check_css_refs(decoded, base_dir, temp_root, label)
+            continue
+        resolved_file = file_path.resolve()
+        html_files.add(resolved_file)
+        frame_targets.update(
+            _validate_html_resources(decoded, base_dir, temp_root, label)
+        )
+    for target in sorted(frame_targets & html_files):
+        tab_html = UnicodeDammit(target.read_bytes(), is_html=True).unicode_markup or ""
+        _validate_tabstrip_anchors(tab_html, target.parent.resolve(), temp_root, label)
+
+
+def _offline_xls2xlsx_factory():
+    """Return ``XLS2XLSX`` hardened against network fetches in conversion."""
+    import cssutils
+    import xls2xlsx.htmlxls2xlsx as htmlxls2xlsx_mod
+    import xls2xlsx.xls2xlsx as xls2xlsx_mod
+
+    if not getattr(htmlxls2xlsx_mod, "_ge_offline_hardened", False):
+        orig_css_read = htmlxls2xlsx_mod.CSSStyle.read
+        orig_xls_read = xls2xlsx_mod.XLS2XLSX.read
+
+        def _guard_target(target: Any) -> Path | None:
+            """Refuse URL schemes and out-of-temp-dir local reads during conversion."""
+            active_root = _ACTIVE_XLS_ROOT.get()
+            if active_root is None or not isinstance(target, str):
+                return None
+            return _check_staged_ref(target, active_root, active_root, "xls")
+
+        def _offline_css_read(
+            f: Any, mode: str = "", quiet: bool = False, retries: int = 3
+        ):
+            """Wrap ``CSSStyle.read`` to block URL fetches and root escapes."""
+            _guard_target(f)
+            return orig_css_read(f, mode=mode, quiet=quiet, retries=retries)
+
+        def _offline_xls_read(f: Any):
+            """Wrap ``XLS2XLSX.read`` to block URL fetches and root escapes."""
+            _guard_target(f)
+            return orig_xls_read(f)
+
+        class _OfflineCSSUtils:
+            """Isolate ``xls2xlsx`` CSS parsing from default urllib fetching."""
+
+            log = cssutils.log
+
+            @staticmethod
+            def parseStyle(cssText: Any, validate: bool | None = None):
+                """Forward inline CSS parsing cleanly without network fetches."""
+                return cssutils.parseStyle(cssText, validate=validate)
+
+            @staticmethod
+            def parseString(cssText: Any, validate: bool = True):
+                """Parse CSS cleanly with local-only ``@import`` resolution."""
+                active_root = _ACTIVE_XLS_ROOT.get()
+                if active_root is None:
+                    return cssutils.parseString(cssText, validate=validate)
+
+                blocked: list[RefusedArtifact] = []
+
+                def _local_fetch(url: str):
+                    """Resolve only local staged ``@import`` files under active dir."""
+                    import urllib.parse
+
+                    from bs4 import UnicodeDammit
+
+                    parsed = urllib.parse.urlparse(url)
+                    resolved: Path | None
+                    if parsed.scheme:
+                        if parsed.scheme.lower() != "file" or parsed.netloc:
+                            ext_err = RefusedArtifact(
+                                "agent artifact 'xls' refused: "
+                                "external CSS @import fetches are not allowed"
+                            )
+                            blocked.append(ext_err)
+                            raise ext_err
+                        resolved = Path(urllib.parse.unquote(parsed.path)).resolve(
+                            strict=False
+                        )
+                    else:
+                        try:
+                            resolved = _guard_target(url)
+                        except RefusedArtifact as err:
+                            blocked.append(err)
+                            raise
+                        if resolved is None:
+                            return ("utf-8", "")
+                    if not resolved.is_relative_to(active_root):
+                        esc_err = RefusedArtifact(
+                            "agent artifact 'xls' refused: "
+                            "CSS @import path escapes conversion directory"
+                        )
+                        blocked.append(esc_err)
+                        raise esc_err
+                    if not resolved.is_file():
+                        return ("utf-8", "")
+                    css_body = (
+                        UnicodeDammit(
+                            resolved.read_bytes(), is_html=False
+                        ).unicode_markup
+                        or ""
+                    )
+                    return ("utf-8", css_body)
+
+                parser = cssutils.CSSParser(fetcher=_local_fetch, validate=validate)
+                sheet = parser.parseString(cssText, href=f"{active_root.as_uri()}/")
+                if blocked:
+                    raise blocked[0]
+                return sheet
+
+        htmlxls2xlsx_mod.CSSStyle.read = staticmethod(_offline_css_read)
+        xls2xlsx_mod.XLS2XLSX.read = staticmethod(_offline_xls_read)
+        htmlxls2xlsx_mod.cssutils = _OfflineCSSUtils
+        htmlxls2xlsx_mod._ge_offline_hardened = True
+
+    return xls2xlsx_mod.XLS2XLSX
 
 
 def _convert_xls_to(
-    artifact: OpenedArtifact, temp_dir: Path, destination: Path
+    artifact: OpenedArtifact,
+    temp_dir: Path,
+    destination: Path,
+    *,
+    workspace: Path | None = None,
 ) -> Path:
-    """Convert *artifact* from verified bytes inside *temp_dir* to *destination*."""
-    from xls2xlsx import XLS2XLSX
+    """Convert *artifact* (and optional ``_files`` dir) inside *temp_dir*."""
+    XLS2XLSX = _offline_xls2xlsx_factory()
 
     source = artifact.temp_copy(temp_dir, filename="source.xls")
-    XLS2XLSX(str(source), dirname=str(temp_dir)).to_xlsx(str(destination))
+    if workspace is not None:
+        _stage_xls_companions(workspace, artifact.path, temp_dir, artifact=artifact)
+    _validate_staged_xls_tree(temp_dir, source, destination, artifact.name)
+    token = _ACTIVE_XLS_ROOT.set(temp_dir.resolve())
+    try:
+        XLS2XLSX(str(source), dirname=str(temp_dir)).to_xlsx(str(destination))
+    finally:
+        _ACTIVE_XLS_ROOT.reset(token)
     return destination
 
 
 @contextlib.contextmanager
-def _xlsx_stream(artifact: OpenedArtifact) -> Iterator[BinaryIO]:
+def _xlsx_stream(
+    artifact: OpenedArtifact, workspace: Path | None = None
+) -> Iterator[BinaryIO]:
     """Yield a readable workbook stream, converting ``.xls`` in a private temp dir."""
     if artifact.suffix.lower() != ".xls":
         yield artifact.stream()
         return
 
-    active = _XLS_CACHE.get()
-    if active is None:
+    state = _XLS_CACHE.get()
+    if state is None:
         with private_temp_dir() as temp_dir:
-            converted = _convert_xls_to(artifact, temp_dir, temp_dir / "converted.xlsx")
+            converted = _convert_xls_to(
+                artifact, temp_dir, temp_dir / "converted.xlsx", workspace=workspace
+            )
             with converted.open("rb") as handle:
                 yield handle
         return
 
-    lock, cache_dir, cache, inflight = active
-    cache_key = artifact.stat_key()
-    owned_event: threading.Event | None = None
-    while True:
-        with lock:
-            cached = cache.get(cache_key)
-            if cached is not None:
-                break
-            wait_event = inflight.get(cache_key)
-            if wait_event is None:
-                owned_event = threading.Event()
-                inflight[cache_key] = owned_event
-                break
-        wait_event.wait()
-
-    if cached is None and owned_event is not None:
+    cache_key = _xls_cache_key(artifact, workspace)
+    cached = state.entries.get(cache_key)
+    if cached is not None:
+        cached_handle: BinaryIO | None = None
         try:
-            work_dir = cache_dir / f"work-{uuid.uuid4().hex}"
-            work_dir.mkdir(mode=0o700)
-            try:
-                dest = cache_dir / f"cached-{uuid.uuid4().hex}.xlsx"
-                _convert_xls_to(artifact, work_dir, dest)
-            finally:
-                shutil.rmtree(work_dir, ignore_errors=True)
-            with lock:
-                cache[cache_key] = dest
-                cached = dest
-        finally:
-            with lock:
-                inflight.pop(cache_key, None)
-            owned_event.set()
-    assert cached is not None
-    with cached.open("rb") as handle:
-        yield handle
+            cached_handle = cached.open("rb")
+        except FileNotFoundError:
+            cached_handle = None
+        if cached_handle is not None:
+            with cached_handle:
+                yield cached_handle
+            return
+
+    # Review (xls_conversion_cache), shown invalid: Dave's no-locks rule forbids any new
+    # lock or single-flight (STA-166 item 13); concurrent cold misses convert in private
+    # work dirs and publish via atomic os.replace (duplicate converts are accepted).
+    cache_dir = _lazy_cache_dir(state)
+    work_dir = Path(tempfile.mkdtemp(dir=cache_dir, prefix="work-"))
+    try:
+        staged = _convert_xls_to(
+            artifact, work_dir, work_dir / "converted.xlsx", workspace=workspace
+        )
+        if _xls_cache_key(artifact, workspace) == cache_key:
+            # Slot path uses a SHA-256 digest of cache_key, never agent filenames.
+            slot_digest = hashlib.sha256(repr(cache_key).encode("utf-8")).hexdigest()[
+                :24
+            ]
+            slot = cache_dir / f"{slot_digest}.xlsx"
+            os.replace(staged, slot)
+            state.entries[cache_key] = slot
+            target = slot
+        else:
+            target = staged
+        with target.open("rb") as handle:
+            yield handle
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)

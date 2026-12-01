@@ -244,12 +244,15 @@ def _validate_evidence_path(path: Path, allowed_root: Path) -> EvidenceProbe | N
 def _probe_file(path: Path, allowed_root: Path) -> EvidenceProbe:
     """Open regular *path* under *allowed_root* once to report presence."""
     try:
-        with _evidence.open_root_dir(allowed_root) as (_resolved, root_fd):
+        with _evidence.open_root_dir(allowed_root) as (resolved_root, root_fd):
             invalid = _validate_evidence_path(path, allowed_root)
             if invalid is not None:
                 return invalid
             with _evidence.open_regular(
-                path, root=allowed_root, root_fd=root_fd
+                path,
+                root=allowed_root,
+                root_fd=root_fd,
+                resolved_root=resolved_root,
             ) as handle:
                 return EvidenceProbe(
                     EvidenceState.PRESENT if handle.read(1) else EvidenceState.EMPTY

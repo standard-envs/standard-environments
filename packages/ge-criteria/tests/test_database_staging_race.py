@@ -10,7 +10,7 @@ import pytest
 import rewardkit as rk
 
 import ge_criteria  # noqa: F401
-from ge_criteria import database
+from ge_criteria import _sheets, database
 
 
 def _make_sqlite(path: Path, value: str) -> None:
@@ -20,100 +20,78 @@ def _make_sqlite(path: Path, value: str) -> None:
         conn.execute("INSERT INTO items VALUES (?)", (value,))
 
 
-def test_database_staging_retries_concurrent_mutation_and_refuses_instability(
+def test_database_staging_raises_on_concurrent_mutation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """_stage_database retries once on transient shift and raises if unstable."""
+    """_stage_database raises DatabaseError immediately if DB shifts mid-staging."""
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     db_path = workspace / "snap.sqlite"
-    _make_sqlite(db_path, "stable")
+    db_path.write_bytes(b"db")
 
     calls = 0
     real_stat_key = database.OpenedArtifact.stat_key
 
     def one_transient_shift(self: Any) -> tuple[int, int, int, int, int]:
-        """Alter stat key on second call so attempt 1 retries and attempt 2 passes."""
+        """Alter db_before stat_key once to force immediate DatabaseError."""
         nonlocal calls
         calls += 1
         key = real_stat_key(self)
-        if calls == 2:
+        if calls == 1:
             return (key[0], key[1], key[2] + 1, key[3], key[4])
         return key
 
-    with monkeypatch.context() as mp:
-        mp.setattr(database.OpenedArtifact, "stat_key", one_transient_shift)
-        query = rk.db_query_matches(
-            "snap.sqlite", "SELECT v FROM items", expected="stable"
-        )
-        assert query(workspace) is True
-    assert calls >= 4
-
-    seq = 0
-
-    def always_shifting(self: Any) -> tuple[int, int, int, int, int]:
-        """Return a distinct stat key every call to exhaust snapshot retries."""
-        nonlocal seq
-        seq += 1
-        key = real_stat_key(self)
-        return (key[0], key[1], key[2] + seq, key[3], key[4])
-
-    monkeypatch.setattr(database.OpenedArtifact, "stat_key", always_shifting)
-    with pytest.raises(database.DatabaseError, match="changed continuously"):
+    monkeypatch.setattr(database.OpenedArtifact, "stat_key", one_transient_shift)
+    monkeypatch.setattr(
+        database, "_query_sqlite", lambda *a, **kw: pytest.fail("query must not run")
+    )
+    with pytest.raises(database.DatabaseError, match="changed while staging"):
         rk.db_query_matches("snap.sqlite", "SELECT v FROM items", expected="stable")(
             workspace
         )
+    assert calls >= 2
 
 
-def test_database_wal_generation_swap_restarts_resolution(
+def test_database_wal_generation_swap_raises_on_first_attempt(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Atomic DB+WAL replacement between open and stage restarts resolution once."""
+    """Atomic DB+WAL replacement during staging raises DatabaseError immediately."""
     workspace = tmp_path / "workspace"
     workspace.mkdir()
 
-    def build_wal_db(path: Path, tag: str) -> sqlite3.Connection:
-        """Create a WAL-mode SQLite file with uncheckpointed *tag* state."""
-        conn = sqlite3.connect(path)
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("CREATE TABLE meta (k TEXT)")
-        conn.execute("INSERT INTO meta VALUES (?)", (tag,))
-        conn.commit()
-        conn.execute("CREATE TABLE items (v TEXT)")
-        conn.execute("INSERT INTO items VALUES (?)", (tag,))
-        conn.commit()
-        return conn
-
     db_path = workspace / "gen.sqlite"
-    gen1_conn = build_wal_db(db_path, "gen1")
+    db_path.write_bytes(b"db-gen1")
+    wal_path = workspace / "gen.sqlite-wal"
+    wal_path.write_bytes(b"wal-gen1")
     gen2_tmp = tmp_path / "gen2.sqlite"
-    gen2_conn = build_wal_db(gen2_tmp, "gen2")
+    gen2_tmp.write_bytes(b"db-gen2")
+    gen2_wal = tmp_path / "gen2.sqlite-wal"
+    gen2_wal.write_bytes(b"wal-gen2")
+
     real_resolve = database.resolve_artifact
-    swapped = False
+    resolve_calls = 0
 
     def swap_generation_once(ws: Path, rel: str):
-        """Swap gen1 DB and WAL for gen2 files once right after opening gen1."""
-        nonlocal swapped
+        """Swap gen1 DB and WAL for gen2 files right after opening gen1."""
+        nonlocal resolve_calls
+        resolve_calls += 1
         opened = real_resolve(ws, rel)
-        if not swapped:
-            swapped = True
-            gen1_conn.close()
-            db_path.unlink()
-            workspace.joinpath("gen.sqlite-wal").unlink(missing_ok=True)
-            gen2_tmp.replace(db_path)
-            tmp_path.joinpath("gen2.sqlite-wal").replace(workspace / "gen.sqlite-wal")
+        gen2_tmp.replace(db_path)
+        gen2_wal.replace(wal_path)
         return opened
 
-    try:
-        monkeypatch.setattr(database, "resolve_artifact", swap_generation_once)
-        query = rk.db_query_matches(
-            "gen.sqlite",
-            "SELECT m.k || ':' || i.v FROM meta m, items i",
-            expected="gen2:gen2",
-        )
-        assert query(workspace) is True
-    finally:
-        gen2_conn.close()
+    monkeypatch.setattr(database, "resolve_artifact", swap_generation_once)
+    monkeypatch.setattr(
+        database, "_query_sqlite", lambda *a, **kw: pytest.fail("query must not run")
+    )
+    query = rk.db_query_matches(
+        "gen.sqlite",
+        "SELECT m.k || ':' || i.v FROM meta m, items i",
+        expected="gen1:gen1",
+    )
+    with pytest.raises(database.DatabaseError, match="changed while staging"):
+        query(workspace)
+    assert resolve_calls == 1
 
 
 def test_database_special_filenames_are_escaped_across_sqlite_and_duckdb(
@@ -193,12 +171,16 @@ def test_transient_wal_symlink_before_copy_is_refused(
         conn_wal.commit()
         wal_path = workspace / "transient.sqlite-wal"
         assert wal_path.exists()
+        saved_wal = wal_path.read_bytes()
 
         real_open = database.open_verified_artifact
+        symlink_hits = 0
 
         def transient_symlink_wal(ws: Path, path: Path, label: str) -> Any:
             """Expose a symlinked WAL during _stat_wal_key, then unlink it."""
+            nonlocal symlink_hits
             if path == wal_path:
+                symlink_hits += 1
                 wal_path.unlink()
                 wal_path.symlink_to(outside)
                 try:
@@ -212,12 +194,13 @@ def test_transient_wal_symlink_before_copy_is_refused(
             database._query(
                 workspace, "transient.sqlite", "SELECT v FROM items", "sqlite"
             )
-        # Criterion wrapper fails on RefusedArtifact rather than grading 'stale'.
-        wal_path.write_bytes(b"restored")
+        # Restore the real WAL before checking criterion-wrapper score.
+        wal_path.write_bytes(saved_wal)
         query = rk.db_query_matches(
             "transient.sqlite", "SELECT v FROM items", expected="stale"
         )
         assert query(workspace) is False
+        assert symlink_hits == 2
     finally:
         conn_wal.close()
 
@@ -235,3 +218,74 @@ def test_duckdb_data_file_ignores_sibling_wal_symlink(tmp_path: Path) -> None:
         rk.db_query_matches("data.csv", "SELECT v FROM data", expected="ok")(workspace)
         is True
     )
+
+
+def test_replaced_checkpointed_sqlite_without_wal_is_detected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Replacing a SQLite file with a checkpointed WAL-less DB raises DatabaseError."""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    db_path = workspace / "ckpt.sqlite"
+    db_path.write_bytes(b"gen1")
+    gen2 = tmp_path / "gen2.sqlite"
+    gen2.write_bytes(b"gen2")
+
+    real_resolve = database.resolve_artifact
+    resolve_calls = 0
+
+    def replace_after_open(ws: Path, rel: str):
+        """Swap checkpointed DB after initial open so no -wal sidecar exists."""
+        nonlocal resolve_calls
+        resolve_calls += 1
+        opened = real_resolve(ws, rel)
+        gen2.replace(db_path)
+        return opened
+
+    monkeypatch.setattr(database, "resolve_artifact", replace_after_open)
+    monkeypatch.setattr(
+        database, "_query_sqlite", lambda *a, **kw: pytest.fail("query must not run")
+    )
+    with pytest.raises(database.DatabaseError, match="changed while staging"):
+        rk.db_query_matches("ckpt.sqlite", "SELECT v FROM items", expected="stale")(
+            workspace
+        )
+    assert resolve_calls == 1
+
+
+@pytest.mark.parametrize(
+    ("filename", "engine"),
+    [("out.sqlite", "sqlite"), ("out.duckdb", "duckdb")],
+)
+def test_db_post_resolve_symlink_swap_refuses_redirect(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    filename: str,
+    engine: str,
+) -> None:
+    """Replaced DB paths refuse symlink redirection before querying."""
+    workspace = tmp_path / "workspace"
+    outside = tmp_path / f"outside_{filename}"
+    workspace.mkdir()
+    target = workspace / filename
+    target.write_bytes(b"original")
+    outside.write_bytes(b"borrowed")
+
+    real_resolve = database.resolve_artifact
+
+    def swap_after_resolve(ws: Path, rel: str):
+        """Replace *target* with a symlink after initial resolve_artifact."""
+        opened = real_resolve(ws, rel)
+        if target.exists() and not target.is_symlink():
+            target.unlink()
+            target.symlink_to(outside)
+        return opened
+
+    monkeypatch.setattr(database, "resolve_artifact", swap_after_resolve)
+    monkeypatch.setattr(
+        database,
+        f"_query_{engine}",
+        lambda *a, **kw: pytest.fail("query must not run"),
+    )
+    with pytest.raises(_sheets.RefusedArtifact):
+        database._query(workspace, filename, "SELECT v FROM items", engine)
