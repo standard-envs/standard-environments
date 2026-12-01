@@ -1073,3 +1073,58 @@ def test_html_xls_refuses_mutual_css_import_cycle(tmp_path):
 
     with pytest.raises(_sheets.RefusedArtifact, match="cyclic CSS @import"):
         _sheets.load_grid(ws, "mutual_cycle.xls")
+
+
+def test_html_xls_allows_diamond_css_import(tmp_path):
+    """Non-cyclic diamond CSS @import graph succeeds without false cycle refusal."""
+    from ge_criteria import _sheets
+
+    ws = tmp_path / "ws_diamond"
+    ws.mkdir()
+    comp = ws / "diamond_files"
+    comp.mkdir()
+    (comp / "d.css").write_text(".accent { font-weight: bold; }\n", encoding="utf-8")
+    (comp / "b.css").write_text('@import "d.css";\n', encoding="utf-8")
+    (comp / "c.css").write_text('@import "d.css";\n', encoding="utf-8")
+    (ws / "diamond.xls").write_text(
+        '<style>@import "diamond_files/b.css"; @import "diamond_files/c.css";</style>'
+        '<table><tr><td class="accent">diamond-ok</td></tr></table>',
+        encoding="utf-8",
+    )
+
+    assert _sheets.load_grid(ws, "diamond.xls").rows == [["diamond-ok"]]
+
+
+def test_html_xls_allows_shared_css_across_styles_and_sheets(tmp_path):
+    """Shared CSS imported across multiple styles and sheets is allowed."""
+    from ge_criteria import _sheets
+
+    ws = tmp_path / "ws_shared"
+    ws.mkdir()
+    comp = ws / "shared_files"
+    comp.mkdir()
+    (comp / "common.css").write_text(".hdr { font-weight: bold; }\n", encoding="utf-8")
+    (comp / "tabstrip.htm").write_text(
+        '<table><tr><td><a href="sheet001.htm">S1</a></td>'
+        '<td><a href="sheet002.htm">S2</a></td></tr></table>',
+        encoding="utf-8",
+    )
+    (comp / "sheet001.htm").write_text(
+        '<style>@import "shared_files/common.css";</style>'
+        '<style>@import "shared_files/common.css";</style>'
+        "<table><tr><td>s1-ok</td></tr></table>",
+        encoding="utf-8",
+    )
+    (comp / "sheet002.htm").write_text(
+        '<style>@import "shared_files/common.css";</style>'
+        "<table><tr><td>s2-ok</td></tr></table>",
+        encoding="utf-8",
+    )
+    (ws / "shared.xls").write_text(
+        '<html><frameset><frame src="shared_files/tabstrip.htm">'
+        "</frameset><table></table></html>",
+        encoding="utf-8",
+    )
+
+    assert _sheets.load_grid(ws, "shared.xls", sheet="S1").rows == [["s1-ok"]]
+    assert _sheets.load_grid(ws, "shared.xls", sheet="S2").rows == [["s2-ok"]]

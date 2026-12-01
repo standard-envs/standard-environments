@@ -602,10 +602,10 @@ _CSS_REF_RE = re.compile(
 
 @dataclass
 class _ActiveXlsState:
-    """Per-conversion offline guard root and fetched CSS ``@import`` URIs."""
+    """Per-conversion offline guard root and active CSS ``@import`` stack."""
 
     root: Path
-    fetched_css_uris: set[str] = field(default_factory=set)
+    active_css_uris: set[str] = field(default_factory=set)
     refused: RefusedArtifact | None = None
 
     def refuse(self, error: RefusedArtifact) -> RefusedArtifact:
@@ -819,6 +819,8 @@ def _validate_staged_xls_tree(
 
 def _offline_xls2xlsx_factory():
     """Return ``XLS2XLSX`` hardened against network fetches in conversion."""
+    import urllib.parse
+
     import cssutils
     import xls2xlsx.htmlxls2xlsx as htmlxls2xlsx_mod
     import xls2xlsx.xls2xlsx as xls2xlsx_mod
@@ -826,6 +828,29 @@ def _offline_xls2xlsx_factory():
     if not getattr(htmlxls2xlsx_mod, "_ge_offline_hardened", False):
         orig_css_read = htmlxls2xlsx_mod.CSSStyle.read
         orig_xls_read = xls2xlsx_mod.XLS2XLSX.read
+        css_sheet_cls = cssutils.css.cssstylesheet.CSSStyleSheet
+        orig_set_css_text = css_sheet_cls._setCssTextWithEncodingOverride
+
+        def _track_css_import_stack(sheet_self: Any, *args: Any, **kwargs: Any):
+            """Push active ``@import`` URI while parsing a staged stylesheet."""
+            state = _ACTIVE_XLS_STATE.get()
+            sheet_uri: str | None = None
+            raw_href = getattr(sheet_self, "_href", None)
+            if state is not None and isinstance(raw_href, str):
+                parsed_href = urllib.parse.urlparse(raw_href)
+                if parsed_href.scheme.lower() == "file" and not parsed_href.netloc:
+                    candidate = Path(urllib.parse.unquote(parsed_href.path)).resolve(
+                        strict=False
+                    )
+                    if candidate.is_file():
+                        sheet_uri = candidate.as_uri()
+            if state is None or sheet_uri is None or sheet_uri in state.active_css_uris:
+                return orig_set_css_text(sheet_self, *args, **kwargs)
+            state.active_css_uris.add(sheet_uri)
+            try:
+                return orig_set_css_text(sheet_self, *args, **kwargs)
+            finally:
+                state.active_css_uris.discard(sheet_uri)
 
         def _guard_target(target: Any) -> Path | None:
             """Refuse URL schemes and out-of-temp-dir local reads during conversion."""
@@ -870,8 +895,6 @@ def _offline_xls2xlsx_factory():
 
                 def _local_fetch(url: str):
                     """Resolve acyclic staged ``@import`` files under active dir."""
-                    import urllib.parse
-
                     from bs4 import UnicodeDammit
 
                     parsed = urllib.parse.urlparse(url)
@@ -909,7 +932,7 @@ def _offline_xls2xlsx_factory():
                     if not resolved.is_file():
                         return ("utf-8", "")
                     resolved_uri = resolved.as_uri()
-                    if resolved_uri in state.fetched_css_uris:
+                    if resolved_uri in state.active_css_uris:
                         cyc_err = state.refuse(
                             RefusedArtifact(
                                 "agent artifact 'xls' refused: "
@@ -918,7 +941,6 @@ def _offline_xls2xlsx_factory():
                         )
                         blocked.append(cyc_err)
                         raise cyc_err
-                    state.fetched_css_uris.add(resolved_uri)
                     css_body = (
                         UnicodeDammit(
                             resolved.read_bytes(), is_html=False
@@ -933,6 +955,7 @@ def _offline_xls2xlsx_factory():
                     raise blocked[0]
                 return sheet
 
+        css_sheet_cls._setCssTextWithEncodingOverride = _track_css_import_stack
         htmlxls2xlsx_mod.CSSStyle.read = staticmethod(_offline_css_read)
         xls2xlsx_mod.XLS2XLSX.read = staticmethod(_offline_xls_read)
         htmlxls2xlsx_mod.cssutils = _OfflineCSSUtils
