@@ -414,6 +414,14 @@ async def save_trial_display(
     try:
         from ge_api.services.trial_artifacts import list_artifacts
 
+        existing_paths = list(
+            await session.scalars(
+                sa.select(TrialDisplayProjection.artifact_path).where(
+                    TrialDisplayProjection.trial_id == trial_id,
+                    TrialDisplayProjection.metadata_document.is_not(None),
+                )
+            )
+        )
         # Release the connection before queuing for a slot, as each extraction does.
         await session.close()
         paths = await run_in_projection_slot(
@@ -424,7 +432,14 @@ async def save_trial_display(
             ]
         )
         paths = list(
-            dict.fromkeys([DEFAULT_ARTIFACT, "agent/root-trajectory.json", *paths])
+            dict.fromkeys(
+                [
+                    DEFAULT_ARTIFACT,
+                    "agent/root-trajectory.json",
+                    *paths,
+                    *existing_paths,
+                ]
+            )
         )
         for path in paths:
             if not valid_artifact_path(path):

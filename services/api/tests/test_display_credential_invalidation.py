@@ -224,15 +224,18 @@ async def test_failed_prep_and_non_purge_updates_never_delete_a_ready_transcript
     trial.finished_at = datetime.now(UTC)
     root = Path(trial.trial_uri.removeprefix("file://"))
     traj = root / "agent/trajectory.json"
-    traj.write_text(
-        json.dumps(
-            {
-                "schema_version": "ATIF-v1.7",
-                "agent": {"name": "codex"},
-                "steps": [{"step_id": 1, "source": "agent", "message": "saved step"}],
-            }
-        )
+    step_path = "steps/step-1/agent/trajectory.json"
+    step_traj = root / step_path
+    step_traj.parent.mkdir(parents=True, exist_ok=True)
+    sample_doc = json.dumps(
+        {
+            "schema_version": "ATIF-v1.7",
+            "agent": {"name": "codex"},
+            "steps": [{"step_id": 1, "source": "agent", "message": "saved step"}],
+        }
     )
+    traj.write_text(sample_doc)
+    step_traj.write_text(sample_doc)
     await session.commit()
     trial_id = trial.trial_id
     await trial_display.save_trial_display(session, trial_id, secrets)
@@ -272,8 +275,9 @@ async def test_failed_prep_and_non_purge_updates_never_delete_a_ready_transcript
     )
     assert chunks
 
-    # Re-preparing the same source when the file is gone preserves the ready copy.
+    # Re-preparing the same source when the files are gone preserves ready copies.
     traj.unlink()
+    step_traj.unlink()
     await trial_display.save_trial_display(session, trial_id, secrets)
     row = await session.get(
         TrialDisplayProjection, (trial_id, trial_display.DEFAULT_ARTIFACT)
@@ -324,6 +328,11 @@ async def test_failed_prep_and_non_purge_updates_never_delete_a_ready_transcript
     assert row is not None and row.state == "ready"
     assert row.source_revision == rev_before_source_change
     assert row.metadata_document is not None
+    step_row = await session.get(
+        TrialDisplayProjection, (trial_id, step_path), populate_existing=True
+    )
+    assert step_row is not None and step_row.state == "ready"
+    assert step_row.source_revision == rev_before_source_change
     rest_after = await client.get(
         f"/trials/{trial_id}/display", headers=as_user(RUNNER)
     )
