@@ -438,7 +438,8 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'leaderboards.modelPage', args: {settingsId: taskId}}, {name: 'leaderboards.datasetModelPage', args: {settingsId: taskId}},
     {name: 'leaderboards.evidence', args: {page: {benchmarkId, groupId: null, partitionId: null}, pageId, boardId: taskId, part: JSON.stringify(['pageEvidence', pageId, 'row'])}},
     {name: 'campaigns.get', args: {campaignId: taskId}}, {name: 'campaigns.viewport', args: {campaignIds: [taskId, deniedId]}},
-    {name: 'campaigns.tasks', args: {campaignId: taskId}}, {name: 'people.names', args: {userIds: [ACCOUNT]}},
+    {name: 'campaigns.tasks', args: {campaignId: taskId}}, {name: 'campaigns.comparison', args: {campaignId: taskId}},
+    {name: 'people.names', args: {userIds: [ACCOUNT]}},
     {name: 'customBenchmarks.get', args: {benchmarkId}}];
   assert.deepEqual(asked.map(query => query.name).sort(), Object.keys(KEYED_QUERIES).sort());
   // The own list opens by the viewer's own key alone, which no share moves; the viewer's counter,
