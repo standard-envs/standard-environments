@@ -1629,6 +1629,13 @@ choices, concurrency tokens and editor drafts are not persisted. Background
 score refresh errors retain the last result with its timestamp and a retry action.
 When the Standard group summary refuses access, Leaderboard and Analyze retry that
 summary before reading scores again.
+The leaderboard's Next keeps keyboard focus while the next page loads, because a disabled
+button drops focus. It is disabled only once the shown page is the last, and a click made
+while a page loads does nothing, so a second press cannot skip a page (STA-140,
+`custom-benchmark-leaderboard.tsx`). Where Zero withdraws the stored page or replaces its
+client, `pageReadResult` withholds the placeholder rows so no pre-revocation REST result
+shows; the loading section then replaces the table, Next unmounts and focus still drops.
+STA-140 leaves that route unfixed.
 A saved comparison wakes the owner and current explicit recipients. Removing a share
 wakes its old recipient so a denied read clears the comparison. An Edit-to-View change
 wakes the same reader. Standard reloads the benchmark detail to disable its editing

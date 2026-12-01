@@ -1,0 +1,21 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-140-flaky-leaderboard-focus"
+  at: "2026-12-01T05:01:57.936877Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only, not re-read in full. Searched each note for Next/Previous paging, focus, placeholder and custom-benchmark-leaderboard text. No match describes the Standard leaderboard's Next button, so this change does not alter a claim in them."
+  details: "Named only because okf/datasets/custom-benchmarks.md, whose leaderboard paragraph changed for STA-140, depends on them."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-140-flaky-leaderboard-focus"
+  at: "2026-12-01T05:01:57.936877Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only, not re-read in full. Searched each note for Next/Previous paging, focus, placeholder and custom-benchmark-leaderboard text. No match describes the Standard leaderboard's Next button, so this change does not alter a claim in them."
+  details: "Named only because okf/datasets/custom-benchmarks.md, whose leaderboard paragraph changed for STA-140, depends on them."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/sta-140-flaky-leaderboard-focus"
+  at: "2026-12-01T05:01:57.936877Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only, not re-read in full. Searched each note for Next/Previous paging, focus, placeholder and custom-benchmark-leaderboard text. No match describes the Standard leaderboard's Next button, so this change does not alter a claim in them."
+  details: "Named only because okf/datasets/custom-benchmarks.md, whose leaderboard paragraph changed for STA-140, depends on them."
