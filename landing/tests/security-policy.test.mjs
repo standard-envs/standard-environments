@@ -12,11 +12,11 @@ before(/** Builds the public site once for the policy checks. */ () => {
 test("the security policy is built at /security-policy/ with its sections and report address", /** Checks the public policy route and its navigation targets. */ () => {
   const html = readBuilt(site.out, "security-policy/index.html");
   assert.ok(html, "security-policy/index.html was not built");
-  assert.match(html, /<h1>Security policy<\/h1>/);
+  assert.match(html, /<h1[^>]*>Security policy<\/h1>/);
   const toc = html.match(/<nav\b[^>]*aria-labelledby="policy-toc-heading"[^>]*>[\s\S]*?<\/nav>/)?.[0] ?? "";
   assert.ok(toc, "security policy table of contents was not built");
   assert.ok([...toc.matchAll(/<a\b[^>]*>/g)].every(([anchor]) => /class="button"/.test(anchor)), "table of contents links are not visibly styled as buttons");
-  const prose = html.match(/<div class="prose">[\s\S]*?<\/div>/)?.[0] ?? "";
+  const prose = html.match(/<div class="prose"[^>]*>[\s\S]*?<\/div>/)?.[0] ?? "";
   assert.ok(prose, "security policy body was not built");
   const contentLinks = [...prose.matchAll(/<a\b[^>]*>/g)].map(([anchor]) => anchor);
   assert.ok(contentLinks.some(anchor => /href="mailto:info@standardenvs\.com"/.test(anchor)), "policy body has no reporting email link");
