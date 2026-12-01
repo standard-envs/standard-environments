@@ -1497,9 +1497,8 @@ async def _source_job(
         raise RoundCompletionRefused(_UNLOADED_OVERLAY)
     retired: Sequence[str] = ()
     if not jobs:
-        # Review note (PR 3072): reading a live job the caller cannot see, only to
-        # choose this sentence, tells them that job exists. The sentence stays the
-        # same either way, and a retired lane is named only from a job they may see.
+        # A hidden live job is not read to choose this sentence: that read would
+        # tell the caller the job exists. A retired lane comes from a visible trial.
         retired = list(
             await session.scalars(
                 sa.select(JobSubmission.environment)

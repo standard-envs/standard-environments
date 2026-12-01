@@ -178,9 +178,8 @@ def _session_for_jobs(rows: list[_Job]) -> AsyncSession:
     return cast(AsyncSession, SimpleNamespace(execute=execute, scalars=scalars))
 
 
-# Review note (PR 3072): the lane rule is a mocked row, not a database. The fake
-# returns the jobs this query's own predicate keeps, and the assertion is which
-# job is replayed. A database case would repeat that and exceed the one-second bound.
+# Review note (PR 3072): the lane rule is a mock under a second. The fake returns
+# the rows the query's predicate keeps, and the assertion is which job is replayed.
 async def test_source_job_replays_the_job_the_caller_may_see(monkeypatch) -> None:
     """Another user's owner-only run, and an owner-only overlay, are not the replay."""
     monkeypatch.setattr(
