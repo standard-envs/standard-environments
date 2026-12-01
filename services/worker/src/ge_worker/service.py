@@ -5885,6 +5885,8 @@ class JobService:
         if storage is None or private_task is None:
             return False
         try:
+            # Local restores check both gzip signature bytes. Batch's admission_view
+            # checks the leading manifest byte independently.
             if await storage.get_prefix(archive_digest, 2) != b"\x1f\x8b":
                 return False
             # The encoder sorts path strings for both this digest and a layered put.

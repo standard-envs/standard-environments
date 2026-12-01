@@ -117,3 +117,10 @@
   status: pass
   method: "Read the replacement release and reconciliation passages against _create, the joined helper and reconcile, then ran the mocked provider-timeout and repeated-cancellation cases. The rest of the note was not reread."
   details: "A pre-intent replacement release drains before task cancellation propagates. A failed delete is logged and the original refusal or cancellation propagates; existing reconcile reclaims the hold once its known owner is inactive."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T20:33:36.238308Z"
+  kind: reread
+  status: pass
+  method: "Reread the merged verifier admission and separate campaign queue passages against JobService._require_job_compose, admission_view, serve_asks in campaign_follow_asks, and the isolation test. The rest of the note was not reread."
+  details: "The verifier admission rule and independent campaign comparison queue coexist after rebasing onto f111adc87. The probe note distinguishes Batch manifest reads from the local gzip check."
