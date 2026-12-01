@@ -163,7 +163,6 @@ describe("fetchRuns", () => {
       failureStage: null,
       failureReason: null,
       failureRetryable: null,
-      failureTrialId: null,
       retryOfJobId: null,
       retryOfTrialId: null,
       replacedByJobId: null,
@@ -216,6 +215,26 @@ describe("fetchRuns", () => {
       row: wire,
     });
     expect(zeroRun.failureTrialId).toBe(failedTrialId);
+
+    const nullZero = runFromZeroRow({
+      jobId: JOB_ID,
+      submittedAt: Date.parse("2026-08-27T02:15:00Z"),
+      statusRank: 3,
+      hasReward: false,
+      bestReward: null,
+      row: runWire({ failure_trial_id: null }),
+    });
+    expect(nullZero.failureTrialId).toBeNull();
+
+    const omittedZero = runFromZeroRow({
+      jobId: JOB_ID,
+      submittedAt: Date.parse("2026-08-27T02:15:00Z"),
+      statusRank: 3,
+      hasReward: false,
+      bestReward: null,
+      row: runWire(),
+    });
+    expect(omittedZero.failureTrialId).toBeUndefined();
   });
 
   it("maps each populated trial score including zero and unknown", async () => {

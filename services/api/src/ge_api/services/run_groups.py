@@ -122,8 +122,13 @@ from ge_api.services.run_group_visibility import (
     withhold_trial_derived_data,
 )
 from ge_api.services.runs import (
+    FailureTrialEvidence,
+    failure_evidence_columns,
     retained_trial_cost_totals,
     skill_overlay_read,
+)
+from ge_api.services.runs import (
+    matching_failure_trial as _matching_failure_trial,
 )
 from ge_api.services.sandbox_stage import (
     SandboxPhase,
@@ -157,11 +162,9 @@ from ge_core.config import RunnerEnvironment
 from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.gcp_batch.placement import STOCKOUT_TTL_SECONDS, UNKNOWN_METRIC
 from ge_core.harbor.attempt_outcome import (
-    ATTEMPT_FAILURE_KEY,
     NO_ANSWER,
     REFUSAL,
     SCORE_REASON_KEY,
-    exception_detail,
 )
 from ge_core.harbor.continuation import split_continuation_kwargs
 from ge_core.harbor.harness_releases import harness_release, pinned_version
@@ -372,39 +375,6 @@ def _failed_execution(
     return (states[index], jobs[index]) if index is not None else None
 
 
-class FailureTrialEvidence(NamedTuple):
-    """One trial's stored failure text, as the query returns it."""
-
-    trial_id: UUID
-    attempt_message: str | None
-    exception_type: str | None
-    exception_message: str | None
-
-
-def _matching_failure_trial(
-    rows: Sequence[FailureTrialEvidence], error: str
-) -> UUID | None:
-    """The trial whose stored failure names *error*, or the lone trial; None when
-    several disagree."""
-    ids = [
-        row.trial_id
-        for row in rows
-        if row.attempt_message == error
-        or (
-            row.exception_type is not None
-            and exception_detail(
-                row.exception_type, {"exception_message": row.exception_message}
-            )
-            == error
-        )
-    ]
-    if len(ids) == 1:
-        return ids[0]
-    if ids:
-        return None
-    return rows[0].trial_id if len(rows) == 1 else None
-
-
 async def _failure_trials(
     session: AsyncSession, failures: Mapping[UUID, str]
 ) -> dict[UUID, UUID]:
@@ -417,9 +387,7 @@ async def _failure_trials(
             sa.select(
                 Trial.job_id,
                 Trial.trial_id,
-                Trial.harbor_payload[ATTEMPT_FAILURE_KEY]["message"].astext,
-                Trial.exception_type,
-                Trial.harbor_payload["exception_info"]["exception_message"].astext,
+                *failure_evidence_columns(),
             )
             .where(Trial.job_id.in_(list(failures)))
             .order_by(Trial.job_id, Trial.started_at, Trial.trial_id)

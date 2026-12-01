@@ -586,6 +586,32 @@ describe("RunsSurface table", () => {
     });
   });
 
+  it("honors explicit null failureTrialId instead of falling back to a lone visible trial (STA-67)", async () => {
+    const visibleTrialId = "11111111-1111-4111-8111-111111111111";
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
+      pageOf([
+        run({
+          status: "failed",
+          failureStage: "grader",
+          failureReason: "verifier_not_scored",
+          failureRetryable: false,
+          failureTrialId: null,
+          trialIds: [visibleTrialId],
+          lastError: "RewardFileNotFoundError: missing reward.txt",
+        }),
+      ]),
+    );
+
+    renderRuns();
+
+    expect(
+      await screen.findByText(/RewardFileNotFoundError: missing reward\.txt/),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Download verifier log" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("labels a failed trial's stored files for an agent-stage failure (STA-67)", async () => {
     vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
       pageOf([

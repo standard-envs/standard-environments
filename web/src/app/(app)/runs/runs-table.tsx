@@ -618,7 +618,11 @@ function RunFailure({
       stage={run.failureStage}
       reason={run.failureReason}
       message={run.lastError}
-      trialId={run.failureTrialId ?? soleTrialId(run.trialIds)}
+      trialId={
+        run.failureTrialId === undefined
+          ? soleTrialId(run.trialIds)
+          : run.failureTrialId
+      }
       devUserId={devUserId}
       canReadRunFolder={canReadRunFolder}
     />

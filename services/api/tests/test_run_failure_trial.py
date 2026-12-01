@@ -11,7 +11,7 @@ from ge_api.schemas import RunRead
 from ge_api.services import run_list_rows, runs
 from ge_api.services.runs import (
     DERIVED_RUN_FIELDS,
-    RunFailureTrialEvidence,
+    FailureTrialEvidence,
     RunRow,
     RunRowSeed,
     matching_failure_trial,
@@ -92,21 +92,21 @@ def test_matching_failure_trial_correlates_multi_trial_and_ambiguous_failures() 
     exc_text = exception_detail("RewardFileNotFoundError", {"exception_message": "bad"})
 
     rows = [
-        RunFailureTrialEvidence(t_ok, None, None, None),
-        RunFailureTrialEvidence(t_msg, err_msg, None, None),
-        RunFailureTrialEvidence(t_exc, None, "RewardFileNotFoundError", "bad"),
+        FailureTrialEvidence(t_ok, None, None, None),
+        FailureTrialEvidence(t_msg, err_msg, None, None),
+        FailureTrialEvidence(t_exc, None, "RewardFileNotFoundError", "bad"),
     ]
     assert matching_failure_trial(rows, err_msg) == t_msg
     assert matching_failure_trial(rows, exc_text) == t_exc
     assert matching_failure_trial(rows, "unrelated transport error") is None
 
     duplicate = [
-        RunFailureTrialEvidence(t_msg, err_msg, None, None),
-        RunFailureTrialEvidence(t_exc, err_msg, None, None),
+        FailureTrialEvidence(t_msg, err_msg, None, None),
+        FailureTrialEvidence(t_exc, err_msg, None, None),
     ]
     assert matching_failure_trial(duplicate, err_msg) is None
 
-    sole = [RunFailureTrialEvidence(t_ok, None, None, None)]
+    sole = [FailureTrialEvidence(t_ok, None, None, None)]
     assert matching_failure_trial(sole, "unrelated transport error") == t_ok
     assert matching_failure_trial(sole, None) == t_ok
     assert matching_failure_trial(rows, None) is None
@@ -238,3 +238,28 @@ def test_run_list_projector_shape_and_asks_cover_failure_trial_backfill() -> Non
     assert {"exception_type", "harbor_payload", "job_id", "started_at"} <= watched[
         "trials"
     ]
+
+
+def test_failure_evidence_columns_bound_large_exception_text_in_sql() -> None:
+    """SQL projection caps failure strings to head+tail while keeping exact matches."""
+    import sqlalchemy as sa
+    from sqlalchemy.dialects import postgresql
+
+    stmt = sa.select(*runs.failure_evidence_columns())
+    compiled = str(stmt.compile(dialect=postgresql.dialect()))
+    assert "left(" in compiled
+    assert "right(" in compiled
+    assert "char_length(" in compiled
+
+    huge = "start failure " + ("x" * 10_000) + " tail stderr"
+    half = runs._FAILURE_TEXT_BOUND // 2
+    bounded = huge[:half] + " " + huge[-half:]
+    full_detail = exception_detail("VerifierError", {"exception_message": huge})
+    trial_id = uuid4()
+    assert (
+        matching_failure_trial(
+            [FailureTrialEvidence(trial_id, None, "VerifierError", bounded)],
+            full_detail,
+        )
+        == trial_id
+    )

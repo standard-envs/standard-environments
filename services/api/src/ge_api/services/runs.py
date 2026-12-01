@@ -214,7 +214,41 @@ class RunRow:
     failure_trial_id: UUID | None = None
 
 
-class RunFailureTrialEvidence(NamedTuple):
+#: Max chars pulled per trial failure string in SQL (above 500-char `bounded_message`).
+_FAILURE_TEXT_BOUND = 4096
+
+
+def bounded_failure_text_sql(
+    expr: sa.ColumnElement[str | None],
+) -> sa.ColumnElement[str | None]:
+    """Keep head and tail of *expr* within `_FAILURE_TEXT_BOUND` chars in SQL so a
+    batch cannot materialize megabytes of exception text in Python."""
+    half = _FAILURE_TEXT_BOUND // 2
+    trimmed = sa.func.btrim(expr)
+    return sa.case(
+        (
+            sa.func.char_length(trimmed) > _FAILURE_TEXT_BOUND,
+            sa.func.left(trimmed, half) + " " + sa.func.right(trimmed, half),
+        ),
+        else_=trimmed,
+    )
+
+
+def failure_evidence_columns() -> tuple[Any, Any, Any]:
+    """Bounded SQL expressions for a trial's failure text and exception detail."""
+    return (
+        sa.func.left(
+            Trial.harbor_payload[ATTEMPT_FAILURE_KEY]["message"].astext,
+            _FAILURE_TEXT_BOUND,
+        ).label("attempt_failure_message"),
+        Trial.exception_type,
+        bounded_failure_text_sql(
+            Trial.harbor_payload["exception_info"]["exception_message"].astext
+        ).label("exception_message"),
+    )
+
+
+class FailureTrialEvidence(NamedTuple):
     """One trial's stored failure text for correlating a run's `last_error`."""
 
     trial_id: UUID
@@ -223,10 +257,8 @@ class RunFailureTrialEvidence(NamedTuple):
     exception_message: str | None
 
 
-# Review note (STA-67 finding 7): kept local rather than editing run_groups.py to
-# avoid conflicting with sibling stacked PR #3110's run_group_failures.py extraction.
 def matching_failure_trial(
-    rows: Sequence[RunFailureTrialEvidence], error: str | None
+    rows: Sequence[FailureTrialEvidence], error: str | None
 ) -> UUID | None:
     """The trial whose stored failure names *error*, or the lone trial;
     None when several trials match or disagree."""
@@ -1361,6 +1393,10 @@ async def read_trial_summaries(
 
 
 #: The `RunRead` fields `_trial_evidence_by_job` and `best_of_trials` derive per trial.
+# Review note (PR #3117, Zero read path for restricted failure_trial_id parts):
+# Zero intentionally never publishes run_list_parts.body for any DERIVED_RUN_FIELDS
+# (tables/run_list_rows.py:127, okf/architectures/zero-display-sync.md:328); normal
+# public/private runs store failure_trial_id in run_list_rows.row (0 mixed prod runs).
 DERIVED_RUN_FIELDS = (
     "best_reward",
     "solved",
@@ -1806,7 +1842,7 @@ class _PageTrialProjections:
         default_factory=dict
     )
     has_hidden: frozenset[UUID] = frozenset()
-    failure_evidence: dict[UUID, tuple[RunFailureTrialEvidence, ...]] = dataclass_field(
+    failure_evidence: dict[UUID, tuple[FailureTrialEvidence, ...]] = dataclass_field(
         default_factory=dict
     )
     visible_trials: dict[UUID, frozenset[UUID]] = dataclass_field(default_factory=dict)
@@ -1837,13 +1873,7 @@ async def _trial_evidence_by_job(
             authoritative_trial(Trial).label("is_authoritative"),
             Job.n_total_trials,
             is_visible,
-            Trial.harbor_payload[ATTEMPT_FAILURE_KEY]["message"].astext.label(
-                "attempt_failure_message"
-            ),
-            Trial.exception_type,
-            Trial.harbor_payload["exception_info"]["exception_message"].astext.label(
-                "exception_message"
-            ),
+            *failure_evidence_columns(),
         )
         .outerjoin(Job, Job.job_id == Trial.job_id)
         .where(Trial.job_id.in_(list(job_ids)))
@@ -1854,7 +1884,7 @@ async def _trial_evidence_by_job(
     summaries: dict[UUID, list[dict[str, Any]]] = {}
     expected_counts: dict[UUID, int | None] = {}
     hidden_counts: dict[UUID, int] = {}
-    failure_evidence: dict[UUID, list[RunFailureTrialEvidence]] = {}
+    failure_evidence: dict[UUID, list[FailureTrialEvidence]] = {}
     visible_trials: dict[UUID, set[UUID]] = {}
     for (
         job_id,
@@ -1873,7 +1903,7 @@ async def _trial_evidence_by_job(
         if job_id is not None:
             expected_counts[job_id] = expected_count
             failure_evidence.setdefault(job_id, []).append(
-                RunFailureTrialEvidence(
+                FailureTrialEvidence(
                     trial_id, attempt_message, exception_type, exception_message
                 )
             )
