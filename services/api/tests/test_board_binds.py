@@ -25,6 +25,9 @@ def test_every_bind_the_cells_query_reads_is_one_the_board_passes():
     assert _binds(q.CELLS) <= set(passed)
 
 
+# Review finding (seed a legacy row and read the board) does not hold: tests build no
+# database rows (principal, 2026-12-01). Run read-only on production that day, this
+# predicate admitted none of the 31,186 stored rows under the 113 dropped keys.
 def test_the_trial_rows_read_only_the_registrys_keys_and_reward_dimensions():
     """A stored key the registry no longer names, such as a `criteria_pass:` row stored
     before STA-110, reaches no cell while its rows wait for the migration."""
