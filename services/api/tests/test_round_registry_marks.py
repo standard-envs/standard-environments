@@ -29,16 +29,16 @@ from harbor_dataset_test_support import (
     validated_import,
     write_base_fixture,
 )
-from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from sqlalchemy.orm import Session
-from test_leaderboard_versions import (
+from leaderboard_versions_support import (
     _complete_round as _complete_tasks,
 )
-from test_leaderboard_versions import (
+from leaderboard_versions_support import (
     _first_alpha_tasks,
     _republish,
 )
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import Session
 
 from ge_api.db import background
 from ge_api.db.tables import (

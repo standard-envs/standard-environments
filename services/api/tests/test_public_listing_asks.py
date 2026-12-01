@@ -10,10 +10,10 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from analyze_board_marks_support import _starter_down_for
 from custom_benchmark_rounds_api_support import STRANGER, _trial
 from public_analysis_support import _labelled, _pass
 from temporalio.testing import ActivityEnvironment
-from test_analyze_board_marks import _starter_down_for
 from test_public_benchmarks import _listed, _parts, _second_run
 from test_run_ends import _slot
 

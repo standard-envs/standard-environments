@@ -7,8 +7,8 @@ from pathlib import Path
 from uuid import UUID
 
 import sqlalchemy as sa
+from human_reviews_support import DESCRIPTOR
 from taxonomy_support import label_task, task_labels
-from test_human_reviews import DESCRIPTOR
 
 from ge_api.db.tables import (
     CustomBenchmarkTask,

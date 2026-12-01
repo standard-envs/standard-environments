@@ -7,17 +7,17 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from custom_benchmark_leaderboard_support import _launch
 from custom_benchmark_rounds_api_support import (
     FINISHED,
     OWNER,
     _benchmark,
     _trial,
 )
+from leaderboard_groups_kept_support import _save, _settings
 from leaderboard_groups_support import (
     comparison_document,
 )
-from test_custom_benchmark_leaderboard import _launch
-from test_leaderboard_groups import _save, _settings
 from test_sync_reads import sync_enabled  # noqa: F401  (the fixture)
 
 from ge_api.db.tables import (

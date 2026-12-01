@@ -3,14 +3,14 @@
 from uuid import UUID
 
 import pytest
-from fastapi import HTTPException
-from test_custom_benchmarks_api import (
+from custom_benchmarks_api_support import (
     ADMIN,
     BODY,
     OWNER,
     STRANGER,
     _benchmark_with_forks,
 )
+from fastapi import HTTPException
 
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned

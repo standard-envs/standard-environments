@@ -5,9 +5,9 @@ from __future__ import annotations
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from campaigns_api_support import _cells, _range
 from campaigns_custom_api_support import _publish
 from custom_benchmark_publishing_support import _awaiting_review
-from test_campaigns_api import _cells, _range
 from test_private_round_completion_api import (
     _newer_version,
     _private_source,

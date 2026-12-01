@@ -7,9 +7,9 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 import sqlalchemy as sa
+from campaigns_api_support import ADMIN, _bench, _cells, _range
 from run_groups_api_support import USER
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_campaigns_api import ADMIN, _bench, _cells, _range
 
 from ge_api.db.tables import (
     CanonicalDatasetTask,

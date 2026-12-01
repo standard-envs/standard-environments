@@ -140,9 +140,9 @@ async def measure(
     """Time each case's passes on a benchmark of *configurations* by *tasks*, its one
     Standard group and one model setup; returns each pass's case, rep and fields."""
     from leaderboard_groups_support import seed_board_evidence
+    from leaderboard_model_refresh_support import _settings
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
     from sqlalchemy.pool import NullPool
-    from test_leaderboard_model_refresh import _settings
 
     from ge_api import testing
     from ge_api.services.analyze_rebuild import rebuild_owner

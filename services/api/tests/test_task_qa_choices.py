@@ -6,12 +6,12 @@ from uuid import uuid4
 import pytest
 from custom_benchmark_rounds_api_support import OWNER, _slot_revision, _trial
 from fastapi import HTTPException
+from leaderboard_groups_kept_support import _save, _settings
 from leaderboard_groups_support import (
     comparison_document,
     seed_comparison_evidence,
     stored_groups,
 )
-from test_leaderboard_groups import _save, _settings
 from test_leaderboard_model_lifetime import _setup
 from test_task_qa_tools import retained_tools as retained_tools  # noqa: F401
 
@@ -943,7 +943,7 @@ async def test_legacy_choices_endpoint_preserves_source_matching(
 ):
     """Legacy projection preserves exact digests, family modes and source privacy."""
     from custom_benchmark_rounds_api_support import ADMIN, _digest
-    from test_leaderboard_task_selection import _save_source
+    from leaderboard_task_selection_support import _save_source
 
     from ge_api.testing import as_user
 

@@ -1,11 +1,11 @@
 """Helpers other tests import, kept after STA-107 deleted this file's tests."""
 
 import sqlalchemy as sa
-from skill2env_support import stamp_historical_unapproved_tasks
-from test_custom_benchmarks_api import (
+from custom_benchmarks_api_support import (
     OWNER,
     _benchmark_with_forks,
 )
+from skill2env_support import stamp_historical_unapproved_tasks
 
 from ge_api.db.tables import (
     LeaderboardModelSettings,
@@ -32,7 +32,7 @@ UNAPPROVED = "Generated tasks require security approval before sharing this benc
 
 async def _awaiting_review(session, task, job) -> None:
     """Record *task* as a generated version whose security review has not passed."""
-    from test_benchmark_sharing_generated import (
+    from ge_api.db.tables import (
         Skill2EnvGeneration,
         Skill2EnvSource,
         Skill2EnvTaskOrigin,

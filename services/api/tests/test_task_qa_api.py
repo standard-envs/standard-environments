@@ -757,7 +757,7 @@ async def test_manual_private_benchmark_uses_task_drafts_without_github(
     client, session, qa
 ):
     """Private collections support the same approved prompt flow as My Tasks."""
-    from test_custom_benchmarks_api import _create
+    from custom_benchmarks_api_support import _create
 
     from ge_api.db.tables import CustomBenchmarkTask, Task
 

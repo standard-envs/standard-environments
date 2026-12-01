@@ -4,8 +4,8 @@ from datetime import timedelta
 from uuid import uuid4
 
 import sqlalchemy as sa
-from test_benchmark_sharing_custom_run_access import _custom
-from test_human_reviews import (
+from benchmark_sharing_custom_run_access_support import _custom
+from human_reviews_support import (
     DESCRIPTOR,
     EDITOR,
     OWNER,

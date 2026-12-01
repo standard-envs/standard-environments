@@ -2,11 +2,11 @@
 
 import httpx
 import pytest
+from custom_benchmark_leaderboard_support import _launch
 from custom_benchmark_rounds_api_support import ADMIN, OWNER, _benchmark, _trial
+from leaderboard_model_groups_support import _body, _group, _settings, _url
 from pydantic import ValidationError
 from test_analyze_board_public import _dataset, _round
-from test_custom_benchmark_leaderboard import _launch
-from test_leaderboard_model_groups import _body, _group, _settings, _url
 
 from ge_api.leaderboard_model_schemas import LeaderboardModelSettingsWrite
 from ge_api.testing import as_user

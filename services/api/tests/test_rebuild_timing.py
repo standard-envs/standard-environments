@@ -19,11 +19,11 @@ from analyze_hold_during_run_support import LATE, _going_run
 from custom_benchmark_rounds_api_support import _benchmark, _trial
 from drain_timing_support import PROCESS_ROOT_LEVELS
 from leaderboard_groups_support import seed_board_evidence
+from leaderboard_model_refresh_support import _settings
 from public_analysis_support import _labelled, _pass
 from sqlalchemy.ext.asyncio import AsyncSession
 from test_analyze_board_public import _dataset, _group, _round
 from test_leaderboard_model_lifetime import _setup
-from test_leaderboard_model_refresh import _settings
 from test_run_ends import _slot
 
 from ge_api import cli

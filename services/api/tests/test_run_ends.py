@@ -18,9 +18,9 @@ from custom_benchmark_rounds_api_support import (
     _group as _run_group,
 )
 from dataset_reads_api_support import _run
+from leaderboard_groups_kept_support import _save, _settings
 from leaderboard_groups_support import comparison_document
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_leaderboard_groups import _save, _settings
 
 from ge_api.db.tables import (
     JobSubmission,

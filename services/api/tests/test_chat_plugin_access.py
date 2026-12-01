@@ -299,7 +299,7 @@ async def test_a_user_reaches_no_task_qa_route_of_someone_elses_benchmark(
 ) -> None:
     """Task QA's benchmark routes and a chat on a benchmark answer 404 for a private
     benchmark the caller does not own, though the switch lets them in."""
-    from test_custom_benchmarks_api import _create
+    from custom_benchmarks_api_support import _create
 
     benchmark = (await _create(client, user=ADMIN))["benchmark_id"]
     await _launch(client, session, "task-qa", "everyone")

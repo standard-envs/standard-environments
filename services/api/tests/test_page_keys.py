@@ -10,12 +10,12 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from analyze_board_support import _scored
+from custom_benchmark_leaderboard_support import _launch
 from custom_benchmark_rounds_api_support import ADMIN, OWNER, STRANGER, _trial
 from run_group_summary_support import _migration
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_analyze_board_public import _dataset, _group, _round
-from test_custom_benchmark_leaderboard import _launch
 from test_leaderboard_model_lifetime import _setup
 from test_run_group_summary_consumer import WAKE_DEADLINE_SECONDS
 from test_transaction_lock_order import _waits_on_a_lock

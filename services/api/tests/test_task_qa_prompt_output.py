@@ -4,7 +4,7 @@ import json
 from uuid import UUID
 
 import pytest
-from test_custom_benchmarks_api import _create
+from custom_benchmarks_api_support import _create
 from test_plugin_runs_api import ADMIN
 from test_task_qa_api import qa as qa
 from test_task_tree_api import _published_task

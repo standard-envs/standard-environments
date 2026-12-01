@@ -2,7 +2,7 @@
 
 import sqlalchemy as sa
 from alembic import command
-from test_length_checks_migration import REVISION, _endpoint, _engine, _model
+from length_checks_migration_support import REVISION, _endpoint, _engine, _model
 from test_migrations import _alembic_config
 
 from ge_api.testing import temporary_migrated_database

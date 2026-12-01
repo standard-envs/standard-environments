@@ -5,8 +5,8 @@ from uuid import uuid4
 import pytest
 from custom_benchmark_rounds_api_support import ADMIN, OWNER, STRANGER, _digest
 from leaderboard_groups_support import seed_comparison_evidence
+from leaderboard_model_groups_support import _body, _group, _settings, _url
 from test_analyze_board_public import _dataset, _round
-from test_leaderboard_model_groups import _body, _group, _settings, _url
 
 from ge_api.db.tables import Task
 from ge_api.testing import as_user
@@ -169,9 +169,9 @@ async def test_stored_page_id_tracks_coverage_and_who_may_read_it(session, users
     """A newly covered trial moves the stored page's id, and a reader who cannot see
     every covered trial is not granted the page."""
     from analyze_board_support import _scored
+    from custom_benchmark_leaderboard_support import _launch
     from custom_benchmark_rounds_api_support import _trial
-    from test_custom_benchmark_leaderboard import _launch
-    from test_leaderboard_model_refresh import _settings as store_settings
+    from leaderboard_model_refresh_support import _settings as store_settings
 
     from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
     from ge_api.services.sync_reads import ModelPageSelection, readable_pages

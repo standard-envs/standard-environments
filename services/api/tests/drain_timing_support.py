@@ -6,6 +6,7 @@ import inspect
 import logging
 import re
 
+from campaign_cells_support import _trial
 from custom_benchmark_rounds_api_support import (
     OWNER,
 )
@@ -15,8 +16,7 @@ from custom_benchmark_rounds_api_support import (
 from custom_benchmark_rounds_api_support import (
     _group as _score_group,
 )
-from test_campaign_cells import _trial
-from test_leaderboard_model_refresh import _settings as _model_settings
+from leaderboard_model_refresh_support import _settings as _model_settings
 
 from ge_api.db.tables import User
 from ge_core.ports.identity import Role

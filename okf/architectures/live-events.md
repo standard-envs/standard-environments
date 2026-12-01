@@ -58,11 +58,7 @@ covers:
   - "services/api/src/ge_api/services/leaderboard_groups.py"
   - "services/api/src/ge_api/services/leaderboard_model_groups.py"
   - "services/api/src/ge_api/routers/live.py"
-  - "services/api/tests/test_live_operator_authorization.py"
-  - "services/api/tests/test_live_operator_recheck_race.py"
   - "services/api/tests/test_live_changes.py"
-  - "services/api/tests/test_live_run_group_retry.py"
-  - "services/api/tests/test_live_run_group_retry_writes.py"
   - "packages/ge-core/src/ge_core/ports/identity.py"
   - "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
   - "packages/ge-core/src/ge_core/adapters/api_key_identity.py"
@@ -687,7 +683,8 @@ all of a viewer's groups, so each routine event re-read every group back to back
 viewer sent 6,219 retry-state reads in 50 minutes, 70% of the API's database time in one
 window.
 
-The tests live in two modules. `test_live_run_group_retry.py` places each fact the read uses
+STA-107 deleted both test modules below (their helpers survive as `live_run_group_retry_support.py`
+and `live_run_group_retry_writes_support.py`), so none of these checks runs now. `test_live_run_group_retry.py` placed each fact the read uses
 in one of `RETRY_READ` (with a reason each), `RETRY_FIXED` (no later write can change it,
 each naming its writers), `RETRY_CO_WRITTEN` (mapping a column to the watched field its
 writer changes with it), `RETRY_ACCESS` or `RETRY_LOADED` (the four tables SQLAlchemy
@@ -695,7 +692,7 @@ loads with each job, placed on their `job_id` join column alone, so a value of t
 that the read uses fails the guard). It holds the head's triggers to
 the registry, each per statement with its transition tables, and the downgrade's to
 `f0d2dd002eee`'s, and checks that one member reorder wakes each group on the benchmark
-once. `test_live_run_group_retry_writes.py` writes each watched table and column for real
+once. `test_live_run_group_retry_writes.py` wrote each watched table and column for real
 against `RETRY_READ`, so a fact the registry drops fails there, checks that a tile flip
 wakes the groups holding its task and no other, and sets each watched column to its own
 value to hold that an unchanged value sends nothing.

@@ -6,7 +6,7 @@ import pytest
 import sqlalchemy as sa
 from custom_benchmark_rounds_api_support import OWNER, _benchmark, _digest
 from dataset_reads_api_support import STRANGER
-from test_leaderboard_model_consistency import _save
+from leaderboard_model_consistency_support import _save
 from test_leaderboard_model_membership import (
     _change_membership,
     _dataset,

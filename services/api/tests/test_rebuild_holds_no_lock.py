@@ -12,11 +12,11 @@ import sqlalchemy as sa
 from analyze_board_support import _scored
 from custom_benchmark_rounds_api_support import OWNER
 from dataset_reads_api_support import CURATOR
+from leaderboard_model_consistency_support import _save
 from sqlalchemy import event
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from test_analyze_board_public import _dataset, _group, _round
-from test_leaderboard_model_consistency import _save
 
 from ge_api.db.tables import (
     AnalyzeDatasetJudgeStats,

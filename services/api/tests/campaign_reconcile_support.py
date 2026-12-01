@@ -6,14 +6,14 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import sqlalchemy as sa
-from run_groups_api_support import USER
-from test_campaign_cells import (
+from campaign_cells_support import (
     _campaign,
     _cells,
     _fresh_campaign,
     _land,
 )
-from test_campaigns_api import _start
+from campaigns_api_support import _start
+from run_groups_api_support import USER
 
 from ge_api.db.tables import (
     Campaign,

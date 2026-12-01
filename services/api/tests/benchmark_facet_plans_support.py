@@ -7,9 +7,9 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
+from benchmark_facets_support import _without_apps
 from dataset_reads_api_support import CURATOR, READER, _classify, _member, _publication
 from sqlalchemy.ext.asyncio import AsyncSession
-from test_benchmark_facets import _without_apps
 
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY

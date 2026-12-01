@@ -29,11 +29,11 @@ from harbor_dataset_test_support import canonical_fixture as canonical_fixture
 from harbor_dataset_test_support import canonical_import as canonical_import
 from harbor_dataset_test_support import publisher_factory as publisher_factory
 from harbor_dataset_test_support import valid_storage
+from leaderboard_model_refresh_support import _settings
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from taxonomy_support import label_task
 from test_cost_metrics_backfill import _trajectory
 from test_harbor_pricing_backfill import _ingested_summary
-from test_leaderboard_model_refresh import _settings
 
 from ge_api.db.background import drain_beside
 from ge_api.db.tables import (

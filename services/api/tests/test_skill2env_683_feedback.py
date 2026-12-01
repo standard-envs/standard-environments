@@ -6,10 +6,10 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sa
 from alembic import command
+from custom_benchmarks_api_support import _forks
 from skill2env_support import GENERATION_KIND, OPTIONS, SNAPSHOT, accepted_parent
 from skill2env_support import request as generation_request
 from sqlalchemy.orm import Session
-from test_custom_benchmarks_api import _forks
 from test_migrations import _alembic_config
 from test_runs_surface import _run, _stats, _trial
 from test_skill2env_benchmark_feedback import FIELDS

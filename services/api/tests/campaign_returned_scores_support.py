@@ -9,10 +9,7 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from campaign_reconcile_support import _hand_back
-from run_groups_api_support import USER
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from test_campaign_cells import (
+from campaign_cells_support import (
     FINISHED,
     _cells,
     _grading,
@@ -20,7 +17,10 @@ from test_campaign_cells import (
     _plain_job,
     _trial,
 )
-from test_campaigns_api import ADMIN, _bench, _other_run, _start
+from campaign_reconcile_support import _hand_back
+from campaigns_api_support import ADMIN, _bench, _other_run, _start
+from run_groups_api_support import USER
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_round_completion_api import OTHER
 from test_transaction_lock_order import _deadlocks, _waits_on_a_lock
 

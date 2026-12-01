@@ -4,7 +4,7 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from test_custom_benchmarks_api import OWNER, STRANGER, _benchmark_with_forks
+from custom_benchmarks_api_support import OWNER, STRANGER, _benchmark_with_forks
 
 from ge_api.db.tables import User
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare

@@ -513,8 +513,8 @@ async def test_a_filling_own_key_campaign_rerun_prices_before_claiming(
     client, api_app, session, users, fake_catalogs, tmp_path
 ) -> None:
     """A newer campaign tile gets a fresh quote while its rerun is still held."""
+    from campaigns_api_support import _campaign_row
     from campaigns_custom_api_support import _community, _newer_ids, _push_fix, _start
-    from test_campaigns_api import _campaign_row
 
     from ge_api.services.campaign_reconcile import reconcile_campaigns
     from ge_worker.store import fail_pending, held_from_admission

@@ -5,6 +5,7 @@ from runpy import run_path
 from uuid import uuid4
 
 import sqlalchemy as sa
+from custom_benchmark_leaderboard_support import _launch, _read
 from custom_benchmark_rounds_api_support import (
     OWNER,
     STRANGER,
@@ -12,7 +13,6 @@ from custom_benchmark_rounds_api_support import (
     _digest,
     _trial,
 )
-from test_custom_benchmark_leaderboard import _launch, _read
 from test_stored_leaderboard_page import _body, _live
 
 from ge_api.db.tables import ScoreRefreshQueue, Task

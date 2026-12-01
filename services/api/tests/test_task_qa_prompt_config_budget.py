@@ -1,7 +1,7 @@
 """Collection and My Tasks verify configurations even for tasks without instructions."""
 
 import pytest
-from test_custom_benchmarks_api import BODY, _create
+from custom_benchmarks_api_support import BODY, _create
 from test_plugin_runs_api import ADMIN
 from test_task_qa_api import qa as qa  # noqa: F401
 from test_task_tree_api import _published_task

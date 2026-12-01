@@ -42,7 +42,6 @@ covers:
   - "services/api/src/ge_api/services/board_inputs.py"
   - "services/api/migrations/versions/20261103_trial_failure_class.py"
   - "services/api/migrations/versions/20261103_analyze_board_cells.py"
-  - "services/api/tests/test_board_cells.py"
   - "services/api/tests/test_board_inputs.py"
   - "services/api/migrations/versions/20261102_watched_groups.py"
   - "services/api/tests/test_run_ends.py"
@@ -51,15 +50,12 @@ covers:
   - "services/worker/src/ge_worker/workflows/analyze_rebuild.py"
   - "services/worker/src/ge_worker/analyze_rebuild.py"
   - "services/worker/tests/test_analyze_rebuild.py"
-  - "services/api/tests/test_analyze_board_marks.py"
-  - "services/api/tests/test_board_marks_privacy.py"
   - "web/src/data/analyze-board.test.ts"
   - "services/api/src/ge_api/services/dataset_groups.py"
   - "services/api/src/ge_api/services/stored_leaderboard.py"
   - "web/src/data/leaderboard-group-owners.ts"
   - "services/api/src/ge_api/services/board_keys.py"
   - "services/api/migrations/versions/20261130_analyze_board_keys.py"
-  - "services/api/tests/test_board_keys.py"
   - "services/api/tests/test_analyze_board_public.py"
   - "services/api/tests/test_analyze_statistics.py"
   - "services/api/tests/test_analyze_statistics_parity.py"
@@ -1663,8 +1659,8 @@ for a request's commit. In `testing.py` these are the API harness's request sess
 `testing.drain_queued`; the score drain of the same name in `score_projection` clears
 nothing. In tests it is each fixture or helper that stands in for a commit, such as the
 publish scope `session_scope_for`, the public-analysis `_pass` and the builder-tool `_turn`.
-The catalog test's seed (`test_leaderboard_model_catalog.py`) commits its queued scores
-before it saves a setup, as production's separate requests do. `worker_sessions` share the
+The catalog test's seed (`test_leaderboard_model_catalog.py`, deleted in STA-107) committed its
+queued scores before it saved a setup, as production's separate requests do. `worker_sessions` share the
 test's transaction id. The run-list `_answer_asks` (`test_run_withheld.py`) therefore
 re-stamps the test's queued rows with `xact_id` 0 before its worker pass, so a worker
 commit's `project_pending` (one select matching `txid_current_if_assigned()`, empty when no

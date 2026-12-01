@@ -6,7 +6,7 @@ from copy import deepcopy
 import pytest
 import sqlalchemy as sa
 import test_repo_imports_api as repository_fixtures
-from test_human_reviews import DESCRIPTOR
+from human_reviews_support import DESCRIPTOR
 
 from ge_api.authoring_schemas import AuthoringCompileRequest
 from ge_api.db.tables import RepoImportTask, Task

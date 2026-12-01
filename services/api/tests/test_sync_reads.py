@@ -10,12 +10,12 @@ from uuid import UUID, uuid4
 import jwt
 import pytest
 import sqlalchemy as sa
+from campaign_cells_support import _campaign
 from custom_benchmark_rounds_api_support import OWNER as CB_OWNER
 from custom_benchmark_rounds_api_support import STRANGER as CB_STRANGER
 from custom_benchmark_rounds_api_support import _benchmark as _custom_benchmark
 from pydantic import SecretStr
 from run_groups_api_support import USER, _benchmark, _request
-from test_campaign_cells import _campaign
 
 from ge_api.db.tables import AnalyzeDatasetStats, Campaign, RunGroup, Task, User
 from ge_api.services import analyze_stats

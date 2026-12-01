@@ -22,8 +22,8 @@ from custom_benchmark_rounds_api_support import _trial as _graded_trial
 from dataset_reads_api_support import _digest as _dataset_digest
 from dataset_reads_api_support import _publication
 from human_review_results_support import _save, _trial_of
+from human_reviews_support import OWNER, _cohort, _open
 from sqlalchemy.dialects import postgresql
-from test_human_reviews import OWNER, _cohort, _open
 from test_run_audience_keys import (
     LIVE_ONLY,
     STATES,

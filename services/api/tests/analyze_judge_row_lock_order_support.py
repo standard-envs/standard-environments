@@ -6,8 +6,8 @@ import pytest
 import sqlalchemy as sa
 from analyze_board_support import _copied, _metric_rows, _scored
 from custom_benchmark_rounds_api_support import OWNER, _digest
+from custom_benchmarks_api_support import _runnable
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_custom_benchmarks_api import _runnable
 from test_rebuild_holds_no_lock import _users
 
 from ge_api.db.session import SESSION_AUTOFLUSH
