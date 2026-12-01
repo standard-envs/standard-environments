@@ -18,5 +18,7 @@ export const ZERO_ORIGIN = vars.ZERO_ORIGIN;
 /** The address the contact form mails and the terms page names, the Worker's CONTACT_TO. */
 export const CONTACT_EMAIL = vars.CONTACT_TO;
 
+// Kept in source, not wrangler.jsonc: the Worker reads CONTACT_TO to mail the form,
+// but nothing in the Worker reads a postal address, so only the pages use it.
 /** The postal address the terms page names for notices, contact and copyright complaints. */
 export const MAILING_ADDRESS = "407 Lincoln Rd., Suite 6H PMB 1161, Miami Beach, FL 33139";
