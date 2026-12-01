@@ -783,6 +783,33 @@ async def test_fetching_a_git_repo_that_starts_with_a_dash_is_refused(
         await fetch_git_component(source, tmp_path / "checkout")
 
 
+async def test_fetching_a_git_source_with_an_option_shaped_commit_is_refused(
+    tmp_path: Path,
+) -> None:
+    """A commit reaches git next to `origin`, where an option is still an option."""
+    source = McpSource(
+        kind=McpSourceKind.GIT,
+        repo="https://github.com/someone/mcp",
+        commit="a" * 40 + "\n",
+    )
+    with pytest.raises(ComposeError, match="40-character SHA"):
+        await fetch_git_component(source, tmp_path / "checkout")
+
+
+async def test_fetching_a_git_source_with_an_escaping_subdir_is_refused(
+    tmp_path: Path,
+) -> None:
+    """The clone helper re-checks the subdir before joining it onto the clone."""
+    source = McpSource(
+        kind=McpSourceKind.GIT,
+        repo="https://github.com/someone/mcp",
+        commit="a" * 40,
+        subdir="../etc",
+    )
+    with pytest.raises(ComposeError, match="relative path"):
+        await fetch_git_component(source, tmp_path / "checkout")
+
+
 def test_a_system_package_that_is_not_a_package_name_is_refused(
     tmp_path: Path,
 ) -> None:
@@ -911,7 +938,8 @@ def test_the_env_file_quotes_values_for_sourcing() -> None:
     assert "export CLOCK_STATE_ROOT" in rendered
 
 
-def test_an_env_key_that_is_not_an_identifier_is_refused() -> None:
+@pytest.mark.parametrize("key", ["BAD; touch /tmp/pwn", "reboot\n"])
+def test_an_env_key_that_is_not_an_identifier_is_refused(key: str) -> None:
     """The env file is sourced, so a key is shell syntax unless it is a name."""
     mcp = _resolve("two-mcp.toml").mcps[0]
     injected = ResolvedMcp(
@@ -919,7 +947,7 @@ def test_an_env_key_that_is_not_an_identifier_is_refused() -> None:
         version=mcp.version,
         source=mcp.source,
         run=mcp.run,
-        env=(("BAD; touch /tmp/pwn", "value"),),
+        env=((key, "value"),),
     )
     with pytest.raises(ComposeError, match="env key"):
         render_env_file(injected)

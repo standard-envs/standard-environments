@@ -449,7 +449,7 @@ def resolve_catalog_component(
     )
 
 
-def _git_subdir(value: str, where: str) -> str | None:
+def git_subdir(value: str, where: str) -> str | None:
     """Require a canonical relative POSIX directory inside the checkout."""
     if not value:
         return None
@@ -496,7 +496,7 @@ def parse_git_entry(entry: dict[str, Any], where: str) -> McpSource:
         kind=McpSourceKind.GIT,
         repo=repo,
         commit=commit,
-        subdir=_git_subdir(subdir or "", where),
+        subdir=git_subdir(subdir or "", where),
     )
 
 
