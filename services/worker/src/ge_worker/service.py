@@ -1447,6 +1447,9 @@ class JobService:
         or one spending the saved API key its judge (*selector*) names."""
         row = job.gateway_route
         if row is not None and (judge_key := self._judge_key_route(row)) is not None:
+            # Review finding shown invalid (#3076 r4, untested): the older-worker
+            # test's route has judge_secret_ref and token_id but no judge_token_id;
+            # removing or inverting this guard mints a judge key and fails that test.
             if judge_key.token_id is None and not beside_agent_mint:
                 # A worker from before STA-101 minted this agent key with the judge on
                 # it, so the verifier keeps that key; minting here would take no lock.
