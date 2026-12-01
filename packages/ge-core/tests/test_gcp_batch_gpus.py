@@ -9,6 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from uuid import uuid4
 
 import pytest
 
@@ -311,6 +312,45 @@ def _build(machine_type: str) -> Any:
     return client._build(_request(machine_type))
 
 
+@pytest.mark.parametrize("machine_type", ["n2-standard-4", T4])
+@pytest.mark.parametrize("phase", [BatchPhase.AGENT, BatchPhase.GRADER])
+def test_harbor_batch_installs_the_host_output_guard_before_the_runner(
+    tmp_path, machine_type, phase
+) -> None:
+    """Socket-binding launches place their trusted runner outside the guarded slice."""
+    harness = Harness(tmp_path)
+    request = harness.runner._job_request(
+        uuid4(),
+        phase,
+        secret_version="fixture",
+        machine_type=machine_type,
+        boot_image=harness.settings.boot_image,
+        provisioning_model="STANDARD",
+    )
+    client = GoogleBatchClient.__new__(GoogleBatchClient)
+    runnables = client._build(request).task_groups[0].task_spec.runnables
+    before = (
+        [HOST_CA_REFRESH] if machine_type != T4 else [HOST_CA_REFRESH, GPU_HOST_SETUP]
+    )
+    *setup, host_guard, bridge_guard, runner = runnables
+    assert [step.script.text for step in setup] == before
+    assert host_guard.script.text.startswith("#!/usr/bin/python3\n")
+    assert "$" not in host_guard.script.text
+    assert "cgroup2fs" in host_guard.script.text
+    assert "ip6tables" in host_guard.script.text
+    assert not host_guard.ignore_exit_status
+    assert bridge_guard.script.text == METADATA_GUARD
+    assert "--network host" in runner.container.options
+    assert "--cgroup-parent=gerunner.slice" in runner.container.options
+    assert (
+        "--cgroup-parent"
+        not in _build(machine_type)
+        .task_groups[0]
+        .task_spec.runnables[-1]
+        .container.options
+    )
+
+
 def test_t4_job_attaches_the_accelerator_and_installs_drivers() -> None:
     job = _build(T4)
     instance = job.allocation_policy.instances[0]
@@ -391,6 +431,65 @@ def test_the_host_ca_refresh_restarts_dockerd_after_an_install_and_never_fails(
     assert result.returncode == 0
     assert ("systemctl restart docker" in calls.read_text()) is restarted
     assert ("host CA refresh was skipped" in result.stderr) is (not restarted)
+
+
+def test_boot_docker_restarts_reset_start_limit_before_every_restart(
+    tmp_path: Path,
+) -> None:
+    """Every boot step that restarts docker clears systemd's start-rate burst first."""
+    import subprocess
+
+    state = tmp_path / "burst"
+    state.write_text("2")  # boot + one prior start: a restart without reset fails
+    systemctl = tmp_path / "systemctl"
+    systemctl.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "reset-failed" ] && [ "$2" = "docker.service" ]'
+        ' && [ "$3" = "docker.socket" ]; then\n'
+        f"  echo 0 > {state}\n"
+        "  exit 0\n"
+        "fi\n"
+        'if [ "$1" = "restart" ] && [ "$2" = "docker" ]; then\n'
+        f"  read -r n < {state}\n"
+        "  if [ $n -ge 2 ]; then\n"
+        "    echo 'start of the service was attempted too often' >&2\n"
+        "    exit 1\n"
+        "  fi\n"
+        f"  echo $((n + 1)) > {state}\n"
+        "  exit 0\n"
+        "fi\n"
+        "exit 1\n"
+    )
+    systemctl.chmod(0o755)
+    for name, body in (
+        ("apt-get", "#!/bin/sh\nexit 0\n"),
+        ("nvidia-smi", "#!/bin/sh\nexit 0\n"),
+        ("nvidia-ctk", "#!/bin/sh\nexit 0\n"),
+        ("docker", "#!/bin/sh\necho '{\"nvidia\":{}}'\n"),
+        ("nvidia-container-cli", "#!/bin/sh\nexit 0\n"),
+    ):
+        stub = tmp_path / name
+        stub.write_text(body)
+        stub.chmod(0o755)
+    env = {"PATH": f"{tmp_path}:/usr/bin:/bin"}
+
+    # HOST_CA_REFRESH resets the burst counter so its restart succeeds cleanly.
+    ca_res = subprocess.run(
+        ["sh", "-c", HOST_CA_REFRESH], env=env, capture_output=True, text=True
+    )
+    assert ca_res.returncode == 0
+    assert "host CA refresh was skipped" not in ca_res.stderr
+
+    # With burst back at the limit, GPU_HOST_SETUP also resets before restarting.
+    state.write_text("2")
+    gpu_script = GPU_HOST_SETUP.replace(
+        "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        f"export PATH={tmp_path}:/usr/bin:/bin",
+    )
+    gpu_res = subprocess.run(
+        ["sh", "-c", gpu_script], env=env, capture_output=True, text=True
+    )
+    assert gpu_res.returncode == 0, gpu_res.stderr
 
 
 def test_gpu_host_setup_pins_the_toolkit_and_hides_from_batch_substitution() -> None:

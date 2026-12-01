@@ -570,9 +570,16 @@ input remains accepted during rollout.
 4. **The VM's identity is the runner's alone (454)**: every Batch job starts with a host rule,
    `METADATA_GUARD` in `gcp_batch/client.py`, that drops a bridged container's TCP to the
    metadata address (`169.254.169.254`), port 53 excepted because the VM's DNS answers there.
-   The rule constrains bridged containers that cannot control their host. The
-   runner container runs with `--network host`, which `DOCKER-USER` does not filter, so it keeps
-   the token for its own uploads. The guard retries for 30 seconds until dockerd has made the
+   The rule constrains bridged containers that cannot control their host. Harbor
+   and Batch plugin jobs (which bind the Docker socket) also merge `cgroup-parent`
+   into the host's Docker configuration after CA and optional GPU setup, require a
+   Docker restart, and verify cgroup v2 and Docker's systemd driver. The guard then
+   installs IPv4 and IPv6 host OUTPUT rules for TCP from the workload slice to the
+   metadata addresses, with port 53 left available. Any setup or rule failure stops
+   the job before the runner starts. The runner uses host networking in a separate
+   slice so it keeps access for GCS and Secret Manager; review runners bind no
+   Docker socket (`container_volumes=()`) and do not install this guard. The bridge
+   guard retries for 30 seconds until dockerd has made the
    chain, checks before it inserts so a task retry adds no second rule, and fails the task
    before any agent starts if it never can. It holds no shell variable, because Batch
    substitutes them before the shell runs. Since 2026-10-28 task Compose permits
@@ -586,8 +593,9 @@ input remains accepted during rollout.
    anywhere in loaded authored Compose because its host authority can change that firewall.
    Helpers in their own network namespace may retain `NET_ADMIN`; wholly public environments retain
    privileged dedicated verifiers, while cgroup and stack settings remain permitted.
-   A privileged grader has host authority, so the metadata rule does not establish isolation
-   from the runner's identity or shared cloud grants for that grader. Agent full privileges
+   The OUTPUT rule adds defense in depth for a workload in the host network
+   namespace. A privileged grader retains host authority to change the rules.
+   Agent full privileges
    stay refused unless a task sets `[metadata.ge] privileged_environment = true` (2026-11-09):
    that opens boolean `privileged` or `runtime: sysbox-runc` in its own `environment/` on a
    wholly public network only; a privileged container controls this VM and its grader

@@ -17,7 +17,12 @@ from ge_core.adapters.batch_plugin_jobs import (
     LaneJobs,
 )
 from ge_core.adapters.cloud_run_jobs import ExecutionState, JobShape
-from ge_core.gcp_batch.client import BatchJobMissing
+from ge_core.gcp_batch.client import (
+    HOST_CA_REFRESH,
+    METADATA_GUARD,
+    BatchJobMissing,
+    GoogleBatchClient,
+)
 from ge_core.gcp_batch.testing import PROJECT, REGION, FakeBatch
 from ge_core.run_plugins import ResourcesSpec
 
@@ -327,3 +332,23 @@ async def test_lane_jobs_hands_the_user_to_the_batch_lane_alone() -> None:
     )
     assert len(cloud_run.runs) == 1
     assert [request.user_id for request in batch.requests] == [user]
+
+
+async def test_plugin_batch_request_isolates_workload_metadata() -> None:
+    """Plugin Batch jobs bind the Docker socket, so they install the host guard."""
+    batch = FakeBatch()
+    await _jobs(batch).run({}, timeout_seconds=60, record=_ignore)
+    (request,) = batch.requests
+    assert request.isolate_workload_metadata is True
+
+    client = GoogleBatchClient.__new__(GoogleBatchClient)
+    runnables = client._build(request).task_groups[0].task_spec.runnables
+    refresh, host_guard, bridge_guard, runner = runnables
+    assert refresh.script.text == HOST_CA_REFRESH
+    assert "cgroup2fs" in host_guard.script.text
+    assert "ip6tables" in host_guard.script.text
+    assert not host_guard.ignore_exit_status
+    assert bridge_guard.script.text == METADATA_GUARD
+    assert "--network host" in runner.container.options
+    assert "--cgroup-parent=gerunner.slice" in runner.container.options
+    assert "/var/run/docker.sock:/var/run/docker.sock" in runner.container.volumes
