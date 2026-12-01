@@ -52,6 +52,7 @@ from ge_core.metering.usage import (
     month_of,
     open_month,
 )
+from ge_worker.metering import estimate_amount_row, insert_estimate_amounts
 
 #: Machine size for the daily split: one GiB counts as this share of a vCPU, from
 #: each service's own unit prices (probe `2026-10-18-sku-units-by-region.txt`:
@@ -201,30 +202,16 @@ async def write_estimates(session: AsyncSession) -> int:
                 continue  # unpriced: the accuracy view lists it
             cents, price_ids = found.cents, list(found.price_ids)
         amounts.append(
-            {
-                "attempt_id": row.attempt_id,
-                "kind": AmountKind.ESTIMATE,
-                "account": attempt.account,
-                "cents": cents,
-                "booked_month": open_month(
-                    month_of(row.started_at.astimezone(BILL_DAY)), closed
-                ),
-                "price_ids": price_ids,
-            }
+            estimate_amount_row(
+                row.attempt_id,
+                account=attempt.account,
+                cents=cents,
+                started_at=row.started_at,
+                closed_months=closed,
+                price_ids=price_ids,
+            )
         )
-    if not amounts:
-        return 0
-    added = await session.scalars(
-        insert(ComputeUsageAmount)
-        .on_conflict_do_nothing(
-            index_elements=["attempt_id"],
-            index_where=sa.text("kind = 'estimate'"),
-        )
-        .returning(ComputeUsageAmount.amount_id),
-        amounts,
-        execution_options={"render_nulls": True},
-    )
-    return len(added.all())
+    return await insert_estimate_amounts(session, amounts)
 
 
 async def write_billed(session: AsyncSession) -> int:

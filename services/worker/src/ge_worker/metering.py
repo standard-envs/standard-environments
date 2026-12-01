@@ -7,7 +7,7 @@ adopted Batch job never records an attempt twice. Nothing here refuses a launch.
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Container, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -123,6 +123,46 @@ async def _launch_rates(
     return cost_rate, charge_rate
 
 
+def estimate_amount_row(
+    attempt_id: UUID,
+    *,
+    account: str,
+    cents: int,
+    started_at: datetime,
+    closed_months: Container[str],
+    price_ids: list[UUID] | None = None,
+) -> dict[str, Any]:
+    """One `estimate` row for `compute_usage_amounts`, booked to an open month."""
+    start_month = month_of(started_at.astimezone(BILL_DAY))
+    return {
+        "attempt_id": attempt_id,
+        "kind": AmountKind.ESTIMATE,
+        "account": account,
+        "cents": cents,
+        "booked_month": open_month(start_month, closed_months),
+        "price_ids": price_ids,
+    }
+
+
+async def insert_estimate_amounts(
+    session: AsyncSession, rows: Sequence[Mapping[str, Any]]
+) -> int:
+    """Insert `estimate` rows on the partial unique index; returns count inserted."""
+    if not rows:
+        return 0
+    added = await session.scalars(
+        pg_insert(ComputeUsageAmount)
+        .on_conflict_do_nothing(
+            index_elements=["attempt_id"],
+            index_where=sa.text("kind = 'estimate'"),
+        )
+        .returning(ComputeUsageAmount.amount_id),
+        list(rows),
+        execution_options={"render_nulls": True},
+    )
+    return len(added.all())
+
+
 async def _record_estimate(
     session: AsyncSession,
     attempt: ComputeUsageAttempt,
@@ -149,20 +189,14 @@ async def _record_estimate(
             )
         )
     )
-    await session.execute(
-        pg_insert(ComputeUsageAmount)
-        .values(
-            attempt_id=attempt.attempt_id,
-            kind=AmountKind.ESTIMATE,
-            account=account_for(payer, attempt.user_id or ""),
-            cents=cents,
-            booked_month=open_month(start_month, closed),
-        )
-        .on_conflict_do_nothing(
-            index_elements=["attempt_id"],
-            index_where=sa.text("kind = 'estimate'"),
-        )
+    row = estimate_amount_row(
+        attempt.attempt_id,
+        account=account_for(payer, attempt.user_id or ""),
+        cents=cents,
+        started_at=attempt.started_at,
+        closed_months=closed,
     )
+    await insert_estimate_amounts(session, [row])
 
 
 async def record_launch(session: AsyncSession, launch: Launch) -> None:
@@ -780,6 +814,8 @@ __all__ = [
     "JobUsageMeter",
     "Launch",
     "close_job_attempts",
+    "estimate_amount_row",
+    "insert_estimate_amounts",
     "record_close",
     "record_launch",
 ]

@@ -129,7 +129,9 @@ unmatched bill line, and a missed Cloud Run record on the Cloud Run by day view.
 
 A close carries what the attempt used when its lane measured it. `record_launch` fixes
 `cost_micros_per_second` and `charge_micros_per_second` (exact `Numeric` micro-dollars per second,
-from `compute_prices` and `compute_markups` on the launch's bill day, NULL when unpriced) on the
+from `compute_prices` and `compute_markups` on the launch's bill day; both stay NULL when unpriced,
+and `charge_micros_per_second` stays NULL if no markup row is in effect then, with no backfill by a
+later markup because attempts are append-only) on the
 `compute_usage_attempts` row, so a mid-run price change never reprices a running attempt. When
 `record_close` closes an attempt that carries a stored rate, it appends its pre-markup `estimate`
 row to `compute_usage_amounts` in the same transaction (booked to the first open month, without
@@ -204,7 +206,8 @@ Each window also learns unit prices for the SKUs an estimate prices, adding a ro
 only when the price moves by more than the measured rounding jitter.
 
 The pass then backfills estimates for any closed attempt that still has none (pre-rate attempts or
-shapes priced late, `write_estimates`), bills run-compute lines to
+shapes priced late, `write_estimates`; append-only estimate rows written before the 60-second
+Compute Engine minimum landed are kept as written), bills run-compute lines to
 their exact `batch-job-id` attempt (or splits a label-only line by tracked seconds),
 and splits each day's run-compute pool per service, part by part. `pricing.part_of` names
 each bill line's part from its SKU: `gpu:<model>`, `cpu`, `memory`, `disk` or `other`. A

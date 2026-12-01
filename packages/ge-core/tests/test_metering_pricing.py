@@ -353,16 +353,25 @@ def test_compute_engine_minimum_bills_60s_and_matches_rate_micros() -> None:
     shape = _batch()
     rate = rate_micros(shape, PRICES, OCT)
     assert rate is not None
-    short = estimate(shape, Decimal(59), PRICES, OCT)
-    minute = estimate(shape, Decimal(60), PRICES, OCT)
-    zero = estimate(shape, Decimal(0), PRICES, OCT)
-    assert short is not None and minute is not None and zero is not None
-    assert short.cents == minute.cents
-    assert zero.cents == 0
-    assert estimate_from_rate(shape.lane, rate, Decimal(59)) == short.cents
-    assert estimate_from_rate(shape.lane, rate, Decimal(7200)) == (
-        estimate(shape, Decimal(7200), PRICES, OCT).cents  # type: ignore[union-attr]
+    expected_rate = (
+        Decimal(4) * Decimal("0.03161") * Decimal(1_000_000) / Decimal(3600)
+        + Decimal(16) * Decimal("0.004237") * Decimal(1_000_000) / Decimal(3600)
+        + Decimal(50) * Decimal("0.09999") * Decimal(1_000_000) / Decimal(730 * 3600)
     )
+    assert rate == expected_rate
+    # At $36/hr (10,000 µ$/s), 30 s is 30 c without minimum and 60 c with 60 s minimum.
+    gpu_prices = [*PRICES, _row("Nvidia L4 GPU running in Americas", "hour", "36")]
+    gpu_shape = _batch(boot_disk_gib=None, gpu_type="L4", gpu_count=1)
+    gpu_rate = rate_micros(gpu_shape, gpu_prices, OCT)
+    short = estimate(gpu_shape, Decimal(30), gpu_prices, OCT)
+    minute = estimate(gpu_shape, Decimal(60), gpu_prices, OCT)
+    zero = estimate(gpu_shape, Decimal(0), gpu_prices, OCT)
+    assert gpu_rate is not None and short is not None
+    assert minute is not None and zero is not None
+    assert short.cents == minute.cents == 60
+    assert zero.cents == 0
+    assert estimate_from_rate(gpu_shape.lane, gpu_rate, Decimal(30)) == 60
+    assert estimate_from_rate(shape.lane, rate, Decimal(7200)) == 40
     assert estimate_from_rate(shape.lane, rate, Decimal(0)) == 0
 
     cloudrun = AttemptShape(
@@ -374,9 +383,11 @@ def test_compute_engine_minimum_bills_60s_and_matches_rate_micros() -> None:
         memory_mib=8192,
     )
     cr_rate = rate_micros(cloudrun, PRICES, OCT)
-    cr_est = estimate(cloudrun, Decimal(59), PRICES, OCT)
-    assert cr_rate is not None and cr_est is not None
-    assert estimate_from_rate(cloudrun.lane, cr_rate, Decimal(59)) == cr_est.cents
+    assert cr_rate == Decimal(2) * Decimal(18) + Decimal(8) * Decimal(2)
+    # 52 µ$/s * 600 s = 31,200 µ$ = 3.12 cents -> 3 cents.
+    assert estimate_from_rate(cloudrun.lane, cr_rate, Decimal(600)) == 3
+    # 10,000 µ$/s * 59 s = 59 cents on Cloud Run (no 60 s minimum).
+    assert estimate_from_rate(cloudrun.lane, Decimal(10_000), Decimal(59)) == 59
 
 
 def test_rate_micros_returns_none_when_any_part_is_unpriced() -> None:

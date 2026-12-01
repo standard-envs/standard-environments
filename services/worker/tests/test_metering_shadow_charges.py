@@ -17,12 +17,6 @@ from ge_api.db.tables import (
     ComputeUsageClose,
 )
 from ge_core.metering.payer import PAYER_RULE_VERSION, AttemptOutcome, Payer
-from ge_core.metering.pricing import (
-    AttemptShape,
-    PriceRow,
-    estimate,
-    rate_micros,
-)
 from ge_core.metering.usage import AmountKind, UsageSource
 from ge_worker.metering import Launch, record_close, record_launch
 from ge_worker.usage_allocate import write_estimates
@@ -48,18 +42,13 @@ def _price_orm(
     )
 
 
-def _price_rows(orms: list[ComputePrice]) -> list[PriceRow]:
-    """Convert ORM price rows to `PriceRow` values for `pricing` checks."""
-    return [
-        PriceRow(p.price_id, p.sku, p.region, p.unit, p.unit_price, p.effective_from)
-        for p in orms
-    ]
-
-
+#: Exact prices for hand-computed assertions: diskless n2-standard-4 = 560 µ$/s,
+#: and with a $36/h L4 GPU = 10,560 µ$/s (10,000 µ$/s GPU + 560 µ$/s host).
 BASE_PRICES = [
-    _price_orm("N2 Instance Core running in Americas", "hour", "0.03161"),
-    _price_orm("N2 Instance Ram running in Americas", "gibibyte hour", "0.004237"),
-    _price_orm("Balanced PD Capacity", "gibibyte month", "0.09999"),
+    _price_orm("N2 Instance Core running in Americas", "hour", "0.36"),
+    _price_orm("N2 Instance Ram running in Americas", "gibibyte hour", "0.036"),
+    _price_orm("Balanced PD Capacity", "gibibyte month", "7.30"),
+    _price_orm("Nvidia L4 GPU running in Americas", "hour", "36"),
     _price_orm("Jobs CPU in us-east1", "second", "0.000018"),
     _price_orm("Jobs Memory in us-east1", "gibibyte second", "0.000002"),
 ]
@@ -178,7 +167,7 @@ class _FakeSession:
 
 
 def _batch_launch(**overrides: Any) -> Launch:
-    """An n2-standard-4 STANDARD launch in us-east1 with a 50 GiB boot disk."""
+    """An n2-standard-4 STANDARD launch in us-east1 with no boot disk by default."""
     data: dict[str, Any] = {
         "attempt_key": "ge-job-agent",
         "user_id": "alice",
@@ -189,7 +178,7 @@ def _batch_launch(**overrides: Any) -> Launch:
         "machine_type": "n2-standard-4",
         "region": "projects/p/locations/us-east1",
         "provisioning_model": "STANDARD",
-        "boot_disk_gib": 50,
+        "boot_disk_gib": None,
         "started_at": LAUNCH_AT,
     } | overrides
     return Launch(**data)
@@ -201,6 +190,8 @@ def _attempt_orm(
     cost_rate: Decimal | None = None,
     charge_rate: Decimal | None = None,
     user_id: str | None = "alice",
+    gpu_type: str | None = None,
+    gpu_count: int = 0,
 ) -> ComputeUsageAttempt:
     """One recorded attempt ORM row ready for `record_close` or `write_estimates`."""
     return ComputeUsageAttempt(
@@ -215,14 +206,24 @@ def _attempt_orm(
         machine_type="n2-standard-4" if lane != "cloudrun" else None,
         vcpus=Decimal(4) if lane != "cloudrun" else Decimal(2),
         memory_mib=16384 if lane != "cloudrun" else 8192,
-        boot_disk_gib=50 if lane != "cloudrun" else None,
-        gpu_count=0,
+        boot_disk_gib=None,
+        gpu_type=gpu_type,
+        gpu_count=gpu_count,
         region="us-east1",
         provisioning_model="STANDARD",
         cost_micros_per_second=cost_rate,
         charge_micros_per_second=charge_rate,
         started_at=LAUNCH_AT,
     )
+
+
+def _estimate_rows(session: _FakeSession) -> list[tuple[str, list[dict[str, Any]]]]:
+    """Every bulk insert targeting `compute_usage_amounts` on *session*."""
+    return [
+        (sql, rows)
+        for table, sql, rows in session.bulk_inserts
+        if table == "compute_usage_amounts"
+    ]
 
 
 async def test_record_launch_stores_fixed_cost_and_charge_rates() -> None:
@@ -237,22 +238,9 @@ async def test_record_launch_stores_fixed_cost_and_charge_rates() -> None:
     table, sql, params = session.inserts[0]
     assert table == "compute_usage_attempts"
     assert "ON CONFLICT (attempt_key) DO NOTHING" in sql
-    expected_cost = rate_micros(
-        AttemptShape(
-            lane="gcpbatch",
-            machine_type="n2-standard-4",
-            region="us-east1",
-            provisioning_model="STANDARD",
-            vcpus=Decimal(4),
-            memory_mib=16384,
-            boot_disk_gib=50,
-        ),
-        _price_rows(BASE_PRICES),
-        LAUNCH_AT.date(),
-    )
-    assert expected_cost is not None
-    assert params["cost_micros_per_second"] == expected_cost
-    assert params["charge_micros_per_second"] == expected_cost * Decimal("2.0")
+    # 4 * $0.36/h = 400 µ$/s; 16 * $0.036/h = 160 µ$/s; total = 560 µ$/s; 2x = 1120.
+    assert params["cost_micros_per_second"] == Decimal("560")
+    assert params["charge_micros_per_second"] == Decimal("1120")
 
 
 async def test_record_launch_leaves_rates_null_when_unpriced_or_unknown() -> None:
@@ -280,21 +268,11 @@ async def test_record_launch_leaves_rates_null_when_unpriced_or_unknown() -> Non
 
 async def test_record_close_writes_pre_markup_estimate_with_60s_minimum() -> None:
     """Close writes cost estimate without reading prices; 59 s bills 60 s on CE."""
-    shape = AttemptShape(
-        lane="gcpbatch",
-        machine_type="n2-standard-4",
-        region="us-east1",
-        provisioning_model="STANDARD",
-        vcpus=Decimal(4),
-        memory_mib=16384,
-        boot_disk_gib=50,
-    )
-    rate = rate_micros(shape, _price_rows(BASE_PRICES), LAUNCH_AT.date())
-    assert rate is not None
-    attempt = _attempt_orm(cost_rate=rate, charge_rate=rate * Decimal("2.0"))
-    # Even if prices double mid-run, close reads no compute_prices rows.
+    # Launch rate 10,560 µ$/s (2x charge 21,120 µ$/s): 59 s -> 60 s = 63.36 c -> 63.
+    attempt = _attempt_orm(cost_rate=Decimal("10560"), charge_rate=Decimal("21120"))
+    # Even if prices jump mid-run, close reads no compute_prices rows.
     newer_prices = [
-        _price_orm("N2 Instance Core running in Americas", "hour", "9.99"),
+        _price_orm("N2 Instance Core running in Americas", "hour", "99.99"),
         *BASE_PRICES,
     ]
     session = _FakeSession(prices=newer_prices, attempts={attempt.attempt_key: attempt})
@@ -309,21 +287,21 @@ async def test_record_close_writes_pre_markup_estimate_with_60s_minimum() -> Non
 
     assert ok is True
     assert not any("compute_prices" in s for s in session.selects)
-    amounts = [row for row in session.inserts if row[0] == "compute_usage_amounts"]
+    amounts = _estimate_rows(session)
     assert len(amounts) == 1
-    _, sql, params = amounts[0]
+    sql, rows = amounts[0]
     assert "ON CONFLICT (attempt_id) WHERE kind = 'estimate' DO NOTHING" in sql
-    expected = estimate(shape, Decimal(60), _price_rows(BASE_PRICES), LAUNCH_AT.date())
-    assert expected is not None
-    assert params["kind"] is AmountKind.ESTIMATE
-    assert params["account"] == "user:alice"
-    assert params["cents"] == expected.cents
-    assert params["booked_month"] == "2026-10"
+    assert rows[0]["kind"] is AmountKind.ESTIMATE
+    assert rows[0]["account"] == "user:alice"
+    # Pre-markup cost (not 127 c at 2x charge) and 60 s minimum (59 s would be 62 c).
+    assert rows[0]["cents"] == 63
+    assert rows[0]["booked_month"] == "2026-10"
+    assert rows[0]["price_ids"] is None
 
 
 async def test_record_close_never_started_and_cloudrun_exact_seconds() -> None:
     """0 s never_started stays 0 on Compute Engine; Cloud Run bills 59 s, not 60 s."""
-    ce_attempt = _attempt_orm(cost_rate=Decimal("1000"))
+    ce_attempt = _attempt_orm(cost_rate=Decimal("10000"))
     ce_session = _FakeSession(attempts={ce_attempt.attempt_key: ce_attempt})
     await record_close(
         ce_session,  # type: ignore[arg-type]
@@ -332,14 +310,11 @@ async def test_record_close_never_started_and_cloudrun_exact_seconds() -> None:
         ended_at=LAUNCH_AT + timedelta(seconds=10),
         outcome=AttemptOutcome.NEVER_STARTED,
     )
-    (_, _, ce_params) = [
-        row for row in ce_session.inserts if row[0] == "compute_usage_amounts"
-    ][0]
-    assert ce_params["cents"] == 0
-    assert ce_params["account"] == "platform:compute"
+    (_, ce_rows) = _estimate_rows(ce_session)[0]
+    assert ce_rows[0]["cents"] == 0
+    assert ce_rows[0]["account"] == "platform:compute"
 
-    # Rate 1000 µ$/s: 59 s = 5.9 cents -> 6 cents; 60 s would be 6.0 cents.
-    # Use 100 µ$/s * 59 s = 0.59 cents -> 1 cent vs 10000 µ$/s * 59 s = 59 cents vs 60.
+    # 10,000 µ$/s * 59 s = 59 cents on Cloud Run (a 60 s minimum would give 60 cents).
     cr_attempt = _attempt_orm(lane="cloudrun", cost_rate=Decimal("10000"))
     cr_session = _FakeSession(attempts={cr_attempt.attempt_key: cr_attempt})
     await record_close(
@@ -349,10 +324,8 @@ async def test_record_close_never_started_and_cloudrun_exact_seconds() -> None:
         ended_at=LAUNCH_AT + timedelta(seconds=59),
         outcome=AttemptOutcome.COMPLETED,
     )
-    (_, _, cr_params) = [
-        row for row in cr_session.inserts if row[0] == "compute_usage_amounts"
-    ][0]
-    assert cr_params["cents"] == 59
+    (_, cr_rows) = _estimate_rows(cr_session)[0]
+    assert cr_rows[0]["cents"] == 59
 
 
 async def test_record_close_skips_estimate_when_unpriced_or_already_closed() -> None:
@@ -366,9 +339,9 @@ async def test_record_close_skips_estimate_when_unpriced_or_already_closed() -> 
         ended_at=LAUNCH_AT + timedelta(seconds=120),
         outcome=AttemptOutcome.COMPLETED,
     )
-    assert not any(row[0] == "compute_usage_amounts" for row in session.inserts)
+    assert _estimate_rows(session) == []
 
-    priced = _attempt_orm(cost_rate=Decimal("1000"))
+    priced = _attempt_orm(cost_rate=Decimal("10000"))
     dup_session = _FakeSession(
         attempts={priced.attempt_key: priced}, closed_ids={priced.attempt_id}
     )
@@ -379,7 +352,7 @@ async def test_record_close_skips_estimate_when_unpriced_or_already_closed() -> 
         ended_at=LAUNCH_AT + timedelta(seconds=120),
         outcome=AttemptOutcome.COMPLETED,
     )
-    assert not any(row[0] == "compute_usage_amounts" for row in dup_session.inserts)
+    assert _estimate_rows(dup_session) == []
     assert not any("compute_month_closes" in s for s in dup_session.selects)
 
 
@@ -396,11 +369,9 @@ async def test_record_close_books_into_next_open_month_when_closed() -> None:
         ended_at=LAUNCH_AT + timedelta(seconds=120),
         outcome=AttemptOutcome.COMPLETED,
     )
-    (_, _, params) = [
-        row for row in session.inserts if row[0] == "compute_usage_amounts"
-    ][0]
-    assert params["booked_month"] == "2026-11"
-    assert params["cents"] == 120
+    (_, rows) = _estimate_rows(session)[0]
+    assert rows[0]["booked_month"] == "2026-11"
+    assert rows[0]["cents"] == 120
 
 
 async def test_write_estimates_prefers_stored_rate_and_backfills_legacy_attempts() -> (
@@ -419,12 +390,13 @@ async def test_write_estimates_prefers_stored_rate_and_backfills_legacy_attempts
     rated_session = _FakeSession(pending_rows=[(rated, rated_close)])
     assert await write_estimates(rated_session) == 1  # type: ignore[arg-type]
     assert not any("compute_prices" in s for s in rated_session.selects)
-    _, sql, rows = rated_session.bulk_inserts[0]
+    sql, rows = _estimate_rows(rated_session)[0]
     assert "ON CONFLICT (attempt_id) WHERE kind = 'estimate' DO NOTHING" in sql
     assert rows[0]["cents"] == 60  # 30 s on Compute Engine -> 60 s minimum
     assert rows[0]["price_ids"] is None
 
-    legacy = _attempt_orm(cost_rate=None)
+    # Legacy attempt (no stored rate) with L4 GPU: 10,560 µ$/s * 60 s min = 63 cents.
+    legacy = _attempt_orm(cost_rate=None, gpu_type="L4", gpu_count=1)
     legacy_close = ComputeUsageClose(
         attempt_id=legacy.attempt_id,
         running_at=LAUNCH_AT,
@@ -437,21 +409,10 @@ async def test_write_estimates_prefers_stored_rate_and_backfills_legacy_attempts
         prices=BASE_PRICES, pending_rows=[(legacy, legacy_close)]
     )
     assert await write_estimates(legacy_session) == 1  # type: ignore[arg-type]
-    _, _, legacy_rows = legacy_session.bulk_inserts[0]
-    expected = estimate(
-        AttemptShape(
-            lane="gcpbatch",
-            machine_type="n2-standard-4",
-            region="us-east1",
-            provisioning_model="STANDARD",
-            vcpus=Decimal(4),
-            memory_mib=16384,
-            boot_disk_gib=50,
-        ),
-        Decimal(60),
-        _price_rows(BASE_PRICES),
-        LAUNCH_AT.date(),
-    )
-    assert expected is not None
-    assert legacy_rows[0]["cents"] == expected.cents
-    assert legacy_rows[0]["price_ids"] == list(expected.price_ids)
+    _, legacy_rows = _estimate_rows(legacy_session)[0]
+    assert legacy_rows[0]["cents"] == 63
+    assert legacy_rows[0]["price_ids"] == [
+        BASE_PRICES[0].price_id,
+        BASE_PRICES[1].price_id,
+        BASE_PRICES[3].price_id,
+    ]
