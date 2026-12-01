@@ -2,7 +2,7 @@
 
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
 from uuid import UUID
 
 import pytest
@@ -19,6 +19,7 @@ from ge_api.services import (
     campaign_cells,
     campaign_comparison,
     campaign_follow_asks,
+    leaderboard_groups,
     score_projection,
 )
 from ge_api.services.campaign_comparison import (
@@ -27,6 +28,7 @@ from ge_api.services.campaign_comparison import (
     comparison_campaign_targets,
     drain_campaign_comparisons,
     mark_campaign_comparisons,
+    seed_campaign_comparisons,
 )
 from ge_api.services.effective_effort import record_observed_efforts
 from ge_core.ports.identity import Principal, Role
@@ -128,7 +130,7 @@ async def test_failed_follow_leaves_pool_discovery_to_its_durable_ask(monkeypatc
     session.begin_nested = Mock(return_value=AsyncMock())
     monkeypatch.setattr(
         campaign_cells,
-        "follow_jobs",
+        "_read_follow_candidates",
         AsyncMock(side_effect=RuntimeError("follow discovery failed")),
     )
     assert not await campaign_cells.follow_queued_jobs(
@@ -141,6 +143,88 @@ async def test_failed_follow_leaves_pool_discovery_to_its_durable_ask(monkeypatc
     assert ask.params["job_ids"] == [job_id]
     assert ask.params["family_orgs"] == ["org"]
     assert ask.params["family_names"] == ["task"]
+
+
+async def test_score_follow_marks_only_the_discovered_comparison():
+    """A projected score carries its comparison target through an ordinary follow."""
+    row = MagicMock(kind="comparison")
+    row.__getitem__.return_value = SimpleNamespace(campaign_id=CAMPAIGN_ID)
+    session = AsyncMock()
+    session.begin_nested = Mock(return_value=AsyncMock())
+    candidates = Mock()
+    candidates.all.return_value = [row]
+    session.execute.side_effect = [candidates, None]
+
+    assert not await campaign_cells.follow_queued_jobs(session, {UUID(int=2)})
+
+    assert session.execute.await_count == 2
+    mark = (
+        session.execute.await_args_list[1].args[0].compile(dialect=postgresql.dialect())
+    )
+    assert "pending =" in str(mark)
+    assert [CAMPAIGN_ID] in mark.params.values()
+
+
+async def test_known_comparison_is_cleared_when_a_later_follow_fails(monkeypatch):
+    """A failed tile follow keeps its ask and still withdraws known comparisons."""
+    campaign = SimpleNamespace(campaign_id=CAMPAIGN_ID)
+    scored = MagicMock(kind="comparison")
+    tile = MagicMock(kind="ordinary", tile_id=UUID(int=3))
+    scored.__getitem__.return_value = tile.__getitem__.return_value = campaign
+    candidates = Mock()
+    candidates.all.return_value = [scored, tile]
+    session = AsyncMock()
+    session.begin_nested = Mock(return_value=AsyncMock())
+    session.execute.side_effect = [candidates, None, None]
+    monkeypatch.setattr(
+        campaign_cells, "hold_campaigns", AsyncMock(side_effect=RuntimeError("lock"))
+    )
+
+    assert not await campaign_cells.follow_queued_jobs(
+        session, {UUID(int=2)}, families={("org", "task")}, withdrawing=True
+    )
+
+    assert session.execute.await_count == 3
+    assert "INSERT INTO campaign_follow_asks" in str(
+        session.execute.await_args_list[1].args[0]
+    )
+    mark = (
+        session.execute.await_args_list[2].args[0].compile(dialect=postgresql.dialect())
+    )
+    assert "CASE WHEN true THEN NULL" in str(mark)
+    assert [CAMPAIGN_ID] in mark.params.values()
+
+
+async def test_seed_queues_only_readable_missing_comparisons():
+    """Starting again leaves any saved generation alone."""
+    session = AsyncMock()
+    sessions = Mock()
+    sessions.begin.return_value = AsyncMock()
+    sessions.begin.return_value.__aenter__.return_value = session
+
+    await seed_campaign_comparisons(sessions)
+
+    session.execute.assert_awaited_once()
+    statement = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    sql = str(statement)
+    assert "SELECT DISTINCT campaign_keys.campaign_id" in sql
+    assert "WHERE NOT (EXISTS" in sql
+    assert "campaign_comparisons.campaign_id = campaign_keys.campaign_id" in sql
+    assert "ON CONFLICT (campaign_id) DO NOTHING" in sql
+
+
+async def test_effort_ask_marks_its_digests_and_is_acknowledged(monkeypatch):
+    """The worker processes a label-only ask without following campaign cells."""
+    ask = SimpleNamespace(comparison_configs=["configured-effort"])
+    session = AsyncMock()
+    session.execute.return_value.one_or_none = Mock(return_value=(ask, []))
+    mark = AsyncMock()
+    monkeypatch.setattr(campaign_follow_asks, "mark_campaign_comparisons", mark)
+
+    assert await campaign_follow_asks.finish_ask(session, 1) == []
+
+    mark.assert_awaited_once_with(session, configs=ask.comparison_configs)
+    session.delete.assert_awaited_once_with(ask)
 
 
 async def test_failed_build_retains_its_request_and_other_generations_still_store(
@@ -177,8 +261,12 @@ async def test_failed_build_retains_its_request_and_other_generations_still_stor
     assert update.params["payload"] == {"rows": [], "outside_trials": 2}
 
 
-async def test_community_build_uses_shared_groups_and_keeps_the_newest_grade():
+async def test_community_build_uses_shared_groups_and_keeps_the_newest_grade(
+    monkeypatch,
+):
     """Keep the newest shared grade and count outside trials of the campaign setup."""
+    shared_access = Mock(wraps=leaderboard_groups.shared_group)
+    monkeypatch.setattr(leaderboard_groups, "shared_group", shared_access)
     session = AsyncMock()
     session.scalar.return_value = SimpleNamespace(
         campaign_id=CAMPAIGN_ID,
@@ -211,6 +299,7 @@ async def test_community_build_uses_shared_groups_and_keeps_the_newest_grade():
     assert [(row.config_digest, row.task_means) for row in comparison.rows] == [
         ("other", {1: 0.8})
     ]
+    assert {call.args[0] for call in shared_access.call_args_list} == {None}
     pool = (
         session.execute.await_args_list[1].args[0].compile(dialect=postgresql.dialect())
     )

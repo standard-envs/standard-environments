@@ -27,8 +27,7 @@ from ge_api.db.tables import (
     TrialOutcome,
 )
 from ge_api.schemas import CampaignComparisonRead, CampaignComparisonRow
-from ge_api.services.campaign_cells import carried_tile
-from ge_api.services.campaigns import CampaignNotFound, CampaignSource
+from ge_api.services.campaign_source import CampaignNotFound, CampaignSource
 from ge_api.services.dataset_leaderboard import community_scope, eligible_round_trials
 from ge_api.services.effective_effort import (
     effective_effort,
@@ -41,7 +40,7 @@ from ge_api.services.run_group_membership import (
     group_job_membership,
 )
 from ge_api.services.run_visibility import pinned_version_of
-from ge_api.services.visibility import campaign_readable
+from ge_api.services.visibility import campaign_readable, carried_tile
 from ge_api.services.worker_wakes import LIVE_CHANNEL
 
 logger = logging.getLogger(__name__)
@@ -51,7 +50,7 @@ CAMPAIGN_COMPARISON_SUBJECT = "queue:campaign-comparisons"
 async def read_campaign_comparison(
     session: AsyncSession, campaign_id: UUID
 ) -> CampaignComparisonRead | None:
-    """Read the saved comparison or distinguish a pending build from a refusal."""
+    """Read the saved comparison, with Building for an absent payload."""
     row = (
         await session.execute(
             sa.select(CampaignComparison.payload)
@@ -327,6 +326,7 @@ async def seed_campaign_comparisons(
     sessions: async_sessionmaker[AsyncSession],
 ) -> None:
     """At worker start, queue readable campaigns created before this code deployed."""
+    # Campaign starts, task-family projection, and republication mark later grants.
     missing = ~sa.exists().where(
         CampaignComparison.campaign_id == CampaignKey.campaign_id
     )

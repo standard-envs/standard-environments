@@ -9,7 +9,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from itertools import groupby
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -41,6 +41,9 @@ from ge_api.services.lock_order import LockOrderError, lock_campaigns, note_key_
 from ge_api.services.run_group_settlement import awaiting_automatic_retry
 from ge_api.services.visibility import carried_tile, carried_trial_clause
 from ge_core.ports.runner import RunStatus
+
+if TYPE_CHECKING:
+    from ge_api.services.campaigns import FollowScoreCandidates
 
 logger = logging.getLogger(__name__)
 
@@ -808,6 +811,14 @@ async def _lock_follow_tiles(
     return moved, remaining
 
 
+@dataclass(frozen=True, slots=True)
+class FollowedCampaigns:
+    """Campaigns to recount and comparison targets discovered while following."""
+
+    campaigns: set[UUID]
+    comparison_campaigns: set[UUID]
+
+
 async def follow_jobs(
     session: AsyncSession,
     job_ids: Collection[UUID],
@@ -816,12 +827,32 @@ async def follow_jobs(
     *,
     withdrawing: bool = False,
     unfenced_return: sa.ColumnElement[bool] | None = None,
-    comparison_campaigns: set[UUID] | None = None,
-) -> set[UUID]:
+) -> FollowedCampaigns:
     """Recompute the cells these jobs or task families touch, locking campaigns before
     tiles; *extra* campaigns take FOR UPDATE, others FOR KEY SHARE until recount."""
+    found = await _read_follow_candidates(
+        session,
+        job_ids,
+        families,
+        withdrawing=withdrawing,
+        unfenced_return=unfenced_return,
+    )
+    return await _apply_follow_candidates(
+        session, found, uuid_array(job_ids), extra, withdrawing=withdrawing
+    )
+
+
+async def _read_follow_candidates(
+    session: AsyncSession,
+    job_ids: Collection[UUID],
+    families: Collection[tuple[str, str]] = (),
+    *,
+    withdrawing: bool = False,
+    unfenced_return: sa.ColumnElement[bool] | None = None,
+) -> FollowScoreCandidates:
+    """Read tile work and comparison targets in a single snapshot."""
     # campaigns uses this module for recount and the returned-tile precedence read.
-    from ge_api.services.campaigns import adopt_follow_tiles, follow_score_candidates
+    from ge_api.services.campaigns import follow_score_candidates
 
     jobs = uuid_array(job_ids)
     # A carry whose own job or family changed without a new grade stops counting here.
@@ -922,15 +953,29 @@ async def follow_jobs(
             Campaign.status.in_(LIVE_STATUSES),
         ),
     ).subquery()
-    ordinary, candidates, setup_campaigns = await follow_score_candidates(
+    return await follow_score_candidates(
         session,
         touched,
         setup_carries,
         jobs,
         families,
         unfenced_return=unfenced_return,
-        comparison_campaigns=comparison_campaigns,
     )
+
+
+async def _apply_follow_candidates(
+    session: AsyncSession,
+    found: FollowScoreCandidates,
+    jobs: Any,
+    extra: Collection[UUID],
+    *,
+    withdrawing: bool,
+) -> FollowedCampaigns:
+    """Apply discovered follow work under campaign-before-tile lock order."""
+    from ge_api.services.campaigns import adopt_follow_tiles
+
+    ordinary, candidates = found.ordinary, found.outside
+    setup_campaigns = found.setup_campaigns
     if not (ordinary or candidates):
         if extra:
             await lock_campaigns(
@@ -938,7 +983,7 @@ async def follow_jobs(
                 (setup_campaigns if withdrawing else set()) | set(extra),
                 ending=True,
             )
-        return setup_campaigns
+        return FollowedCampaigns(setup_campaigns, found.comparison_campaigns)
     touched_campaigns = {campaign_id for campaign_id, _ in ordinary | candidates.keys()}
     if withdrawing:
         touched_campaigns |= setup_campaigns
@@ -954,9 +999,8 @@ async def follow_jobs(
     moved, outside = await _lock_follow_tiles(session, ordinary, candidates)
     moved |= setup_campaigns
     if not ordinary:
-        return moved | (
-            await adopt_follow_tiles(session, outside) if outside else set()
-        )
+        moved |= await adopt_follow_tiles(session, outside) if outside else set()
+        return FollowedCampaigns(moved, found.comparison_campaigns)
     tiles = _tile_keys(ordinary)
     in_order = (CampaignTask.campaign_id, CampaignTask.ordinal)
     held, graded = aliased(TrialOutcome), aliased(TrialOutcome)
@@ -1036,7 +1080,7 @@ async def follow_jobs(
         moved |= await adopt_follow_tiles(
             session, outside, refused_grades=refused_grades
         )
-    return moved
+    return FollowedCampaigns(moved, found.comparison_campaigns)
 
 
 def carried_grade_counts(row: Any) -> bool:
@@ -1336,14 +1380,14 @@ async def follow_queued_jobs(
     try:
         if job_ids or families:
             async with session.begin_nested():
-                campaigns = await follow_jobs(
-                    session,
-                    job_ids,
-                    extra,
-                    families,
-                    withdrawing=withdrawing,
-                    comparison_campaigns=comparison_campaigns,
+                found = await _read_follow_candidates(
+                    session, job_ids, families, withdrawing=withdrawing
                 )
+                comparison_campaigns = found.comparison_campaigns
+                followed = await _apply_follow_candidates(
+                    session, found, uuid_array(job_ids), extra, withdrawing=withdrawing
+                )
+                campaigns = followed.campaigns
         if campaigns or extra:
             async with session.begin_nested():
                 # An *extra* campaign upgraded from a weaker lock later would deadlock
@@ -1370,6 +1414,7 @@ async def follow_queued_jobs(
             type(exc).__name__,
             asked,
         )
+        # Discovery failures leave targets to replay; known comparisons mark below.
         # Written outside the savepoints, so a failed insert fails the score's commit.
         if asked:
             await session.execute(

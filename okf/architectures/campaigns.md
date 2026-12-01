@@ -13,6 +13,7 @@ sources:
 depends_on: []
 covers:
   - "services/api/src/ge_api/services/campaigns.py"
+  - "services/api/src/ge_api/services/campaign_source.py"
   - "services/api/src/ge_api/services/campaign_cells.py"
   - "services/api/src/ge_api/services/campaign_reconcile.py"
   - "services/api/src/ge_api/services/campaign_expiry.py"
@@ -170,8 +171,10 @@ Campaign starts and projected evidence mark the comparisons they affect in the i
 commit. A pin change queues its campaign in the same commit. The follow worker recounts
 before marking its comparison, keeping campaign locks before comparison locks. The
 campaign follow query finds comparison ids, so a job with no campaign work still pays one
-read. If that query fails, the durable follow ask discovers its targets on replay. A
-join, expiry, or repair that carries an outside trial
+read. If that query fails, the durable follow ask discovers its targets on replay. A later
+tile write failure keeps the already discovered comparison ids available for invalidation.
+Task visibility and review state changes mark campaigns through the affected task family.
+A join, expiry, or repair that carries an outside trial
 marks its comparison after recounting the campaign. Republishing marks the benchmark's
 historical campaigns by benchmark id, even if their pinned tasks differ from its members.
 New observed reasoning levels queue the digest. The follow worker marks saved comparisons
@@ -181,8 +184,9 @@ The campaign follow worker runs separate follow and comparison queues under one 
 Comparison marks send `queue:campaign-comparisons`; builds use the existing forced custom
 plan after commit, while follow and publication asks keep running. Each queue drains at
 startup and reconnect, waits for its own event when idle, and retries failures with its own
-backoff. A build is discarded if another mark arrived while it ran. Withdrawal and
-republication marks clear the saved payload in the same transaction. A failed build stays pending.
+backoff. A build is discarded if another mark arrived while it ran. An additive score keeps
+the last saved payload until the next build succeeds. Withdrawal and republication marks
+clear the saved payload in the same transaction. A failed build stays pending.
 At startup the comparison queue marks readable campaigns missing their first snapshot.
 
 A Community campaign's standings use the groups and evidence every signed-in reader
@@ -198,7 +202,8 @@ signed-in reader. This applies to Community campaigns in every status and on eve
 unreadable campaigns. The GET keeps its existing admission slots. Zero publishes the
 same payload through the campaign's stored key.
 Standings show Building until the first result arrives, then rank the live tiles with
-`campaignStanding`. When Zero disconnects during Building, REST reads the stored snapshot.
+`campaignStanding`. An empty comparison in a connected Zero view updates when the snapshot
+replicates. When Zero disconnects during Building, REST reads the stored snapshot.
 When REST still shows Building, Refresh is available for campaigns of any status.
 Neither read runs the aggregate or asks the worker to build.
 

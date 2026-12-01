@@ -124,3 +124,10 @@
   status: pass
   method: "Read the comparison and board passages against the eligible-evidence target query and Refresh behavior when REST says Building."
   details: "Effort labels target eligible evidence pools; a REST comparison in Building can be refreshed in any campaign status."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T07:46:00.834038Z"
+  kind: reread
+  status: pass
+  method: "Read campaign source selection, score following, task visibility projection, worker replay, REST payload selection, and connected Zero comparison behavior against the edited note."
+  details: "Follow queries return comparison targets explicitly and retain discovered targets on later write failures. Additive scores keep the saved payload through rebuild; withdrawals clear it."

@@ -258,8 +258,11 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("campaign standings", () => {
-  it("shows Building until Zero supplies the comparison then ranks without REST", async () => {
-    zero.comparison = [{ payload: null }];
+  it.each([
+    { state: "no comparison row", rows: [] },
+    { state: "a row with no payload", rows: [{ payload: null }] },
+  ])("shows Building from $state and ranks when Zero supplies the payload", async ({ rows }) => {
+    zero.comparison = rows;
     const { rerender, client } = renderBoard(campaign(), [finished(0, 1)]);
     expect(await screen.findByText("Building")).toBeInTheDocument();
     expect(screen.queryByRole("table", { name: "Ranked run groups" })).toBeNull();

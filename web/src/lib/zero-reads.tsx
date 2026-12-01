@@ -485,6 +485,7 @@ export function useZeroCampaignCards(campaignIds: readonly string[], enabled: bo
 
 /** The shared standings snapshot, whose payload is null until it is built. */
 type ZeroCampaignComparison = { payload: unknown };
+/** Open the live view of a campaign's stored comparison. */
 const openCampaignComparison = (zero: Zero<Schema>, campaignId: string) =>
   zero.materialize(queries.campaigns.comparison({ campaignId }), { ttl: 60 }) as FileView;
 /** Pick only what the standings use. */

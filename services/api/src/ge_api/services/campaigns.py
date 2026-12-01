@@ -64,6 +64,13 @@ from ge_api.services.campaign_cells import (
     recount_campaigns,
     returned_finished_tiles,
 )
+from ge_api.services.campaign_comparison import comparison_campaign_targets
+from ge_api.services.campaign_source import (
+    CampaignNotFound as CampaignNotFound,
+)
+from ge_api.services.campaign_source import (
+    CampaignSource as CampaignSource,
+)
 from ge_api.services.credentials import read_credential
 from ge_api.services.dataset_leaderboard import contributor_label
 from ge_api.services.evaluation_config import (
@@ -85,7 +92,6 @@ from ge_api.services.lock_order import (
 from ge_api.services.run_groups import (
     ExecutionSnapshot,
     RunGroupForbidden,
-    RunGroupNotFound,
     RunGroupRefused,
     execution_snapshot,
     request_group_cancel,
@@ -135,10 +141,6 @@ class _LateReturnedScoreRefused(CampaignRefused):
     """A returned tile's own campaign score landed before this join bound its group."""
 
 
-class CampaignNotFound(RunGroupNotFound):
-    """No such campaign or benchmark."""
-
-
 class CampaignDuplicate(Exception):
     """A live campaign already holds this setup: it, and what the pick changes."""
 
@@ -147,49 +149,6 @@ class CampaignDuplicate(Exception):
         super().__init__("a campaign already holds this model and version")
         self.campaign_id = campaign_id
         self.differences = differences
-
-
-@dataclass(frozen=True, slots=True)
-class CampaignSource:
-    """A campaign's benchmark: a dataset, whose members never change, or a published
-    custom one, whose members it copies at start so a later edit cannot change them."""
-
-    dataset_id: UUID | None = None
-    custom_benchmark_id: UUID | None = None
-
-    @classmethod
-    def of(cls, row: Campaign | CampaignStartRequest) -> CampaignSource:
-        """The source a stored campaign or a start request names."""
-        return cls(row.dataset_id, row.custom_benchmark_id)
-
-    def matches(self) -> sa.ColumnElement[bool]:
-        """Campaigns on this same benchmark."""
-        if self.custom_benchmark_id is not None:
-            return Campaign.custom_benchmark_id == self.custom_benchmark_id
-        return Campaign.dataset_id == self.dataset_id
-
-    def members(self, campaign_id: UUID) -> sa.Subquery:
-        """The tasks a campaign runs, in order: `task_id`, `ordinal` and `task_name`."""
-        if self.custom_benchmark_id is None:
-            listed = sa.select(
-                CanonicalDatasetTask.task_id,
-                CanonicalDatasetTask.ordinal,
-                CanonicalDatasetTask.harbor_name.label("task_name"),
-            ).where(CanonicalDatasetTask.dataset_id == self.dataset_id)
-            return listed.subquery("members")
-        pinned = aliased(CampaignTask, name="pinned")
-        return (
-            sa.select(pinned.task_id, pinned.ordinal, pinned.task_name)
-            .where(pinned.campaign_id == campaign_id)
-            .subquery("members")
-        )
-
-    def launch_fields(self) -> dict[str, UUID | None]:
-        """The task source of each run group a join launches."""
-        return {
-            "dataset_id": self.dataset_id,
-            "custom_benchmark_id": self.custom_benchmark_id,
-        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -1572,6 +1531,16 @@ def _pick_outside_scores(
     return found
 
 
+@dataclass(frozen=True, slots=True)
+class FollowScoreCandidates:
+    """Tile follow keys and comparison targets found in their shared snapshot."""
+
+    ordinary: set[tuple[UUID, UUID]]
+    outside: dict[tuple[UUID, UUID], int | None]
+    setup_campaigns: set[UUID]
+    comparison_campaigns: set[UUID]
+
+
 async def follow_score_candidates(
     session: AsyncSession,
     touched: sa.Subquery,
@@ -1580,9 +1549,8 @@ async def follow_score_candidates(
     families: Collection[tuple[str, str]],
     *,
     unfenced_return: sa.ColumnElement[bool] | None = None,
-    comparison_campaigns: set[UUID] | None = None,
-) -> tuple[set[tuple[UUID, UUID]], dict[tuple[UUID, UUID], int | None], set[UUID]]:
-    """Read follow keys and include affected comparison ids when requested."""
+) -> FollowScoreCandidates:
+    """Read follow keys and affected comparison ids in one statement."""
     score_rows = sa.union_all(
         *_outside_score_reads(_event_score_tiles(jobs, families))
     ).subquery()
@@ -1611,17 +1579,10 @@ async def follow_score_candidates(
             sa.literal("ordinary"),
         ),
         setup_carries.add_columns(*no_score, sa.literal("setup")),
+        comparison_campaign_targets(
+            JobSubmission.job_id == sa.any_(jobs), families
+        ).add_columns(sa.cast(sa.null(), sa.Uuid), *no_score, sa.literal("comparison")),
     ]
-    if comparison_campaigns is not None:
-        from ge_api.services.campaign_comparison import comparison_campaign_targets
-
-        arms.append(
-            comparison_campaign_targets(
-                JobSubmission.job_id == sa.any_(jobs), families
-            ).add_columns(
-                sa.cast(sa.null(), sa.Uuid), *no_score, sa.literal("comparison")
-            )
-        )
     merged = sa.union_all(*arms).subquery()
     fields: tuple[sa.ColumnElement[Any] | type[Campaign], ...] = (
         Campaign,
@@ -1658,10 +1619,9 @@ async def follow_score_candidates(
         (row[0].campaign_id, row.tile_id) for row in rows if row.kind == "ordinary"
     }
     setup_campaigns = {row[0].campaign_id for row in rows if row.kind == "setup"}
-    if comparison_campaigns is not None:
-        comparison_campaigns.update(
-            row[0].campaign_id for row in rows if row.kind == "comparison"
-        )
+    comparison_campaigns = {
+        row[0].campaign_id for row in rows if row.kind == "comparison"
+    }
     scores = [row for row in rows if row.kind == "outside"]
     ordinals = {(row[0].campaign_id, row.tile_id): row.tile_ordinal for row in scores}
     winners = _pick_outside_scores([row[: 2 + len(detail)] for row in scores])
@@ -1670,7 +1630,9 @@ async def follow_score_candidates(
         for campaign_id, (_, picked) in winners.items()
         for tile_id in picked
     }
-    return ordinary, outside, setup_campaigns
+    return FollowScoreCandidates(
+        ordinary, outside, setup_campaigns, comparison_campaigns
+    )
 
 
 def _follow_open_tiles(pairs: Collection[tuple[UUID, UUID]]) -> sa.Subquery:

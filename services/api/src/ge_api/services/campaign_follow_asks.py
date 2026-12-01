@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import logging
 from typing import Any
-from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -22,7 +21,11 @@ from ge_api.db.tables import (
     TrialOutcome,
 )
 from ge_api.services.ask_consumer import AskQueue, serve_asks
-from ge_api.services.campaign_cells import follow_jobs, recount_campaigns
+from ge_api.services.campaign_cells import (
+    FollowedCampaigns,
+    follow_jobs,
+    recount_campaigns,
+)
 from ge_api.services.campaign_comparison import (
     CAMPAIGN_COMPARISON_SUBJECT,
     drain_campaign_comparisons,
@@ -166,8 +169,7 @@ async def finish_ask(session: AsyncSession, ask_id: int) -> list[int]:
     # Review finding shown invalid: no *extra* is kept. It locks FOR UPDATE only for its
     # caller's later lock in that same transaction (`custom_benchmarks`), and this
     # transaction has no such caller; its recount then takes the drain's own order.
-    comparison_campaigns: set[UUID] = set()
-    moved = (
+    followed = (
         await follow_jobs(
             session,
             ask.job_ids,
@@ -177,17 +179,16 @@ async def finish_ask(session: AsyncSession, ask_id: int) -> list[int]:
             # *extra*, `withdrawing` uses the same key-share-then-recount lock order.
             withdrawing=bool(families),
             unfenced_return=unfenced_return,
-            comparison_campaigns=comparison_campaigns,
         )
         if ask.job_ids or families
-        else set()
+        else FollowedCampaigns(set(), set())
     )
-    campaigns = moved | set(ask.campaign_ids)
+    campaigns = followed.campaigns | set(ask.campaign_ids)
     if campaigns:
         await recount_campaigns(session, campaigns, ask_for_publish=False)
     await mark_campaign_comparisons(
         session,
-        campaigns=campaigns | comparison_campaigns,
+        campaigns=campaigns | followed.comparison_campaigns,
         jobs=ask.job_ids,
         withdrawing=bool(families),
     )
