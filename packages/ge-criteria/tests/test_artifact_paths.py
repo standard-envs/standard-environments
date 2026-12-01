@@ -114,6 +114,26 @@ def test_a_dot_dot_path_out_of_the_workspace_fails(family, agent, tmp_path, work
     assert check(f"../elsewhere/{name}")(agent) is False
 
 
+def test_an_absolute_path_out_of_the_workspace_fails(
+    family, agent, tmp_path, workspace
+):
+    """An absolute path to a regular file outside the workspace is refused too."""
+    name, check = family
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    shutil.copy(workspace / name, elsewhere / name)
+
+    assert check(str(elsewhere / name))(agent) is False
+
+
+def test_an_absolute_path_inside_the_workspace_passes(family, agent, workspace):
+    """An absolute path that lands inside the workspace is still the agent's output."""
+    name, check = family
+    shutil.copy(workspace / name, agent / name)
+
+    assert check(str(agent / name))(agent) is True
+
+
 def test_a_linked_directory_into_the_reference_fails(family, agent, reference):
     """A linked parent directory cannot smuggle the reference in by name."""
     name, check = family

@@ -19,7 +19,7 @@ def is_reference_path(path: Path) -> bool:
 
 
 def allowed_root(path: Path, workspace: Path) -> Path:
-    """The folder *path* must stay inside: the workspace, else the path's own folder."""
+    """Judge evidence's root: the workspace, else the path's own folder."""
     workspace = workspace.absolute()
     lexical = path.absolute()
     if lexical.is_relative_to(workspace):
@@ -44,7 +44,8 @@ def refusal(path: Path, root: Path) -> str | None:
 
 def artifact_refusal(path: Path, workspace: Path) -> str | None:
     """Why *path* is not a usable agent artifact in *workspace*, or ``None``."""
-    reason = refusal(path, allowed_root(path, workspace))
+    # Unlike judge evidence, an artifact never gets its own folder as the root.
+    reason = refusal(path, workspace.resolve(strict=False))
     if reason is not None:
         return reason
     # Hard links are not refused, as for judge evidence: STA-82 names four checks.
