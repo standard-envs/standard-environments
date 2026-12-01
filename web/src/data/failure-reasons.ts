@@ -91,10 +91,9 @@ export function referenceFailureMeaning(
   return graderLines.some((line) =>
     REFERENCE_FAILURE_MARKS.some((mark) => {
       const at = line.indexOf(mark);
-      return (
-        at >= 0 &&
-        !NEGATED_REFERENCE.test(line.slice(Math.max(0, at - 40), at))
-      );
+      const before = line.slice(Math.max(0, at - 40), at);
+      const clause = before.split(/[;:]|because|\.(?:\s|$)/).pop() ?? "";
+      return at >= 0 && !NEGATED_REFERENCE.test(clause);
     }),
   )
     ? REFERENCE_FAILURE_MEANING

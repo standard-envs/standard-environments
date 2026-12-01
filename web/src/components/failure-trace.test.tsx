@@ -23,6 +23,7 @@ beforeEach(() => {
 const TRIAL = "589eafc6-6cfd-4a09-9be4-0d2a4e0c2f11";
 const TRIAL_FOLDER = "sha256-1ba43482fd460a649cb67fb94__k8htxN3";
 
+/** The grader log downloads from the failed trial's own run folder. */
 it("downloads the grader's stored stdout from the failed trial's run folder", async () => {
   const file = {
     filename: "verifier-test-stdout.txt",
@@ -56,7 +57,9 @@ it("downloads the grader's stored stdout from the failed trial's run folder", as
   expect(saveBlob).toHaveBeenCalledWith(file.filename, file.blob);
 });
 
-it("falls back to the failed step's verifier log folder", async () => {
+/** A step-named message still reads the trial's own verifier log, not a guessed step. */
+/** A step-named message still reads the trial root log, never a guessed step. */
+it("uses the trial verifier log when the message names a step", async () => {
   const file = {
     filename: "verifier-test-stdout.txt",
     blob: new Blob(["step refused"]),
@@ -66,7 +69,7 @@ it("falls back to the failed step's verifier log folder", async () => {
   } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
   vi.mocked(trialStream.fetchTrialFileDownload).mockImplementation(
     async (_trialId, path) => {
-      if (path.includes("/steps/tests:unit/")) return file;
+      if (path.includes("/verifier/test-stdout.txt")) return file;
       throw new Error("404");
     },
   );
@@ -88,12 +91,13 @@ it("falls back to the failed step's verifier log folder", async () => {
   await waitFor(() =>
     expect(trialStream.fetchTrialFileDownload).toHaveBeenLastCalledWith(
       TRIAL,
-      `${TRIAL_FOLDER}/steps/tests:unit/verifier/test-stdout.txt`,
+      `${TRIAL_FOLDER}/verifier/test-stdout.txt`,
     ),
   );
   expect(saveBlob).toHaveBeenCalledWith(file.filename, file.blob);
 });
 
+/** A grader exception keeps its retained verifier log available. */
 /** A grader exception keeps its retained verifier log available. */
 it("offers the verifier log for any grader failure with a linked trial", () => {
   render(
@@ -113,6 +117,7 @@ it("offers the verifier log for any grader failure with a linked trial", () => {
 });
 
 /** An agent failure never offers the verifier log, even with a linked trial. */
+/** An agent failure never offers the verifier log, even with a linked trial. */
 it("withholds the verifier log from an agent failure", () => {
   render(
     <FailureTrace
@@ -130,6 +135,7 @@ it("withholds the verifier log from an agent failure", () => {
   ).toBeNull();
 });
 
+/** Only a grading-stage refusal claims the reference solution is defective. */
 it("reads a reference refusal as a task defect only at the grader stage", () => {
   const { rerender } = render(
     <FailureTrace
@@ -157,6 +163,7 @@ it("reads a reference refusal as a task defect only at the grader stage", () => 
   expect(screen.getByText("The model provider rate-limited the run.")).toBeVisible();
 });
 
+/** A viewer without the run folder gets no download control. */
 it("offers no verifier log to a viewer without the run folder", () => {
   vi.mocked(client.fetchApiTrial).mockClear();
   render(
@@ -176,6 +183,7 @@ it("offers no verifier log to a viewer without the run folder", () => {
   expect(client.fetchApiTrial).not.toHaveBeenCalled();
 });
 
+/** A stage-and-reason failure keeps its meaning without stored text. */
 it("still explains a failed execution that stored no error text", () => {
   render(
     <FailureTrace

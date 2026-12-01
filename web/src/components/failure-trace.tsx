@@ -60,15 +60,16 @@ export function FailureTrace({
           <Download
             label="Download verifier log"
             fetchFile={async () => {
+              /** Read the failed trial's own verifier log; no step is guessed. */
               // The run folder is job-relative: the trial's own directory prefixes it.
-              // A step-scoped failure keeps its log under `steps/<step>/verifier/`.
+              // Step scope is not inferred from free text; the trial's log is the one
+              // this trace can name without guessing a folder.
               const trial = await fetchApiTrial(trialId, devUserId);
               if (!trial.trial_name) throw new Error("no trial folder");
-              const step = /^step (.+?):\s/.exec(message ?? "")?.[1];
-              const path = step
-                ? `${trial.trial_name}/steps/${step}/verifier/test-stdout.txt`
-                : `${trial.trial_name}/verifier/test-stdout.txt`;
-              return fetchTrialFileDownload(trialId, path);
+              return fetchTrialFileDownload(
+                trialId,
+                `${trial.trial_name}/verifier/test-stdout.txt`,
+              );
             }}
           />
         </div>

@@ -41,6 +41,7 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_api.db.tables.jobs import REPLACE_GRADING
+from ge_api.services import run_groups
 from ge_api.services.jobs import may_grade
 from ge_api.services.run_group_visibility import (
     group_trial_data_readable_to,
@@ -54,7 +55,6 @@ from ge_api.services.run_groups import (
 )
 from ge_api.services.visibility import trial_visible_to
 from ge_api.testing import as_user, drain_group_asks
-from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY
 from ge_core.models.market import CredentialSource
 from ge_core.models.task import TaskVisibility
 from ge_core.models.trial import RewardStatus
@@ -459,7 +459,7 @@ async def test_visitor_trial_read_requires_a_public_task(session, users) -> None
 
 
 async def test_withheld_group_redacts_execution_state_and_progress(
-    client, session, users
+    client, session, users, monkeypatch
 ) -> None:
     """A hidden trial also hides child status, VM phase, progress and elapsed time."""
     group_id, job, _task, trials = await _group_with_voids(
@@ -505,21 +505,13 @@ async def test_withheld_group_redacts_execution_state_and_progress(
 
     # STA-67: a failed child's trace fields are trial-derived, so a withheld read
     # blanks them with the error they describe.
-    task = await session.get(Task, job.task_id)
-    assert task is not None
-    trial = Trial(
-        trial_id=uuid4(),
-        job_id=job.job_id,
-        trial_name="trial-failed",
-        task_id=task.task_id,
-        task_name=task.name,
-        agent_name="nop",
-        submitted_by=USER,
-        credential_source=CredentialSource.UNKNOWN,
-        harbor_payload={ATTEMPT_FAILURE_KEY: {"message": "grader refused to score"}},
-    )
-    session.add(trial)
-    await session.flush()
+    trial_id = uuid4()
+
+    async def matched(_session, _failures):
+        """Name the failed trial without building a trial row."""
+        return {job.job_id: trial_id}
+
+    monkeypatch.setattr(run_groups, "failure_trials", matched)
     job.status = RunStatus.FAILED
     job.terminal_status = RunStatus.FAILED
     job.last_error = "grader refused to score"
@@ -532,7 +524,7 @@ async def test_withheld_group_redacts_execution_state_and_progress(
     assert failed.children[0].error == "grader refused to score"
     assert failed.children[0].failure_stage == "grader"
     assert failed.children[0].failure_reason == "verifier_not_scored"
-    assert failed.children[0].failure_trial_id == trial.trial_id
+    assert failed.children[0].failure_trial_id == trial_id
     await session.flush()
     [withheld] = await _run_group_reads(session, (group,))
     assert withheld.root_error is None
@@ -1016,7 +1008,6 @@ async def test_admin_read_withholds_when_regrade_purged_or_superseded_mid_read(
     from ge_api.testing import local_trial_dir, ship_local_run, write_bundle
     from ge_core.adapters.noop_meter import NoopCostMeter
     from ge_core.config import MeterSettings
-    from ge_core.models.market import CredentialSource
 
     owner = Principal(user_id=USER, role=Role.CONTRIBUTOR)
     admin = Principal(user_id=ADMIN, role=Role.ADMIN)
