@@ -1750,7 +1750,7 @@ export async function fetchTaskRuns(
   const taskIds = new Set([taskId, ...wire.items.map((trial) => trial.task_id)]);
   const digests = new Set([taskDigest, ...wire.items.map((trial) => trial.task_digest)]);
   // Task ids and digests never collide, so one map gives a corpus run its version by either. A run no row names
-  // has no known version and no chip (review finding declined, PR 3053 r6): the web Task.version is a label string.
+  // has no known version and no chip (review finding declined, PR 3053 r6): a returned fork's family version is not its own.
   const versions = new Map<string, number | null>();
   for (const trial of wire.items) {
     for (const key of [trial.task_id, trial.task_digest]) {
