@@ -128,7 +128,9 @@ test('Docker trusts only the pinned signing key before adding its package source
   }
 });
 
-test('a reboot from legacy .env without active-slot retires ge-zero-zero-1 and legacy replica files', () => {
+test('a reboot from legacy .env without active-slot retires ge-zero-zero-1 and legacy replica files',
+  /** Verify first boot cleanly retires legacy ge-zero-zero-1 and its replica state. */
+  () => {
   const directory = mkdtempSync(join(tmpdir(), 'ge-zero-legacy-boot-'));
   const bin = join(directory, 'bin');
   const config = join(directory, 'config');

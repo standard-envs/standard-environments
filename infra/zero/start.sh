@@ -5,6 +5,7 @@ umask 077
 readonly config_dir="${GE_ZERO_CONFIG_DIR:-/etc/ge-zero}"
 readonly data_dir="${GE_ZERO_DATA_DIR:-/var/lib/ge-zero}"
 readonly release_bin="${GE_ZERO_RELEASE_BIN:-/usr/local/bin/ge-zero-release}"
+readonly lock_file="${GE_ZERO_LOCK_FILE:-$([ "$config_dir" = /etc/ge-zero ] && echo /run/ge-zero-swap.lock || echo "${config_dir%/*}/ge-zero-swap.lock")}"
 
 # Read one instance attribute without logging secret-bearing responses.
 metadata() {
@@ -21,6 +22,10 @@ test -s "$config_dir/zero.env.new"
 chmod 0600 "$config_dir/zero.env.new"
 mv "$config_dir/zero.env.new" "$config_dir/zero.env"
 printf '%s' "$token" | docker login -u oauth2accesstoken --password-stdin "$(metadata ge-zero-registry)"
+
+exec 9>"$lock_file"
+"$release_bin" --lock-fd 9<&9
+export GE_ZERO_LOCK_HELD=1
 
 slot="$(cat "$config_dir/active-slot" 2>/dev/null || true)"
 case "$slot" in

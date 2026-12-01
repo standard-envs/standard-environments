@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
-import {spawnSync} from 'node:child_process';
+import {spawn, spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
@@ -47,6 +47,8 @@ for url in "$@"; do :; done
 case "$url" in
   */attributes/ge-zero-release-bucket) echo release-bucket ;;
   */attributes/ge-zero-registry) echo us-east1-docker.pkg.dev ;;
+  */attributes/ge-zero-env-secret) echo env ;;
+  */versions/latest:access) echo '{"payload":{"data":"WkVST19BRFBXPTFcbgo="}}' ;;
   */project/project-id) echo general-envs-poc-20260824 ;;
   */default/token) echo '{"access_token":"tok"}' ;;
   */o/zero.json?alt=media) test -f "$TEST_STATE/zero.json" || exit 22; cat "$TEST_STATE/zero.json" ;;
@@ -68,9 +70,9 @@ esac
 service=""
 for arg in "$@"; do case "$arg" in zero-blue|zero-green|ge-zero-zero-1) service="$arg" ;; esac; done
 case "$service" in
-  zero-blue) image="\${GE_ZERO_BLUE_IMAGE:-}" ;;
-  zero-green) image="\${GE_ZERO_GREEN_IMAGE:-}" ;;
-  *) image="\${GE_ZERO_BLUE_IMAGE:-\${GE_ZERO_GREEN_IMAGE:-$OLD}}" ;;
+  zero-blue) image="\${GE_ZERO_BLUE_IMAGE:-\$(sed -n 's/^GE_ZERO_BLUE_IMAGE=//p' "\$GE_ZERO_CONFIG_DIR/.env" 2>/dev/null | head -n 1)}" ;;
+  zero-green) image="\${GE_ZERO_GREEN_IMAGE:-\$(sed -n 's/^GE_ZERO_GREEN_IMAGE=//p' "\$GE_ZERO_CONFIG_DIR/.env" 2>/dev/null | head -n 1)}" ;;
+  *) image="\${GE_ZERO_BLUE_IMAGE:-\${GE_ZERO_GREEN_IMAGE:-${OLD}}}" ;;
 esac
 printf '%s | %s\\n' "$*" "$image" >>"$TEST_STATE/docker-calls"
 verb=""; for arg in "$@"; do case "$arg" in pull|up|logs|ps|stop|rm) verb="$arg" ;; esac; done
@@ -87,6 +89,7 @@ case "$verb" in
     exit 0 ;;
   stop|rm)
     echo "$verb:$service" >>"$TEST_STATE/order"
+    if [ -f "$TEST_STATE/stop-fails-$service" ]; then exit 1; fi
     rm -f "$containers/$service"; exit 0 ;;
   prune)
     echo prune >>"$TEST_STATE/order"
@@ -106,6 +109,10 @@ case "$verb" in
   up)
     grep -qxF -- "$image" "$images" || { echo "No such image: $image" >&2; exit 1; }
     [ "$image" != "$(cat "$TEST_STATE/up-errors" 2>/dev/null)" ] || exit 1
+    if [ -p "$TEST_STATE/up-gate-$service" ]; then
+      echo "HOOK_UP_$service"
+      read -r _ <"$TEST_STATE/up-gate-$service" || true
+    fi
     printf '%s\\n' "$image" >"$containers/$service"
     if [ "$image" = "$(cat "$TEST_STATE/exits-once" 2>/dev/null)" ]; then rm -f "$TEST_STATE/exits-once"; exit 1; fi
     if [ -f "$TEST_STATE/next-lineage" ]; then mkdir -p "$GE_ZERO_DATA_DIR/litestream/$(cat "$TEST_STATE/next-lineage")"; fi ;;
@@ -115,12 +122,22 @@ exit 0
 `);
 
   writeFileSync(join(bin, 'nft'), `#!/usr/bin/env bash
+if [ "\${1:-}" = list ]; then
+  test -f "$TEST_STATE/nft-rule" || exit 1
+  cat "$TEST_STATE/nft-rule"
+  exit 0
+fi
+if [ "\${1:-}" = delete ]; then
+  rm -f "$TEST_STATE/nft-rule" "$TEST_STATE/nft-port"
+  exit 0
+fi
 rule="$(cat)"
 test ! -f "$TEST_STATE/nft-fails" || { echo "nft failed" >&2; exit 1; }
 port="$(sed -n 's/.*redirect to :\\([0-9]*\\).*/\\1/p' <<<"$rule" | head -n 1)"
 echo "nft:$port" >>"$TEST_STATE/order"
 printf '%s\\n' "$port" >"$TEST_STATE/nft-port"
 printf '%s\\n' "$rule" >"$TEST_STATE/nft-rule"
+if [ -f "$TEST_STATE/kill-on-nft" ]; then rm -f "$TEST_STATE/kill-on-nft"; kill -KILL "$PPID"; exit 1; fi
 `);
 
   for (const name of ['curl', 'docker', 'nft']) chmodSync(join(bin, name), 0o700);
@@ -133,16 +150,22 @@ printf '%s\\n' "$rule" >"$TEST_STATE/nft-rule"
   const read = (file: string) => existsSync(join(directory, file)) ? readFileSync(join(directory, file), 'utf8') : '';
   return {
     run,
+    /** Return contents of config/.env. */
     env: () => readFileSync(join(config, '.env'), 'utf8'),
+    /** Return trimmed active-slot name, or legacy when unset. */
     activeSlot: () => existsSync(join(config, 'active-slot')) ? readFileSync(join(config, 'active-slot'), 'utf8').trim() : 'legacy',
+    /** Return the configured image digest for the active slot. */
     activeImage: () => {
       const slot = existsSync(join(config, 'active-slot')) ? readFileSync(join(config, 'active-slot'), 'utf8').trim() : '';
       const key = slot === 'green' ? 'GE_ZERO_GREEN_IMAGE' : slot === 'blue' ? 'GE_ZERO_BLUE_IMAGE' : 'GE_ZERO_IMAGE';
       const match = readFileSync(join(config, '.env'), 'utf8').match(new RegExp(`^${key}=(.*)$`, 'm'));
       return match ? match[1] : '';
     },
+    /** Return the port targeted by nftables redirect, or '' when absent. */
     nftPort: () => read('nft-port').trim(),
+    /** Return the raw nftables rule installed by the stub. */
     nftRule: () => read('nft-rule'),
+    /** Return running slot containers mapped to their configured image digest. */
     runningContainers: () => {
       const result: Record<string, string> = {};
       for (const name of ['zero-blue', 'zero-green', 'ge-zero-zero-1']) {
@@ -151,18 +174,25 @@ printf '%s\\n' "$rule" >"$TEST_STATE/nft-rule"
       }
       return result;
     },
+    /** Return true when a path exists inside the VM data directory. */
     dataExists: (rel: string) => existsSync(join(dataDir, rel)),
+    /** Seed a Litestream lineage directory and optionally mark it active. */
     seedLineage: (name: string, active = false) => {
       mkdirSync(join(dataDir, 'litestream', name), {recursive: true});
       writeFileSync(join(dataDir, 'litestream', name, 'snapshot.ltx'), 'ltx');
       if (active) writeFileSync(join(config, 'active-lineage'), `${name}\n`);
     },
+    /** Configure the docker stub to create a new lineage dir on the next up. */
     nextLineage: (name: string) => writeFileSync(join(directory, 'next-lineage'), `${name}\n`),
+    /** Make config directory read-only to simulate a state commit failure. */
     lockConfig: () => chmodSync(config, 0o555),
+    /** Restore writable permissions on config directory. */
     unlockConfig: () => {
       if (existsSync(config)) chmodSync(config, 0o755);
     },
+    /** Make a Litestream lineage directory read-only to test prune failure handling. */
     lockLineage: (name: string) => chmodSync(join(dataDir, 'litestream', name), 0o555),
+    /** Restore writable permissions on a Litestream lineage directory. */
     unlockLineage: (name: string) => {
       const target = join(dataDir, 'litestream', name);
       if (existsSync(target)) chmodSync(target, 0o755);
@@ -176,6 +206,14 @@ printf '%s\\n' "$rule" >"$TEST_STATE/nft-rule"
     withoutBootstrap: () => rmSync(join(config, 'zero.env')),
     bootstrap: () => writeFileSync(join(config, 'zero.env'), 'ZERO_UPSTREAM_DB=postgres://zero\n', {mode: 0o600}),
     killAt: (verb: string) => writeFileSync(join(directory, 'kill-on'), verb),
+    /** Configure the nft stub to SIGKILL the poller immediately after updating rules. */
+    killAtNft: () => writeFileSync(join(directory, 'kill-on-nft'), ''),
+    /** Configure the docker stub to fail stop/rm on a specific service container. */
+    breakTeardown: (service: string) => writeFileSync(join(directory, `stop-fails-${service}`), ''),
+    directory,
+    bin,
+    config,
+    dataDir,
     registryDown: () => writeFileSync(join(directory, 'registry-down'), ''),
     upErrors: (image: string) => writeFileSync(join(directory, 'up-errors'), `${image}\n`),
     exitOnce: (image: string) => writeFileSync(join(directory, 'exits-once'), `${image}\n`),
@@ -500,18 +538,22 @@ test('a poll that swaps nothing prunes nothing', t => {
   assert.equal(zero.order().filter(step => step === 'prune').length, 1, 'a digest that already failed prunes nothing');
 });
 
-test('compose.yaml keeps distinct blue/green ports, shared local Litestream, and no grace override', () => {
+test('compose.yaml binds distinct blue and green ports, shared local Litestream, and no grace override',
+  /** Verify each slot binds distinct ports and replica paths with no grace override. */
+  () => {
   const compose = readFileSync(new URL('../../../infra/zero/compose.yaml', import.meta.url), 'utf8');
-  assert.match(compose, /ZERO_PORT:\s*"14848"/);
-  assert.match(compose, /ZERO_PORT:\s*"24848"/);
-  assert.match(compose, /ZERO_CHANGE_STREAMER_PORT:\s*"14849"/);
-  assert.match(compose, /ZERO_CHANGE_STREAMER_PORT:\s*"24849"/);
-  assert.match(compose, /ZERO_LITESTREAM_PORT:\s*"14850"/);
-  assert.match(compose, /ZERO_LITESTREAM_PORT:\s*"24850"/);
-  assert.match(compose, /GE_ZERO_QUERY_PORT:\s*"14870"/);
-  assert.match(compose, /GE_ZERO_QUERY_PORT:\s*"24870"/);
-  assert.match(compose, /ZERO_REPLICA_FILE:\s*\/data\/blue\/replica\.db/);
-  assert.match(compose, /ZERO_REPLICA_FILE:\s*\/data\/green\/replica\.db/);
+  const blueSection = compose.slice(compose.indexOf('  zero-blue:'), compose.indexOf('  zero-green:'));
+  const greenSection = compose.slice(compose.indexOf('  zero-green:'));
+  assert.match(blueSection, /ZERO_PORT:\s*"14848"/);
+  assert.match(blueSection, /ZERO_CHANGE_STREAMER_PORT:\s*"14849"/);
+  assert.match(blueSection, /ZERO_LITESTREAM_PORT:\s*"14850"/);
+  assert.match(blueSection, /GE_ZERO_QUERY_PORT:\s*"14870"/);
+  assert.match(blueSection, /ZERO_REPLICA_FILE:\s*\/data\/blue\/replica\.db/);
+  assert.match(greenSection, /ZERO_PORT:\s*"24848"/);
+  assert.match(greenSection, /ZERO_CHANGE_STREAMER_PORT:\s*"24849"/);
+  assert.match(greenSection, /ZERO_LITESTREAM_PORT:\s*"24850"/);
+  assert.match(greenSection, /GE_ZERO_QUERY_PORT:\s*"24870"/);
+  assert.match(greenSection, /ZERO_REPLICA_FILE:\s*\/data\/green\/replica\.db/);
   assert.match(compose, /ZERO_LITESTREAM_BACKUP_URL:\s*file:\/\/\/data\/litestream\//);
   assert.doesNotMatch(compose, /ZERO_UPSTREAM_PG_RESUME_ORPHANED_SLOT_GRACE_PERIOD_MS/);
 });
@@ -587,3 +629,167 @@ test('a swap creating zero new lineages skips pruning rather than guessing', t =
   assert.equal(zero.run().status, 0);
   assert.equal(zero.dataExists('litestream/lin-prev'), true);
 });
+
+test('a failed lineage-marker write does not leave active-slot or .env pointing at the torn-down standby',
+  /** Verify active-slot and .env remain unchanged if lineage persistence fails. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    mkdirSync(join(zero.config, 'active-lineage.new'));
+    zero.nextLineage('lin-new-green');
+    assert.equal(zero.run().status, 0);
+    assert.equal(zero.activeSlot(), 'blue');
+    assert.equal(zero.activeImage(), OLD);
+    assert.equal(zero.nftPort(), '14848');
+    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
+    assert.doesNotMatch(zero.reports(), /running .*zero@sha256:b/);
+    zero.run();
+    assert.doesNotMatch(zero.reports(), /running .*zero@sha256:b/);
+  });
+
+test('kill after nft redirect leaves standby serving while active-slot still names blue',
+  /** Verify a kill right after nft redirect leaves standby serving on the next restart. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    zero.killAtNft();
+    zero.run();
+    assert.equal(zero.activeSlot(), 'blue');
+    assert.equal(zero.nftPort(), '24848');
+    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD, 'zero-green': NEW});
+  });
+
+test('crash recovery after nft redirect preserves the serving standby and finishes handover',
+  /** Verify recovery after nft redirect commits state cleanly without stopping standby. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    mkdirSync(join(zero.directory, 'data', 'green'), {recursive: true});
+    writeFileSync(join(zero.directory, 'containers', 'zero-green'), `${NEW}\n`);
+    writeFileSync(join(zero.directory, 'images'), `${OLD}\n${NEW}\n`);
+    writeFileSync(join(zero.directory, 'nft-port'), '24848\n');
+    writeFileSync(join(zero.directory, 'nft-rule'), 'table inet ge_zero_redirect {\n  chain prerouting { tcp dport 4848 redirect to :24848 }\n}\n');
+    const resumed = zero.run();
+    assert.equal(resumed.status, 0, resumed.stderr);
+    assert.equal(zero.order().includes('stop:zero-green'), false);
+    assert.equal(zero.order().includes('rm:zero-green'), false);
+    assert.equal(composed(zero.calls()).includes('up b'), false);
+    assert.equal(zero.activeSlot(), 'green');
+    assert.equal(zero.activeImage(), NEW);
+    assert.equal(zero.nftPort(), '24848');
+    assert.deepEqual(zero.runningContainers(), {'zero-green': NEW});
+    assert.match(zero.reports(), /running .*zero@sha256:b/);
+  });
+
+test('teardown_slot keeps slot data and logs when the container cannot be stopped',
+  /** Verify teardown_slot preserves replica data when Docker stop and rm fail. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    zero.breakTeardown('zero-blue');
+    const result = zero.run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(zero.activeSlot(), 'green');
+    assert.equal(zero.nftPort(), '24848');
+    assert.equal(zero.dataExists('blue/replica.db'), true);
+    assert.match(result.stderr, /could not stop zero-blue/);
+  });
+
+test('start.sh and ge-zero-release.sh serialize slot selection, container start, and redirect',
+  /** Verify start.sh and release poller do not interleave slot reads with nft redirect. */
+  async t => {
+  const startScript = new URL('../../../infra/zero/start.sh', import.meta.url).pathname;
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+  t.after(zero.clean);
+  const gate = join(zero.directory, 'up-gate-zero-blue');
+  assert.equal(spawnSync('mkfifo', [gate]).status, 0);
+  const env = {
+    ...process.env,
+    PATH: `${zero.bin}:${process.env.PATH}`,
+    GE_ZERO_CONFIG_DIR: zero.config,
+    GE_ZERO_DATA_DIR: zero.dataDir,
+    GE_NFT_BIN: join(zero.bin, 'nft'),
+    GE_ZERO_RELEASE_BIN: script,
+    TEST_STATE: zero.directory,
+  };
+  const startProc = spawn('bash', [startScript], {env});
+  await new Promise<void>((resolve, reject) => {
+    let out = '';
+    let err = '';
+    startProc.stdout.on('data', chunk => {
+      out += chunk.toString();
+      if (out.includes('HOOK_UP_zero-blue')) resolve();
+    });
+    startProc.stderr.on('data', chunk => {
+      err += chunk.toString();
+    });
+    startProc.on('close', code => reject(new Error(`start.sh exited (${code}) before HOOK_UP: ${err}`)));
+  });
+  const releaseProc = spawn('bash', [script, '--once'], {env});
+  await new Promise(resolve => setTimeout(resolve, 30));
+  writeFileSync(gate, 'go\n');
+  const [startCode, releaseCode] = await Promise.all([
+    new Promise<number | null>(resolve => startProc.on('close', code => resolve(code))),
+    new Promise<number | null>(resolve => releaseProc.on('close', code => resolve(code))),
+  ]);
+  assert.equal(startCode, 0);
+  assert.equal(releaseCode, 0);
+  assert.equal(zero.activeSlot(), 'green');
+  assert.equal(zero.nftPort(), '24848');
+  assert.deepEqual(zero.runningContainers(), {'zero-green': NEW});
+  assert.deepEqual(
+    zero.order().filter(step => step.startsWith('nft:')),
+    ['nft:14848', 'nft:24848'],
+  );
+});
+
+test('ensure_slot_dir rejects symlinks inside writable data_dir before chmod',
+  /** Verify container-controlled symlinks cannot redirect root chmod/chown. */
+  () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ge-zero-symlink-'));
+    const dataDir = join(dir, 'data');
+    const outside = join(dir, 'outside');
+    mkdirSync(dataDir);
+    mkdirSync(outside);
+    chmodSync(outside, 0o700);
+    assert.equal(spawnSync('ln', ['-s', outside, join(dataDir, 'litestream')]).status, 0);
+    try {
+      const res = spawnSync('bash', [script, '--ensure-slot-dirs', 'green'], {
+        encoding: 'utf8',
+        env: {...process.env, GE_ZERO_CONFIG_DIR: join(dir, 'config'), GE_ZERO_DATA_DIR: dataDir},
+      });
+      assert.notEqual(res.status, 0, 'symlink target must be rejected');
+      assert.match(res.stderr, /symlink|outside/);
+    } finally {
+      rmSync(dir, {recursive: true, force: true});
+    }
+  });
+
+test('interrupted swap after write_slot_state records pending-retire for next poll cleanup',
+  /** Verify kill before retire leaves pending-retire marker on disk for reconciliation. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    zero.killAt('stop');
+    zero.run();
+    assert.equal(zero.activeSlot(), 'green');
+    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD, 'zero-green': NEW});
+    assert.equal(existsSync(join(zero.config, 'pending-retire')), true);
+  });
+
+test('pending-retire marker reconciles orphaned old slot on the next steady-state poll',
+  /** Verify pending-retire marker retires the old container and cleans its data dir on restart. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), undefined, 'green');
+    t.after(zero.clean);
+    writeFileSync(join(zero.config, '.env'), `GE_ZERO_BLUE_IMAGE=${OLD}\nGE_ZERO_GREEN_IMAGE=${NEW}\n`);
+    writeFileSync(join(zero.directory, 'containers', 'zero-green'), `${NEW}\n`);
+    writeFileSync(join(zero.directory, 'containers', 'zero-blue'), `${OLD}\n`);
+    mkdirSync(join(zero.dataDir, 'blue'), {recursive: true});
+    writeFileSync(join(zero.config, 'pending-retire'), `blue|${OLD}|\n`);
+    const resumed = zero.run();
+    assert.equal(resumed.status, 0, resumed.stderr);
+    assert.deepEqual(zero.runningContainers(), {'zero-green': NEW});
+    assert.equal(zero.dataExists('blue'), false);
+    assert.equal(existsSync(join(zero.config, 'pending-retire')), false);
+  });

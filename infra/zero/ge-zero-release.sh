@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Polls the release bucket's zero.json (written by Deploy) and swaps Zero between blue/green slots
 # with an atomic nftables redirect on port 4848. A failed standby swap keeps the active slot untouched.
-# Usage: ge-zero-release.sh [--once | --ensure-slot-dirs <slot> | --redirect <slot>]
+# Usage: ge-zero-release.sh [--once | --ensure-slot-dirs <slot> | --redirect <slot> | --lock-fd]
 set -uo pipefail
 umask 077
 readonly config_dir="${GE_ZERO_CONFIG_DIR:-/etc/ge-zero}"
@@ -10,6 +10,16 @@ readonly md="${GE_METADATA_URL:-http://metadata.google.internal/computeMetadata/
 readonly storage="${GE_STORAGE_URL:-https://storage.googleapis.com}"
 readonly poll="${GE_ZERO_RELEASE_POLL_SECONDS:-30}"
 readonly nft_bin="${GE_NFT_BIN:-$(command -v nft 2>/dev/null || echo /usr/sbin/nft)}"
+readonly lock_file="${GE_ZERO_LOCK_FILE:-$([ "$config_dir" = /etc/ge-zero ] && echo /run/ge-zero-swap.lock || echo "${config_dir%/*}/ge-zero-swap.lock")}"
+
+# Acquire an exclusive advisory lock on open file descriptor 9.
+acquire_lock() {
+  if command -v flock >/dev/null 2>&1; then
+    flock 9 9<&9
+  else
+    python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)' 9<&9
+  fi
+}
 
 # Read one instance attribute from the GCE metadata service.
 attribute() { curl -fsS --max-time 30 -H 'Metadata-Flavor: Google' "$md/instance/attributes/$1"; }
@@ -33,11 +43,22 @@ slot_port() { [ "$1" = green ] && echo 24848 || echo 14848; }
 # Read a single key's value from .env in config_dir.
 read_env_var() { sed -n "s/^$1=//p" "$config_dir/.env" 2>/dev/null | head -n 1; }
 
-# Create a slot data directory owned by container user 1000:1000 when running as root.
+# Create a directory inside data_dir safely, rejecting symlinks and escapes before chmod/chown.
 ensure_slot_dir() {
-  mkdir -p "$1"
-  chmod 0755 "$1"
-  [ "$(id -u)" -eq 0 ] && chown 1000:1000 "$1" || true
+  local target="$1" real_data="" real_target=""
+  [ -L "$data_dir" ] && { echo "ge-zero-release: refusing symlink data_dir: $data_dir" >&2; return 1; }
+  mkdir -p "$data_dir" || return 1
+  real_data="$(cd -P "$data_dir" 2>/dev/null && pwd -P)" || return 1
+  [ -L "$target" ] && { echo "ge-zero-release: refusing symlink slot dir: $target" >&2; return 1; }
+  mkdir -p "$target" || return 1
+  [ ! -L "$target" ] || { echo "ge-zero-release: refusing symlink slot dir: $target" >&2; return 1; }
+  real_target="$(cd -P "$target" 2>/dev/null && pwd -P)" || return 1
+  case "$real_target" in
+    "$real_data"|"$real_data"/*) ;;
+    *) echo "ge-zero-release: slot dir outside data_dir: $target" >&2; return 1 ;;
+  esac
+  chmod 0755 "$real_target" || return 1
+  [ "$(id -u)" -eq 0 ] && chown 1000:1000 "$real_target" || true
 }
 
 # Print existing Litestream lineage directory basenames, one per line.
@@ -71,6 +92,12 @@ prune_lineages() {
     [ "$base" = "$keep_retired" ] && continue
     rm -rf "$dir" 2>/dev/null || echo "ge-zero-release: litestream lineage prune failed for $base" >&2
   done
+}
+
+# Print the slot port currently targeted by nftables table ge_zero_redirect, if present.
+redirected_port() {
+  "$nft_bin" list table inet ge_zero_redirect 2>/dev/null \
+    | sed -n 's/.*tcp dport 4848 redirect to :\([0-9][0-9]*\).*/\1/p' | head -n 1
 }
 
 # Atomically swap the dedicated inet nat table redirecting TCP 4848 to the target slot port.
@@ -113,30 +140,67 @@ wait_healthy() {
   return 1
 }
 
-# Stop, remove, and wipe working replica files for one slot container.
+# Stop, remove, and wipe working replica files only after confirming the container stopped.
 teardown_slot() {
-  local slot="$1" image="$2" other_image="$3"
-  compose_with_images "$slot" "$image" "$other_image" stop "zero-$slot" >/dev/null 2>&1 || true
-  compose_with_images "$slot" "$image" "$other_image" rm -f "zero-$slot" >/dev/null 2>&1 || true
+  local slot="$1" image="$2" other_image="$3" stop_rc=0 rm_rc=0 running=""
+  compose_with_images "$slot" "$image" "$other_image" stop "zero-$slot" >/dev/null 2>&1 || stop_rc=$?
+  compose_with_images "$slot" "$image" "$other_image" rm -f "zero-$slot" >/dev/null 2>&1 || rm_rc=$?
+  if ! running="$(compose_with_images "$slot" "$image" "$other_image" ps --status running --format '{{.Image}}' "zero-$slot" 2>/dev/null)" \
+    || [ -n "$running" ] || { [ "$stop_rc" -ne 0 ] && [ "$rm_rc" -ne 0 ]; }; then
+    echo "ge-zero-release: could not stop zero-$slot; keeping $data_dir/$slot" >&2
+    return 1
+  fi
   rm -rf "$data_dir/$slot"
 }
 
-# Atomically persist .env, active-slot, and known Litestream lineage markers.
+# Restore one optional state file from saved contents during write_slot_state rollback.
+restore_state_file() {
+  local path="$1" present="$2" value="$3"
+  if [ "$present" -eq 1 ]; then
+    printf '%s\n' "$value" >"$path.bak" && mv "$path.bak" "$path" || rm -f "$path.bak"
+  else
+    rm -f "$path"
+  fi
+}
+
+# Stage each state file via temp+mv and make active-slot the last commit step, rolling back on failure.
 write_slot_state() {
-  local new_slot="$1" new_image="$2" prev_image="$3" new_lineage="$4" prev_lineage="$5"
+  local old_active="$1" new_slot="$2" new_image="$3" prev_image="$4" new_lineage="$5" prev_lineage="$6"
   local blue_img="$prev_image" green_img="$prev_image"
+  local had_env=0 old_env="" had_slot=0 old_slot="" had_prev=0 old_prev="" had_act=0 old_act=""
+  [ -f "$config_dir/.env" ] && { had_env=1; old_env="$(cat "$config_dir/.env" 2>/dev/null || true)"; }
+  [ -f "$config_dir/active-slot" ] && { had_slot=1; old_slot="$(cat "$config_dir/active-slot" 2>/dev/null || true)"; }
+  [ -f "$config_dir/previous-lineage" ] && { had_prev=1; old_prev="$(cat "$config_dir/previous-lineage" 2>/dev/null || true)"; }
+  [ -f "$config_dir/active-lineage" ] && { had_act=1; old_act="$(cat "$config_dir/active-lineage" 2>/dev/null || true)"; }
   if [ "$new_slot" = blue ]; then blue_img="$new_image"; else green_img="$new_image"; fi
-  printf 'GE_ZERO_BLUE_IMAGE=%s\nGE_ZERO_GREEN_IMAGE=%s\n' "$blue_img" "$green_img" >"$config_dir/.env.new" \
-    && mv "$config_dir/.env.new" "$config_dir/.env" \
-    && printf '%s\n' "$new_slot" >"$config_dir/active-slot.new" \
-    && mv "$config_dir/active-slot.new" "$config_dir/active-slot" \
-    || { rm -f "$config_dir/.env.new" "$config_dir/active-slot.new"; return 1; }
+
+  if ! printf '%s|%s|%s\n' "$old_active" "$prev_image" "$new_lineage" >"$config_dir/pending-retire.new" \
+    || ! printf 'GE_ZERO_BLUE_IMAGE=%s\nGE_ZERO_GREEN_IMAGE=%s\n' "$blue_img" "$green_img" >"$config_dir/.env.new" \
+    || ! printf '%s\n' "$new_slot" >"$config_dir/active-slot.new"; then
+    rm -f "$config_dir/pending-retire.new" "$config_dir/.env.new" "$config_dir/active-slot.new"
+    return 1
+  fi
   if [ -n "$new_lineage" ]; then
-    printf '%s\n' "$prev_lineage" >"$config_dir/previous-lineage.new" \
-      && mv "$config_dir/previous-lineage.new" "$config_dir/previous-lineage" \
-      && printf '%s\n' "$new_lineage" >"$config_dir/active-lineage.new" \
-      && mv "$config_dir/active-lineage.new" "$config_dir/active-lineage" \
-      || { rm -f "$config_dir/previous-lineage.new" "$config_dir/active-lineage.new"; return 1; }
+    if ! printf '%s\n' "$prev_lineage" >"$config_dir/previous-lineage.new" \
+      || ! printf '%s\n' "$new_lineage" >"$config_dir/active-lineage.new"; then
+      rm -f "$config_dir/pending-retire.new" "$config_dir/.env.new" "$config_dir/active-slot.new" \
+        "$config_dir/previous-lineage.new" "$config_dir/active-lineage.new"
+      return 1
+    fi
+  fi
+
+  if ! mv "$config_dir/pending-retire.new" "$config_dir/pending-retire" \
+    || { [ -n "$new_lineage" ] && { ! mv "$config_dir/previous-lineage.new" "$config_dir/previous-lineage" \
+      || ! mv "$config_dir/active-lineage.new" "$config_dir/active-lineage"; }; } \
+    || ! mv "$config_dir/.env.new" "$config_dir/.env" \
+    || ! mv "$config_dir/active-slot.new" "$config_dir/active-slot"; then
+    rm -f "$config_dir/pending-retire.new" "$config_dir/.env.new" "$config_dir/active-slot.new" \
+      "$config_dir/previous-lineage.new" "$config_dir/active-lineage.new" "$config_dir/pending-retire"
+    restore_state_file "$config_dir/previous-lineage" "$had_prev" "$old_prev"
+    restore_state_file "$config_dir/active-lineage" "$had_act" "$old_act"
+    restore_state_file "$config_dir/.env" "$had_env" "$old_env"
+    restore_state_file "$config_dir/active-slot" "$had_slot" "$old_slot"
+    return 1
   fi
 }
 
@@ -144,37 +208,61 @@ write_slot_state() {
 swap_to_standby() {
   local active="$1" standby="$2" new_image="$3" current_image="$4"
   local keep_image="${current_image:-$new_image}" pre_lineages="" prev_lineage="" added=""
+  local live_port="" standby_port="" running_standby=""
   verified_new_lineage=""
+  standby_port="$(slot_port "$standby")"
+  live_port="$(redirected_port)"
+  prev_lineage="$(cat "$config_dir/active-lineage" 2>/dev/null || true)"
+  if [ "$live_port" = "$standby_port" ]; then
+    running_standby="$(compose_with_images "$standby" "$new_image" "$keep_image" ps --status running --format '{{.Image}}' "zero-$standby" 2>/dev/null || true)"
+    if [ "$running_standby" = "$new_image" ]; then
+      if ! write_slot_state "$active" "$standby" "$new_image" "$keep_image" "" "$prev_lineage"; then
+        if [ "$active" = legacy ]; then
+          "$nft_bin" delete table inet ge_zero_redirect >/dev/null 2>&1 || true
+        else
+          apply_redirect "$(slot_port "$active")" >/dev/null 2>&1 || true
+        fi
+        teardown_slot "$standby" "$new_image" "$keep_image" || true
+        return 1
+      fi
+      return 0
+    fi
+    if [ "$active" = legacy ]; then
+      "$nft_bin" delete table inet ge_zero_redirect >/dev/null 2>&1 || return 1
+    else
+      apply_redirect "$(slot_port "$active")" >/dev/null 2>&1 || return 1
+    fi
+  fi
+
   compose_with_images "$standby" "$new_image" "$keep_image" pull "zero-$standby" \
     || docker image inspect "$new_image" >/dev/null 2>&1 || return 1
   if [ -n "$(compose_with_images "$standby" "$new_image" "$keep_image" ps --all --format '{{.Image}}' "zero-$standby" 2>/dev/null)" ]; then
-    teardown_slot "$standby" "$new_image" "$keep_image"
+    teardown_slot "$standby" "$new_image" "$keep_image" || return 1
+  else
+    rm -rf "$data_dir/$standby"
   fi
-  rm -rf "$data_dir/$standby"
-  ensure_slot_dir "$data_dir/litestream"
-  ensure_slot_dir "$data_dir/$standby"
+  ensure_slot_dir "$data_dir/litestream" && ensure_slot_dir "$data_dir/$standby" || return 1
   pre_lineages="$(list_lineages)"
-  prev_lineage="$(cat "$config_dir/active-lineage" 2>/dev/null || true)"
   # Twice: on 2026-12-01 one exit, which Docker restarted, rolled back a good image.
   if ! wait_healthy "$standby" "$new_image" "$keep_image" && ! wait_healthy "$standby" "$new_image" "$keep_image"; then
-    teardown_slot "$standby" "$new_image" "$keep_image"
+    teardown_slot "$standby" "$new_image" "$keep_image" || true
     return 1
   fi
-  if ! apply_redirect "$(slot_port "$standby")"; then
-    teardown_slot "$standby" "$new_image" "$keep_image"
+  if ! apply_redirect "$standby_port"; then
+    teardown_slot "$standby" "$new_image" "$keep_image" || true
     return 1
   fi
   added="$(list_new_lineages "$pre_lineages")"
   if [ -n "$added" ] && [ "$(printf '%s\n' "$added" | grep -c .)" -eq 1 ]; then
     verified_new_lineage="$added"
   fi
-  if ! write_slot_state "$standby" "$new_image" "$keep_image" "$verified_new_lineage" "$prev_lineage"; then
+  if ! write_slot_state "$active" "$standby" "$new_image" "$keep_image" "$verified_new_lineage" "$prev_lineage"; then
     if [ "$active" = legacy ]; then
       "$nft_bin" delete table inet ge_zero_redirect >/dev/null 2>&1 || true
     else
       apply_redirect "$(slot_port "$active")" >/dev/null 2>&1 || true
     fi
-    teardown_slot "$standby" "$new_image" "$keep_image"
+    teardown_slot "$standby" "$new_image" "$keep_image" || true
     verified_new_lineage=""
     return 1
   fi
@@ -182,20 +270,71 @@ swap_to_standby() {
 
 # Stop and delete the retired container and its slot working directory.
 retire_active_slot() {
-  local active="$1" active_image="$2" new_image="$3"
+  local active="$1" active_image="$2" new_image="$3" stop_rc=0 rm_rc=0
   if [ "$active" = legacy ]; then
-    docker stop ge-zero-zero-1 >/dev/null 2>&1 || true
-    docker rm -f ge-zero-zero-1 >/dev/null 2>&1 || true
+    docker stop ge-zero-zero-1 >/dev/null 2>&1 || stop_rc=$?
+    docker rm -f ge-zero-zero-1 >/dev/null 2>&1 || rm_rc=$?
+    if [ "$stop_rc" -ne 0 ] && [ "$rm_rc" -ne 0 ]; then
+      echo "ge-zero-release: could not stop ge-zero-zero-1; keeping legacy replica files" >&2
+      return 1
+    fi
     rm -rf "$data_dir/replica.db" "$data_dir/replica.db-"* "$data_dir/published.fingerprint"
   else
     teardown_slot "$active" "${active_image:-$new_image}" "$new_image"
   fi
 }
 
+# Apply a parsed zero.json release while holding the exclusive swap lock.
+apply_locked() {
+  local image="$1" attempt="$2" commit="$3" release="$4" running="$5" token="$6" registry="$7"
+  local active_slot current standby retire_entry="" old_slot="" old_image="" verified_new_lineage=""
+  active_slot="$(cat "$config_dir/active-slot" 2>/dev/null || true)"
+  case "$active_slot" in
+    blue) current="$(read_env_var GE_ZERO_BLUE_IMAGE)"; standby="green" ;;
+    green) current="$(read_env_var GE_ZERO_GREEN_IMAGE)"; standby="blue" ;;
+    *) active_slot="legacy"; current="$(read_env_var GE_ZERO_IMAGE)"; standby="green" ;;
+  esac
+
+  if [ "$image" = "$current" ]; then
+    if [ -s "$config_dir/pending-retire" ]; then
+      retire_entry="$(cat "$config_dir/pending-retire" 2>/dev/null || true)"
+      IFS='|' read -r old_slot old_image verified_new_lineage <<<"$retire_entry"
+      if [ -n "$old_slot" ] && retire_active_slot "$old_slot" "$old_image" "$current"; then
+        rm -f "$config_dir/pending-retire"
+        prune_images
+        prune_lineages "$verified_new_lineage"
+      fi
+    fi
+    [ "$(curl -fsS --max-time 30 -H 'Metadata-Flavor: Google' "$md/instance/guest-attributes/ge/zero-release" 2>/dev/null)" = "$running" ] \
+      || report "$running"
+    return 0
+  fi
+  [ "$release" = "$(cat "$config_dir/failed-image" 2>/dev/null)" ] && return 0
+  printf '%s' "$token" | docker login -u oauth2accesstoken --password-stdin "$registry" >/dev/null 2>&1 \
+    || { report "registry login failed; keeping $current"; return 0; }
+
+  prune_images
+  if swap_to_standby "$active_slot" "$standby" "$image" "$current"; then
+    # Redirect now points at the standby slot; report before draining the old slot and pruning.
+    report "$running"
+    if retire_active_slot "$active_slot" "$current" "$image"; then
+      rm -f "$config_dir/pending-retire"
+    fi
+    prune_images
+    prune_lineages "$verified_new_lineage"
+  else
+    printf '%s\n' "$release" >"$config_dir/failed-image"
+    if [ -n "$current" ]; then
+      report "could not start $image; keeping $current"
+    else
+      report "could not start $image; Zero may be down"
+    fi
+  fi
+}
+
 # Apply zero.json once; returns 0 whatever happens so the poller keeps polling.
 apply_once() {
-  local bucket registry project token body image attempt release running active_slot current standby parsed commit
-  local verified_new_lineage=""
+  local bucket registry project token body image attempt release running parsed commit
   [ -s "$config_dir/zero.env" ] || return 0
   bucket="$(attribute ge-zero-release-bucket)" || return 0
   registry="$(attribute ge-zero-registry)" || return 0
@@ -211,43 +350,25 @@ apply_once() {
   release="$image $commit $attempt"
   running="running $image${attempt:+ attempt $attempt}"
 
-  active_slot="$(cat "$config_dir/active-slot" 2>/dev/null || true)"
-  case "$active_slot" in
-    blue) current="$(read_env_var GE_ZERO_BLUE_IMAGE)"; standby="green" ;;
-    green) current="$(read_env_var GE_ZERO_GREEN_IMAGE)"; standby="blue" ;;
-    *) active_slot="legacy"; current="$(read_env_var GE_ZERO_IMAGE)"; standby="green" ;;
-  esac
-
-  if [ "$image" = "$current" ]; then
-    [ "$(curl -fsS --max-time 30 -H 'Metadata-Flavor: Google' "$md/instance/guest-attributes/ge/zero-release" 2>/dev/null)" = "$running" ] \
-      || report "$running"
-    return 0
+  exec 9>"$lock_file"
+  if acquire_lock; then
+    GE_ZERO_LOCK_HELD=1 apply_locked "$image" "$attempt" "$commit" "$release" "$running" "$token" "$registry"
   fi
-  [ "$release" = "$(cat "$config_dir/failed-image" 2>/dev/null)" ] && return 0
-  printf '%s' "$token" | docker login -u oauth2accesstoken --password-stdin "$registry" >/dev/null 2>&1 \
-    || { report "registry login failed; keeping $current"; return 0; }
-
-  prune_images
-  if swap_to_standby "$active_slot" "$standby" "$image" "$current"; then
-    # Redirect now points at the standby slot; report before draining the old slot and pruning.
-    report "$running"
-    retire_active_slot "$active_slot" "$current" "$image"
-    prune_images
-    prune_lineages "$verified_new_lineage"
-  else
-    printf '%s\n' "$release" >"$config_dir/failed-image"
-    if [ -n "$current" ]; then
-      report "could not start $image; keeping $current"
-    else
-      report "could not start $image; Zero may be down"
-    fi
-  fi
+  exec 9>&-
   return 0
 }
 
 case "${1:-}" in
-  --ensure-slot-dirs) ensure_slot_dir "$data_dir/litestream"; ensure_slot_dir "$data_dir/${2:?slot required}"; exit 0 ;;
-  --redirect) apply_redirect "$(slot_port "${2:?slot required}")"; exit $? ;;
+  --lock-fd) acquire_lock 9<&9; exit $? ;;
+  --ensure-slot-dirs) ensure_slot_dir "$data_dir/litestream" && ensure_slot_dir "$data_dir/${2:?slot required}"; exit $? ;;
+  --redirect)
+    if [ "${GE_ZERO_LOCK_HELD:-0}" = 1 ]; then
+      apply_redirect "$(slot_port "${2:?slot required}")"
+    else
+      ( acquire_lock && apply_redirect "$(slot_port "${2:?slot required}")" ) 9>"$lock_file"
+    fi
+    exit $?
+    ;;
   --once) apply_once; exit 0 ;;
 esac
 while :; do apply_once; sleep "$poll"; done
