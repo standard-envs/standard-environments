@@ -37,6 +37,7 @@ from ge_api.services.improvement_issues import (
     IssueScope,
     scope_of,
 )
+from ge_api.services.live_changes import notify_benchmark_analyses
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import (
     FindingsSpec,
@@ -421,6 +422,9 @@ async def project_findings(
             await _record_verdicts(
                 session, report, scope, _objects(concluded, "verdicts")
             )
+            # A verdict that leaves its issue's state alone moves no column the issue
+            # trigger watches, so the projection tells the benchmark's panel itself.
+            await notify_benchmark_analyses(session, analysis_ids=[analysis_id])
 
 
 async def keep_findings(

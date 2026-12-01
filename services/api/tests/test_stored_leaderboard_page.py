@@ -31,7 +31,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.orm import undefer
 from test_score_projection import _sessions
-from test_sync_reads import _token, sync_enabled  # noqa: F401 -- replica identity
+from zero_key_support import keyed_pages
 
 from ge_api import leaderboard_admission
 from ge_api.db.tables import (
@@ -67,12 +67,13 @@ from ge_api.services.leaderboard_evidence_parts import (
 from ge_api.services.leaderboard_groups import read_groups
 from ge_api.services.score_state import scores_state
 from ge_api.services.stored_leaderboard import (
+    _selected,
     answer_from_store,
+    coverage_of,
     page_id_for,
     stored_columns,
+    viewer_may_read_stored_page,
 )
-from ge_api.services.sync_reads import SyncAuthorizationRequest
-from ge_api.services.sync_reads import authorize as sync_authorize
 from ge_api.testing import (
     as_user,
     build_benchmark_boards,
@@ -1156,67 +1157,27 @@ async def test_page_id_follows_coverage(client, session, users):
     assert (await _rows(session, benchmark))[0].page_id == after
 
 
-async def _authorize_page(client, user, benchmark, group_id=None):
-    """The page ids the permission endpoint answers for a viewer."""
-    token = await _token(client, user)
-    selection = {"benchmarkId": str(benchmark.benchmark_id), "groupId": group_id}
-    response = await client.post(
-        "/sync/authorize",
-        headers={"authorization": f"Bearer {token}"},
-        json={"pages": [selection]},
-    )
-    assert response.status_code == 200, response.text
-    return [p["page_id"] for p in response.json()["pages"]]
-
-
-async def test_evidence_authorization_names_only_a_readable_page_board(
-    client,
-    session,
-    users,
-    sync_enabled,  # noqa: F811
-):
-    """A page's board is returned only when the viewer reads all its coverage."""
-    benchmark, group_id, runs = await _saved(client, session)
-    await session.execute(
-        sa.update(User)
-        .where(User.user_id == STRANGER)
-        .values(email="stored-page-viewer@example.com")
-    )
-    await _share_with_stranger(client, benchmark)
-    selection = {
-        "benchmarkId": str(benchmark.benchmark_id),
-        "groupId": group_id,
-        "includeBoard": True,
-    }
-    token = await _token(client, STRANGER)
-
-    async def ask():
-        """Read the endpoint's current page grants."""
-        response = await client.post(
-            "/sync/authorize",
-            headers={"authorization": f"Bearer {token}"},
-            json={"pages": [selection]},
+async def _keyed_page(session, user, benchmark, group_id=None):
+    """The id of the stored page a read of the group names (the first group's when
+    none) when *user*'s stored list holds one of its keys, as Zero matches it."""
+    named = _selected(benchmark, UUID(str(group_id)) if group_id else None, None)
+    row = (
+        await session.execute(
+            sa.select(AnalyzeGroupStats.page_id, AnalyzeGroupStats.board_id).where(
+                *named
+            )
         )
-        assert response.status_code == 200, response.text
-        return response.json()["pages"]
-
-    page = (await _rows(session, benchmark))[-1]
-    granted = await ask()
-    assert len(granted) == 1
-    assert granted[0]["page_id"] == str(page.page_id)
-    assert granted[0]["board_id"] == str(page.board_id)
-    selection["partitionId"] = ""
-    assert (await ask())[0]["board_id"] == str(page.board_id)
-    runs[0].owner_only = True
-    await session.flush()
-    assert await ask() == []
+    ).first()
+    if row is None:
+        return []
+    keyed = await keyed_pages(session, user, [row.board_id])
+    return [str(row.page_id)] if row.page_id in keyed else []
 
 
 async def test_leaderboard_page_allowed_only_to_a_viewer_who_reads_all(
     client,
     session,
     users,
-    sync_enabled,  # noqa: F811
 ):
     """The owner and a full-access shared viewer get the page id; a viewer missing a
     covered run, one missing a covered task, and an outsider get none."""
@@ -1226,17 +1187,17 @@ async def test_leaderboard_page_allowed_only_to_a_viewer_who_reads_all(
         .where(User.user_id == STRANGER)
         .values(email="stored-page-viewer@example.com")
     )
-    owner_ids = await _authorize_page(client, OWNER, benchmark, group_id)
+    owner_ids = await _keyed_page(session, OWNER, benchmark, group_id)
     assert len(owner_ids) == 1
-    unnamed = await _authorize_page(client, OWNER, benchmark)
+    unnamed = await _keyed_page(session, OWNER, benchmark)
     assert len(unnamed) == 1 and unnamed != owner_ids
-    assert await _authorize_page(client, STRANGER, benchmark, group_id) == []
+    assert await _keyed_page(session, STRANGER, benchmark, group_id) == []
     await _share_with_stranger(client, benchmark)
-    assert await _authorize_page(client, STRANGER, benchmark, group_id) == owner_ids
+    assert await _keyed_page(session, STRANGER, benchmark, group_id) == owner_ids
     runs[0].owner_only = True
     await session.flush()
-    assert await _authorize_page(client, STRANGER, benchmark, group_id) == []
-    assert await _authorize_page(client, OWNER, benchmark, group_id) == owner_ids
+    assert await _keyed_page(session, STRANGER, benchmark, group_id) == []
+    assert await _keyed_page(session, OWNER, benchmark, group_id) == owner_ids
     runs[0].owner_only = False
     covered = (await _rows(session, benchmark))[-1].task_ids
     member = sa.select(CustomBenchmarkTask.task_id).where(
@@ -1248,8 +1209,8 @@ async def test_leaderboard_page_allowed_only_to_a_viewer_who_reads_all(
     assert hidden is not None, "a covered task outside the benchmark's own members"
     hidden.visibility = TaskVisibility.PRIVATE
     await session.flush()
-    assert await _authorize_page(client, STRANGER, benchmark, group_id) == []
-    assert await _authorize_page(client, OWNER, benchmark, group_id) == owner_ids
+    assert await _keyed_page(session, STRANGER, benchmark, group_id) == []
+    assert await _keyed_page(session, OWNER, benchmark, group_id) == owner_ids
 
 
 def _writer_page_ids(monkeypatch) -> dict:
@@ -1273,11 +1234,10 @@ async def test_a_stored_page_is_granted_only_to_a_viewer_of_every_task_it_names(
     client,
     session,
     users,
-    sync_enabled,  # noqa: F811
     monkeypatch,
 ):
-    """A page naming a version only a run holds, as its owner lost the saved one, is
-    granted only to a viewer of that version; a page with covered keys keeps its id."""
+    """A page naming a version only a run holds, as its owner lost the saved one, opens
+    to a viewer of that version alone, over REST when no key of the page is theirs."""
     benchmark, [saved] = await _benchmark(session, 1)
     saved.contributor_id, saved.visibility = STRANGER, TaskVisibility.SHARED
     queued, newer = [
@@ -1320,7 +1280,7 @@ async def test_a_stored_page_is_granted_only_to_a_viewer_of_every_task_it_names(
     row, writer_id = await built()
     assert row.page["task_keys"] == [str(saved.task_id)]
     assert row.page_id == writer_id
-    granted = await _authorize_page(client, STRANGER, benchmark, group_id)
+    granted = await _keyed_page(session, STRANGER, benchmark, group_id)
     assert granted == [str(row.page_id)]
 
     await session.delete(lost)
@@ -1331,13 +1291,23 @@ async def test_a_stored_page_is_granted_only_to_a_viewer_of_every_task_it_names(
         .values(task_id=newer.task_id, task_digest=newer.digest)
     )
     row, writer_id = await built()
-    granted = await _authorize_page(client, STRANGER, benchmark, group_id)
+    stranger = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
+
+    async def admitted() -> bool:
+        """Whether REST's per-viewer rule serves the stranger the stored row."""
+        coverage = coverage_of(row)
+        return await viewer_may_read_stored_page(session, stranger, benchmark, coverage)
+
+    granted = await _keyed_page(session, STRANGER, benchmark, group_id)
     assert (granted, row.page["task_keys"]) == ([], [str(queued.task_id)])
     assert row.page_id != writer_id
+    assert not await admitted()
     session.add(TaskShare(task_id=queued.task_id, user_id=STRANGER, granted_by=OWNER))
     await session.flush()
-    granted = await _authorize_page(client, STRANGER, benchmark, group_id)
-    assert granted == [str(row.page_id)]
+    # A share to one account moves no key the page's holders share: REST's rule admits
+    # the viewer, and the key match stays closed.
+    assert await admitted()
+    assert await _keyed_page(session, STRANGER, benchmark, group_id) == []
 
 
 async def test_a_stored_dataset_page_keeps_no_task_keys(session, users):
@@ -1357,10 +1327,9 @@ async def test_new_coverage_never_reaches_a_viewer_who_cannot_see_it(
     client,
     session,
     users,
-    sync_enabled,  # noqa: F811
 ):
     """A refresh that adds an owner-only run changes the page id: a shared viewer's old
-    allow list matches nothing and the endpoint refuses the new id."""
+    page id matches nothing and the new page carries no key of theirs."""
     benchmark, group_id, _runs = await _saved(client, session)
     await session.execute(
         sa.update(User)
@@ -1368,7 +1337,7 @@ async def test_new_coverage_never_reaches_a_viewer_who_cannot_see_it(
         .values(email="stored-page-viewer@example.com")
     )
     await _share_with_stranger(client, benchmark)
-    allowed = await _authorize_page(client, STRANGER, benchmark, group_id)
+    allowed = await _keyed_page(session, STRANGER, benchmark, group_id)
     assert len(allowed) == 1
     await _add_run(session, benchmark, owner_only=True)
     matching = await session.scalars(
@@ -1377,7 +1346,7 @@ async def test_new_coverage_never_reaches_a_viewer_who_cannot_see_it(
         )
     )
     assert list(matching) == []
-    assert await _authorize_page(client, STRANGER, benchmark, group_id) == []
+    assert await _keyed_page(session, STRANGER, benchmark, group_id) == []
     page = await _read(client, benchmark, user=STRANGER, group_id=group_id)
     assert page.status_code == 200 and page.json()["computed_at"] is None
 
@@ -1524,7 +1493,6 @@ async def test_reordering_or_removing_groups_renumbers_the_stored_pages(
     client,
     session,
     users,
-    sync_enabled,  # noqa: F811
 ):
     """A save that only reorders makes a groupless read pick the new first group; one
     that removes a group deletes its rows and the survivor becomes first."""
@@ -1539,7 +1507,7 @@ async def test_reordering_or_removing_groups_renumbers_the_stored_pages(
         order[1]: 1,
     }
     first = next(r for r in rows if str(r.group_id) == order[0] and r.is_default)
-    assert await _authorize_page(client, OWNER, benchmark) == [str(first.page_id)]
+    assert await _keyed_page(session, OWNER, benchmark) == [str(first.page_id)]
     await _put_groups(client, benchmark, groups[:1])
     rows = await _rows(session, benchmark)
     assert {str(r.group_id) for r in rows} == {groups[0]["group_id"]}
@@ -1846,7 +1814,6 @@ async def test_a_run_named_only_in_another_partition_is_covered(
     client,
     session,
     users,
-    sync_enabled,  # noqa: F811
 ):
     """A shared viewer who cannot see an owner-only run sitting only in a second
     partition gets no page id for any partition and reads live."""
@@ -1862,29 +1829,8 @@ async def test_a_run_named_only_in_another_partition_is_covered(
     hidden = await session.get(RunGroup, next(iter(elsewhere)))
     hidden.owner_only = True
     await session.flush()
-    assert await _authorize_page(client, STRANGER, benchmark, group_id) == []
+    assert await _keyed_page(session, STRANGER, benchmark, group_id) == []
     page = await _read(client, benchmark, user=STRANGER, group_id=group_id)
     assert page.status_code == 200 and page.json()["computed_at"] is None
-    owner = await _authorize_page(client, OWNER, benchmark, group_id)
+    owner = await _keyed_page(session, OWNER, benchmark, group_id)
     assert len(owner) == 1
-
-
-async def test_a_one_page_authorize_stays_within_ten_statements(
-    client,
-    session,
-    users,
-    sync_enabled,  # noqa: F811
-):
-    """A `/sync/authorize` call naming one stored page reads the viewer, the page's
-    grant and its board's mark in at most ten statements."""
-    benchmark, group_id, _runs = await _saved(client, session)
-    body = SyncAuthorizationRequest.model_validate(
-        {"pages": [{"benchmarkId": str(benchmark.benchmark_id), "groupId": group_id}]}
-    )
-    # The endpoint's own work, without the test client's per-request queue drains.
-    with statement_log(session) as statements:
-        answer = await sync_authorize(session, OWNER, body)
-    assert answer is not None and len(answer["pages"]) == 1
-    # The test session's nested transaction adds savepoints production never runs.
-    work = [s for s in statements if "SAVEPOINT" not in s]
-    assert len(work) <= 10, "\n---\n".join(work)

@@ -7,7 +7,6 @@ import { hashKey, useQueryClient, type QueryKey, type UseQueryResult } from "@ta
 import { normalizedPage, pageKey, pageSelection } from "../../../services/zero/src/queries";
 import { storedPageSchema, type BenchmarkLeaderboardPage } from "@/data/custom-benchmark-leaderboard";
 import { storedModelGroupPageSchema, type ModelGroupPage } from "@/data/leaderboard-model-groups";
-import { AUTH_RECHECK_SECONDS } from "../../../services/zero/src/auth-recheck";
 import { useIdentity } from "@/lib/identity";
 import { afterCurrentQueryReads } from "@/lib/live-events";
 import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
@@ -16,9 +15,6 @@ import { useZeroNoClientReason, useZeroSlow, useZeroWait } from "@/lib/zero-conn
 
 /** Rows a Zero page shows at once, as the REST route's `limit`. */
 const PAGE_SIZE = 50;
-/** How long a row that left stays shown: one allow-list re-check and a second for its answer. A rebuild that
- *  adds a trial moves the row's `page_id`, so it leaves until that re-check names the new id. */
-export const ROW_HOLD_MS = (AUTH_RECHECK_SECONDS + 1) * 1000;
 const storedColumns = { pageId: z.string(), pageOrders: z.record(z.string(), z.array(z.number().int())),
   scoresUpdating: z.boolean(), scoresStale: z.boolean(), computedAt: z.number() };
 const rowSchema = z.object({ benchmarkId: z.string(), groupId: z.string(), partitionId: z.string(), page: storedPageSchema, ...storedColumns });
@@ -147,7 +143,7 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
   const args = useMemo(() => selectionOf(input), [key]); // eslint-disable-line react-hooks/exhaustive-deps
   const [connection, setConnection] = useState<{ zero: typeof zero; connected: boolean }>();
   const connected = !!zero && (connection?.zero === zero ? connection.connected : zero.connection.state.current.name === "connected");
-  const [snapshot, setSnapshot] = useState<{ key: string; zero: typeof zero; row?: PageRow; removedAt: number; held?: boolean }>();
+  const [snapshot, setSnapshot] = useState<{ key: string; zero: typeof zero; row?: PageRow; removedAt: number }>();
   const [fallbackKey, setFallbackKey] = useState("");
   if (!enabled && snapshot?.row) setSnapshot({ ...snapshot, row: undefined });
   if (!enabled && fallbackKey) setFallbackKey("");
@@ -162,12 +158,12 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
         return { ...previous, zero, row: undefined, removedAt: needsFreshBoundary ? nextRevocationBoundary(previous.removedAt) : previous.removedAt };
       });
     });
-    // A served row stays through a reconnect (Open questions Q1, 2026-11-06); one already withdrawn and
-    // held for its re-check ends now, as that re-check cannot arrive offline.
+    // A served row stays through a reconnect (Open questions Q1, 2026-11-06); with none shown, REST may show
+    // only a read made after the connection dropped.
     const unsubscribe = zero?.connection.state.subscribe((state) => {
       setConnection({ zero, connected: state.name === "connected" });
-      if (state.name !== "connected" && wasConnected) setSnapshot((previous) => previous && (!previous.row || previous.held)
-        ? { ...previous, row: undefined, held: false, removedAt: nextRevocationBoundary(previous.removedAt) } : previous);
+      if (state.name !== "connected" && wasConnected) setSnapshot((previous) => previous && !previous.row
+        ? { ...previous, removedAt: nextRevocationBoundary(previous.removedAt) } : previous);
       wasConnected = state.name === "connected";
     });
     return () => { active = false; unsubscribe?.(); };
@@ -183,29 +179,18 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
       // read no Zero, and a kept-mounted Zero reader would need the `ViewShown` check that `useMarkContent` makes.
       if (row) markFirstRows();
       // Zero answered that no stored row exists: REST answers (Building or a live read), with no fixed delay.
-      // Review (PR 1597), shown invalid: this also fires while a removed row is held, but every REST
-      // page read also needs `!live.page`, so none starts while that row's page is shown.
       if (!row && resultType === "complete") setFallbackKey(key);
       setSnapshot((previous) => {
         // A partial answer while the replica re-syncs is not the row going away.
         if (previous?.key === key && !row && previous.row && resultType !== "complete") return previous;
-        // A row that was shown and is gone (revoked, or a rebuild moved its id) stays until the next re-check.
-        // Review finding (PR 1525, a revoked row stays for ROW_HOLD_MS) stands as decided: the two cases look
-        // alike here, only a row this viewer already rendered stays, and nothing new reaches them (PR rules box).
-        if (previous?.key === key && !row && previous.row) return { ...previous, held: true };
+        // A row that was shown and is gone was revoked or deleted, as a rebuild keys its new page in the commit
+        // that stores it: REST may show only a read made after this.
+        if (previous?.key === key && !row && previous.row) return { ...previous, row: undefined, removedAt: nextRevocationBoundary(previous.removedAt) };
         return { key, zero, row, removedAt: previous?.key === key ? previous.removedAt : 0 };
       });
     });
     return () => { active = false; unsubscribe(); view.destroy(); };
   }, [zero, connected, enabled, args, key]);
-  const held = !!snapshot?.held && !!snapshot.row;
-  useEffect(() => {
-    if (!held) return;
-    // Past the hold it was a revocation: REST may show only a read made after this.
-    const timer = setTimeout(() => setSnapshot((previous) => previous?.held && previous.row
-      ? { ...previous, row: undefined, held: false, removedAt: nextRevocationBoundary(previous.removedAt) } : previous), ROW_HOLD_MS);
-    return () => clearTimeout(timer);
-  }, [held, snapshot?.row]);
   // Review finding (PR 1260, stale access while authorization is down) stands as decided: while Zero cannot read
   // a viewer's stored keys it keeps what that viewer was already given (PR rules box, approved 2026-10-28);
   // a revocation lands when the page's key row goes, or at the first retransform that reads the list.

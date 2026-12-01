@@ -27,7 +27,6 @@ from skill2env_support import add_generation, stamp_historical_unapproved_tasks
 from sqlalchemy.orm import undefer
 from test_score_projection import _sessions
 from test_stored_leaderboard_page import EVIDENCE
-from test_sync_reads import _token, sync_enabled  # noqa: F401  (the fixture)
 
 from ge_api.db.tables import (
     AnalyzeBoardPart,
@@ -39,9 +38,11 @@ from ge_api.db.tables import (
     Skill2EnvTaskOrigin,
     Task,
     Trial,
+    User,
 )
 from ge_api.services import analyze_parts, analyze_stats
 from ge_api.services.analyze_rebuild import rebuild_all_marked
+from ge_api.services.analyze_stats import zero_readable_boards
 from ge_api.services.dataset_groups import score_saved_group
 from ge_api.services.group_owners import dataset_owner
 from ge_api.testing import (
@@ -541,19 +542,13 @@ async def test_the_status_read_serves_a_dataset_groups_ids_to_its_readers_only(
     assert theirs.json()["detail"] == "no such leaderboard group"
 
 
-async def _granted(client, user, ids):
-    """The board ids `/sync/authorize` grants *user* of *ids*."""
-    token = await _token(client, user)
-    response = await client.post(
-        "/sync/authorize",
-        headers={"authorization": f"Bearer {token}"},
-        json={"resources": [{"kind": "analyze_board", "id": str(i)} for i in ids]},
-    )
-    assert response.status_code == 200, response.text
-    return {item["id"] for item in response.json()["allowed"]}
+async def _granted(session, user, ids):
+    """The boards of *ids* the rule their keys are written from serves *user*."""
+    role = await session.scalar(sa.select(User.role).where(User.user_id == user))
+    principal = Principal(user_id=user, role=role)
+    return {str(i) for i in await zero_readable_boards(session, principal, ids)}
 
 
-@pytest.mark.usefixtures("sync_enabled")
 async def test_zero_serves_public_boards_to_everyone_and_a_custom_one_to_its_creator(
     client, session, users
 ):
@@ -568,12 +563,11 @@ async def test_zero_serves_public_boards_to_everyone_and_a_custom_one_to_its_cre
     judge = await session.get(AnalyzeDatasetJudgeStats, dataset)
     if judge is not None:
         ids.append(judge.board_id)
-    reader = await _granted(client, READER, ids)
+    reader = await _granted(session, READER, ids)
     assert reader == {str(i) for i in ids} - {str(ids[1])}
-    assert await _granted(client, "dev-admin", ids) == {str(i) for i in ids}
+    assert await _granted(session, "dev-admin", ids) == {str(i) for i in ids}
 
 
-@pytest.mark.usefixtures("sync_enabled")
 async def test_zero_stops_serving_a_board_once_a_run_it_counts_is_deleted(
     client, session, users
 ):
@@ -584,7 +578,7 @@ async def test_zero_stops_serving_a_board_once_a_run_it_counts_is_deleted(
     await _round(session, members)
     await drain_score_queue(session)
     board = await _board(session, dataset, public)
-    assert await _granted(client, READER, [board.board_id]) == {str(board.board_id)}
+    assert await _granted(session, READER, [board.board_id]) == {str(board.board_id)}
     # What deleting one's own run writes (owned_run_deletion.py): the job's purge time.
     # The refresh it queues has not run yet, as between the commit and the worker.
     session.info["score_projector"] = False
@@ -596,7 +590,7 @@ async def test_zero_stops_serving_a_board_once_a_run_it_counts_is_deleted(
         f"/datasets/{dataset}/analyze?group_id={public}", headers=as_user(READER)
     )
     assert read.status_code == 404, read.text
-    assert await _granted(client, READER, [board.board_id]) == set()
+    assert await _granted(session, READER, [board.board_id]) == set()
 
 
 async def test_only_public_groups_boards_pair_for_the_judge(

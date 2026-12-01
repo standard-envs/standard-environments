@@ -1,5 +1,5 @@
 """Zero checks the API's sync token itself (`services/zero/src/token.ts`), so it must
-accept exactly the tokens `sync_reads.token_subject` accepts."""
+accept the token the API mints and refuse one differing in any checked part."""
 
 import hashlib
 import hmac
@@ -10,13 +10,10 @@ from pathlib import Path
 
 import jwt
 import pytest
-from fastapi import HTTPException
 from jwt.utils import base64url_encode
-from pydantic import SecretStr
 
 from ge_api.services import signed_tokens
-from ge_api.services.sync_reads import TOKEN_AUDIENCE, TOKEN_SECONDS, token_subject
-from ge_api.settings import ApiSettings
+from ge_api.services.sync_reads import TOKEN_AUDIENCE, TOKEN_SECONDS
 
 ZERO = Path(__file__).resolve().parents[3] / "services" / "zero"
 SECRET = "s" * 32
@@ -42,15 +39,6 @@ def _zero_subject(header: str) -> str | None:
         check=True,
     )
     return json.loads(done.stdout)
-
-
-def _api_subject(header: str) -> str | None:
-    """The account the API's check reads from *header* under `SECRET`, or None."""
-    settings = ApiSettings(zero_enabled=True, zero_signing_secret=SecretStr(SECRET))
-    try:
-        return token_subject(header, settings)
-    except HTTPException:
-        return None
 
 
 def _signed(route: str) -> str:
@@ -108,18 +96,16 @@ def _token(route: str) -> str:
         *((route, None) for route in CLAIM_ROUTES),
     ],
 )
-def test_zero_reads_the_account_the_api_reads_from_a_token(route, account) -> None:
-    """Zero names the account of a token the API issued, and refuses each token the
-    API refuses: another secret, audience, issuer or algorithm, expired, or no claim."""
+def test_zero_reads_the_account_of_a_token_the_api_minted(route, account) -> None:
+    """Zero names the account of a token the API issued, and refuses one under another
+    secret, audience, issuer or algorithm, an expired one, and one missing a claim."""
     header = f"Bearer {_token(route)}"
 
-    assert _api_subject(header) == account
     assert _zero_subject(header) == account
 
 
 def test_zero_refuses_a_token_under_another_scheme() -> None:
-    """Only a `Bearer` header names an account, as the API's check has it."""
+    """Only a `Bearer` header names an account."""
     header = f"Basic {_token('issued')}"
 
-    assert _api_subject(header) is None
     assert _zero_subject(header) is None

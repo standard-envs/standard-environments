@@ -22,7 +22,6 @@ export function access(keys: string[] = KEYS): Access {
 }
 
 /** The handler for a viewer holding `KEYS`, or the *viewer* given. */
-export function handleRequest(input: Request, url: string, fetcher?: typeof fetch,
-  served?: Parameters<typeof handle>[4], viewer: Access = access()): Promise<Response> {
-  return handle(input, url, viewer, fetcher, served);
+export function handleRequest(input: Request, viewer: Access = access()): Promise<Response> {
+  return handle(input, viewer);
 }

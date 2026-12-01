@@ -1,5 +1,4 @@
 import {dirname} from 'node:path';
-import {AUTH_RECHECK_SECONDS} from './auth-recheck.ts';
 import {PUBLICATION_NAME} from './publication.ts';
 
 /** The instance address to dial: private only when the environment says so. */
@@ -50,15 +49,19 @@ export function transportEnvironment(environment: NodeJS.ProcessEnv = process.en
   };
 }
 
+/** zero-cache's two auth timers, which no Zero child starts with, whatever the operator's environment holds. */
+const AUTH_INTERVALS = ['ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS', 'ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS'];
+
 /** Build the environment both Zero children start with: the operator's values, then the launcher's fixed settings. */
 export function zeroEnvironment(environment: NodeJS.ProcessEnv, operatorDirectory: string, queryPort: number): NodeJS.ProcessEnv {
-  // Both auth timers stay until a server-side invalidation hook replaces them (Code rule 11).
-  // polling-allowed: security ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS Zero's allow-list re-check
-  // polling-allowed: security ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS Zero's query re-transform
-  return {...environment, ZERO_APP_ID: 'ge_display', ZERO_APP_PUBLICATIONS: PUBLICATION_NAME,
+  // Neither auth interval is set or passed through: zero-cache keeps its own 300 s token check, and a changed
+  // permission list reaches an open view by event, the tab's fresh token (`viewer.generation`).
+  // Review finding (a tab that ignores the event keeps its rows up to 300 s, where the timer took 5 s) stands as
+  // planned (STA-69, Revocation): the timers were the polling this work removes (Code rule 10); REST refuses at once.
+  const inherited = Object.fromEntries(Object.entries(environment).filter(([name]) => !AUTH_INTERVALS.includes(name)));
+  return {...inherited, ZERO_APP_ID: 'ge_display', ZERO_APP_PUBLICATIONS: PUBLICATION_NAME,
     ZERO_ENABLE_TELEMETRY: 'false', ...storageEnvironment(operatorDirectory), ...transportEnvironment(environment),
-    ZERO_ENABLE_CRUD_MUTATIONS: 'false', ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS: '5',
-    ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS: String(AUTH_RECHECK_SECONDS), ZERO_NUM_SYNC_WORKERS: '1',
+    ZERO_ENABLE_CRUD_MUTATIONS: 'false', ZERO_NUM_SYNC_WORKERS: '1',
     ZERO_QUERY_URL: `http://127.0.0.1:${queryPort}${QUERY_PATH}`, ZERO_MUTATE_URL: `http://127.0.0.1:${queryPort}${MUTATE_PATH}`};
 }
 

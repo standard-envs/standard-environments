@@ -311,7 +311,7 @@ async def _rest_readable_harbor_checks(
     return tasks | await authoring.readable_drafts(session, principal, ids - tasks)
 
 
-#: Kinds a page waits on in states Zero does not serve (a queued analysis), so their
+#: Kinds a page reads over REST (an analysis in any status, an issues list), so their
 #: subjects follow the REST read. The next such kind is one row here.
 REST_READS: dict[
     str, Callable[[AsyncSession, Principal, set[UUID]], Awaitable[set[UUID]]]

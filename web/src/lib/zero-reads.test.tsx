@@ -3,7 +3,7 @@ import { useEffect } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { ZERO_PENDING } from "./zero-connection";
-import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroAnalysisFiles, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts,useZeroCampaignCards, useZeroImprovementIssues, useZeroCampaignTasks, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay } from "./zero-reads";
+import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts,useZeroCampaignCards, useZeroCampaignTasks, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay } from "./zero-reads";
 import { connectTo, openRows, pickRow, resetSync, runRow, sync } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
@@ -75,7 +75,6 @@ it("asks for the viewer once per read", () => {
     useZeroTaskDisplay("task", true); record();
     useZeroTrialDisplay("trial", "agent/trajectory.json", true); record();
     useZeroRows("rows", openRows, pickRow, true); record();
-    useZeroAnalysisFiles("analysis", true); record();
     return null;
   }
   render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
@@ -136,48 +135,6 @@ it.each(["task", "trial"])("preserves %s subscription cleanup and resource isola
   view.unmount();
   expect(sync.destroy).toHaveBeenCalledTimes(sync.listeners.length);
   expect(sync.unsubscribe).toHaveBeenCalledTimes(sync.listeners.length);
-});
-
-it("walks an analysis's file pages and returns them once every page is complete", async () => {
-  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
-  /** Show what the hook returns for one analysis. */
-  function Probe() {
-    const files = useZeroAnalysisFiles("a1", true);
-    return <span data-testid="files">{Array.isArray(files) ? files.map((file) => file.path).join(",") : "pending"}</span>;
-  }
-  const row = (path: string) => ({ analysisId: "a1", path, digest: "sha256:x", sizeBytes: 3, narrative: true });
-  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
-  await waitFor(() => expect(sync.listeners).toHaveLength(1));
-  expect(sync.queries[0]).toEqual({ analysisId: "a1" });
-
-  act(() => sync.listeners[0]([row("a.md"), row("b.md")], "complete"));
-  await waitFor(() => expect(sync.listeners).toHaveLength(2));
-  expect(sync.queries[1]).toEqual({ analysisId: "a1", after: "b.md" });
-  expect(screen.getByTestId("files")).toHaveTextContent("pending");
-
-  act(() => sync.listeners[1]([row("c.md")], "complete"));
-  expect(screen.getByTestId("files")).toHaveTextContent("a.md,b.md,c.md");
-});
-
-it("keeps a walked file list through a re-sync's partial page, as list reads keep their rows", async () => {
-  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
-  /** Show the walked file list, or what the hook returns instead. */
-  function Probe() {
-    const files = useZeroAnalysisFiles("a1", true);
-    return <span data-testid="files">{Array.isArray(files) ? files.map((file) => file.path).join(",") : JSON.stringify(files) ?? "rest"}</span>;
-  }
-  const row = (path: string) => ({ analysisId: "a1", path, digest: "sha256:x", sizeBytes: 3, narrative: true });
-  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
-  await waitFor(() => expect(sync.listeners).toHaveLength(1));
-  act(() => sync.listeners[0]([row("a.md")], "complete"));
-  expect(screen.getByTestId("files")).toHaveTextContent("a.md");
-  act(() => sync.listeners[0]([], "unknown"));
-  expect(screen.getByTestId("files")).toHaveTextContent("a.md");
-  act(() => sync.listeners[0]([row("b.md")], "complete"));
-  expect(screen.getByTestId("files")).toHaveTextContent("b.md");
-  expect(screen.getByTestId("files")).not.toHaveTextContent("a.md");
 });
 
 it("keeps a display row through a re-sync's partial answer, and takes a complete empty one as revocation", async () => {
@@ -504,46 +461,6 @@ it("copies a stored run row's reward as null when the column is empty", async ()
   expect(screen.getByTestId("reward")).toHaveTextContent("null");
 });
 
-it("asks for the issues on screen by id", async () => {
-  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
-  /** Show which issues the hook returned. */
-  function Probe() {
-    const issues = useZeroImprovementIssues(["i1", "i2"], true);
-    return <span data-testid="issues">{Array.isArray(issues) ? issues.map((issue) => issue.state).join(",") : "pending"}</span>;
-  }
-  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
-  await waitFor(() => expect(sync.listeners).toHaveLength(1));
-  expect(sync.queries[0]).toEqual({ issueIds: ["i1", "i2"] });
-  act(() => sync.listeners[0]([{ issueId: "i1", state: "resolved" }], "complete"));
-  expect(screen.getByTestId("issues")).toHaveTextContent("resolved");
-});
-
-it("reopens later file pages when an earlier page's last path moves", async () => {
-  // Review (#1141): a later page kept its old cursor, so a changed first page returned duplicates.
-  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
-  /** Show what the hook returns for one analysis. */
-  function Probe() {
-    const files = useZeroAnalysisFiles("a1", true);
-    return <span data-testid="files">{Array.isArray(files) ? files.map((file) => file.path).join(",") : "pending"}</span>;
-  }
-  const row = (path: string) => ({ analysisId: "a1", path, digest: "sha256:x", sizeBytes: 3, narrative: true });
-  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
-  await waitFor(() => expect(sync.listeners).toHaveLength(1));
-  act(() => sync.listeners[0]([row("a.md"), row("b.md")], "complete"));
-  await waitFor(() => expect(sync.listeners).toHaveLength(2));
-  act(() => sync.listeners[1]([row("c.md")], "complete"));
-
-  act(() => sync.listeners[0]([row("a.md"), row("c.md")], "complete"));
-
-  await waitFor(() => expect(sync.listeners).toHaveLength(3));
-  expect(sync.queries[2]).toEqual({ analysisId: "a1", after: "c.md" });
-  expect(sync.destroy).toHaveBeenCalledTimes(1);
-  act(() => sync.listeners[2]([], "complete"));
-  expect(screen.getByTestId("files")).toHaveTextContent("a.md,c.md");
-});
-
 // The text zero-cache's checkClientSchema sends in a SchemaVersionNotSupported error (Zero 1.10).
 const SKEW_MESSAGE = 'The "analysisFiles" table does not exist or is not one of the replicated tables: "comparison_reads","job_submissions","run_groups".';
 
@@ -554,7 +471,7 @@ it.each(["SchemaVersionNotSupported", "VersionNotSupported", "NewClientGroup"])(
   const reload = vi.fn();
   vi.stubGlobal("location", { reload });
   /** Show whether the replica answers or REST must. */
-  function Probe() { return <span data-testid="files">{JSON.stringify(useZeroAnalysisFiles("a1", true)) ?? "rest"}</span>; }
+  function Probe() { return <span data-testid="files">{JSON.stringify(useZeroCampaignTasks("c1", true)) ?? "rest"}</span>; }
   render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
   await waitFor(() => expect(sync.options).toHaveLength(1));
   const onUpdateNeeded = sync.options[0].onUpdateNeeded as (reason: { type: string; message: string }) => void;
@@ -595,12 +512,12 @@ it("a skew in the same batch as a revocation keeps the revocation boundary", asy
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
   let invalidateClient: ((client: never) => void) | undefined;
   let client: unknown;
-  /** Expose the provider's invalidation and client, and show what the file hook returns. */
+  /** Expose the provider's invalidation and client, and show what a list hook returns. */
   function Probe() {
     const invalidate = useInvalidateZeroReadClient();
     const current = useZeroReadClient();
     useEffect(() => { invalidateClient = invalidate; client = current ?? client; });
-    return <span data-testid="files">{JSON.stringify(useZeroAnalysisFiles("a1", true)) ?? "rest"}</span>;
+    return <span data-testid="files">{JSON.stringify(useZeroCampaignTasks("c1", true)) ?? "rest"}</span>;
   }
   render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
   await waitFor(() => expect(client).toBeDefined());

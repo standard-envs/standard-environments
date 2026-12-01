@@ -3,17 +3,15 @@ import {handleQueryRequest} from '@rocicorp/zero/server';
 import {z} from 'zod';
 import {publicQueries, publicSchema} from './public-schema.ts';
 import {KEYED_QUERIES, queries} from './queries.ts';
-import {schema, type SyncContext} from './schema.ts';
+import {schema} from './schema.ts';
 import {readRequestBody} from './body.ts';
-import {READ_KINDS, type ReadKind} from './kinds.ts';
 import {tokenSubject} from './token.ts';
 
-/** One account's stored permission list (`users.permissions`); empty when no row holds the account. Declared here
- *  so the web's bridge test, which imports this file, needs no database client (`permissions.ts` has the reader). */
+/** One account's stored permission list (`users.permissions`); empty when no row holds the account (`permissions.ts` has the reader). */
 export type PermissionsReader = (userId: string) => Promise<string[]>;
 /** How the handler knows a viewer: the secret its token is signed with, the reader of its stored permission list, and that read's deadline. */
 export type Access = {secret: string; held: PermissionsReader; deadlineMs?: number};
-/** How long the list read may take before the request answers 503: the bound the endpoint call it replaced had. */
+/** How long the list read may take before the request answers 503. */
 export const HELD_DEADLINE_MS = 10000;
 /** The viewer's stored list, or null when the read fails or outlasts its deadline; the log names the error and its database code, no token and no row. */
 async function heldKeys(access: Access, userId: string): Promise<string[] | null> {
@@ -55,22 +53,8 @@ const publicArgs: Record<string, z.ZodType> = {
   // A metric key's form, not a list of them, so a measure the API adds needs no edit here.
   'publicBenchmark.bytask': z.strictObject({listing: z.uuid(), measure: z.string().regex(/^[a-z0-9_]+$/)}),
 };
-const authorization = z.object({user_id: z.string().min(1),
-  // Unbounded: a list grant is server-built per source, and the request cap bounds the rest.
-  allowed: z.array(z.object({kind: z.string(), id: z.uuid()}))});
 
-/** The ids a resource query names in its kind's id fields; undefined when one is not a UUID or a bounded list of them. */
-function namedIds(fields: string[], args: unknown): string[] | undefined {
-  const shape = z.looseObject(Object.fromEntries(fields.map(field => [field, z.union([z.uuid(), z.array(z.uuid()).max(100)]).optional()])));
-  const parsed = shape.safeParse(args ?? {});
-  if (!parsed.success) return undefined;
-  return fields.flatMap(field => {
-    const value = (parsed.data as Record<string, string | string[] | undefined>)[field];
-    return Array.isArray(value) ? value : value ? [value] : [];
-  });
-}
-
-/** Answer a request with no token from the public queries alone, with no call to Python. Anything else
+/** Answer a request with no token from the public queries alone. Anything else
     is refused as the token check always refused it; an empty list keeps a connected visitor connected. */
 async function handlePublicRequest(request: Request): Promise<Response> {
   const text = await readRequestBody(request);
@@ -91,10 +75,8 @@ async function handlePublicRequest(request: Request): Promise<Response> {
   return Response.json(response, {headers: {'Cache-Control': 'no-store'}});
 }
 
-/** Answer the named queries filtered to the viewer's stored permission list, asking Python's read
-    policies only for a kind whose rows hold no keys yet. */
-export async function handleRequest(request: Request, authorizationURL: string, access: Access, fetcher: typeof fetch = fetch,
-  served: {queries: typeof queries; kinds: ReadKind[]} = {queries, kinds: READ_KINDS}): Promise<Response> {
+/** Answer the named queries filtered to the viewer's stored permission list; no query asks the API. */
+export async function handleRequest(request: Request, access: Access): Promise<Response> {
   if (request.method !== 'POST') return new Response(null, {status: 405});
   const bearer = request.headers.get('authorization');
   // Review (PR 1529, rate-limit anonymous client groups), kept: the owner chose the existing
@@ -105,52 +87,23 @@ export async function handleRequest(request: Request, authorizationURL: string, 
   if (text === null) return Response.json({error: 'Request too large'}, {status: 413});
   let json: unknown;
   try {json = JSON.parse(text);} catch {return Response.json({error: 'Invalid JSON'}, {status: 400});}
-  const body = wireRequest(queryNames(served.queries)).safeParse(json);
+  // A name with no row in `KEYED_QUERIES` is refused here, so a query added without its arguments is never served.
+  const body = wireRequest(Object.keys(KEYED_QUERIES)).safeParse(json);
   if (!body.success) return Response.json({error: 'Invalid query request'}, {status: 400});
-  const resources = new Map<string, {kind: string; id: string}>();
   for (const query of body.data[1]) {
-    // Review finding (`in` reads the prototype chain, so `toString` is a 500) does not hold: `wireRequest` admits only
-    // registered `namespace.query` names, which no object inherits; held by 'client ASTs and unknown query names'.
-    if (query.name in KEYED_QUERIES) {
-      if (!KEYED_QUERIES[query.name].safeParse(query.args[0]).success) return Response.json({error: 'Invalid query arguments'}, {status: 400});
-      continue;
-    }
-    const row = served.kinds.find(candidate => candidate.prefix && query.name.startsWith(`${candidate.prefix}.`))!;
-    const ids = namedIds(row.ids ?? [], query.args[0]);
-    if (ids === undefined) return Response.json({error: 'Invalid query arguments'}, {status: 400});
-    for (const id of ids) resources.set(`${row.kind}:${id}`, {kind: row.kind, id});
+    if (!KEYED_QUERIES[query.name].safeParse(query.args[0]).success) return Response.json({error: 'Invalid query arguments'}, {status: 400});
   }
-  // Review (count page queries here, or keep a page or payload limit) does not hold, as noted at `KEYED_QUERIES`: this limit sizes the
-  // list posted to the permission endpoint, which a keyed query never reaches, and no dated incident asks for another (Code rule 12).
-  if (resources.size > 100) return Response.json({error: 'Too many resources'}, {status: 400});
   // The token is the API's own, checked here with the secret both hold; the stored list is empty for no account or a deactivated one.
   const userId = tokenSubject(bearer, access.secret);
   if (!userId) return Response.json({error: 'Unauthorized'}, {status: 401});
-  // Review finding (read the list only for a batch with a keyed query) shown invalid: the read is also what refuses a deactivated
-  // account on a batch naming no query ('empty periodic revalidation'), and it measured 0.4 to 0.5 ms (p50) beside the endpoint's 34 to 37.
   const keys = await heldKeys(access, userId);
   if (!keys) return Response.json({error: 'Authorization unavailable'}, {status: 503});
   if (!keys.length) return Response.json({error: 'Unauthorized'}, {status: 401});
-  // Every endpoint list starts empty, the endpoint's own answer to a request that names nothing.
-  const context: Record<string, unknown> = {userId, keys, ...Object.fromEntries(served.kinds.map(row => [row.context, []]))};
-  // Review finding (a keyed batch skips the endpoint, so `GE_API_ZERO_ENABLED=false` does not stop it) shown invalid: the flag stops
+  // Review finding (`GE_API_ZERO_ENABLED=false` does not stop a read that asks the API nothing) shown invalid: the flag stops
   // minting, so the last token dies within `TOKEN_SECONDS` (300, `sync_reads.py`) and opens only rows the stored list still grants;
-  // rollback turns Zero off by stopping `ge-zero.service` (`infra/zero/README.md`), which ends keyed reads at once.
-  if (resources.size) {
-    const auth = await fetcher(new URL(authorizationURL), {method: 'POST',
-      headers: {'Content-Type': 'application/json', Authorization: bearer},
-      body: JSON.stringify({resources: [...resources.values()]}),
-      signal: AbortSignal.timeout(10000)}).catch(() => null);
-    if (!auth) return Response.json({error: 'Authorization unavailable'}, {status: 503});
-    if (!auth.ok) return Response.json({error: auth.status === 401 || auth.status === 403 ? 'Unauthorized' : 'Authorization unavailable'},
-      {status: auth.status === 401 || auth.status === 403 ? auth.status : 503});
-    const result = authorization.parse(await auth.json());
-    // Review finding (PR 1260, unchecked context cast) does not hold: a registry key that names no
-    // query list fails 'each kind takes its list from the endpoint' in handler.test.ts.
-    for (const row of served.kinds) context[row.context] = result.allowed.filter(allowed => allowed.kind === row.kind).map(allowed => allowed.id);
-  }
+  // rollback turns Zero off by stopping `ge-zero.service` (`infra/zero/README.md`), which ends these reads at once.
   const response = await handleQueryRequest({schema, userID: userId,
     body: JSON.parse(text), query: new URL(request.url).searchParams,
-    handler: (name, args) => mustGetQuery(served.queries, name).fn({args, ctx: context as SyncContext})});
+    handler: (name, args) => mustGetQuery(queries, name).fn({args, ctx: {userId, keys}})});
   return Response.json(response, {headers: {'Cache-Control': 'no-store'}});
 }

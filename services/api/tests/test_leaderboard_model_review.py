@@ -172,11 +172,10 @@ async def test_stored_page_id_tracks_coverage_and_who_may_read_it(session, users
     from custom_benchmark_leaderboard_support import _launch
     from custom_benchmark_rounds_api_support import _trial
     from leaderboard_model_refresh_support import _settings as store_settings
+    from zero_key_support import keyed_pages
 
     from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
-    from ge_api.services.sync_reads import ModelPageSelection, readable_pages
     from ge_api.testing import drain_score_queue, stored_setup
-    from ge_core.ports.identity import Principal, Role
 
     benchmark, tasks, _ = await _scored(session)
     settings, _ = await store_settings(session, benchmark, tasks)
@@ -196,12 +195,9 @@ async def test_stored_page_id_tracks_coverage_and_who_may_read_it(session, users
         )
     )
     await session.flush()
-    selection = ModelPageSelection(settings_id=settings.id, owner="benchmark")
-    granted = [{**selection.key(), "page_id": str(current)}]
-    stranger = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
-    owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
-    assert await readable_pages(session, stranger, [selection]) == granted
+    board = [(await stored_setup(session, settings)).board_id]
+    assert await keyed_pages(session, STRANGER, board) == {current}
     added.owner_only = True
     await session.flush()
-    assert await readable_pages(session, stranger, [selection]) == []
-    assert await readable_pages(session, owner, [selection]) == granted
+    assert await keyed_pages(session, STRANGER, board) == set()
+    assert await keyed_pages(session, OWNER, board) == {current}

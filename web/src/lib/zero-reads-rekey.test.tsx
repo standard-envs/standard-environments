@@ -1,7 +1,7 @@
-import { act, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { ZeroReadProvider } from "./zero-reads";
+import { useInvalidateZeroReadClient, useZeroListChange, useZeroReadClient, ZeroReadProvider } from "./zero-reads";
 import { resetSync, sync } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
@@ -39,6 +39,70 @@ it("watches the viewer's own row and mints a fresh token once it shows a list ne
   expect(fetch).toHaveBeenCalledTimes(2);
   view.unmount();
   expect(sync.destroy).toHaveBeenCalledTimes(1);
+});
+
+/** Show the generation the provider says the viewer's list moved to. */
+function ListChange() {
+  return <span data-testid="list">{useZeroListChange() ?? "as minted"}</span>;
+}
+
+it("tells its readers when the viewer's list moved past the token's, and not while the row still shows the token's list", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  const replies = [minted("first", 4), minted("second", 5)];
+  vi.stubGlobal("fetch", vi.fn(async () => replies.shift()));
+  const view = render(<ZeroReadProvider><ListChange /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.options).toHaveLength(1));
+  showGeneration(4);
+  expect(view.getByTestId("list")).toHaveTextContent("as minted");
+  showGeneration(5);
+  expect(view.getByTestId("list")).toHaveTextContent("5");
+});
+
+it("names each move by its generation, so two moves in one millisecond are two changes", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => minted("first", 4)));
+  const view = render(<ZeroReadProvider><ListChange /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.options).toHaveLength(1));
+  const clock = vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+  showGeneration(5);
+  const first = view.getByTestId("list").textContent;
+  showGeneration(6);
+  clock.mockRestore();
+  expect(view.getByTestId("list").textContent).not.toBe(first);
+});
+
+it("tells its readers when a refreshed token is the first to name a newer list", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  const replies = [minted("first", 4), minted("refreshed", 5)];
+  vi.stubGlobal("fetch", vi.fn(async () => replies.shift()));
+  const view = render(<ZeroReadProvider><ListChange /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.options).toHaveLength(1));
+  await act(async () => { await vi.advanceTimersByTimeAsync(4 * 60_000); });
+  await waitFor(() => expect(sync.connect).toHaveBeenCalledWith({ auth: "refreshed" }));
+  // The row then arrives at the token's own generation, so the watch alone would say nothing.
+  showGeneration(5);
+  expect(view.getByTestId("list")).toHaveTextContent("5");
+});
+
+/** The list change, beside a button that refuses the mounted replica as a REST read answering 403 does. */
+function ListChangeAndRefusal() {
+  const client = useZeroReadClient();
+  const refuse = useInvalidateZeroReadClient();
+  return <><ListChange /><button disabled={!client} onClick={() => client && refuse(client)}>refuse</button></>;
+}
+
+it("tells its readers when the token minted after a refused replica is the first to name a newer list", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  const replies = [minted("first", 4), minted("restarted", 5)];
+  vi.stubGlobal("fetch", vi.fn(async () => replies.shift()));
+  const view = render(<ZeroReadProvider><ListChangeAndRefusal /></ZeroReadProvider>);
+  await waitFor(() => expect(view.getByText("refuse")).toBeEnabled());
+  fireEvent.click(view.getByText("refuse"));
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  await waitFor(() => expect(sync.options).toHaveLength(2));
+  expect(view.getByTestId("list")).toHaveTextContent("5");
 });
 
 it("mints again when the row's first answer is already past the token's generation", async () => {

@@ -21,7 +21,7 @@ function segment(text: string): Record<string, unknown> | undefined {
   } catch {return undefined;}
 }
 
-/** The account a `Bearer` sync token names, as the API's `token_subject` accepts it: HS256 under
+/** The account a `Bearer` sync token names, checked as the API mints it (`signed_tokens.py`): HS256 under
  *  *secret*, our audience and issuer, unexpired, with `sub`, `exp`, `iat` and `jti`; else undefined. */
 export function tokenSubject(authorization: string | null, secret: string, now: number = Date.now()): string | undefined {
   const [scheme, token, ...rest] = (authorization ?? '').split(' ');

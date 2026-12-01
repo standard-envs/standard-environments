@@ -22,7 +22,7 @@ async function startQueryServer(): Promise<{port: number; child: ChildProcess}> 
   const child = spawn(process.execPath, ['--experimental-strip-types', 'src/server.ts'], {
     cwd: new URL('..', import.meta.url), stdio: 'ignore',
     // The upstream database is named but never reached: the server connects at its first list read.
-    env: {...process.env, GE_ZERO_QUERY_PORT: String(port), GE_ZERO_AUTHORIZE_URL: 'http://127.0.0.1:1/never',
+    env: {...process.env, GE_ZERO_QUERY_PORT: String(port),
       GE_API_ZERO_SIGNING_SECRET: 'ingress-test-secret-of-32-bytes!', ZERO_UPSTREAM_DB: 'postgresql://127.0.0.1:1/never'},
   });
   for (let attempt = 0; ; attempt++) {
@@ -52,7 +52,7 @@ test('stopping a query server that already exited returns instead of waiting for
 
 for (const [state, secret] of [['unset', undefined], ['31 bytes long', 'x'.repeat(31)]] as const) test(`the query server exits at startup when its signing secret is ${state}`, {timeout: 5000}, /** Start the real
  *  server without a usable secret; every other startup here uses one of exactly 32 bytes, the fewest accepted. */ async t => {
-  const env: NodeJS.ProcessEnv = {...process.env, GE_ZERO_QUERY_PORT: String(await availablePort()), GE_ZERO_AUTHORIZE_URL: 'http://127.0.0.1:1/never',
+  const env: NodeJS.ProcessEnv = {...process.env, GE_ZERO_QUERY_PORT: String(await availablePort()),
     ZERO_UPSTREAM_DB: 'postgresql://127.0.0.1:1/never'};
   delete env.GE_API_ZERO_SIGNING_SECRET;
   if (secret) env.GE_API_ZERO_SIGNING_SECRET = secret;

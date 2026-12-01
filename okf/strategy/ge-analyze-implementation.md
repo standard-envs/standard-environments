@@ -223,9 +223,10 @@ for an analysis, since both read through `_by_origin`. Issue state is not withhe
 every sibling's mean reward, an unreadable sibling's included (the table above). The runs table also skips this
 route for a group whose trial data is withheld. The runs table, Analyze's saved comparison, and Task QA's proposal and
 evaluation cards read this route. An issue carries its own rows as `measured` on `GET
-/improvement-issues`, so the Analyze panel shows them under the issue. Issue state is live through Zero,
-and the panel reads the list again whenever a live state differs from the listed one, Zero's first
-rows included, which brings `measured` with it. A verdict
+/improvement-issues`, so the Analyze panel shows them under the issue. Since 2026-11-30 (STA-76) a new or deleted
+issue, or a change of an issue's `state` or `dismissed_reason`, notifies its benchmark's live
+subject `benchmark_analyses:<id>`, and the panel reads the list again, which brings `measured`
+with it and drops an issue its deleted report took; until then issue state was live through Zero. A verdict
 that moves no state files no report and sends the page nothing, so its rows wait for the next read.
 
 The API stages them for each analysis too, though run-analysis 0.21.0 reads no staged file. `issue_context` stages what a contributor may read, the rule it already
@@ -294,12 +295,13 @@ and detail for thirty seconds; a queued detail stays immediately refreshable.
 Queued histories re-read when the queued analysis changes (an `analysis:` live event,
 `okf/architectures/live-events.md`) and stop listening when it finishes. Refresh, relaunch and reopening SE Analyze recheck histories before report
 selection. An older ready report remains visible while a newer analysis is queued.
-Since 2026-10-21 the standalone report reads the analysis without its files and takes
-the files from the Zero replica when one is mounted and holds every page of a
-non-empty walk (a ready analysis always has files, so an empty one waits on replication), else from
-`GET /analyses/{id}/files` a page at a time; a revoked replica read is answered by REST, and
-the report shows a loading line until the files arrive. Other report readers keep the
-REST walk inside `fetchAnalysis`.
+Since 2026-10-21 the standalone report reads the analysis without its files. Since
+2026-12-01 (STA-76) it takes the files from `GET /analyses/{id}/files` a page at a time
+(`analysisFilesQuery`, `useAnalysisFiles`), and the report shows a loading line until the
+files arrive. The read's key carries the generation the viewer's permission list last moved
+to in the open tab, so files read or asked for under an older list are not shown and a fresh
+read checks access. From 2026-10-21 until then a mounted Zero replica supplied the files.
+Other report readers keep the REST walk inside `fetchAnalysis`.
 
 ## Metrics and available evidence
 

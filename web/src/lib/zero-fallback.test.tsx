@@ -8,12 +8,12 @@ import registry from "./page-reads.json";
 import { fallbacks, loads } from "@/test/beacons";
 import type { Schema } from "../../../services/zero/src/schema";
 import type { DeadlineReason, LeaderboardReason } from "./zero-fallback.test-support";
-import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroAnalysisFiles, useZeroJobs, useZeroReadClient, useZeroRunGroupList, useZeroTrialDisplay } from "./zero-reads";
+import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroJobs, useZeroReadClient, useZeroRunGroupList, useZeroTrialDisplay } from "./zero-reads";
 
 const sync = vi.hoisted(() => ({ constructFails: false, options: [] as Record<string, unknown>[], listeners: [] as ((...args: unknown[]) => void)[], connection: "connected", connectionListeners: new Set<(state: { name: string }) => void>() }));
 vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: "alice" } }) }));
 vi.mock("../../../services/zero/src/schema", () => ({ schema: {} }));
-vi.mock("../../../services/zero/src/queries", () => ({ ANALYSIS_FILE_PAGE: 2, queries: { analyses: { files: vi.fn((args) => args) }, trials: { display: vi.fn((args) => args) }, jobs: { viewport: vi.fn((args) => args) }, runGroups: { forSource: vi.fn((args) => args), idsForSource: vi.fn((args) => args) } } }));
+vi.mock("../../../services/zero/src/queries", () => ({ queries: { trials: { display: vi.fn((args) => args) }, jobs: { viewport: vi.fn((args) => args) }, runGroups: { forSource: vi.fn((args) => args), idsForSource: vi.fn((args) => args) } } }));
 vi.mock("@rocicorp/zero", () => ({
   Zero: class {
     connection = { connect: vi.fn(), state: { get current() { return { name: sync.connection }; },
@@ -131,18 +131,6 @@ it("reports a list read's complete empty answer as no-row", async () => {
   await waitFor(() => expect(fallbacks()).toEqual(["runGroups.forSource: no-row"]));
 });
 
-it("reports a complete empty file list as no-row, since REST answers in its place", async () => {
-  /** One analysis's file list, which the replica may hold none of. */
-  function Files() {
-    const files = useZeroAnalysisFiles("a1", true);
-    return <span>{Array.isArray(files) ? files.length : "waiting"}</span>;
-  }
-  render(<ZeroReadProvider><Files /></ZeroReadProvider>);
-  await waitFor(() => expect(sync.listeners).toHaveLength(1));
-  act(() => sync.listeners[0]([], "complete"));
-  await waitFor(() => expect(fallbacks()).toEqual(["analyses.files: no-row"]));
-});
-
 it("reports a trial display read that the build cannot sync, and one Zero answers with no row", async () => {
   /** One trial artifact's display row, which REST answers when Zero cannot. */
   function Display() {
@@ -185,8 +173,6 @@ function Revoked({ useRead }: { useRead: () => unknown }) {
 it.each([
   ["a trial display with no trial", [], () => useZeroTrialDisplay(undefined, "a.md", true)],
   ["a trial display of a trial", ["trials.display: revoked"], () => useZeroTrialDisplay("t1", "a.md", true)],
-  ["a file walk with no analysis", [], () => useZeroAnalysisFiles(undefined, true)],
-  ["a file walk of an analysis", ["analyses.files: revoked"], () => useZeroAnalysisFiles("a1", true)],
 ] as const)("under a revoked provider, %s reports %j", async (_read, reported, useRead) => {
   render(<ZeroReadProvider><Revoked useRead={useRead} /></ZeroReadProvider>);
   await waitFor(() => expect(sync.options).toHaveLength(1));
@@ -206,20 +192,12 @@ function DisplayRead() {
   return <span>{String(useZeroTrialDisplay("t1", "a.md", true))}</span>;
 }
 
-/** One analysis's file walk, read page by page. */
-function FilesRead() {
-  return <span>{String(useZeroAnalysisFiles("a1", true))}</span>;
-}
-
 /** A trial artifact's display row with every column the replica publishes, typed from its schema. `scrubVersion` is
  *  `trial_display.SCRUB_VERSION`, the version the query selects. */
 const DISPLAY_ROW: Row<Schema["tables"]["trialDisplay"]> = {
   trialId: "t1", artifactPath: "a.md", revision: "r1", sourceRevision: "s1", projectorVersion: 1, scrubVersion: 2,
   scrubFingerprint: "f1", scrubOwnerId: null, scrubGeneration: 1, state: "ready", metadata: null, chunkCount: 1, totalBytes: 12, reason: null, updatedAt: 1,
 };
-
-/** An analysis file row with every column the replica publishes, typed from its schema. */
-const FILE_ROW: Row<Schema["tables"]["analysisFiles"]> = { analysisId: "a1", path: "a.md", digest: `sha256:${"a".repeat(64)}`, sizeBytes: 12, narrative: false };
 
 /** A run group's summary row with every column the replica publishes, typed from its schema. */
 const GROUP_ROW: Row<Schema["tables"]["runGroupSummaries"]> = { groupId: "g1", datasetId: null, customBenchmarkId: "b1", createdAt: 1, trialDataVisible: false, summary: {} };
@@ -228,7 +206,6 @@ const GROUP_ROW: Row<Schema["tables"]["runGroupSummaries"]> = { groupId: "g1", d
 const FIRST_ROWS: Record<string, [ComponentType, unknown]> = {
   list: [ListRead, [GROUP_ROW]],
   row: [DisplayRead, DISPLAY_ROW],
-  walk: [FilesRead, [FILE_ROW]],
 };
 
 it.each(Object.keys(FIRST_ROWS))("times a page from the first rows a %s read gets, and the token and connection before them", async (kind) => {

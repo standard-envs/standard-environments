@@ -11,13 +11,9 @@ import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects }
 
 import { AnalyzeIssues } from "./analyze-issues";
 
-const zero = vi.hoisted(() => ({ rows: undefined as unknown, asked: [] as string[][] }));
 const navigation = vi.hoisted(() => ({ replace: vi.fn(), isAdmin: true, canRefine: true }));
 vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: "me" }, capabilities: { isAdmin: navigation.isAdmin } }) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: navigation.replace }) }));
-vi.mock("@/lib/zero-reads", () => ({
-  useZeroImprovementIssues: (ids: string[]) => { zero.asked.push(ids); return zero.rows; },
-}));
 
 const BENCHMARK = "11111111-1111-4111-8111-111111111111";
 const GROUP = "22222222-2222-4222-8222-222222222222";
@@ -62,7 +58,7 @@ function panel(client = new QueryClient({ defaultOptions: { queries: { retry: fa
   return <LiveQueryProvider client={client}><AnalyzeIssues source={customBenchmarkSource(BENCHMARK)} canRefine={navigation.canRefine} reports={[{ analysisId: "a1", status: "ready" }]} /></LiveQueryProvider>;
 }
 
-beforeEach(() => { installFakeEventSource(); zero.rows = undefined; zero.asked = []; navigation.isAdmin = true; navigation.canRefine = true; navigation.replace.mockClear(); });
+beforeEach(() => { installFakeEventSource(); navigation.isAdmin = true; navigation.canRefine = true; navigation.replace.mockClear(); });
 afterEach(() => { vi.unstubAllGlobals(); });
 
 it("shows what was measured on an issue", async () => {
@@ -73,33 +69,6 @@ it("shows what was measured on an issue", async () => {
   render(panel());
   expect(await screen.findByText("Mean reward: Improved")).toBeInTheDocument();
   expect(screen.getByText(/\+0\.125 \(\+0\.030 to \+0\.210\) · 12 tasks · 9 up, 2 down/)).toBeInTheDocument();
-});
-
-it("reads the list again when a verdict moves an issue, so its numbers arrive with the state", async () => {
-  serve(wire());
-  zero.rows = [{ issueId: "i1", state: "open", dismissedReason: null }];
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const view = render(panel(client));
-  await screen.findByText(/1 open/);
-  const reads = vi.mocked(fetch).mock.calls.length;
-
-  zero.rows = [{ issueId: "i1", state: "resolved", dismissedReason: null }];
-  view.rerender(panel(client));
-
-  await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBe(reads + 1));
-});
-
-it("reads the list again when Zero's first rows are already ahead of it", async () => {
-  serve(wire());
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const view = render(panel(client));
-  await screen.findByText(/1 open/);
-  const reads = vi.mocked(fetch).mock.calls.length;
-
-  zero.rows = [{ issueId: "i1", state: "resolved", dismissedReason: null }];
-  view.rerender(panel(client));
-
-  await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBe(reads + 1));
 });
 
 it("opens Task QA on an agent setup issue", async () => {
@@ -182,18 +151,6 @@ it("keeps dismissed issues in a collapsed list with their reasons", async () => 
   expect(screen.getByRole("heading", { name: "Issues · 1 open, 0 resolved" })).toBeInTheDocument();
 });
 
-it("lets the replica move a listed issue, and keeps the list while it is revoked", async () => {
-  serve(wire());
-  zero.rows = [{ issueId: "i1", state: "resolved", lastSeenAt: 0, dismissedReason: null, dismissedAt: null }];
-  const { unmount } = render(panel());
-  expect(await screen.findByRole("heading", { name: "Issues · 0 open, 1 resolved" })).toBeInTheDocument();
-  expect(zero.asked.at(-1)).toEqual(["i1"]);
-  unmount();
-  zero.rows = { zeroReadRevokedAt: 1 };
-  render(panel());
-  expect(await screen.findByRole("heading", { name: "Issues · 1 open, 0 resolved" })).toBeInTheDocument();
-});
-
 it("shows no row of the previous source while another source loads", async () => {
   serve(wire());
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -207,7 +164,7 @@ it("shows no row of the previous source while another source loads", async () =>
   await waitFor(() => expect(screen.queryByRole("heading", { name: /^Issues/ })).not.toBeInTheDocument());
 });
 
-it("reads the list again when a report's analysis changes, for issues kept just after it, and never on a timer", async () => {
+it("reads the list again when the benchmark's issues change, for issues kept just after a report, and never on a timer", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
     serve();
@@ -217,14 +174,27 @@ it("reads the list again when a report's analysis changes, for issues kept just 
     serve(wire());
     await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
     expect(vi.mocked(fetch)).not.toHaveBeenCalled();
-    expect(streamSubjects()).toEqual(["analysis:a1"]);
-    await act(async () => { emitChange(["analysis:a1"]); });
+    expect(streamSubjects()).toEqual([`benchmark_analyses:${BENCHMARK}`]);
+    await act(async () => { emitChange([`benchmark_analyses:${BENCHMARK}`]); });
     expect(await screen.findByRole("heading", { name: "Issues · 1 open, 0 resolved" })).toBeInTheDocument();
 
     expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("follows one subject, the benchmark's, however many reports raised its issues, and drops an issue its deleted report took", async () => {
+  serve(wire({ origin_analysis_id: "a0" }), wire({ issue_id: "i2", origin_analysis_id: "a9" }));
+  render(panel());
+  expect(await screen.findByRole("heading", { name: "Issues · 2 open, 0 resolved" })).toBeInTheDocument();
+  expect(streamSubjects()).toEqual([`benchmark_analyses:${BENCHMARK}`]);
+
+  // Report a9 was deleted, and its issue with it: no `analysis:a9` event survives that, the benchmark's does.
+  serve(wire({ origin_analysis_id: "a0", state: "resolved" }));
+  await act(async () => { emitChange([`benchmark_analyses:${BENCHMARK}`]); });
+
+  expect(await screen.findByRole("heading", { name: "Issues · 0 open, 1 resolved" })).toBeInTheDocument();
 });
 
 it("shows the API's reason when a dismissal is refused", async () => {

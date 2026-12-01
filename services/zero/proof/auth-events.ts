@@ -15,7 +15,6 @@ import {PokeHandler} from '../node_modules/@rocicorp/zero/out/zero-client/src/cl
 import {MutationTracker} from '../node_modules/@rocicorp/zero/out/zero-client/src/client/mutation-tracker.js';
 import type {Downstream} from '../node_modules/@rocicorp/zero/out/zero-protocol/src/down.js';
 import type {PatchOperationInternal} from '../node_modules/@rocicorp/zero/out/replicache/src/patch-operation.js';
-import {AUTH_RECHECK_SECONDS} from '../src/auth-recheck.ts';
 import {MUTATE_PATH, QUERY_PATH} from '../src/config.ts';
 import {stopChildren} from '../src/processes.ts';
 import {applyAuthEventsProofPatch, AUTH_EVENTS_PROOF_ZERO_VERSION} from './auth-events-patch.ts';
@@ -154,6 +153,8 @@ async function main(): Promise<void> {
     assert.ok(address && typeof address !== 'string');
     const queryPort = address.port;
     const port = Number(process.env.GE_ZERO_PROOF_PORT ?? 4980);
+    // Both five-second intervals below are this fixture's own: the baseline counts the requests they make, the
+    // patched run shows none, and the launcher (`zeroEnvironment`) sets neither.
     /** Start the same pinned process for initial attachment and reconnect catch-up. */
     function startCache(): void {
       children.push(spawn(process.execPath, [join(root, 'node_modules/@rocicorp/zero/out/zero/src/cli.js')], {
@@ -162,7 +163,7 @@ async function main(): Promise<void> {
         ZERO_STORAGE_DB_TMP_DIR: replicaDirectory, SQLITE_TMPDIR: replicaDirectory, TMPDIR: replicaDirectory,
         ZERO_PORT: String(port), ZERO_CHANGE_STREAMER_PORT: String(port + 1), ZERO_NUM_SYNC_WORKERS: '1',
         ZERO_ENABLE_TELEMETRY: 'false', ZERO_ENABLE_CRUD_MUTATIONS: 'false', ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS: '5',
-        ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS: String(AUTH_RECHECK_SECONDS), ZERO_QUERY_URL: `http://127.0.0.1:${queryPort}${QUERY_PATH}`,
+        ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS: '5', ZERO_QUERY_URL: `http://127.0.0.1:${queryPort}${QUERY_PATH}`,
         ZERO_MUTATE_URL: `http://127.0.0.1:${queryPort}${MUTATE_PATH}`,
         GE_ZERO_PROOF_SEND_BARRIER: eventDriven ? `http://127.0.0.1:${queryPort}/send-barrier` : '', ZERO_ADMIN_PASSWORD: 'isolated-proof-only', ZERO_LOG_LEVEL: 'error'},
       stdio: ['ignore', cacheLog.fd, cacheLog.fd],

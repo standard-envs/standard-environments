@@ -496,7 +496,7 @@ open vault, agent roster and judge catalog re-read, and other users cannot subsc
 | `job_stage` | job id | the `job` read rule (`SAME_RULE` in `live_changes.py`): a run's stage, cancel request, error or finish moving |
 | `run_group_retry` | run group id | the `run_group` read rule (`SAME_RULE`): a write that can change the group's retry state |
 | `analysis` | row id | the REST read (`analysis_facts`) in any status, from `REST_READS`: Zero's rule serves only ready, indexed analyses, and a page waits on a queued one |
-| `benchmark_analyses` | benchmark or dataset id | the REST read (`_rest_readable_benchmarks` in `REST_READS`): published datasets and readable custom benchmarks (`benchmark_access(..., edit=False)`). Sent by `notify_benchmark_analyses` (no table trigger) on commit when an analysis is uploaded (`store_analysis`), launched (`launch_plugin_run`), finished (`file_plugin_result`), or deleted (`delete_analysis`) for any `run_group`, `jobs` (via `credited_membership`), or `round` report belonging to that benchmark, so every viewer with its Analyze history open sees another author's new or deleted report without polling. The wake reaches every viewer who may watch the benchmark, including for a report that viewer cannot read; it carries no report data and the refetch still filters through `analysis_facts`, showing them nothing new. A jobs report uploaded over a regrade job before `TrialOutcome` records `root_agent_job_id` misses this wake and is not yet listed by `_benchmark_analyses_filter` (which uses the same `credited_membership` relation); 0 production analyses have hit that window as of 2026-11-28 |
+| `benchmark_analyses` | benchmark or dataset id | the REST read (`_rest_readable_benchmarks` in `REST_READS`): published datasets and readable custom benchmarks (`benchmark_access(..., edit=False)`). Sent by `notify_benchmark_analyses` on commit when an analysis is uploaded (`store_analysis`), launched (`launch_plugin_run`), finished (`file_plugin_result`), or deleted (`delete_analysis`) for any `run_group`, `jobs` (via `credited_membership`), or `round` report belonging to that benchmark, so every viewer with its Analyze history open sees another author's new or deleted report without polling. Since 2026-12-01 (STA-76) the `improvement_issues` trigger sends it too, for the issue's own benchmark or dataset, on an issue's insert, delete, or change of `state` or `dismissed_reason`, and `project_findings` sends it when it writes a report's issues and verdicts (a verdict can leave both watched columns as they were); the Analyze panel's issues list follows both. The wake reaches every viewer who may watch the benchmark, including for a report that viewer cannot read; it carries no report data and the refetch still filters through `analysis_facts`, showing them nothing new. A jobs report uploaded over a regrade job before `TrialOutcome` records `root_agent_job_id` misses this wake and is not yet listed by `_benchmark_analyses_filter` (which uses the same `credited_membership` relation); 0 production analyses have hit that window as of 2026-11-28 |
 | `harbor_checks` | task id or draft id | the REST read from `REST_READS` (2026-11-11): `visible_to` for a task version, the draft read rule for a draft (`authoring.readable_drafts`): one set-based query on `task_drafts` drops unknown ids and admits the viewer's own drafts (any, for an operator), so only another author's draft takes the per-draft base-task check. `harbor_check_runs` sends it when a run is queued or deleted and when its `passed` or `recorded_at` moves; a draft's subject is its draft id, so one subscription covers every revision |
 | `user` | user id | that user: their jobs, run groups and analyses |
 | `user_runs` | user id | that user: their runs appearing, finishing or going, kept apart from `user` so a run list does not re-read on a job's other columns |
@@ -844,7 +844,7 @@ both the job and its build spec; the original start time is retained. Reconnecti
 subscribes every channel before enabling retries to read fresh state, including changes
 committed while the listener was disconnected.
 There is no idle state timer or new reconcile in this path. Other worker waits remain
-for later work; Zero's authorization timers remain unchanged.
+for later work; Zero's five-second authorization timers were removed on 2026-11-30 (STA-76).
 
 Image composition refuses a git-sourced MCP before any git command when its repo starts with `-` or its subdir is not a canonical relative path, naming the field. It also refuses an env key that is not a shell identifier while resolving the descriptor, so a cache hit carries the same contract (2026-11-30, STA-87).
 
@@ -1343,20 +1343,22 @@ authorization and durable evidence rules.
   `packages/ge-core/src/ge_core/adapters/billing_export.py` repeats
   BigQuery result requests while `jobComplete` is false; completed-result pagination
   is ordinary reads and stays separate from the wait.
-- `services/zero/src/launcher.ts` sets Zero's authorization revalidation and query
-  retransformation intervals to 5 s. Keep those checks until a server-side invalidation
-  hook proves revocation and token expiry take effect without client cooperation. A change
+- Zero sets neither authorization interval since 2026-11-30 (STA-76): `zeroEnvironment` in
+  `services/zero/src/config.ts` leaves revalidation and query retransformation at zero-cache's
+  own 300 s default, and the 5 s overrides went with the permission endpoint they asked. A change
   to an account's own stored permission list reaches its open tabs as an event (2026-11-29,
   STA-71): the tab holds one Zero view of its own `permissions_generation` and mints a fresh
   token when that passes its token's, which makes zero-cache re-run its queries. That is a
-  wait on a replicated row, with no timer, and it needs the tab's cooperation, so the 5 s
-  checks stay. The
-  Analyze-board half of that condition is met (2026-11-14): a board's `["stale"]` mark, or a
+  wait on a replicated row, with no timer, and it needs the tab's cooperation: a tab that
+  gives none keeps what its list gave it until the 300 s re-transform or its token's
+  five-minute expiry. The server-side invalidation hook that would close that window
+  (`services/zero/proof/auth-events.ts`) is not built. No
+  Analyze-board rebuild waits on a Zero timer (2026-11-14): a board's `["stale"]` mark, or a
   dirty `LeaderboardModelSettings` row for a setup-only owner, is the durable demand, written
   in the change's own commit, and only that write asks (2026-11-16). The shared recovery
   has no timer: a failed start arms its process's one retry of the start pass on a
   failure-only backoff (`retry_beside`), and a start lost with its process is made by the next process's
-  start pass (`ask_owed_rebuilds`), so no read asks and the 5 s re-check is no retry. The
+  start pass (`ask_owed_rebuilds`), so no read asks. The
   worker's 5-minute `analyze-rebuild-ask` row did that from 2026-11-14 to 2026-11-16.
   A public listing's refresh is asked in the same way (2026-11-17), as the owner kind
   `listing` keyed by its benchmark. The asks are a commit that asks a listed benchmark's

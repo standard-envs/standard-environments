@@ -73,7 +73,7 @@ and bootstrap records the generation and wake before COMMIT. When the publicatio
 already exists, the marker migration grants SELECT on its name and generation to the
 configured Zero login; a missing role or failed grant fails the migration. First-time
 bootstrap grants its selected login. Missing metadata or permission fails startup.
-Publication reads have no periodic timer; the five-second authorization timers remain.
+Publication reads have no periodic timer, and since 2026-11-30 (STA-76) the launcher sets no authorization interval, which leaves zero-cache's own 300 s token check.
 Out-of-band publication or published-table DDL must increment the publication's
 `zero_publication_revisions.generation` and queue `pg_notify('ge_zero_publication_changed', 'ge_zero_display')`
 in the same transaction. Publication-affecting migration DDL must use a transaction,

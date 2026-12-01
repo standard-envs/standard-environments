@@ -136,7 +136,7 @@ phase is that store; a dataset pass does not lap it and logs `rounds_ms=0`.
 Zero serves the page through `leaderboards.modelPage` (benchmark) or
 `leaderboards.datasetModelPage` (dataset) through the page's stored keys, as Standard's
 (2026-11-30, STA-74; `okf/architectures/zero-display-sync.md`, Stored page keys), with
-no call to `/sync/authorize`. A benchmark setup's page holds the keys a Standard page of
+no call to the API. A benchmark setup's page holds the keys a Standard page of
 its benchmark holds; a dataset setup's holds `audience:signed_in` and `audience:evidence`
 when public and `user:<creator>` when personal, each only while its holders read all the
 page's trials and tasks. The setup's board is served by the board rule, unchanged: a
@@ -1017,7 +1017,7 @@ viewer must read every trial (the trial-set rule) and see every run (the leaderb
 run rule). The board refuses a viewer who fails it; the leaderboard's stored page
 instead falls back to the live computation, and also falls back when the viewer cannot
 see a task in `task_ids`, which the board aliases. `viewer_may_read_stored_page` asks all
-of it together, for the REST reader, the groups summary and Zero's permission endpoint: the
+of it together, for the REST reader and the groups summary: the
 viewer must see every run in `named_run_group_ids` and no run of the benchmark the owner
 does not (`viewer_sees_no_extra_run`). It does not compare task versions: the stored page
 is the owner's build, so a regrade on a task version the owner cannot read does not count
@@ -1475,8 +1475,8 @@ frame into its parent (`commit_rebuild_frame`), a rolled-back or closed savepoin
 discards that transaction's uncommitted frame (`discard_rebuild_frame` on `after_transaction_end`),
 the `before_commit` listing hook reads the surviving root frame (`root_rebuild_frame`), and only
 the outermost commit pops and starts each surviving owner once (2026-11-19). Only a write asks (2026-11-16): a REST read (`/analyze`, `/analyze/status`, the
-model-groups page, the stored leaderboard page and its groups summary) and the Zero
-permission pass (`/sync/authorize`) answer at once with what is stored and start nothing.
+model-groups page, the stored leaderboard page and its groups summary) answers at once
+with what is stored and starts nothing, and a Zero query reads stored rows alone.
 An owed mark, and for a model setup its `LeaderboardModelSettings.dirty`, is the durable
 demand: each is written in the change's own commit, and only the start after it can be
 lost. A held mark owes nothing itself: its run's end writes an owed data mark. A
@@ -1790,7 +1790,7 @@ script.
 Zero publishes `analyze_board_parts` (`analyzeBoards.parts`, one board's parts) and, since
 2026-11-30 (STA-74), `analyze_board_keys` (`board_id, key`, revision `e3a9c7d1f254`). The
 query returns a board's parts only when the board holds one of the keys in the viewer's
-stored permission list (`users.permissions`), and makes no call to `/sync/authorize`.
+stored permission list (`users.permissions`), and makes no call to the API.
 `services/board_keys.py` writes the keys from the per-viewer rule, which is unchanged
 (`zero_readable_boards` in `analyze_stats.py`). It asks the rule for three readers: an
 account with no role and no runs, which gives the board `audience:signed_in`; an operator
@@ -1875,8 +1875,8 @@ until then Zero serves the board as stored:
 - Between the migration and the worker's first start the table is empty, the status read
   says `replicated: false`, and every board reads REST.
 
-The API still answers kind `analyze_board` on `/sync/authorize` (`_board_loader`) for a
-Zero service of the previous release; Zero no longer asks for it. Checking APEX's board (1,802 trials) for a contributor,
+The per-viewer rule is asked by the key writer alone (`board_keys.py`) since 2026-11-30
+(STA-76), when `/sync/authorize` and its `analyze_board` kind were removed. Checking APEX's board (1,802 trials) for a contributor,
 trial-set check included, takes about 28 ms. The check asks `shared_job` only for trials
 outside the viewer's own and public tasks' (none on a public board): evaluated whole it took
 0.7 s a call (`trial_plainly_visible_to`, 2026-10-28), when `shared_job` rebuilt every shared

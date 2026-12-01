@@ -1,5 +1,4 @@
 import { pageReplica, pageRow } from "@/lib/zero-leaderboard-page.test-support";
-import { ROW_HOLD_MS } from "@/lib/zero-leaderboard-page";
 import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
 import { openWithRetainedFailure } from "@/test/retained-failure";
@@ -867,16 +866,10 @@ async function openLeaderboardOverUnsavedWork() {
   return { user, view, replica, detail, reads: detail.mock.calls.length, answer: () => answer };
 }
 
-/** Withdraws the stored row past its hold, which moves the access boundary and starts the held detail re-read. */
+/** Withdraws the stored row, which moves the access boundary and starts the held detail re-read. */
 async function withdrawStoredRow({ replica, detail, reads }: Awaited<ReturnType<typeof openLeaderboardOverUnsavedWork>>) {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
-  try {
-    act(() => replica.publish(() => undefined));
-    act(() => { vi.advanceTimersByTime(ROW_HOLD_MS); });
-    await waitFor(() => expect(detail.mock.calls.length).toBeGreaterThan(reads));
-  } finally {
-    vi.useRealTimers();
-  }
+  act(() => replica.publish(() => undefined));
+  await waitFor(() => expect(detail.mock.calls.length).toBeGreaterThan(reads));
 }
 
 /** Answers the held detail re-read with the same benchmark, then waits two macrotasks, because TanStack Query
@@ -2919,13 +2912,8 @@ it("renders the ready synced leaderboard while the groups summary and page GETs 
   expect(screen.getByText(/Calculated /)).toBeInTheDocument();
   expect(screen.getByText("Loading comparison groups…")).toBeInTheDocument();
   expect(leaderboardApi.fetchBenchmarkLeaderboard).not.toHaveBeenCalled();
-  vi.useFakeTimers();
   act(() => replica.publish(() => undefined));
-  act(() => { vi.advanceTimersByTime(ROW_HOLD_MS - 1); });
-  expect(screen.getByRole("table", { name: "Ranked configurations" })).toBeInTheDocument();
-  act(() => { vi.advanceTimersByTime(1); });
   expect(screen.queryByRole("table", { name: "Ranked configurations" })).not.toBeInTheDocument();
-  vi.useRealTimers();
   vi.unstubAllEnvs();
 });
 
@@ -2942,13 +2930,8 @@ it("ignores a late pre-revocation detail response and waits for fresh REST autho
   renderDetail("leaderboard");
   await waitFor(() => expect(detail).toHaveBeenCalledTimes(1));
   expect(replica.requests).toHaveLength(1);
-  vi.useFakeTimers({ shouldAdvanceTime: true });
   act(() => replica.publish(() => undefined));
-  act(() => { vi.advanceTimersByTime(ROW_HOLD_MS - 1); });
-  expect(detail).toHaveBeenCalledTimes(1);
-  act(() => { vi.advanceTimersByTime(1); });
   await waitFor(() => expect(detail).toHaveBeenCalledTimes(2));
-  vi.useRealTimers();
   await act(async () => { oldResponse(customBenchmark({ name: "Stale private response", canEdit: true, canShare: true })); });
   expect(screen.queryByRole("heading", { name: "Stale private response" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Benchmark actions" })).not.toBeInTheDocument();

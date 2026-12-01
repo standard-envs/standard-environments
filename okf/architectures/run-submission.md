@@ -359,7 +359,6 @@ verified:
     status: pass
 covers:
   - "services/api/src/ge_api/services/run_list_rows.py"
-  - "services/api/src/ge_api/services/run_list_floors.py"
   - "services/api/src/ge_api/db/tables/run_list_rows.py"
   - "services/api/migrations/versions/20261114_run_list_rows.py"
   - "services/api/migrations/versions/20261115_run_list_reads.py"
@@ -3860,7 +3859,9 @@ holds it. The run pass writes them: `_answer` calls `store_trial_keys`
 (class 1526), for the trials of every run it was asked for, a grading job's included, and
 for each trial whose job row is gone, which holds its submitter's key alone. It returns
 the trials whose keys changed, and the same commit asks the board rule again for each
-stored Analyze board covering one (`store_covering_board_keys`;
+stored Analyze board covering one, or covering a trial of an asked run that was purged
+(`_purged_trials`: a purge moves no trial key, yet takes the page from every reader
+but operators) (`store_covering_board_keys`;
 [analyze board](analyze-board.md), Delivery through Zero). A stored run's share keys (`SHARE_KEYS` in
 `run_visibility.py`, the prefixes the `share_part` part also takes) are read back from
 the `run_list_keys` rows that commit wrote, and calculated only for asked runs with no
@@ -4014,8 +4015,8 @@ shares, and each value of a filter a scalar column cannot hold (`dataset:`, `cb:
 of `run_list_parts`, but neither the part bodies nor `run_list_asks`. A run of a member task
 of a published, live benchmark also holds `cb:open:<benchmark id>` (`OPEN_SCOPE_KEY`, written
 by `_keys`) beside its `cb:<benchmark id>`, whether or not one of the benchmark's groups
-launched it; an unpublish, archive or deletion takes the key at the next pass and floors no
-run, since `cb:` is in `FILTER_KEYS`. Zero's benchmark scope narrows by it for a viewer holding none of the benchmark's keys
+launched it; an unpublish, archive or deletion takes the key at the next pass.
+Zero's benchmark scope narrows by it for a viewer holding none of the benchmark's keys
 (`benchmarkRuns`, `services/zero/src/queries.ts`); REST's scope still matches `cb:<id>` behind
 its own benchmark check (`_require_custom_benchmark_scope`).
 
@@ -4133,7 +4134,7 @@ statement, for every listed run with no row or a row of another shape (the backf
 reads every ask present and answers them in commits of `RUN_BATCH` (500) runs, oldest ask
 first, and before each commit after the first it reads the asks committed since and answers them next, in commits that hold no run of the backlog (a run that fails whenever it is asked for would otherwise send each batch of a rebuild to one-at-a-time commits; `test_a_run_asked_during_a_pass_shares_its_commit_with_no_waiting_run`), and one batch of the backlog follows each such commit, so a run asked for again during every commit cannot hold a rebuild (`test_a_run_asked_for_during_every_commit_does_not_hold_the_waiting_runs`), and a
 run made private during a rebuild is rewritten within two commits and not after the rebuild
-(2026-11-29; Zero lists a run by its stored keys alone, `zero-display-sync.md`); a run whose rewrite fails alone has its stored row, keys and parts dropped and floored in its own commit (`_withhold`), on every lane, while one of the asks the pass read for it is left (none left means a commit stored the run after all, its reply lost or another worker's, so the row stays), so no Zero list shows a dropped run until a later pass stores it, while REST lists it by the live rule, because a run whose ask waits with no stored row sends the read to the live queries (`_moving`, below), and it keeps its asks; a drop that fails is logged and holds up no run after it, and that run keeps its old row and keys, which Zero still lists it by, until a later pass rewrites or drops it from the asks it kept; each commit takes advisory lock class 1526, recalculates its runs, rewrites a run only
+(2026-11-29; Zero lists a run by its stored keys alone, `zero-display-sync.md`); a run whose rewrite fails alone has its stored row, keys and parts dropped in its own commit (`_withhold`), on every lane, while one of the asks the pass read for it is left (none left means a commit stored the run after all, its reply lost or another worker's, so the row stays), so no Zero list shows a dropped run until a later pass stores it, while REST lists it by the live rule, because a run whose ask waits with no stored row sends the read to the live queries (`_moving`, below), and it keeps its asks; a drop that fails is logged and holds up no run after it, and that run keeps its old row and keys, which Zero still lists it by, until a later pass rewrites or drops it from the asks it kept; each commit takes advisory lock class 1526, recalculates its runs, rewrites a run only
 when its digest moved (the digest covers the parts), and deletes the asks it read for them. A
 rewrite writes only the key and part rows that differ (`_store_changed`): it deletes the
 stored keys and parts the run no longer has, inserts the new ones, and updates a part whose
@@ -4389,7 +4390,7 @@ of until the pass rewrites it and deletes the ask. A run is named when:
   until the pass: the rule errs toward withholding and never toward showing;
 - a preference part the reader's key opens still points to a source trial the reader can no
   longer read (`test_a_regrade_with_a_shared_preference_is_withheld_when_its_source_closes`).
-  After the pass, a floor keeps the old replica row closed until its rewrite arrives.
+  After the pass, Zero lists the run by the keys stored with its rewritten row.
 
 The rule is read once per asked run, in a one-row lateral inside `withheld_runs`, so what
 a call reads of `trials` follows the asked runs and not the table, for Zero's authorize
@@ -4407,40 +4408,18 @@ reader who holds a key of it or a live share of it
 (`test_a_run_whose_row_no_key_of_the_reader_opens_is_not_named_to_it`), so the rule discloses
 no run's id to a stranger.
 
-The withholding ends with the ask, but a Zero replica can trail that commit, so the pass also
-writes `run_list_floors` (revision `3f1d6b9a2c47`): `store_with_floors` in `run_list_floors.py`
-reads what each asked run's stored row shows (`_shown`: its keys other than the filter keys
-`FILTER_KEYS`, the trial rewards in its row and parts, a preference in the row unless a part holds a
-replacement, and each part holding one; a regrade whose source is hidden moves the source's preference
-into parts, so that swap counts, while a new vote, which only changes counts, floors nothing) before and after
-`store_runs`. A run whose rewritten row stopped showing any of them is floored under every key
-its old row held; comparing the rows the pass itself wrote floors a revocation that commits
-mid-pass (`test_a_revocation_landing_mid_pass_still_floors_the_row_it_narrowed`). The floor
-and the rewritten row's `computed_at` share one `clock_timestamp()` read after the pass takes
-its lock, never the transaction's `now()`, which a pass that waited on the lock would date
-before the rows the last holder committed
-(`test_a_run_narrowed_again_gets_a_floor_past_the_row_it_reopened_with`). A run that only
-loses a key is floored too (`test_a_run_that_only_loses_a_key_floors_its_old_key_holders`),
-except one that loses only `bench:open` and that key's parts: an unpublish takes that key
-from every run of the benchmark and leaves each row and its other keys' parts whole, and
-flooring them would add about 11,877 runs to every account's floors, where 702 runs were
-floored in all on 2026-11-28. Before `bench:open` an unpublish wrote no floor either. Readers
+The withholding ends with the ask. Until 2026-11-30 the pass also wrote a release floor
+(`run_list_floors`, revision `3f1d6b9a2c47`) for each run its rewrite narrowed, which the
+permission endpoint answered so that a trailing Zero replica could not serve the old row. Zero
+stopped reading floors on 2026-11-29 (STA-71), when it began listing a run by the keys stored
+with its row, and the writer (`run_list_floors.py`) went with the endpoint (STA-76); the table
+is left unread and unwritten, on every lane. Readers
 match a run by `bench:open` since 2026-11-29 (STA-71: `viewer_run_keys` returns the stored list),
 so on a Zero replica an unpublish closes a run to other accounts when its pass rewrites the row
 and that row arrives, and until then the replica lists the row stored before the unpublish
 (`test_an_unpublish_closes_a_run_to_other_accounts_once_its_row_is_rewritten`). `GET /runs`
 leaves the run out from the unpublish's own commit: its waiting ask withholds it from an account
-the live rule refuses (`withheld_runs`), on every lane. A
-narrowing of such a run still floors it under `bench:open`
-(`test_a_publication_adds_the_open_key_and_part_and_its_end_takes_them`).
-A floor never reaches a reader who held none of those keys
-(`test_a_floor_reaches_no_reader_who_held_no_key_of_the_old_row`), and a pass that narrows
-nothing writes none (`test_a_pass_that_narrows_nothing_leaves_no_floor`). `authorize` also
-floors a run by id for a reader its live shares reach
-(`test_the_authorize_answer_floors_a_run_its_reader_reaches_by_live_share`). Floors are
-matched on the reader's current keys, so a later holder of a key is answered the ids of runs
-that left it; this is accepted, since an id opens nothing (`run_withheld` already sends
-unreadable ids) and every by-id read re-checks the live rule. Zero's side of the
+the live rule refuses (`withheld_runs`), on every lane. Zero's side of the
 rule is in `okf/architectures/zero-display-sync.md`.
 
 ## Custom benchmark source (2026-09-30)

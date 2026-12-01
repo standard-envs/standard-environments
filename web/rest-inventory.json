@@ -349,7 +349,6 @@
     {"method":"GET","path":"/skill-overlays","tag":"runs","summary":"The caller's skill overlays, newest first","kind":"page-read","files":["src/data/skill-overlays-client.ts"]},
     {"method":"POST","path":"/skill-overlays","tag":"runs","summary":"Upload skill folders a run can inject in place of the image's own","kind":"write","files":["src/data/skill-overlays-client.ts"]},
     {"method":"GET","path":"/skill-overlays/{overlay_id}","tag":"runs","summary":"One skill overlay","kind":"api-read","files":[]},
-    {"method":"POST","path":"/sync/authorize","tag":"sync","summary":"Authorize","kind":"write","files":[]},
     {"method":"POST","path":"/sync/token","tag":"sync","summary":"Token","kind":"write","files":[]},
     {"method":"POST","path":"/task-qa/benchmarks/{benchmark_id}/analyze-context","tag":"task-qa","summary":"Preview Analyze Context","kind":"page-read","files":["src/data/task-qa-client.ts"]},
     {"method":"GET","path":"/task-qa/benchmarks/{benchmark_id}/evidence-choices","tag":"task-qa","summary":"Benchmark Evidence Choices","kind":"page-read","files":["src/data/task-qa-client.ts"]},
