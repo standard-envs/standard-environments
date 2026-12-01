@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { campaignComparisonFromWire, endCampaign, type Campaign } from "@/data/campaigns-client";
 import { campaignKeys, useCampaign, useCampaignComparison, useCampaignTasks } from "@/data/campaigns-hooks";
+import { ApiRequestError } from "@/data/client";
 import { sourceHref } from "@/data/run-groups-client";
 import { FIRST_RANGE, nextOpenRange, type CampaignRange } from "@/lib/campaign-range";
 import { campaignStanding, type CampaignStanding } from "@/lib/campaign-standing";
@@ -191,13 +192,16 @@ export function CampaignBoard({
   const comparison = useCampaignComparison(
     identity.userId, campaignId, liveStatus ?? storedStatus, comparisonUsesRest && !reauthorizing && !stored.error, revoked,
   );
+  // A campaign hidden from this viewer returns 404 from the comparison endpoint.
+  const comparisonRefused = comparison.error instanceof ApiRequestError && [401, 403, 404].includes(comparison.error.status);
   const comparisonData = useMemo(() => {
+    if (comparisonUsesRest && (comparisonRefused || (revoked !== undefined && comparison.isError))) return undefined;
     if (pendingWhileOffline && (comparison.isFetching || comparison.isError)) return null;
-    if (comparisonUsesRest) return revoked !== undefined && comparison.isError ? undefined : comparison.data;
+    if (comparisonUsesRest) return comparison.data;
     if (!Array.isArray(liveComparison)) return undefined;
     const payload = liveComparison[0]?.payload;
     return isPendingComparisonPayload(payload) ? null : campaignComparisonFromWire(payload);
-  }, [liveComparison, comparison.data, comparison.isFetching, comparison.isError, pendingWhileOffline, comparisonUsesRest, revoked]);
+  }, [liveComparison, comparison.data, comparison.isFetching, comparison.isError, comparisonRefused, pendingWhileOffline, comparisonUsesRest, revoked]);
   const tiles = useMemo(() => (live ? liveTiles : (storedTiles.data ?? [])), [live, liveTiles, storedTiles.data]);
   const tilesLoaded = live || storedTiles.data !== undefined;
   const rows = comparisonData?.rows;
@@ -225,8 +229,8 @@ export function CampaignBoard({
   const filling = status === "filling";
   const isLive = filling || status === "open";
   const showPauseNotice = (paused && isLive) || (comparisonUsesRest && comparisonData === null && !comparison.isError);
-  const finishedComparisonCanRefresh = status === "complete" && comparisonUsesRest &&
-    (comparisonData !== undefined || comparison.isError);
+  const comparisonCanRefresh = comparisonUsesRest &&
+    (comparison.isError || (status === "complete" && comparisonData !== undefined));
   // A join's own claims move the automatic range, so a running join keeps the one it started on.
   // Review finding shown invalid: a rerun alone launches nothing that captured a selection, so the
   // automatic range may follow its claims; a join clicked during it holds the range from its start.
@@ -255,7 +259,7 @@ export function CampaignBoard({
         <section aria-label="Setup" className="rounded-lg border border-border-soft bg-panel px-4 py-3">
           <CampaignSetupFields campaign={campaign} />
         </section>
-        {showPauseNotice || finishedComparisonCanRefresh ? (
+        {showPauseNotice || comparisonCanRefresh ? (
           <LivePaused
             showNotice={showPauseNotice}
             onRefresh={() => void refresh()}
