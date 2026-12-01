@@ -93,7 +93,7 @@ def test_sqlite_is_opened_read_only(workspace):
 # --- duckdb over a data file -------------------------------------------------
 
 
-def test_duckdb_reads_a_csv_as_a_view_named_data(workspace):
+def test_duckdb_reads_a_csv_as_a_table_named_data(workspace):
     """A dump is not a database; duckdb makes it queryable without an import."""
     assert (
         rk.db_query_matches(

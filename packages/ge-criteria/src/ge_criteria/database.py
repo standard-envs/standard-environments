@@ -173,7 +173,7 @@ def db_query_matches(
         target: A database file in the workspace (``.db``, ``.sqlite``,
             ``.duckdb``), a data file duckdb can read (``.parquet``, ``.csv``,
             ``.json``), or a ``postgres://`` DSN. Data files are exposed to the
-            query as a view named ``data``.
+            query as a table named ``data``.
         query: SQL returning at least one row and column.
         op: Any operator from ``ge_criteria._compare``, so this covers
             thresholds and ranges as well as equality.
