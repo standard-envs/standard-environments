@@ -1,7 +1,7 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 
-import { LANDING_ORIGIN } from "./site";
+import { LANDING_ORIGIN, TERMS_URL } from "./site";
 
 /**
  * The landing origin the app links to is the one the landing site's wrangler.jsonc names as SITE_ORIGIN.
@@ -19,4 +19,10 @@ it("falls back to the landing origin in the draft route, not a second literal", 
   const route = readFileSync("src/app/blog/draft-access/route.ts", "utf8");
   expect(route).toContain("?? LANDING_ORIGIN");
   expect(route).not.toContain(LANDING_ORIGIN);
+});
+
+/** The sign-in terms link goes to the terms page the landing site builds from this file, so a moved or removed page fails here. */
+it("points the sign-in terms link at the landing site's terms page", () => {
+  expect(existsSync("../landing/src/pages/terms.astro")).toBe(true);
+  expect(TERMS_URL).toBe(`${LANDING_ORIGIN}/terms/`);
 });
