@@ -4626,7 +4626,7 @@ class JobService:
         other defence.
 
         **Revoked credentials:** live keys run via `_run_redaction_secrets` plus shapes;
-        a revoked opaque key without a recognized shape is not masked by exact value.
+        once its vault blob and capture are deleted, an opaque key is not exact-masked.
         """
         # **Any role, not just the agent.** The gate's oracle rung binds only a
         # judge -- all of its spend *is* the judge's -- and keying on AGENT
