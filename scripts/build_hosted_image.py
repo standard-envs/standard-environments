@@ -222,9 +222,7 @@ _WEB_INPUTS = (
     "images/web/reuse-port.cjs",
 )
 
-#: Zero's manifest, lockfile, sources and pinned Node installer. The stage archives
-#: these paths at HEAD; its content tag hashes package-lock.json and Node inputs raw,
-#: dependency/lifecycle fields of package.json, and comment-stripped src files.
+#: Zero's manifest, lockfile, sources and Node pin; runtime/comment-stripped tag only.
 _ZERO_INPUTS = (
     "services/zero/package.json",
     "services/zero/package-lock.json",
@@ -237,7 +235,14 @@ _ZERO_PACKAGE_RUNTIME_FIELDS = (
     "dependencies",
     "optionalDependencies",
     "peerDependencies",
+    "peerDependenciesMeta",
+    "bundleDependencies",
+    "bundledDependencies",
     "overrides",
+    "workspaces",
+    "cpu",
+    "os",
+    "libc",
     "type",
     "imports",
 )
@@ -311,7 +316,7 @@ class _AmbiguousLex(Exception):
 
 
 def zero_package_runtime_manifest(raw: bytes) -> bytes:
-    """Serialize Zero's runtime manifest fields and npm lifecycle hooks deterministically."""
+    """Serialize Zero's runtime package fields and lifecycle scripts canonically."""
     try:
         manifest = json.loads(raw)
     except ValueError:
@@ -326,9 +331,7 @@ def zero_package_runtime_manifest(raw: bytes) -> bytes:
     scripts = manifest.get("scripts")
     if isinstance(scripts, dict):
         lifecycle = {
-            name: scripts[name]
-            for name in _ZERO_LIFECYCLE_SCRIPTS
-            if name in scripts
+            name: scripts[name] for name in _ZERO_LIFECYCLE_SCRIPTS if name in scripts
         }
         if lifecycle:
             kept["scripts"] = lifecycle
@@ -336,7 +339,7 @@ def zero_package_runtime_manifest(raw: bytes) -> bytes:
 
 
 def _can_precede_regex(prev: tuple[str, str] | None) -> bool:
-    """Return True for known regex starts, False for division, else raise for raw fallback."""
+    """Return True for regex start, False for division, else raise for raw fallback."""
     if prev is None:
         return True
     kind, text = prev
@@ -350,7 +353,7 @@ def _can_precede_regex(prev: tuple[str, str] | None) -> bool:
 
 
 def _scan_quoted(text: str, start: int, quote: str) -> int:
-    """Return the index after a single/double quoted string, or raise if unterminated."""
+    """Return index past a quoted string, or raise if unterminated."""
     i, n = start + 1, len(text)
     while i < n:
         ch = text[i]
@@ -371,17 +374,17 @@ def _scan_quoted(text: str, start: int, quote: str) -> int:
 
 
 def _scan_regex(text: str, start: int) -> int:
-    """Return the index after `/pattern/flags`, respecting escapes and `[...]` classes."""
+    """Return index past `/pattern/flags`, respecting escapes and `[...]` classes."""
     i, n = start + 1, len(text)
     in_class = False
     while i < n:
         ch = text[i]
         if ch == "\\":
-            if i + 1 >= n or text[i + 1] in ("\n", "\r"):
+            if i + 1 >= n or text[i + 1] in ("\n", "\r", "\u2028", "\u2029"):
                 raise _AmbiguousLex()
             i += 2
             continue
-        if ch in ("\n", "\r"):
+        if ch in ("\n", "\r", "\u2028", "\u2029"):
             raise _AmbiguousLex()
         if ch == "[" and not in_class:
             in_class = True
@@ -415,7 +418,7 @@ def _scan_template_segment(text: str, start: int) -> tuple[int, bool]:
 
 
 def strip_js_comments(raw: bytes) -> tuple[bytes, bool]:
-    """Strip JS/TS comments conservatively; return `(raw, True)` on any lexer ambiguity."""
+    """Strip JS/TS comments; return `(raw, True)` on any lexer ambiguity."""
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
@@ -429,6 +432,7 @@ def strip_js_comments(raw: bytes) -> tuple[bytes, bool]:
     i, n = 0, len(text)
 
     def flush_token(token: str, next_prev: tuple[str, str]) -> None:
+        """Emit one code token, restoring a collapsed space if needed."""
         nonlocal pending_space, line_has_code, prev
         if pending_space and line_has_code:
             out.append(" ")
@@ -438,6 +442,7 @@ def strip_js_comments(raw: bytes) -> tuple[bytes, bool]:
         prev = next_prev
 
     def emit_newline() -> None:
+        """Emit at most one newline per non-empty line, trimming trailing spaces."""
         nonlocal pending_space, line_has_code
         pending_space = False
         if line_has_code:
@@ -445,6 +450,7 @@ def strip_js_comments(raw: bytes) -> tuple[bytes, bool]:
             line_has_code = False
 
     def resume_template(token_start: int, text_start: int, *, flush_space: bool) -> int:
+        """Copy template text after an opening backtick or closing `${...}` brace."""
         nonlocal line_has_code, pending_space, prev
         if flush_space and pending_space and line_has_code:
             out.append(" ")
@@ -469,11 +475,17 @@ def strip_js_comments(raw: bytes) -> tuple[bytes, bool]:
                 line_has_code = False
                 i = end
                 continue
-            if ch in (" ", "\t", "\r"):
-                if ch != "\r":
-                    pending_space = True
+            if ch in (" ", "\t"):
+                pending_space = True
                 i += 1
                 continue
+            if ch == "\r":
+                if i + 1 < n and text[i + 1] == "\n":
+                    i += 1
+                    continue
+                raise _AmbiguousLex()
+            if ch in ("\u2028", "\u2029"):
+                raise _AmbiguousLex()
             if ch == "\n":
                 emit_newline()
                 i += 1
@@ -481,15 +493,27 @@ def strip_js_comments(raw: bytes) -> tuple[bytes, bool]:
             if ch == "/":
                 nxt = text[i + 1] if i + 1 < n else ""
                 if nxt == "/":
-                    end = text.find("\n", i + 2)
-                    i = n if end == -1 else end
+                    terminators = [
+                        pos
+                        for sep in ("\n", "\r", "\u2028", "\u2029")
+                        if (pos := text.find(sep, i + 2)) != -1
+                    ]
+                    if not terminators:
+                        i = n
+                        continue
+                    end = min(terminators)
+                    if text[end] in ("\u2028", "\u2029") or (
+                        text[end] == "\r" and not text.startswith("\r\n", end)
+                    ):
+                        raise _AmbiguousLex()
+                    i = end
                     continue
                 if nxt == "*":
                     end = text.find("*/", i + 2)
                     if end == -1:
                         raise _AmbiguousLex()
                     comment = text[i + 2 : end]
-                    if "\n" in comment:
+                    if any(sep in comment for sep in ("\n", "\r", "\u2028", "\u2029")):
                         emit_newline()
                     else:
                         pending_space = True
@@ -516,7 +540,11 @@ def strip_js_comments(raw: bytes) -> tuple[bytes, bool]:
             if ch == "`":
                 i = resume_template(i, i + 1, flush_space=True)
                 continue
-            if ch == "#" and i + 1 < n and (text[i + 1].isalpha() or text[i + 1] in "$_"):
+            if (
+                ch == "#"
+                and i + 1 < n
+                and (text[i + 1].isalpha() or text[i + 1] in "$_")
+            ):
                 j = i + 2
                 while j < n and (text[j].isalnum() or text[j] in "$_"):
                     j += 1
@@ -527,9 +555,7 @@ def strip_js_comments(raw: bytes) -> tuple[bytes, bool]:
                 j = i + 1
                 while j < n:
                     c = text[j]
-                    if c.isalnum() or c in "_.":
-                        j += 1
-                    elif c in "+-" and text[j - 1] in "eE":
+                    if c.isalnum() or c in "_." or (c in "+-" and text[j - 1] in "eE"):
                         j += 1
                     else:
                         break
@@ -538,10 +564,13 @@ def strip_js_comments(raw: bytes) -> tuple[bytes, bool]:
                 continue
             if ch.isalpha() or ch in "$_" or ord(ch) > 127:
                 j = i + 1
-                while j < n and (text[j].isalnum() or text[j] in "$_" or ord(text[j]) > 127):
+                while j < n and (
+                    text[j].isalnum() or text[j] in "$_" or ord(text[j]) > 127
+                ):
                     j += 1
                 ident = text[i:j]
-                flush_token(ident, ("ident", ident))
+                is_member = prev is not None and prev[1] in (".", "?.")
+                flush_token(ident, ("div_target" if is_member else "ident", ident))
                 i = j
                 continue
             if ch == "{":
@@ -572,8 +601,10 @@ def strip_js_comments(raw: bytes) -> tuple[bytes, bool]:
             if op in ("++", "--", ".", "?."):
                 next_prev = ("ambiguous", op)
             elif op == "!":
-                is_unary = prev is None or prev[0] in ("regex_punct", "bang") or (
-                    prev[0] == "ident" and prev[1] in _REGEX_PREFIX_KEYWORDS
+                is_unary = (
+                    prev is None
+                    or prev[0] in ("regex_punct", "bang")
+                    or (prev[0] == "ident" and prev[1] in _REGEX_PREFIX_KEYWORDS)
                 )
                 next_prev = ("bang", "!") if is_unary else ("ambiguous", "!")
             elif op[-1] in _REGEX_PUNCT_CHARS or op == "...":
@@ -616,7 +647,7 @@ def _git_blobs(blobs: list[str]) -> dict[str, bytes]:
 
 
 def normalize_zero_input(path: str, raw: bytes) -> bytes | None:
-    """Return runtime-relevant bytes for Zero manifest/src files, or None to hash raw."""
+    """Return runtime bytes for Zero manifest/src files, or None to hash raw."""
     if path == "services/zero/package.json":
         return zero_package_runtime_manifest(raw)
     if path.startswith("services/zero/src/") and path.endswith(_ZERO_SOURCE_EXTENSIONS):
@@ -775,7 +806,17 @@ def _listed_inputs(image: HostedImage) -> bytes:
             capture_output=True,
         ).stdout
     raw_tree = subprocess.run(
-        ["git", "-C", str(REPO_ROOT), "ls-tree", "-r", "-z", "HEAD", "--", *image.inputs],
+        [
+            "git",
+            "-C",
+            str(REPO_ROOT),
+            "ls-tree",
+            "-r",
+            "-z",
+            "HEAD",
+            "--",
+            *image.inputs,
+        ],
         check=True,
         capture_output=True,
     ).stdout
@@ -783,9 +824,9 @@ def _listed_inputs(image: HostedImage) -> bytes:
     for record in raw_tree.split(b"\0"):
         if not record:
             continue
-        meta, path = record.split(b"\t", 1)
+        meta, raw_path = record.split(b"\t", 1)
         mode, obj_type, blob = meta.decode().split()
-        entries.append((mode, obj_type, blob, path.decode()))
+        entries.append((mode, obj_type, blob, raw_path.decode()))
     target_blobs = sorted(
         {
             blob

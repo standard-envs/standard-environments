@@ -1211,7 +1211,7 @@ def test_two_commits_with_the_same_zero_inputs_name_the_same_image(
 def test_one_changed_byte_in_any_zero_input_names_a_new_image(
     path: str, edit: str | None, tmp_path: Path, monkeypatch, capsys
 ) -> None:
-    """Every runtime/build input changes the Zero content tag when its runtime behavior changes."""
+    """Every Zero input moves the tag when its runtime behavior changes."""
     mod = _load()
     repo = _zero_repo(tmp_path, monkeypatch, mod, ["20261020-r0"])
     first = _printed_tag(mod, capsys)
@@ -1231,7 +1231,7 @@ def test_one_changed_byte_in_any_zero_input_names_a_new_image(
 def test_zero_comment_and_formatting_edits_keep_the_same_tag(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
-    """Adding or editing JS/TS comments and blank lines outside templates keeps the Zero tag."""
+    """Comment and blank-line edits outside templates keep the same Zero tag."""
     mod = _load()
     repo = _zero_repo(tmp_path, monkeypatch, mod, ["20261020-r0"])
     first = _printed_tag(mod, capsys)
@@ -1252,7 +1252,7 @@ def test_zero_comment_and_formatting_edits_keep_the_same_tag(
 def test_zero_added_or_renamed_src_file_names_a_new_image(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
-    """Adding or renaming a file under services/zero/src changes the Zero content tag."""
+    """Adding or renaming a file under services/zero/src moves the Zero tag."""
     mod = _load()
     repo = _zero_repo(tmp_path, monkeypatch, mod, ["20261020-r0"])
     first = _printed_tag(mod, capsys)
@@ -1274,6 +1274,11 @@ def test_zero_added_or_renamed_src_file_names_a_new_image(
         (lambda d: d.__setitem__("version", "9.9.9"), False),
         (lambda d: d["dependencies"].__setitem__("zod", "9.9.9"), True),
         (lambda d: d["overrides"].__setitem__("undici@^7", "7.30.2"), True),
+        (
+            lambda d: d.__setitem__("peerDependenciesMeta", {"x": {"optional": True}}),
+            True,
+        ),
+        (lambda d: d.__setitem__("bundledDependencies", ["zod"]), True),
         (lambda d: d.__setitem__("type", "commonjs"), True),
         (lambda d: d.__setitem__("imports", {"#x": "./src/config.ts"}), True),
         (lambda d: d["scripts"].__setitem__("preinstall", "echo hi"), True),
@@ -1287,7 +1292,7 @@ def test_zero_added_or_renamed_src_file_names_a_new_image(
 def test_zero_package_json_hashes_only_runtime_and_lifecycle_fields(
     mutate, should_change: bool, tmp_path: Path, monkeypatch, capsys
 ) -> None:
-    """Non-runtime package.json fields reuse the tag; runtime and npm lifecycle fields rebuild."""
+    """Non-runtime package.json edits keep the tag; runtime/lifecycle edits move it."""
     mod = _load()
     repo = _zero_repo(tmp_path, monkeypatch, mod, ["20261020-r0"])
     first = _printed_tag(mod, capsys)
@@ -1302,13 +1307,32 @@ def test_zero_package_json_hashes_only_runtime_and_lifecycle_fields(
 @pytest.mark.parametrize(
     ("source", "expected", "fallback"),
     [
-        ("const a = '//' + \"http://x\"; // strip", "const a = '//' + \"http://x\";", False),
+        (
+            "const a = '//' + \"http://x\"; // strip",
+            "const a = '//' + \"http://x\";",
+            False,
+        ),
         ("const r = /\\/\\*/; // comment", "const r = /\\/\\*/;", False),
         ("const r = /[/]/; /* block */", "const r = /[/]/;", False),
         ("const z = a / b / c; // div", "const z = a / b / c;", False),
-        ("const u = `${x + '//'} /* keep */ ${y /* strip */}`;", "const u = `${x + '//'} /* keep */ ${y}`;", False),
+        (
+            "const u = `${x + '//'} /* keep */ ${y /* strip */}`;",
+            "const u = `${x + '//'} /* keep */ ${y}`;",
+            False,
+        ),
         ("return /*\nmulti\n*/ x;", "return\nx;", False),
-        ("const x = (a + b) / c; // ambiguous", "const x = (a + b) / c; // ambiguous", True),
+        (
+            "const x = a.return / 1 + /[//]/.test(s); // c",
+            "const x = a.return / 1 + /[//]/.test(s);",
+            False,
+        ),
+        (
+            "const x = (a + b) / c; // ambiguous",
+            "const x = (a + b) / c; // ambiguous",
+            True,
+        ),
+        ("// note\rconst x = 1;\n", "// note\rconst x = 1;\n", True),
+        ("// note\u2028const x = 1;\n", "// note\u2028const x = 1;\n", True),
         ("const s = 'unterminated; // raw", "const s = 'unterminated; // raw", True),
         ("const c = 1; /* unterminated", "const c = 1; /* unterminated", True),
     ],
@@ -1316,7 +1340,7 @@ def test_zero_package_json_hashes_only_runtime_and_lifecycle_fields(
 def test_strip_js_comments_traps_and_safe_fallbacks(
     source: str, expected: str, fallback: bool
 ) -> None:
-    """Strings, regexes, template `${...}`, divisions, ASI newlines and fallbacks behave safely."""
+    """Strings, regexes, template ${...}, division, ASI newlines behave safely."""
     mod = _load()
     out, fell_back = mod.strip_js_comments(source.encode())
     assert fell_back is fallback
@@ -1324,7 +1348,7 @@ def test_strip_js_comments_traps_and_safe_fallbacks(
 
 
 def test_strip_js_comments_on_all_real_zero_sources() -> None:
-    """All real services/zero/src TS files strip without fallback, idempotently, keeping strings."""
+    """All real zero/src files strip without fallback, idempotently, keeping strings."""
     mod = _load()
     src_dir = SCRIPTS.parent / "services" / "zero" / "src"
     files = sorted(src_dir.glob("*.ts"))
@@ -1335,15 +1359,16 @@ def test_strip_js_comments_on_all_real_zero_sources() -> None:
         assert not fell_back, f"{path.name} fell back to raw bytes"
         again, fell_back2 = mod.strip_js_comments(stripped)
         assert not fell_back2 and again == stripped, f"{path.name} is not idempotent"
-        # Every single/double quoted string literal on non-comment lines survives verbatim.
+        # Every quoted literal on non-comment lines must survive verbatim.
         decoded = stripped.decode()
         for line in raw.decode().splitlines():
             s = line.lstrip()
             if not s or s.startswith(("//", "/*", "*")) or "/*" in line or "//" in line:
                 continue
-            for lit in re.findall(r"'[^'\\]*(?:\\.[^'\\]*)*'|\"[^\"\\]*(?:\\.[^\"\\]*)*\"", line):
+            for lit in re.findall(
+                r"'[^'\\]*(?:\\.[^'\\]*)*'|\"[^\"\\]*(?:\\.[^\"\\]*)*\"", line
+            ):
                 assert lit in decoded, f"{path.name} lost string literal {lit}"
-
 
 
 @pytest.mark.parametrize("stage", [0, 1])
