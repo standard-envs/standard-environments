@@ -133,21 +133,25 @@ def upgrade() -> None:
     bind.execute(sa.text(SPLIT_ROWS), BINDS)
     boards = bind.execute(
         sa.text(
-            "SELECT board_id, value::text FROM analyze_board_parts WHERE part = :p"
+            "SELECT board_id, value::text, digest FROM analyze_board_parts"
+            " WHERE part = :p"
         ),
         {"p": BOARD},
     ).all()
-    for board_id, text in boards:
+    for board_id, text, digest in boards:
         document = json.loads(text)
         trimmed = _trim(document)
         if trimmed != document:
+            # A part a live rebuild stored after the read keeps its value (Codex and
+            # Greptile, #3074): the release serving then writes none of these fields.
             bind.execute(
                 sa.text(
                     "UPDATE analyze_board_parts SET value = CAST(:v AS jsonb),"
                     " digest = md5(CAST(:v AS jsonb)::text)"
                     " WHERE board_id = :b AND part = :p"
+                    " AND digest = :d"
                 ),
-                {"v": json.dumps(trimmed), "b": board_id, "p": BOARD},
+                {"v": json.dumps(trimmed), "b": board_id, "p": BOARD, "d": digest},
             )
     # Review finding (batch these deletes) does not hold: production's 540,686
     # trial_metric_values rows scan in 0.5 s (2026-12-01), and a DELETE locks only
