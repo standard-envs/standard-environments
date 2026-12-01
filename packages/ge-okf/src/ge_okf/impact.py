@@ -534,16 +534,18 @@ def check_impact(
         )
         dropped = set(base_covering) - set(covering)
         added_covering = tuple(sorted(set(covering) - set(base_covering)))
+        exists = os.path.lexists(workspace / source_path)
         # A deleted file (lexists: a dangling symlink still exists) leaves `covers:`
         # with its notes, which must change with it; it then needs no mapping.
-        if (
-            dropped
-            and not os.path.lexists(workspace / source_path)
-            and set(base_covering) <= set(changed_concepts)
-        ):
+        if dropped and not exists and set(base_covering) <= set(changed_concepts):
             continue
         # A note this diff retired was edited by that diff, which meets its old claim.
         retired_here = dropped & current_coverage.retired_paths & changed_concepts
+        if retired_here and not exists:
+            # Retiring drops coverage: a deleted file still owes every unchanged note.
+            stale = tuple(sorted(set(base_covering) - changed_concepts))
+            missing.append(MissingConceptUpdate(source_path, stale))
+            continue
         removed_covering = tuple(sorted(dropped - retired_here))
         coverage_rehomed = bool(
             removed_covering
@@ -554,10 +556,7 @@ def check_impact(
             missing.append(MissingConceptUpdate(source_path, removed_covering))
         elif not covering:
             unmapped.append(source_path)
-        # A deleted source keeps the every-note rule above: its live notes still change.
-        elif changed_concepts.isdisjoint(covering) and not (
-            retired_here and os.path.lexists(workspace / source_path)
-        ):
+        elif changed_concepts.isdisjoint(covering) and not retired_here:
             missing.append(MissingConceptUpdate(source_path, covering))
 
     required_unmapped = tuple(
