@@ -22,24 +22,6 @@ _PROFILE_COLUMNS = (
 )
 
 
-def account_profile_columns(
-    first_name: str | None,
-    last_name: str | None,
-    github_username: str | None,
-    linkedin_url: str | None,
-    website_url: str | None,
-) -> dict[str, object]:
-    """The projection's profile columns, with the API's own completion rule."""
-    return {
-        "first_name": first_name,
-        "last_name": last_name,
-        "github_username": github_username,
-        "linkedin_url": linkedin_url,
-        "website_url": website_url,
-        "profile_complete": profile_complete(first_name, last_name, linkedin_url),
-    }
-
-
 def account_profile_values(
     *,
     first_name: str | None | object = _UNSET,
