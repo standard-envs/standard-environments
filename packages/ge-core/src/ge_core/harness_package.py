@@ -15,6 +15,7 @@ from pathlib import PurePosixPath, PureWindowsPath
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from ge_core.bounded_tar import BoundedTarInfo
 from ge_core.repo_manifest import DEFAULT_MANIFEST_PATH, manifest_candidates
 
 MAX_ARCHIVE = 32 * 1024 * 1024
@@ -40,6 +41,14 @@ def is_exact_commit(revision: object) -> bool:
 
 class SourceBudgetExceeded(ValueError):
     """A source archive exceeded its compressed, expanded or member budget."""
+
+
+class _HarnessTarInfo(BoundedTarInfo):
+    """Harness archive headers, refused as an exceeded source budget."""
+
+    # Pen test 2026-11, hardening note 2: this path skipped the shared tar caps.
+    refusal = SourceBudgetExceeded
+    subject = "Harness archive"
 
 
 class SourceFiles(dict[str, bytes]):
@@ -114,7 +123,9 @@ def source_archive(data: bytes) -> Iterator[tarfile.TarFile]:
     try:
         with (
             gzip.GzipFile(fileobj=io.BytesIO(data)) as zipped,
-            tarfile.open(fileobj=_ArchiveReader(zipped), mode="r|") as archive,
+            tarfile.open(
+                fileobj=_ArchiveReader(zipped), mode="r|", tarinfo=_HarnessTarInfo
+            ) as archive,
         ):
             yield archive
     except (tarfile.TarError, EOFError, gzip.BadGzipFile, zlib.error):
