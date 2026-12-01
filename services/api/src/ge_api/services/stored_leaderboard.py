@@ -36,7 +36,12 @@ from ge_api.services.analyze_rebuild import Owner
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_evidence_parts import restore_evidence
-from ge_api.services.leaderboard_groups import saved_groups, visible_run_scope
+from ge_api.services.leaderboard_groups import (
+    UNKNOWN_PARTITION,
+    saved_groups,
+    visible_run_scope,
+)
+from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
 from ge_api.services.leaderboard_sort import COLUMNS, SortKey, sort_rows
 from ge_api.services.observability import authorize_trial_set, trial_set_readable
 from ge_api.services.score_state import scores_state
@@ -315,11 +320,25 @@ async def answer_from_store[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPa
     limit: int,
     table: Any,
 ) -> PageT | None:
-    """A stored row's page cut for this read, asking nothing; Building while a changed
-    definition rebuilds; None, logged, for a viewer or an old schema."""
+    """A stored row's page cut for this read, asking nothing; Building while a build
+    replaces it; None, logged, for a viewer, damaged evidence or an old schema."""
     if not readable:
         reads_live(owner, "viewer")
         return None
+    # Every Building caller names the owner as `benchmark_id`; a row stored before pages
+    # has no page to take it from.
+    identity = {"benchmark_id": owner[1]} | {
+        key: stored.page[key]
+        for key in ("benchmark_id", "group_id", "partition_id")
+        if isinstance(stored.page, dict) and key in stored.page
+    }
+
+    def building(reason: str) -> PageT:
+        """This page as Building, for *reason*; the next build wakes the reader."""
+        return building_page(
+            model, owner, reason, **identity, limit=limit, offset=offset
+        )
+
     marks = await marks_of(session, [stored.board_id])
     # A changed definition returns Building without reading the previous page's parts.
     if (
@@ -327,16 +346,7 @@ async def answer_from_store[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPa
         and marks
         and not serves_stored_page(marks[stored.board_id][1])
     ):
-        # Review: both stored-page writers use typed models requiring benchmark_id;
-        # neither can omit this identity.
-        identity = {
-            key: stored.page[key]
-            for key in ("benchmark_id", "group_id", "partition_id")
-            if key in stored.page
-        }
-        return building_page(
-            model, owner, "definition", **identity, limit=limit, offset=offset
-        )
+        return building("definition")
     # The same coverage id preserves authorization across a rebuild; read its page
     # and evidence in one statement so a concurrent commit cannot mix revisions.
     parts = (
@@ -366,12 +376,13 @@ async def answer_from_store[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPa
         )
     ).one_or_none()
     if current is None:
-        reads_live(owner, "coverage")
-        return None
+        # A build replaced the page between the reads; its `leaderboard:` wake follows.
+        return building("coverage")
     page_data = deepcopy(current[0])
     if not isinstance(page_data, dict) or not await restore_evidence(
         session, stored.board_id, page_data, stored.page_id, parts=current[2] or {}
     ):
+        # No build is coming for damaged parts: read live until STA-136 folds totals.
         reads_live(owner, "evidence")
         return None
     try:
@@ -409,43 +420,84 @@ async def stored_leaderboard_page(
     limit: int,
 ) -> BenchmarkLeaderboardPage | None:
     """The stored page cut for this read; Building while its build runs; None, logged,
-    when the live computation answers (KD2: revision, preview or narrower viewer)."""
+    for an older revision, no group, an unsaved group or a narrower viewer."""
     owner: Owner = ("benchmark", benchmark.benchmark_id)
-    if revision is not None or group_id is None:
-        reads_live(owner, "revision" if revision is not None else "no_group")
+    if group_id is None:
+        reads_live(owner, "no_group")
         return None
     listed = await benchmark_owner(benchmark).definitions(session)
     if group_id not in {g.group_id for g in saved_groups(listed)}:
         reads_live(owner, "preview")
         return None
     selection = _selected(benchmark, group_id, partition_id)
+    if revision is not None:
+        selection = (*selection, AnalyzeGroupStats.revision == revision)
     found = await _flagged_row(session, AnalyzeGroupStats, selection)
-    if found is None or (coverage := coverage_of(found[0])) is None:
-        # Any partition when none is named: a save's placeholder is not the default.
+    if found is None and revision is not None:
+        # A retained older revision is stored nowhere; STA-136 folds it from totals.
+        reads_live(owner, "revision")
+        return None
+
+    def building(reason: str) -> BenchmarkLeaderboardPage:
+        """This group's page as Building, for *reason*."""
+        return building_page(
+            BenchmarkLeaderboardPage,
+            owner,
+            reason,
+            benchmark_id=benchmark.benchmark_id,
+            group_id=group_id,
+            partition_id=partition_id,
+            limit=limit,
+            offset=offset,
+        )
+
+    if found is None:
+        # Any of the group's boards, named partition or not: a save's placeholder and a
+        # blanked group's row (partition "") stand for every partition its build stores.
         rows = (
             AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
             AnalyzeGroupStats.group_id == group_id,
-            AnalyzeGroupStats.partition_id == partition_id
-            if partition_id
-            else sa.true(),
         )
         # Review finding (PR 1597, live for a narrower viewer) does not hold: with no
         # page there is no coverage to judge, Building is for every viewer (U10), and
         # the build's `leaderboard:` wake re-reads into `answer_from_store`, which sends
         # a viewer narrower than the stored page to live.
         if await _build_pending(session, AnalyzeGroupStats, rows):
-            return building_page(
-                BenchmarkLeaderboardPage,
-                owner,
-                "missing",
-                benchmark_id=benchmark.benchmark_id,
-                group_id=group_id,
-                partition_id=partition_id,
-                limit=limit,
-                offset=offset,
+            return building("missing")
+        # A build that stored the page between the two reads has cleared its mark.
+        found = await _flagged_row(session, AnalyzeGroupStats, selection)
+        if found is None:
+            # The owner's build cannot store what only the viewer's own runs add.
+            if not await viewer_sees_no_extra_run(session, principal, benchmark):
+                reads_live(owner, "viewer")
+                return None
+            # With no partition named, the default row was just read and is absent.
+            default = (
+                await _flagged_row(
+                    session,
+                    AnalyzeGroupStats,
+                    (*rows, AnalyzeGroupStats.is_default.is_(True)),
+                )
+                if partition_id
+                else None
             )
-        reads_live(owner, "unstored")
-        return None
+            # A heal placeholder (20261126) looks like a blanked row, so the live read
+            # answers both, as on main: the group's page or its unavailable 404.
+            if default is None or (coverage := coverage_of(default[0])) is None:
+                reads_live(owner, "unstored")
+                return None
+            # A viewer narrower than the page names partitions by their own aliases.
+            if not await viewer_may_read_stored_page(
+                session, principal, benchmark, coverage
+            ):
+                reads_live(owner, "viewer")
+                return None
+            raise BenchmarkRevisionNotFound(UNKNOWN_PARTITION)
+    # Review finding (PR 3077, a page without `task_ids` 404s) does not hold: every
+    # page writer since #1260 sets `page` and each coverage column in one update, and
+    # nothing clears them, so this branch guards a row no writer produces.
+    if (coverage := coverage_of(found[0])) is None:
+        return building("coverage")
     row, flags = found
     return await answer_from_store(
         session,

@@ -238,6 +238,7 @@ from ge_api.db.tables.jobs import (
     RunnerHandle,
 )
 from ge_api.db.tables.leaderboard_groups import LeaderboardGroup
+from ge_api.db.tables.leaderboard_totals import LeaderboardTaskTotals
 from ge_api.db.tables.ledger import (
     LEDGER_APPEND_ONLY_TRIGGER,
     CostAttribution,
@@ -517,6 +518,7 @@ __all__ = [
     "JobSandboxImage",
     "JobSubmission",
     "LeaderboardGroup",
+    "LeaderboardTaskTotals",
     "LeaderboardModelGroup",
     "LeaderboardModelSettings",
     "LedgerEntry",

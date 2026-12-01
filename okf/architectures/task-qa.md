@@ -550,7 +550,8 @@ Handoffs read canonical membership without usage-receipt enrichment;
 legacy and saved-group leaderboards keep their normal page usage summaries.
 Both paths retain their shared row and byte budgets. Revision or attempt drift
 refuses the handoff instead of substituting scope. A group whose page is Building (its build
-has not stored rows yet) is refused with 409 "This Analyze group is still building; select
+has not stored rows yet, or since STA-125 on 2026-11-30 a build replaced its stored page between the leaderboard's
+two reads) is refused with 409 "This Analyze group is still building; select
 evidence once rows appear", on Standard and Model groups alike (2026-11-07). A grouping change refuses it too. Analyze stores
 with each handoff the grouping the viewer chose; it stays in the browser and is never sent. Once a
 private benchmark's chosen grouping moves and the handoff's rows no longer fit it, the handoff is
@@ -566,6 +567,9 @@ canonical default before preview or creation. Public dataset Analyze has no hand
 A used handoff leaves its rows in the URL (`compare`, or `model_lineup` under Models) for Analyze, so the browser records them
 with that field. The other grouping's rows the URL keeps are no request either, and New starts a plain conversation until
 Analyze publishes a selection again. A changed Model groups lineup asks the user to resolve the selected model groups.
+
+<!-- Review finding declined (PR 3077): dated notes are this note's convention on main;
+the "timeless language" line is a plugin checklist, not a repo rule. -->
 
 Private benchmark evidence starts with a saved leaderboard group or all benchmark
 runs. Model, harness, harness version and individual-run controls narrow that
