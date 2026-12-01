@@ -421,8 +421,8 @@ async def test_only_admins_save_settings_and_only_on_their_own_credential(
         "code-review",
         "open-code-review",
         "run-analysis",
-        "task-qa",
         "skill-refinement",
+        "task-qa",
     ]
     assert [name for name, row in rows.items() if row["external"]] == [
         "code-review",

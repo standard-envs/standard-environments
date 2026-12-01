@@ -36,6 +36,10 @@ def _rename(old: str, new: str) -> None:
     op.execute(
         sa.text("DELETE FROM plugin_settings WHERE plugin = :old").bindparams(old=old)
     )
+    # Review note (pre-push, shown invalid): queued rows are renamed too, so a 0.5.0 run
+    # stops on the version mismatch ("launch it again"), not on a missing plugin; none
+    # were queued on 2026-12-01. Checked by an up/down round trip on a ge_test database,
+    # since tests never run migrations (Tests rule 9).
     op.execute(
         sa.text(
             "UPDATE analyses SET producer = :new || substr(producer, length(:old) + 1)"
