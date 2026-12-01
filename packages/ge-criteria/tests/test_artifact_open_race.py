@@ -875,7 +875,7 @@ def test_in_root_directory_symlinks_and_sqlite_hot_journal_and_root_swap(
 def test_absolute_symlink_target_preserves_dotdot_and_wal_mid_copy_retry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Absolute link targets preserve '..' and WAL mid-copy mutation retries cleanly."""
+    """Absolute link targets preserve '..' and WAL mid-copy shift fails immediately."""
     workspace = tmp_path / "workspace"
     nested_sub = workspace / "nested" / "sub"
     nested_sub.mkdir(parents=True)
@@ -893,31 +893,31 @@ def test_absolute_symlink_target_preserves_dotdot_and_wal_mid_copy_retry(
 
     # Simulate a WAL sidecar changing stat_key during copy; staging fails closed.
     wal_db = workspace / "wal_retry.sqlite"
-    with closing(sqlite3.connect(wal_db)) as conn:
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("CREATE TABLE items (v TEXT)")
-        conn.execute("INSERT INTO items VALUES ('wal-retried')")
-        conn.commit()
-        real_stat_key = database.OpenedArtifact.stat_key
-        wal_calls = 0
+    wal_db.write_bytes(b"db")
+    (workspace / "wal_retry.sqlite-wal").write_bytes(b"wal")
+    real_stat_key = database.OpenedArtifact.stat_key
+    wal_calls = 0
 
-        def shift_wal_once(self: Any) -> tuple[int, int, int, int, int]:
-            """Alter -wal stat key once right after temp_copy finishes."""
-            nonlocal wal_calls
-            key = real_stat_key(self)
-            if self.name.endswith("-wal"):
-                wal_calls += 1
-                if wal_calls == 3:
-                    return (key[0], key[1], key[2] + 1, key[3], key[4])
-            return key
+    def shift_wal_once(self: Any) -> tuple[int, int, int, int, int]:
+        """Alter -wal stat key once right after temp_copy finishes."""
+        nonlocal wal_calls
+        key = real_stat_key(self)
+        if self.name.endswith("-wal"):
+            wal_calls += 1
+            if wal_calls == 3:
+                return (key[0], key[1], key[2] + 1, key[3], key[4])
+        return key
 
-        monkeypatch.setattr(database.OpenedArtifact, "stat_key", shift_wal_once)
-        query = rk.db_query_matches(
-            "wal_retry.sqlite", "SELECT v FROM items", expected="wal-retried"
-        )
-        with pytest.raises(database.DatabaseError, match="changed while staging"):
-            query(workspace)
-        assert wal_calls == 3
+    monkeypatch.setattr(database.OpenedArtifact, "stat_key", shift_wal_once)
+    monkeypatch.setattr(
+        database, "_query_sqlite", lambda *a, **kw: pytest.fail("query must not run")
+    )
+    query = rk.db_query_matches(
+        "wal_retry.sqlite", "SELECT v FROM items", expected="wal-retried"
+    )
+    with pytest.raises(database.DatabaseError, match="changed while staging"):
+        query(workspace)
+    assert wal_calls == 3
 
 
 def test_symlink_dag_expansion_stops_at_max_symlinks(tmp_path: Path) -> None:

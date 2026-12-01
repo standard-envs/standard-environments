@@ -822,3 +822,32 @@ def test_html_xls_refuses_mht_companion_traversal_and_ssrf_urls(tmp_path, monkey
     )
     with pytest.raises(RefusedArtifact):
         load_grid(ws, "abs_mht.xls")
+
+    (ws / "ext_mht.xls").write_text(
+        "MIME-Version: 1.0\r\n"
+        'Content-Type: multipart/related; boundary="B"\r\n\r\n'
+        "--B\r\n"
+        "Content-Location: http://169.254.169.254/evil.htm\r\n\r\n"
+        "pwn\r\n--B--\r\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(RefusedArtifact):
+        load_grid(ws, "ext_mht.xls")
+
+    (ws / "mht_tab_ssrf.xls").write_text(
+        "MIME-Version: 1.0\r\n"
+        'Content-Type: multipart/related; boundary="B"\r\n\r\n'
+        "--B\r\n"
+        "Content-Type: text/html\r\n"
+        "Content-Location: file:///C:/book/main.htm\r\n\r\n"
+        '<html><frameset><frame src="tabstrip.htm"></frameset></html>\r\n'
+        "--B\r\n"
+        "Content-Type: text/html\r\n"
+        "Content-Location: file:///C:/book/tabstrip.htm\r\n\r\n"
+        '<table><tr><td><a href="http://169.254.169.254/secret.htm">S1</a>'
+        "</td></tr></table>\r\n"
+        "--B--\r\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(RefusedArtifact):
+        load_grid(ws, "mht_tab_ssrf.xls")

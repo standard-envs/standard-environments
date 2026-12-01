@@ -27,7 +27,7 @@ def test_database_staging_raises_on_concurrent_mutation(
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     db_path = workspace / "snap.sqlite"
-    _make_sqlite(db_path, "stable")
+    db_path.write_bytes(b"db")
 
     calls = 0
     real_stat_key = database.OpenedArtifact.stat_key
@@ -42,6 +42,9 @@ def test_database_staging_raises_on_concurrent_mutation(
         return key
 
     monkeypatch.setattr(database.OpenedArtifact, "stat_key", one_transient_shift)
+    monkeypatch.setattr(
+        database, "_query_sqlite", lambda *a, **kw: pytest.fail("query must not run")
+    )
     with pytest.raises(database.DatabaseError, match="changed while staging"):
         rk.db_query_matches("snap.sqlite", "SELECT v FROM items", expected="stable")(
             workspace
@@ -56,22 +59,15 @@ def test_database_wal_generation_swap_raises_on_first_attempt(
     workspace = tmp_path / "workspace"
     workspace.mkdir()
 
-    def build_wal_db(path: Path, tag: str) -> sqlite3.Connection:
-        """Create a WAL-mode SQLite file with uncheckpointed *tag* state."""
-        conn = sqlite3.connect(path)
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("CREATE TABLE meta (k TEXT)")
-        conn.execute("INSERT INTO meta VALUES (?)", (tag,))
-        conn.commit()
-        conn.execute("CREATE TABLE items (v TEXT)")
-        conn.execute("INSERT INTO items VALUES (?)", (tag,))
-        conn.commit()
-        return conn
-
     db_path = workspace / "gen.sqlite"
-    gen1_conn = build_wal_db(db_path, "gen1")
+    db_path.write_bytes(b"db-gen1")
+    wal_path = workspace / "gen.sqlite-wal"
+    wal_path.write_bytes(b"wal-gen1")
     gen2_tmp = tmp_path / "gen2.sqlite"
-    gen2_conn = build_wal_db(gen2_tmp, "gen2")
+    gen2_tmp.write_bytes(b"db-gen2")
+    gen2_wal = tmp_path / "gen2.sqlite-wal"
+    gen2_wal.write_bytes(b"wal-gen2")
+
     real_resolve = database.resolve_artifact
     resolve_calls = 0
 
@@ -80,25 +76,22 @@ def test_database_wal_generation_swap_raises_on_first_attempt(
         nonlocal resolve_calls
         resolve_calls += 1
         opened = real_resolve(ws, rel)
-        gen1_conn.close()
-        db_path.unlink()
-        workspace.joinpath("gen.sqlite-wal").unlink(missing_ok=True)
         gen2_tmp.replace(db_path)
-        tmp_path.joinpath("gen2.sqlite-wal").replace(workspace / "gen.sqlite-wal")
+        gen2_wal.replace(wal_path)
         return opened
 
-    try:
-        monkeypatch.setattr(database, "resolve_artifact", swap_generation_once)
-        query = rk.db_query_matches(
-            "gen.sqlite",
-            "SELECT m.k || ':' || i.v FROM meta m, items i",
-            expected="gen1:gen1",
-        )
-        with pytest.raises(database.DatabaseError, match="changed while staging"):
-            query(workspace)
-        assert resolve_calls == 1
-    finally:
-        gen2_conn.close()
+    monkeypatch.setattr(database, "resolve_artifact", swap_generation_once)
+    monkeypatch.setattr(
+        database, "_query_sqlite", lambda *a, **kw: pytest.fail("query must not run")
+    )
+    query = rk.db_query_matches(
+        "gen.sqlite",
+        "SELECT m.k || ':' || i.v FROM meta m, items i",
+        expected="gen1:gen1",
+    )
+    with pytest.raises(database.DatabaseError, match="changed while staging"):
+        query(workspace)
+    assert resolve_calls == 1
 
 
 def test_database_special_filenames_are_escaped_across_sqlite_and_duckdb(
