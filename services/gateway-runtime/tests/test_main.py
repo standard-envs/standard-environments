@@ -654,6 +654,7 @@ async def test_encoded_url_delimiters_are_not_forwarded(marker: str) -> None:
     contacted = False
 
     async def handler(_request: httpx.Request) -> httpx.Response:
+        """Record an unexpected upstream call."""
         nonlocal contacted
         contacted = True
         return httpx.Response(200)
@@ -678,6 +679,7 @@ async def test_encoded_vendor_separator_keeps_model_lookup_working() -> None:
     seen: list[str] = []
 
     async def handler(request: httpx.Request) -> httpx.Response:
+        """Record the upstream model path."""
         seen.append(request.url.path)
         return httpx.Response(200)
 
