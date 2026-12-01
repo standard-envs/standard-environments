@@ -65,6 +65,7 @@ async def _identity_state(
 
 
 def _session_revoked(provider: str, session_id: str) -> sa.Exists:
+    """Build the indexed revocation predicate for the existing principal query."""
     return sa.exists().where(
         SessionRevocation.provider == provider,
         SessionRevocation.session_id == session_id,
