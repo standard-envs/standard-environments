@@ -399,6 +399,13 @@ jobs:
                 '"$root" <', '"${roots[0]}" <'
             ),
         ),
+        # An assignment after `IFS=/` leaves it in force, so this splits the same.
+        (
+            "terraform",
+            DEPLOY.replace("read -r root;", "IFS=/ LC_ALL=C read -ra roots;").replace(
+                '"$root" <', '"${roots[0]}" <'
+            ),
+        ),
         # Inside `[[ ... ]]`, `&&` joins tests, so the apply there is a string.
         (
             "gateway",
@@ -456,6 +463,7 @@ jobs:
         "comment-glued-to-process-substitution",
         "read-whole-count",
         "array-read-split-at-slash",
+        "array-read-split-at-slash-before-assignment",
         "apply-inside-test",
     ],
 )
@@ -502,6 +510,9 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         # `]]` ends the test, so the `&&` after it joins a command.
         "|\n          [[ -n x ]] && "
         'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # A `]]` right after a grouping `)` closes the test too.
+        "|\n          [[ ( x )]] && "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
     ],
     ids=[
         "after-and",
@@ -510,6 +521,7 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         "after-then",
         "in-case-pattern",
         "after-closed-test",
+        "after-grouped-test",
     ],
 )
 def test_an_apply_joined_to_another_command_applies(tmp_path: Path, run: str) -> None:
@@ -631,6 +643,8 @@ def test_an_unquoted_marker_with_a_bash_quote_byte_closes_on_its_line() -> None:
         # An empty IFS splits nothing, so the array and the first name hold it whole.
         ("while IFS= read -ra roots; do", "${roots[0]}", True),
         ("while IFS= read -r root rest; do", "$root", True),
+        # `$IFS` is the shell's own value, unknown here, so it may split the root.
+        ("while IFS=$IFS read -ra roots; do", "${roots[0]}", False),
     ],
     ids=[
         "lone-name",
@@ -638,6 +652,7 @@ def test_an_unquoted_marker_with_a_bash_quote_byte_closes_on_its_line() -> None:
         "first-of-two-names",
         "array-read-empty-ifs",
         "first-of-two-names-empty-ifs",
+        "array-read-expanded-ifs",
     ],
 )
 def test_a_root_split_by_ifs_is_whole_only_in_a_lone_name(

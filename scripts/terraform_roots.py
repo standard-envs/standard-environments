@@ -45,8 +45,12 @@ VARIABLE_ROOT = re.compile(
 #: A `while ... read` loop's opener with the rest of its line after the first `read`,
 #: and its `done` with the file it reads, if any.
 READ_LOOP = re.compile(r"\bwhile\b(?P<prefix>.*?)\bread\b(?P<args>.*)")
-#: The `IFS=...` assignment ending that opener's text before `read`, one shell word.
-READ_IFS = re.compile(r"\bIFS=((?:'[^']*'|\"[^\"]*\"|\\.|[^\s'\"\\])*)\s+$")
+#: One `NAME=word` assignment word, as a command's prefix holds them.
+ASSIGNMENT = re.compile(
+    r"(?<!\S)([A-Za-z_]\w*)=((?:'[^']*'|\"[^\"]*\"|\\.|[^\s'\"\\])*)"
+)
+#: The parts of a word that never expand: single quotes, `$'...'` and escapes.
+LITERAL_PART = re.compile(r"\$'(?:\\.|[^'\\])*'|'[^']*'|\\.")
 #: A variable or array element `read` assigns.
 READ_NAME = re.compile(r"[A-Za-z_]\w*(?:\[[^]]*\])?")
 #: `read` options whose next word is their argument rather than a variable.
@@ -268,13 +272,16 @@ def _commands(run: str) -> list[str]:
             tick = UNESCAPED_TICK.search(run, i, end) if frame.closer == "`" else None
             i = end if tick is None else tick.end() - 1
             continue
-        # `[[` opens a test where a command starts, and a `]]` word closes it.
+        # `[[` opens a test where a command starts, and a `]]` word (after a space
+        # or a grouping `)`) closes it.
         elif (
             quote is None
             and not frame.arithmetic
             and (bracket := TEST_BRACKET.match(run, i))
             and (_starts_command(code) if bracket[1] == "[[" else frame.conditional)
-            and (bracket[1] == "[[" or not code or code[-1].isspace())
+            and (
+                bracket[1] == "[[" or not code or code[-1].isspace() or code[-1] == ")"
+            )
         ):
             frame.conditional = bracket[1] == "[["
         # In a pattern `case` is text and `esac` closes; elsewhere each counts only
@@ -316,6 +323,21 @@ def _commands(run: str) -> list[str]:
         code += ch
         i += 1
     return lines + ([code] if code.strip() else [])
+
+
+def _read_split(prefix: str) -> str | None:
+    """The characters a read splits its line at: the `IFS` its prefix assigns last,
+    whitespace with none, and None when that value expands, as `$IFS` does."""
+    end = len(prefix.rstrip())
+    for word in reversed(list(ASSIGNMENT.finditer(prefix))):
+        if word.end() != end:
+            break
+        if word[1] == "IFS":
+            if re.search(r"[$`]", LITERAL_PART.sub("", word[2])):
+                return None
+            return WORD_QUOTING.sub(_unquote, word[2])
+        end = len(prefix[: word.start()].rstrip())
+    return " \t\n"
 
 
 def _unquote(part: re.Match[str]) -> str:
@@ -441,9 +463,8 @@ def _read_names(opener: re.Match[str] | None, roots: list[str]) -> set[str]:
         previous = word
     # Bash splits a line at IFS characters: `-a` gives each word its own element,
     # and the first of several names takes one word, so a root split there fits neither.
-    ifs = READ_IFS.search(opener["prefix"])
-    split = " \t\n" if ifs is None else WORD_QUOTING.sub(_unquote, ifs[1])
-    spaced = any(set(root) & set(split) for root in roots)
+    split = _read_split(opener["prefix"])
+    spaced = any(split is None or set(root) & set(split) for root in roots)
     if array:
         return set() if spaced else {array, f"{array}[0]"}
     if spaced and len(names) > 1:
