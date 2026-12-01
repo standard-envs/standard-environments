@@ -123,7 +123,7 @@ async function put(entry: CacheEntry, scope: string): Promise<void> {
 async function remove(key: string, scope: string, epoch?: number): Promise<void> {
   const database = await db();
   const active = await current(database);
-  if (active.scope !== scope || (epoch !== undefined && active.epoch !== epoch)) return;
+  if (active.scope !== scope || active.epoch !== epoch) return;
   if (!database) {
     memory.delete(key);
     return;

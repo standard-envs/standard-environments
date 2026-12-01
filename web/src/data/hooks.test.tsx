@@ -335,7 +335,7 @@ describe("useDatasetLeaderboard", () => {
     }
   });
 
-  it("does not let an older or errored progress Building response hide a newer finished snapshot", async () => {
+  it("does not let an older, errored, or placeholder progress Building response hide a finished snapshot", async () => {
     let now = 1_000;
     const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
     const completed: datasetApi.DatasetLeaderboardPage = {
@@ -365,8 +365,9 @@ describe("useDatasetLeaderboard", () => {
     });
     const { client, Wrapper } = wrapper({ gcTime: Infinity });
     const mounted = renderHook(
-      () => useDatasetLeaderboard("dataset-1", "dev-contributor", true, {}, true),
-      { wrapper: Wrapper },
+      ({ heldRound }: { heldRound?: datasetApi.DatasetLeaderboardQuery["heldRound"] }) =>
+        useDatasetLeaderboard("dataset-1", "dev-contributor", true, heldRound ? { heldRound } : {}, true),
+      { wrapper: Wrapper, initialProps: { heldRound: undefined as datasetApi.DatasetLeaderboardQuery["heldRound"] } },
     );
     try {
       await waitFor(() => expect(mounted.result.current.data?.building).toBe(true));
@@ -379,10 +380,20 @@ describe("useDatasetLeaderboard", () => {
       expect(mounted.result.current.data?.building).toBe(false);
       expect(mounted.result.current.data?.items).toHaveLength(1);
 
-      // Recover progress back to Building, then advance completed past progress.
+      // Recover progress back to Building, then switch heldRound while the new progress key is pending.
       progressRead.mockResolvedValueOnce(buildingProgress);
       now += 100;
       await act(async () => { await mounted.result.current.refreshProgress(); });
+      await waitFor(() => expect(mounted.result.current.data?.building).toBe(true));
+
+      progressRead.mockImplementationOnce(() => new Promise(() => {}));
+      mounted.rerender({ heldRound: { config_digest: "sha256:a", round_pool: "default", round_number: 1 } });
+      await waitFor(() => expect(mounted.result.current.progressPlaceholder).toBe(true));
+      expect(mounted.result.current.data?.building).toBe(false);
+      expect(mounted.result.current.data?.items).toHaveLength(1);
+
+      // Switch back to the unheld key with Building cached, then advance completed past progress.
+      mounted.rerender({ heldRound: undefined });
       await waitFor(() => expect(mounted.result.current.data?.building).toBe(true));
 
       now += 100;

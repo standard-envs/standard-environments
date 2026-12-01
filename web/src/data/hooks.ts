@@ -607,7 +607,6 @@ function firstLoadRetries(client: QueryClient, queryKey: readonly unknown[], fai
   return typeof retry === "function" ? retry(failures, error) : retry === true || (retry !== false && failures < retry);
 }
 
-/** Keep completed snapshots visible while independently loading, paging, and retrying round progress. */
 /** Combine the completed snapshot with progress metadata, propagating a current Building state. */
 function mergeLeaderboardSections(
   completed: datasetApi.DatasetLeaderboardPage | null | undefined,
@@ -640,6 +639,7 @@ function mergeLeaderboardSections(
   };
 }
 
+/** Keep completed snapshots visible while independently loading, paging, and retrying round progress. */
 export function useDatasetLeaderboard(
   datasetId: string,
   devUserId: string,

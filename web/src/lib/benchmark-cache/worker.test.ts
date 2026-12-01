@@ -250,6 +250,9 @@ it("deletes one entry and its metadata in IndexedDB and memory while ignoring st
   await send("delete", { key: "target", epoch: epoch - 1 });
   expect(await send("get", { key: "target" })).toEqual(target);
 
+  await send("delete", { key: "target" });
+  expect(await send("get", { key: "target" })).toEqual(target);
+
   await send("delete", { key: "target", epoch });
   expect(await send("get", { key: "target" })).toBeUndefined();
   expect(database.stores.get("entries")?.has("target")).toBe(false);
