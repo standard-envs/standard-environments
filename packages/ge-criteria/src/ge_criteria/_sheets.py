@@ -171,7 +171,7 @@ def resolve_reference(workspace: Path, path: str) -> Path:
 def resolve_artifact(workspace: Path, path: str) -> Path:
     """Resolve the agent's output *path*, refusing links, escapes and non-files."""
     # A glob lands on its first match and a link there fails the criterion: skipping
-    # it would pick a different file than the rubric's path names (STA-82 review).
+    # it would pick a different file than the rubric's path names.
     target = resolve_reference(workspace, path)
     reason = artifact_refusal(target, workspace)
     if reason is not None:

@@ -22,6 +22,8 @@ FAMILIES: dict[str, tuple[str, Check]] = {
         "sales.csv",
         lambda name: rk.sheet_cell_matches(name, "A1", expected="Region"),
     ),
+    # A real file, not a mock: the session fixture builds app.db once and each case
+    # copies it, and a refused path never reaches SQL, so a mock would save no time.
     "database": (
         "app.db",
         lambda name: rk.db_query_row_count(name, "SELECT * FROM orders", expected=3),
@@ -138,6 +140,16 @@ def test_a_linked_directory_into_the_reference_fails(family, agent, reference):
     (agent / "out").symlink_to(reference, target_is_directory=True)
 
     assert check(f"out/{name}")(agent) is False
+
+
+def test_an_artifact_inside_a_tests_reference_folder_fails(family, agent, workspace):
+    """A regular file under the workspace's own ``tests/reference`` is not output."""
+    name, check = family
+    folder = agent / "tests" / "reference"
+    folder.mkdir(parents=True)
+    shutil.copy(workspace / name, folder / name)
+
+    assert check(f"tests/reference/{name}")(agent) is False
 
 
 def test_a_glob_that_lands_on_a_link_fails(family, agent, reference):
