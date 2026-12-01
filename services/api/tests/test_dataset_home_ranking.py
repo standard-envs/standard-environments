@@ -69,6 +69,10 @@ class _Rows:
         """Return the supplied result rows."""
         return self._rows
 
+    def tuples(self) -> _Rows:
+        """Support the tuple-result view used by the taxonomy count read."""
+        return self
+
 
 def _walk(statement: object):
     """Walk a SQLAlchemy tree, expanding named query nodes."""
@@ -138,6 +142,27 @@ class _Session:
 
     def _eligible_jobs(self, statement: sa.Executable) -> list[_Job]:
         """Guard the real arm wiring, then apply it to fake run rows."""
+        ranked = next(
+            (
+                node
+                for node in _walk(statement)
+                if isinstance(node, CTE) and node.name == "catalog_ranked_jobs"
+            ),
+            None,
+        )
+        if ranked is None:
+            live = _named(statement, CTE, "catalog_live_graded_jobs")
+            assert all(
+                _contains(live.element.whereclause, guard) for guard in self.live_guards
+            )
+            eligible = [
+                job
+                for job in self.jobs
+                if job.live_graded and job.live_visible and not job.purged
+            ]
+            self.ranked_job_ids = {job.job_id for job in eligible}
+            return eligible
+
         ranked = _named(statement, CTE, "catalog_ranked_jobs")
         fresh = ranked.element.selects[0]
         pending = _named(ranked, CTE, "catalog_pending_jobs")
@@ -240,12 +265,24 @@ class _Session:
             return _Rows(
                 [(dataset_id, counts[dataset_id]) for dataset_id in self._ordered_ids]
             )
-        return _Rows(
-            [
-                (self.publications[dataset_id], self.datasets[dataset_id])
-                for dataset_id in self._ordered_ids
-            ]
-        )
+        if len(self.statements) == 2:
+            return _Rows(
+                [
+                    (self.publications[dataset_id], self.datasets[dataset_id])
+                    for dataset_id in self._ordered_ids
+                ]
+            )
+        return _Rows([])
+
+
+@dataclass(frozen=True, slots=True)
+class _RankingCase:
+    """A mock listing and the rows that drive its ranking assertions."""
+
+    session: _Session
+    listing: dataset_reads.PublicationListing
+    publications: tuple[UUID, UUID, UUID]
+    jobs: dict[str, _Job]
 
 
 @pytest.mark.parametrize("build_shape", [SHAPE, None], ids=["built", "no-state"])
@@ -257,6 +294,91 @@ async def test_home_ranking_uses_stored_current_rows_and_live_fallbacks(
     principal_kind: str,
 ) -> None:
     """Build state and viewer visibility select the corresponding ranking arms."""
+    case = await _run_home_ranking_case(monkeypatch, build_shape, principal_kind)
+    assert len(case.session.statements) == 2
+    current_publication, next_publication, empty_publication = case.publications
+    jobs = case.jobs
+    expected_job_ids = (
+        (
+            {
+                jobs["current_stored"].job_id,
+                jobs["asked_live"].job_id,
+                jobs["missing_live"].job_id,
+            }
+            | ({jobs["current_shared"].job_id} if principal_kind == "reader" else set())
+        )
+        if build_shape == SHAPE
+        else {
+            jobs["current_ungraded"].job_id,
+            jobs["current_shared"].job_id,
+            jobs["asked_live"].job_id,
+            jobs["missing_live"].job_id,
+        }
+    )
+    assert case.session.ranked_job_ids == expected_job_ids
+    assert jobs["current_purged"].job_id not in case.session.ranked_job_ids
+    if principal_kind == "reader" and build_shape == SHAPE:
+        assert jobs["current_stored"].job_id in case.session.ranked_job_ids
+        assert jobs["current_shared"].job_id in case.session.ranked_job_ids
+    assert [
+        (row.publication.dataset_id, row.scored_run_count) for row in case.listing.rows
+    ] == (
+        [
+            (current_publication, 3 if principal_kind == "reader" else 2),
+            (next_publication, 1),
+            (empty_publication, 0),
+        ]
+        if build_shape == SHAPE
+        else [
+            (current_publication, 3),
+            (next_publication, 1),
+            (empty_publication, 0),
+        ]
+    )
+    assert case.listing.total == 3
+
+
+@pytest.mark.asyncio
+async def test_taxonomy_filter_uses_live_publication_rank(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Taxonomy ranking uses live job facts despite a current stored build."""
+    case = await _run_home_ranking_case(
+        monkeypatch,
+        SHAPE,
+        "anonymous",
+        dataset_reads.PublicationFilters(domains=("finance_accounting",)),
+    )
+    current_publication, next_publication, empty_publication = case.publications
+    live_jobs = _named(case.session.statements[0], CTE, "catalog_live_graded_jobs")
+
+    assert _contains(
+        live_jobs.element.whereclause,
+        JobSubmission.kind == run_visibility.HARBOR_RUN_KIND,
+    )
+    assert "catalog_ranked_jobs" not in {
+        getattr(node, "name", None) for node in _walk(case.session.statements[0])
+    }
+    assert case.session.ranked_job_ids == {
+        case.jobs[name].job_id
+        for name in ("current_ungraded", "current_shared", "asked_live", "missing_live")
+    }
+    assert [
+        (row.publication.dataset_id, row.scored_run_count) for row in case.listing.rows
+    ] == [
+        (next_publication, 3),
+        (current_publication, 1),
+        (empty_publication, 0),
+    ]
+
+
+async def _run_home_ranking_case(
+    monkeypatch: pytest.MonkeyPatch,
+    build_shape: str | None,
+    principal_kind: str,
+    filters: dataset_reads.PublicationFilters | None = None,
+) -> _RankingCase:
+    """Build the shared fake corpus and run its publication listing."""
     principal = (
         None
         if principal_kind == "anonymous"
@@ -303,14 +425,19 @@ async def test_home_ranking_uses_stored_current_rows_and_live_fallbacks(
         live_graded=False,
         live_visible=False,
     )
+    live_only_publication = (
+        next_publication
+        if filters is not None and filters.filters_tasks
+        else current_publication
+    )
     current_ungraded = job(
-        current_publication,
+        live_only_publication,
         stored_graded=False,
         live_graded=True,
         live_visible=True,
     )
     current_shared = job(
-        current_publication,
+        live_only_publication,
         stored_visible=False,
         live_graded=True,
         live_visible=True,
@@ -416,48 +543,23 @@ async def test_home_ranking_uses_stored_current_rows_and_live_fallbacks(
     )
 
     listing = await dataset_reads.list_publications(
-        session, principal, limit=10, offset=0
+        session, principal, limit=10, offset=0, filters=filters
     )
-
-    assert len(session.statements) == 2
-    expected_job_ids = (
-        (
-            {
-                current_stored.job_id,
-                asked_live.job_id,
-                missing_live.job_id,
-            }
-            | ({current_shared.job_id} if principal_kind == "reader" else set())
-        )
-        if build_shape == SHAPE
-        else {
-            current_ungraded.job_id,
-            current_shared.job_id,
-            asked_live.job_id,
-            missing_live.job_id,
-        }
+    return _RankingCase(
+        session=session,
+        listing=listing,
+        publications=(current_publication, next_publication, empty_publication),
+        jobs={
+            "current_stored": current_stored,
+            "current_ungraded": current_ungraded,
+            "current_shared": current_shared,
+            "current_purged": current_purged,
+            "asked_live": asked_live,
+            "missing_live": missing_live,
+            "stale_hidden_live": stale_hidden_live,
+            "asked_ungraded": asked_ungraded,
+        },
     )
-    assert session.ranked_job_ids == expected_job_ids
-    assert current_purged.job_id not in session.ranked_job_ids
-    if principal_kind == "reader" and build_shape == SHAPE:
-        assert current_stored.job_id in session.ranked_job_ids
-        assert current_shared.job_id in session.ranked_job_ids
-    assert [
-        (row.publication.dataset_id, row.scored_run_count) for row in listing.rows
-    ] == (
-        [
-            (current_publication, 3 if principal_kind == "reader" else 2),
-            (next_publication, 1),
-            (empty_publication, 0),
-        ]
-        if build_shape == SHAPE
-        else [
-            (current_publication, 3),
-            (next_publication, 1),
-            (empty_publication, 0),
-        ]
-    )
-    assert listing.total == 3
 
 
 def test_home_ranking_groups_runs_pins_family_and_deduplicates_membership() -> None:
