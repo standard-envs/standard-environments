@@ -402,11 +402,13 @@ finds its directory gone rebuilds it. A filesystem error is logged and the launc
 
 At launch, the worker checks verifier approval against the actual task inputs. For a
 managed archive on Docker or GKE, each launch rebuilds a private copy from verified
-storage and gives Harbor the directory that passed admission. The worker removes it
-if launch stops and the runner removes it after the runtime exits. Writes in one
-attempt cannot alter the next attempt's copy. Batch checks the pinned archive's
-bounded admission view and checks again before another phase starts. These checks
-cover retries, regrades and runs released from holds. A Compose refusal is nonretryable
+storage and gives Harbor the directory that passed admission. The worker removes this
+attempt's copy if launch stops before handoff, or if submit fails and the runner proves
+the runtime is inactive. If liveness is uncertain, the runner keeps the copy for cleanup
+after shutdown. Writes in one attempt cannot alter the next attempt's copy. Batch checks
+the pinned archive's bounded admission view and checks again before another phase
+starts. These checks cover retries, regrades and runs released from holds. A Compose
+refusal is nonretryable
 and records `environment_configuration` at claim and after Batch confirms cancellation
 of a refused phase. For a verifier approval
 refusal, get the exact committed version accepted, record owner trust for it, or

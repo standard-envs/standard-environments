@@ -37,7 +37,7 @@ from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
 
 import httpx
@@ -105,7 +105,7 @@ from ge_core.ports.gateway_route import (
 )
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import CeilingDecision, SpendRefused
-from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
+from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
 from ge_core.run_plugins import JUDGE_ROLE
 from ge_core.runner_images import RunnerPreparationFailed
 from ge_core.task_tree import ManifestPath, ManifestTree
@@ -519,6 +519,56 @@ async def test_a_failed_local_claim_discards_its_bundle_and_evicts_stale_cache(
     assert materialised == ["# pinned archive\n"]
     assert not inputs.exists()
     assert not stale.exists()
+    assert not shared.exists()
+
+
+@pytest.mark.parametrize(
+    "runtime",
+    [RuntimeState.INACTIVE, RuntimeState.UNKNOWN],
+    ids=["inactive", "unknown"],
+)
+async def test_failed_local_submit_releases_only_proven_inactive_inputs(
+    managed_local_launch, monkeypatch, runtime
+) -> None:
+    """Discard this failed attempt only with proof that its runtime is inactive."""
+    service, session, job, runner, shared = managed_local_launch
+    job.max_attempts = 2
+    service._settings = WorkerSettings()
+    monkeypatch.setattr(
+        runner, "_runtime", Mock(side_effect=OSError("fixture setup failed"))
+    )
+    monkeypatch.setattr(runner, "runtime_state", AsyncMock(return_value=runtime))
+
+    async def submit(spec):
+        """Observe the actual pinned input before entering runner setup."""
+        [task] = spec.harbor_job_config["tasks"]
+        task_path = Path(task["path"])
+        assert (task_path / "task.toml").read_text() == "# pinned archive\n"
+        (task_path.parent.parent / "older-attempt").mkdir()
+        return await LocalHarborRunner.submit(runner, spec)
+
+    runner.submit.side_effect = submit
+    exists_at_requeue = []
+
+    async def requeue(_session, _job, **_kwargs):
+        """Record the input lifetime at the retry transition."""
+        [task] = runner.submit.await_args.args[0].harbor_job_config["tasks"]
+        exists_at_requeue.append(Path(task["path"]).parent.exists())
+
+    nack = AsyncMock(side_effect=requeue)
+    monkeypatch.setattr(store, "nack", nack)
+
+    await service.claim_and_launch(session, claimed_job=job, run_id="owner")
+
+    runner._runtime.assert_called_once()
+    nack.assert_awaited_once()
+    assert nack.await_args.kwargs["error"] == "OSError: fixture setup failed"
+    [task] = runner.submit.await_args.args[0].harbor_job_config["tasks"]
+    attempt = Path(task["path"]).parent
+    keep = runtime is RuntimeState.UNKNOWN
+    assert exists_at_requeue == [keep]
+    assert attempt.exists() is keep
+    assert (attempt.parent / "older-attempt").is_dir()
     assert not shared.exists()
 
 

@@ -2283,7 +2283,7 @@ class JobService:
         claimed_job: JobSubmission,
         run_id: str,
     ) -> JobSubmission:
-        """Discard private task inputs if the worker stops before runner handoff."""
+        """Discard private task inputs when launch stops and no runtime needs them."""
         async with contextlib.AsyncExitStack() as unstarted_inputs:
             return await self._claim_and_launch(
                 session,
@@ -2788,10 +2788,19 @@ class JobService:
                 return job
             # Batch can still park an unstarted trial on its next status look.
             # Local Docker has no reservation and continues once submit begins.
-            # A failed handoff can still leave a live runtime. Its normal
-            # teardown owns the inputs once we enter runner.submit.
-            unstarted_inputs.pop_all()
-            handle = await self._with_observer(job, runner, runner.submit, spec)
+            # Entering submit gives the runner the inputs. Cancellation may
+            # leave its setup thread running, so only restore cleanup after a
+            # failed return and affirmative proof that the runtime is inactive.
+            submitted_inputs = unstarted_inputs.pop_all()
+            try:
+                handle = await self._with_observer(job, runner, runner.submit, spec)
+            except Exception:
+                if (
+                    task_bundle_root is not None
+                    and await self._runtime_state(job) is RuntimeState.INACTIVE
+                ):
+                    unstarted_inputs.push_async_callback(submitted_inputs.aclose)
+                raise
         except store.StaleRun:
             raise
         except RunnerPreparationPending as exc:
@@ -2835,6 +2844,7 @@ class JobService:
                 error=str(exc),
                 failure_reason="environment_configuration",
                 failure_retryable=False,
+                unstarted_inputs=unstarted_inputs,
             )
             return job
         except LocalImageUnavailable as exc:
@@ -2887,7 +2897,12 @@ class JobService:
         except Exception as exc:  # noqa: BLE001 -- a launch failure is a nack
             job.terminalization_attempts = 0
             logger.exception("failed to launch job %s", job.job_id)
-            await self._nack(session, job, error=f"{type(exc).__name__}: {exc}")
+            await self._nack(
+                session,
+                job,
+                error=f"{type(exc).__name__}: {exc}",
+                unstarted_inputs=unstarted_inputs,
+            )
             return job
 
         job.terminalization_attempts = 0
@@ -4175,6 +4190,7 @@ class JobService:
         error: str,
         failure_reason: str = "runner_transport",
         failure_retryable: bool = True,
+        unstarted_inputs: contextlib.AsyncExitStack | None = None,
     ) -> None:
         """Return work to the queue, destroying its material if this is the end.
 
@@ -4186,8 +4202,11 @@ class JobService:
         whose lease was already released.
 
         `store.claim` already charged the current launch attempt. Cleanup owns
-        only a failure whose current attempt reached the launch bound.
+        only a failure whose current attempt reached the launch bound. An
+        armed input stack owns this attempt only and closes before requeue.
         """
+        if unstarted_inputs is not None:
+            await unstarted_inputs.aclose()
         failure_stage = retry_failure_stage(job)
         if failure_stage == "grader" and failure_reason == "runner_transport":
             failure_reason = "grader_transport"

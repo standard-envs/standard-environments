@@ -131,3 +131,10 @@
   status: pass
   method: "Read the Compose refusal paragraphs against TaskComposeRunRefused, the claim handler, JobService.poll and the four mocked terminal-proof cases. Did not re-read the rest of the notes or launch a live runner."
   details: "A permanent Compose refusal retains its nonretryable environment_configuration classification after immediate or delayed Batch cancellation."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T11:43:22.276159Z"
+  kind: reread
+  status: pass
+  method: "Read the private attempt cleanup paragraph against JobService.claim_and_launch, _nack, _runtime_state, LocalHarborRunner.submit and the two mocked failed setup cases. Did not re-read the rest of the note or start a live runner."
+  details: "A failed submit releases only this attempt before requeue once the runner proves inactivity. Uncertain runtime liveness keeps the inputs for terminal cleanup."
