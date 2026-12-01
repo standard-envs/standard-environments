@@ -831,3 +831,7 @@ test("every link in the terms page body is a button, as the UI rule asks", () =>
     assert.ok(link.getAttribute("class")?.split(" ").includes("button"), `${link.textContent} is a text link`);
   }
 });
+
+test("the body button-link rule lives once, in the shared stylesheet", () => {
+  assert.match(readAssets(site.out, ".css"), /\.prose a\.button\{color:var\(--button-fg\);text-decoration:none\}/, "the shared stylesheet has no body button-link rule");
+});
