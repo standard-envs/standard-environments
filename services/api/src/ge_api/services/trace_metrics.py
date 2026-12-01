@@ -11,6 +11,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequenc
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -60,6 +61,7 @@ from ge_api.services.trace_tool_metrics import (
 )
 from ge_api.services.transcript_projection import run_in_projection_slot
 from ge_api.services.trial_artifacts import (
+    AGENT_PHASE,
     ResolvedTrialArtifacts,
     locate_trial_artifacts,
     project_single_step_transcript,
@@ -67,6 +69,7 @@ from ge_api.services.trial_artifacts import (
     read_trajectory_metrics_source,
     resolve_trial_artifacts,
     trial_traces_visible_to,
+    with_agent_tree,
 )
 from ge_core.harbor.step_agents import steps_with_agent
 from ge_core.harbor.trajectory_metrics import (
@@ -629,13 +632,29 @@ async def save_trial_metrics(
         loaded = await finished_trial(session, trial_id)
         if loaded is None:
             return None
-        return await locate_trial_artifacts(
+        resolved = await locate_trial_artifacts(
             session,
             loaded[0],
             storage=storage,
             original_storage=original_storage,
             lane_output_storage=lane_output_storage,
         )
+        if resolved is None:
+            return None
+        # Release the connection before queuing for a slot, as extraction does.
+        await session.close()
+        tree, _paths = await with_agent_tree(
+            resolved,
+            partial(
+                locate_trial_artifacts,
+                session,
+                loaded[0],
+                storage=storage,
+                lane_output_storage=lane_output_storage,
+                phase=AGENT_PHASE,
+            ),
+        )
+        return tree
 
     async with _TRACE_READ_LOCKS[trial_id.int % len(_TRACE_READ_LOCKS)]:
         return await _project_metrics(

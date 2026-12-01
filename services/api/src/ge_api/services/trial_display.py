@@ -40,6 +40,7 @@ from ge_api.services.trial_artifacts import (
     read_sealed_trajectory,
     read_single_step_transcript_source,
     read_trajectory_metrics_source,
+    with_agent_tree,
 )
 from ge_core.harbor.task_instruction import is_step_name
 from ge_core.ports.identity import Principal
@@ -378,17 +379,6 @@ async def read_chunks(
     return response
 
 
-def _trajectory_paths(resolved: ResolvedTrialArtifacts) -> list[str]:
-    """The agent trajectory files *resolved*'s trial tree holds."""
-    from ge_api.services.trial_artifacts import list_artifacts
-
-    return [
-        item.name
-        for item in list_artifacts(resolved)
-        if item.kind == "agent-trajectory"
-    ]
-
-
 async def save_trial_display(
     session: AsyncSession,
     trial_id: UUID,
@@ -449,23 +439,20 @@ async def save_trial_display(
         )
         # Release the connection before queuing for a slot, as each extraction does.
         await session.close()
-        paths = await run_in_projection_slot(partial(_trajectory_paths, resolved))
-        if not paths:
-            # A grader that refused before copying the agent's files (a regrade of a
-            # record missing a collected artifact) keeps the transcript only there.
-            agent_tree = await locate_trial_artifacts(
+        # Review (2026-12-01, pass original_storage here too) does not hold: with a
+        # phase, locate_trial_artifacts returns from the agent branch before it reads
+        # original_storage, so passing it would change nothing.
+        resolved, paths = await with_agent_tree(
+            resolved,
+            partial(
+                locate_trial_artifacts,
                 session,
                 trial,
                 storage=storage,
                 lane_output_storage=lane_output_storage,
                 phase=AGENT_PHASE,
-            )
-            if agent_tree is not None:
-                await resolved.aclose()
-                resolved = agent_tree
-                paths = await run_in_projection_slot(
-                    partial(_trajectory_paths, resolved)
-                )
+            ),
+        )
         paths = list(
             dict.fromkeys(
                 [

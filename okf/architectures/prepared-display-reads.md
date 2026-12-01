@@ -11,6 +11,8 @@ sources:
   - "services/api/src/ge_api/services/display_limits.py"
   - "services/api/src/ge_api/services/display_purge.py"
   - "services/api/src/ge_api/services/trial_display.py"
+  - "services/api/src/ge_api/services/trial_artifacts.py"
+  - "services/api/src/ge_api/services/trace_metrics.py"
   - "services/api/src/ge_api/services/display_preparation.py"
   - "services/api/src/ge_api/services/worker_wakes.py"
   - "services/api/migrations/versions/20261105_display_queue_wakes.py"
@@ -78,10 +80,12 @@ pending preparation work; non-purge source updates mark existing `ready` rows `p
 without deleting their metadata or chunks while enqueuing replacement preparation (so Zero
 and REST stay in sync), and `save_trial_display` preserves existing saved transcripts rather
 than overwriting them with `trajectory_absent_or_refused` (only explicit `display_limit`
-bounds publish `unavailable`). The saved transcript comes from the trial's own tree; when
-that tree holds no agent trajectory (a grader that refused a regrade before copying the
-agent's files, STA-170), `save_trial_display` reads the agent-phase tree instead
-(`locate_trial_artifacts(..., phase=AGENT_PHASE)`).
+bounds publish `unavailable`). The saved transcript and the saved trace metrics come from
+the trial's own tree; when that tree holds no agent trajectory (a grader that refused a
+regrade before copying the agent's files, STA-170), `with_agent_tree` swaps in the
+agent-phase tree (`locate_trial_artifacts(..., phase=AGENT_PHASE)`) if that one holds a
+trajectory. Trial records still copy the trial's own tree, since a swap would drop the
+grader's own files.
 
 The consumer subscribes to `queue:display-preparation` on the worker's existing
 `ge_live_changes` listener before its first queue read. Queue inserts, deletions and
