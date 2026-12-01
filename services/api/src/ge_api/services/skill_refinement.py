@@ -76,7 +76,7 @@ from ge_core.skill_refinement import (
     validate_candidate,
 )
 
-PLUGIN = "trace-to-skill"
+PLUGIN = "skill-refinement"
 MAX_PACKET_BYTES = 16 * 1024 * 1024
 #: What a citation shows, and how far its scrub reads: past the cut, so a key block
 #: the cut would split is still masked. Review (#1320), shown invalid: a block closing

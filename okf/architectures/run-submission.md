@@ -4747,7 +4747,7 @@ Expanded Harbor metrics, child jobs and
 execution lineage each show four entries and scroll the rest through `FourRowScroll`,
 including wrapped text and row gaps. Every loaded entry and its links remain available.
 
-Task QA's `trace-to-skill` plugin uses a `refinement` target whose inputs are owned
+Task QA's `skill-refinement` plugin uses a `refinement` target whose inputs are owned
 by its conversation. Generated revisions stay inactive until a fixed-arm evaluation
 and human decision. `analyses.skill_overlay_id` freezes a user's adopted private
 plugin bundle at admission; staging adds recorded inputs to that exact bundle.

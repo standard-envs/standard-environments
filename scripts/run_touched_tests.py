@@ -192,7 +192,7 @@ SHARED_GUARD_INPUTS = {
     "packages/ge-core/tests/test_run_plugins.py": (
         "packages/plugins/run-analysis/plugin.toml",
         "packages/plugins/run-analysis/src/*",
-        "packages/plugins/trace-to-skill/plugin.toml",
+        "packages/plugins/skill-refinement/plugin.toml",
     ),
     **dict.fromkeys(
         (

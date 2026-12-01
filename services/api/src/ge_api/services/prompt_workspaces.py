@@ -226,7 +226,7 @@ class RepoPrompts:
         files: list[TreeEntry] = []
         baked: dict[str, str] = {}
         # Review (PR 1447, one source baked at two paths) does not hold here: no
-        # plugin's includes overlap or hold its entry (run-analysis, trace-to-skill:
+        # plugin's includes overlap or hold its entry (run-analysis, skill-refinement:
         # `src/scripts` and `src/config` beside `src/plugin/skills`), so one path each.
         for relative, source in skill_layout(spec, listing).items():
             if source is not None and (entry := blobs.get(_joined(root, source))):
