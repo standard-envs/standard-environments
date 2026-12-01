@@ -198,6 +198,9 @@ test("cards keep one order under any browser locale: the Worker and the live cli
   const rows = cards.map(card => ({ listingId: card.listing_id, part: "card", content: { name: card.name, owner: null, task_count: 1 } }));
   const compare = String.prototype.localeCompare;
   // A Swedish browser: a call that names no locale answers as `sv`, which sorts "Ä" after "Z".
+  // Review finding shown invalid: the body is synchronous, so nothing else runs while the patch
+  // is set, and `finally` restores it. Node reads its default locale once at start (a runtime
+  // LC_ALL change left it `en-US`), so the patch is how this test gives the sort a Swedish default.
   String.prototype.localeCompare = function (that, locales, options) { return compare.call(this, that, locales ?? "sv", options); };
   try {
     const order = list => [...list.querySelectorAll(".benchmarkCard")].map(link => link.getAttribute("href").split("=")[1]);
