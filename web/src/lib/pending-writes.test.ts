@@ -81,3 +81,18 @@ it("holds a remove over a stale absence until its deadline", /** A pre-connect s
   vi.advanceTimersByTime(PENDING_WRITE_MS);
   expect(pendingWrites("probe")).toHaveLength(0);
 });
+
+it("keeps a write over a replica row it did not write", /** Another tab's row is not this write's commit. */ () => {
+  addPendingWrite("profile", {
+    apply: /** Keep the saved profile. */ () => ({ firstName: "Saved" }),
+    matches: /** The replica shows the saved profile. */ (replica) =>
+      !!replica && typeof replica === "object"
+      && (replica as { firstName?: string }).firstName === "Saved",
+  });
+  const { result, rerender } = renderHook(({ replica }) => usePendingWrites<{ firstName: string }>("profile", replica), {
+    initialProps: { replica: { firstName: "Other" } },
+  });
+  expect(result.current).toHaveLength(1);
+  rerender({ replica: { firstName: "Saved" } });
+  expect(result.current).toHaveLength(0);
+});
