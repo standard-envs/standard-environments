@@ -752,7 +752,7 @@ export function catalogUnavailableText(
   return catalogUnavailableReasonLabel(reason, provider) ?? reason ?? "catalog unavailable";
 }
 
-/** Append unintegrated catalog harnesses as unavailable options so launch selectors show all 72. */
+/** Append catalog harnesses missing from the roster as unavailable options. */
 export function withCatalogHarnesses(
   verdicts: readonly AgentVerdict[],
   catalogItems: readonly AgentCatalogEntry[] | undefined,
@@ -774,7 +774,9 @@ export function withCatalogHarnesses(
       reason:
         item.blockers.length > 0
           ? item.blockers.join("; ")
-          : `Catalog status: ${item.status}; no Harbor runtime integration yet.`,
+          : item.status === "validated"
+            ? "Catalog status: validated; not in the runnable roster."
+            : `Catalog status: ${item.status}; no Harbor runtime integration yet.`,
       routing: {
         classification: "unproven",
         acceptedProviders: [],

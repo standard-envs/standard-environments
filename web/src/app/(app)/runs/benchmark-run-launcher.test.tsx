@@ -5166,4 +5166,38 @@ describe("BenchmarkRunLauncher catalog harnesses (STA-108)", () => {
     expect(screen.getAllByRole("option", { name: /^aider/ })).toHaveLength(1);
     expect(screen.getByText(/handbook-openhands — .*Handbook SDK decision pending\./)).toBeInTheDocument();
   });
+
+  it("keeps the Harness selector disabled and empty when the roster read fails even if catalog succeeds", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [task(1)], total: 1, limit: 500, offset: 0 });
+    const roster = stubAgentRoster({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
+    roster.verdicts.mockRejectedValueOnce(new Error("agent roster down"));
+    vi.spyOn(agentCatalogApi, "fetchAgentCatalog").mockResolvedValue({
+      schemaVersion: 1,
+      items: [
+        {
+          id: "aider",
+          name: "Aider",
+          family: "harbor",
+          origin: "harbor_native",
+          description: "Aider CLI",
+          upstreamUrl: null,
+          upstreamRevision: null,
+          sourcePaths: [],
+          license: null,
+          benchmarkIds: [],
+          status: "discovered",
+          blockers: [],
+          runtimeRequirements: [],
+          docsPath: null,
+          evidence: [],
+          variants: [],
+        },
+      ],
+    });
+
+    await renderLauncher();
+    expect(await screen.findByRole("alert")).toHaveTextContent("agent roster down");
+    expect(screen.getByRole("combobox", { name: "Harness" })).toBeDisabled();
+    expect(screen.queryByRole("option", { name: /aider/ })).not.toBeInTheDocument();
+  });
 });

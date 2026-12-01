@@ -610,10 +610,10 @@ export function useTargetPick(
   );
   const selectorAgents = useMemo(
     () =>
-      pluginPicks
+      pluginPicks || agents.isPending || agents.isError
         ? agents.verdicts
         : withCatalogHarnesses(agents.verdicts, catalog.data?.items, agents.unreadable),
-    [agents.verdicts, agents.unreadable, catalog.data?.items, pluginPicks],
+    [agents.isPending, agents.isError, agents.verdicts, agents.unreadable, catalog.data?.items, pluginPicks],
   );
   const picker = useMemo<PickerView>(
     () => ({

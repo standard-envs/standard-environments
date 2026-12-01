@@ -287,8 +287,11 @@ function BenchmarkRunLauncherIntent({
   const agents = usePickerRoster(devUserId, rawTargets);
   const catalog = useAgentCatalog(devUserId);
   const selectorAgents = useMemo(
-    () => withCatalogHarnesses(agents.verdicts, catalog.data?.items, agents.unreadable),
-    [agents.verdicts, catalog.data?.items, agents.unreadable],
+    () =>
+      agents.isPending || agents.isError
+        ? agents.verdicts
+        : withCatalogHarnesses(agents.verdicts, catalog.data?.items, agents.unreadable),
+    [agents.isPending, agents.isError, agents.verdicts, catalog.data?.items, agents.unreadable],
   );
   const versionFallbackRows = useVersionFallbackRows(devUserId, rawTargets, agents.rowErrors);
   const [credentialListings, setCredentialListings] = useState<

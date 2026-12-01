@@ -1149,11 +1149,29 @@ describe("withCatalogHarnesses (STA-108)", () => {
         evidence: [],
         variants: [],
       },
+      {
+        id: "validated-unrouted",
+        name: "Validated",
+        family: "custom",
+        origin: "benchmark_native" as const,
+        description: "",
+        upstreamUrl: null,
+        upstreamRevision: null,
+        sourcePaths: [],
+        license: null,
+        benchmarkIds: [],
+        status: "validated" as const,
+        blockers: [],
+        runtimeRequirements: [],
+        docsPath: null,
+        evidence: [],
+        variants: [],
+      },
     ];
     expect(withCatalogHarnesses(base, undefined)).toBe(base);
     expect(withCatalogHarnesses(base, [catalog[0]], [{ name: "broken-agent", error: "bad row" }])).toBe(base);
     const merged = withCatalogHarnesses(base, catalog, [{ name: "broken-agent", error: "bad row" }]);
-    expect(merged.map((entry) => entry.name)).toEqual(["goose", "ale-claw", "handbook-openhands"]);
+    expect(merged.map((entry) => entry.name)).toEqual(["goose", "ale-claw", "handbook-openhands", "validated-unrouted"]);
     expect(merged[1]).toMatchObject({
       name: "ale-claw",
       state: "unavailable",
@@ -1164,6 +1182,11 @@ describe("withCatalogHarnesses (STA-108)", () => {
       name: "handbook-openhands",
       state: "unavailable",
       reason: "Catalog status: discovered; no Harbor runtime integration yet.",
+    });
+    expect(merged[3]).toMatchObject({
+      name: "validated-unrouted",
+      state: "unavailable",
+      reason: "Catalog status: validated; not in the runnable roster.",
     });
   });
 });
