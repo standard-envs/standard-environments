@@ -227,10 +227,8 @@ async def test_a_failure_counts_only_when_the_agent_worked(session, users) -> No
     )
 
 
-async def test_a_newer_versions_runs_count_for_the_listed_one(session, users) -> None:
-    """Every version of a task pools its runs: a run of an unlisted version 2 counts
-    when the catalog's version 1 is asked about."""
-    (first,) = await _catalog(session, 1, name="bench", seed="ver")
+async def _version_two(session, first: Task) -> Task:
+    """A stored version 2 of *first*, outside the catalog the tests ask about."""
     second = Task(
         org=first.org,
         name=first.name,
@@ -246,6 +244,14 @@ async def test_a_newer_versions_runs_count_for_the_listed_one(session, users) ->
     second.visibility = first.visibility
     session.add(second)
     await session.flush()
+    return second
+
+
+async def test_a_newer_versions_runs_count_for_the_listed_one(session, users) -> None:
+    """Every version of a task pools its runs: a run of an unlisted version 2 counts
+    when the catalog's version 1 is asked about."""
+    (first,) = await _catalog(session, 1, name="bench", seed="ver")
+    second = await _version_two(session, first)
     _fork, holder = await _forked(session, first)
     jobs = [
         await _ran(session, holder, first, agent=100.0),
@@ -435,6 +441,31 @@ async def test_a_failed_regrade_leaves_its_run_counted_once(session, users) -> N
     group = await _group(session, holder, [task])
     regrade, graded = await _regrade(
         session, group, task, original, reward=None, status="failed", at=FINISHED
+    )
+    regrade.failure_reason = "verifier_not_scored"
+    graded.harbor_payload = {**graded.harbor_payload, ATTEMPT_OUTCOME_KEY: "failed"}
+    await session.flush()
+    await _settle(session, [first, regrade.job_id])
+
+    found = await _tools(session).call("task_times", {"task_ids": [str(task.task_id)]})
+
+    row = found["items"][0]
+    assert (row["runs"], row["median_seconds"]) == (1, 500.0)
+
+
+async def test_a_failed_regrade_on_another_version_counts_its_run_once(
+    session, users
+) -> None:
+    """A regrade graded against a newer version still regrades one run, so the pair
+    counts once wherever each outcome's task id points."""
+    (task,) = await _catalog(session, 1, name="bench", seed="fv")
+    newer = await _version_two(session, task)
+    _fork, holder = await _forked(session, task)
+    first = await _ran(session, holder, task, agent=500.0, output_tokens=40)
+    original = await session.scalar(sa.select(Trial).where(Trial.job_id == first))
+    group = await _group(session, holder, [newer])
+    regrade, graded = await _regrade(
+        session, group, newer, original, reward=None, status="failed", at=FINISHED
     )
     regrade.failure_reason = "verifier_not_scored"
     graded.harbor_payload = {**graded.harbor_payload, ATTEMPT_OUTCOME_KEY: "failed"}

@@ -128,7 +128,8 @@ graded-run counts apply it), a regrade's extra trial (only `authoritative` trial
 keys are stored per job, so a hidden trial inside a shared run is excluded on the trial itself.
 The root trial's own job must be unpurged too, so a regrade does not bring a purged run back,
 and a failed regrade, which stays `authoritative` beside the run it graded, does not count that
-run twice: each `root_trial_id` counts once. A no-answer counts only when its agent produced
+run twice: each `root_trial_id` counts once, under its root trial's own task, even when the
+regrade graded a newer version (69 of 474 on 2026-12-01). A no-answer counts only when its agent produced
 output, as `answered_or_worked` scores it. A counted run is timed by its `root_trial_id`, the
 trial its agent ran in: a regrade moves the grade to a grading trial, and on 2026-11-30 309 of
 production's 474 authoritative regrade trials carried no agent time. Any other trial that is

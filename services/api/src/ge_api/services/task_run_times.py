@@ -102,10 +102,11 @@ async def task_run_times(
         "target_roots", sa.select(sa.func.unnest(uuid_array(sorted(task_ids))))
     )
     families = _descendants(targets)
-    # A run's grade may sit on a regrade trial; its time and work are its root's.
+    # A run's grade may sit on a regrade trial, even one of a newer version; its time,
+    # work and task are its root trial's.
     root_job = aliased(JobSubmission, name="root_job")
     visible = (
-        sa.select(TrialOutcome.root_trial_id, TrialOutcome.task_id)
+        sa.select(TrialOutcome.root_trial_id, Trial.task_id)
         .join(JobSubmission, JobSubmission.job_id == TrialOutcome.job_id)
         .join(Trial, Trial.trial_id == TrialOutcome.root_trial_id)
         .where(

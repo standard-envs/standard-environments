@@ -24,3 +24,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because benchmark-builder.md changed; searched both for task_times, run_times and run-time wording (no hits); neither note was re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/dave/sta-90-run-times-follow-up"
+  at: "2026-12-01T02:00:52.415444Z"
+  kind: reread
+  status: pass
+  method: "Reread the counting paragraph against task_run_times.visible (root Trial.task_id) and test_a_failed_regrade_on_another_version_counts_its_run_once; the rest of the note was not re-read."
+  details: "A run counts under its root trial's own task, so a failed regrade on a newer version does not count it twice."
