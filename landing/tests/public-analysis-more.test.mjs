@@ -821,7 +821,8 @@ test("at two to a row every tile takes half a row, By task too, so it sits in th
 
 /** The app's files the (i) text comes from: the metric registry's methods and the board's INFO rows. */
 const appSource = path => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
-/** The app's (i) text for *key* on a model board: the registry's method, else INFO's what, then INFO's why, each worded by `say`. */
+/** The app's (i) text for *key* on a model board: the registry's method, else INFO's what, then INFO's why, each worded by
+ *  `say` and left out where the app has none, as `About` leaves it out. */
 function appAbout(key) {
   const py = appSource("services/api/src/ge_api/services/metric_registry.py");
   const row = py.match(new RegExp(`_row\\(\\s*"${key}",\\s*"[^"]*",\\s*"[^"]*",\\s*"[^"]*",\\s*\\w+,\\s*((?:"(?:[^"\\\\]|\\\\.)*"\\s*)+)`));
@@ -829,7 +830,7 @@ function appAbout(key) {
   const info = JSON.parse(appSource("web/src/components/analyze-board/board-model.ts").match(new RegExp(`^  ${key}: (\\[.*\\]),$`, "m"))?.[1] ?? "[null, null, null]");
   /** *text* as the app's `say` words it on a model board. */
   const say = text => text?.replace(/\b([Rr])un group/g, (_, r) => `${r === "R" ? "M" : "m"}odel group`) || undefined;
-  return { what: say(method || info[1]), why: say(info[2]) };
+  return Object.fromEntries(Object.entries({ what: say(method || info[1]), why: say(info[2]) }).filter(([, text]) => text !== undefined));
 }
 
 test("each (i)'s text is the app card's for its key, word for word as a model board words it", async () => {
@@ -853,7 +854,7 @@ test("each tile's title carries an (i) that opens on focus or hover and closes o
   assert.deepEqual(of("Per round"), ["What it is", ABOUT.round_total.what, "Why it matters", ABOUT.round_total.why]);
   assert.deepEqual(of("Ranked"), ["What it is", ABOUT.input_tokens.what, "Why it matters", ABOUT.input_tokens.why]);
   measure(root, "Cache hit rate", "Ranked").click();
-  assert.deepEqual(of("Ranked"), ["What it is", ABOUT.cache_hit_rate.what, "Why it matters", ABOUT.cache_hit_rate.why]);
+  assert.deepEqual(of("Ranked"), ["What it is", ABOUT.cache_hit_rate.what]);
   assert.deepEqual(of("Wall time per trial")[1], ABOUT.wall_seconds.what);
   assert.deepEqual(of("Score per $100"), ["What it is", ABOUT.score_per_100.what]);
   const info = tile(root, "Per round").querySelector(".aboutButton");

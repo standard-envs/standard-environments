@@ -669,7 +669,9 @@ Under the tile, one See more button, closed on load and placed after the tiles i
 scrolls the page by the distance it moved), opens five more tiles of the tile's own upright bars: Per round,
 Ranked, Wall time per trial, Score per $100 and By task. Their code (`landing/src/lib/public-benchmark/analysis-more.ts`) loads
 only on that first opening. Every tile is one `barTile(doc, title, measures, pen, { picker, about })`: a title carrying an (i) card, 20rem wide as the app's own and never wider than its tile, for its measure (`aboutInfo`; Per round's reads
-`round_total`, the others the picked measure's key, and Score per $100, which the app lacks, has its own sentence), a switch over its rows of the measure registry (shown
+`round_total`, the others the picked measure's key, and Score per $100, which the app lacks, has its own sentence; cache writes,
+uncached input, thinking share and cache hit rate show only "What it is", as the app's cards have since #3058 removed their
+"Why it matters"), a switch over its rows of the measure registry (shown
 only with more than one), and a data source; each draws through the tile's `barOption` and `analysisLayout`, each bar in
 the group's tile colour (`slotsBeside`: the slot `rowSlots` gives the same identity among the tile's `analysis.models`,
 and a group the tile lacks takes the next slot past them whose fill no group on the chart wears, wrapping only once all
