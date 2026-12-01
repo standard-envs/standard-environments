@@ -5,3 +5,45 @@
   status: pass
   method: "Read Catalog query work and checked the new unfiltered ranking, keyword ranking, and live fallback against dataset_reads.py."
   details: "Documented eligibility from current stored run rows and the live checks for missing, stale or queued rows and unfinished projection builds."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-163-home-ranking"
+  at: "2026-12-01T14:52:28.635607Z"
+  kind: reread
+  status: pass
+  method: "Read the REST reads and Builder run times sections against viewer_run_keys, account_run_keys and the ranking statement."
+  details: "Documented the shared viewer-key defaults for visitors and readers without stored accounts."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-163-home-ranking"
+  at: "2026-12-01T14:56:19.724942Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for run-submission.md dependencies, run_visibility, viewer_run_keys and fallback_run_keys; compared the run-submission change against the affected REST readers. The dependent notes were not reread in full."
+  details: "The dependency documents shared viewer-key defaults. Submission, review artifacts, campaign runs, Task QA, and worker execution are unaffected."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-163-home-ranking"
+  at: "2026-12-01T14:56:19.724942Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for run-submission.md dependencies, run_visibility, viewer_run_keys and fallback_run_keys; compared the run-submission change against the affected REST readers. The dependent notes were not reread in full."
+  details: "The dependency documents shared viewer-key defaults. Submission, review artifacts, campaign runs, Task QA, and worker execution are unaffected."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-163-home-ranking"
+  at: "2026-12-01T14:56:19.724942Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for run-submission.md dependencies, run_visibility, viewer_run_keys and fallback_run_keys; compared the run-submission change against the affected REST readers. The dependent notes were not reread in full."
+  details: "The dependency documents shared viewer-key defaults. Submission, review artifacts, campaign runs, Task QA, and worker execution are unaffected."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-163-home-ranking"
+  at: "2026-12-01T14:56:19.724942Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for run-submission.md dependencies, run_visibility, viewer_run_keys and fallback_run_keys; compared the run-submission change against the affected REST readers. The dependent notes were not reread in full."
+  details: "The dependency documents shared viewer-key defaults. Submission, review artifacts, campaign runs, Task QA, and worker execution are unaffected."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-163-home-ranking"
+  at: "2026-12-01T14:56:19.724942Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for run-submission.md dependencies, run_visibility, viewer_run_keys and fallback_run_keys; compared the run-submission change against the affected REST readers. The dependent notes were not reread in full."
+  details: "The dependency documents shared viewer-key defaults. Submission, review artifacts, campaign runs, Task QA, and worker execution are unaffected."

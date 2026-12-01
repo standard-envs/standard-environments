@@ -55,8 +55,7 @@ from ge_api.services.dataset_filters import (
 )
 from ge_api.services.run_visibility import (
     HARBOR_RUN_KIND,
-    OPEN_BENCHMARK_KEY,
-    audience_keys,
+    fallback_run_keys,
     graded_counts,
     job_visible_to,
     live_shared_runs,
@@ -268,6 +267,8 @@ def _scored_run_conditions(
 
 def _ranking_row_current() -> sa.ColumnElement[bool]:
     """Whether the job has a row of this build's shape with no waiting rewrite."""
+    # Review: both module import orders work with the deferred shape lookup. The
+    # projection worker owns the shape and imports this module for its summaries.
     from ge_api.services.run_list_rows import SHAPE
 
     return sa.and_(
@@ -279,14 +280,11 @@ def _ranking_row_current() -> sa.ColumnElement[bool]:
 
 def _ranking_viewer_keys(principal: Principal | None) -> sa.ColumnElement[list[str]]:
     """The viewer's keys from the ranking statement's snapshot, as `viewer_run_keys`."""
-    keys = audience_keys(principal)
+    fallback = text_array(fallback_run_keys(principal))
     if principal is None:
-        return text_array(keys)
-    keys.append(f"user:{principal.user_id}")
-    if not principal.is_admin:
-        keys.append(OPEN_BENCHMARK_KEY)
+        return fallback
     stored = sa.select(User.permissions).where(User.user_id == principal.user_id)
-    return sa.func.coalesce(stored.scalar_subquery(), text_array(keys))
+    return sa.func.coalesce(stored.scalar_subquery(), fallback)
 
 
 def _ranking_jobs(

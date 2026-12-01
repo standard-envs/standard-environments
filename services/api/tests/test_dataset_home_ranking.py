@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
+from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
 
 import pytest
@@ -11,9 +12,18 @@ import sqlalchemy as sa
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.selectable import CTE, Lateral, Subquery
 
-from ge_api.db.tables import JobSubmission, RunListAsk, RunListKey, RunListRow
-from ge_api.services import dataset_reads
+from ge_api.db.tables import (
+    CanonicalDatasetTask,
+    JobSubmission,
+    RunListAsk,
+    RunListKey,
+    RunListRow,
+    RunListState,
+    User,
+)
+from ge_api.services import dataset_reads, run_visibility
 from ge_api.services.run_list_rows import SHAPE
+from ge_core.ports.identity import Principal, Role
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +113,11 @@ class _Session:
         publication_by_task: dict[UUID, UUID],
         live_guards: tuple[ColumnElement[bool], ...],
         viewer_keys: ColumnElement[list[str]],
+        principal: Principal | None,
+        build_shape: str | None,
+        shared_guard: ColumnElement[bool],
+        admin_guard: ColumnElement[bool],
+        evidence_guard: ColumnElement[bool],
     ) -> None:
         """Store fixture rows and expected guard expressions."""
         self.jobs = jobs
@@ -112,6 +127,11 @@ class _Session:
         self.publication_by_task = publication_by_task
         self.live_guards = live_guards
         self.viewer_keys = viewer_keys
+        self.principal = principal
+        self.build_shape = build_shape
+        self.shared_guard = shared_guard
+        self.admin_guard = admin_guard
+        self.evidence_guard = evidence_guard
         self.ranked_job_ids: set[UUID] = set()
         self.statements: list[sa.Executable] = []
         self._ordered_ids: list[UUID] = []
@@ -125,6 +145,13 @@ class _Session:
         live_select = live.element
         if isinstance(live_select, Subquery):
             live_select = live_select.element
+        fallback = _named(statement, CTE, "catalog_live_graded_jobs")
+
+        built = (sa.select(RunListState.shape).scalar_subquery() == SHAPE).is_(True)
+        fallback_enabled = built.is_not(True)
+        assert _contains(fresh.whereclause, built)
+        assert _contains(pending.element.whereclause, built)
+        assert _contains(fallback.element.whereclause, fallback_enabled)
 
         current = sa.and_(
             RunListRow.job_id.is_not(None),
@@ -134,21 +161,36 @@ class _Session:
         assert _contains(fresh.whereclause, current)
         assert _contains(pending.element.whereclause, current.is_not(True))
         assert _contains(fresh.whereclause, RunListRow.graded.is_(True))
-        assert _contains(fresh.whereclause, RunListKey.job_id == RunListRow.job_id)
-        assert _contains(fresh.whereclause, RunListKey.key == sa.any_(self.viewer_keys))
+        assert _contains(fresh.whereclause, self.evidence_guard)
+        key_readable = _contains(
+            fresh.whereclause, RunListKey.key == sa.any_(self.viewer_keys)
+        )
+        if self.principal is not None and self.principal.is_admin:
+            assert _contains(fresh.whereclause, self.admin_guard)
+            assert not key_readable
+            assert not _contains(fresh.whereclause, self.shared_guard)
+        else:
+            assert _contains(fresh.whereclause, RunListKey.job_id == RunListRow.job_id)
+            assert key_readable
+            if self.principal is not None:
+                assert _contains(fresh.whereclause, self.shared_guard)
         assert all(
             _contains(live_select.whereclause, guard) for guard in self.live_guards
         )
 
         eligible = []
         for job in self.jobs:
+            live_ok = job.live_graded and job.live_visible
+            if self.build_shape != SHAPE:
+                if live_ok:
+                    eligible.append(job)
+                continue
             current_row = (
                 job.row_job_id is not None
                 and job.shape == SHAPE
                 and job.job_id not in self.asked_ids
             )
             stored_ok = job.stored_graded and job.stored_visible
-            live_ok = job.live_graded and job.live_visible
             if (current_row and stored_ok) or (not current_row and live_ok):
                 eligible.append(job)
         self.ranked_job_ids = {job.job_id for job in eligible}
@@ -179,11 +221,23 @@ class _Session:
         )
 
 
+@pytest.mark.parametrize("build_shape", [SHAPE, None], ids=["built", "no-state"])
+@pytest.mark.parametrize("principal_kind", ["anonymous", "reader", "admin"])
 @pytest.mark.asyncio
 async def test_home_ranking_uses_stored_current_rows_and_live_fallbacks(
     monkeypatch: pytest.MonkeyPatch,
+    build_shape: str | None,
+    principal_kind: str,
 ) -> None:
-    """Current jobs use stored facts; pending jobs use live grade and visibility."""
+    """Build state and viewer visibility select the corresponding ranking arms."""
+    principal = (
+        None
+        if principal_kind == "anonymous"
+        else Principal(
+            user_id="ranking-reader",
+            role=Role.ADMIN if principal_kind == "admin" else Role.CONTRIBUTOR,
+        )
+    )
     current_publication, next_publication, empty_publication = uuid4(), uuid4(), uuid4()
     publication_by_task: dict[UUID, UUID] = {}
 
@@ -271,12 +325,27 @@ async def test_home_ranking_uses_stored_current_rows_and_live_fallbacks(
         JobSubmission.job_id.in_({run.job_id for run in jobs if run.live_visible}),
     )
     viewer_keys = sa.bindparam("viewer_keys", ["reader"])
+    shared_guard = sa.column("shared_run_guard", sa.Boolean)
+    admin_guard = sa.column("admin_visibility_guard", sa.Boolean)
+    evidence_guard = sa.column("evidence_guard", sa.Boolean)
 
     async def resolved_filters(
         filters: dataset_reads.PublicationFilters,
     ) -> dataset_reads.PublicationFilters:
         """Keep this mock read out of the independent catalog text index."""
         return filters
+
+    def shared_runs(
+        candidate: Principal | None,
+        lineage: CTE | None = None,
+        *,
+        stored: bool = False,
+    ) -> ColumnElement[bool]:
+        """Mark the signed-in stored live-shared visibility arm."""
+        assert candidate == principal and candidate is not None
+        assert not candidate.is_admin
+        assert stored
+        return shared_guard
 
     monkeypatch.setattr(dataset_reads, "with_text_counts", resolved_filters)
     monkeypatch.setattr(
@@ -290,6 +359,11 @@ async def test_home_ranking_uses_stored_current_rows_and_live_fallbacks(
         "_scored_run_conditions",
         lambda principal: live_guards,
     )
+    monkeypatch.setattr(dataset_reads, "live_shared_runs", shared_runs)
+    monkeypatch.setattr(dataset_reads, "job_visible_to", lambda principal: admin_guard)
+    monkeypatch.setattr(
+        dataset_reads, "job_evidence_allowed", lambda principal: evidence_guard
+    )
     session = _Session(
         jobs,
         asked_ids,
@@ -298,21 +372,111 @@ async def test_home_ranking_uses_stored_current_rows_and_live_fallbacks(
         publication_by_task,
         live_guards,
         viewer_keys,
+        principal,
+        build_shape,
+        shared_guard,
+        admin_guard,
+        evidence_guard,
     )
 
-    listing = await dataset_reads.list_publications(session, None, limit=10, offset=0)
+    listing = await dataset_reads.list_publications(
+        session, principal, limit=10, offset=0
+    )
 
     assert len(session.statements) == 2
-    assert session.ranked_job_ids == {
-        current_stored.job_id,
-        asked_live.job_id,
-        missing_live.job_id,
-    }
+    expected_job_ids = (
+        {
+            current_stored.job_id,
+            asked_live.job_id,
+            missing_live.job_id,
+        }
+        if build_shape == SHAPE
+        else {
+            current_ungraded.job_id,
+            current_private.job_id,
+            asked_live.job_id,
+            missing_live.job_id,
+        }
+    )
+    assert session.ranked_job_ids == expected_job_ids
     assert [
         (row.publication.dataset_id, row.scored_run_count) for row in listing.rows
-    ] == [
-        (current_publication, 2),
-        (next_publication, 1),
-        (empty_publication, 0),
-    ]
+    ] == (
+        [
+            (current_publication, 2),
+            (next_publication, 1),
+            (empty_publication, 0),
+        ]
+        if build_shape == SHAPE
+        else [
+            (current_publication, 3),
+            (next_publication, 1),
+            (empty_publication, 0),
+        ]
+    )
     assert listing.total == 3
+
+
+def test_home_ranking_groups_runs_pins_family_and_deduplicates_membership() -> None:
+    """Count per ran task, then pin its family before distinct membership."""
+    statement = dataset_reads._publication_run_counts(None)
+    jobs = _named(statement, CTE, "catalog_ranked_jobs")
+    totals = _named(statement, CTE, "catalog_task_run_counts")
+    families = _named(statement, CTE, "catalog_ranked_families")
+    family_join = families.element.get_final_froms()[0]
+    ran = family_join.left
+    pins = _named(statement, Lateral, "catalog_ranked_pins")
+    pin_select = pins.element.element
+    pinned = pin_select.selected_columns[0].table.c
+    members = _named(statement, Lateral, "catalog_ranked_members")
+    member_select = members.element.element
+
+    assert any(
+        clause.compare(jobs.c.task_id) for clause in totals.element._group_by_clauses
+    )
+    assert _contains(family_join.onclause, totals.c.task_id == ran.c.task_id)
+    assert all(
+        _contains(pin_select.whereclause, condition)
+        for condition in (
+            pinned.org == families.c.org,
+            pinned.name == families.c.name,
+            pinned.version >= families.c.version,
+        )
+    )
+    assert member_select._distinct
+    assert _contains(
+        member_select.whereclause,
+        CanonicalDatasetTask.task_id == pins.c.task_id,
+    )
+
+
+@pytest.mark.asyncio
+async def test_home_and_run_list_share_fallback_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Both callers derive keys from the same defaults when the account is absent."""
+    principal = Principal(user_id="missing-reader", role=Role.CONTRIBUTOR)
+    defaults = [
+        "audience:public",
+        "audience:signed_in",
+        "user:missing-reader",
+        "test:open",
+    ]
+
+    def fallback(reader: Principal | None) -> list[str]:
+        """Return distinctive defaults to detect a caller that keeps its own copy."""
+        assert reader == principal
+        return defaults
+
+    monkeypatch.setattr(run_visibility, "fallback_run_keys", fallback)
+    monkeypatch.setattr(dataset_reads, "fallback_run_keys", fallback)
+    session = AsyncMock()
+    session.execute.return_value = Mock()
+    session.execute.return_value.scalar_one_or_none.return_value = None
+    assert await run_visibility.viewer_run_keys(session, principal) == defaults
+    keys = dataset_reads._ranking_viewer_keys(principal)
+    assert keys.name == "coalesce"
+    stored_keys, ranking_defaults = keys.clauses
+    lookup = sa.select(User.permissions).where(User.user_id == principal.user_id)
+    assert stored_keys.compare(lookup.scalar_subquery())
+    assert ranking_defaults.value == defaults
