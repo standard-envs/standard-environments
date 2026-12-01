@@ -55,14 +55,18 @@ export function useCampaignTasks(userId: string, campaignId: string, enabled: bo
 
 /** Read shared standings, with a separate cache entry after a revocation. */
 export function useCampaignComparison(
-  userId: string, campaignId: string, status: Campaign["status"] | undefined, enabled: boolean, revokedAt?: number,
+  userId: string, campaignId: string, status: Campaign["status"] | undefined,
+  { canRead, fallbackNeeded, revokedAt }: { canRead: boolean; fallbackNeeded: boolean; revokedAt?: number },
 ) {
-  const comparison = [...campaignKeys.comparison(userId, campaignId), status];
-  return useQuery({
-    queryKey: revokedAt === undefined ? comparison : [...comparison, revokedAt],
+  const key = [...campaignKeys.comparison(userId, campaignId), status];
+  /** A returning replica waits for its scoped REST comparison to succeed. */
+  const needsRest = (confirmed: boolean) => fallbackNeeded || (revokedAt !== undefined && !confirmed);
+  const comparison = useQuery({
+    queryKey: revokedAt === undefined ? key : [...key, revokedAt],
     queryFn: ({ signal }) => fetchCampaignComparison(campaignId, signal),
-    enabled: enabled && status !== undefined,
+    enabled: (query) => canRead && status !== undefined && needsRest(query.state.status === "success"),
   });
+  return { comparison, usesRest: needsRest(comparison.isSuccess) };
 }
 
 /** Start a campaign's range and land on its board: a duplicate lands on the live one, and

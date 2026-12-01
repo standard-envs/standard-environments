@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { CampaignSetupFields, CampaignStatusChip } from "@/components/campaign-board/campaign-setup";
 import { CampaignLiveFeed } from "@/components/campaign-board/live-feed";
@@ -164,6 +164,14 @@ export function CampaignBoard({
   const stored = useCampaign(identity.userId, campaignId, revoked);
   const { refetch: reread } = stored;
   const reauthorizing = revoked !== undefined && stored.data === undefined;
+  const retriedAuthorization = useRef<typeof authorization>(undefined);
+  const revocationCleared = revoked !== undefined && observedRevocation === undefined;
+  useEffect(() => {
+    if (!revocationCleared || !stored.isError || retriedAuthorization.current === authorization) return;
+    // Returning replica reads get one fresh attempt after a refusal.
+    retriedAuthorization.current = authorization;
+    void reread({ cancelRefetch: false });
+  }, [authorization, reread, revocationCleared, stored.isError]);
   useEffect(() => {
     if (revoked === undefined) return;
     // Drop pre-revocation entries so reopening the board cannot reuse them.
@@ -188,9 +196,10 @@ export function CampaignBoard({
   }, [liveStatus, storedStatus, reread]);
   const pendingWhileOffline = Array.isArray(liveComparison) && isPendingComparisonPayload(liveComparison[0]?.payload) && !connected;
   const paused = !replica || pendingWhileOffline || (liveTiles !== undefined && liveTiles !== ZERO_PENDING && !live);
-  const comparisonUsesRest = observedRevocation !== undefined || liveComparison === undefined || pendingWhileOffline;
-  const comparison = useCampaignComparison(
-    identity.userId, campaignId, liveStatus ?? storedStatus, comparisonUsesRest && !reauthorizing && !stored.error, revoked,
+  const comparisonFallback = observedRevocation !== undefined || liveComparison === undefined || pendingWhileOffline;
+  const { comparison, usesRest: comparisonUsesRest } = useCampaignComparison(
+    identity.userId, campaignId, liveStatus ?? storedStatus,
+    { canRead: !reauthorizing && !stored.error, fallbackNeeded: comparisonFallback, revokedAt: revoked },
   );
   // A campaign hidden from this viewer returns 404 from the comparison endpoint.
   const comparisonRefused = comparison.error instanceof ApiRequestError && [401, 403, 404].includes(comparison.error.status);

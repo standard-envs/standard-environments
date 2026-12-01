@@ -171,14 +171,14 @@ function renderBoard(
   if (comparisonError) comparison.mockRejectedValue(comparisonError);
   else comparison.mockResolvedValue({ rows, outsideTrials });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-  return {
-    client,
-    ...render(
-      <QueryClientProvider client={client}>
-        <CampaignBoard campaignId={ID} duplicateOf={duplicateOf} />
-      </QueryClientProvider>,
-    ),
-  };
+  /** Keep the same query cache while applying a changed replica answer. */
+  const board = () => (
+    <QueryClientProvider client={client}>
+      <CampaignBoard campaignId={ID} duplicateOf={duplicateOf} />
+    </QueryClientProvider>
+  );
+  const view = render(board());
+  return { client, ...view, redraw: () => view.rerender(board()) };
 }
 
 /** The tile for a benchmark ordinal. */

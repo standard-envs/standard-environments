@@ -54,3 +54,10 @@
   status: pass
   method: "Read the campaign comparison handling against the separated browser-component regressions and the Campaigns guide."
   details: "Record REST-refusal suppression, live comparison retry, and the conditions for Refresh on completed boards."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-175-campaign-comparison-followup"
+  at: "2026-12-01T22:39:23.430620Z"
+  kind: reread
+  status: pass
+  method: "Read the replica revocation note against both fresh REST reads and their recovery tests."
+  details: "Record the campaign authorization retry on replica return and the REST comparison gate before resuming replica standings."

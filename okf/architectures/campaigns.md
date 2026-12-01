@@ -209,7 +209,9 @@ Standings show Building until the first result arrives, then rank the live tiles
 replicates. When Zero disconnects during Building, REST reads the stored snapshot.
 On every lane, a revoked campaign, tile, or comparison read hides the board until a
 fresh REST read authorizes the campaign, even if Zero has already supplied a new row.
-Standings then come from a fresh comparison read while the revocation marker remains.
+If the fresh campaign read fails, the board retries once when Zero clears the revocation.
+After revocation, the board uses the REST comparison until it succeeds, the
+revocation clears, and Zero again supplies the comparison.
 A REST comparison refusal (401, 403, or 404) hides previous standings even without
 a replica revocation marker.
 Refresh is available while REST shows Building, after a REST comparison error, and

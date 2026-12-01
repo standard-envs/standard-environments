@@ -134,7 +134,7 @@ describe("refreshing the comparison", () => {
 describe("losing access", () => {
   /** A new replica row cannot let an old REST result authorize the suspended board. */
   it("keeps old viewer fields and standings hidden when the revocation marker clears", async () => {
-    const { rerender, client } = renderBoard(campaign({ viewerCanEnd: true }), [finished(0, 1)], [run("previous", 1, 0.5)]);
+    const { redraw } = renderBoard(campaign({ viewerCanEnd: true }), [finished(0, 1)], [run("previous", 1, 0.5)]);
     expect(await screen.findByRole("button", { name: "End campaign" })).toBeInTheDocument();
     expect(await screen.findByText("openai/previous")).toBeInTheDocument();
 
@@ -143,20 +143,12 @@ describe("losing access", () => {
     vi.mocked(campaignsApi.fetchCampaignComparison).mockResolvedValue({
       rows: [run("fresh", 1, 0.7)], outsideTrials: 0,
     });
-    /** Rerender the board on the same query client. */
-    function updateReplica() {
-      rerender(
-        <QueryClientProvider client={client}>
-          <CampaignBoard campaignId={ID} duplicateOf={null} />
-        </QueryClientProvider>,
-      );
-    }
     zero.campaign = { zeroReadRevokedAt: Date.now() };
-    updateReplica();
+    redraw();
     await waitFor(() => expect(campaignsApi.fetchCampaign).toHaveBeenCalledTimes(2));
 
     zero.campaign = { status: "open" };
-    updateReplica();
+    redraw();
     expect(screen.queryByRole("button", { name: "End campaign" })).toBeNull();
     expect(screen.queryByText("openai/previous")).toBeNull();
     expect(campaignsApi.fetchCampaign).toHaveBeenCalledTimes(2);
@@ -167,10 +159,64 @@ describe("losing access", () => {
     expect(screen.queryByRole("button", { name: "End campaign" })).toBeNull();
   });
 
+  /** Access can return after the first post-revocation REST read was refused. */
+  it("reauthorizes again when a replica row returns after REST denied the campaign", async () => {
+    const { redraw } = renderBoard(campaign({ viewerCanEnd: true }), [finished(0, 1)], [run("previous", 1, 0.5)]);
+    expect(await screen.findByRole("button", { name: "End campaign" })).toBeInTheDocument();
+    expect(await screen.findByText("openai/previous")).toBeInTheDocument();
+
+    const authorization = deferred<Campaign>();
+    vi.mocked(campaignsApi.fetchCampaign)
+      .mockRejectedValueOnce(new ApiRequestError("Campaign unavailable", 404))
+      .mockReturnValueOnce(authorization.promise);
+    vi.mocked(campaignsApi.fetchCampaignComparison).mockResolvedValue({
+      rows: [run("fresh", 1, 0.7)], outsideTrials: 0,
+    });
+    zero.campaign = { zeroReadRevokedAt: Date.now() };
+    redraw();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Campaign unavailable");
+
+    zero.campaign = { status: "open" };
+    redraw();
+    await waitFor(() => expect(campaignsApi.fetchCampaign).toHaveBeenCalledTimes(3), { timeout: 250 });
+    expect(screen.queryByRole("button", { name: "End campaign" })).toBeNull();
+    expect(screen.queryByText("openai/previous")).toBeNull();
+    expect(campaignsApi.fetchCampaignComparison).toHaveBeenCalledTimes(1);
+
+    authorization.resolve(campaign({ viewerCanEnd: false }));
+    expect(await screen.findByText("openai/fresh")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  /** A returned replica comparison waits for the scoped REST comparison to authorize it. */
+  it("waits for a fresh standings read when the replica comparison comes back first", async () => {
+    const { redraw } = renderBoard(campaign(), [finished(0, 1)], [run("previous", 1, 0.5)]);
+    expect(await screen.findByText("openai/previous")).toBeInTheDocument();
+
+    const comparison = deferred<campaignsApi.CampaignComparison>();
+    vi.mocked(campaignsApi.fetchCampaignComparison).mockReturnValueOnce(comparison.promise);
+    zero.comparison = { zeroReadRevokedAt: Date.now() };
+    redraw();
+    await waitFor(() => expect(campaignsApi.fetchCampaignComparison).toHaveBeenCalledTimes(2));
+
+    zero.comparison = [{ payload: {
+      outside_trials: 0,
+      rows: [{ config_digest: "replica", harness: "codex", harness_version: "1",
+        model_provider: "openai", model_name: "replica", reasoning_effort: "high", task_means: { 0: 0.7 } }],
+    } }];
+    redraw();
+    expect(screen.queryByText("openai/replica")).toBeNull();
+    expect(screen.queryByText("openai/previous")).toBeNull();
+
+    comparison.resolve({ rows: [run("confirmed", 1, 0.7)], outsideTrials: 0 });
+    expect(await screen.findByText("openai/replica")).toBeInTheDocument();
+    expect(campaignsApi.fetchCampaignComparison).toHaveBeenCalledTimes(2);
+  });
+
   /** A comparison-only revocation hides the old rankings until both fresh REST reads finish. */
   it("reauthorizes and reloads standings when only the comparison is revoked", async () => {
     zero.campaign = campaign();
-    const { rerender, client } = renderBoard(campaign(), [finished(0, 1)], [run("old model", 1, 0.5)]);
+    const { redraw } = renderBoard(campaign(), [finished(0, 1)], [run("old model", 1, 0.5)]);
     expect(await screen.findByText("openai/old model")).toBeInTheDocument();
 
     const authorization = deferred<Campaign>();
@@ -178,11 +224,7 @@ describe("losing access", () => {
     vi.mocked(campaignsApi.fetchCampaign).mockReturnValueOnce(authorization.promise);
     vi.mocked(campaignsApi.fetchCampaignComparison).mockReturnValueOnce(latest.promise);
     zero.comparison = { zeroReadRevokedAt: Date.now() };
-    rerender(
-      <QueryClientProvider client={client}>
-        <CampaignBoard campaignId={ID} duplicateOf={null} />
-      </QueryClientProvider>,
-    );
+    redraw();
 
     await waitFor(() => expect(campaignsApi.fetchCampaign).toHaveBeenCalledTimes(2), { timeout: 300 });
     expect(screen.queryByText("openai/old model")).toBeNull();
@@ -197,39 +239,38 @@ describe("losing access", () => {
   });
 
   /** Show the board, then take its replica reads away while it stays open. */
-  async function revokeBoard(nextRead: () => Promise<Campaign>, comparisonOnly = false) {
-    const { rerender, client } = renderBoard(campaign(), [finished(0, 1)]);
+  async function revokeBoard(
+    nextRead: () => Promise<Campaign>, reads: readonly ("campaign" | "tiles" | "comparison")[] = ["campaign", "tiles"],
+  ) {
+    const { redraw } = renderBoard(campaign(), [finished(0, 1)]);
     await screen.findByRole("region", { name: "Task grid" });
     vi.mocked(campaignsApi.fetchCampaign).mockImplementation(nextRead);
     const revoked = { zeroReadRevokedAt: Date.now() };
-    if (comparisonOnly) zero.comparison = revoked;
-    else {
-      zero.campaign = revoked;
-      zero.tiles = revoked;
-    }
-    rerender(
-      <QueryClientProvider client={client}>
-        <CampaignBoard campaignId={ID} duplicateOf={null} />
-      </QueryClientProvider>,
-    );
+    for (const read of reads) zero[read] = revoked;
+    redraw();
   }
 
-  /** Either a revoked board read or a revoked comparison requires fresh authority. */
-  it.each([
-    { read: "campaign and tiles", comparisonOnly: false },
-    { read: "comparison", comparisonOnly: true },
-  ])("shows the refusal when the $read is revoked and REST denies access", async ({ comparisonOnly }) => {
-    await revokeBoard(() => Promise.reject(new Error("gone")), comparisonOnly);
+  /** Each replica read can independently revoke the board. */
+  it.each(["campaign", "tiles", "comparison"] as const)("shows the refusal when the %s read is revoked and REST denies access", async (read) => {
+    vi.spyOn(campaignsApi, "fetchCampaignTasks").mockResolvedValue([finished(0, 1)]);
+    await revokeBoard(() => Promise.reject(new ApiRequestError("gone", 404)), [read]);
 
     expect(await screen.findByRole("alert")).toHaveTextContent("gone");
+    expect(campaignsApi.fetchCampaign).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("region", { name: "Task grid" })).not.toBeInTheDocument();
     expect(campaignsApi.fetchCampaignComparison).toHaveBeenCalledTimes(1);
   });
 
-  it("hides the cached board until the reread lands", async () => {
-    await revokeBoard(() => new Promise(() => undefined));
+  it("waits for fresh authorization when only tiles are revoked and REST has tiles", async () => {
+    vi.spyOn(campaignsApi, "fetchCampaignTasks").mockResolvedValue([finished(0, 1)]);
+    const authorization = deferred<Campaign>();
+    await revokeBoard(() => authorization.promise, ["tiles"]);
 
-    await waitFor(() => expect(screen.queryByRole("region", { name: "Task grid" })).not.toBeInTheDocument());
+    await waitFor(() => expect(campaignsApi.fetchCampaign).toHaveBeenCalledTimes(2), { timeout: 250 });
+    expect(screen.queryByRole("region", { name: "Task grid" })).not.toBeInTheDocument();
+
+    authorization.resolve(campaign());
+    expect(await screen.findByRole("region", { name: "Task grid" })).toBeInTheDocument();
   });
 
   it("keeps the board when the reread still allows it", async () => {
