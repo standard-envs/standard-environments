@@ -5064,6 +5064,9 @@ class JobService:
             # This read is one shot. Spend rows land from an async callback,
             # and retrying a short read would poll with no completion signal.
             gateway_usage = await self._gateway_usage(job)
+            # Review finding shown invalid: only the gateway read (`_key_usage`) may
+            # fail quietly; a failed route-row read aborts this transaction, so the
+            # ingest reads below would fail on it either way.
             judge_usage = await self._judge_usage(session, job)
             result = await runner.collect(handle)
             # SN-U11: a remote lane's output is read from its shipped manifests.

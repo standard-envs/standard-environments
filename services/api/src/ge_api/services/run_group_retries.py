@@ -82,6 +82,7 @@ from ge_api.services.jobs import (
     RETAINED_AGENT_RESULT_MISSING,
     AdmitTaskVersion,
     JobSubmissionRefused,
+    _billed_gateway_judge,
     grading_evidence_refusal,
     grading_replacement_is_active,
     judge_key_secret_ref,
@@ -173,6 +174,7 @@ from ge_core.retry_policy import (
     decide_retry_schedule,
     retry_policy_row,
 )
+from ge_core.task_judge import JUDGE_SELECTOR
 
 logger = logging.getLogger(__name__)
 
@@ -2355,20 +2357,37 @@ async def _retained_group_spend(
                     Job.judge_cost_usd,
                     JobSubmission.estimated_usd,
                     lineage_jobs.c.attempt_number,
+                    JobEnv.value.label("judge_selector"),
                 )
                 .select_from(JobSubmission)
                 .join(lineage_jobs, lineage_jobs.c.job_id == JobSubmission.job_id)
                 .outerjoin(Job, Job.job_id == JobSubmission.job_id)
+                .outerjoin(
+                    JobEnv,
+                    (JobEnv.job_id == JobSubmission.job_id)
+                    & (JobEnv.name == JUDGE_SELECTOR),
+                )
             )
         ).tuples()
     )
-    # A measured job's spend is its agent's plus its judge key's, metered apart (TM-26).
+    # A measured job adds its judge's spend only for a judge the platform pays for, the
+    # one judge share `_launch_estimate_usd` budgets (TM-26).
+    # Review finding shown invalid: a launch job with judge but no agent spend drops out
+    # of this sum and its `initial_only` baseline alike, so the extra ceiling still
+    # holds; an unmeasured retry counts its estimate, which budgets that judge.
     return sum(
         (
-            Decimal(str(actual)) + Decimal(str(judge or 0))
+            Decimal(str(actual))
+            + Decimal(
+                str(
+                    judge
+                    if judge is not None and _billed_gateway_judge(selector)
+                    else 0
+                )
+            )
             if actual is not None
             else Decimal(str(estimate))
-            for actual, judge, estimate, attempt_number in retained
+            for actual, judge, estimate, attempt_number, selector in retained
             if (not initial_only or attempt_number == 0)
             and (actual is not None or (estimate is not None and attempt_number > 0))
         ),

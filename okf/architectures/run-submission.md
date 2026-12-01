@@ -1574,10 +1574,13 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   A slot's automatic retry is refused as `spend_ceiling_exceeded` when the group's
   retained spend plus the replacement's estimate would pass the ceiling plus the launch's
   own spend (`_retained_group_spend`). Since STA-101 a measured job's retained spend is
-  its `cost_usd` plus its `judge_cost_usd`. A retry's judge calls therefore count against
-  the ceiling on every lane, since the worker's terminal ingest records them. That holds
-  for both gateway judges: a platform judge-only key (self-hosted or CheaperInference)
-  and an own-key judge's route. A judge that calls its provider without a gateway key
+  its `cost_usd` plus its `judge_cost_usd` when the platform pays for its judge: the job's
+  `job_env` `REWARDKIT_JUDGE` passes `_billed_gateway_judge`, the same test by which
+  `_launch_estimate_usd` budgets a judge share into the estimate the ceiling derives from.
+  A CheaperInference judge's calls therefore count against the ceiling on every lane,
+  since the worker's terminal ingest records them. `judge_cost_usd` also records a
+  self-hosted judge's key and an own-key judge's route, but no estimate budgets those, so
+  the ceiling leaves them out. A judge that calls its provider without a gateway key
   records no `judge_cost_usd` and stays uncounted, as before. `retry-state` still returns `retryable_estimated_usd`: each slot priced as a
   replacement stores it (`_estimated_slot_spend` through `float`), the sum rounded up
   to 8 places and serialised as fixed point, covering every retryable slot, also past

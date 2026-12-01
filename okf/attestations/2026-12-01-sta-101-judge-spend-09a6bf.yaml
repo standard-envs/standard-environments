@@ -82,3 +82,10 @@
   status: pass
   method: "Read that bullet against results.py: gateway_usage feeds _successful_gateway_requests and the per-trial merge, while judge_usage reaches only _judge_cost_values. The rest of the note was not re-read."
   details: "STA-101 judge spend: the 'Unknown proves nothing' rule now says the gateway answered-request count is the agent key's and a judge key's usage only sets jobs.judge_cost_usd."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T19:17:19.844369Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the runbook's whole body (lines 22-82) against this PR's diff of test_durability.py, which changes only test_ingest_reads_tasks_from_the_store_and_a_local_root_only_locally (stubs _judge_usage, asserts ingest gets judge_usage). The tests the runbook describes (rollback poll order, capacity lock, slow-launch cancellation, gcpbatch refs) are untouched; their code was not re-read."
+  details: "Attestation only (STA-101 judge spend): the ingest spy test also checks the worker hands the judge key's reading to ingest; nothing this runbook describes changes."
