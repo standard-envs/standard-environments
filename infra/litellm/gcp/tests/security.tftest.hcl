@@ -332,4 +332,18 @@ run "call_records_bucket_is_private_and_the_gateway_only_adds_to_it" {
     )
     error_message = "Each deployment's worker pulls its own subscription to the records' finalize notices, and only pulls."
   }
+
+  assert {
+    condition = (
+      google_project_iam_custom_role.call_record_deletion.permissions == toset([
+        "storage.objects.list", "storage.objects.get", "storage.objects.delete"
+      ]) &&
+      alltrue([for member in var.call_record_subscriber_members :
+        google_storage_bucket_iam_member.worker_deletes_call_records[member].bucket == google_storage_bucket.call_records.name &&
+        google_storage_bucket_iam_member.worker_deletes_call_records[member].member == member &&
+        google_storage_bucket_iam_member.worker_deletes_call_records[member].role == google_project_iam_custom_role.call_record_deletion.id
+      ])
+    )
+    error_message = "Only configured workers may list, read metadata and delete call-record objects, with the grant on this bucket."
+  }
 }

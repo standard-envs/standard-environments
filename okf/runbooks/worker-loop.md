@@ -298,13 +298,18 @@ bucket's `jobs/` writes reaches the worker's event consumer (`batch_events.RELAY
 drops every object that is not a trial's live-relay object before any database work, and sends
 `live_relay:<job>:<trial>` on `ge_worker_queues` in the commit that precedes its ack. The same
 consumer reads gateway call-record notices (`batch_events.GATEWAY_CALL_EVENTS`,
-`GE_WORKER_GATEWAY_CALLS_SUBSCRIPTION`, 2026-11-10) and adds one `gateway_call_records` row per
-object from the notice's metadata and size (including optional `se_key_prefix`, `trace_id`,
+`GE_WORKER_GATEWAY_CALLS_SUBSCRIPTION`, 2026-11-10) and adds a `gateway_call_records` row
+from the notice's metadata and size for each eligible object (including optional `se_key_prefix`, `trace_id`,
 `traceparent`, `error_code`, `first_token_at`, `ended_at`, `cache_read_tokens` and
 `cache_write_tokens`, stored as NULL on pre-rollout notices lacking them), and in the same commit
 stamps `se_key_access.minted_at` for unconfirmed SE keys in the batch with one `minted_at IS NULL`-guarded
 `UPDATE` (no extra reads, zero rows updated for already-confirmed keys), before its
-ack; it never reads the object, and a redelivered notice adds nothing. That stamp is
+ack; it never reads the object, and a redelivered notice adds nothing. Tombstoned owners,
+records through a requested deletion cutoff, and notices past a configured retention cutoff
+are excluded. A post-commit check requeues a deletion that raced the insert; the existing local
+reconcile also recovers tombstoned owners and runs the optional retention purge. The storage
+worker keeps failed requests pending ([platform gateway](../architectures/platform-gateway.md)).
+That stamp is
 <!-- Review finding declined (PR 3039 r4): dated notes are this bundle's convention on main;
 the "timeless language" line is a plugin checklist, not a repo rule. -->
 `batch_events.confirm_se_keys`, which the one-shot `ge_worker.call_record_backfill` (2026-11-30)

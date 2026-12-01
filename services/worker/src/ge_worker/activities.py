@@ -862,6 +862,13 @@ class JobActivities:
 
     async def recover_local(self) -> int:
         """Recover revoked, exited, deleted and held rows for this deployment."""
+        with pass_lap("gateway-record-deletions"):
+            try:
+                await self._service.reconcile_gateway_call_records()
+            except Exception as exc:  # noqa: BLE001 -- one failed sweep must not hold the others
+                logger.warning(
+                    "gateway call-record recovery failed: %s", scrub(str(exc))
+                )
         with pass_lap("revoked"):
             runs, conversations = await self._service.mark_revoked_runs()
         # Review finding shown invalid: `wake` is one kind of work, signalling workflows

@@ -50,6 +50,7 @@ from ge_api.db.tables import (
     UserCredential,
     UserPluginPick,
 )
+from ge_api.db.tables.gateway_routes import GatewayCallDeletion
 from ge_api.db.tables.identity import ApiKey
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.deps import (
@@ -82,6 +83,7 @@ from ge_api.schemas import (
     CredentialUsageRead,
     FollowOriginRead,
     FollowOriginWrite,
+    GatewayCallDeletionStatus,
     GatewayCallsSetting,
     PluginConversationFile,
     PluginConversationRead,
@@ -146,6 +148,7 @@ from ge_api.services.follow_origin import (
     read_user_follow_origin,
     write_user_follow_origin,
 )
+from ge_api.services.gateway_call_deletion import request_call_deletion
 from ge_api.services.model_catalogs import (
     credential_live_account_catalog,
     credential_models_catalog,
@@ -1075,6 +1078,42 @@ async def write_gateway_calls(
     )
     await session.commit()
     return body
+
+
+@router.get(
+    "/gateway-calls/deletion",
+    response_model=GatewayCallDeletionStatus,
+    summary="Status of your gateway call-record deletion",
+)
+async def read_gateway_call_deletion(
+    principal: CurrentUser, session: DbSession
+) -> GatewayCallDeletionStatus:
+    """Read only the caller's durable deletion request."""
+    request = await session.get(GatewayCallDeletion, principal.user_id)
+    return GatewayCallDeletionStatus(
+        requested=request is not None, pending=bool(request and request.pending)
+    )
+
+
+@router.post(
+    "/gateway-calls/deletion",
+    response_model=GatewayCallDeletionStatus,
+    summary="Delete your saved gateway call records",
+)
+async def delete_gateway_calls(
+    principal: CurrentUser, session: DbSession
+) -> GatewayCallDeletionStatus:
+    """Ask the worker to remove the caller's records kept through this request."""
+    owner = await session.scalar(
+        sa.select(User.user_id).where(User.user_id == principal.user_id)
+    )
+    if owner is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="this account has no profile"
+        )
+    await request_call_deletion(session, principal.user_id, datetime.now(UTC))
+    await session.commit()
+    return GatewayCallDeletionStatus(requested=True, pending=True)
 
 
 @router.get(

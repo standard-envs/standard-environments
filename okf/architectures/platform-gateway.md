@@ -1707,7 +1707,22 @@ notification on `users/` (`JSON_API_V1`, which carries the object's metadata) pu
 (`GE_WORKER_GATEWAY_CALLS_SUBSCRIPTION`) adds one `gateway_call_records` row per object from the
 notice's metadata and size alone, never reading the object, with `on conflict do nothing` on
 `object_name`, and acks after the commit. With the subscription unset, records stay in GCS
-unindexed. No page reads records yet, and nothing deletes them.
+unindexed. No page reads records yet. `POST /settings/gateway-calls/deletion` asks to remove the
+caller's objects created through the request and `GET` reports whether the request is pending.
+Account tombstones ask for every owned record to be removed. The worker checks each object's
+original owner metadata because owner path sanitization can collide, deletes with a generation
+precondition, and removes index rows only for objects confirmed absent. A missing bucket grant,
+missing owner metadata, or failed storage operation leaves the request pending.
+
+The index insert excludes a tombstoned owner and an object at or before its owner's deletion
+cutoff. If a notice lacks its creation time and an owner has requested deletion, it is excluded
+because its age is unknown. A post-commit check requeues a deletion that raced the insert; the
+existing local reconcile recovers tombstoned owners and, when `GE_WORKER_GATEWAY_CALLS_RETENTION_DAYS`
+is set, expires objects by GCS creation time and removes missing index rows. The setting is unset
+by default: no retention duration is chosen here. Notices older than a configured cutoff are not
+indexed. Bucket object list/get/delete permissions are granted only on this bucket to the configured
+subscriber members by a custom role; the gateway Deploy job does not apply that grant, so it needs
+a manual Terraform apply before cleanup can succeed.
 
 **Reading records.** Find a person's calls in `gateway_call_records` by `user_id`, `key_kind`,
 `se_key_prefix` (partial index `ix_gateway_call_records_user_se_key_started` on

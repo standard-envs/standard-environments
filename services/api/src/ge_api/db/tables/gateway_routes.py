@@ -336,7 +336,8 @@ class GatewaySyncAsk(Base):
     __tablename__ = "gateway_sync_asks"
     __table_args__ = (
         sa.CheckConstraint(
-            "kind IN ('saved_key', 'se_key', 'record_switch')", name="kind"
+            "kind IN ('saved_key', 'se_key', 'record_switch', 'record_delete')",
+            name="kind",
         ),
         sa.Index("ix_gateway_sync_asks_kind_subject", "kind", "subject"),
     )
@@ -345,7 +346,7 @@ class GatewaySyncAsk(Base):
         sa.BigInteger, sa.Identity(always=True), primary_key=True
     )
     #: `saved_key` (subject: a credential id), `se_key` (subject: a LiteLLM token) or
-    #: `record_switch` (subject: a user id).
+    #: `record_switch` or `record_delete` (subject: a user id).
     kind: Mapped[str] = mapped_column(sa.Text, nullable=False)
     subject: Mapped[str] = mapped_column(sa.Text, nullable=False)
     #: The gateway an `se_key` token lives on, kept so a deleted row can still stop it.
@@ -480,4 +481,20 @@ class GatewayCallRecord(Base):
     cache_write_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
     cost_usd: Mapped[Decimal | None] = mapped_column(sa.Numeric)
     size_bytes: Mapped[int | None] = mapped_column(sa.BigInteger)
+    object_created_at: Mapped[datetime | None] = mapped_column(Timestamp)
     created_at: Mapped[datetime] = created_at()
+
+
+class GatewayCallDeletion(Base):
+    """The latest requested cutoff and whether its storage cleanup still waits."""
+
+    __tablename__ = "gateway_call_deletions"
+
+    user_id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    cutoff: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), nullable=False)
+    account_deleted: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
+    )
+    pending: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.true()
+    )

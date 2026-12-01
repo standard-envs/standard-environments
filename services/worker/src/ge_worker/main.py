@@ -616,6 +616,13 @@ async def serve(settings: WorkerSettings) -> None:
     from ge_api.services.se_key_access import run_gateway_sync
     from ge_api.services.trace_metrics_refresh import refresh_stale_metrics
     from ge_api.services.trial_records import refresh_stale_records
+    from ge_worker.call_record_deletion import settle_from_subscription
+
+    async def delete_gateway_records(session: AsyncSession, user_id: str) -> None:
+        """Settle one durable request with the configured worker identity."""
+        await settle_from_subscription(
+            session, user_id, settings.gateway_calls_subscription, services.settings
+        )
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -713,6 +720,7 @@ async def serve(settings: WorkerSettings) -> None:
                         services.secrets,
                         stop,
                         byok_enabled=services.settings.cheaperinference_byok_enabled,
+                        record_delete=delete_gateway_records,
                     )
                 )
                 if "control" in queues and services.gateway_route_lifecycle is not None

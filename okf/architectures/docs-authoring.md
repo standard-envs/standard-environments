@@ -263,7 +263,9 @@ sends it, so only its row is checked. Its "Prompt caching on Claude calls" part 
 2026-11-20) lists the conditions `fill_end_marker` applies; no test holds that text to the
 hook. The Credentials lines open the section
 through the `ui.openGuide` action.
-The API keys page opens the guide from its top with `?docs=settings-api-keys`
+Its Call records section describes the account-scoped deletion API, pending status, account
+deletion, and the unset-by-default retention period. The API keys page opens the guide from its top
+with `?docs=settings-api-keys`
 (`guideHref` in `web/src/lib/guide-links.ts`).
 A guide's image or video block may name a file checked in as `docs_seed/media/<sha256>.<ext>`.
 Import and update store that file in the CAS and record its `DocImage` row before validating, so

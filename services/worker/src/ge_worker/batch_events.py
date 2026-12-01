@@ -11,7 +11,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any, Protocol
 from uuid import UUID
@@ -23,7 +23,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import Analysis, GatewayCallRecord, JobSubmission
+from ge_api.db.tables.gateway_routes import GatewayCallDeletion
+from ge_api.db.tables.identity import Identity
 from ge_api.db.tables.task_qa import TaskQaSession
+from ge_api.services.identity import tombstoned
 from ge_api.services.worker_wakes import QUEUE_CHANNEL
 from ge_core.adapters.batch_plugin_jobs import JOB_PREFIX as PLUGIN_JOB_PREFIX
 from ge_core.gcp_batch.handle import batch_job_id
@@ -194,6 +197,7 @@ class CallRecordNotice:
     object_name: str
     fields: tuple[tuple[str, str], ...]
     size_bytes: int | None
+    object_created_at: datetime | None = None
 
 
 def call_record_notice(message: Received) -> CallRecordNotice | None:
@@ -214,10 +218,20 @@ def call_record_notice(message: Received) -> CallRecordNotice | None:
     ):
         return None
     size = str(resource.get("size", ""))
+    created: datetime | None
+    try:
+        created = datetime.fromisoformat(
+            str(resource.get("timeCreated", "")).replace("Z", "+00:00")
+        )
+        if created.tzinfo is None:
+            created = None
+    except ValueError:
+        created = None
     return CallRecordNotice(
         name,
         tuple(sorted((str(k), str(v)) for k, v in fields.items())),
         int(size) if size.isdigit() else None,
+        created,
     )
 
 
@@ -269,7 +283,11 @@ def _call_record_row(notice: CallRecordNotice) -> dict[str, Any]:
             row[key] = datetime.fromisoformat(raw) if raw else None
         except ValueError:
             row[key] = None
-    row.update(object_name=notice.object_name, size_bytes=notice.size_bytes)
+    row.update(
+        object_name=notice.object_name,
+        size_bytes=notice.size_bytes,
+        object_created_at=notice.object_created_at,
+    )
     return row
 
 
@@ -279,12 +297,76 @@ async def store_call_records(
     """Add one index row per record object and confirm unminted SE keys in one batch
     UPDATE guarded by minted_at IS NULL."""
     rows = [_call_record_row(n) for n in notices]
-    await session.execute(
+    from ge_worker.settings import get_worker_settings
+
+    days = get_worker_settings().gateway_calls_retention_days
+    cutoff = datetime.now(UTC) - timedelta(days=days) if days is not None else None
+    await session.execute(call_record_insert(rows, retention_cutoff=cutoff))
+    await confirm_se_keys(session, rows)
+
+
+def call_record_insert(
+    rows: list[dict[str, Any]], *, retention_cutoff: datetime | None = None
+) -> Any:
+    """Insert each notice unless its owner has already been tombstoned."""
+    table = GatewayCallRecord.__table__
+    keys = list(rows[0])
+    source = sa.values(
+        *(sa.column(key, table.c[key].type) for key in keys), name="call_notices"
+    ).data([tuple(row[key] for key in keys) for row in rows])
+    created = source.c.object_created_at if "object_created_at" in keys else sa.null()
+    deleted = sa.exists().where(
+        GatewayCallDeletion.user_id == source.c.user_id,
+        sa.or_(
+            GatewayCallDeletion.account_deleted.is_(True),
+            created.is_(None),
+            created <= GatewayCallDeletion.cutoff,
+        ),
+    )
+    retained = (
+        sa.or_(created.is_(None), created > retention_cutoff)
+        if retention_cutoff is not None
+        else sa.true()
+    )
+    return (
         insert(GatewayCallRecord)
-        .values(rows)
+        .from_select(
+            keys,
+            sa.select(*(source.c[key] for key in keys)).where(
+                ~tombstoned(source.c.user_id), ~deleted, retained
+            ),
+        )
         .on_conflict_do_nothing(index_elements=["object_name"])
     )
-    await confirm_se_keys(session, rows)
+
+
+async def queue_tombstoned_records(
+    session: AsyncSession, notices: set[CallRecordNotice]
+) -> None:
+    """After a notice commits, recheck its owners and queue tombstoned ones."""
+    from ge_worker.call_record_deletion import queue_tombstone_owners, tombstoned_owners
+
+    owners = {dict(notice.fields)["user_id"] for notice in notices}
+    relevant = [
+        sa.and_(
+            GatewayCallDeletion.user_id == dict(notice.fields)["user_id"],
+            sa.or_(
+                GatewayCallDeletion.account_deleted.is_(True),
+                sa.true()
+                if notice.object_created_at is None
+                else GatewayCallDeletion.cutoff >= notice.object_created_at,
+            ),
+        )
+        for notice in notices
+    ]
+    if relevant:
+        await session.execute(
+            sa.update(GatewayCallDeletion).where(sa.or_(*relevant)).values(pending=True)
+        )
+    deleted = list(
+        await session.scalars(tombstoned_owners().where(Identity.user_id.in_(owners)))
+    )
+    await queue_tombstone_owners(session, deleted)
 
 
 async def confirm_se_keys(session: AsyncSession, rows: list[dict[str, Any]]) -> None:
@@ -341,6 +423,7 @@ class Route:
     announce: Callable[[Any], str] | None = None
     store: Callable[[AsyncSession, set[Any]], Awaitable[None]] | None = None
     skips_are_normal: bool = False
+    after_commit: Callable[[AsyncSession, set[Any]], Awaitable[None]] | None = None
 
 
 BATCH_EVENTS = Route(
@@ -380,6 +463,7 @@ GATEWAY_CALL_EVENTS = Route(
     call_record_notice,
     (),
     store=store_call_records,
+    after_commit=queue_tombstoned_records,
 )
 
 Wake = Callable[[list[Any], WakeTable], Awaitable[int]]
@@ -477,6 +561,9 @@ class EventConsumer:
                 if ids:
                     woken[table] = ids
             await session.commit()
+            if route.after_commit is not None:
+                await route.after_commit(session, names)
+                await session.commit()
         return woken
 
 

@@ -13498,6 +13498,25 @@
         "title": "GateSchemaDiagnostic",
         "type": "string"
       },
+      "GatewayCallDeletionStatus": {
+        "description": "Whether the caller asked to delete records and that work still waits.",
+        "properties": {
+          "pending": {
+            "title": "Pending",
+            "type": "boolean"
+          },
+          "requested": {
+            "title": "Requested",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "requested",
+          "pending"
+        ],
+        "title": "GatewayCallDeletionStatus",
+        "type": "object"
+      },
       "GatewayCallsSetting": {
         "description": "Settings' \"Keep a record of my gateway calls\": on, each call through the\ngateway is kept; off, none is, once the gateway has the change.",
         "properties": {
@@ -54554,6 +54573,48 @@
           }
         },
         "summary": "Keep, or stop keeping, a record of your gateway calls",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/gateway-calls/deletion": {
+      "get": {
+        "description": "Read only the caller's durable deletion request.",
+        "operationId": "readGatewayCallDeletion",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayCallDeletionStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Status of your gateway call-record deletion",
+        "tags": [
+          "settings"
+        ]
+      },
+      "post": {
+        "description": "Ask the worker to remove the caller's records kept through this request.",
+        "operationId": "deleteGatewayCalls",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayCallDeletionStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Delete your saved gateway call records",
         "tags": [
           "settings"
         ]

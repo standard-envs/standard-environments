@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from datetime import UTC, datetime
 from uuid import UUID
@@ -420,6 +421,7 @@ async def drain_sync_asks(
     store: SecretStore,
     *,
     byok_enabled: bool,
+    record_delete: Callable[[AsyncSession, str], Awaitable[None]] | None = None,
 ) -> tuple[bool, bool]:
     """Settle every asked subject once, deleting the asks read before it; returns
     whether any was asked and whether one failed, whose asks stay for the retry."""
@@ -448,6 +450,12 @@ async def drain_sync_asks(
                     )
                 elif kind == "record_switch":
                     await settle_record_switch(session, lifecycle, subject)
+                elif kind == "record_delete":
+                    if record_delete is None:
+                        raise RuntimeError(
+                            "call-record deletion worker is not configured"
+                        )
+                    await record_delete(session, subject)
                 else:
                     await stop_se_key(session, lifecycle, subject, gateway_id)
                 await session.execute(
@@ -482,6 +490,7 @@ async def run_gateway_sync(
     stop: asyncio.Event,
     *,
     byok_enabled: bool,
+    record_delete: Callable[[AsyncSession, str], Awaitable[None]] | None = None,
 ) -> None:
     """Serve each ask as it commits, draining asks left at start or after a reconnect;
     a failed pass backs off until the reconcile's notice."""
@@ -499,7 +508,11 @@ async def run_gateway_sync(
             if worker_wakes.available:
                 try:
                     worked, failed = await drain_sync_asks(
-                        sessions, lifecycle, store, byok_enabled=byok_enabled
+                        sessions,
+                        lifecycle,
+                        store,
+                        byok_enabled=byok_enabled,
+                        record_delete=record_delete,
                     )
                     if failed:
                         rest, backoff = backoff, backoff * 2

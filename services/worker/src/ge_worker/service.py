@@ -8690,6 +8690,29 @@ class JobService:
         consumer when asks wait, so asks a failing pass left drain; the wakes sent."""
         return int(await wake_for_waiting_syncs(self._sessionmaker))
 
+    async def reconcile_gateway_call_records(self) -> int:
+        """Recover tombstoned owners and expire records only when a policy is set."""
+        from ge_worker.call_record_deletion import (
+            bucket_for_subscription,
+            purge_retention,
+            reconcile_tombstones,
+        )
+
+        async with self._sessionmaker() as session, session.begin():
+            owners = await reconcile_tombstones(session)
+        days = self._settings.gateway_calls_retention_days
+        if days is not None:
+            bucket = await bucket_for_subscription(
+                self._settings.gateway_calls_subscription, self._services.settings
+            )
+            if bucket is None:
+                raise RuntimeError("call-record bucket is not configured")
+            async with self._sessionmaker() as session, session.begin():
+                await purge_retention(
+                    session, bucket, datetime.now(UTC) - timedelta(days=days)
+                )
+        return owners
+
     async def register_completed_rounds(self) -> int:
         """Give each newly complete community round a stored id; record changed ones."""
         async with self._sessionmaker() as session:

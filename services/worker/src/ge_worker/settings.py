@@ -168,6 +168,8 @@ class WorkerSettings(BaseSettings):
     #: Call-record object writes (`infra/litellm/gcp/call_records.tf`); unset, records
     #: are kept in GCS but not indexed.
     gateway_calls_subscription: str | None = None
+    #: No automatic call-record expiry until the retention policy is chosen.
+    gateway_calls_retention_days: int | None = Field(default=None, gt=0)
     #: The project whose pull subscriptions this deployment reads for plugin triggers
     #: (`<manifest subscription>-<deployment>`); unset, no trigger is consumed.
     plugin_trigger_project: str | None = None
@@ -183,6 +185,7 @@ class WorkerSettings(BaseSettings):
         "plugin_batch_events_subscription",
         "relay_events_subscription",
         "gateway_calls_subscription",
+        "gateway_calls_retention_days",
         "plugin_trigger_project",
         "build_events_recovery_topic",
         mode="before",
