@@ -32,10 +32,18 @@ def _session_with_results(*results: list[tuple]) -> AsyncMock:
 @pytest.mark.asyncio
 async def test_jobs_target_context_single_trial() -> None:
     """A single-job trial populates task id, task name, evaluated agent and model."""
-    job_id = uuid4()
-    task_id = uuid4()
+    trial_id, job_id, task_id = uuid4(), uuid4(), uuid4()
     session = _session_with_results(
-        [(job_id, task_id, "dev-admin/remotion-video-gen", "codex", "gpt-6.2-sol")]
+        [
+            (
+                trial_id,
+                job_id,
+                task_id,
+                "dev-admin/remotion-video-gen",
+                "codex",
+                "gpt-6.2-sol",
+            )
+        ]
     )
 
     found = await jobs_target_context(session, [job_id], [])
@@ -54,8 +62,8 @@ async def test_jobs_target_context_mixed_models_on_one_task() -> None:
     job_a, job_b, task_id = uuid4(), uuid4(), uuid4()
     session = _session_with_results(
         [
-            (job_a, task_id, "org/task", "codex", "gpt-6.2-sol"),
-            (job_b, task_id, "org/task", "claude-code", "claude-sonnet-5-5"),
+            (uuid4(), job_a, task_id, "org/task", "codex", "gpt-6.2-sol"),
+            (uuid4(), job_b, task_id, "org/task", "claude-code", "claude-sonnet-5-5"),
         ]
     )
 
@@ -75,8 +83,8 @@ async def test_jobs_target_context_uniform_config_across_tasks() -> None:
     job_a, job_b = uuid4(), uuid4()
     session = _session_with_results(
         [
-            (job_a, uuid4(), "org/task-a", "codex", "gpt-6.2-sol"),
-            (job_b, uuid4(), "org/task-b", "codex", "gpt-6.2-sol"),
+            (uuid4(), job_a, uuid4(), "org/task-a", "codex", "gpt-6.2-sol"),
+            (uuid4(), job_b, uuid4(), "org/task-b", "codex", "gpt-6.2-sol"),
         ]
     )
 
@@ -115,7 +123,7 @@ async def test_jobs_target_context_deleted_task_preserves_task_name() -> None:
     """A trial whose task row was deleted keeps task_name with task_id as None."""
     job_id = uuid4()
     session = _session_with_results(
-        [(job_id, None, "dev-admin/deleted-task", "codex", "gpt-6.2-sol")]
+        [(uuid4(), job_id, None, "dev-admin/deleted-task", "codex", "gpt-6.2-sol")]
     )
 
     found = await jobs_target_context(session, [job_id], [])
@@ -133,7 +141,7 @@ async def test_jobs_target_context_row_scoped_trials_do_not_fallback() -> None:
     """Row-scoped trial_ids query only those trials without a fallback read."""
     job_id, trial_id, task_id = uuid4(), uuid4(), uuid4()
     session = _session_with_results(
-        [(job_id, task_id, "org/task", "codex", "gpt-6.2-sol")]
+        [(trial_id, job_id, task_id, "org/task", "codex", "gpt-6.2-sol")]
     )
 
     found = await jobs_target_context(session, [job_id, uuid4()], [trial_id])
@@ -145,6 +153,19 @@ async def test_jobs_target_context_row_scoped_trials_do_not_fallback() -> None:
         target_model="gpt-6.2-sol",
     )
     assert session.execute.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_jobs_target_context_missing_scoped_trial_clears_context() -> None:
+    """A missing row-scoped trial prevents remaining rows from claiming uniformity."""
+    job_id, present_trial, missing_trial, task_id = uuid4(), uuid4(), uuid4(), uuid4()
+    session = _session_with_results(
+        [(present_trial, job_id, task_id, "org/task", "codex", "gpt-6.2-sol")]
+    )
+
+    found = await jobs_target_context(session, [job_id], [present_trial, missing_trial])
+
+    assert found == JobsTargetContext()
 
 
 @pytest.mark.asyncio

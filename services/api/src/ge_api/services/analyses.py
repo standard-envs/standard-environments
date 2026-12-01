@@ -555,6 +555,7 @@ async def jobs_target_context(
     if not job_ids:
         return JobsTargetContext()
     stmt = sa.select(
+        Trial.trial_id,
         Trial.job_id,
         Trial.task_id,
         Trial.task_name,
@@ -572,13 +573,21 @@ async def jobs_target_context(
     agents: set[str | None] = set()
     models: set[str | None] = set()
     seen_jobs: set[UUID] = set()
+    seen_trials: set[UUID] = set()
 
-    for job_id, task_id, task_name, agent_name, model_name in trial_rows:
+    for trial_id, job_id, task_id, task_name, agent_name, model_name in trial_rows:
+        seen_trials.add(trial_id)
         seen_jobs.add(job_id)
         task_ids.add(task_id)
         task_names.add(task_name or None)
         agents.add(agent_name or None)
         models.add(model_name or None)
+
+    if trial_ids and len(seen_trials) < len(set(trial_ids)):
+        task_ids.add(None)
+        task_names.add(None)
+        agents.add(None)
+        models.add(None)
 
     missing_jobs = (
         [job_id for job_id in job_ids if job_id not in seen_jobs]
