@@ -922,3 +922,16 @@ def test_self_hosted_guide_states_the_copied_settings_budget():
     assert "last stored" not in text
     assert "over 100 ASCII characters is ignored" in text
     assert "falls back to the model id" in text
+
+
+def test_grading_guide_states_what_a_database_check_may_read_and_write():
+    """The paragraph names every data-file type and the native DuckDB file limit."""
+    from ge_criteria.database import _DUCKDB_FILE_SUFFIXES
+
+    text = _text(_block("grading", "grading-programmatic-criteria-p-3"))
+
+    assert "read only that file and write no file" in text
+    assert "a DuckDB database file cannot read files outside itself" in text
+    assert "for example with read_csv(...), errors the criterion" in text
+    for suffix in _DUCKDB_FILE_SUFFIXES:
+        assert re.search(rf"\b{suffix[1:]}\b", text, re.IGNORECASE), suffix

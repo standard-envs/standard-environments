@@ -153,3 +153,9 @@ rk.sheet_cell_matches(
   artifacts**, not live container state (SPEC §5.2a/D9). Dump the database to
   an artifact path in a pre-verify step. The postgres path needs network and
   will not work under `no-network`.
+- A database criterion's SQL on a data file (CSV, TSV, JSON, JSONL, Parquet)
+  reads only that file, loaded once into memory, and writes no file; on a
+  DuckDB database file it cannot read files outside it. A query that tries
+  fails with a permission error. A data file's name is a bound parameter in the DuckDB SQL
+  and becomes a `file:` URI for sqlite, and `*`, `?` and `[` in it are read
+  literally, so a name cannot add SQL, URI options or other files to the read.

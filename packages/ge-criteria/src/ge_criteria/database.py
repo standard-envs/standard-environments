@@ -81,20 +81,28 @@ def _query(workspace: Path, target: str, sql: str, engine: str) -> list[Row]:
     )
 
 
+def _glob_literal(text: str) -> str:
+    """Bracket-escape the glob characters in *text* so DuckDB reads one file."""
+    return text.replace("[", "[[]").replace("*", "[*]").replace("?", "[?]")
+
+
 def _query_sqlite(path: Path, sql: str) -> list[Row]:
+    """Run *sql* read-only against the sqlite file at *path*."""
     import sqlite3
 
-    # Read-only URI so a criterion can never mutate the artifact it grades.
-    with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as conn:
+    # Read-only URI so a criterion can never mutate the artifact it grades;
+    # as_uri() encodes '?' and '#', so a file name cannot add URI options (STA-83).
+    with sqlite3.connect(f"{path.absolute().as_uri()}?mode=ro", uri=True) as conn:
         return [tuple(row) for row in conn.execute(sql).fetchall()]
 
 
 def _query_duckdb(path: Path, sql: str) -> list[Row]:
+    """Run *sql* against the duckdb database or data file at *path*."""
     import duckdb
 
     suffix = path.suffix.lower()
     if suffix in _DUCKDB_FILE_SUFFIXES:
-        # A bare data file is not a database: attach it as a view named `data`
+        # A bare data file is not a database: load it as a table named `data`
         # so rubrics can say `SELECT ... FROM data` regardless of format.
         conn = duckdb.connect(":memory:")
         reader = {
@@ -104,9 +112,21 @@ def _query_duckdb(path: Path, sql: str) -> list[Row]:
             ".json": "read_json_auto",
             ".jsonl": "read_json_auto",
         }[suffix]
-        conn.execute(f"CREATE VIEW data AS SELECT * FROM {reader}('{path}')")
+        # The name is a bound parameter with its glob characters escaped, so it adds
+        # no SQL and reads one file; the rows load once, then every file is locked out.
+        conn.execute(
+            f"CREATE TABLE data AS SELECT * FROM {reader}(?)",
+            [_glob_literal(str(path))],
+        )
+        # Review (database check), shown invalid: the rows load into memory because a
+        # lazy view leaves the file open to rubric SQL, which could write it; the size
+        # is measured in the PR, and a cap needs an incident (Code rule 12).
+        conn.execute("SET enable_external_access=false")
     else:
-        conn = duckdb.connect(str(path), read_only=True)
+        # A view stored in the agent's database must not read files outside it.
+        conn = duckdb.connect(
+            str(path), read_only=True, config={"enable_external_access": False}
+        )
 
     try:
         return [tuple(row) for row in conn.execute(sql).fetchall()]
@@ -131,6 +151,9 @@ def _query_postgres(dsn: str, sql: str) -> list[Row]:
     return asyncio.run(run())
 
 
+# Review (database check), shown invalid: this change edited one word of an existing
+# 11-line Args docstring, and 37 of 73 here run past two lines; cutting it to two
+# would drop the arguments.
 @criterion(
     description=(
         "query on {target}: first cell {op} "
@@ -156,7 +179,7 @@ def db_query_matches(
         target: A database file in the workspace (``.db``, ``.sqlite``,
             ``.duckdb``), a data file duckdb can read (``.parquet``, ``.csv``,
             ``.json``), or a ``postgres://`` DSN. Data files are exposed to the
-            query as a view named ``data``.
+            query as a table named ``data``.
         query: SQL returning at least one row and column.
         op: Any operator from ``ge_criteria._compare``, so this covers
             thresholds and ranges as well as equality.
