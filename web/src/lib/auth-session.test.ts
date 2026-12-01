@@ -15,15 +15,24 @@ it("starts login in a route handler instead of mutating cookies during page rend
 });
 
 it("loads GE permissions server-side and never passes tokens into the client identity", async () => {
-  vi.mocked(withAuth).mockResolvedValue({ user: { id: "workos-alice" }, accessToken: "secret-session-token" } as never);
+  vi.mocked(withAuth).mockResolvedValue({ user: { id: "workos-alice", email: "alice@example.com" }, accessToken: "secret-session-token" } as never);
   const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({
     user_id: "ge-alice", role: "contributor", capabilities: ["can_review"], display_name: "Alice",
   })));
   vi.stubGlobal("fetch", fetcher);
   const identity = await authenticatedIdentity();
-  expect(identity).toEqual({ userId: "ge-alice", role: "contributor", canReview: true, displayName: "Alice" });
+  // The sign-in email comes from the verified WorkOS session, not from GE's answer.
+  expect(identity).toEqual({ userId: "ge-alice", role: "contributor", canReview: true, displayName: "Alice", email: "alice@example.com" });
   expect(JSON.stringify(identity)).not.toContain("secret-session-token");
   expect(fetcher.mock.calls[0][1]).toMatchObject({ headers: { Authorization: "Bearer secret-session-token" }, cache: "no-store", redirect: "error" });
+});
+
+it("reports no sign-in email when the WorkOS session carries none", async () => {
+  vi.mocked(withAuth).mockResolvedValue({ user: { id: "workos-alice" }, accessToken: "secret" } as never);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+    user_id: "ge-alice", role: "contributor", capabilities: [], display_name: "Alice",
+  }))));
+  expect((await authenticatedIdentity()).email).toBeNull();
 });
 
 it("takes no name from the WorkOS session when GE holds none", async () => {
