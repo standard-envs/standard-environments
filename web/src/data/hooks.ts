@@ -616,9 +616,10 @@ function mergeLeaderboardSections(
 ): datasetApi.DatasetLeaderboardPage | null | undefined {
   if (!allCompleted || !completed || completed.building || !progress.data) return completed;
   if (progress.data.building) {
-    // Review finding (concurrent snapshot outraces Building progress) shown invalid: both routes
-    // go through `benchmarkFetch`, where `leaderboardRead` serializes `/leaderboard` and
-    // `/leaderboard/snapshot` on one lock, so the later `dataUpdatedAt` strictly ran after the other.
+    // Review findings (concurrent snapshot/equal-ms timestamp) shown invalid: `benchmarkFetch`
+    // (`leaderboardRead`) serializes `/leaderboard` and `/leaderboard/snapshot` on one lock so
+    // real HTTP round-trips never overlap or share a ms tick, and `>=` is needed when `completed`
+    // then `progress` finish in the same tick.
     if (progress.isError || progress.isPlaceholderData || progress.dataUpdatedAt < completedUpdatedAt) {
       return completed;
     }

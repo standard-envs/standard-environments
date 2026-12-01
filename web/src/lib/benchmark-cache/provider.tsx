@@ -269,7 +269,7 @@ export function BenchmarkCacheProvider({ children, shell = false }: { children: 
             const paired = pairedSnapshotHash(query.queryKey);
             if (paired && paired !== query.queryHash) targets.push(paired);
             for (const target of targets) {
-              void cache.delete(target, cache.epoch).catch(() => { console.warn("Benchmark browser cache delete failed."); });
+              void cache.delete(target, cache.epoch).catch(disableCache);
             }
           } else {
             void cache.put({ key: query.queryHash, value: query.state.data, updatedAt: query.state.dataUpdatedAt, epoch: cache.epoch }).catch(() => { console.warn("Benchmark browser cache write failed."); });

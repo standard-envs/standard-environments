@@ -131,7 +131,7 @@ async function remove(key: string, scope: string, epoch?: number): Promise<void>
   const tx = database.transaction(["entries", "meta"], "readwrite");
   tx.objectStore("entries").delete(key);
   tx.objectStore("meta").delete(key);
-  try { await committed(tx); } catch { console.warn("Benchmark cache transaction failed."); }
+  await committed(tx);
 }
 
 /** Hold at most two API slots across tabs, with one expensive leaderboard at a time. */

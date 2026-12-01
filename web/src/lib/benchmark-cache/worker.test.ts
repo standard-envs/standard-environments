@@ -167,12 +167,17 @@ it("clears the active identity on logout even before the caller has opened it", 
 class TestDatabase {
   stores = new Map<string, Map<string, unknown>>();
   failReads = false;
+  failDeleteTx = false;
   /** Create the stores requested by the version upgrade. */
   createObjectStore(name: string) { this.stores.set(name, new Map()); }
   /** Schedule requests before completing each transaction. */
   transaction() {
+    let deleted = false;
     const tx = {
       oncomplete: null as (() => void) | null,
+      onerror: null as (() => void) | null,
+      onabort: null as (() => void) | null,
+      error: null as Error | null,
       /** Resolve a named store and expose the IDB operations used by the worker. */
       objectStore: (name: string) => {
         const store = this.stores.get(name);
@@ -188,12 +193,22 @@ class TestDatabase {
           get: (key: string) => request(store.get(key)),
           getAll: () => request([...store.values()]),
           put: (value: { key: string }) => store.set(value.key, structuredClone(value)),
-          delete: (key: string) => store.delete(key),
+          delete: (key: string) => {
+            deleted = true;
+            if (!this.failDeleteTx) store.delete(key);
+          },
           clear: () => store.clear(),
         };
       },
     };
-    setTimeout(() => tx.oncomplete?.(), 0);
+    setTimeout(() => {
+      if (deleted && this.failDeleteTx) {
+        tx.error = new Error("Delete transaction aborted");
+        tx.onabort?.();
+        return;
+      }
+      tx.oncomplete?.();
+    }, 0);
     return tx;
   }
   /** Deliver the upgrade before opening the same persistent database. */
@@ -269,4 +284,14 @@ it("deletes one entry and its metadata in IndexedDB and memory while ignoring st
   await send("delete", { key: "target", epoch: memoryState.epoch });
   expect(await send("get", { key: "target" })).toBeUndefined();
   expect(await send("get", { key: "keep" })).toEqual(memKeep);
+});
+
+it("rejects delete when the IndexedDB transaction aborts so callers do not trust an unevicted store", async () => {
+  const database = new TestDatabase();
+  await startWorker(database);
+  const { epoch } = await send<{ epoch: number }>("open");
+  const target = { key: "target", epoch, updatedAt: Date.now(), value: { score: 0.5 } };
+  await send("put", { entry: target });
+  database.failDeleteTx = true;
+  await expect(send("delete", { key: "target", epoch })).rejects.toThrow("Delete transaction aborted");
 });

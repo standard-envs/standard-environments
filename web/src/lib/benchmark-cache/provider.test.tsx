@@ -498,3 +498,31 @@ it("evicts the paired completed snapshot when a dataset progress read answers Bu
   expect(fake.entries.has(hashKey(otherKey))).toBe(true);
   expect(fake.clear).not.toHaveBeenCalled();
 });
+
+it("disables browser cache restoration when evicting a stale entry after Building fails", async () => {
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  fake.entries.set(hashKey(key), { key: hashKey(key), value: { items: ["old"], total: 1, building: false }, epoch: 1, updatedAt: Date.now() - 31_000 });
+  fake.deletes.mockRejectedValue(new Error("Delete transaction aborted"));
+  const buildingQuery = vi.fn(async () => ({ items: [], total: 0, building: true }));
+  /** Render a cacheable snapshot query whose eviction fails when Building arrives. */
+  function BuildingSnapshot({ show }: { show: boolean }) {
+    return show ? <InnerBuildingSnapshot /> : <p>Hidden</p>;
+  }
+  /** Mount the snapshot query inside the persistent provider so remount uses the disabled cache. */
+  function InnerBuildingSnapshot() {
+    const result = useBenchmarkQuery({ queryKey: key, queryFn: buildingQuery });
+    if (!result.data) return <p>Loading</p>;
+    return <p>{result.data.building ? "Building" : `Rows:${result.data.total}`}</p>;
+  }
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(<QueryClientProvider client={client}><IdentityProvider initialIdentity={{ userId: "owner", role: "contributor", displayName: "Owner", canReview: false }}><BenchmarkCacheProvider><BuildingSnapshot show /></BenchmarkCacheProvider></IdentityProvider></QueryClientProvider>);
+  expect(await screen.findByText("Building")).toBeInTheDocument();
+  await waitFor(() => expect(warning).toHaveBeenCalledWith("Benchmark browser cache unavailable; using memory cache."));
+  // Even though the old entry survived in IndexedDB, remounting within the layout does not restore it.
+  client.removeQueries({ queryKey: key });
+  view.rerender(<QueryClientProvider client={client}><IdentityProvider initialIdentity={{ userId: "owner", role: "contributor", displayName: "Owner", canReview: false }}><BenchmarkCacheProvider><BuildingSnapshot show={false} /></BenchmarkCacheProvider></IdentityProvider></QueryClientProvider>);
+  fake.get.mockClear();
+  view.rerender(<QueryClientProvider client={client}><IdentityProvider initialIdentity={{ userId: "owner", role: "contributor", displayName: "Owner", canReview: false }}><BenchmarkCacheProvider><BuildingSnapshot show /></BenchmarkCacheProvider></IdentityProvider></QueryClientProvider>);
+  expect(await screen.findByText("Building")).toBeInTheDocument();
+  expect(fake.get).not.toHaveBeenCalled();
+});
