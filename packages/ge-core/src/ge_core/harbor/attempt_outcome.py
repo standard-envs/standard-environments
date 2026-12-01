@@ -691,9 +691,10 @@ def classify_grader_refusal(
             reason = leaf.get(UNSCORED_KEY)
             if isinstance(reason, str) and reason.strip():
                 message = bounded_message(" ".join(reason.split()))
-                step = name.split("/", 1)[0]
-                if step != "reward":
-                    message = bounded_message(f"step {step}: {message}")
+                if "/" in name:
+                    message = bounded_message(
+                        f"step {name.split('/', 1)[0]}: {message}"
+                    )
                 return AttemptFailure("verifier", VERIFIER_NOT_SCORED, message, True)
     return None
 

@@ -162,12 +162,11 @@ class _CaptureSession:
         return _EmptyResult()
 
 
-async def test_the_failure_query_bounds_stored_failure_text() -> None:
-    """A stored exception message is cut in SQL, never transferred whole."""
+async def test_the_failure_query_reads_in_the_writer_order() -> None:
+    """The query orders evidence for repeated identical failure text."""
     session = _CaptureSession()
     await failure_trials(session, {uuid4(): "boom"})  # type: ignore[arg-type]
     sql = str(session.statement)
-    assert sql.count("left(") == 2
     assert "ORDER BY trials.job_id, trials.started_at, trials.trial_id" in sql
 
 

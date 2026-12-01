@@ -367,6 +367,30 @@ def test_a_crashed_check_in_a_step_names_the_failure() -> None:
     assert failure.message == f"step research: 1 of 1 checks errored: {_ARG_LIMIT}"
 
 
+def test_a_root_dimension_is_not_mistaken_for_a_step() -> None:
+    """Root dimensions keep their own names; only a merged `<step>/` key is a step."""
+    from ge_core.harbor.attempt_outcome import classify_grader_refusal
+
+    failure = classify_grader_refusal(
+        {"quality": {"unscored": f"1 of 1 checks errored: {_ARG_LIMIT}"}}
+    )
+
+    assert failure is not None
+    assert failure.message == f"1 of 1 checks errored: {_ARG_LIMIT}"
+
+
+def test_a_step_named_reward_keeps_its_step_prefix() -> None:
+    """The separator, not the name, marks a step; a step may be called reward."""
+    from ge_core.harbor.attempt_outcome import classify_grader_refusal
+
+    failure = classify_grader_refusal(
+        {"reward/reward": {"unscored": f"1 of 1 checks errored: {_ARG_LIMIT}"}}
+    )
+
+    assert failure is not None
+    assert failure.message == f"step reward: 1 of 1 checks errored: {_ARG_LIMIT}"
+
+
 def test_a_grader_that_judged_every_check_or_scored_by_its_own_rule_counts() -> None:
     """A completed run keeps its score, a zero included. RewardKit records a timed-out
     judge as an errored 0.0 and still scores the reward, its own rule (451)."""
