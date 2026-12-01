@@ -103,6 +103,10 @@ def _stat_wal_key(
     return key
 
 
+class _WalChanged(Exception):
+    """Raised when a WAL sidecar changes mid-copy so staging retries cleanly."""
+
+
 def _copy_wal_sidecar(
     workspace: Path, artifact: OpenedArtifact, copy: Path, suffix: str
 ) -> tuple[int, int, int, int, int] | None:
@@ -120,8 +124,7 @@ def _copy_wal_sidecar(
             after = wal_artifact.stat_key()
             _verify_db_generation(workspace, artifact)
             if before != after:
-                # Signal caller to retry if the WAL sidecar changed mid-copy.
-                return (-1, -1, -1, -1, -1)
+                raise _WalChanged()
             return after
     except RefusedArtifact:
         raise
@@ -160,10 +163,14 @@ def _stage_database(
         if wal_suffix == "-wal":
             _check_rollback_journal(workspace, artifact)
         wal_before = _stat_wal_key(workspace, artifact, wal_path)
-        copy = artifact.temp_copy(temp_dir)
+        copy = artifact.temp_copy(temp_dir, filename=artifact.name)
         wal_copy = copy.with_name(f"{copy.name}{wal_suffix}")
         wal_copy.unlink(missing_ok=True)
-        wal_during = _copy_wal_sidecar(workspace, artifact, copy, wal_suffix)
+        wal_during: tuple[int, int, int, int, int] | None
+        try:
+            wal_during = _copy_wal_sidecar(workspace, artifact, copy, wal_suffix)
+        except _WalChanged:
+            continue
         if wal_suffix == "-wal":
             _check_rollback_journal(workspace, artifact)
         db_after = artifact.stat_key()
@@ -405,12 +412,16 @@ def db_query_matches_csv(
     """
     actual = _as_rows(_query(workspace, target, query, engine), ordered)
 
-    with resolve_reference(workspace, expected_csv) as expected_artifact:
-        text = expected_artifact.read_bytes().decode("utf-8-sig")
-    reader = list(csv.reader(io.StringIO(text, newline="")))
-    if has_header and reader:
-        reader = reader[1:]
-    expected = _as_rows([tuple(row) for row in reader], ordered)
+    with (
+        resolve_reference(workspace, expected_csv) as expected_artifact,
+        io.TextIOWrapper(
+            expected_artifact.stream(), encoding="utf-8-sig", newline=""
+        ) as text,
+    ):
+        rows = csv.reader(text)
+        if has_header:
+            next(rows, None)
+        expected = _as_rows([tuple(row) for row in rows], ordered)
 
     if mode == "all":
         return actual == expected

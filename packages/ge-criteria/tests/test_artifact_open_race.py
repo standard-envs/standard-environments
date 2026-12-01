@@ -709,7 +709,7 @@ def test_temp_copy_streams_without_home_and_dir_fd_blocks_mid_open_swap(
 def test_database_staging_retries_concurrent_mutation_and_refuses_instability(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """_stage_database retries if source stat changes and raises after 3 shifts."""
+    """_stage_database retries once on transient shift and raises if unstable."""
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     db_path = workspace / "snap.sqlite"
@@ -838,6 +838,14 @@ def test_in_root_directory_symlinks_and_sqlite_hot_journal_and_root_swap(
         rk.document_text_matches("abs_link/note.txt", expected="in-root-ok")(workspace)
         is True
     )
+    assert (
+        rk.document_text_matches(
+            "rel_link/../rel_link/note.txt", expected="in-root-ok"
+        )(workspace)
+        is True
+    )
+    (workspace / "formfeed.txt").write_text("page1\fpage2", encoding="utf-8")
+    assert rk.document_part_count("formfeed.txt", expected=2)(workspace) is True
 
     # SQLite hot rollback journal or symlinked -journal must be refused.
     db_path = workspace / "roll.sqlite"
@@ -859,6 +867,15 @@ def test_in_root_directory_symlinks_and_sqlite_hot_journal_and_root_swap(
             workspace
         )
 
+    # Staged DuckDB files preserve basename so catalog-qualified SQL still works.
+    _make_duckdb(workspace / "warehouse.duckdb", "cat-ok")
+    assert (
+        rk.db_query_matches(
+            "warehouse.duckdb", "SELECT v FROM warehouse.main.items", expected="cat-ok"
+        )(workspace)
+        is True
+    )
+
     # Mismatched root dir_fd inode vs resolved_root must raise NotRegularFileError.
     outside_root = tmp_path / "outside_root"
     outside_root.mkdir()
@@ -873,3 +890,53 @@ def test_in_root_directory_symlinks_and_sqlite_hot_journal_and_root_swap(
     monkeypatch.setattr(_evidence.os, "stat", shifted_root_stat)
     with pytest.raises(_evidence.NotRegularFileError, match="escapes"):
         _evidence.open_regular(real_dir / "note.txt", root=workspace)
+
+
+def test_absolute_symlink_target_preserves_dotdot_and_wal_mid_copy_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Absolute link targets preserve '..' and WAL mid-copy mutation retries cleanly."""
+    workspace = tmp_path / "workspace"
+    nested_sub = workspace / "nested" / "sub"
+    nested_sub.mkdir(parents=True)
+    (workspace / "target.txt").write_text("root-wrong", encoding="utf-8")
+    (workspace / "nested" / "target.txt").write_text("nested-ok", encoding="utf-8")
+    (workspace / "inner_link").symlink_to(nested_sub)
+    (workspace / "abs_nested").symlink_to(workspace / "inner_link" / "..")
+
+    assert (
+        rk.document_text_matches("abs_nested/target.txt", expected="nested-ok")(
+            workspace
+        )
+        is True
+    )
+
+    # Simulate a WAL sidecar changing stat_key during its first copy attempt.
+    wal_db = workspace / "wal_retry.sqlite"
+    conn = sqlite3.connect(wal_db)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("CREATE TABLE items (v TEXT)")
+    conn.execute("INSERT INTO items VALUES ('wal-retried')")
+    conn.commit()
+    try:
+        real_stat_key = database.OpenedArtifact.stat_key
+        wal_calls = 0
+
+        def shift_wal_once(self: Any) -> tuple[int, int, int, int, int]:
+            """Alter -wal stat key once right after temp_copy finishes."""
+            nonlocal wal_calls
+            key = real_stat_key(self)
+            if self.name.endswith("-wal"):
+                wal_calls += 1
+                if wal_calls == 3:
+                    return (key[0], key[1], key[2] + 1, key[3], key[4])
+            return key
+
+        monkeypatch.setattr(database.OpenedArtifact, "stat_key", shift_wal_once)
+        query = rk.db_query_matches(
+            "wal_retry.sqlite", "SELECT v FROM items", expected="wal-retried"
+        )
+        assert query(workspace) is True
+        assert wal_calls >= 6
+    finally:
+        conn.close()

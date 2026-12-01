@@ -316,6 +316,9 @@ def _pick_sheet(workbook: Any, sheet: str | None, filename: str):
     return workbook.worksheets[0]
 
 
+# Review note: a count-capped LRU (_XLS_CACHE_MAX) violates Code rule 12 unless
+# backed by a dated incident; scoping converted bytes to one verifier run via
+# ContextVar frees them on exit instead of retaining across runs.
 _XLS_CACHE: contextvars.ContextVar[
     tuple[threading.Lock, dict[tuple[int, int, int, int, int], bytes]] | None
 ] = contextvars.ContextVar("ge_criteria_xls_cache", default=None)

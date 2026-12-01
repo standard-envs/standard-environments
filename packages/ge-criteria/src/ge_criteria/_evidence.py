@@ -162,9 +162,8 @@ def _relative_to_root(path: Path, resolved_root: Path, raw_root: Path) -> Path:
     raw_root_abs = raw_root.absolute()
     if raw_abs.is_relative_to(raw_root_abs):
         return raw_abs.relative_to(raw_root_abs)
-    # Callers may pass an already-resolved root (e.g. /private/var on macOS)
-    # alongside an unresolved path (/var); match root inode before any '..'
-    # segment so later '..' hops run against dir_fd after symlink resolution.
+    # Callers may pass a resolved root alongside an unresolved path; match root
+    # inode before any '..' so '..' runs against dir_fd after symlinks.
     parts = raw_abs.parts
     dotdot = parts.index("..") if ".." in parts else len(parts)
     root_stat = os.stat(resolved_root)
@@ -227,11 +226,15 @@ def _open_anchored(path: Path, root: Path, flags: int) -> BinaryIO:
         os.close(root_fd)
         raise
     fd_stack: list[tuple[int, str | None]] = [(root_fd, None)]
-    pending = list(rel_path.parts)
-    seen_symlinks: set[tuple[int, int]] = set()
+    pending: list[str | tuple[str, tuple[int, int]]] = list(rel_path.parts)
+    active_symlinks: set[tuple[int, int]] = set()
     try:
         while len(pending) > 1:
-            seg = pending.pop(0)
+            item = pending.pop(0)
+            if isinstance(item, tuple):
+                active_symlinks.discard(item[1])
+                continue
+            seg = item
             if seg in ("", "."):
                 continue
             if seg == "..":
@@ -250,25 +253,23 @@ def _open_anchored(path: Path, root: Path, flags: int) -> BinaryIO:
                 if not stat.S_ISLNK(link_stat.st_mode):
                     raise NotRegularFileError("path is not a regular file") from exc
                 link_id = (link_stat.st_dev, link_stat.st_ino)
-                if link_id in seen_symlinks:
+                if link_id in active_symlinks:
                     raise NotRegularFileError(
                         "symbolic link loop while opening path"
                     ) from exc
-                seen_symlinks.add(link_id)
+                active_symlinks.add(link_id)
                 target = Path(os.readlink(seg, dir_fd=cur_fd))
+                end_marker: tuple[str, tuple[int, int]] = ("_END_SYMLINK", link_id)
                 if target.is_absolute():
-                    target_abs = Path(os.path.abspath(target))
-                    if not target_abs.is_relative_to(resolved_root):
-                        raise NotRegularFileError(
-                            "path escapes its allowed artifact root"
-                        ) from exc
+                    rel_target = _relative_to_root(
+                        target, resolved_root, resolved_root
+                    ).parts
                     while len(fd_stack) > 1:
                         popped_fd, _ = fd_stack.pop()
                         os.close(popped_fd)
-                    rel_target = target_abs.relative_to(resolved_root).parts
-                    pending = list(rel_target) + pending
+                    pending = [*rel_target, end_marker, *pending]
                 else:
-                    pending = list(target.parts) + pending
+                    pending = [*target.parts, end_marker, *pending]
                 continue
             fd_stack.append((next_fd, seg))
             rel_names = [name for _, name in fd_stack[1:] if name is not None]
@@ -276,7 +277,7 @@ def _open_anchored(path: Path, root: Path, flags: int) -> BinaryIO:
                 raise NotRegularFileError("benchmark reference paths are not evidence")
 
         leaf = pending[0]
-        if leaf in ("", ".", ".."):
+        if not isinstance(leaf, str) or leaf in ("", ".", ".."):
             raise NotRegularFileError("path is not a regular file")
         rel_names = [name for _, name in fd_stack[1:] if name is not None]
         if is_reference_path(resolved_root.joinpath(*rel_names, leaf)):

@@ -50,9 +50,9 @@ def _extract_parts(artifact: OpenedArtifact) -> list[str]:
         return _extract_pdf(artifact)
     if suffix in {".txt", ".md"}:
         with io.TextIOWrapper(
-            artifact.stream(), encoding="utf-8", errors="replace", newline=None
+            artifact.stream(), encoding="utf-8", errors="replace", newline=""
         ) as text:
-            return [line.rstrip("\n") for line in text]
+            return text.read().splitlines()
 
     raise DocumentError(
         f"unsupported document type {suffix!r}; "
