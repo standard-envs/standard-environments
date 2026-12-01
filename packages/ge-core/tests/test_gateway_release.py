@@ -301,6 +301,6 @@ def test_the_socket_database_url_starts_on_the_v1_migration_resolver() -> None:
 
 
 def _resource(terraform: str, kind: str, name: str) -> str:
-    """The text of one top-level resource block, from its header to its closing brace."""
+    """One resource block's text, from its header to its closing brace."""
     start = terraform.index(f'resource "{kind}" "{name}" {{')
     return terraform[start : terraform.index("\n}\n", start)]
