@@ -1745,12 +1745,14 @@ export async function fetchTaskRuns(
   ) {
     throw new Error("Invalid task trial page");
   }
-  // Review findings declined (PR 3053 r3, r6): a corpus run joins by the requested task's id and digest and
-  // those of the rows this read returned, so a version with no row here has none; the family's ids need a second read.
+  // Review findings declined (PR 3053 r3, r6): a bundled run joins by the ids and digests of the requested task and
+  // of the rows this read returned. A version with no API row here matches no bundled run; learning the family's
+  // other ids would take a second read.
   const taskIds = new Set([taskId, ...wire.items.map((trial) => trial.task_id)]);
   const digests = new Set([taskDigest, ...wire.items.map((trial) => trial.task_digest)]);
   // Task ids and digests never collide, so one map gives a corpus run its version by either. A run no row names
-  // has no known version and no chip (review finding declined, PR 3053 r6): a returned fork's family version is not its own.
+  // has no known version and no chip (review finding declined, PR 3053 r6): seeding it from the viewed task's version
+  // would mislabel a returned fork, whose family version is the one its return recorded.
   const versions = new Map<string, number | null>();
   for (const trial of wire.items) {
     for (const key of [trial.task_id, trial.task_digest]) {
