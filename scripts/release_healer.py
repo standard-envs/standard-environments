@@ -34,6 +34,8 @@ MIGRATE = "migrate-database.yml"
 DEPLOY = "deploy.yml"
 LANDING = "deploy-landing.yml"
 CHAIN = (CI, BUILD, MIGRATE, DEPLOY)
+#: Deploy's jobs that apply infrastructure, each waiting in a one-slot apply group.
+APPLY_JOBS = ("terraform", "gateway")
 
 Run = dict[str, Any]
 
@@ -426,11 +428,15 @@ def displaced_deploy(
     except (subprocess.CalledProcessError, OSError, ValueError, KeyError) as exc:
         print(f"release-healer: job read failed ({exc!r}); not displaced", flush=True)
         return None
-    displaced = any(
-        job["name"] in lanes
-        and job["conclusion"] == "cancelled"
-        and not job.get("steps")
-        for job in jobs
+    applies = [job for job in jobs if job["name"] in APPLY_JOBS]
+    unstarted = [
+        job
+        for job in applies
+        if job["conclusion"] == "cancelled" and not job.get("steps")
+    ]
+    # Any other unfinished apply owes the one repair, which a retry would bypass.
+    displaced = any(job["name"] in lanes for job in unstarted) and all(
+        job in unstarted or job["conclusion"] in SUCCEEDED for job in applies
     )
     return int(deploy["id"]) if displaced else None
 

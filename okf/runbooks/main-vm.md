@@ -344,7 +344,8 @@ On every merge (not a rollback, and not while `DEPLOY_PAUSED` is `true`) the `te
   apply it (only `terraform`, or a job whose `TF_ROOT` is that root, does: set in the job's
   `env`, or written to `$GITHUB_ENV` by a step, as the gateway job does for its archived
   copy of the merge's `infra/litellm/gcp`; either job counts only while a step not turned off
-  with `if: false` has an uncommented line outside a shell heredoc body, continuations
+  with `if: false` has an uncommented line outside a shell heredoc body (opened only by an
+  unquoted `<<` before any comment), continuations
   joined, whose command is `terraform [-chdir=...] apply` or `scripts/terraform_apply_root.sh`
   without `--check`; the `terraform` job counts only while one step pipes
   `terraform_roots.py deploy`, or writes it to a file a later line reads with `<`, into that
@@ -648,8 +649,9 @@ tick reads it again. The one repair per tip has one exception: when Terraform or
 still owed and the tip's newest Deploy, started after its newest Migrate, ended with that lane's
 `terraform` or `gateway` job `cancelled` before any step ran (`displaced_deploy`, as GitHub ends a
 pending job another merge's job
-replaced), the healer dispatches Migrate again, since that job never attempted and so cannot repeat
-a failed apply. It records that retry under the displaced Deploy's run id
+replaced) and its other apply job succeeded, was skipped or was displaced too, the healer
+dispatches Migrate again, since no apply in that Deploy failed and so none can be repeated. A
+Deploy whose other apply failed or stopped mid-run gets only the one repair. It records that retry under the displaced Deploy's run id
 (`<tip>:migrate-database.yml@<run id>`), so a tick that runs before GitHub lists the new Migrate
 sends nothing more for that Deploy. A failed apply records its attempt, a job cancelled while running has steps, and a
 retried Migrate that started no Deploy is newer than that Deploy, so none of them is retried; an

@@ -40,3 +40,10 @@
   status: pass
   method: "Re-read the registry-check bullet against terraform_roots.py _commands, _applies_listing, LISTED, VARIABLE_ROOT and SHELL_HEREDOC, and the healer paragraph against release_healer.py displaced_deploy, main's lanes and chain_decision."
   details: "An apply line inside a shell heredoc body no longer counts; the terraform job counts only while its listing feeds the apply script a variable root; the displaced retry now covers the gateway lane's job in gateway-apply as well as terraform's."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup"
+  at: "2026-12-01T03:10:36.691081Z"
+  kind: reread
+  status: pass
+  method: "Reread the registry-check bullet and the release-healer paragraph against scripts/terraform_roots.py (_commands, _heredoc_opened) and scripts/release_healer.py (displaced_deploy, APPLY_JOBS); did not reread unrelated sections."
+  details: "A heredoc opens only on an unquoted << before any comment; a displaced Deploy is retried only when its other apply job did not fail or stop mid-run."

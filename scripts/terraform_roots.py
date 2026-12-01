@@ -82,9 +82,28 @@ def _commands(run: str) -> list[str]:
             heredoc = None if line.strip() == heredoc else heredoc
         elif not line.lstrip().startswith("#"):
             lines.append(line)
-            opened = SHELL_HEREDOC.search(line)
-            heredoc = opened.group(2) if opened else None
+            heredoc = _heredoc_opened(line)
     return lines
+
+
+def _heredoc_opened(line: str) -> str | None:
+    """The delimiter of the heredoc a shell line opens with an unquoted `<<` before any
+    comment, or None; a `<<` inside quotes or a comment is text."""
+    quote, i = None, 0
+    while i < len(line):
+        ch = line[i]
+        if quote:
+            quote = None if ch == quote else quote
+            i += 2 if ch == "\\" and quote == '"' else 1
+            continue
+        if ch == "#" and (i == 0 or line[i - 1].isspace()):
+            return None
+        opened = SHELL_HEREDOC.match(line, i) if ch == "<" else None
+        if opened:
+            return opened.group(2)
+        quote = ch if ch in "'\"" else None
+        i += 2 if ch == "\\" else 1
+    return None
 
 
 def _applies_listing(lines: list[str]) -> bool:

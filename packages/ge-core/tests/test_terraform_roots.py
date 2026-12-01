@@ -236,6 +236,23 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
     assert _roots().problems(repo) == []
 
 
+@pytest.mark.parametrize(
+    "line",
+    ['echo "<<EOF"', "echo 'a <<-EOF'", "true  # writes <<EOF later"],
+    ids=["double-quoted", "single-quoted", "in-comment"],
+)
+def test_a_heredoc_marker_inside_quotes_or_a_comment_hides_no_apply(
+    tmp_path: Path, line: str
+) -> None:
+    """Only an unquoted `<<` outside a comment opens a heredoc whose body is skipped."""
+    deploy = DEPLOY.replace(
+        "          uv run", f"          {line}\n          uv run", 1
+    )
+    repo = _write(_repo(tmp_path), {".github/workflows/deploy.yml": deploy})
+
+    assert _roots().problems(repo) == []
+
+
 #: The gateway job since PR 3040: no TF_ROOT in its env, set by a step that plans the
 #: merge's own archived tree.
 EXPORTING = """

@@ -721,6 +721,43 @@ def test_an_apply_job_is_displaced_only_when_github_cancelled_it_unstarted(
     assert asked == [f"repos/{healer.REPO}/actions/runs/39311005316/jobs?per_page=100"]
 
 
+@pytest.mark.parametrize(
+    ("lane", "sibling", "conclusion", "steps", "displaced"),
+    [
+        ("terraform", "gateway", "failure", [{"name": "Apply"}], False),
+        ("gateway", "terraform", "failure", [{"name": "Apply"}], False),
+        # Stopped mid-apply: it may have failed too.
+        ("terraform", "gateway", "cancelled", [{"name": "Apply"}], False),
+        ("terraform", "gateway", "success", [{"name": "Apply"}], True),
+        ("terraform", "gateway", "skipped", [], True),
+        ("terraform", "gateway", "cancelled", [], True),
+    ],
+)
+def test_a_deploy_whose_other_apply_job_failed_is_not_displaced(
+    lane: str,
+    sibling: str,
+    conclusion: str,
+    steps: list[dict[str, str]],
+    displaced: bool,
+) -> None:
+    """A Deploy whose other apply failed owes its one repair; a displaced retry would
+    repeat that failed apply past the limit."""
+    snap = _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED, live=HEALTHY)
+
+    def gh(path: str) -> Any:
+        """The displaced lane's job and its sibling apply job."""
+        return {
+            "jobs": [
+                {"name": lane, "conclusion": "cancelled", "steps": []},
+                {"name": sibling, "conclusion": conclusion, "steps": steps},
+            ]
+        }
+
+    assert healer.displaced_deploy(healer.REPO, snap, {lane}, gh) == (
+        39311005316 if displaced else None
+    )
+
+
 def test_a_migrate_newer_than_the_displaced_deploy_is_not_retried_again() -> None:
     """A re-dispatched Migrate that failed left the old displaced Deploy newest, so
     the healer re-dispatched every STALL, without end."""
