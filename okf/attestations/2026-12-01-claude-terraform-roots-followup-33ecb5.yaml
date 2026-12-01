@@ -1,0 +1,14 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup"
+  at: "2026-12-01T02:18:04.515993Z"
+  kind: reread
+  status: pass
+  method: "Re-read the terraform job's registry-check bullet against terraform_roots.py _runs_apply and BLOCK_COMMENT, and the healer passage against release_healer.py chain_decision, _repair(again) and terraform_displaced."
+  details: "The check now requires an uncommented apply line (and the terraform job's deploy listing) and ignores block comments; the healer re-dispatches Migrate only for a displaced (cancelled) terraform job."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/terraform-roots-followup"
+  at: "2026-12-01T02:18:05.778216Z"
+  kind: reread
+  status: pass
+  method: "Re-read the ABANDON paragraph's hand-apply step against Terraform's -target semantics and gateway_plan_guard.py's in-place admission."
+  details: "The hand apply now puts the other inputs back and applies only a plan whose one change is the in-place deletion_policy update."
