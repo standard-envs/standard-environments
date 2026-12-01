@@ -142,6 +142,7 @@ from ge_api.services.job_demotion import (
     stored_trials_failure,
 )
 from ge_api.services.job_log_redaction import (
+    JobLogRedactionMissing,
     JobLogRedactionUnavailable,
     JobLogRedactionUncertified,
     load_job_log_redaction_materials,
@@ -4624,13 +4625,11 @@ class JobService:
         None there turned the shape pass off on precisely the path that has no
         other defence.
 
-        **Revoked credentials are included, deliberately.** Revoking is what a
-        contributor does when they think a token leaked; doing it while a job
-        is running would otherwise build the ingest scrubber without that
-        secret and land it in `harbor_payload` -- the one moment the scrubber
-        exists for. The material is destroyed on revocation, so a revoked
-        credential is skipped by `live_secrets` and the run's own resolved
-        secret is what covers it; see the ticket Review for the residual race.
+        **Revoked credentials and fallback residual.** Bound and submitter vault keys
+        that still exist are included via `_run_redaction_secrets`, and shape patterns
+        always run. Once revocation deletes a credential's vault blob and invalidates
+        any launch capture, this path falls back to remaining live keys plus shapes, so
+        an opaque revoked key with no recognized shape is not masked by exact value.
         """
         # **Any role, not just the agent.** The gate's oracle rung binds only a
         # judge -- all of its spend *is* the judge's -- and keying on AGENT
@@ -4650,28 +4649,15 @@ class JobService:
             None if job.gateway_route is not None else secret_owner_id
         )
         secret_owner_id = secret_owner_id or route_credential_id
-        if secret_owner_id is None or job.submitted_by is None:
-            source = job.credential_source or CredentialSource.UNKNOWN
+        source = job.credential_source or CredentialSource.UNKNOWN
+        if secret_owner_id is None and job.gateway_route is None:
             return source, shape_scrub, None
 
-        source = job.credential_source or CredentialSource.UNKNOWN
-        secrets = await live_secrets(
-            session,
-            self._services.secrets,
-            user_id=job.submitted_by,
-            include_revoked=True,
-        )
-        if job.gateway_route is not None:
-            with contextlib.suppress(SecretNotFound):
-                secrets.append(
-                    await self._services.secrets.get(job.gateway_route.secret_ref)
-                )
-        # An unreadable capture raises into the terminal retry, not a partial scrub.
-        secrets.extend(await self._captured_redaction_materials(session, job) or [])
+        secrets = await self._run_redaction_secrets(session, job)
         return (
             source,
             (_scrubber_over(secrets) if secrets else shape_scrub),
-            provenance_id,
+            provenance_id if job.submitted_by is not None else None,
         )
 
     async def _reconcile_model_usage(
@@ -5758,9 +5744,10 @@ class JobService:
         job.log_redaction_by_pattern = True
         await session.flush()
 
-    async def _live_preview_scrubber(
+    async def _run_redaction_secrets(
         self, session: AsyncSession, job: JobSubmission
-    ) -> Callable[[str], str] | None:
+    ) -> list[str]:
+        """Collect bound, owner-live, gateway, and captured redaction materials."""
         credential_ids = {
             credential_id
             for role in CredentialRole
@@ -5771,46 +5758,62 @@ class JobService:
             and job.gateway_route.credential_id is not None
         ):
             credential_ids.add(job.gateway_route.credential_id)
-        if not credential_ids:
-            return shape_scrub
-        if job.submitted_by is None:
-            return None
         secrets: list[str] = []
         for credential_id in credential_ids:
             credential = await session.get(UserCredential, credential_id)
-            if credential is None or credential.user_id != job.submitted_by:
-                return None
-            try:
+            if credential is None or (
+                job.submitted_by is not None and credential.user_id != job.submitted_by
+            ):
+                continue
+            with contextlib.suppress(SecretNotFound):
                 secrets.append(await self._services.secrets.get(credential.secret_ref))
-            except SecretNotFound:
-                return None
+        if job.submitted_by is not None:
+            secrets.extend(
+                await live_secrets(
+                    session,
+                    self._services.secrets,
+                    user_id=job.submitted_by,
+                    include_revoked=True,
+                )
+            )
         if job.gateway_route is not None:
-            try:
+            with contextlib.suppress(SecretNotFound):
                 secrets.append(
                     await self._services.secrets.get(job.gateway_route.secret_ref)
                 )
-            except SecretNotFound:
-                return None
+        # An unreadable capture raises into the caller's retry or skip path.
+        secrets.extend(await self._captured_redaction_materials(session, job))
+        return secrets
+
+    async def _live_preview_scrubber(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> Callable[[str], str] | None:
+        """Build the best-effort live-preview scrubber; None only on capture outage."""
+        has_bound = any(
+            job.credential_for(role) is not None for role in CredentialRole
+        ) or (
+            job.gateway_route is not None
+            and job.gateway_route.credential_id is not None
+        )
+        if not has_bound and job.gateway_route is None:
+            return shape_scrub
         try:
-            captured = await self._captured_redaction_materials(session, job)
+            secrets = await self._run_redaction_secrets(session, job)
         except JobLogRedactionUnavailable:
             return None
-        if captured is None:
-            return None
-        secrets.extend(captured)
         return _scrubber_over(secrets)
 
     async def _captured_redaction_materials(
         self, session: AsyncSession, job: JobSubmission
-    ) -> list[str] | None:
-        """The values injected at launch, None once revoked or purged; an unreadable
-        capture raises, since an in-place edit leaves the vault without them."""
+    ) -> list[str]:
+        """The values injected at launch, or empty once revoked or purged; an unreadable
+        capture still raises so a real vault outage is not hidden."""
         try:
             captured = await load_job_log_redaction_materials(
                 session, self._services.secrets, job.job_id
             )
-        except JobLogRedactionUncertified:
-            return None
+        except (JobLogRedactionUncertified, JobLogRedactionMissing):
+            return []
         # No capture row: a run launched before 2026-09-29 without credentials, or
         # a later run, which keeps no copy and is scrubbed from the vault and patterns.
         return captured or []

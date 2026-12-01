@@ -617,14 +617,17 @@ async def test_a_retained_file_is_masked_by_the_runs_exact_credentials(
     assert "the task" in result["content"] and "done" in result["content"]
 
 
-async def test_a_retained_file_is_withheld_when_credentials_cannot_be_masked(
-    retained_tools, session, api_app
+async def test_a_retained_file_is_withheld_only_on_scrubber_outage(
+    retained_tools, session, api_app, monkeypatch
 ):
-    """TM-03: a chat file read answers 503 with no file content when the run has no
-    exact scrubber, rather than serving it with shape-only masking."""
+    """Uncertified capture still serves retained files; only a real scrubber
+    outage answers 503 with no file content or evidence."""
+    from unittest.mock import AsyncMock
+
     from fastapi import HTTPException
     from test_trial_artifacts_api import AGENT
 
+    from ge_api.services import trial_artifacts
     from ge_api.services.job_log_redaction import record_job_log_redaction_context
 
     tools, trial = retained_tools
@@ -637,6 +640,11 @@ async def test_a_retained_file_is_withheld_when_credentials_cannot_be_masked(
     )
     await session.commit()
     path = f"{trial.trial_name}/agent/{AGENT}.txt"
+    served = await tools.trial_file({"trial_id": str(trial.trial_id), "path": path})
+    assert "the task" in served["content"]
+
+    tools.turn.evidence.clear()
+    monkeypatch.setattr(trial_artifacts, "run_scrubber", AsyncMock(return_value=None))
     with pytest.raises(HTTPException) as error:
         await tools.trial_file({"trial_id": str(trial.trial_id), "path": path})
     assert error.value.status_code == 503

@@ -867,95 +867,38 @@ async def _revoked_capture_trial(session, tmp_path, secrets, storage):
     return trial, first_id
 
 
-async def test_a_copy_its_run_refuses_is_marked_once_and_not_listed_again(
+async def test_a_revoked_capture_trial_is_recorded_and_relisted_past_old_refusal(
     session, users, tmp_path, api_app, monkeypatch
 ):
-    """Production since 2026-11-15: 4,950 older copies no scrubber can be built for
-    were retried at every worker start; the refusal is kept, the older copy stays."""
+    """STA-115 Rulings 3 & 6: revoked capture does not refuse; refused rows re-save."""
     secrets = api_app.state.services.secrets
     storage = api_app.state.services.storage
     trial, first_id = await _revoked_capture_trial(session, tmp_path, secrets, storage)
     monkeypatch.setattr(file_scrub, "SCRUB_VERSION", file_scrub.SCRUB_VERSION + 1)
+    # Seed a legacy refused row from before STA-115 at the current version.
+    session.add(
+        TrialRecord(
+            trial_id=trial.trial_id,
+            source_revision="legacy-refused",
+            extractor_version=RECORD_VERSION,
+            scrub_version=file_scrub.SCRUB_VERSION,
+            complete=False,
+            refused=True,
+        )
+    )
+    await session.commit()
     assert await trials_missing_records(session, stored_only=True) == [trial.trial_id]
 
     saved = await save_trial_records(
         session, trial.trial_id, secrets=secrets, storage=storage
     )
 
-    assert saved == {"state": "withheld"}
+    assert saved is not None and saved["state"] == "available"
     assert await trials_missing_records(session, stored_only=True) == []
     assert await trials_missing_records(session) == []
-    rows = list(
-        await session.scalars(
-            sa.select(TrialRecord).where(TrialRecord.trial_id == trial.trial_id)
-        )
-    )
-    assert sorted((row.complete, row.refused) for row in rows) == [
-        (False, True),
-        (True, False),
-    ]
-    assert first_id in {row.record_id for row in rows}
-    kept = await session.scalar(
-        sa.select(sa.func.count())
-        .select_from(TrialRecordFile)
-        .where(TrialRecordFile.record_id == first_id)
-    )
-    assert kept
     reader = Principal(user_id=RUNNER, role=Role.CONTRIBUTOR)
     path = f"{TRIAL}/exception.txt"
-    assert await recorded_file(session, reader, trial.trial_id, path) is None
-
-
-async def test_a_refused_copy_is_tried_again_only_when_the_trial_is_regraded(
-    session, users, tmp_path, api_app
-):
-    """Each regrade gets one attempt, and the older complete copy never relists it."""
-    secrets = api_app.state.services.secrets
-    storage = api_app.state.services.storage
-    trial, _first_id = await _revoked_capture_trial(session, tmp_path, secrets, storage)
-    for payload in ({"regraded": 1}, {"regraded": 2}):
-        current = await session.get(Trial, trial.trial_id, populate_existing=True)
-        assert current is not None
-        current.harbor_payload = payload
-        await session.commit()
-        assert await trials_missing_records(session, stored_only=True) == [
-            trial.trial_id
-        ]
-
-        saved = await save_trial_records(
-            session, trial.trial_id, secrets=secrets, storage=storage
-        )
-
-        assert saved == {"state": "withheld"}
-        assert await trials_missing_records(session, stored_only=True) == []
-        assert await _copies(session, trial.trial_id) == 2
-
-
-@pytest.mark.parametrize(
-    ("module", "name"),
-    [(trial_records, "RECORD_VERSION"), (file_scrub, "SCRUB_VERSION")],
-    ids=["record-version", "scrub-version"],
-)
-async def test_a_refused_copy_is_tried_again_when_a_version_moves(
-    session, users, tmp_path, api_app, monkeypatch, module, name
-):
-    """A refusal holds only at the versions it was made under: a new extractor or new
-    scrub rules list the trial again, and that attempt leaves a mark at the new one."""
-    secrets = api_app.state.services.secrets
-    storage = api_app.state.services.storage
-    trial, _first_id = await _revoked_capture_trial(session, tmp_path, secrets, storage)
-    for step in (1, 2):
-        monkeypatch.setattr(module, name, getattr(module, name) + step)
-        assert await trials_missing_records(session, stored_only=True) == [
-            trial.trial_id
-        ]
-
-        saved = await save_trial_records(
-            session, trial.trial_id, secrets=secrets, storage=storage
-        )
-
-        assert saved == {"state": "withheld"}
-        assert await trials_missing_records(session, stored_only=True) == []
+    assert await recorded_file(session, reader, trial.trial_id, path) is not None
 
 
 async def test_a_refused_copy_cannot_also_be_the_complete_one(

@@ -75,16 +75,17 @@ test('a trial document follows its trial\'s key rows as they change', async () =
   assert.deepEqual(await opened(delegate, VIEWER), [OPEN, OWN, CLOSED, UNKEYED]);
 });
 
-/** A held key opens no document that is unready, of another version, or scrubbed for an owner whose generation has moved on. */
-test('a held key gives no document that is unready, of another version or stale against its scrub owner', async () => {
+/** A held key opens no document that is unready or of another version, and stays open when the scrub generation moved on. */
+test('a held key gives no document that is unready or of another version, and keeps ready rows across scrub generations', async () => {
   const {db, delegate} = replica();
   db.prepare('INSERT INTO "scrubOwners" VALUES (?, ?, ?)').run('stranger', 4, 0);
   db.prepare('UPDATE "trialDisplay" SET "state" = ? WHERE "trialId" = ?').run('pending', OPEN);
   db.prepare('UPDATE "trialDisplay" SET "scrubVersion" = 1 WHERE "trialId" = ?').run(OWN);
   db.prepare('UPDATE "trialDisplay" SET "scrubOwnerId" = ?, "scrubGeneration" = 3 WHERE "trialId" = ?').run('stranger', GRADING);
-  assert.deepEqual(await opened(delegate, VIEWER), []);
-  db.prepare('UPDATE "trialDisplay" SET "scrubGeneration" = 4 WHERE "trialId" = ?').run(GRADING);
+  db.prepare('UPDATE "trialDisplay" SET "scrubOwnerId" = ?, "scrubGeneration" = 3 WHERE "trialId" = ?').run('stranger', CLOSED);
   assert.deepEqual(await opened(delegate, VIEWER), [GRADING]);
+  // A stranger lacking the trial's key still receives nothing even with ready rows.
+  assert.deepEqual(await opened(delegate, ['user:other']), []);
 });
 
 /** The client holds no keys, so its own evaluation must not drop a document the server already synced. */

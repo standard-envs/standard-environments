@@ -1786,12 +1786,12 @@ it read: `stored` (a tree read from storage: the run's shipped phase tree, or a 
 snapshot in the default store), `local` (this host's tree, read when no stored tree was
 opened, whether or not the directory exists) or `none` (no tree was found). It also runs one
 `refresh_stale_records` pass per start, finishing trial record copies left unfinished and
-redoing those a regrade or a new `RECORD_VERSION` or `SCRUB_VERSION` moved past (`stored_only`;
+redoing those a regrade, a new `RECORD_VERSION` or `SCRUB_VERSION`, or a historical `refused`
+mark (STA-115, 2026-12-01) moved past (`stored_only`;
 a trial never copied waits for `trial-records-backfill`), 2 at a time (`COPY_CONCURRENCY`).
-A copy the run's stored rows refuse is marked `refused` and counted `withheld` in the pass's
-`trial records refresh {...}` line once; later starts skip it until its revision or a version
-moves, and a count under `unavailable` that repeats from start to start means an outage or a
-refusal the saver does not yet recognise (`okf/architectures/run-submission.md`).
+Since 2026-12-01 (STA-115), missing or revoked credentials no longer mark rows `refused`;
+only a genuine vault or database outage leaves a copy under `unavailable` for retry on the
+next start (`okf/architectures/run-submission.md`).
 A deploy that bumps either version re-copies every recorded trial on the next start, and
 readers use the files until each copy is done. It also runs one `ask_unsourced_listings`
 pass per start, asking a pass of each public listing missing a part's digest or stored

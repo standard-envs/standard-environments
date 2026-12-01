@@ -68,7 +68,6 @@ from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.job_logs import (
     LOG_READS,
     JobLogRead,
-    LogPreviewWithheld,
     LogReadBusy,
     credential_scrubber,
     read_job_logs,
@@ -665,8 +664,6 @@ async def get_job_logs(
             scrub_log, fingerprint = await credential_scrubber(
                 session, services.secrets, job
             )
-        except LogPreviewWithheld:
-            return [JobLogRead(phase="execution", status="withheld")]
         except Exception:
             logging.getLogger(__name__).warning(
                 "Job log credentials unavailable job=%s", job_id

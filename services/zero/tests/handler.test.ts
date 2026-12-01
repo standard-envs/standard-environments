@@ -146,7 +146,7 @@ test('a task document opens by the task\'s stored keys and its supported version
 });
 
 /** A trial's document is matched to the viewer's stored keys through `trial_keys`, with no endpoint answer behind it. */
-test('a trial document opens by the trial\'s stored keys, its supported versions and a current scrub, with no call to the endpoint', async () => {
+test('a trial document opens by the trial\'s stored keys and its supported versions, with no call to the endpoint', async () => {
   const response = await handleRequest(request('trials.display', {trialId: taskId}), 'https://api.example.test', noEndpoint);
   assert.equal(response.status, 200);
   const ast: QueryAST = (await response.json()).queries[0].ast;
@@ -157,13 +157,8 @@ test('a trial document opens by the trial\'s stored keys, its supported versions
   requireScalar(ast, 'scrub_version', '=', 2);
   requireScalar(ast, 'artifact_path', '=', 'agent/trajectory.json');
   requireScalar(requireExists(ast, 'trial_keys', ['trial_id'], ['trial_id']), 'key', 'IN', KEYS);
-  // The one OR is the scrub check; the key match stands beside it, so no branch of it opens a row.
-  const alternatives = conjuncts(ast.where).filter(condition => condition.type === 'or');
-  assert.equal(alternatives.length, 1);
-  assert.equal(alternatives[0].conditions?.length, 2);
-  const detached: QueryAST = {table: ast.table, where: {type: 'and', conditions: alternatives[0].conditions}};
-  requireScalar(detached, 'scrub_owner_id', 'IS', null);
-  requireExists(detached, 'users', ['scrub_owner_id', 'scrub_generation'], ['user_id', 'display_scrub_generation']);
+  // Credential generations no longer hide ready trial displays (STA-115).
+  assert.equal(conjuncts(ast.where).filter(condition => condition.type === 'or').length, 0);
 });
 
 test('entity queries no page calls are unknown names, refused before authorization', async () => {

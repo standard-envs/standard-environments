@@ -3403,27 +3403,29 @@ credentials. Both set `job_submissions.log_redaction_by_pattern` (revision
 `184c1d2e3f40`), committed before runner submission. A reader of such a run scrubs with the vault's current
 material, the submitter's live secrets and token patterns: a released gateway key
 or a missing blob is skipped rather than refused, and an OAuth run is not withheld.
-A run whose bound credential has since been revoked is withheld: revoking deletes
-the blob, so a key with no recognised shape could not be masked by value.
+Since 2026-12-01 (STA-115), revoking, expiring, or deleting a bound credential or
+launch capture never withholds a finished run's logs, transcripts, grading details,
+files, live previews, or trial records: `credential_scrubber`, `build_run_scrubber`,
+and the worker's live-preview/provenance scrubbers skip missing or uncertified
+credentials and captures and continue masking with remaining live vault keys plus
+shape patterns (text from an opaque removed key without a known prefix is no longer
+masked by exact value; only a genuine vault or database outage still fails closed
+with 503 or retries).
 Since 2026-11-15 a trial's files are served under the same exact scrubber, on every lane
 (`resolve_trial_artifacts(secrets=...)`): file and trace listings, trace previews and
 downloads, outputs, grading details, the run folder's files and archive, and Task QA's
 file reads; a name the scrubber would change is left out of every listing (files, traces,
 outputs, archive members, grading reports) and the archive, and is refused (404) when asked for by name.
 Before, they were masked by token patterns only, so a key with no known prefix was served
-as written. When that scrubber cannot be built (the cases above that withhold a log) those
-routes answer 503 rather than serve pattern-only text. Trial records are copied under it
+as written. When a genuine vault or database outage stops that scrubber from being built, those
+routes answer 503 rather than serve unmasked text. Trial records are copied under it
 too, and `file_scrub.SCRUB_VERSION` 2 marked the older pattern-only copies stale (3 since
 2026-11-21, for copies whose forced 16 MiB cut could split a shape match); a copy whose
 scrubber an outage stops (the vault or database unreachable) keeps its incomplete record, so
-the next refresh retries it. A copy the run's stored rows refuse (a revoked or erased key, a
-revoked or uncertified capture, more than 128 captures or 16 MiB of them for one job, a
-binding that no longer holds, a blob gone from the vault) is marked
-`trial_records.refused` instead (`build_run_scrubber` raises `ScrubberRefused`): the save
-answers `withheld`, the older copy's rows stay, no reader uses either, and the refresh and
-`trial-records-backfill` skip the trial until a regrade or a new version moves it. Until
-2026-11-20 both cases kept the same record, and every worker start retried 4,950 refused
-copies, each reading the vault. A
+the next refresh retries it. Since 2026-12-01 (STA-115), `save_trial_records` no longer
+marks rows `trial_records.refused` on missing or revoked credentials, and
+`trials_missing_records` treats only `complete=true` rows as current so previously
+`refused` rows re-record through the existing refresh and `trial-records-backfill` paths. A
 streamed window is never cut inside a registered key, the cut forced at the 16 MiB buffer
 limit included (`Scrubber.straddle`). Since 2026-11-21 that forced cut also moves back
 before any unregistered shape match (a JWT, a provider key, a `bearer` value, a private-key
@@ -3460,7 +3462,7 @@ waits for the key's end instead of being cut at the 16 MiB limit. A saved key th
 JSON object or array, standing as a value inside a JSON file, is replaced by a JSON string
 (`_mask_json_text`), so a grading report or trajectory that embeds it still parses. On Local Docker and GCP Batch, an individual trajectory JSON download stream preserves the ATIF envelope, recognized tool-definition and per-call record containers, recognized JSON Schema containers under either function-tool parameters field, tool-result structures and per-step metrics after the document exceeds the longest registered composite credential length. Nested credentials in those records and schemas remain masked. Draft 7 dependency property-name arrays keep their list shape; non-boolean scalar values where schema maps require schemas are masked. An unrecognized schema keyword before overflow makes the schema fail closed as a whole; a scalar extension value first seen after overflow is masked in place. Other in-span containers stream unless they match a saved login; buffered objects with repeated keys and over-bound non-structural candidates are replaced whole with `[redacted:credential]`, with their remaining contents discarded. After an ATIF structural container exceeds the span, repeated values are replaced while distinct keys’ canonical JSON spellings alone still fit within the span; once those spellings rule out a saved-login match, the remaining object streams with ordinary scalar and nested-credential scrubbing. A container within the hold span whose canonical value equals a saved login is likewise masked whole as the parsed routes mask it (`_composite_events`). The matcher parses each event once, counts every open container's canonical length as it streams, and canonicalises only a container whose length equals a saved login's. It indexes buffered ranges from each candidate's opening event and removes nested matches from the suffix, so a wide array does not revisit earlier siblings; string lengths are counted without building canonical text. For a grading-only regrade, on every lane, `run_scrubber` joins the
 scrubber of its source agent run (`source_agent_job_id`), whose files it serves, and
-withholds as above when either run's cannot be built. `run_scrubber` lives in
+fails closed only when a vault or database outage stops either scrubber from being built. `run_scrubber` lives in
 `job_logs.py`, beside `credential_scrubber`. The
 projected transcript masks itself; a plugin's staged run files stay pattern-masked (PR 827).
 The rest of this section describes runs launched before then, whose copies stay
