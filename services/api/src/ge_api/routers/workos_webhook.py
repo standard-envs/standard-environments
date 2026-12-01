@@ -1,5 +1,4 @@
-"""The WorkOS webhook, a signed hint that runs the Events API catch-up.
-No replay window: a replay costs one authenticated Events API read, nothing more."""
+"""The WorkOS webhook, a signed hint that runs the Events API catch-up."""
 
 from __future__ import annotations
 
@@ -9,12 +8,16 @@ from typing import cast
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request, Response, status
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
 
 from ge_api.db.session import get_sessionmaker
 from ge_api.deps import ApiConfig, CoreServices
-from ge_api.services.identity_lifecycle import IdentityLifecycle, WorkOSDeletionFeed
-from ge_api.services.workos_webhook import HINTS, event_type, signature_matches
+from ge_api.services.identity_lifecycle import (
+    IdentityLifecycle,
+    SessionRevokedEvent,
+    WorkOSEventFeed,
+)
+from ge_api.services.workos_webhook import event_type, signature_matches
 from ge_core.adapters.oidc_identity import workos_provider
 
 logger = logging.getLogger(__name__)
@@ -49,22 +52,34 @@ async def workos_webhook(
     if not signature_matches(secret, header, body):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid signature")
     event = event_type(body)
-    hint = HINTS.get(event) if event is not None else None
-    if hint is None:
+    if event not in ("user.deleted", "session.revoked"):
         return Response(status_code=status.HTTP_200_OK)
+    identity = services.settings.identity
+    revocation = None
+    if event == "session.revoked":
+        try:
+            revocation = SessionRevokedEvent.model_validate_json(body)
+        except ValidationError:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST, "invalid session event"
+            ) from None
+        if revocation.context.client_id != identity.workos_client_id:
+            return Response(status_code=status.HTTP_200_OK)
     sessions = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
     transport = cast(
         httpx.AsyncBaseTransport | None,
         getattr(request.app.state, "workos_events_transport", None),
     )
     try:
-        async with _lock(request):
-            await hint(
-                IdentityLifecycle(
-                    sessions, workos_provider(services.settings.identity)
-                ),
-                WorkOSDeletionFeed(key, transport=transport),
-            )
+        lifecycle = IdentityLifecycle(sessions, workos_provider(identity))
+        feed = WorkOSEventFeed(key, transport=transport)
+        if revocation is None:
+            async with _lock(request):
+                await lifecycle.drain(feed.fetch)
+        else:
+            await lifecycle.drain_revocations(feed.fetch_revocations)
+            if not await lifecycle.session_is_revoked(revocation.data.id):
+                return Response(status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
     except Exception:
         logger.exception("WorkOS webhook catch-up failed")
         raise HTTPException(

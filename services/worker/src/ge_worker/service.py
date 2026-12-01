@@ -8602,7 +8602,7 @@ class JobService:
             return await relaunch_waiting(github, batch, shape, datetime.now(UTC))
 
     async def sync_workos_identities(self) -> int:
-        """Drain WorkOS deletions, then fill profiles; a failure logs ERROR."""
+        """Drain WorkOS identity events, then fill profiles."""
         key = get_api_settings().workos_api_key
         try:
             synced = await sync_identities(
@@ -8613,7 +8613,7 @@ class JobService:
         except Exception:
             logger.exception("identity sync pass failed")
             raise
-        return synced.deleted + synced.filled
+        return synced.deleted + synced.revoked + synced.filled
 
     @property
     def cli_model_listing_enabled(self) -> bool:

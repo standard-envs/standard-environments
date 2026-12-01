@@ -1,4 +1,4 @@
-"""Bounded deletion reconciliation and explicit existing-owner identity mapping."""
+"""WorkOS event reconciliation and explicit existing-owner identity mapping."""
 
 from __future__ import annotations
 
@@ -17,6 +17,8 @@ from ge_api.db.tables.identity import (
     Identity,
     IdentityDeletion,
     IdentityEventCursor,
+    SessionRevocation,
+    SessionRevocationCursor,
     User,
 )
 from ge_api.services.access_looks import (
@@ -45,6 +47,23 @@ class DeletionEvent(BaseModel):
         if value.tzinfo is None:
             raise ValueError("Event timestamps require a timezone")
         return value
+
+
+class RevokedSession(BaseModel):
+    id: str = Field(pattern=r"^session_[A-Za-z0-9]+$", max_length=256)
+
+
+class WorkOSApplication(BaseModel):
+    client_id: str = Field(pattern=r"^client_[A-Za-z0-9]+$", max_length=256)
+
+
+class SessionRevokedEvent(BaseModel):
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+    id: str = Field(pattern=r"^event_[A-Za-z0-9]+$", max_length=256)
+    event: Literal["session.revoked"]
+    data: RevokedSession
+    context: WorkOSApplication
 
 
 class OwnerMapping(BaseModel):
@@ -89,7 +108,7 @@ async def lock_user_identities(session: AsyncSession, user_id: str) -> None:
     )
 
 
-class WorkOSDeletionFeed:
+class WorkOSEventFeed:
     def __init__(
         self, api_key: str, *, transport: httpx.AsyncBaseTransport | None = None
     ):
@@ -100,7 +119,16 @@ class WorkOSDeletionFeed:
 
     async def fetch(self, after: str | None) -> list[DeletionEvent]:
         """One Events API page of `user.deleted` events after *after*, oldest first."""
-        params = {"events": "user.deleted", "limit": str(PAGE_SIZE), "order": "asc"}
+        rows = await self._fetch("user.deleted", after)
+        return [DeletionEvent.model_validate(row) for row in rows]
+
+    async def fetch_revocations(self, after: str | None) -> list[SessionRevokedEvent]:
+        """One Events API page of `session.revoked` events, oldest first."""
+        rows = await self._fetch("session.revoked", after)
+        return [SessionRevokedEvent.model_validate(row) for row in rows]
+
+    async def _fetch(self, event: str, after: str | None) -> list[object]:
+        params = {"events": event, "limit": str(PAGE_SIZE), "order": "asc"}
         if after:
             params["after"] = after
         async with (
@@ -124,7 +152,7 @@ class WorkOSDeletionFeed:
         rows = document.get("data") if isinstance(document, dict) else None
         if not isinstance(rows, list) or len(rows) > PAGE_SIZE:
             raise ValueError("Invalid WorkOS event response")
-        return [DeletionEvent.model_validate(row) for row in rows]
+        return rows
 
 
 class IdentityLifecycle:
@@ -148,6 +176,58 @@ class IdentityLifecycle:
             read += count
             if count < PAGE_SIZE or not moved:
                 return read
+
+    async def drain_revocations(
+        self, fetch: Callable[[str | None], Awaitable[list[SessionRevokedEvent]]]
+    ) -> int:
+        """Apply session events with a cursor independent of account deletions."""
+        client_id = self._provider.rsplit(":", 1)[-1]
+        read = 0
+        while True:
+            async with self._sessions() as session:
+                cursor = await session.get(SessionRevocationCursor, self._provider)
+                after = cursor.event_id if cursor is not None else None
+            rows = await fetch(after)
+            if not rows:
+                return read
+            session_ids = sorted(
+                {row.data.id for row in rows if row.context.client_id == client_id}
+            )
+            latest = rows[-1].id
+            async with self._sessions() as session, session.begin():
+                if session_ids:
+                    await session.execute(
+                        insert(SessionRevocation)
+                        .values(
+                            [
+                                {"provider": self._provider, "session_id": sid}
+                                for sid in session_ids
+                            ]
+                        )
+                        .on_conflict_do_nothing()
+                    )
+                # If another pass advanced this cursor from `after`, keep its
+                # position. Both pages' idempotent revocations still commit.
+                await session.execute(
+                    insert(SessionRevocationCursor)
+                    .values(provider=self._provider, event_id=latest)
+                    .on_conflict_do_update(
+                        index_elements=[SessionRevocationCursor.provider],
+                        set_={"event_id": latest},
+                        where=SessionRevocationCursor.event_id == after,
+                    )
+                )
+            read += len(session_ids)
+            if len(rows) < PAGE_SIZE or latest == after:
+                return read
+
+    async def session_is_revoked(self, session_id: str) -> bool:
+        """Confirm a matching signed hint was applied before acknowledging it."""
+        async with self._sessions() as session:
+            return (
+                await session.get(SessionRevocation, (self._provider, session_id))
+                is not None
+            )
 
     async def _page(
         self, fetch: Callable[[str | None], Awaitable[list[DeletionEvent]]]

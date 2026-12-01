@@ -1,0 +1,212 @@
+"""Verify the WorkOS revocation path with a mocked database and event transport."""
+
+import hashlib
+import hmac
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import httpx
+import pytest
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.exc import OperationalError
+
+from ge_api.db.tables.identity import SessionRevocation, SessionRevocationCursor
+from ge_api.routers.workos_webhook import workos_webhook
+from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.identity_lifecycle import (
+    IdentityLifecycle,
+    SessionRevokedEvent,
+    WorkOSEventFeed,
+)
+from ge_api.settings import ApiSettings
+from ge_core.config import IdentitySettings
+
+IDENTITY = IdentitySettings(
+    workos_client_id="client_test", oidc_issuer="https://api.workos.com/"
+)
+PROVIDER = "oidc:https://api.workos.com/:client_test"
+
+
+def revocation(sid="session_a", event_id="event_a", client_id="client_test"):
+    return {
+        "event": "session.revoked",
+        "id": event_id,
+        "data": {"id": sid, "object": "session", "user_id": "user_alice"},
+        "context": {"client_id": client_id},
+    }
+
+
+def mock_database():
+    session = MagicMock()
+    session.__aenter__.return_value = session
+    session.get = AsyncMock(return_value=None)
+    session.execute = AsyncMock(return_value=MagicMock())
+    session.scalar = AsyncMock(return_value=None)
+    return MagicMock(return_value=session), session
+
+
+async def test_revocation_query_rides_with_the_existing_principal_lookup():
+    sessions, session = mock_database()
+    session.execute.return_value.one.return_value = ("ge-alice", True)
+    repo = DatabasePrincipalRepository(sessions)
+
+    assert await repo.resolve(PROVIDER, "user_alice", session_id="session_a") is None
+    session.execute.assert_awaited_once()
+    request = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    assert "identities.subject" in str(request)
+    assert "session_revocations.provider" in str(request)
+    assert "session_revocations.session_id" in str(request)
+    assert "session_a" in request.params.values()
+
+    assert (
+        await repo.principal_for_identity(
+            PROVIDER, "user_alice", session_id="session_a"
+        )
+        is None
+    )
+    session.scalar.assert_awaited_once()
+    stream = session.scalar.await_args.args[0].compile(dialect=postgresql.dialect())
+    assert "identities.subject" in str(stream)
+    assert "NOT (EXISTS" in str(stream)
+    assert "session_revocations.session_id" in str(stream)
+    assert "session_a" in stream.params.values()
+    session.get.assert_not_awaited()
+
+
+async def test_feed_uses_client_scoped_idempotent_inserts_and_its_own_cursor():
+    def respond(request):
+        assert request.url.host == "api.workos.com"
+        assert request.url.path == "/events"
+        assert request.headers["authorization"] == "Bearer synthetic"
+        assert dict(request.url.params) == {
+            "events": "session.revoked",
+            "limit": "100",
+            "order": "asc",
+            "after": "event_previous",
+        }
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    revocation(),
+                    revocation(event_id="event_duplicate"),
+                    revocation("session_other", "event_last", "client_other"),
+                ]
+            },
+        )
+
+    sessions, session = mock_database()
+    session.get.return_value = SimpleNamespace(event_id="event_previous")
+    feed = WorkOSEventFeed("synthetic", transport=httpx.MockTransport(respond))
+
+    await IdentityLifecycle(sessions, PROVIDER).drain_revocations(
+        feed.fetch_revocations
+    )
+
+    session.get.assert_awaited_once_with(SessionRevocationCursor, PROVIDER)
+    insert, advance = (
+        call.args[0].compile(dialect=postgresql.dialect())
+        for call in session.execute.await_args_list
+    )
+    assert str(insert).startswith("INSERT INTO session_revocations")
+    assert list(insert.params.values()) == [PROVIDER, "session_a"]
+    assert str(insert).endswith("ON CONFLICT DO NOTHING")
+    assert "event_last" in advance.params.values()
+    assert "event_previous" in advance.params.values()
+    assert "WHERE session_revocation_cursors.event_id" in str(advance)
+
+
+async def test_retry_reads_same_cursor_if_insert_fails():
+    sessions, session = mock_database()
+    session.execute.side_effect = [
+        OperationalError(None, None, RuntimeError("write failed")),
+        None,
+        None,
+    ]
+    fetch = AsyncMock(return_value=[SessionRevokedEvent.model_validate(revocation())])
+    lifecycle = IdentityLifecycle(sessions, PROVIDER)
+
+    with pytest.raises(OperationalError):
+        await lifecycle.drain_revocations(fetch)
+    session.execute.assert_awaited_once()
+    await lifecycle.drain_revocations(fetch)
+
+    assert [call.args for call in fetch.await_args_list] == [(None,), (None,)]
+    assert session.execute.await_count == 3
+
+
+async def test_recovery_reads_past_a_full_page_of_other_applications(monkeypatch):
+    monkeypatch.setattr("ge_api.services.identity_lifecycle.PAGE_SIZE", 2)
+    sessions, session = mock_database()
+    session.get.side_effect = [None, SimpleNamespace(event_id="event_second")]
+    fetch = AsyncMock(
+        side_effect=[
+            [
+                SessionRevokedEvent.model_validate(
+                    revocation("session_other", "event_first", "client_other")
+                ),
+                SessionRevokedEvent.model_validate(
+                    revocation("session_another", "event_second", "client_other")
+                ),
+            ],
+            [SessionRevokedEvent.model_validate(revocation())],
+        ]
+    )
+
+    assert await IdentityLifecycle(sessions, PROVIDER).drain_revocations(fetch) == 1
+    assert [call.args for call in fetch.await_args_list] == [(None,), ("event_second",)]
+    assert [call.args[0].table.name for call in session.execute.await_args_list] == [
+        "session_revocation_cursors",
+        "session_revocations",
+        "session_revocation_cursors",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("client_id", "valid_signature", "persisted", "expected"),
+    [
+        ("client_test", True, True, 200),
+        ("client_test", True, False, 503),
+        ("client_test", False, False, 401),
+        ("client_other", True, False, 200),
+    ],
+)
+async def test_webhook_acks_matching_revocation_only_after_it_is_durable(
+    client_id,
+    valid_signature,
+    persisted,
+    expected,
+    monkeypatch,
+):
+    body = json.dumps(revocation(client_id=client_id)).encode()
+    stamp = "1700000000000"
+    signature = hmac.new(b"synthetic", stamp.encode() + b"." + body, hashlib.sha256)
+    header = f"t={stamp},v1={signature.hexdigest() if valid_signature else 'bad'}"
+    storage, session = mock_database()
+    session.get.side_effect = [None, object() if persisted else None]
+    fetch = AsyncMock(return_value=[])
+    monkeypatch.setattr(WorkOSEventFeed, "fetch_revocations", fetch)
+    request = SimpleNamespace(
+        body=AsyncMock(return_value=body),
+        headers={"workos-signature": header},
+        app=SimpleNamespace(state=SimpleNamespace(sessionmaker=storage)),
+    )
+    api = ApiSettings(workos_webhook_secret="synthetic", workos_api_key="synthetic")
+    services = SimpleNamespace(settings=SimpleNamespace(identity=IDENTITY))
+
+    if valid_signature:
+        response = await workos_webhook(request, api, services)
+    else:
+        from fastapi import HTTPException
+
+        with pytest.raises(HTTPException) as failure:
+            await workos_webhook(request, api, services)
+        response = failure.value
+    assert response.status_code == expected
+    if valid_signature and client_id == "client_test":
+        fetch.assert_awaited_once_with(None)
+        session.get.assert_awaited_with(SessionRevocation, (PROVIDER, "session_a"))
+    else:
+        fetch.assert_not_awaited()
+        session.get.assert_not_awaited()

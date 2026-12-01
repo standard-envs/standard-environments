@@ -17,6 +17,7 @@ from ge_api.db.tables.identity import (
     Contributor,
     Identity,
     IdentityDeletion,
+    SessionRevocation,
     User,
     UserCapability,
 )
@@ -46,19 +47,28 @@ def can_sign_in() -> sa.ColumnElement[bool]:
 
 
 async def _identity_state(
-    session: AsyncSession, provider: str, subject: str
+    session: AsyncSession, provider: str, subject: str, session_id: str | None
 ) -> tuple[str | None, bool]:
-    """Read both the owner and any tombstone, even for an unmapped subject."""
+    """Read the owner and any deletion or revocation, including before first login."""
     owner = (
         sa.select(Identity.user_id)
         .where(Identity.provider == provider, Identity.subject == subject)
         .scalar_subquery()
     )
-    deleted = sa.exists().where(
+    refused: sa.ColumnElement[bool] = sa.exists().where(
         IdentityDeletion.provider == provider, IdentityDeletion.subject == subject
     )
-    user_id, tombstone = (await session.execute(sa.select(owner, deleted))).one()
-    return user_id, tombstone
+    if session_id is not None:
+        refused = sa.or_(refused, _session_revoked(provider, session_id))
+    user_id, blocked = (await session.execute(sa.select(owner, refused))).one()
+    return user_id, blocked
+
+
+def _session_revoked(provider: str, session_id: str) -> sa.Exists:
+    return sa.exists().where(
+        SessionRevocation.provider == provider,
+        SessionRevocation.session_id == session_id,
+    )
 
 
 async def _create_identity(
@@ -266,19 +276,28 @@ class DatabasePrincipalRepository:
         self._workos_users = workos_users
 
     async def resolve(
-        self, provider: str, subject: str, *, email: str | None = None
+        self,
+        provider: str,
+        subject: str,
+        *,
+        email: str | None = None,
+        session_id: str | None = None,
     ) -> Principal | None:
         """Map the identity to its account, creating one on first sign-in."""
         principal = None
         async with self._sessions() as session, session.begin():
-            user_id, deleted = await _identity_state(session, provider, subject)
-            if deleted:
+            user_id, blocked = await _identity_state(
+                session, provider, subject, session_id
+            )
+            if blocked:
                 return None
             if user_id is None:
                 # First login commits before taking the owner's shared locks.
                 await identity_lock(session, f"{provider}\n{subject}")
-                user_id, deleted = await _identity_state(session, provider, subject)
-                if deleted:
+                user_id, blocked = await _identity_state(
+                    session, provider, subject, session_id
+                )
+                if blocked:
                     return None
                 user = (
                     await _create_identity(session, provider, subject, email)
@@ -381,16 +400,17 @@ class DatabasePrincipalRepository:
         return recovered
 
     async def principal_for_identity(
-        self, provider: str, subject: str
+        self, provider: str, subject: str, *, session_id: str | None = None
     ) -> Principal | None:
         """The account an existing identity maps to, with no first-sign-in branch, so
         a missing identity is refused and nothing is written."""
         async with self._sessions() as session, session.begin():
-            user_id = await session.scalar(
-                sa.select(Identity.user_id).where(
-                    Identity.provider == provider, Identity.subject == subject
-                )
+            owner = sa.select(Identity.user_id).where(
+                Identity.provider == provider, Identity.subject == subject
             )
+            if session_id is not None:
+                owner = owner.where(~_session_revoked(provider, session_id))
+            user_id = await session.scalar(owner)
             if user_id is None:
                 return None
             return await self.locked_principal(session, user_id)

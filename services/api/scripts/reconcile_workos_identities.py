@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Drain WorkOS deletions, then fill accounts missing email or names (one pass)."""
+"""Drain WorkOS identity events, then fill missing account profiles (one pass)."""
 
 import asyncio
 import logging
@@ -22,6 +22,7 @@ async def run() -> None:
             os.environ.get("WORKOS_API_KEY", ""),
         )
         print(f"Committed {result.deleted} WorkOS deletion events")
+        print(f"Processed {result.revoked} WorkOS session revocations")
         print(f"Filled {result.filled} account profiles from WorkOS")
     finally:
         await dispose_engine()

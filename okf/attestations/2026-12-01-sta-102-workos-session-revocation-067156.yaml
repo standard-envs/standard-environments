@@ -1,0 +1,35 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-102"
+  at: "2026-12-01T06:13:16.052057Z"
+  kind: reread
+  status: pass
+  method: "Read the edited revocation, credential lifetime and stream paragraphs against workos_webhook, identity_lifecycle, identity_sync, OidcIdentity and the live stream router. Checked the WorkOS events and session documentation, local workos cookie configuration and pinned AuthKit SDK cookie implementation. The rest of each note was outside this review."
+  details: "Recorded WorkOS session revocation ingestion and the shared JWT lookup."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-102"
+  at: "2026-12-01T06:13:16.052057Z"
+  kind: reread
+  status: pass
+  method: "Read the edited revocation, credential lifetime and stream paragraphs against workos_webhook, identity_lifecycle, identity_sync, OidcIdentity and the live stream router. Checked the WorkOS events and session documentation, local workos cookie configuration and pinned AuthKit SDK cookie implementation. The rest of each note was outside this review."
+  details: "Recorded WorkOS session revocation ingestion and the shared JWT lookup."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-102"
+  at: "2026-12-01T06:13:16.052057Z"
+  kind: reread
+  status: pass
+  method: "Read the edited revocation, credential lifetime and stream paragraphs against workos_webhook, identity_lifecycle, identity_sync, OidcIdentity and the live stream router. Checked the WorkOS events and session documentation, local workos cookie configuration and pinned AuthKit SDK cookie implementation. The rest of each note was outside this review."
+  details: "Recorded WorkOS session revocation ingestion and the shared JWT lookup."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "codex/sta-102"
+  at: "2026-12-01T06:13:16.052057Z"
+  kind: reread
+  status: pass
+  method: "Read the edited revocation, credential lifetime and stream paragraphs against workos_webhook, identity_lifecycle, identity_sync, OidcIdentity and the live stream router. Checked the WorkOS events and session documentation, local workos cookie configuration and pinned AuthKit SDK cookie implementation. The rest of each note was outside this review."
+  details: "Recorded WorkOS session revocation ingestion and the shared JWT lookup."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-102"
+  at: "2026-12-01T06:13:17.925457Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the in-app docs architecture for WorkOS, session revocation, principal and live events. Its relevant claims concern signed-in readers and proposal admission. Other sections were outside this read."
+  details: "Live-events dependency update concerns WorkOS session credential resolution."

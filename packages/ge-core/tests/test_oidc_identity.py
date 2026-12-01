@@ -76,9 +76,36 @@ async def test_valid_token_uses_client_scoped_keys_and_ge_permissions(signing_ke
     )
     assert principal.role is Role.CONTRIBUTOR
     repository.resolve.assert_awaited_once_with(
-        "oidc:https://api.workos.com/:client_test", "user_alice", email=None
+        "oidc:https://api.workos.com/:client_test",
+        "user_alice",
+        email=None,
+        session_id="session_1",
     )
     assert str(requests[0].url) == "https://api.workos.com/sso/jwks/client_test"
+
+
+async def test_a_committed_revocation_refuses_the_same_signed_session_next_request(
+    signing_key,
+):
+    identity, repository, _ = setup_identity(signing_key)
+    principal = repository.resolve.return_value
+    revoked = False
+
+    async def lookup(provider, subject, *, session_id=None, email=None):
+        if revoked and session_id == "session_1":
+            return None
+        return principal
+
+    repository.resolve.side_effect = lookup
+    repository.principal_for_identity.side_effect = lookup
+    headers = {"Authorization": f"Bearer {token(signing_key)}"}
+    assert await identity.authenticate(headers) == principal
+
+    revoked = True
+    assert await identity.authenticate(headers) is None
+    assert await identity.authenticate_for_stream(headers) is None
+    fresh = {"Authorization": f"Bearer {token(signing_key, sid='session_2')}"}
+    assert await identity.authenticate(fresh) == principal
 
 
 @pytest.mark.parametrize(
@@ -326,6 +353,7 @@ async def test_the_signed_email_claim_reaches_the_account_resolver(signing_key):
         "oidc:https://api.workos.com/:client_test",
         "user_alice",
         email="alice@example.com",
+        session_id="session_1",
     )
 
 
@@ -337,7 +365,10 @@ async def test_a_missing_or_unusable_email_claim_still_signs_in(signing_key, ema
     bearer = token(signing_key, **claims)
     assert await identity.authenticate({"Authorization": f"Bearer {bearer}"})
     repository.resolve.assert_awaited_once_with(
-        "oidc:https://api.workos.com/:client_test", "user_alice", email=None
+        "oidc:https://api.workos.com/:client_test",
+        "user_alice",
+        email=None,
+        session_id="session_1",
     )
 
 
@@ -364,7 +395,7 @@ async def test_stream_auth_distinguishes_temporary_jwks_failure(signing_key):
     assert await wrapped.authenticate_for_stream(headers) is not None
     assert len(requests) == 2
     repository.principal_for_identity.assert_awaited_once_with(
-        "oidc:https://api.workos.com/:client_test", "user_alice"
+        "oidc:https://api.workos.com/:client_test", "user_alice", session_id="session_1"
     )
     repository.resolve.assert_not_awaited()
     wrong_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
