@@ -9,14 +9,14 @@ import { connectTo, resetSync, sync } from "@/lib/zero-reads.test-support";
 import { fallbacks, visitFresh } from "@/test/beacons";
 
 import * as client from "./person-names-client";
-import { usePersonNames } from "./person-names-hooks";
+import { personNamesKeys, usePersonNames } from "./person-names-hooks";
 
-vi.mock("@/lib/identity", async () => (await import("@/lib/zero-reads.test-support")).identityModule);
-vi.mock("../../../services/zero/src/schema", async () => (await import("@/lib/zero-reads.test-support")).schemaModule);
-vi.mock("../../../services/zero/src/queries", async () => (await import("@/lib/zero-reads.test-support")).queriesModule);
-vi.mock("@rocicorp/zero", async () => (await import("@/lib/zero-reads.test-support")).zeroModule);
+vi.mock("@/lib/identity", /** The viewer is the fake replica's. */ async () => (await import("@/lib/zero-reads.test-support")).identityModule);
+vi.mock("../../../services/zero/src/schema", /** An empty schema. */ async () => (await import("@/lib/zero-reads.test-support")).schemaModule);
+vi.mock("../../../services/zero/src/queries", /** Queries that echo their arguments. */ async () => (await import("@/lib/zero-reads.test-support")).queriesModule);
+vi.mock("@rocicorp/zero", /** A client whose views a test feeds. */ async () => (await import("@/lib/zero-reads.test-support")).zeroModule);
 
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); resetSync(); });
+afterEach(/** Real timers and functions, and a fresh fake replica, for each test. */ () => { vi.useRealTimers(); vi.restoreAllMocks(); resetSync(); });
 
 /** A fresh query client around each hook render. */
 function wrapper({ children }: { children: ReactNode }) {
@@ -117,6 +117,18 @@ it("settles on the replica's complete empty answer, with no names request", asyn
   expect(result.current.isSuccess).toBe(true);
   expect(result.current.data).toEqual(new Map());
   expect(rest).not.toHaveBeenCalled();
+});
+
+/** A REST map cached for the set asked can be older than what the replica holds, so it waits out a pending replica answer unseen. */
+it("shows no cached REST names while the replica's answer is pending", async () => {
+  stubReplica();
+  const queries = new QueryClient();
+  queries.setQueryData(personNamesKeys.of(["a"]), named(["a", "Alice"]));
+  render(<QueryClientProvider client={queries}><ZeroReadProvider><Probe ids={["a"]} /></ZeroReadProvider></QueryClientProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  expect(screen.getByTestId("names").textContent).toBe("|false");
+  act(() => sync.listeners[0]([{ userId: "a", displayName: "Alicia", role: "contributor" }], "complete"));
+  expect(screen.getByTestId("names").textContent).toBe("Alicia|true");
 });
 
 /** Move the fake clock on inside React's act, so what a timer changes is rendered before the next step. */

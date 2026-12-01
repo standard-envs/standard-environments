@@ -396,8 +396,10 @@ member (`security-threat-model.md`).
 and holds the rows before, unsettled, while a different set of ids waits; those held rows run the
 deadline too (`heldExpires`), so a new set the replica leaves unanswered goes to REST. The hook keeps
 the names last shown, from either source, until the set asked is answered (held replica rows never
-replace them, and a replica answer drops every cached REST names map no reader has on, so none read
-before it comes back), and drops empty ids, which the query refuses. A saved name or a role change reaches an open page as its row replicates,
+replace them, a replica answer drops every cached REST names map no reader has on, and while the
+replica's answer is pending no cached REST map is shown; one a reader still had on at that answer
+stays under the app's 30-second query cache for a later REST read), and drops empty ids, which the
+query refuses. A saved name or a role change reaches an open page as its row replicates,
 with no request. The web calls
 `GET /identity/names` only where the first table above sends a read to REST (no replica mounted
 or coming, one that will not answer, one silent past `ZERO_WAIT_DEADLINE_MS`, or a revoked

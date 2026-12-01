@@ -39,7 +39,9 @@ export function usePersonNames(userIds: readonly string[]): PersonNames {
   const queries = useQueryClient();
   // A REST map no page is reading over REST can be older than this replica answer, whichever ids it was for, so it is dropped.
   useEffect(/** Drop the cached REST maps the replica has superseded. */ () => { if (live) queries.removeQueries({ queryKey: personNamesKeys.all, type: "inactive" }); }, [live, queries]);
-  const answered = synced ? live : query.data;
+  // Review finding (a REST map read beside a replica answer outlives it), left as is: only the REST path shows it, under the app's
+  // 30-second cache like any REST read. While the replica's answer is pending, no cached REST map shows: it may be the older one.
+  const answered = synced ? live : rows === ZERO_PENDING ? undefined : query.data;
   const [shown, setShown] = useState(answered);
   if (answered && answered !== shown) setShown(answered);
   return { data: answered ?? shown, isSuccess: synced ? !held : rows !== ZERO_PENDING && query.isSuccess };
