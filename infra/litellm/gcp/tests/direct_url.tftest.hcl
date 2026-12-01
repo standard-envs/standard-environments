@@ -47,6 +47,11 @@ run "gateway_direct_url_uses_socket_and_secret" {
   }
 
   assert {
+    condition     = google_secret_manager_secret_version.direct_database_url.secret == "projects/ge-security-test/secrets/ge-litellm-poc-direct-database-url"
+    error_message = "The direct URL version must belong to the secret read by the gateway."
+  }
+
+  assert {
     condition = (
       one([for env in google_cloud_run_v2_service.gateway.template[0].containers[0].env : env.value_source[0].secret_key_ref[0].secret if env.name == "DIRECT_URL"]) == google_secret_manager_secret.gateway["direct-database-url"].secret_id &&
       one([for env in google_cloud_run_v2_service.gateway.template[0].containers[0].env : env.value_source[0].secret_key_ref[0].secret if env.name == "DATABASE_URL"]) == google_secret_manager_secret.gateway["database-url"].secret_id &&
