@@ -49245,6 +49245,33 @@
               ],
               "title": "S"
             }
+          },
+          {
+            "in": "query",
+            "name": "retire",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Retire"
+            }
+          },
+          {
+            "in": "query",
+            "name": "drain",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Drain",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
