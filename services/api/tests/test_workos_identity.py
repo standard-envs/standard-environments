@@ -340,7 +340,7 @@ async def test_current_identity_does_not_expose_provider_secrets(client, api_app
         "/identity/current", headers={"X-Dev-User": "dev-contributor"}
     )
     assert response.status_code == 200
-    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["cache-control"] == "private, no-store"
     assert set(response.json()) == {
         "user_id",
         "role",

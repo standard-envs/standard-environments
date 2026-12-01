@@ -316,7 +316,7 @@ async def test_an_order_is_never_stored_by_a_cache_and_needs_no_body(
     )
 
     assert bare.status_code == 200, bare.text
-    assert bare.headers["cache-control"] == "no-store"
+    assert bare.headers["cache-control"] == "private, no-store"
     assert named.status_code == 200, named.text
 
 
