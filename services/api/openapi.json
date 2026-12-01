@@ -55334,7 +55334,7 @@
     },
     "/sync/token": {
       "post": {
-        "description": "Exchange a signed-in session for a five-minute replica-only token; the generation\nnamed is a lower bound on the permission list the token's queries will read, and the\nkey prefix lets the owner's page show a key's visible start without a REST read.",
+        "description": "Exchange a signed-in session for a five-minute replica token, the permission list\ngeneration it was minted under, and the key prefix the owner's page shows.",
         "operationId": "token",
         "responses": {
           "200": {
