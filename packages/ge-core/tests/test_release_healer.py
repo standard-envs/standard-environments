@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import json
 import sys
@@ -11,6 +12,7 @@ from typing import Any
 from unittest.mock import patch
 
 import yaml
+from test_deploy_workflow_script import _commit, _git, _repo
 
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURE = Path(__file__).parent / "fixtures" / "release_healer" / "runs-2026-10-19.json"
@@ -612,3 +614,89 @@ def test_a_failed_newest_release_attempt_leaves_nothing_live() -> None:
     assert healer.served_release(LIVE_1151, "failure") == ""
     assert healer.served_release(LIVE_1151, "in_progress") == ""
     assert healer.served_release("", "") == ""
+
+
+def test_a_live_tip_the_gateway_has_not_applied_is_dispatched_after_the_stall() -> None:
+    """An older merge's gateway job can replace a newer one
+    waiting in `gateway-apply`, so a live tip may still owe the gateway its apply."""
+    snap = dataclasses.replace(
+        _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED, live=HEALTHY),
+        gateway_owed=True,
+    )
+
+    decision = healer.chain_decision(snap, _at("2026-10-19T20:00:00Z"), _never)
+
+    assert decision.dispatch == healer.MIGRATE
+    assert decision.reason.startswith(f"the gateway has not applied {HEALTHY}")
+
+
+def test_a_failed_gateway_read_does_not_count_as_owing(tmp_path: Path, capsys) -> None:
+    """Counted as owing, one failed read re-released a live
+    tip once its Deploy was older than the stall, and used up that tip's one repair."""
+    script = tmp_path / "infra" / "main-vm" / "last-release.sh"
+    script.parent.mkdir(parents=True)
+    script.write_text("#!/usr/bin/env bash\nexit 1\n")
+    script.chmod(0o755)
+
+    assert healer.gateway_owes(healer.REPO, tmp_path, HEALTHY) is False
+    assert "gateway check failed" in capsys.readouterr().out
+
+
+def test_the_gateway_owes_a_fetched_tip_that_changes_it(tmp_path: Path) -> None:
+    """The successful read: a tip fetched from origin that changes infra/litellm/ since
+    the last gateway apply is owed, and one that changes only other code is not."""
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    since = _git(_repo(origin), "rev-parse", "HEAD")
+    checkout = tmp_path / "checkout"
+    _git(tmp_path, "clone", "-q", str(origin), str(checkout))
+    script = checkout / "infra" / "main-vm" / "last-release.sh"
+    script.parent.mkdir(parents=True)
+    script.write_text(
+        f'#!/usr/bin/env bash\n[ "$1" = gateway-sha ] && echo {since}\nexit 0\n'
+    )
+    script.chmod(0o755)
+    api = _commit(origin, "services/api/src/ge_api/main.py")
+    gateway = _commit(origin, "infra/litellm/config.yaml")
+
+    assert healer.gateway_owes(healer.REPO, checkout, gateway) is True
+    assert healer.gateway_owes(healer.REPO, checkout, api) is False
+
+
+def test_a_missing_release_script_does_not_end_the_tick(tmp_path: Path, capsys) -> None:
+    """A missing last-release.sh raised OSError past the
+    handler, killing the tick before its chain repair was decided."""
+    assert healer.gateway_owes(healer.REPO, tmp_path, HEALTHY) is False
+    assert "gateway check failed" in capsys.readouterr().out
+
+
+def test_a_tick_dispatches_migrate_for_a_live_tip_the_gateway_still_owes(
+    tmp_path: Path,
+) -> None:
+    """main() puts the tick's gateway read into the snapshot: with the apply owed, a
+    live tip past the stall gets its Migrate, which a dropped read would never send."""
+    snap = _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED)
+    read: list[str] = []
+    sent: list[str | None] = []
+
+    def owed(repo: str, checkout: Path, tip: str) -> bool:
+        """The gateway's last apply is older than the tip."""
+        read.append(tip)
+        return True
+
+    def send(repo: str, tip: str, workflow: str, *, rerun: int | None = None) -> bool:
+        """Record the dispatch and report it sent."""
+        sent.append(workflow)
+        return True
+
+    with (
+        patch.object(healer, "fetch", lambda repo: snap),
+        patch.object(healer, "live_release", lambda repo, checkout: HEALTHY),
+        patch.object(healer, "gateway_owes", owed),
+        patch.object(healer, "dispatch", send),
+        patch.object(healer, "landing_changed", lambda checkout: lambda s, h: False),
+    ):
+        assert healer.main(["--checkout", str(tmp_path)]) == 0
+
+    assert read == [HEALTHY]
+    assert sent == [healer.MIGRATE]

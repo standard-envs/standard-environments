@@ -536,6 +536,8 @@ jobs:
     needs: pending
     # A rollback re-releases images only; the gateway is applied only from merges.
     if: github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'
+    # An older merge's job can replace a newer one waiting here; the release healer then
+    # dispatches the tip's chain, since it counts the tip served only once this applies it.
     concurrency:
       group: gateway-apply
       cancel-in-progress: false
@@ -549,13 +551,13 @@ jobs:
       deployments: write
     env:
       COMMIT: ${{ needs.pending.outputs.commit }}
-      TF_ROOT: infra/litellm/gcp
       SERVICE: google_cloud_run_v2_service.gateway
       TF_IN_AUTOMATION: "true"
     steps:
+      # The helpers come from this revision, as the apply job's do; a delayed run for an
+      # older commit would otherwise run that commit's.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.pending.outputs.commit }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -571,14 +573,26 @@ jobs:
           uv run --no-project python scripts/deploy_decide.py gateway \
             --since "$since" --head "$COMMIT" --failed "$failed" >> "$GITHUB_OUTPUT"
 
-      # mise.toml states the Terraform pin once, as CI reads it.
+      # Terraform plans the commit's own gateway files, which reach only infra/litellm/.
+      - name: Take the commit's gateway inputs
+        if: steps.decide.outputs.gateway == 'true'
+        id: inputs
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/target"
+          git archive "$COMMIT" infra/litellm | tar -x -C "$RUNNER_TEMP/target"
+          echo "TF_ROOT=$RUNNER_TEMP/target/infra/litellm/gcp" >> "$GITHUB_ENV"
+
+      # mise.toml states the Terraform pin once; the merge's own pin, since its archived
+      # root requires that exact version.
       - name: Read the Terraform pin
         if: steps.decide.outputs.gateway == 'true'
         id: terraform-pin
-        run: >-
-          python3 -c 'import tomllib;
-          print("version=" + tomllib.load(open("mise.toml", "rb"))["tools"]["terraform"])'
-          >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          git show "$COMMIT:mise.toml" | python3 -c 'import sys, tomllib
+          print("version=" + tomllib.load(sys.stdin.buffer)["tools"]["terraform"])' \
+            >> "$GITHUB_OUTPUT"
 
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         if: steps.decide.outputs.gateway == 'true'
@@ -627,7 +641,7 @@ jobs:
           # The whole root's plan names, as warnings, every change Deploy leaves for a hand apply;
           # it only warns, so its own failure never blocks the admitted apply.
           if ! terraform -chdir="$TF_ROOT" plan -input=false -no-color \
-              -out="$RUNNER_TEMP/gateway-all.tfplan" >/dev/null \
+              -out="$RUNNER_TEMP/gateway-all.tfplan" \
             || ! terraform -chdir="$TF_ROOT" show -json "$RUNNER_TEMP/gateway-all.tfplan" \
               | uv run --no-project python scripts/gateway_plan_guard.py --service "$SERVICE" --pending; then
             echo "::warning::the whole-root plan failed, so changes left for a hand apply are not listed"

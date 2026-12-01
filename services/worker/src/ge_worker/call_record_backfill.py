@@ -85,7 +85,13 @@ async def _fill(session: AsyncSession, rows: list[dict[str, Any]]) -> int:
                 )
             ),
         )
-        .values({n: sa.func.coalesce(table.c[n], source.c[n]) for n in FILLABLE})
+        # A column NULL in every row of a batch reads as text in VALUES; cast it back.
+        .values(
+            {
+                n: sa.func.coalesce(table.c[n], sa.cast(source.c[n], table.c[n].type))
+                for n in FILLABLE
+            }
+        )
     )
     return cast(CursorResult[Any], result).rowcount or 0
 
@@ -99,8 +105,8 @@ _WINDOWS = (
     " THEN t.harbor_payload->'step_results' ELSE '[]'::jsonb END) AS s"
 )
 _BOUND = "CAST(win.w->>'{0}_at' AS timestamptz)"
-#: A job call with no trial gets the one trial of its job with an agent window holding
-#: the call's start; a start in no trial's window, or in two trials', stays NULL.
+#: A scanned job call with no trial gets the one trial of its job with an agent window
+#: holding its start; a start in no trial's window, or in two trials', stays NULL.
 _LINK_TRIALS = sa.text(
     "UPDATE gateway_call_records AS g SET trial_id = m.trial_id FROM ("
     " SELECT g2.object_name, min(CAST(t.trial_id AS text)) AS trial_id"
@@ -110,15 +116,16 @@ _LINK_TRIALS = sa.text(
     f" WHERE g2.started_at BETWEEN {_BOUND.format('started')}"
     f" AND {_BOUND.format('finished')}"
     " AND g2.trial_id IS NULL AND g2.key_kind = 'job'"
+    " AND g2.object_name = ANY(CAST(:names AS text[]))"
     " GROUP BY g2.object_name HAVING count(DISTINCT t.trial_id) = 1"
     ") AS m WHERE g.object_name = m.object_name AND g.trial_id IS NULL"
 )
 
 
-async def link_trials(session: AsyncSession) -> int:
-    """Name the trial of each job call whose key carried none (job keys are minted
-    per job), by the one agent window of its job that holds the call's start."""
-    result = await session.execute(_LINK_TRIALS)
+async def link_trials(session: AsyncSession, names: list[str]) -> int:
+    """Name the trial of each job call among *names* whose key carried none (job keys
+    are minted per job), by the one agent window of its job holding the call's start."""
+    result = await session.execute(_LINK_TRIALS, {"names": names})
     return cast(CursorResult[Any], result).rowcount or 0
 
 
@@ -128,6 +135,8 @@ async def backfill_call_records(
     fields_of: FieldsOf,
     *,
     apply: bool = False,
+    # Review finding declined (PR 3039, Code rule 12): it sizes each page and commit,
+    # and the walk still reads every row the old callback wrote, so it caps nothing.
     batch_size: int = 500,
 ) -> BackfillReport:
     """Walk rows the old callback wrote in object-name order, one commit per batch; a
@@ -146,10 +155,6 @@ async def backfill_call_records(
                 )
             )
         if not names:
-            async with sessions() as session:
-                report.trials_linked = await link_trials(session)
-                if apply:
-                    await session.commit()
             return report
         # The cursor, not the fills, moves the walk on, so a dry run reads no row twice.
         after = names[-1]
@@ -163,11 +168,17 @@ async def backfill_call_records(
                 report.unreadable += 1
             else:
                 rows.append(row)
-        if not rows:
-            continue
         async with sessions() as session:
-            report.filled += await _fill(session, rows)
-            await confirm_se_keys(session, rows)
+            if rows:
+                report.filled += await _fill(session, rows)
+                # The run time is not a call's time, so an undated row confirms no key.
+                dated = [row for row in rows if row["started_at"]]
+                await confirm_se_keys(session, dated)
+            # Linked in the batch's own session, so a dry run counts its own fills,
+            # and only rows this walk scanned.
+            # Review finding declined (follow-up r2): a filled row is not scanned again,
+            # so the platform-gateway note runs this after in-flight jobs' trials land.
+            report.trials_linked += await link_trials(session, names)
             if apply:
                 await session.commit()
 

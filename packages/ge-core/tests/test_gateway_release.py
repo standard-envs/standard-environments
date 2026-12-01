@@ -283,6 +283,186 @@ def test_with_no_gateway_apply_on_record_the_answer_is_empty(
     assert done.stdout == ""
 
 
+def test_a_failed_attempt_git_cannot_place_is_retried_with_the_head(repo: Path) -> None:
+    """An unknown commit read as "not an ancestor" skipped
+    the retry, and stopping on it instead failed every later Deploy on that record."""
+    mod = _load()
+    base = _git(repo, "rev-parse", "HEAD")
+    head = _commit(repo, "services/api/src/ge_api/main.py")
+
+    assert mod.gateway_decision(base, head, failed="f" * 40, cwd=repo) == (
+        True,
+        f"the newest gateway apply attempt, at {'f' * 40}, did not succeed",
+    )
+
+
+def test_an_unknown_failed_attempt_never_reapplies_a_head_older_than_the_last_success(
+    repo: Path,
+) -> None:
+    """A queued run for a merge older than the last successful apply would roll the
+    gateway back, even when the failed record names a commit git cannot place."""
+    mod = _load()
+    older = _commit(repo, "infra/litellm/config.yaml")
+    since = _commit(repo, "infra/litellm/gcp/main.tf")
+
+    apply, reason = mod.gateway_decision(since, older, failed="f" * 40, cwd=repo)
+    retried = mod.gateway_decision(since, since, failed="f" * 40, cwd=repo)
+
+    assert (apply, since in reason) == (False, True)
+    assert retried[0] is True
+
+
+def test_a_rewritten_away_failed_commit_still_in_the_checkout_is_retried(
+    repo: Path,
+) -> None:
+    """A reused checkout keeps a force-pushed-away commit's object, so finding it is not
+    placing it: off main, it orders nothing, and the head is retried."""
+    mod = _load()
+    base = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "-b", "rewritten")
+    failed = _commit(repo, "infra/litellm/config.yaml")
+    _git(repo, "checkout", "-q", "main")
+    head = _commit(repo, "services/api/src/ge_api/main.py")
+
+    assert mod.gateway_decision(base, head, failed=failed, cwd=repo) == (
+        True,
+        f"the newest gateway apply attempt, at {failed}, did not succeed",
+    )
+
+
+def test_a_signaled_ancestry_check_stops_the_decision(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A killed `git merge-base` returns a negative status, which read as "not an
+    ancestor" would order the commits wrongly and could skip a retry."""
+    mod = _load()
+    failed = _commit(repo, "infra/litellm/config.yaml")
+    head = _commit(repo, "services/api/src/ge_api/main.py")
+    run = subprocess.run
+
+    def killed(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        """Run git, but end every ancestry check as if a signal killed it."""
+        if "merge-base" in args:
+            return subprocess.CompletedProcess(args, -9)
+        return run(args, **kwargs)  # type: ignore[call-overload,no-any-return]
+
+    monkeypatch.setattr(mod.subprocess, "run", killed)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        mod.gateway_decision("", head, failed=failed, cwd=repo)
+
+
+def test_a_head_git_cannot_place_stops_the_decision(repo: Path) -> None:
+    """Only the failed record's commit may be unknown; an unknown head is an error."""
+    mod = _load()
+    failed = _commit(repo, "infra/litellm/config.yaml")
+
+    with pytest.raises(subprocess.CalledProcessError):
+        mod.gateway_decision("", "e" * 40, failed=failed, cwd=repo)
+
+
+def test_the_whole_root_plan_shows_its_own_failure(tmp_path: Path) -> None:
+    """The whole-root plan's own output and error reach the run's log beside its
+    warning, and the step still succeeds: a failed plan shows why, never blocks."""
+    plan = _workflow()["jobs"]["gateway"]["steps"]
+    run = next(s["run"] for s in plan if s.get("id") == "plan")
+    start = run.index("if ! terraform")
+    block = run[start : run.index("\nfi", start) + 3]
+    stub = tmp_path / "terraform"
+    stub.write_text(
+        "#!/bin/sh\necho 'Acquiring state lock.'\n"
+        "echo 'Error acquiring the state lock' >&2\nexit 1\n"
+    )
+    stub.chmod(0o755)
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    env |= {"TF_ROOT": str(tmp_path), "RUNNER_TEMP": str(tmp_path), "SERVICE": "s"}
+
+    done = subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", block],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    log = done.stdout + done.stderr
+    assert done.returncode == 0
+    assert "Acquiring state lock." in log
+    assert "Error acquiring the state lock" in log
+    assert "::warning::the whole-root plan failed" in log
+
+
+def test_the_gateway_job_runs_this_revisions_helpers_on_the_commits_inputs() -> None:
+    """A delayed run for a commit older than the gateway job
+    checked that commit out, and its tree lacked the helpers the job calls."""
+    job = _workflow()["jobs"]["gateway"]
+    steps = job["steps"]
+    checkout = steps[0]
+    inputs = next(s for s in steps if s.get("id") == "inputs")
+
+    assert "ref" not in checkout["with"]
+    assert "TF_ROOT" not in job["env"]
+    assert inputs["if"] == "steps.decide.outputs.gateway == 'true'"
+    assert steps.index(inputs) < next(
+        i for i, s in enumerate(steps) if s.get("id") == "plan"
+    )
+
+
+def test_the_inputs_step_plans_the_commits_own_gateway_tree(
+    repo: Path, tmp_path: Path
+) -> None:
+    """Run the step itself, so Terraform reads the merge's
+    infra/litellm/ files, not the checkout's, and nothing outside that tree."""
+    target = _commit(repo, "infra/litellm/gcp/main.tf", "services/api/app.py")
+    _commit(repo, "infra/litellm/gcp/main.tf", "infra/litellm/gcp/later.tf")
+    (repo / "infra/litellm/gcp/main.tf").write_text("working tree\n")
+    step = next(
+        s for s in _workflow()["jobs"]["gateway"]["steps"] if s.get("id") == "inputs"
+    )
+    temp, env_file = tmp_path / "runner", tmp_path / "github_env"
+    temp.mkdir()
+    env = {**os.environ, "COMMIT": target, "RUNNER_TEMP": str(temp)}
+
+    subprocess.run(
+        ["bash", "-c", step["run"]],
+        cwd=repo,
+        env={**env, "GITHUB_ENV": str(env_file)},
+        check=True,
+    )
+
+    root = Path(env_file.read_text().strip().removeprefix("TF_ROOT="))
+    assert root == temp / "target/infra/litellm/gcp"
+    assert sorted(p.name for p in root.iterdir()) == ["main.tf"]
+    assert (root / "main.tf").read_text() == "infra/litellm/gcp/main.tf\n"
+    assert not (temp / "target/services").exists()
+
+
+def test_the_terraform_pin_comes_from_the_merge_it_plans(
+    repo: Path, tmp_path: Path
+) -> None:
+    """A queued older merge read the workflow revision's
+    newer pin, and its archived root, pinned exactly, refused that Terraform."""
+    (repo / "mise.toml").write_text('[tools]\nterraform = "1.16.4"\n')
+    target = _commit(repo, "infra/litellm/gcp/versions.tf")
+    (repo / "mise.toml").write_text('[tools]\nterraform = "1.17.0"\n')
+    _commit(repo)
+    step = next(
+        s
+        for s in _workflow()["jobs"]["gateway"]["steps"]
+        if s.get("id") == "terraform-pin"
+    )
+    output = tmp_path / "github_output"
+
+    subprocess.run(
+        ["bash", "-c", step["run"]],
+        cwd=repo,
+        env={**os.environ, "COMMIT": target, "GITHUB_OUTPUT": str(output)},
+        check=True,
+    )
+
+    assert output.read_text() == "version=1.16.4\n"
+
+
 GATEWAY_TF = ROOT / "infra" / "litellm" / "gcp" / "main.tf"
 
 

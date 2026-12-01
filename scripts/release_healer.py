@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from deploy_decide import changed_since, should_deploy
+from deploy_decide import changed_since, gateway_decision, should_deploy
 
 REPO = "davidbzyk/general-environments"
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -50,6 +50,8 @@ class Snapshot:
     live: str = ""
     #: Workflows this healer already dispatched for the tip, from its own record.
     dispatched: frozenset[str] = field(default_factory=frozenset)
+    #: Whether Deploy's gateway job still owes the tip an apply (`gateway_decision`).
+    gateway_owed: bool = False
 
 
 @dataclass(frozen=True)
@@ -124,8 +126,8 @@ def _owner_ci(snap: Snapshot) -> tuple[Run | None, str]:
 def chain_decision(
     snap: Snapshot, now: datetime, owes: Callable[[str, str], bool]
 ) -> Decision:
-    """Repair the tip's chain once when, STALL after it stopped, the tip is not live;
-    `owes(live, tip)` says whether the tip carries anything deployable since `live`."""
+    """Repair the tip's chain once, STALL after it stopped, unless the tip is live and
+    no gateway apply is owed; `owes(live, tip)` says if anything deployable changed."""
     ci, why = _owner_ci(snap)
     if ci is None:
         return Decision(None, why)
@@ -137,11 +139,11 @@ def chain_decision(
     ]
     if moving:
         return Decision(None, f"run {moving[0]['id']} is still moving")
-    if snap.live == snap.tip:
+    if snap.live == snap.tip and not snap.gateway_owed:
         return Decision(None, f"{snap.tip} is live")
     # Review note (gitar, PR 1167): no ancestry check. The tip is main's newest commit
     # and a release needs a merged commit, so the live release never descends from it.
-    if snap.live and not owes(snap.live, snap.tip):
+    if snap.live and not snap.gateway_owed and not owes(snap.live, snap.tip):
         return Decision(
             None, f"nothing deployable changed since the live release {snap.live}"
         )
@@ -150,6 +152,8 @@ def chain_decision(
     build = _newest(
         run for run in snap.runs[BUILD] if str(run["display_title"]).endswith(snap.tip)
     )
+    # Review finding declined (follow-up r2): a live, gateway-owed tip always has its
+    # Build here, since the tip is main's newest commit and fetch() reads the newest 30.
     if build is None:
         stalled = f"no Build images run for {snap.tip}; re-running CI run {ci['id']}"
         return _repair(snap, now, _when(ci["updated_at"]), stalled, CI, int(ci["id"]))
@@ -197,9 +201,13 @@ def chain_decision(
             stalled = f"Deploy never started for {snap.tip}"
         else:
             since = max(since, _when(deploy["updated_at"]))
+            missing = (
+                f"the gateway has not applied {snap.tip}"
+                if snap.live == snap.tip
+                else f"{snap.tip} is not live"
+            )
             stalled = (
-                f"{snap.tip} is not live after Deploy run {deploy['id']} "
-                f"({deploy['conclusion']})"
+                f"{missing} after Deploy run {deploy['id']} ({deploy['conclusion']})"
             )
     if MIGRATE in snap.dispatched or any(
         run["event"] == "workflow_dispatch" for run in migrates
@@ -327,18 +335,36 @@ def served_release(sha: str, newest_state: str) -> str:
     return sha if newest_state in ("", "success") else ""
 
 
-def live_release(repo: str, checkout: Path) -> str:
-    """The release live on production, read by last-release.sh as Deploy reads it."""
+def last_release(repo: str, checkout: Path, mode: str) -> str:
+    """One last-release.sh answer, read as Deploy reads it."""
     script = checkout / "infra" / "main-vm" / "last-release.sh"
     env = {**os.environ, "GITHUB_REPOSITORY": repo}
+    return subprocess.run(
+        [str(script), mode], check=True, capture_output=True, text=True, env=env
+    ).stdout.strip()
 
-    def read(mode: str) -> str:
-        """One last-release.sh answer."""
-        return subprocess.run(
-            [str(script), mode], check=True, capture_output=True, text=True, env=env
-        ).stdout.strip()
 
-    return served_release(read("sha"), read("newest-state"))
+def live_release(repo: str, checkout: Path) -> str:
+    """The release live on production, read by last-release.sh as Deploy reads it."""
+    return served_release(
+        last_release(repo, checkout, "sha"),
+        last_release(repo, checkout, "newest-state"),
+    )
+
+
+def gateway_owes(repo: str, checkout: Path, tip: str) -> bool:
+    """Whether Deploy's gateway job would still apply the tip; a failed read counts as
+    not owing, so a blip never re-releases a live tip, and the next tick reads again."""
+    try:
+        since = last_release(repo, checkout, "gateway-sha")
+        failed = last_release(repo, checkout, "gateway-failed")
+        subprocess.run(
+            ["git", "-C", str(checkout), "fetch", "--quiet", "origin"], check=True
+        )
+        return gateway_decision(since, tip, failed=failed, cwd=checkout)[0]
+    except (subprocess.CalledProcessError, OSError) as exc:
+        print(f"release-healer: gateway check failed ({exc}); not owing", flush=True)
+        return False
 
 
 def fetch(repo: str) -> Snapshot:
@@ -414,6 +440,9 @@ def main(argv: list[str] | None = None) -> int:
         # in fetch() does, and the 5-minute timer runs the next one; nothing is sent.
         live=live_release(args.repo, args.checkout),
         dispatched=recorded(state, snap.tip),
+        # Review finding declined (follow-up r1, per-tick cost): fetch() above reads
+        # every chain run each tick, paused or not; two reads and a fetch match it.
+        gateway_owed=gateway_owes(args.repo, args.checkout, snap.tip),
     )
 
     def send(decision: Decision) -> bool:

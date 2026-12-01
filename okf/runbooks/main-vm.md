@@ -594,7 +594,12 @@ ended. The tip is served when the newest successful release (`last-release.sh sh
 tip, or when nothing deployable changed since it (`deploy_decide.should_deploy`, Deploy's
 own test). While the newest release attempt has not succeeded (`last-release.sh
 newest-state`), nothing counts as served, since that attempt may have moved the VM and
-Deploy re-releases with `--retry` too. Otherwise, 20 minutes after the chain stopped, it sends one repair as the owner
+Deploy re-releases with `--retry` too. A tip is also not served while Deploy's gateway job still owes it an apply
+(`deploy_decide.gateway_decision` over `last-release.sh gateway-sha` and `gateway-failed`):
+an older merge's gateway job can replace a newer one waiting in `gateway-apply`, and the
+Deploy a Migrate dispatch starts applies the tip. A failed read counts as not owing, so a blip never re-releases a live tip; the next
+tick reads it again.
+Otherwise, 20 minutes after the chain stopped, it sends one repair as the owner
 through beast's `gh` login, chosen by where the chain stopped:
 
 | Where the tip's chain stopped | Repair |
