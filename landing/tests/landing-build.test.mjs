@@ -548,6 +548,25 @@ test("the 404 page names no canonical URL and asks not to be indexed", () => {
   assert.match(html, /<meta name="robots" content="noindex"/);
 });
 
+/** Checks the built robots.txt allows every crawler to read every page and names the sitemap at the site's own origin. */
+test("robots.txt allows every crawler and names the sitemap at the site origin", () => {
+  const lines = (readBuilt(site.out, "robots.txt") ?? "").split("\n");
+  assert.ok(lines.includes("User-agent: *"), "robots.txt does not address every crawler");
+  assert.ok(lines.includes("Allow: /"), "robots.txt does not allow the whole site");
+  assert.ok(!lines.some((line) => line.startsWith("Disallow:")), "robots.txt blocks a path");
+  assert.ok(lines.includes(`Sitemap: ${workerVars().SITE_ORIGIN}/sitemap.xml`), "robots.txt names no sitemap at the site origin");
+});
+
+/** Checks every `Sitemap:` line in robots.txt points at a built file, and `/sitemap.xml` is the index that lists `sitemap-0.xml`. */
+test("the sitemap robots.txt names is built, and is the index of the page sitemap", () => {
+  const named = (readBuilt(site.out, "robots.txt") ?? "").split("\n").filter((line) => line.startsWith("Sitemap: "));
+  assert.ok(named.length > 0, "robots.txt names no sitemap");
+  for (const line of named) assert.ok(readBuilt(site.out, new URL(line.slice(9)).pathname.slice(1)), `${line} points at nothing that was built`);
+  assert.equal(readBuilt(site.out, "sitemap.xml"), readBuilt(site.out, "sitemap-index.xml"), "sitemap.xml is not the built sitemap index");
+  assert.match(readBuilt(site.out, "sitemap.xml"), /<loc>[^<]*\/sitemap-0\.xml<\/loc>/, "the index lists no page sitemap");
+  assert.match(readBuilt(site.out, "sitemap-0.xml"), /<loc>[^<]*\/terms\/<\/loc>/, "the page sitemap omits a public page");
+});
+
 test("the share image, favicon and landscape ship with the site", () => {
   for (const path of ["assets/og-image.png", "favicon.svg", "assets/evaluation-landscape.webp"]) {
     assert.ok(readBuilt(site.out, path) !== null, `${path} missing`);

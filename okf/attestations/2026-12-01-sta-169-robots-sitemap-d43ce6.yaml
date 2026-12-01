@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-169-robots-sitemap"
+  at: "2026-12-01T21:48:17.041886Z"
+  kind: reread
+  status: pass
+  method: "Read the landing site paragraph of main-vm.md (the robots.txt and sitemap sentence) against landing/src/pages/robots.txt.ts, the sitemapAlias hook in landing/astro.config.mjs, run_worker_first in landing/wrangler.jsonc and the two new tests in landing/tests/landing-build.test.mjs. Did not re-read the rest of the note."
+  details: "Added the sentence that /robots.txt names /sitemap.xml, a copy of the built sitemap index that lists sitemap-0.xml (blog drafts left out of that file), and that both are static files the Worker does not run for."

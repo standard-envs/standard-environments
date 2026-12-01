@@ -36,6 +36,15 @@ after the counts. A part that is not a whole `PublicCard` is left out. With no k
 benchmark or a malformed value the Worker serves the page as built, and a `?listing=` results
 page is always served as built.
 
+## robots.txt and sitemap
+
+`src/pages/robots.txt.ts` builds `/robots.txt`: every crawler may read every page, and a
+`Sitemap:` line names `/sitemap.xml` at the site origin. The sitemap integration writes
+`sitemap-index.xml` and `sitemap-0.xml` (blog drafts left out), and a build hook in
+`astro.config.mjs` copies the index to `sitemap.xml`. `robots.txt` and `sitemap.xml` are
+static files in `dist/`, and neither is in `run_worker_first`, the list of paths the Worker
+runs first for, so the Worker does not run for them.
+
 ## Preview
 
 From `landing/`: `corepack pnpm install --frozen-lockfile`, then `corepack pnpm dev`
