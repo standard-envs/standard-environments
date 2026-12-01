@@ -1175,6 +1175,21 @@ it("gives REST the read when a stored row will not parse", () => {
   expect(fromStoredSummary({ group_id: GROUP_ID }, 0)).toBeNull();
 });
 
+/** Pre-v7 Zero summaries carry skill_overlay; the client strips it fail-closed until detail loads. */
+it("fails closed on legacy skill_overlay inside a Zero stored summary", () => {
+  const stored = fromStoredSummary({
+    ...storedSummary(),
+    skill_overlay: {
+      overlay_id: "00000000-0000-4000-8000-000000000099",
+      label: "secret prompt",
+      folders: ["review"],
+      manifest_digest: "sha256:" + "a".repeat(64),
+    },
+  }, 0);
+
+  expect(stored?.skillOverlay).toBeNull();
+});
+
 /** A stored summary without trial_data_visible reads as withheld: no counts, cost or errors. */
 it("fails closed on stored trial values without the shared privacy marker", () => {
   const summary: Record<string, unknown> = {

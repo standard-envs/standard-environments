@@ -1,0 +1,32 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-110-board-parts-cleanup"
+  at: "2026-12-01T05:03:17.227533Z"
+  kind: reread
+  status: pass
+  method: "Searched the whole note for GRADER_PREFIXES, CRITERIA_ROWS, criteria_passed/scored/pass, criterion_pass_fraction, criterion_all_pass, judge:, Rubric, ONLY_JUDGE, SPANS' grader rule, the task_corr part and the stats-part skip, and read each passage found against metric_registry.py, analyze_queries.py, analyze_stats.py, analyze_cells.py, analyze_parts.py, analyze-board.ts and board-model.ts. Passages naming none of them were not re-read."
+  details: "STA-110 follow-up (code only): the grader-key rule covers only reward:<dimension>; no judge criterion, criteria count or Rubric row is computed or stored; rows stored before then stay until the STA-110 migration PR deletes them."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-110-board-parts-cleanup"
+  at: "2026-12-01T05:03:18.336597Z"
+  kind: reread
+  status: pass
+  method: "Read the trial_metric_values passage (the list of projected keys) against score_projection._metric_values and metric_registry.extract_metrics; searched the rest of the note for criteria_, criterion_pass and judge: and found no other passage naming them."
+  details: "STA-110 follow-up: trial_metric_values no longer lists the criterion pass fraction or the criteria_* keys."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/sta-110-board-parts-cleanup"
+  at: "2026-12-01T05:03:19.481608Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-outcome-classification.md changed. Searched the body for criteria_, criterion_pass, criterion_all, judge:, Rubric, GRADER_PREFIXES, CRITERIA_ROWS, metric_row, REWARD_PREFIX and trial_metric_values; no hit. The note was not otherwise read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-110-board-parts-cleanup"
+  at: "2026-12-01T05:34:47.521319Z"
+  kind: reread
+  status: pass
+  method: "After Gitar's #3071 finding, searched the note for BASE's stored-key rule (projector inputs, retried_attempts, agent_failure, the STA-110 stale-row sentence) and read both passages against analyze_queries.RAW, _filled and metric_registry.STORED_METRICS. Passages naming neither were not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-110-board-parts-cleanup"
+  at: "2026-12-01T05:55:15.695671Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, one of its sources, changed. Searched the body for criteri, judge, rubric, grader, reward:, metric_key, trial_metric_values, STORED_METRICS and cells; the hits name only a campaign's locked judge and its tiles, none of the grader keys, judge cells, Rubric rows or BASE stored-key rule this PR changes. The note was not otherwise read."

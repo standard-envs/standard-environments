@@ -139,6 +139,9 @@ rk.sheet_cell_matches(
 
 - `path` arguments accept a glob (`report_*.xlsx`). Several matches resolve to
   the lexicographically first, so grading stays deterministic.
+- The agent's output must be a regular file inside the workspace. A symbolic
+  link, a path out of the workspace, a `tests/reference` path or a directory
+  scores 0.0. Reference and schema paths your rubric names still resolve.
 - Sheet-qualified cell references (`Sheet1!A1`) are rejected. Pass `sheet=`
   instead, so a rubric cannot disagree with itself about which sheet it grades.
 - Excel values are read with `data_only=True`, so a formula cell yields its

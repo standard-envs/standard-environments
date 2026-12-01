@@ -1,0 +1,28 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "deepseek/sta-88-main-vm-startup"
+  at: "2026-12-01T06:55:26.706081Z"
+  kind: reread
+  status: pass
+  method: "Read the startup.sh and ge-web-egress.service rows against install_docker_key and the inline web-egress ruleset in infra/main-vm/startup.sh, and test_main_vm_compose.py's fragment and address tests; the rest of the note was not re-read."
+  details: "Records the Docker key checksum pin and the IPv6 metadata reject."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "deepseek/sta-88-main-vm-startup"
+  at: "2026-12-01T06:55:28.449168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched decisions, alternatives and consequences for Docker key fetching and container metadata egress; the hosting decision, tunnel and release bucket are unchanged, so the new startup checks change no decision. The rest was not read."
+  details: "Named only through its startup.sh source."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "deepseek/sta-88-main-vm-startup"
+  at: "2026-12-01T06:55:30.207965Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for startup.sh, cloudflared, Docker and CA references; only the cloudflared version row cites startup.sh and it is unchanged. The rest was not read."
+  details: "Named only through its startup.sh source."
+- note: "okf/runbooks/main-vm.md"
+  by: "deepseek/sta-88-main-vm-startup"
+  at: "2026-12-01T07:02:32.156554Z"
+  kind: reread
+  status: pass
+  method: "Read the updated startup.sh and ge-web-egress.service rows plus the re-pin sentence against install_docker_key, the committed Docker release key fixture, and the inline ruleset; the rest of the note was not re-read."
+  details: "Adds the re-pin recovery command and says the IPv6 rule is preventive on today's IPv4-only interface."

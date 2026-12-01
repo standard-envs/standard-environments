@@ -18,10 +18,16 @@ from __future__ import annotations
 
 import csv
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+
+from ._evidence import artifact_refusal
+
+#: Finds a criterion's file in the workspace: the agent's output or a rubric reference.
+Resolver = Callable[[Path, str], Path]
 
 EXCEL_SUFFIXES = frozenset({".xlsx", ".xlsm", ".xls"})
 SUPPORTED_SUFFIXES = frozenset({".csv", ".tsv", *EXCEL_SUFFIXES})
@@ -40,6 +46,13 @@ class MissingArtifact(SheetError):
     the agent simply did not produce the file. See
     :func:`ge_criteria._missing.missing_artifact_fails` for why that
     distinction is load-bearing.
+    """
+
+
+class RefusedArtifact(MissingArtifact):
+    """The agent's file is a link, escapes the workspace or is not a file.
+
+    It is a ``MissingArtifact``, so the criterion scores 0.0 instead of erroring.
     """
 
 
@@ -140,13 +153,10 @@ def parse_range(ref: str) -> list[Cell]:
     ]
 
 
-def resolve(workspace: Path, path: str) -> Path:
-    """Resolve *path* inside *workspace*, accepting a glob for the last segment.
+def resolve_reference(workspace: Path, path: str) -> Path:
+    """Find *path* in *workspace*; a glob takes its lexicographically first match.
 
-    Agent output filenames are often only known by shape (``report_*.xlsx``),
-    which is the "artifact selection" the legacy suite handled with a
-    ``file_pattern`` field. A glob that matches several files resolves to the
-    lexicographically first, so grading stays deterministic.
+    Rubric references use it as is; agent output goes through ``resolve_artifact``.
     """
     candidate = workspace / path
     if candidate.exists():
@@ -158,6 +168,17 @@ def resolve(workspace: Path, path: str) -> Path:
     return matches[0]
 
 
+def resolve_artifact(workspace: Path, path: str) -> Path:
+    """Resolve the agent's output *path*, refusing links, escapes and non-files."""
+    # A glob lands on its first match and a link there fails the criterion: skipping
+    # it would pick a different file than the rubric's path names.
+    target = resolve_reference(workspace, path)
+    reason = artifact_refusal(target, workspace)
+    if reason is not None:
+        raise RefusedArtifact(f"agent artifact {path!r} refused: {reason}")
+    return target
+
+
 def load_grid(workspace: Path, path: str, sheet: str | None = None) -> Grid:
     """Load a CSV/TSV/Excel file as a :class:`Grid` of computed values.
 
@@ -165,7 +186,7 @@ def load_grid(workspace: Path, path: str, sheet: str | None = None) -> Grid:
     cached result. Checking the formula text itself is what
     :func:`load_workbook` and the formatting criteria are for.
     """
-    target = resolve(workspace, path)
+    target = resolve_artifact(workspace, path)
     suffix = target.suffix.lower()
 
     if suffix not in SUPPORTED_SUFFIXES:
@@ -231,7 +252,7 @@ def load_workbook_styled(workspace: Path, path: str, sheet: str | None = None):
     """
     from openpyxl import load_workbook
 
-    target = resolve(workspace, path)
+    target = resolve_artifact(workspace, path)
     if target.suffix.lower() not in EXCEL_SUFFIXES:
         raise SheetError(
             f"formatting checks require an Excel file, got {target.suffix!r}"

@@ -565,10 +565,10 @@ def auth(
         _push.check_url(login.url)
         with _push.client() as http:
             user = _push.whoami(login, http)
+        path = _push.save_login(login)
     except (_push.PushRefused, httpx.HTTPError) as exc:
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from exc
-    path = _push.save_login(login)
     typer.echo(f"Signed in as {user}; saved to {path}")
 
 

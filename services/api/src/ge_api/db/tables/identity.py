@@ -95,6 +95,33 @@ class User(Base):
     created_at: Mapped[datetime] = created_at()
 
 
+class AccountProfileRow(Base):
+    """One account's owner-only profile row and call-record switch for the replica.
+
+    The database writes it from `users` in the writing transaction, so the page and
+    the account row never disagree; no email, hash or token is copied here.
+    """
+
+    __tablename__ = "account_profile_rows"
+
+    user_id: Mapped[str] = mapped_column(
+        sa.Text,
+        sa.ForeignKey("users.user_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    first_name: Mapped[str | None] = mapped_column(sa.Text)
+    last_name: Mapped[str | None] = mapped_column(sa.Text)
+    github_username: Mapped[str | None] = mapped_column(sa.Text)
+    linkedin_url: Mapped[str | None] = mapped_column(sa.Text)
+    website_url: Mapped[str | None] = mapped_column(sa.Text)
+    profile_complete: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
+    )
+    record_gateway_calls: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.true()
+    )
+
+
 class UserCapability(Base):
     """One capability grant.
 

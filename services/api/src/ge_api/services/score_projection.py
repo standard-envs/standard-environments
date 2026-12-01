@@ -28,7 +28,6 @@ from ge_api.db.tables import (
     ScoreRefreshQueue,
     Task,
     Trial,
-    TrialCriterionResult,
     TrialGrade,
     TrialMetricProjection,
     TrialMetricValue,
@@ -51,7 +50,6 @@ from ge_api.services.lock_order import (
     reach,
 )
 from ge_api.services.metric_registry import (
-    CriterionInput,
     RewardInput,
     TrialMetricInput,
     extract_metrics,
@@ -460,28 +458,6 @@ async def _metric_values(
     """Every registry metric each trial has a value for, from its own stored facts;
     trace projections stream through one at a time so a family never sits in memory."""
     ids = uuid_array(t.trial_id for t in trials)
-    criteria: dict[UUID, list[CriterionInput]] = {}
-    for row in await session.execute(
-        sa.select(
-            TrialCriterionResult.trial_id,
-            TrialCriterionResult.criterion_id,
-            TrialCriterionResult.dimension,
-            TrialCriterionResult.score,
-            TrialCriterionResult.passed,
-            TrialCriterionResult.status,
-            TrialCriterionResult.error,
-        ).where(TrialCriterionResult.trial_id == sa.any_(ids))
-    ):
-        criteria.setdefault(row.trial_id, []).append(
-            CriterionInput(
-                row.criterion_id,
-                row.dimension,
-                row.score,
-                row.passed,
-                row.status,
-                row.error,
-            )
-        )
     job_trials = {
         row.job_id: row.n
         for row in await session.execute(
@@ -511,7 +487,6 @@ async def _metric_values(
                 RewardInput(r.dimension, r.value, r.status)
                 for r in rewards[trial.trial_id]
             ],
-            criteria=criteria.get(trial.trial_id, ()),
             trace=trace,
         )
         for key, measured in extract_metrics(source).items():

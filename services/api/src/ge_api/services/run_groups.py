@@ -200,14 +200,19 @@ class RunGroupNotFound(RuntimeError):
     """A run group or publication the caller cannot see."""
 
 
+def group_viewer_owns(group: RunGroup, principal: Principal | None) -> bool:
+    """Whether *principal* submitted *group*, or is an admin on a shared one."""
+    return principal is not None and (
+        group.submitted_by == principal.user_id
+        or (principal.is_admin and not group.owner_only)
+    )
+
+
 def can_read_run_group(
     group: RunGroup | None, principal: Principal
 ) -> TypeIs[RunGroup]:
     """A run group exists and its submitter, or an admin, is asking."""
-    return group is not None and (
-        group.submitted_by == principal.user_id
-        or (principal.is_admin and not group.owner_only)
-    )
+    return group is not None and group_viewer_owns(group, principal)
 
 
 async def can_see_run_group(
@@ -2077,6 +2082,65 @@ async def fail_fast_queued_run_group_siblings(
     )
 
 
+def _target_representative_job_subquery(group_ids: tuple[UUID, ...]) -> sa.Subquery:
+    """One initial job id per `(group_id, target_ordinal)` so retry children never
+    mask another target's launch configuration."""
+    return (
+        sa.select(
+            RunGroupAttemptSlot.group_id,
+            RunGroupAttemptSlot.target_ordinal,
+            sa.func.min(sa.cast(RunGroupAttemptInitialJob.job_id, sa.Text))
+            .cast(sa.Uuid)
+            .label("job_id"),
+        )
+        .join(
+            RunGroupAttemptInitialJob,
+            RunGroupAttemptInitialJob.slot_id == RunGroupAttemptSlot.slot_id,
+        )
+        .where(RunGroupAttemptSlot.group_id.in_(group_ids))
+        .group_by(RunGroupAttemptSlot.group_id, RunGroupAttemptSlot.target_ordinal)
+        .subquery()
+    )
+
+
+def _skill_overlays_query(
+    group_ids: tuple[UUID, ...],
+) -> sa.Select[tuple[UUID, dict[str, Any] | None]]:
+    """Select each group's target launch configs ordered by `(group_id, ordinal)`."""
+    initial_job = _target_representative_job_subquery(group_ids)
+    return (
+        sa.select(RunGroupTarget.group_id, JobSubmission.harbor_job_config)
+        .outerjoin(
+            initial_job,
+            sa.and_(
+                initial_job.c.group_id == RunGroupTarget.group_id,
+                initial_job.c.target_ordinal == RunGroupTarget.ordinal,
+            ),
+        )
+        .outerjoin(JobSubmission, JobSubmission.job_id == initial_job.c.job_id)
+        .where(RunGroupTarget.group_id.in_(group_ids))
+        .order_by(RunGroupTarget.group_id, RunGroupTarget.ordinal)
+    )
+
+
+async def group_skill_overlays(
+    session: AsyncSession, group_ids: tuple[UUID, ...]
+) -> dict[UUID, RunSkillOverlayRead]:
+    """The frozen skill overlay of each group's lowest-ordinal target, if any."""
+    if not group_ids:
+        return {}
+    rows = (await session.execute(_skill_overlays_query(group_ids))).all()
+    overlays: dict[UUID, RunSkillOverlayRead] = {}
+    seen: set[UUID] = set()
+    for group_id, config in rows:
+        if group_id in seen:
+            continue
+        seen.add(group_id)
+        if (overlay := skill_overlay_read(config or {})) is not None:
+            overlays[group_id] = overlay
+    return overlays
+
+
 async def _run_group_reads(
     session: AsyncSession,
     groups: tuple[RunGroup, ...],
@@ -2209,22 +2273,7 @@ async def _calculated_reads(
     )
     # 430: each target reads an initial child job of its own slots -- a retry
     # child carries one target, so a group-wide pick misreads the rest.
-    target_representative_job = (
-        sa.select(
-            RunGroupAttemptSlot.group_id,
-            RunGroupAttemptSlot.target_ordinal,
-            sa.func.min(sa.cast(RunGroupAttemptInitialJob.job_id, sa.Text))
-            .cast(sa.Uuid)
-            .label("job_id"),
-        )
-        .join(
-            RunGroupAttemptInitialJob,
-            RunGroupAttemptInitialJob.slot_id == RunGroupAttemptSlot.slot_id,
-        )
-        .where(RunGroupAttemptSlot.group_id.in_(group_ids))
-        .group_by(RunGroupAttemptSlot.group_id, RunGroupAttemptSlot.target_ordinal)
-        .subquery()
-    )
+    target_representative_job = _target_representative_job_subquery(group_ids)
     target_rows = (
         await session.execute(
             sa.select(
@@ -2833,7 +2882,11 @@ async def _calculated_reads(
             ),
             root_error_trial_id=root_error_trials.get(group.group_id),
             targets=targets_by_group[group.group_id],
-            skill_overlay=overlay_by_group.get(group.group_id),
+            skill_overlay=(
+                overlay_by_group.get(group.group_id)
+                if group_viewer_owns(group, principal)
+                else None
+            ),
             children=[child.read for child in by_group[group.group_id]],
             progress=_progress(
                 [child.read for child in by_group[group.group_id]],

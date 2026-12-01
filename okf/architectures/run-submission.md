@@ -2136,7 +2136,11 @@ producer's event loop, and cancellation still waits for the store thread to fini
 With neither setting set, it reads `~/.config/se/auth.json`, else the older `ge auth`'s
 `~/.config/ge/auth.json`, so nobody signs in again, and `se auth` writes the first. A set
 `SE_CONFIG_HOME`, or `GE_CONFIG_HOME` when only it is set, is the one folder both read and
-write, with no fallback (`ge_cli/_push.py`, `_config_homes`).
+write, with no fallback (`ge_cli/_push.py`, `_config_homes`). `se auth` opens the login file
+with `O_NOFOLLOW`, so a symlink there is refused and the file it points at is left
+untouched. Before STA-85 (2026-12-01), it truncated the link's target and wrote the key there.
+<!-- Review finding declined (PR 3090 r1): dated notes are this bundle's convention on main;
+the "timeless language" line is a plugin checklist, not a repo rule. -->
 `se push` uploads through an upload session instead of `POST /bundles`, so no task byte
 crosses the web tier; a task whose file list is over the bridge's 1 MiB cap on that list
 (several thousand files) still goes as one packed `POST /bundles`. `POST /uploads` takes the task's file list (path, sha256, size,
@@ -3399,27 +3403,29 @@ credentials. Both set `job_submissions.log_redaction_by_pattern` (revision
 `184c1d2e3f40`), committed before runner submission. A reader of such a run scrubs with the vault's current
 material, the submitter's live secrets and token patterns: a released gateway key
 or a missing blob is skipped rather than refused, and an OAuth run is not withheld.
-A run whose bound credential has since been revoked is withheld: revoking deletes
-the blob, so a key with no recognised shape could not be masked by value.
+Since 2026-12-01 (STA-115), revoking, expiring, or deleting a bound credential or
+launch capture never withholds a finished run's logs, transcripts, grading details,
+files, live previews, or trial records: `credential_scrubber`, `build_run_scrubber`,
+and the worker's live-preview/provenance scrubbers skip missing or uncertified
+credentials and captures and continue masking with remaining live vault keys plus
+shape patterns (text from an opaque removed key without a known prefix is no longer
+masked by exact value; only a genuine vault or database outage still fails closed
+with 503 or retries).
 Since 2026-11-15 a trial's files are served under the same exact scrubber, on every lane
 (`resolve_trial_artifacts(secrets=...)`): file and trace listings, trace previews and
 downloads, outputs, grading details, the run folder's files and archive, and Task QA's
 file reads; a name the scrubber would change is left out of every listing (files, traces,
 outputs, archive members, grading reports) and the archive, and is refused (404) when asked for by name.
 Before, they were masked by token patterns only, so a key with no known prefix was served
-as written. When that scrubber cannot be built (the cases above that withhold a log) those
-routes answer 503 rather than serve pattern-only text. Trial records are copied under it
+as written. When a genuine vault or database outage stops that scrubber from being built, those
+routes answer 503 rather than serve unmasked text. Trial records are copied under it
 too, and `file_scrub.SCRUB_VERSION` 2 marked the older pattern-only copies stale (3 since
 2026-11-21, for copies whose forced 16 MiB cut could split a shape match); a copy whose
 scrubber an outage stops (the vault or database unreachable) keeps its incomplete record, so
-the next refresh retries it. A copy the run's stored rows refuse (a revoked or erased key, a
-revoked or uncertified capture, more than 128 captures or 16 MiB of them for one job, a
-binding that no longer holds, a blob gone from the vault) is marked
-`trial_records.refused` instead (`build_run_scrubber` raises `ScrubberRefused`): the save
-answers `withheld`, the older copy's rows stay, no reader uses either, and the refresh and
-`trial-records-backfill` skip the trial until a regrade or a new version moves it. Until
-2026-11-20 both cases kept the same record, and every worker start retried 4,950 refused
-copies, each reading the vault. A
+the next refresh retries it. Since 2026-12-01 (STA-115), `save_trial_records` no longer
+marks rows `trial_records.refused` on missing or revoked credentials, and
+`trials_missing_records` treats only `complete=true` rows as current so previously
+`refused` rows re-record through the existing refresh and `trial-records-backfill` paths. A
 streamed window is never cut inside a registered key, the cut forced at the 16 MiB buffer
 limit included (`Scrubber.straddle`). Since 2026-11-21 that forced cut also moves back
 before any unregistered shape match (a JWT, a provider key, a `bearer` value, a private-key
@@ -3456,7 +3462,7 @@ waits for the key's end instead of being cut at the 16 MiB limit. A saved key th
 JSON object or array, standing as a value inside a JSON file, is replaced by a JSON string
 (`_mask_json_text`), so a grading report or trajectory that embeds it still parses. On Local Docker and GCP Batch, an individual trajectory JSON download stream preserves the ATIF envelope, recognized tool-definition and per-call record containers, recognized JSON Schema containers under either function-tool parameters field, tool-result structures and per-step metrics after the document exceeds the longest registered composite credential length. Nested credentials in those records and schemas remain masked. Draft 7 dependency property-name arrays keep their list shape; non-boolean scalar values where schema maps require schemas are masked. An unrecognized schema keyword before overflow makes the schema fail closed as a whole; a scalar extension value first seen after overflow is masked in place. Other in-span containers stream unless they match a saved login; buffered objects with repeated keys and over-bound non-structural candidates are replaced whole with `[redacted:credential]`, with their remaining contents discarded. After an ATIF structural container exceeds the span, repeated values are replaced while distinct keys’ canonical JSON spellings alone still fit within the span; once those spellings rule out a saved-login match, the remaining object streams with ordinary scalar and nested-credential scrubbing. A container within the hold span whose canonical value equals a saved login is likewise masked whole as the parsed routes mask it (`_composite_events`). The matcher parses each event once, counts every open container's canonical length as it streams, and canonicalises only a container whose length equals a saved login's. It indexes buffered ranges from each candidate's opening event and removes nested matches from the suffix, so a wide array does not revisit earlier siblings; string lengths are counted without building canonical text. For a grading-only regrade, on every lane, `run_scrubber` joins the
 scrubber of its source agent run (`source_agent_job_id`), whose files it serves, and
-withholds as above when either run's cannot be built. `run_scrubber` lives in
+fails closed only when a vault or database outage stops either scrubber from being built. `run_scrubber` lives in
 `job_logs.py`, beside `credential_scrubber`. The
 projected transcript masks itself; a plugin's staged run files stay pattern-masked (PR 827).
 The rest of this section describes runs launched before then, whose copies stay
@@ -3736,7 +3742,7 @@ The same retries, and run-group operator retries, ask `lane_refusal` about the l
 
 `run_group_summaries` (`db/tables/run_groups.py` `RunGroupSummary`, revision `e7a2c4b8d15f`)
 holds one row per group: `summary` (what a list row shows, with the two facts a collapsed row
-derives from `children`), `detail` (`children` and `harbor_aggregates`, up to 170 KB), a
+derives from `children`), `detail` (`children`, `harbor_aggregates` and owner-only `skill_overlay`, up to 170 KB), a
 `digest` of both, the read model's `shape`, and `computed_at`, which moves only when the
 numbers do. `_run_group_reads` stays the only calculator, and `services/run_group_summaries.py`
 stores what it returns. `GET /run-groups` reads rows and the total in one statement;
@@ -4562,10 +4568,21 @@ skills to compare". Retries copy the frozen config, overlay included, and round
 completion replays the caller's own copy of the source job's overlay (the recorded one, or
 their newest upload of the same digest) and refuses with "push the same folder with `ge
 skills push`" when they have none.
-`RunRead.skill_overlay` and `RunGroupRead.skill_overlay` project the record, to the
-run's owner or an admin only (the overlay itself is owner-only), on every lane; the run
-groups table and the completed-runs table print "prompts: <label>", and a comparison
-sibling without one reads "prompts: image's skills".
+`RunRead.skill_overlay` and `RunGroupRead.skill_overlay` project the record only when
+the viewer owns the run or group (`viewer_owns` / `group_viewer_owns`: its submitter,
+or an admin when the run or group is not `owner_only`), on every lane (`docker`,
+`gke`, `gcpbatch`), and return `null` to share recipients and other readers on
+`GET /run-groups` and `GET /run-groups/{id}`; `run_group_summaries.summary` omits
+`skill_overlay` (kept in `detail`, unpublished to Zero; `CALCULATION_VERSION` 7).
+REST stops serving pre-v7 rows immediately via `SHAPE` mismatch, `fromStoredSummary`
+strips `skill_overlay` fail-closed on the client during the worker refill window, and
+Zero stops syncing `skill_overlay` from pre-v7 `summary` rows once worker start's
+`ask_for_stale_rows` and `drain_asks` pass refills them. The run groups table and
+the completed-runs table print "prompts: <label>" when visible (for Zero-listed
+groups, once the owner expands the row and `GET /run-groups/{id}` loads `detail`),
+and the run groups table prints "prompts: image's skills" for a comparison sibling
+only when the viewer owns the group and REST or expanded detail confirmed
+`skill_overlay` is null.
 
 ## Compaction switch (2026-10-06)
 
@@ -4895,7 +4912,7 @@ workflow is woken: the execution's `/Jobs.RunJob` audit entry on the `ge-run-eve
 listing of the job's executions (every `reconcile_interval_seconds`), a status change on the analysis row or an
 access-changing write's `look_at` mark. Deleting an analysis signals its exact workflow after
 commit; the next activity read sees the missing row and stops the execution. If the signal fails,
-the next `local-recovery` reconcile (every `reconcile_interval_seconds`, never under 60 s, and
+the next `remote-lane-reconcile` pass (every `reconcile_interval_seconds`, never under 60 s, and
 every 300 s when that is 0) finds the open workflow with no analysis row and signals it.
 The 10 s batch status sweep was removed on 2026-11-27. It cancels it
 once the analysis is no longer queued (cancelled, or already filed by another execution), then publishes credential rotations and files the

@@ -8,7 +8,7 @@ type ConfigRow = Board["configs"][number];
 const STANDARD_RULE = ": the complete ones, or with fewer than three, the leading ones by tasks covered";
 
 /** Why each measure matters; the label only where no registry row names the measure. A
-    grader's own dimensions and criteria carry no entry: they show under the grader's names. */
+    grader's reward dimensions carry no entry: they show under the grader's names. */
 export const INFO: Record<string, [label: string | null, what: string | null, why: string]> = {
   total_tokens: ["Total tokens", "Input plus output tokens, cached input included, as the leaderboard counts them.", "One number for how much text a run group moved, to set against its cost."],
   reward: ["Mean reward","The grader's 0 to 1 score, averaged over attempts on a task and then over tasks.", "The headline: how much of each task the run group gets right."],

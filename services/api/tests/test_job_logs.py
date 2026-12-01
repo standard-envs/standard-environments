@@ -321,11 +321,11 @@ async def test_log_route_masks_opaque_owner_credentials_or_refuses(
     ) as client:
         response = await client.get(f"/jobs/{job_id}/logs")
     assert response.status_code == 200
-    assert opaque not in response.text
     assert "rt-old" not in response.text
-    assert response.json()[0]["status"] == ("available" if available else "unavailable")
+    assert response.json()[0]["status"] == "available"
+    assert "failed with" in response.json()[0]["content"]
     if available:
-        assert "failed with" in response.json()[0]["content"]
+        assert opaque not in response.text
     session.get.assert_any_await(UserCredential, credential_id)
 
 
@@ -438,15 +438,15 @@ async def test_each_remote_log_read_goes_to_storage_and_masks_with_its_scrubber(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("admin", [False, True])
-async def test_rotated_subscription_logs_are_withheld_before_any_material_read(
+async def test_rotated_subscription_logs_still_serve_masked_by_live_keys_and_shapes(
     tmp_path, monkeypatch, admin
 ):
+    """STA-115 Ruling 3: subscription logs stay readable, masked by live keys/shapes."""
     from ge_api.db.tables import JobSubmission
-    from ge_api.routers import jobs
 
     job_id, credential_id = uuid4(), uuid4()
-    old_token = "oldopaque-7xZ9N2pQ6rT4uV8wA1bC5dE3fG0hJ2kL9mN7"
-    (tmp_path / "harbor.log").write_text(old_token)
+    new_token = "newopaque-7xZ9N2pQ6rT4uV8wA1bC5dE3fG0hJ2kL9mN7"
+    (tmp_path / "harbor.log").write_text(f"ran ok {new_token}")
     credential = SimpleNamespace(
         user_id="owner", kind=CredentialKind.OAUTH_SUBSCRIPTION, secret_ref="rotated-B"
     )
@@ -467,9 +467,7 @@ async def test_rotated_subscription_logs_are_withheld_before_any_material_read(
         ),
         scalars=AsyncMock(return_value=[]),
     )
-    store = SimpleNamespace(get=AsyncMock(return_value="new-token-B"))
-    reader = AsyncMock()
-    monkeypatch.setattr(jobs, "read_job_logs", reader)
+    store = SimpleNamespace(get=AsyncMock(return_value=new_token))
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
@@ -484,10 +482,9 @@ async def test_rotated_subscription_logs_are_withheld_before_any_material_read(
     ) as client:
         response = await client.get(f"/jobs/{job_id}/logs")
     assert response.status_code == 200
-    assert response.json()[0]["status"] == "withheld"
-    assert old_token not in response.text
-    store.get.assert_not_awaited()
-    reader.assert_not_awaited()
+    assert response.json()[0]["status"] == "available"
+    assert "ran ok" in response.json()[0]["content"]
+    assert new_token not in response.text
 
 
 @pytest.mark.anyio
@@ -562,13 +559,15 @@ async def test_a_pattern_scrubbed_run_serves_its_log_without_a_key_copy(
 
 
 @pytest.mark.anyio
-async def test_a_pattern_scrubbed_run_withholds_its_log_once_its_key_is_revoked():
-    """Review: revoking deletes the blob, so an unshaped key the agent echoed would be
-    served with nothing to mask it by value; the read is withheld instead."""
+async def test_a_pattern_scrubbed_run_keeps_reading_once_its_key_is_revoked(
+    monkeypatch,
+):
+    """STA-115 Ruling 3: revoked key never withholds a run; live keys/shapes mask."""
     from ge_api.services import job_logs
     from ge_core.ports.secrets import SecretNotFound
 
     job_id, credential_id = uuid4(), uuid4()
+    live_secret = "LiveOpaqueSecret1234567890abcdef"
     credential = SimpleNamespace(
         user_id="owner",
         kind=CredentialKind.API_KEY,
@@ -583,31 +582,41 @@ async def test_a_pattern_scrubbed_run_withholds_its_log_once_its_key_is_revoked(
         credential_for=lambda role: credential_id,
     )
     session = SimpleNamespace(get=AsyncMock(return_value=credential))
+    monkeypatch.setattr(
+        job_logs, "load_job_log_redaction_materials", AsyncMock(return_value=None)
+    )
+    monkeypatch.setattr(job_logs, "live_secrets", AsyncMock(return_value=[live_secret]))
 
     async def vault(ref):
+        """Simulate the deleted blob of a revoked key."""
         raise SecretNotFound(ref)
 
     store = SimpleNamespace(get=AsyncMock(side_effect=vault))
-    with pytest.raises(job_logs.LogPreviewWithheld):
-        await job_logs.credential_scrubber(session, store, job)
+    scrubber, _fingerprint = await job_logs.credential_scrubber(session, store, job)
+    masked = scrubber(f"ok {live_secret} sk-ant-api03-1234567890abcdef1234567890abcdef")
+    assert "ok" in masked
+    assert live_secret not in masked
+    assert "sk-ant-api03-" not in masked
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    ("revoked", "holder", "by_pattern", "vault_error", "capture", "refused"),
+    ("revoked", "holder", "by_pattern", "vault_error", "capture", "outage"),
     [
-        pytest.param(True, "owner", True, None, None, True, id="revoked-key"),
-        pytest.param(False, "another", True, None, None, True, id="binding-gone"),
-        pytest.param(False, "owner", False, "missing", None, True, id="blob-gone"),
-        pytest.param(False, "owner", True, "outage", None, False, id="vault-outage"),
-        pytest.param(False, "owner", True, None, "missing", True, id="capture-gone"),
-        pytest.param(False, "owner", True, None, "outage", False, id="capture-outage"),
+        pytest.param(True, "owner", True, "missing", None, False, id="revoked-key"),
+        pytest.param(False, "another", True, None, None, False, id="binding-gone"),
+        pytest.param(False, "owner", False, "missing", None, False, id="blob-gone"),
+        pytest.param(False, "owner", True, "outage", None, True, id="vault-outage"),
+        pytest.param(
+            False, "owner", True, "missing", "missing", False, id="capture-gone"
+        ),
+        pytest.param(False, "owner", True, None, "outage", True, id="capture-outage"),
     ],
 )
-async def test_a_scrubber_the_stored_rows_rule_out_is_refused_and_an_outage_is_not(
-    monkeypatch, revoked, holder, by_pattern, vault_error, capture, refused
+async def test_only_a_vault_or_capture_outage_stops_building_a_run_scrubber(
+    monkeypatch, revoked, holder, by_pattern, vault_error, capture, outage
 ):
-    """Only an outage is worth a retry; the record saver marks a refusal instead."""
+    """STA-115 Ruling 3: revoked/missing keys build a scrubber; only outages None."""
     from ge_api.db.tables import JobSubmission
     from ge_api.services import job_log_redaction, job_logs
     from ge_core.ports.secrets import SecretNotFound
@@ -649,13 +658,60 @@ async def test_a_scrubber_the_stored_rows_rule_out_is_refused_and_an_outage_is_n
         "load_job_log_redaction_materials",
         AsyncMock(return_value=None, side_effect=captures[capture]),
     )
+    monkeypatch.setattr(job_logs, "live_secrets", AsyncMock(return_value=[]))
 
-    if refused:
-        with pytest.raises(job_logs.ScrubberRefused):
-            await job_logs.build_run_scrubber(session, store, job_id)
+    built = await job_logs.build_run_scrubber(session, store, job_id)
+    ran = await job_logs.run_scrubber(session, store, job_id)
+    if outage:
+        assert built is None and ran is None
     else:
-        assert await job_logs.build_run_scrubber(session, store, job_id) is None
-    assert await job_logs.run_scrubber(session, store, job_id) is None
+        assert built is not None and ran is not None
+
+
+@pytest.mark.anyio
+async def test_null_submitter_still_masks_bound_vault_credentials(monkeypatch):
+    """A run whose submitter is NULL still masks any live bound vault credentials."""
+    from ge_api.db.tables import JobSubmission
+    from ge_api.services import job_logs
+    from ge_core.models.credential import CredentialRole
+
+    opaque = "NulSub0pAqUeK3y9mLx2Qv7Wz4Tn8Rp"
+    job_id = uuid4()
+    credential_id = uuid4()
+    credential = SimpleNamespace(
+        credential_id=credential_id,
+        user_id="deleted-owner",
+        revoked_at=None,
+        secret_ref="vault:bound-opaque",
+    )
+    job = SimpleNamespace(
+        job_id=job_id,
+        submitted_by=None,
+        source_agent_job_id=None,
+        gateway_route=None,
+        log_redaction_by_pattern=True,
+        credential_for=lambda role: (
+            credential_id if role is CredentialRole.AGENT else None
+        ),
+    )
+
+    async def get(model, key, **_options):
+        """Return the job or bound credential by id."""
+        return job if model is JobSubmission else credential
+
+    async def vault(ref):
+        """Return the opaque bound credential secret."""
+        assert ref == "vault:bound-opaque"
+        return opaque
+
+    session = SimpleNamespace(get=get)
+    store = SimpleNamespace(get=vault)
+    monkeypatch.setattr(
+        job_logs, "load_job_log_redaction_materials", AsyncMock(return_value=None)
+    )
+
+    scrubber, _ = await job_logs.credential_scrubber(session, store, job)
+    assert opaque not in scrubber(f"leaked {opaque}")
 
 
 @pytest.mark.anyio
@@ -1039,10 +1095,11 @@ async def test_gateway_key_is_exactly_scrubbed_or_cloud_preview_refused(
     from ge_core.ports.secrets import SecretNotFound
 
     key = "sk-" + "Ab9cD8eF7gH6iJ5kL4mN3oP2qR1sT0uV"
+    shaped = "sk-" + "Zy8xW7vU6tS5rQ4pO3nM2lK1jI0hG9fE"
     source = LocalFileStorage(tmp_path / "cas")
     output = tmp_path / "output"
     output.mkdir()
-    (output / "harbor.log").write_text("agent diagnostic x" + key)
+    (output / "harbor.log").write_text(f"agent diagnostic x{key} {shaped}")
     assert key in scrub("x" + key)
     stored = await source.put_dir_layered(output)
     factory = AsyncMock(
@@ -1091,13 +1148,12 @@ async def test_gateway_key_is_exactly_scrubbed_or_cloud_preview_refused(
     ) as client:
         response = await client.get(f"/jobs/{job_id}/logs")
     assert response.status_code == 200
-    assert key not in response.text
-    assert response.json()[0]["status"] == ("available" if available else "unavailable")
+    assert response.json()[0]["status"] == "available"
+    assert "agent diagnostic" in response.json()[0]["content"]
     store.get.assert_awaited_once_with("this-job-key")
+    assert shaped not in response.text
     if available:
-        assert "agent diagnostic" in response.json()[0]["content"]
-    else:
-        factory.assert_not_awaited()
+        assert key not in response.text
 
 
 @pytest.mark.anyio

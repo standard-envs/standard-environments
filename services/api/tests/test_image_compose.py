@@ -44,6 +44,7 @@ from ge_api.services.image_compose import (
     ComposeResult,
     compose_build_spec,
     compose_image,
+    fetch_git_component,
     record_composition,
     render_dockerfile,
     render_env_file,
@@ -62,10 +63,12 @@ from ge_api.services.image_spec import (
     COMPOSED_REPOSITORY,
     SPEC_SCHEMA,
     TAG_HEX_LENGTH,
+    McpSource,
     SpecError,
     canonical_json,
     directory_digest,
     load_spec_document,
+    parse_git_entry,
     resolve_catalog_component,
     resolve_spec,
 )
@@ -735,6 +738,95 @@ def test_a_git_source_must_pin_a_full_commit(tmp_path: Path) -> None:
         )
 
 
+def test_a_git_repo_that_starts_with_a_dash_is_refused() -> None:
+    """The repo reaches `git remote add` as an argv value, where `-` is an option."""
+    with pytest.raises(SpecError, match="starts with '-'"):
+        parse_git_entry({"repo": "-upload-pack=evil", "commit": "a" * 40}, "t")
+
+
+@pytest.mark.parametrize("subdir", ["/etc", "../etc", "a/../b", "a\\b", "a//b"])
+def test_a_git_subdir_must_be_a_relative_path(subdir: str) -> None:
+    """A subdir is joined onto the checkout, and an absolute path replaces it."""
+    with pytest.raises(SpecError, match="relative path"):
+        parse_git_entry(
+            {
+                "repo": "https://github.com/someone/mcp",
+                "commit": "a" * 40,
+                "subdir": subdir,
+            },
+            "t",
+        )
+
+
+def test_a_relative_git_subdir_is_kept() -> None:
+    """The validated subdir is what `fetch_git_component` joins onto the clone."""
+    source = parse_git_entry(
+        {
+            "repo": "https://github.com/someone/mcp",
+            "commit": "a" * 40,
+            "subdir": "servers/echo",
+        },
+        "t",
+    )
+    assert source.subdir == "servers/echo"
+
+
+async def test_fetching_a_git_repo_that_starts_with_a_dash_is_refused(
+    tmp_path: Path,
+) -> None:
+    """The clone helper refuses the option-shaped repo before it runs git."""
+    source = McpSource(
+        kind=McpSourceKind.GIT, repo="-upload-pack=evil", commit="a" * 40
+    )
+    with pytest.raises(ComposeError, match="starts with '-'"):
+        await fetch_git_component(source, tmp_path / "checkout")
+
+
+async def test_fetching_a_git_source_with_an_escaping_subdir_is_refused(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The clone helper re-checks the subdir before joining it onto the clone."""
+
+    async def no_git(*_args, **_kwargs):
+        """The guard must run before any git command."""
+        raise AssertionError("git ran for an escaping subdir")
+
+    monkeypatch.setattr(image_compose_module, "_run", no_git)
+    source = McpSource(
+        kind=McpSourceKind.GIT,
+        repo="https://github.com/someone/mcp",
+        commit="a" * 40,
+        subdir="../etc",
+    )
+    with pytest.raises(ComposeError, match="relative path"):
+        await fetch_git_component(source, tmp_path / "checkout")
+
+
+async def test_fetching_a_git_subdir_symlink_that_escapes_is_refused(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A relative subdir can still be a symlink out of the clone."""
+    target = tmp_path / "checkout"
+    target.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (target / "component").symlink_to(outside, target_is_directory=True)
+
+    async def no_git(*_args, **_kwargs):
+        """The clone steps need no git to exercise the containment check."""
+        return 0, "", ""
+
+    monkeypatch.setattr(image_compose_module, "_run", no_git)
+    source = McpSource(
+        kind=McpSourceKind.GIT,
+        repo="https://github.com/someone/mcp",
+        commit="a" * 40,
+        subdir="component",
+    )
+    with pytest.raises(ComposeError, match="outside the checkout"):
+        await fetch_git_component(source, target)
+
+
 def test_a_system_package_that_is_not_a_package_name_is_refused(
     tmp_path: Path,
 ) -> None:
@@ -861,6 +953,21 @@ def test_the_env_file_quotes_values_for_sourcing() -> None:
 
     assert "CLOCK_STATE_ROOT='/.ge_state/clock'" in rendered
     assert "export CLOCK_STATE_ROOT" in rendered
+
+
+@pytest.mark.parametrize("key", ["BAD; touch /tmp/pwn", "reboot\n"])
+def test_an_env_key_that_is_not_an_identifier_is_refused(
+    key: str, tmp_path: Path
+) -> None:
+    """The env file is sourced, so a key is shell syntax unless it is a name."""
+    component = tmp_path / "wonky"
+    component.mkdir()
+    (component / "component.toml").write_text(
+        'name = "wonky"\nversion = "0.1.0"\nrun = "true"\n[env]\n'
+        f'{json.dumps(key)} = "value"\n'
+    )
+    with pytest.raises(SpecError, match="env key"):
+        resolve_catalog_component("wonky", catalog_root=tmp_path)
 
 
 def test_the_roots_file_declares_the_components_state(tmp_path: Path) -> None:

@@ -93,6 +93,7 @@ from ge_api.services.image_spec import (
     McpSource,
     ResolvedMcp,
     SpecError,
+    git_subdir,
     load_spec_document,
     resolve_spec,
 )
@@ -445,6 +446,15 @@ async def fetch_git_component(
     """
     if source.commit is None or source.repo is None:  # pragma: no cover - parsed
         raise ComposeError("a git-sourced MCP needs both `repo` and `commit`")
+    if source.repo.startswith("-"):
+        raise ComposeError(
+            f"git repo {source.repo!r} starts with '-', which git reads as an "
+            "option rather than a URL"
+        )
+    try:
+        subdir = git_subdir(source.subdir or "", f"git repo {source.repo!r}")
+    except SpecError as exc:
+        raise ComposeError(str(exc)) from None
     target = Path(into)
     target.mkdir(parents=True, exist_ok=True)
     steps = [
@@ -471,12 +481,18 @@ async def fetch_git_component(
                 f"could not fetch {source.repo} at {source.commit}: "
                 f"{' '.join(argv)} exited {code}: {stderr.strip() or '(no output)'}"
             )
-    checkout = target / source.subdir if source.subdir else target
+    checkout = target / subdir if subdir else target
     if not checkout.is_dir():
         raise ComposeError(
             f"{source.repo} at {source.commit} has no directory {source.subdir!r}"
         )
-    return checkout
+    resolved = checkout.resolve()
+    if not resolved.is_relative_to(target.resolve()):
+        raise ComposeError(
+            f"{source.repo} at {source.commit} has a subdir {source.subdir!r} "
+            "that resolves outside the checkout"
+        )
+    return resolved
 
 
 # ---------------------------------------------------------------------------

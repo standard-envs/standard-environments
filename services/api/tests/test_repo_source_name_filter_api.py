@@ -39,10 +39,10 @@ async def test_the_source_list_finds_one_repository_by_full_name(
     )
     await session.commit()
 
-    newest = await client.get("/repo-sources?limit=1", headers=as_user(OWNER))
+    newest = await client.get("/repo-sources", headers=as_user(OWNER))
     found = await client.get(
         "/repo-sources",
-        params={"full_name": "ACME/Evals", "limit": 1},
+        params={"full_name": "ACME/Evals"},
         headers=as_user(OWNER),
     )
     missing = await client.get(
@@ -52,7 +52,12 @@ async def test_the_source_list_finds_one_repository_by_full_name(
         "/repo-sources", params={"full_name": "acme/evals"}, headers=as_user(STRANGER)
     )
 
-    assert [row["full_name"] for row in newest.json()] == ["acme/newer-2"]
+    assert [row["full_name"] for row in newest.json()] == [
+        "acme/newer-2",
+        "acme/newer-1",
+        "acme/newer-0",
+        "acme/evals",
+    ]
     assert found.status_code == 200, found.text
     assert [(row["full_name"], row["github_repo_id"]) for row in found.json()] == [
         ("acme/evals", 1)

@@ -1,0 +1,42 @@
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/fix-zero-reads-mocks-3063"
+  at: "2026-12-01T07:26:26.207377Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/openapi.json was re-exported (GET /repo-sources lost its limit parameter and newest-limit wording; the POST /sync/token description now names the key prefix). Searched each body for repo and repository sources, listSources, sync/token, sync and replica token, key prefix, limit and newest-first wording, and read the hits that could concern either route: none claims anything about them. web rest-inventory:check passed. The rest of each note was not read."
+  details: "openapi.json re-exported to match the routes merged in #3063; no route or behaviour change in this PR."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-zero-reads-mocks-3063"
+  at: "2026-12-01T07:26:26.207377Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/openapi.json was re-exported (GET /repo-sources lost its limit parameter and newest-limit wording; the POST /sync/token description now names the key prefix). Searched each body for repo and repository sources, listSources, sync/token, sync and replica token, key prefix, limit and newest-first wording, and read the hits that could concern either route: none claims anything about them. web rest-inventory:check passed. The rest of each note was not read."
+  details: "openapi.json re-exported to match the routes merged in #3063; no route or behaviour change in this PR."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-zero-reads-mocks-3063"
+  at: "2026-12-01T07:26:26.207377Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/openapi.json was re-exported (GET /repo-sources lost its limit parameter and newest-limit wording; the POST /sync/token description now names the key prefix). Searched each body for repo and repository sources, listSources, sync/token, sync and replica token, key prefix, limit and newest-first wording, and read the hits that could concern either route: none claims anything about them. web rest-inventory:check passed. The rest of each note was not read."
+  details: "openapi.json re-exported to match the routes merged in #3063; no route or behaviour change in this PR."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fix-zero-reads-mocks-3063"
+  at: "2026-12-01T07:26:26.207377Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/openapi.json was re-exported (GET /repo-sources lost its limit parameter and newest-limit wording; the POST /sync/token description now names the key prefix). Searched each body for repo and repository sources, listSources, sync/token, sync and replica token, key prefix, limit and newest-first wording, and read the hits that could concern either route: none claims anything about them. web rest-inventory:check passed. The rest of each note was not read."
+  details: "openapi.json re-exported to match the routes merged in #3063; no route or behaviour change in this PR."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/fix-zero-reads-mocks-3063"
+  at: "2026-12-01T07:26:26.207377Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/openapi.json was re-exported (GET /repo-sources lost its limit parameter and newest-limit wording; the POST /sync/token description now names the key prefix). Searched each body for repo and repository sources, listSources, sync/token, sync and replica token, key prefix, limit and newest-first wording, and read the hits that could concern either route: none claims anything about them. web rest-inventory:check passed. The rest of each note was not read."
+  details: "openapi.json re-exported to match the routes merged in #3063; no route or behaviour change in this PR."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/fix-zero-reads-mocks-3063"
+  at: "2026-12-01T07:26:26.207377Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/openapi.json was re-exported (GET /repo-sources lost its limit parameter and newest-limit wording; the POST /sync/token description now names the key prefix). Searched each body for repo and repository sources, listSources, sync/token, sync and replica token, key prefix, limit and newest-first wording, and read the hits that could concern either route: none claims anything about them. web rest-inventory:check passed. The rest of each note was not read."
+  details: "openapi.json re-exported to match the routes merged in #3063; no route or behaviour change in this PR."

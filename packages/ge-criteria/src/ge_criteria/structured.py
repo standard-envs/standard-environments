@@ -22,15 +22,18 @@ from rewardkit import criterion
 
 from ._compare import compare
 from ._missing import missing_artifact_fails
-from ._sheets import resolve
+from ._sheets import Resolver, resolve_artifact, resolve_reference
 
 
 class StructuredError(ValueError):
     """Raised when a document cannot be parsed or a rubric is malformed."""
 
 
-def _load_json(workspace: Path, path: str) -> Any:
-    target = resolve(workspace, path)
+def _load_json(
+    workspace: Path, path: str, resolver: Resolver = resolve_artifact
+) -> Any:
+    """Parse *path* as JSON, found by *resolver* (the agent's output by default)."""
+    target = resolver(workspace, path)
     text = target.read_text(encoding="utf-8-sig", errors="replace")
     try:
         if target.suffix.lower() in {".jsonl", ".ndjson"}:
@@ -81,7 +84,11 @@ def json_schema_valid(
     from jsonschema.exceptions import SchemaError
 
     document = _load_json(workspace, path)
-    definition = schema if isinstance(schema, dict) else _load_json(workspace, schema)
+    definition = (
+        schema
+        if isinstance(schema, dict)
+        else _load_json(workspace, schema, resolve_reference)
+    )
 
     try:
         Draft202012Validator.check_schema(definition)
@@ -227,7 +234,10 @@ def json_contains(workspace: Path, path: str, expected_path: str) -> bool:
     the right default for grading generated JSON, where timestamps and ids
     legitimately differ every run.
     """
-    return _is_subset(_load_json(workspace, expected_path), _load_json(workspace, path))
+    return _is_subset(
+        _load_json(workspace, expected_path, resolve_reference),
+        _load_json(workspace, path),
+    )
 
 
 @criterion(description="{path} has an event where {field} {op} {expected}", shared=True)
@@ -252,7 +262,7 @@ def ical_event_matches(
     """
     from icalendar import Calendar
 
-    raw = resolve(workspace, path).read_bytes()
+    raw = resolve_artifact(workspace, path).read_bytes()
     calendar = Calendar.from_ical(raw)
 
     for component in calendar.walk("VEVENT"):

@@ -64,7 +64,7 @@ import json
 import re
 import tomllib
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ge_core.file_digest import sha256_file
@@ -92,6 +92,8 @@ TAG_HEX_LENGTH = 32
 
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
+#: A POSIX shell name: an env file is sourced, so a key is shell syntax.
+_ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 #: Deliberately strict. These strings are interpolated into a generated
 #: Dockerfile's `apt-get install` line, so anything that is not a package name
 #: is either a mistake or an injection, and neither should reach a shell.
@@ -381,6 +383,12 @@ def _resolve_descriptor(
     env_table = document.get("env", {})
     if not isinstance(env_table, dict):
         raise SpecError(f'{where}: `env` must be a table of KEY = "value"')
+    for key in env_table:
+        if not _ENV_KEY_RE.fullmatch(str(key)):
+            raise SpecError(
+                f"{where}: env key {key!r} is not a shell identifier; the env "
+                "file is sourced, so anything else is an injection."
+            )
     env = tuple(sorted((str(k), str(v)) for k, v in env_table.items()))
 
     roots = _string_list(document, "roots", where)
@@ -449,6 +457,25 @@ def resolve_catalog_component(
     )
 
 
+def git_subdir(value: str, where: str) -> str | None:
+    """Require a canonical relative POSIX directory inside the checkout."""
+    if not value:
+        return None
+    path = PurePosixPath(value)
+    if (
+        path.is_absolute()
+        or str(path) != value
+        or "\\" in value
+        or "\x00" in value
+        or any(part in {"", ".", ".."} for part in path.parts)
+    ):
+        raise SpecError(
+            f"{where}: `subdir` must be a relative path inside the checkout, "
+            f"not {value!r}."
+        )
+    return value
+
+
 def parse_git_entry(entry: dict[str, Any], where: str) -> McpSource:
     """Validate the GitHub-address half of R4/R28 without fetching anything.
 
@@ -458,6 +485,11 @@ def parse_git_entry(entry: dict[str, Any], where: str) -> McpSource:
     failure again, now at the source layer.
     """
     repo = _require_str(entry, "repo", where)
+    if repo.startswith("-"):
+        raise SpecError(
+            f"{where}: `repo` {repo!r} starts with '-', which git reads as an "
+            "option rather than a URL."
+        )
     commit = _require_str(entry, "commit", where)
     if not _COMMIT_RE.match(commit):
         raise SpecError(
@@ -472,7 +504,7 @@ def parse_git_entry(entry: dict[str, Any], where: str) -> McpSource:
         kind=McpSourceKind.GIT,
         repo=repo,
         commit=commit,
-        subdir=(subdir or "").strip("/") or None,
+        subdir=git_subdir(subdir or "", where),
     )
 
 

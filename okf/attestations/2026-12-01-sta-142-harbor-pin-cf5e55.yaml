@@ -1,0 +1,65 @@
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "gemini/sta-142-harbor-pin"
+  at: "2026-12-01T07:14:26.388419Z"
+  kind: reread
+  status: pass
+  method: "Read Changing the pin and the 2026-12-01 pin-move section against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml, uv.lock, and harbor-patches diff 766a95a2..c21d007a (touches only packages/rewardkit/src/rewardkit/criteria/ and packages/rewardkit/tests/unit/test_criteria.py); test_harbor_pin.py and test_dependency_policy.py pass after the move. Remaining sections were not re-read."
+  details: "pin 766a95a2 -> c21d007a for harbor-patches#113 (STA-142)"
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "gemini/sta-142-harbor-pin"
+  at: "2026-12-01T07:14:27.998941Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uv.lock moved only the harbor and harbor-rewardkit git revisions (766a95a2 -> c21d007a); no other package changed, so none of these notes' dependency claims changed. Not re-read."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "gemini/sta-142-harbor-pin"
+  at: "2026-12-01T07:14:27.998941Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uv.lock moved only the harbor and harbor-rewardkit git revisions (766a95a2 -> c21d007a); no other package changed, so none of these notes' dependency claims changed. Not re-read."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "gemini/sta-142-harbor-pin"
+  at: "2026-12-01T07:14:27.998941Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uv.lock moved only the harbor and harbor-rewardkit git revisions (766a95a2 -> c21d007a); no other package changed, so none of these notes' dependency claims changed. Not re-read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "gemini/sta-142-harbor-pin"
+  at: "2026-12-01T07:14:27.998941Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uv.lock moved only the harbor and harbor-rewardkit git revisions (766a95a2 -> c21d007a); no other package changed, so none of these notes' dependency claims changed. Not re-read."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "gemini/sta-142-harbor-pin"
+  at: "2026-12-01T07:14:27.998941Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uv.lock moved only the harbor and harbor-rewardkit git revisions (766a95a2 -> c21d007a); no other package changed, so none of these notes' dependency claims changed. Not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "gemini/sta-142-harbor-pin"
+  at: "2026-12-01T08:04:34.205740Z"
+  kind: reread
+  status: pass
+  method: "Read the Initial guides / Programmatic criteria paragraph in docs-authoring.md against services/api/src/ge_api/docs_seed/grading.json, test_docs_seed.py, test_docs_seed_content.py, and RewardKit _evidence.py / file_not_exists.py / image_similarity.py; other guide summaries were not re-read."
+  details: "Updated Programmatic criteria note and grading.json for RewardKit built-in refusals, file_not_exists lstat behavior, and image_similarity path2 (STA-142)."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "gemini/sta-142-harbor-pin"
+  at: "2026-12-01T08:08:21.629460Z"
+  kind: reread
+  status: pass
+  method: "Moved dated pin-move sections (lines 203-1017) out of harbor-fork-chain.md and verified the 2026-12-01 entry against pyproject.toml, uv.lock, and test_harbor_pin_criteria.py."
+  details: "Created harbor-fork-pin-history.md so harbor-fork-chain.md stays under 1,000 lines (STA-142)."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "gemini/sta-142-harbor-pin"
+  at: "2026-12-01T08:58:44.728909Z"
+  kind: reread
+  status: pass
+  method: "Read HARBOR_READERS paragraphs/tables in pre-push-reviews.md and harbor-update.md against scripts/run_touched_tests.py, cli/tests/test_prepush_scope.py, and packages/ge-core/tests/test_harbor_pin_criteria.py (passed). Other sections were not re-read."
+  details: "Added test_harbor_pin_criteria.py to HARBOR_READERS (14 readers) per Greptile review (STA-142)."
+- note: "okf/runbooks/harbor-update.md"
+  by: "gemini/sta-142-harbor-pin"
+  at: "2026-12-01T08:58:44.728909Z"
+  kind: reread
+  status: pass
+  method: "Read HARBOR_READERS paragraphs/tables in pre-push-reviews.md and harbor-update.md against scripts/run_touched_tests.py, cli/tests/test_prepush_scope.py, and packages/ge-core/tests/test_harbor_pin_criteria.py (passed). Other sections were not re-read."
+  details: "Added test_harbor_pin_criteria.py to HARBOR_READERS (14 readers) per Greptile review (STA-142)."

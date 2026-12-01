@@ -1,0 +1,56 @@
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "agent9/sta-115-revoked-key-display"
+  at: "2026-12-01T03:19:12.843842Z"
+  kind: reread
+  status: pass
+  method: "Read the edited credential-scrubbing, display-preparation, Zero trials.display, trial_records.refused, and TM-03 paragraphs against migration 20261130_keep_display_transcripts.py, job_logs.py, trial_display.py, display_preparation.py, trial_records.py, routers/jobs.py, ge_worker/service.py, and services/zero/src/queries.ts; the rest of each note was not re-read."
+  details: "STA-115 (2026-12-01): removed revoked/missing credential refusal and display_scrub_generation invalidation across transcripts, grading details, logs, files, live previews, and trial_records; preserved ready projections on non-purge updates and failed prep; enabled all-outcome and all-attempt transcript retention and re-recording of refused trial_records."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/sta-115-revoked-key-display"
+  at: "2026-12-01T03:19:12.843842Z"
+  kind: reread
+  status: pass
+  method: "Read the edited credential-scrubbing, display-preparation, Zero trials.display, trial_records.refused, and TM-03 paragraphs against migration 20261130_keep_display_transcripts.py, job_logs.py, trial_display.py, display_preparation.py, trial_records.py, routers/jobs.py, ge_worker/service.py, and services/zero/src/queries.ts; the rest of each note was not re-read."
+  details: "STA-115 (2026-12-01): removed revoked/missing credential refusal and display_scrub_generation invalidation across transcripts, grading details, logs, files, live previews, and trial_records; preserved ready projections on non-purge updates and failed prep; enabled all-outcome and all-attempt transcript retention and re-recording of refused trial_records."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent9/sta-115-revoked-key-display"
+  at: "2026-12-01T03:19:12.843842Z"
+  kind: reread
+  status: pass
+  method: "Read the edited credential-scrubbing, display-preparation, Zero trials.display, trial_records.refused, and TM-03 paragraphs against migration 20261130_keep_display_transcripts.py, job_logs.py, trial_display.py, display_preparation.py, trial_records.py, routers/jobs.py, ge_worker/service.py, and services/zero/src/queries.ts; the rest of each note was not re-read."
+  details: "STA-115 (2026-12-01): removed revoked/missing credential refusal and display_scrub_generation invalidation across transcripts, grading details, logs, files, live previews, and trial_records; preserved ready projections on non-purge updates and failed prep; enabled all-outcome and all-attempt transcript retention and re-recording of refused trial_records."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent9/sta-115-revoked-key-display"
+  at: "2026-12-01T03:19:12.843842Z"
+  kind: reread
+  status: pass
+  method: "Read the edited credential-scrubbing, display-preparation, Zero trials.display, trial_records.refused, and TM-03 paragraphs against migration 20261130_keep_display_transcripts.py, job_logs.py, trial_display.py, display_preparation.py, trial_records.py, routers/jobs.py, ge_worker/service.py, and services/zero/src/queries.ts; the rest of each note was not re-read."
+  details: "STA-115 (2026-12-01): removed revoked/missing credential refusal and display_scrub_generation invalidation across transcripts, grading details, logs, files, live previews, and trial_records; preserved ready projections on non-purge updates and failed prep; enabled all-outcome and all-attempt transcript retention and re-recording of refused trial_records."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent9/sta-115-revoked-key-display"
+  at: "2026-12-01T03:19:12.843842Z"
+  kind: reread
+  status: pass
+  method: "Read the edited credential-scrubbing, display-preparation, Zero trials.display, trial_records.refused, and TM-03 paragraphs against migration 20261130_keep_display_transcripts.py, job_logs.py, trial_display.py, display_preparation.py, trial_records.py, routers/jobs.py, ge_worker/service.py, and services/zero/src/queries.ts; the rest of each note was not re-read."
+  details: "STA-115 (2026-12-01): removed revoked/missing credential refusal and display_scrub_generation invalidation across transcripts, grading details, logs, files, live previews, and trial_records; preserved ready projections on non-purge updates and failed prep; enabled all-outcome and all-attempt transcript retention and re-recording of refused trial_records."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent9/sta-115-revoked-key-display"
+  at: "2026-12-01T03:19:12.843842Z"
+  kind: reread
+  status: pass
+  method: "Read the edited credential-scrubbing, display-preparation, Zero trials.display, trial_records.refused, and TM-03 paragraphs against migration 20261130_keep_display_transcripts.py, job_logs.py, trial_display.py, display_preparation.py, trial_records.py, routers/jobs.py, ge_worker/service.py, and services/zero/src/queries.ts; the rest of each note was not re-read."
+  details: "STA-115 (2026-12-01): removed revoked/missing credential refusal and display_scrub_generation invalidation across transcripts, grading details, logs, files, live previews, and trial_records; preserved ready projections on non-purge updates and failed prep; enabled all-outcome and all-attempt transcript retention and re-recording of refused trial_records."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent9/sta-115-revoked-key-display"
+  at: "2026-12-01T03:19:14.068128Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/{read-a-trial,settings-credentials}.json and zero-display-sync.md changed. Searched both notes for read-a-trial, settings-credentials, display_scrub, and scrub_generation; no claim describes the changed behavior. These notes were not otherwise read."
+  details: "Attestation only: updated scrubbing and transcript retention copy in docs_seed/{read-a-trial,settings-credentials}.json and removed display_scrub_generation filtering in zero-display-sync.md."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-115-revoked-key-display"
+  at: "2026-12-01T03:19:14.068128Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/{read-a-trial,settings-credentials}.json and zero-display-sync.md changed. Searched both notes for read-a-trial, settings-credentials, display_scrub, and scrub_generation; no claim describes the changed behavior. These notes were not otherwise read."
+  details: "Attestation only: updated scrubbing and transcript retention copy in docs_seed/{read-a-trial,settings-credentials}.json and removed display_scrub_generation filtering in zero-display-sync.md."

@@ -50,7 +50,7 @@ from ge_core.layer_manifest import (
     read_layer_manifest,
 )
 from ge_core.live_relay import LOG_TAIL_BYTES, LiveRelayReader, complete_lines
-from ge_core.models.credential import CredentialKind, CredentialRole
+from ge_core.models.credential import CredentialRole
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 from ge_core.ports.storage import ObjectStorage
@@ -74,14 +74,6 @@ class JobLogRead(BaseModel):
     content: str | None = None
     truncated: bool = False
     streaming: bool = False  # read while the job runs; it will grow (414)
-
-
-class LogPreviewWithheld(Exception):
-    pass
-
-
-class ScrubberRefused(ValueError):
-    """A run's stored rows rule out its exact scrubber, so no retry builds one."""
 
 
 class LogReadBusy(Exception):
@@ -120,7 +112,15 @@ LOG_READS = LogReadAdmission()
 async def credential_scrubber(
     session: AsyncSession, store: SecretStore, job: JobSubmission
 ) -> tuple[Scrubber, str]:
-    captured = await load_job_log_redaction_materials(session, store, job.job_id)
+    """Scrub with remaining live vault secrets plus shapes; never refuse key removal."""
+    try:
+        captured = await load_job_log_redaction_materials(session, store, job.job_id)
+    except (JobLogRedactionUncertified, JobLogRedactionMissing):
+        # Review note: principal (STA-115, 2026-12-01) ruled no trial data may depend
+        # on a credential; revoked/missing captures and vault blobs intentionally fall
+        # back to live keys plus shapes (TM-03 accepted residual) instead of withholding
+        # transcripts, grading details, logs, or artifacts.
+        captured = None
     by_pattern = job.log_redaction_by_pattern
     if captured is not None and not by_pattern:
         return scrubber_for_materials(captured)
@@ -129,112 +129,99 @@ async def credential_scrubber(
     }
     materials = list(captured or [])
     if job.gateway_route is not None:
-        if job.gateway_route.job_id != job.job_id:
-            raise ScrubberRefused("gateway route does not belong to this job")
-        materials.extend(
-            await _vault_material(store, job.gateway_route.secret_ref, by_pattern)
-        )
-    if not job.submitted_by:
-        if ids:
-            raise ScrubberRefused("bound credentials have no owner")
-        return Scrubber(materials), digest_bytes(json.dumps(materials).encode())
+        if job.gateway_route.job_id == job.job_id:
+            materials.extend(await _vault_material(store, job.gateway_route.secret_ref))
+        else:
+            logger.warning(
+                "gateway route job mismatch for %s: %s",
+                job.job_id,
+                job.gateway_route.job_id,
+            )
     for credential_id in ids:
         credential = await session.get(UserCredential, credential_id)
-        if credential is None or credential.user_id != job.submitted_by:
-            raise ScrubberRefused("bound credential is unavailable")
-        # A run keeping no copy is scrubbed by patterns plus the current blob.
-        if credential.kind is CredentialKind.OAUTH_SUBSCRIPTION and not by_pattern:
-            raise LogPreviewWithheld()
-        # Revoking deletes the blob, so a key with no known shape could not be masked.
-        if by_pattern and credential.revoked_at is not None:
-            raise LogPreviewWithheld()
+        if credential is None or (
+            job.submitted_by is not None and credential.user_id != job.submitted_by
+        ):
+            continue
+        materials.extend(await _vault_material(store, credential.secret_ref))
+    if job.submitted_by:
         materials.extend(
-            await _vault_material(store, credential.secret_ref, by_pattern)
+            await live_secrets(
+                session, store, user_id=job.submitted_by, include_revoked=True
+            )
         )
-    materials.extend(
-        await live_secrets(
-            session, store, user_id=job.submitted_by, include_revoked=True
-        )
-    )
     return scrubber_for_materials(materials)
-
-
-#: What the stored rows decide, as against an outage: a revoked or erased key, a capture
-#: revoked, uncertified or over the job's limits, a broken binding, a lost vault blob.
-# Review, shown invalid: `SecretNotFound` is no transient error to refuse on. The vault
-# raises it only for an object it does not hold, `live_secrets` skips it, and so it
-# reaches here only from the run's own key or route blob (`_vault_material`).
-_REFUSALS = (
-    ScrubberRefused,
-    LogPreviewWithheld,
-    JobLogRedactionUncertified,
-    JobLogRedactionMissing,
-    SecretNotFound,
-)
 
 
 async def run_scrubber(
     session: AsyncSession, secrets: SecretStore, job_id: UUID | None
 ) -> Callable[[str], str] | None:
-    """The run's exact credential scrubber, joined with its source agent run's for a
-    regrade; an empty one for a trial no job ran, None when either cannot be built."""
-    try:
-        return await build_run_scrubber(session, secrets, job_id)
-    except ScrubberRefused:
+    """Run scrubber joined with its source agent run for a regrade; None on outage."""
+    return await build_run_scrubber(session, secrets, job_id)
+
+
+async def build_run_scrubber_with_fingerprint(
+    session: AsyncSession,
+    secrets: SecretStore,
+    job_id: UUID | None,
+    *,
+    build_scrubber: Callable[
+        [AsyncSession, SecretStore, JobSubmission],
+        Coroutine[Any, Any, tuple[Scrubber, str]],
+    ] = credential_scrubber,
+) -> tuple[Scrubber, str] | None:
+    """Build run scrubber and digest with source run (warns if absent); None if down."""
+    if job_id is None:
+        return Scrubber(), digest_bytes(b"[]")
+    # Reloaded whole: the scrubber walks the row's eager relationships.
+    job = await session.get(JobSubmission, job_id, populate_existing=True)
+    if job is None:
         return None
+    # A regrade serves files its source agent run wrote, that run's live keys too.
+    jobs: list[JobSubmission] = [job]
+    if job.source_agent_job_id not in (None, job_id):
+        source_job = await session.get(
+            JobSubmission, job.source_agent_job_id, populate_existing=True
+        )
+        if source_job is not None:
+            jobs.append(source_job)
+        else:
+            logger.warning(
+                "source agent job %s missing for regrade %s",
+                job.source_agent_job_id,
+                job_id,
+            )
+    built: list[Scrubber] = []
+    fingerprints: list[str] = []
+    for row in jobs:
+        try:
+            scrubber, fingerprint = await build_scrubber(session, secrets, row)
+        except Exception as error:  # noqa: BLE001 -- vault or database outage
+            logger.warning(
+                "no exact scrubber for run %s: %s", job_id, type(error).__name__
+            )
+            return None
+        built.append(scrubber)
+        fingerprints.append(fingerprint)
+    if len(built) == 1:
+        return built[0], fingerprints[0]
+    return Scrubber.combine(built), digest_bytes(json.dumps(fingerprints).encode())
 
 
 async def build_run_scrubber(
     session: AsyncSession, secrets: SecretStore, job_id: UUID | None
 ) -> Callable[[str], str] | None:
-    """`run_scrubber`, telling its two failures apart: `ScrubberRefused` when the stored
-    rows rule the scrubber out, None when an outage did and a retry may build it."""
-    if job_id is None:
-        return Scrubber()
-    # Reloaded whole: the scrubber walks the row's eager relationships.
-    job = await session.get(JobSubmission, job_id, populate_existing=True)
-    if job is None:
-        return None
-    # A regrade serves the files its source agent run wrote, that run's keys included.
-    jobs: list[JobSubmission | None] = [job]
-    if job.source_agent_job_id not in (None, job_id):
-        jobs.append(
-            await session.get(
-                JobSubmission, job.source_agent_job_id, populate_existing=True
-            )
-        )
-    built: list[Scrubber] = []
-    for row in jobs:
-        try:
-            if row is None:
-                raise ScrubberRefused("source agent run is gone")
-            # Review (PR 1899), shown invalid: a run since 2026-09-29 keeps no key copy,
-            # so this skips a released gateway key or a missing blob as its log read
-            # does (`run-submission.md`); refusing would withhold every finished run's
-            # files. A revoked or deleted credential still refuses.
-            scrubber, _fingerprint = await credential_scrubber(session, secrets, row)
-        except Exception as error:  # noqa: BLE001 -- no exact scrub, nothing served
-            logger.warning(
-                "no exact scrubber for run %s: %s", job_id, type(error).__name__
-            )
-            if isinstance(error, _REFUSALS):
-                raise ScrubberRefused(type(error).__name__) from None
-            return None
-        built.append(scrubber)
-    return built[0] if len(built) == 1 else Scrubber.combine(built)
+    """Build the run's scrubber; None when a vault or database outage stopped it."""
+    result = await build_run_scrubber_with_fingerprint(session, secrets, job_id)
+    return None if result is None else result[0]
 
 
-async def _vault_material(
-    store: SecretStore, secret_ref: str, best_effort: bool
-) -> list[str]:
-    """The material behind `secret_ref`; a missing one refuses the read unless
-    the run is scrubbed by pattern, where it is simply not masked by value."""
+async def _vault_material(store: SecretStore, secret_ref: str) -> list[str]:
+    """The material behind `secret_ref`, or empty when the blob was deleted."""
     try:
         return [await store.get(secret_ref)]
     except SecretNotFound:
-        if best_effort:
-            return []
-        raise
+        return []
 
 
 def scrubber_for_materials(materials: list[str]) -> tuple[Scrubber, str]:

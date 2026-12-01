@@ -1,0 +1,114 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "pi/agent10-sta-130"
+  at: "2026-12-01T04:16:27.082003Z"
+  kind: reread
+  status: pass
+  method: "Re-read each note's changed sentences against the new schema, queries, migration, sync-token answer, repo-sources route and the settings pages; the rest of each note was not re-read."
+  details: "STA-130: the owner's profile, API key and repository rows read over Zero; the repository list cap removed."
+- note: "okf/architectures/repo-sources.md"
+  by: "pi/agent10-sta-130"
+  at: "2026-12-01T04:16:27.082003Z"
+  kind: reread
+  status: pass
+  method: "Re-read each note's changed sentences against the new schema, queries, migration, sync-token answer, repo-sources route and the settings pages; the rest of each note was not re-read."
+  details: "STA-130: the owner's profile, API key and repository rows read over Zero; the repository list cap removed."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "pi/agent10-sta-130"
+  at: "2026-12-01T04:16:27.082003Z"
+  kind: reread
+  status: pass
+  method: "Re-read each note's changed sentences against the new schema, queries, migration, sync-token answer, repo-sources route and the settings pages; the rest of each note was not re-read."
+  details: "STA-130: the owner's profile, API key and repository rows read over Zero; the repository list cap removed."
+- note: "okf/architectures/capacity-model.md"
+  by: "pi/agent10-sta-130"
+  at: "2026-12-01T04:18:01.856237Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes to what this note covers; the touched paths are the new owner read names in zero-reads and the shell gate move, and this note's body was not re-read."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "pi/agent10-sta-130"
+  at: "2026-12-01T04:18:01.856237Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes to what this note covers; the touched paths are the new owner read names in zero-reads and the shell gate move, and this note's body was not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "pi/agent10-sta-130"
+  at: "2026-12-01T04:18:01.856237Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes to what this note covers; the touched paths are the new owner read names in zero-reads and the shell gate move, and this note's body was not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "pi/agent10-sta-130"
+  at: "2026-12-01T04:18:01.856237Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes to what this note covers; the touched paths are the new owner read names in zero-reads and the shell gate move, and this note's body was not re-read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "pi/agent10-sta-130"
+  at: "2026-12-01T04:18:01.856237Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes to what this note covers; the touched paths are the new owner read names in zero-reads and the shell gate move, and this note's body was not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "pi/agent10-sta-130"
+  at: "2026-12-01T04:18:01.856237Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes to what this note covers; the touched paths are the new owner read names in zero-reads and the shell gate move, and this note's body was not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "pi/agent10-sta-130"
+  at: "2026-12-01T04:18:01.856237Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes to what this note covers; the touched paths are the new owner read names in zero-reads and the shell gate move, and this note's body was not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "pi/agent10-sta-130"
+  at: "2026-12-01T04:18:01.856237Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes to what this note covers; the touched paths are the new owner read names in zero-reads and the shell gate move, and this note's body was not re-read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "pi/agent10-sta-130"
+  at: "2026-12-01T04:18:01.856237Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes to what this note covers; the touched paths are the new owner read names in zero-reads and the shell gate move, and this note's body was not re-read."
+- note: "okf/architectures/docs-rendering.md"
+  by: "pi/agent10-sta-130"
+  at: "2026-12-01T04:18:01.856237Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes to what this note covers; the touched paths are the new owner read names in zero-reads and the shell gate move, and this note's body was not re-read."
+- note: "okf/architectures/live-events.md"
+  by: "pi/agent10-sta-130"
+  at: "2026-12-01T04:18:01.856237Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes to what this note covers; the touched paths are the new owner read names in zero-reads and the shell gate move, and this note's body was not re-read."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "pi/agent10-sta-130"
+  at: "2026-12-01T04:18:01.856237Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes to what this note covers; the touched paths are the new owner read names in zero-reads and the shell gate move, and this note's body was not re-read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "pi/agent10-sta-130"
+  at: "2026-12-01T04:42:12.704793Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed paragraphs against the final schema, query, migration and page code; the rest of each note was not re-read."
+  details: "STA-130 final: the archived-link filter, the profile rule parity and the banner button are described."
+- note: "okf/architectures/repo-sources.md"
+  by: "pi/agent10-sta-130"
+  at: "2026-12-01T04:42:12.704793Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed paragraphs against the final schema, query, migration and page code; the rest of each note was not re-read."
+  details: "STA-130 final: the archived-link filter, the profile rule parity and the banner button are described."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "pi/agent10-sta-130"
+  at: "2026-12-01T04:42:12.704793Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed paragraphs against the final schema, query, migration and page code; the rest of each note was not re-read."
+  details: "STA-130 final: the archived-link filter, the profile rule parity and the banner button are described."

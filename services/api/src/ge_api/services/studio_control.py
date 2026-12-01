@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets as _secrets
-from collections.abc import AsyncIterator, Callable, Iterable
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -293,15 +293,17 @@ async def _studio_deadline(when: float) -> AsyncIterator[None]:
         ) from exc
 
 
-def _sent_secrets(api_key: str | None, options: StudioLoadOptions) -> tuple[str, ...]:
-    """What a load sent that its error must not repeat: the endpoint's key and every
-    argument token, as the worker keeps the error on the run."""
+def _sent_secrets(
+    api_key: str | None, settings: Mapping[str, object]
+) -> tuple[str, ...]:
+    """What a request sent that its error must not repeat: the endpoint's key and
+    every argument token in *settings*, load options' or a saved request's as stored."""
     # Nothing reads which token is a flag: a key can be shaped like one and sit
     # anywhere, so every token and every part after `=` is a candidate.
     values = [
         part
-        for value in options.settings.values()
-        if not isinstance(value, str)
+        for value in settings.values()
+        if isinstance(value, (list, tuple))
         for token in value
         for part in (token, token.partition("=")[2])
     ]
@@ -941,7 +943,7 @@ async def begin_load(
         finished = False
         cancelled = False
         lapsed = False
-        sent_secrets = _sent_secrets(None, options)
+        sent_secrets = _sent_secrets(None, options.settings)
         error = _INTERRUPTED
         task = asyncio.current_task()
         assert task is not None
@@ -987,7 +989,7 @@ async def begin_load(
                 options.to_request(model_id, load_request_id)
                 async with _studio_deadline(_load_deadline()):
                     target = await _target(store, settings, resolver, current_endpoint)
-                    sent_secrets = _sent_secrets(target.api_key, options)
+                    sent_secrets = _sent_secrets(target.api_key, options.settings)
                     load_sent = True
                     await load_model(
                         _load_transport(transport),
@@ -1094,7 +1096,17 @@ async def unload(
     deadline = _load_deadline()
     async with _studio_deadline(deadline):
         target = await _target(store, settings, resolver, endpoint)
-        await unload_model(_load_transport(transport), target, model.model_id)
+        try:
+            await unload_model(_load_transport(transport), target, model.model_id)
+        except StudioControlError as exc:
+            # Studio's text reaches the route, so mask the key in it here.
+            # Review finding shown invalid (scrub other errors too): the route maps only
+            # StudioControlError to a detail; anything else is main.py's bare "Internal
+            # Server Error", and a transport error names the URL, never the key header.
+            secrets = _sent_secrets(target.api_key, {})
+            raise StudioControlError(
+                exc.status_code, _truncate_error(exc.message, secrets)
+            ) from exc
     if observed is not None:
         try:
             bind = session.bind
@@ -1205,11 +1217,13 @@ async def progress(
             live = None
         return StudioProgressView(state="loading", job=job, progress=live)
     default_transport = transport or HttpxEndpointTransport()
+    api_key: str | None = None
     # Review (should one deadline cover all three reads? no): each read gets its own
     # probe bound from `_snapshot_deadline`, which exists to end a read that never ends.
     try:
         async with _studio_deadline(_snapshot_deadline()):
             target = await _target(store, settings, resolver, endpoint)
+        api_key = target.api_key
         async with _studio_deadline(_snapshot_deadline()):
             live = await fetch_load_progress(default_transport, target)
         async with _studio_deadline(_snapshot_deadline()):
@@ -1217,9 +1231,18 @@ async def progress(
     except Exception as exc:
         if job is not None and job.state == "failed":
             return StudioProgressView(state="failed", job=job, progress=None)
-        if isinstance(exc, StudioControlError):
-            raise
-        raise StudioControlError(502, f"Studio unreachable: {exc}") from exc
+        # Studio's text reaches the route, so mask the key and saved tokens here.
+        failure = (
+            exc
+            if isinstance(exc, StudioControlError)
+            else StudioControlError(502, f"Studio unreachable: {exc}")
+        )
+        # The saved request as stored, unvalidated, so a row the schema now refuses
+        # still has its tokens masked rather than turning this into a 500.
+        secrets = _sent_secrets(api_key, model.requested_load_options or {})
+        raise StudioControlError(
+            failure.status_code, _truncate_error(failure.message, secrets)
+        ) from exc
     if live_status.active_model == model.model_id:
         # Only saved intent is verified: stored facts are an observation, and a
         # reload from Studio's own UI does not make a model nobody configured fail.
@@ -1243,7 +1266,9 @@ async def progress(
                     gateway_alias,
                     datetime.now(UTC),
                     state="failed",
-                    error=exc.message,
+                    error=_truncate_error(
+                        exc.message, _sent_secrets(target.api_key, options.settings)
+                    ),
                 )
                 return StudioProgressView(state="failed", job=failed, progress=live)
             if job is not None and job.state == "failed":

@@ -1041,7 +1041,7 @@ name and its required preview token of 1–100 characters.
 When deletion removes the benchmark, its Task QA sessions go too, deleted and read in one
 statement so that a generation the dispatcher commits during the deletion is read; the API
 signals each `starting` or `running` generation after commit so its next activity sees the
-missing row and stops. If the signal fails, the next `local-recovery` reconcile (interval:
+missing row and stops. If the signal fails, the next `remote-lane-reconcile` pass (interval:
 `okf/architectures/temporal-orchestration.md`, Schedules) finds its open workflow with no
 session row and signals it.
 

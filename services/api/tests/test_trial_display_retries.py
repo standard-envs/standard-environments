@@ -30,6 +30,11 @@ async def test_source_trigger_requeues_all_scopes_after_mid_publish_change(
     trial.finished_at = datetime.now(UTC)
     trial_id = trial.trial_id
     await session.flush()
+    initial_request = await session.scalar(
+        sa.select(DisplayProjectionJob).where(DisplayProjectionJob.trial_id == trial_id)
+    )
+    assert initial_request is not None
+    initial_generation = initial_request.generation
     job = await session.get(JobSubmission, trial.job_id)
     step_path = "steps/step-1/agent/trajectory.json"
     monkeypatch.setattr(session, "close", AsyncMock())
@@ -84,15 +89,18 @@ async def test_source_trigger_requeues_all_scopes_after_mid_publish_change(
     request = await session.scalar(
         sa.select(DisplayProjectionJob).where(DisplayProjectionJob.trial_id == trial_id)
     )
-    assert request is not None and request.generation == 2
+    assert request is not None and request.generation == initial_generation + 1
     assert request.attempts == 0 and request.lease_id is None
-    assert not list(
+    # Non-purge source updates keep committed rows intact and mark them pending
+    # so Zero stops serving stale revisions while replacement runs.
+    prior_rows = list(
         await session.scalars(
             sa.select(TrialDisplayProjection).where(
                 TrialDisplayProjection.trial_id == trial_id
             )
         )
     )
+    assert prior_rows and all(row.state == "pending" for row in prior_rows)
     assert await display_preparation.prepare_one_display(factory, object(), object())
     rows = list(
         await session.scalars(
@@ -129,6 +137,7 @@ async def test_retry_during_final_failure_lease_keeps_failure_visible(
     request = await session.scalar(
         sa.select(DisplayProjectionJob).where(DisplayProjectionJob.trial_id == trial_id)
     )
+    before_generation = request.generation
     request.attempts = display_preparation.MAX_ATTEMPTS
     request.lease_id = uuid4()
     request.available_at = datetime.now(UTC) + timedelta(seconds=300)
@@ -160,7 +169,7 @@ async def test_retry_during_final_failure_lease_keeps_failure_visible(
     assert response.json()["state"] == "pending"
     await session.refresh(request)
     assert request.attempts == 0 and request.error is None
-    assert request.generation == 2
+    assert request.generation == before_generation + 1
 
 
 async def test_missing_scope_stays_pending_until_preparation_finishes(

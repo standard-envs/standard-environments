@@ -146,7 +146,7 @@ test('a task document opens by the task\'s stored keys and its supported version
 });
 
 /** A trial's document is matched to the viewer's stored keys through `trial_keys`, with no endpoint answer behind it. */
-test('a trial document opens by the trial\'s stored keys, its supported versions and a current scrub, with no call to the endpoint', async () => {
+test('a trial document opens by the trial\'s stored keys and its supported versions, with no call to the endpoint', async () => {
   const response = await handleRequest(request('trials.display', {trialId: taskId}), 'https://api.example.test', noEndpoint);
   assert.equal(response.status, 200);
   const ast: QueryAST = (await response.json()).queries[0].ast;
@@ -157,13 +157,8 @@ test('a trial document opens by the trial\'s stored keys, its supported versions
   requireScalar(ast, 'scrub_version', '=', 2);
   requireScalar(ast, 'artifact_path', '=', 'agent/trajectory.json');
   requireScalar(requireExists(ast, 'trial_keys', ['trial_id'], ['trial_id']), 'key', 'IN', KEYS);
-  // The one OR is the scrub check; the key match stands beside it, so no branch of it opens a row.
-  const alternatives = conjuncts(ast.where).filter(condition => condition.type === 'or');
-  assert.equal(alternatives.length, 1);
-  assert.equal(alternatives[0].conditions?.length, 2);
-  const detached: QueryAST = {table: ast.table, where: {type: 'and', conditions: alternatives[0].conditions}};
-  requireScalar(detached, 'scrub_owner_id', 'IS', null);
-  requireExists(detached, 'users', ['scrub_owner_id', 'scrub_generation'], ['user_id', 'display_scrub_generation']);
+  // Credential generations no longer hide ready trial displays (STA-115).
+  assert.equal(conjuncts(ast.where).filter(condition => condition.type === 'or').length, 0);
 });
 
 test('entity queries no page calls are unknown names, refused before authorization', async () => {
@@ -489,6 +484,17 @@ test('an own list opens only by the viewer\'s own key, whatever else the stored 
   requireScalar(requireExists(ast, 'run_group_keys', ['group_id'], ['group_id']), 'key', 'IN', [`user:${ACCOUNT}`]);
 });
 
+/** The owner's own rows are the token's account: no argument names another, and no stored key opens them. */
+test('the profile, keys and repositories open by the token subject alone, with no call to the endpoint', async () => {
+  const {asts} = await runsAsts([{name: 'viewer.profile', args: {}}, {name: 'apiKeys.own', args: {}}, {name: 'repoSources.own', args: {}}]);
+  for (const [ast, column] of [[asts[0], 'user_id'], [asts[1], 'user_id'], [asts[2], 'owner_id']] as const) {
+    requireScalar(ast, column, '=', ACCOUNT);
+    assert.equal(keyTests(ast, 'IN').length, 0, `${ast.table} opens by no stored key`);
+  }
+  assert.equal(asts[2].related?.find(related => related.subquery.table === 'repo_benchmarks') !== undefined, true, 'the repository links follow their own source');
+  assert.equal(asts[2].limit, undefined, 'the repository list carries no limit');
+});
+
 test('a dataset page, named by its dataset and group, opens by its stored keys, with no call to the endpoint', /** A dataset group's page row, key-matched. */ async () => {
   const response = await handleRequest(request('leaderboards.datasetPage', {datasetId: taskId, groupId: deniedId}), 'https://api.example.test', noEndpoint);
   assert.equal(response.status, 200);
@@ -564,15 +570,18 @@ test('a runs query is open to the viewer\'s stored keys and nothing else', async
 test('a key taken from the stored list between two transforms is gone from the second, for every keyed query', async () => {
   const asked = [...everyRunsQuery, {name: 'jobs.viewport', args: {jobIds: [taskId]}}, ...everyGroupQuery, {name: 'tasks.display', args: {taskId}},
     {name: 'trials.display', args: {trialId: taskId}}, {name: 'analyzeBoards.parts', args: {boardId: taskId}}, {name: 'viewer.generation', args: {}},
+    {name: 'viewer.profile', args: {}}, {name: 'apiKeys.own', args: {}}, {name: 'repoSources.own', args: {}},
     {name: 'leaderboards.page', args: {benchmarkId}}, {name: 'leaderboards.datasetPage', args: {datasetId: taskId, groupId: deniedId}},
     {name: 'leaderboards.modelPage', args: {settingsId: taskId}}, {name: 'leaderboards.datasetModelPage', args: {settingsId: taskId}},
     {name: 'leaderboards.evidence', args: {page: {benchmarkId, groupId: null, partitionId: null}, pageId, boardId: taskId, part: JSON.stringify(['pageEvidence', pageId, 'row'])}},
     {name: 'campaigns.get', args: {campaignId: taskId}}, {name: 'campaigns.viewport', args: {campaignIds: [taskId, deniedId]}},
     {name: 'campaigns.tasks', args: {campaignId: taskId}}];
   assert.deepEqual(asked.map(query => query.name).sort(), Object.keys(KEYED_QUERIES).sort());
-  // The own list opens by the viewer's own key alone, which no share moves; the viewer's counter row opens by no key.
+  // The own list opens by the viewer's own key alone, which no share moves; the viewer's counter,
+  // profile, keys and repositories open by the token's account alone, and by no key.
+  const noKeys = ['viewer.generation', 'viewer.profile', 'apiKeys.own', 'repoSources.own'];
   const expected = /** The keys each query opens to while the stored list is *held*. */ (held: string[]) =>
-    asked.map(query => query.name === 'viewer.generation' ? [] : [query.name === 'runGroups.ownForSource' ? [`user:${ACCOUNT}`] : held]);
+    asked.map(query => noKeys.includes(query.name) ? [] : [query.name === 'runGroups.ownForSource' ? [`user:${ACCOUNT}`] : held]);
   const kept = ['audience:public', `user:${ACCOUNT}`];
   let stored = [...kept, `bench:${benchmarkId}`];
   const viewer = {secret: SECRET, held: /** The list as it is stored when a transform reads it. */ async () => stored};

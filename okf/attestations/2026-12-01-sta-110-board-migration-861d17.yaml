@@ -1,0 +1,7 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-110-board-migration"
+  at: "2026-12-01T05:10:54.179482Z"
+  kind: reread
+  status: pass
+  method: "Read the three passages naming the STA-110 migration (the stats-field parity paragraph, the grader-key paragraph and the task_corr part bullet) against 20261201_sta110_board_cleanup.py's upgrade() steps, analyze_parts.assemble and the web assembleBoard; searched the note for task_corr, [\"stats\", the stats-part skip, md5 and sha256 and found no other passage naming them. Other passages were not re-read."
+  details: "STA-110 migration PR: the migration deletes the task_corr parts, the dropped grader rows and the removed board fields, re-digests by md5, and assemble/assembleBoard no longer skip [\"stats\", \u2026] parts."

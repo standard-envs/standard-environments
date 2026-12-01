@@ -2,11 +2,7 @@
 counts; the `BASE` queries share one set of binds, the others bind trial ids alone."""
 
 from ge_api.services.agent_receipts import EARLIER_RECEIPT_TEXT
-from ge_api.services.metric_registry import (
-    AGENT_FAILURE,
-    RETRIED_ATTEMPTS,
-    RETRIED_PREFIX,
-)
+from ge_api.services.metric_registry import REWARD_PREFIX, STORED_METRICS
 
 #: Counted trials' (config, task `org/name`, key, value) rows, then per-task cells:
 #: values from scored trials, `agent_failure` from agent failures too, void from none.
@@ -34,20 +30,11 @@ raw AS (
       ON x.trial_id IN (c.trial_id, c.root_trial_id) AND x.complete
      AND x.trial_id = CASE WHEN x.metric_key = ANY(CAST(:run_keys AS text[]))
                            THEN c.root_trial_id ELSE c.trial_id END
-     -- The projector's own inputs, stored beside the registry's keys, are no measure.
-     AND x.metric_key NOT IN ('{AGENT_FAILURE}', '{RETRIED_ATTEMPTS}')
-     AND NOT starts_with(x.metric_key, '{RETRIED_PREFIX}'){ONLY_METRIC}
-   WHERE c.outcome_class = 'scored'
-  UNION ALL
-  -- Rewards may share a local criterion id, so another reward's names its dimension.
-  SELECT c.config, c.task_org || '/' || c.task_name,
-         'judge:' || CASE WHEN r.dimension = :primary THEN ''
-                          ELSE r.dimension || '/' END || r.criterion_id,
-         r.score, c.trial_id
-    FROM counted c JOIN trial_criterion_results r ON r.trial_id = c.trial_id
-   WHERE c.outcome_class = 'scored' AND r.kind = ANY(CAST(:judge_kinds AS text[]))
-     AND r.status = 'scored'
-     AND r.score IS NOT NULL{ONLY_JUDGE})
+     -- Only registry keys and reward dimensions are measures: not the projector's
+     -- inputs, nor a key the registry dropped whose rows are still stored (STA-110).
+     AND (x.metric_key IN ({MEASURES})
+          OR starts_with(x.metric_key, '{REWARD_PREFIX}')){ONLY_METRIC}
+   WHERE c.outcome_class = 'scored')
 """
 
 #: The counted trials as three bound arrays, the page's own selection.
@@ -55,35 +42,36 @@ MEMBERS_FROM_ARRAYS = """m(config, trial_id) AS (
   SELECT * FROM unnest(CAST(:configs AS text[]), CAST(:trials AS uuid[])))"""
 
 
-#: Each `RAW` branch's limit to the keys bound as `:keys`; a judge branch runs only when
-#: a `judge:` key is bound, and an unkeyed read fills each with nothing.
+#: The slot limiting each `RAW` branch to the keys bound as `:keys`; an unkeyed read
+#: fills each slot with an empty string.
 _ONLY = {
     "{ONLY_REWARD}": " AND 'reward' = ANY(CAST(:keys AS text[]))",
     "{ONLY_FAILURE}": " AND 'agent_failure' = ANY(CAST(:keys AS text[]))",
     "{ONLY_METRIC}": " AND x.metric_key = ANY(CAST(:keys AS text[]))",
-    "{ONLY_JUDGE}": " AND EXISTS (SELECT 1 FROM unnest(CAST(:keys AS text[])) k"
-    " WHERE starts_with(k, 'judge:'))",
 }
 
 
+#: The registry's stored keys, quoted for `RAW`'s `IN` list.
+_MEASURES = ", ".join(f"'{m.key}'" for m in STORED_METRICS)
+
+
 def _filled(body: str, members: str, keyed: bool = False) -> str:
-    """*body* over this member source, with the stored inputs' keys named; *keyed*
+    """*body* over this member source, with the registry's measure keys named; *keyed*
     reads only the keys bound as `:keys`."""
     for slot, limit in _ONLY.items():
         body = body.replace(slot, limit if keyed else "")
     return (
         body.replace("{MEMBERS}", members)
-        .replace("{AGENT_FAILURE}", AGENT_FAILURE)
-        .replace("{RETRIED_ATTEMPTS}", RETRIED_ATTEMPTS)
-        .replace("{RETRIED_PREFIX}", RETRIED_PREFIX)
+        .replace("{MEASURES}", _MEASURES)
+        .replace("{REWARD_PREFIX}", REWARD_PREFIX)
     )
 
 
-#: The board-wide part: a grader's key kept or dropped by every run group's coverage,
-#: then the per-task cells of what is kept.
+#: The board-wide part: which reward-dimension keys the run groups' task coverage keeps,
+#: then the per-task cells of the kept keys.
 SPANS = """
-, -- A grader's own key stays only when a run group has it on two or more tasks, or on
--- every task the board covers; one graded on a single case compares no run groups.
+, -- A reward dimension's key stays only when a run group has it on two or more tasks,
+-- or on every task the board covers; one graded on one case compares no run groups.
 -- Review finding (PR 1251, count covered tasks from all outcomes) does not hold: void
 -- and platform-failed attempts never enter a board's trials, so each task the board
 -- lists has a `raw` row and this count is the task list's.
@@ -92,30 +80,16 @@ spans AS (
     SELECT config, key, count(DISTINCT task) AS tasks FROM raw GROUP BY config, key) s
    GROUP BY key
   HAVING max(tasks) >= LEAST(2, (SELECT count(DISTINCT task) FROM raw))),
--- A criterion id is local to its task's rubric (RandomBench's r003 names 8 criteria
--- on 8 tasks, 2026-11-04): one worded apart on two tasks is no one measure; dropped.
-mixed AS (
-  SELECT 'judge:'
-         || CASE WHEN r.dimension = :primary THEN '' ELSE r.dimension || '/' END
-         || r.criterion_id AS key
-    FROM counted c JOIN trial_criterion_results r ON r.trial_id = c.trial_id
-   WHERE c.outcome_class = 'scored' AND r.kind = ANY(CAST(:judge_kinds AS text[]))
-     AND r.status = 'scored' AND r.score IS NOT NULL{ONLY_JUDGE}
-   GROUP BY 1
-  HAVING count(DISTINCT coalesce(r.description, r.criterion_name, '')) > 1),
 v AS (
   SELECT * FROM raw
-   WHERE (key IN (SELECT key FROM spans)
-          OR NOT EXISTS (SELECT 1 FROM unnest(CAST(:graders AS text[])) AS g(prefix)
-                          WHERE starts_with(raw.key, g.prefix)))
-     AND key NOT IN (SELECT key FROM mixed)),
+   WHERE key IN (SELECT key FROM spans) OR NOT starts_with(raw.key, :reward)),
 cells AS (
   SELECT config, task, key, avg(value) AS mean, count(*) AS n, min(value) AS lo,
          max(value) AS hi, stddev_samp(value) AS sd
     FROM v GROUP BY config, task, key)
 """
 
-#: Cells before the grader-key rule, as the stored cells table holds them.
+#: Cells before the reward-dimension rule, as the stored cells table holds them.
 STORED_CELLS = """
 , cells AS (
   SELECT config, task, key, avg(value) AS mean, count(*) AS n, min(value) AS lo,

@@ -47,5 +47,7 @@ export async function verifiedIdentity(session: WorkosSession): Promise<Identity
     // GE preserves saved names and fills missing ones from its verified WorkOS lookup.
     displayName: principal.display_name ?? "",
     canReview: principal.capabilities.includes("can_review"),
+    // The verified session's own email, so the profile page needs no REST read for it.
+    email: session.user.email ?? null,
   };
 }

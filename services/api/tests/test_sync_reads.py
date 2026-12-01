@@ -82,6 +82,30 @@ async def test_zero_disabled_by_default(client, users):
     assert response.status_code == 503
 
 
+def test_an_api_key_is_refused_a_session_only_replica_token(monkeypatch):
+    """The replica credential takes a browser session; a key cannot mint one."""
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+    from starlette.requests import Request
+
+    from ge_api.deps import require_session
+
+    services = SimpleNamespace(
+        settings=SimpleNamespace(identity=SimpleNamespace(api_key_prefix="ge-sk-"))
+    )
+    monkeypatch.setattr("ge_api.deps.get_services", lambda request: services)
+    request = Request(
+        {
+            "type": "http",
+            "headers": [(b"authorization", b"Bearer ge-sk-not-a-session")],
+        }
+    )
+    with pytest.raises(HTTPException) as refused:
+        require_session(request, object())
+    assert refused.value.status_code == 403
+
+
 async def test_token_has_only_scoped_identity(client, users, sync_enabled):
     """No original token, role snapshot, or provider credentials enter Zero."""
     token = await _token(client)
@@ -107,6 +131,7 @@ async def test_the_token_reply_names_the_list_generation_it_was_minted_under(
     second = await client.post("/sync/token", headers=as_user(CB_OWNER))
 
     assert first.json()["permissions_generation"] == before
+    assert first.json()["api_key_prefix"] == "ge-sk-"
     assert second.json()["permissions_generation"] == before + 1
 
 

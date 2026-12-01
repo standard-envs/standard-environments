@@ -6,8 +6,8 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import CustomBenchmark
-from ge_api.db.tables.identity import User
-from ge_api.profile_schemas import PersonNameRead, ProfileWrite
+from ge_api.db.tables.identity import AccountProfileRow, User
+from ge_api.profile_schemas import PersonNameRead, ProfileWrite, profile_complete
 from ge_api.services.custom_benchmarks import refresh_listings
 from ge_api.services.live_changes import notify_leaderboard_pages
 
@@ -46,6 +46,21 @@ async def save_profile(
         sa.update(User)
         .where(User.user_id == user_id)
         .values(**profile.model_dump(), display_name=name)
+    )
+    # The replica's row takes the flag from this rule, not a second copy of it in SQL.
+    await session.execute(
+        sa.update(AccountProfileRow)
+        .where(AccountProfileRow.user_id == user_id)
+        .values(
+            first_name=profile.first_name,
+            last_name=profile.last_name,
+            github_username=profile.github_username,
+            linkedin_url=profile.linkedin_url,
+            website_url=profile.website_url,
+            profile_complete=profile_complete(
+                profile.first_name, profile.last_name, profile.linkedin_url
+            ),
+        )
     )
     if before != name:
         await refresh_listings(session, CustomBenchmark.owner_id == user_id)

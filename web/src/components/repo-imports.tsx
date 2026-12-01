@@ -23,6 +23,8 @@ import {
 } from "@/data/repo-sources-client";
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { ZERO_PENDING } from "@/lib/zero-connection";
+import { useZeroRepoSources, type ZeroRepoSource } from "@/lib/zero-reads";
 import { formatRelative } from "@/lib/utils";
 
 export const repoImportKeys = {
@@ -101,14 +103,46 @@ export function useFreeRepoSets(enabled: boolean) {
   return { sources, free, unread, retry, reading: manifests.some((query) => query.isPending) };
 }
 
-/** The caller's connected repositories, one query for every page that lists them. */
+/** One replica repository row as the page's shape, its eval-set links included. */
+function repoSourceFromZero(row: ZeroRepoSource): RepoSource {
+  return {
+    source_id: row.sourceId,
+    installation_id: row.installationId,
+    github_repo_id: row.githubRepoId,
+    full_name: row.fullName,
+    default_branch: row.defaultBranch,
+    manifest_path: row.manifestPath,
+    created_at: new Date(row.createdAt).toISOString(),
+    benchmarks: (row.benchmarks ?? []).map(/** One eval-set link in the page's shape. */ (link) => ({
+      manifest_path: link.manifestPath,
+      benchmark_id: link.benchmarkId,
+      current_import_id: link.importId,
+    })),
+  };
+}
+
+/** The caller's connected repositories, one query for every page that lists them;
+ *  the replica answers, REST only when it cannot. */
 export function useRepoSources(enabled = true) {
   const { identity } = useIdentity();
-  return useQuery({
+  const zero = useZeroRepoSources(enabled);
+  const rows = Array.isArray(zero) ? zero : undefined;
+  const rest = useQuery({
     queryKey: repoImportKeys.sources(identity.userId),
     queryFn: ({ signal }) => fetchRepoSources(signal),
-    enabled,
+    enabled: enabled && rows === undefined && zero !== ZERO_PENDING,
   });
+  const fromZero = rows !== undefined;
+  const data = rows ? rows.map(repoSourceFromZero) : rest.data;
+  const pending = !fromZero && rest.isPending;
+  return {
+    ...rest,
+    data,
+    isPending: pending,
+    isLoading: pending,
+    isError: !fromZero && rest.isError,
+    error: fromZero ? null : rest.error,
+  };
 }
 
 /** One eval set's imports (every set's for a null one), re-read as a running one moves. */

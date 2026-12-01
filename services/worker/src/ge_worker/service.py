@@ -142,6 +142,7 @@ from ge_api.services.job_demotion import (
     stored_trials_failure,
 )
 from ge_api.services.job_log_redaction import (
+    JobLogRedactionMissing,
     JobLogRedactionUnavailable,
     JobLogRedactionUncertified,
     load_job_log_redaction_materials,
@@ -1648,6 +1649,11 @@ class JobService:
             reconcile = getattr(runner, "reconcile", None)
             if reconcile is None:
                 continue
+            params = inspect.signature(reconcile).parameters
+            accepts_live_only = "live_only" in params or any(
+                p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
+            )
+            eager_known: list[UUID] | None = None
             with pass_lap("lane_rows"):
                 active = list(
                     await session.scalars(
@@ -1660,28 +1666,56 @@ class JobService:
                         )
                     )
                 )
-                # Deliberately every deployment's rows: stacks sharing a database
-                # share one Batch estate, and `reconcile` deletes jobs, hosts and
-                # secrets no known row names, so a deployment-scoped set would let
-                # one stack reap the other's live VMs.
-                known = list(
-                    await session.scalars(
-                        sa.select(JobSubmission.job_id).where(
-                            JobSubmission.environment == environment,
-                            *([JobSubmission.kind == kind] if kind else []),
+                if not accepts_live_only:
+                    eager_known = list(
+                        await session.scalars(
+                            sa.select(JobSubmission.job_id).where(
+                                JobSubmission.environment == environment,
+                                *([JobSubmission.kind == kind] if kind else []),
+                            )
                         )
                     )
-                )
-            # Commit the reads so no pool connection idles through the provider calls.
+            # Commit the read so no pool connection idles through the provider calls.
             # Review (2026-11-19), shown invalid: a failed commit stops the pass as a
             # failed read above does; its time falls in the row's untimed remainder.
             await session.commit()
             pass_count("lanes")
             pass_count("active", len(active))
-            pass_count("known", len(known))
+            if eager_known is not None:
+                pass_count("known", len(eager_known))
+
+            async def _lookup_known(
+                ids: Collection[UUID],
+                *,
+                _env: str = environment,
+                _kind: str | None = kind,
+            ) -> set[UUID]:
+                """Return only non-live ids matching *ids*, so rows created after the
+                active snapshot stay protected from destructive cleanup."""
+                if not ids:
+                    return set()
+                async with self._sessionmaker() as lookup:
+                    found = set(
+                        await lookup.scalars(
+                            sa.select(JobSubmission.job_id).where(
+                                JobSubmission.environment == _env,
+                                *([JobSubmission.kind == _kind] if _kind else []),
+                                JobSubmission.job_id.in_(ids),
+                                JobSubmission.status.not_in(
+                                    (RunStatus.PENDING, RunStatus.RUNNING)
+                                ),
+                            )
+                        )
+                    )
+                pass_count("known", len(found))
+                return found
+
             try:
                 with pass_lap("lane_reconcile"):
-                    report = await reconcile(active, known)
+                    if accepts_live_only:
+                        report = await reconcile(active, _lookup_known, live_only=True)
+                    else:
+                        report = await reconcile(active, eager_known or [])
             except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
                 logger.exception("reconcile failed for lane %s", environment)
                 continue
@@ -4591,13 +4625,11 @@ class JobService:
         None there turned the shape pass off on precisely the path that has no
         other defence.
 
-        **Revoked credentials are included, deliberately.** Revoking is what a
-        contributor does when they think a token leaked; doing it while a job
-        is running would otherwise build the ingest scrubber without that
-        secret and land it in `harbor_payload` -- the one moment the scrubber
-        exists for. The material is destroyed on revocation, so a revoked
-        credential is skipped by `live_secrets` and the run's own resolved
-        secret is what covers it; see the ticket Review for the residual race.
+        **Revoked credentials and fallback residual.** Bound and submitter vault keys
+        that still exist are included via `_run_redaction_secrets`, and shape patterns
+        always run. Once revocation deletes a credential's vault blob and invalidates
+        any launch capture, this path falls back to remaining live keys plus shapes, so
+        an opaque revoked key with no recognized shape is not masked by exact value.
         """
         # **Any role, not just the agent.** The gate's oracle rung binds only a
         # judge -- all of its spend *is* the judge's -- and keying on AGENT
@@ -4617,28 +4649,15 @@ class JobService:
             None if job.gateway_route is not None else secret_owner_id
         )
         secret_owner_id = secret_owner_id or route_credential_id
-        if secret_owner_id is None or job.submitted_by is None:
-            source = job.credential_source or CredentialSource.UNKNOWN
+        source = job.credential_source or CredentialSource.UNKNOWN
+        if secret_owner_id is None and job.gateway_route is None:
             return source, shape_scrub, None
 
-        source = job.credential_source or CredentialSource.UNKNOWN
-        secrets = await live_secrets(
-            session,
-            self._services.secrets,
-            user_id=job.submitted_by,
-            include_revoked=True,
-        )
-        if job.gateway_route is not None:
-            with contextlib.suppress(SecretNotFound):
-                secrets.append(
-                    await self._services.secrets.get(job.gateway_route.secret_ref)
-                )
-        # An unreadable capture raises into the terminal retry, not a partial scrub.
-        secrets.extend(await self._captured_redaction_materials(session, job) or [])
+        secrets = await self._run_redaction_secrets(session, job)
         return (
             source,
             (_scrubber_over(secrets) if secrets else shape_scrub),
-            provenance_id,
+            provenance_id if job.submitted_by is not None else None,
         )
 
     async def _reconcile_model_usage(
@@ -5725,9 +5744,10 @@ class JobService:
         job.log_redaction_by_pattern = True
         await session.flush()
 
-    async def _live_preview_scrubber(
+    async def _run_redaction_secrets(
         self, session: AsyncSession, job: JobSubmission
-    ) -> Callable[[str], str] | None:
+    ) -> list[str]:
+        """Collect bound, owner-live, gateway, and captured redaction materials."""
         credential_ids = {
             credential_id
             for role in CredentialRole
@@ -5738,46 +5758,62 @@ class JobService:
             and job.gateway_route.credential_id is not None
         ):
             credential_ids.add(job.gateway_route.credential_id)
-        if not credential_ids:
-            return shape_scrub
-        if job.submitted_by is None:
-            return None
         secrets: list[str] = []
         for credential_id in credential_ids:
             credential = await session.get(UserCredential, credential_id)
-            if credential is None or credential.user_id != job.submitted_by:
-                return None
-            try:
+            if credential is None or (
+                job.submitted_by is not None and credential.user_id != job.submitted_by
+            ):
+                continue
+            with contextlib.suppress(SecretNotFound):
                 secrets.append(await self._services.secrets.get(credential.secret_ref))
-            except SecretNotFound:
-                return None
+        if job.submitted_by is not None:
+            secrets.extend(
+                await live_secrets(
+                    session,
+                    self._services.secrets,
+                    user_id=job.submitted_by,
+                    include_revoked=True,
+                )
+            )
         if job.gateway_route is not None:
-            try:
+            with contextlib.suppress(SecretNotFound):
                 secrets.append(
                     await self._services.secrets.get(job.gateway_route.secret_ref)
                 )
-            except SecretNotFound:
-                return None
+        # An unreadable capture raises into the caller's retry or skip path.
+        secrets.extend(await self._captured_redaction_materials(session, job))
+        return secrets
+
+    async def _live_preview_scrubber(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> Callable[[str], str] | None:
+        """Build the best-effort live-preview scrubber; None only on capture outage."""
+        has_bound = any(
+            job.credential_for(role) is not None for role in CredentialRole
+        ) or (
+            job.gateway_route is not None
+            and job.gateway_route.credential_id is not None
+        )
+        if not has_bound and job.gateway_route is None:
+            return shape_scrub
         try:
-            captured = await self._captured_redaction_materials(session, job)
+            secrets = await self._run_redaction_secrets(session, job)
         except JobLogRedactionUnavailable:
             return None
-        if captured is None:
-            return None
-        secrets.extend(captured)
         return _scrubber_over(secrets)
 
     async def _captured_redaction_materials(
         self, session: AsyncSession, job: JobSubmission
-    ) -> list[str] | None:
-        """The values injected at launch, None once revoked or purged; an unreadable
-        capture raises, since an in-place edit leaves the vault without them."""
+    ) -> list[str]:
+        """The values injected at launch, or empty once revoked or purged; an unreadable
+        capture still raises so a real vault outage is not hidden."""
         try:
             captured = await load_job_log_redaction_materials(
                 session, self._services.secrets, job.job_id
             )
-        except JobLogRedactionUncertified:
-            return None
+        except (JobLogRedactionUncertified, JobLogRedactionMissing):
+            return []
         # No capture row: a run launched before 2026-09-29 without credentials, or
         # a later run, which keeps no copy and is scrubbed from the vault and patterns.
         return captured or []
@@ -8321,6 +8357,8 @@ class JobService:
 
     async def reconcile_remote_lanes(self) -> None:
         """Sweep each remote lane, then catch run ends whose event never came."""
+        if self._settings.reconcile_interval_seconds <= 0:
+            return
         from ge_worker.runner_build_events import publish_build_reconcile
 
         try:
@@ -8341,21 +8379,20 @@ class JobService:
         # the copied-database switch (ticket 121, `test_gcp_batch_lane.py`), no stack
         # sets it, and it already stopped the Cloud Run look and the ended-job look, so
         # main's 10 s status-only look at 0 never caught a lost end either.
-        if self._settings.reconcile_interval_seconds > 0:
-            try:
-                await self.mark_batch_looks()
-            except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
-                logger.exception("batch event reconcile failed")
-            try:
-                with pass_lap("cloud_run"):
-                    await self.mark_cloud_run_looks()
-            except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
-                logger.exception("cloud run event reconcile failed")
-            try:
-                with pass_lap("refinements"):
-                    await self.collect_refinements()
-            except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
-                logger.exception("refinement collection reconcile failed")
+        try:
+            await self.mark_batch_looks()
+        except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
+            logger.exception("batch event reconcile failed")
+        try:
+            with pass_lap("cloud_run"):
+                await self.mark_cloud_run_looks()
+        except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
+            logger.exception("cloud run event reconcile failed")
+        try:
+            with pass_lap("refinements"):
+                await self.collect_refinements()
+        except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
+            logger.exception("refinement collection reconcile failed")
 
     def _local_runners(self) -> dict[str, LocalHarborRunner]:
         """The local runners this worker serves, by lane: empty without `host` scope,

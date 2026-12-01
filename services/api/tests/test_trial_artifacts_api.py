@@ -4141,11 +4141,14 @@ def test_a_tail_cut_inside_a_character_of_a_saved_key_shows_none_of_the_key() ->
     assert _scrubbed_tail(payload, True, Scrubber([key])) == "\nlast line\n"
 
 
-async def test_files_are_withheld_when_the_runs_credentials_cannot_be_masked(
-    client, api_app, session, users, tmp_path
+async def test_files_are_withheld_only_on_scrubber_outage_not_uncertified_capture(
+    client, api_app, session, users, tmp_path, monkeypatch
 ) -> None:
-    """TM-03: with no exact scrubber a file, and the names a listing serves, are
-    refused rather than served shape-only."""
+    """Uncertified capture still serves files (live keys + shapes); a real vault
+    outage (`run_scrubber` returning None) still answers 503."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.services import trial_artifacts
     from ge_api.services.job_log_redaction import record_job_log_redaction_context
 
     task = await _task(session, name="unmaskable", visibility=TaskVisibility.PRIVATE)
@@ -4160,14 +4163,22 @@ async def test_files_are_withheld_when_the_runs_credentials_cannot_be_masked(
     )
     await session.commit()
     stdout = {"path": "widget__abc1234/verifier/test-stdout.txt"}
-
-    for route, params in [
+    routes = [
         (f"artifacts/agent/{AGENT}.txt/download", None),
         ("files/content", stdout),
         ("files/archive", None),
         ("files", None),
         ("artifacts", None),
-    ]:
+    ]
+
+    for route, params in routes:
+        response = await client.get(
+            f"/trials/{trial.trial_id}/{route}", params=params, headers=as_user(RUNNER)
+        )
+        assert response.status_code == 200, (route, response.text)
+
+    monkeypatch.setattr(trial_artifacts, "run_scrubber", AsyncMock(return_value=None))
+    for route, params in routes:
         response = await client.get(
             f"/trials/{trial.trial_id}/{route}", params=params, headers=as_user(RUNNER)
         )

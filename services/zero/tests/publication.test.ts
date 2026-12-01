@@ -77,6 +77,18 @@ test('campaign_keys replicates the two columns a campaign is read through, and i
   assert.equal(columns('campaign_key_pending'), undefined);
 });
 
+test('the owner account tables publish only the columns the browser reads, and no secret', /** Pin the profile, key and repository allowlists. */ () => {
+  const columns = /** One table's published columns. */ (name: string) => committed.tables.find(/** The table of that name. */ (entry: {table: string}) => entry.table === name)?.columns;
+  assert.deepEqual(columns('api_keys'), ['created_at', 'expires_at', 'label', 'last_used_at', 'prefix', 'revoked_at', 'user_id']);
+  assert.deepEqual(columns('account_profile_rows'), ['first_name', 'github_username', 'last_name', 'linkedin_url', 'profile_complete', 'record_gateway_calls', 'user_id', 'website_url']);
+  assert.deepEqual(columns('repo_sources'), ['created_at', 'default_branch', 'full_name', 'github_repo_id', 'installation_id', 'manifest_path', 'owner_id', 'source_id']);
+  assert.deepEqual(columns('repo_benchmarks'), ['benchmark_id', 'import_id', 'manifest_path', 'source_id']);
+  assert.deepEqual(columns('custom_benchmarks'), ['archived_at', 'benchmark_id']);
+  for (const table of ['api_keys', 'account_profile_rows', 'repo_sources', 'repo_benchmarks', 'custom_benchmarks']) {
+    for (const column of columns(table)) assert.doesNotMatch(column, /hash|salt|secret|token|email/);
+  }
+});
+
 // Review finding (docstrings sit inline before the callbacks), shown invalid: Code rule 2 asks a docstring of every function, an inline callback included.
 test('accounts replicate their id and two counters, and the permission list stays a server read', /** Pin the accounts allowlist: a browser is sent the counters, never the list. */ () => {
   const columns = committed.tables.find(/** Locate the accounts table. */ (entry: {table: string}) => entry.table === 'users')?.columns;

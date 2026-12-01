@@ -194,10 +194,10 @@ class WorkerSettings(BaseSettings):
 
     @model_validator(mode="after")
     def _build_recovery_requires_reconcile(self) -> WorkerSettings:
-        """An enabled recovery producer must keep the shared estate schedule active."""
+        """An enabled recovery producer must keep remote provider scans active."""
         # Review finding shown invalid: only `reconcile_remote_lanes` publishes the
-        # build recovery hint, and `housekeeping` lists no `remote-lane-reconcile` row
-        # at 0, so without this guard such a stack would start and never publish it.
+        # build recovery hint, and it skips remote provider scans at 0, so without
+        # this guard such a stack would start and never publish it.
         if self.build_events_recovery_topic and self.reconcile_interval_seconds <= 0:
             raise ValueError("runner build event recovery requires estate reconcile")
         return self

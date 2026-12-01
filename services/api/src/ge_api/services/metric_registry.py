@@ -61,17 +61,6 @@ class RewardInput(NamedTuple):
     status: str
 
 
-class CriterionInput(NamedTuple):
-    """One `trial_criterion_results` row."""
-
-    criterion_id: str
-    dimension: str
-    score: float | None
-    passed: bool | None
-    status: str
-    error: str | None
-
-
 @dataclass(frozen=True)
 class TrialMetricInput:
     """Everything the registry reads for one trial; absent facts stay None or empty."""
@@ -86,7 +75,6 @@ class TrialMetricInput:
     #: Distinct trials of this trial's job, which decides whether job usage is its own.
     job_trial_count: int = 1
     rewards: Sequence[RewardInput] = ()
-    criteria: Sequence[CriterionInput] = ()
     #: The current `trial_metric_projections.document`; None when there is none.
     trace: Mapping[str, Any] | None = None
 
@@ -417,23 +405,6 @@ def _scored_reward(source: TrialMetricInput, name: str) -> float | None:
     return source.scored_rewards.get(name)
 
 
-def _criterion_pass_fraction(source: TrialMetricInput) -> Measured | None:
-    """Scored criteria that passed, complete only while none is unscored."""
-    scored = [c for c in source.criteria if c.status == "scored"]
-    if not scored:
-        return None
-    passed = sum(bool(c.passed) for c in scored)
-    return Measured(passed / len(scored), len(scored) == len(source.criteria))
-
-
-def _criterion_all_pass(source: TrialMetricInput) -> Measured | None:
-    """1 when every criterion passed, 0 once one failed; unscored leaves it unknown."""
-    scored = [c for c in source.criteria if c.status == "scored"]
-    if any(not c.passed for c in scored):
-        return Measured(0.0)
-    return Measured(1.0) if scored and len(scored) == len(source.criteria) else None
-
-
 def _row(
     key: str,
     label: str,
@@ -446,8 +417,7 @@ def _row(
     graded: bool = False,
     verdict: bool = False,
 ) -> MetricRow:
-    """One registry row, in the order the columns read; every Quality and Rubric row is
-    graded."""
+    """One registry row, in the order the columns read; every Quality row is graded."""
     return MetricRow(
         key,
         label,
@@ -457,12 +427,12 @@ def _row(
         method,
         extract,
         config_aggregate=config_aggregate,
-        graded=graded or group in (_QUALITY, _RUBRIC),
+        graded=graded or group == _QUALITY,
         verdict=verdict,
     )
 
 
-_QUALITY, _RUBRIC, _RELIABILITY = "Quality", "Rubric", "Reliability"
+_QUALITY, _RELIABILITY = "Quality", "Reliability"
 _EFFICIENCY, _BEHAVIOUR = "Efficiency and cost", "Behaviour"
 _SHARE_METHOD = (
     "Calls of this tool class divided by all tool calls, classed by the harness's "
@@ -470,25 +440,6 @@ _SHARE_METHOD = (
     "a read or search."
 )
 STORED_METRICS: tuple[MetricRow, ...] = (
-    _row(
-        "criterion_pass_fraction",
-        "Criteria passed",
-        "fraction",
-        "higher",
-        _RUBRIC,
-        "Scored criteria that passed divided by scored criteria.",
-        _criterion_pass_fraction,
-    ),
-    _row(
-        "criterion_all_pass",
-        "All criteria passed",
-        "fraction",
-        "higher",
-        _RUBRIC,
-        "1 when every criterion passed and 0 once one failed; unknown while a "
-        "criterion is unscored.",
-        _criterion_all_pass,
-    ),
     _row(
         "gateway_requests",
         "Gateway requests",
@@ -842,91 +793,14 @@ def _reward_row(dimension: str) -> MetricRow:
     )
 
 
-#: The rows each criterion dimension a trial recorded gets: key prefix, label and
-#: method templates, unit, direction, and the value from passed and scored counts.
-CRITERIA_ROWS: tuple[
-    tuple[str, str, str, str, Direction, Callable[[int, int], float]], ...
-] = (
-    (
-        "criteria_passed:",
-        "{} criteria passed",
-        "Scored {} criteria that passed.",
-        "count",
-        "higher",
-        lambda passed, scored: passed,
-    ),
-    (
-        "criteria_scored:",
-        "{} criteria scored",
-        "Scored {} criteria.",
-        "count",
-        "neutral",
-        lambda passed, scored: scored,
-    ),
-    (
-        "criteria_pass:",
-        "{} pass rate",
-        "Scored {} criteria that passed divided by scored {} criteria.",
-        "fraction",
-        "higher",
-        lambda passed, scored: passed / scored,
-    ),
-)
-#: The key prefixes of each grader's own dimensions: its reward and criteria rows, and
-#: its judge criteria, whose keys `analyze_queries.BASE` builds.
-GRADER_PREFIXES: tuple[str, ...] = (
-    REWARD_PREFIX,
-    *(spec[0] for spec in CRITERIA_ROWS),
-    "judge:",
-)
-
-
-def _criteria_row(
-    spec: tuple[str, str, str, str, Direction, Callable[[int, int], float]],
-    dimension: str,
-) -> MetricRow:
-    """One of the rows of one recorded criterion dimension."""
-    prefix, label, method, unit, direction, value = spec
-
-    def extract(source: TrialMetricInput) -> Measured | None:
-        """This dimension's scored criteria, complete while none of them is unscored."""
-        # Review finding (PR 1174, quadratic criteria scan) does not apply: no
-        # measurement shows this scan costing anything at the criteria counts
-        # production records.
-        rows = [c for c in source.criteria if c.dimension == dimension]
-        scored = [c for c in rows if c.status == "scored"]
-        if not scored:
-            return None
-        passed = sum(bool(c.passed) for c in scored)
-        return Measured(float(value(passed, len(scored))), len(scored) == len(rows))
-
-    return _row(
-        f"{prefix}{dimension}",
-        label.format(dimension),
-        unit,
-        direction,
-        _RUBRIC,
-        method.format(dimension, dimension),
-        extract,
-    )
-
-
 def metric_row(key: str) -> MetricRow | None:
-    """The row describing one stored key, a recorded reward or criterion dimension's
-    included."""
+    """The row describing one stored key, including a recorded reward dimension."""
     if key.startswith(REWARD_PREFIX):
         return (
             _reward_row(key[len(REWARD_PREFIX) :])
             if key[len(REWARD_PREFIX) :]
             else None
         )
-    for spec in CRITERIA_ROWS:
-        if key.startswith(spec[0]):
-            return (
-                _criteria_row(spec, key[len(spec[0]) :])
-                if key[len(spec[0]) :]
-                else None
-            )
     return _BY_KEY.get(key)
 
 
@@ -938,12 +812,6 @@ def extract_metrics(source: TrialMetricInput) -> dict[str, Measured]:
             _reward_row(dimension)
             for dimension in dict.fromkeys(r.dimension for r in source.rewards)
             if dimension
-        ),
-        *(
-            _criteria_row(spec, dimension)
-            for dimension in dict.fromkeys(c.dimension for c in source.criteria)
-            if dimension
-            for spec in CRITERIA_ROWS
         ),
     ]
     values = ((row.key, row.extract(source)) for row in rows)

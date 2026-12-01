@@ -1,0 +1,28 @@
+- note: "okf/architectures/harness-library.md"
+  by: "deepseek/sta-87-harden-harness-mcp-inputs"
+  at: "2026-12-01T05:00:31.883398Z"
+  kind: reread
+  status: pass
+  method: "Read the archive-bounds paragraph against harness_package.source_archive, _HarnessTarInfo and the ge_core.bounded_tar header caps, with the new header-chain and sparse-member tests; the rest of the note was not re-read."
+  details: "Records the shared tar-header and sparse-member caps now applied to harness package extraction."
+- note: "okf/architectures/live-events.md"
+  by: "deepseek/sta-87-harden-harness-mcp-inputs"
+  at: "2026-12-01T05:00:33.483126Z"
+  kind: reread
+  status: pass
+  method: "Read the image composition passage against image_spec.parse_git_entry, image_compose.fetch_git_component and render_env_file, and the new refusal tests; the rest of the note was not re-read."
+  details: "Records git-sourced MCP input validation before any git command or rendered env file."
+- note: "okf/architectures/in-app-docs.md"
+  by: "deepseek/sta-87-harden-harness-mcp-inputs"
+  at: "2026-12-01T05:01:50.436946Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note and its docs sources for image composition, MCP input and env-key references. It depends on live-events.md, whose added composition-input sentence changes nothing here; the rest was not read."
+  details: "Named only through its dependency on live-events.md."
+- note: "okf/architectures/live-events.md"
+  by: "deepseek/sta-87-harden-harness-mcp-inputs"
+  at: "2026-12-01T06:37:10.223906Z"
+  kind: reread
+  status: pass
+  method: "Read the image composition passage against image_spec.parse_git_entry and _resolve_descriptor, image_compose.fetch_git_component, and the new refusal tests; the rest of the note was not re-read."
+  details: "Moves env-key refusal to descriptor resolution so a cache hit carries the same input contract."

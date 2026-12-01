@@ -287,8 +287,10 @@ async def test_database_enqueue_is_idempotent_and_tracks_terminal_source(
     session, users, tmp_path
 ):
     """Terminal ingestion enqueues durable work without duplicate requests."""
+    from ge_core.ports.runner import RunStatus
+
     task = await _task(session, name="queue-trial", visibility=TaskVisibility.PRIVATE)
-    trial = await _run(session, tmp_path, task=task)
+    trial = await _run(session, tmp_path, task=task, status=RunStatus.RUNNING)
     assert (
         await session.scalar(
             sa.select(DisplayProjectionJob).where(
@@ -398,6 +400,13 @@ async def test_source_change_during_preparation_keeps_new_generation_queued(
     trial = await _run(session, tmp_path, task=task)
     trial.finished_at = datetime.now(UTC)
     await session.flush()
+    before_request = await session.scalar(
+        sa.select(DisplayProjectionJob).where(
+            DisplayProjectionJob.trial_id == trial.trial_id
+        )
+    )
+    assert before_request is not None
+    before_generation = before_request.generation
 
     @asynccontextmanager
     async def factory():
@@ -416,7 +425,7 @@ async def test_source_change_during_preparation_keeps_new_generation_queued(
             DisplayProjectionJob.trial_id == trial.trial_id
         )
     )
-    assert request is not None and request.generation == 2
+    assert request is not None and request.generation == before_generation + 1
     assert request.attempts == 0 and request.lease_id is None
 
 
@@ -503,10 +512,10 @@ async def test_trial_backfill_requeues_an_old_projector_version(
     )
 
 
-async def test_scrub_context_change_blocks_inflight_revision(
+async def test_scrub_context_change_keeps_inflight_revision(
     session, users, tmp_path, monkeypatch
 ):
-    """Scrub-material updates prevent publication of an older in-flight revision."""
+    """STA-115: redaction-context rows no longer invalidate or block preparation."""
     from uuid import uuid4
 
     from ge_api.db.tables import JobLogRedactionContext
@@ -518,10 +527,15 @@ async def test_scrub_context_change_blocks_inflight_revision(
     trial.finished_at = datetime.now(UTC)
     trial_id, job_id = trial.trial_id, trial.job_id
     await session.flush()
+    before_request = await session.scalar(
+        sa.select(DisplayProjectionJob).where(DisplayProjectionJob.trial_id == trial_id)
+    )
+    assert before_request is not None
+    before_generation = before_request.generation
     monkeypatch.setattr(session, "close", AsyncMock())
 
     async def changed_scrubber(*args, **kwargs):
-        """Invalidate scrub identity after preparation captures its generation."""
+        """Add an invalidated capture row during prep without blocking publication."""
         session.add(
             JobLogRedactionContext(
                 context_id=uuid4(),
@@ -535,16 +549,14 @@ async def test_scrub_context_change_blocks_inflight_revision(
 
     monkeypatch.setattr(trial_display, "credential_scrubber", changed_scrubber)
     await trial_display.save_trial_display(session, trial_id, object())
-    assert (
-        await session.get(
-            TrialDisplayProjection, (trial_id, trial_display.DEFAULT_ARTIFACT)
-        )
-        is None
+    row = await session.get(
+        TrialDisplayProjection, (trial_id, trial_display.DEFAULT_ARTIFACT)
     )
+    assert row is not None and row.state == "ready"
     request = await session.scalar(
         sa.select(DisplayProjectionJob).where(DisplayProjectionJob.trial_id == trial_id)
     )
-    assert request.generation == 2
+    assert request is not None and request.generation == before_generation
 
 
 async def test_explicit_retry_restarts_exhausted_request_but_get_does_not(

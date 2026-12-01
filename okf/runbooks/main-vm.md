@@ -150,12 +150,14 @@ file alone does not reproduce the production worker.
 
 | Piece | Where |
 |---|---|
-| `startup.sh` | every boot: Docker, jq, OpenSSL and the pinned `cloudflared` `.deb`, the scratch disk at `/mnt/ge-data`, environment files, runner trust and Temporal pairs from Secret Manager, then `ge-release.service` |
+| `startup.sh` | every boot: Docker (its release key checked against the pinned SHA-256 before apt trusts it), jq, OpenSSL and the pinned `cloudflared` `.deb`, the scratch disk at `/mnt/ge-data`, environment files, runner trust and Temporal pairs from Secret Manager, then `ge-release.service` |
 | `ge-release.sh` | `/usr/local/bin/ge-release`, a systemd service that polls `gs://<project>-main-vm-release/release.json` every 30 s and applies each new generation |
 | `compose.yaml`, `release.conf` | written at boot to `/opt/ge/compose.yaml` and `/etc/ge/release.conf` (registry, Cloud SQL instance, Temporal endpoint, release bucket); a release reads only its bucket object |
-| `ge-web-egress.service` | an nftables table loaded before `docker.service`: `web` (uid 1000, all capabilities dropped, no new privileges) gets DNS from the metadata server but a TCP reset on any other port, so it can never fetch the runtime account's token |
+| `ge-web-egress.service` | an nftables table loaded before `docker.service`: `web` (uid 1000, all capabilities dropped, no new privileges) gets DNS from the metadata server but a TCP reset on any other port at both metadata addresses (`169.254.169.254` and `fd20:ce::254`), so it can never fetch the runtime account's token. The interface is IPv4-only today, so the IPv6 rule is preventive until the subnet gains IPv6 |
 | Temporal pairs | `/etc/ge/temporal/{main-api,main-worker}/`, uid 65532, mode 0400, mounted read-only into the API and worker |
 | Logs | Cloud Logging through Docker's `gcplogs` driver, labelled `com.docker.compose.service` |
+
+If the Docker key check fails after a rotation, run `curl -fsSL https://download.docker.com/linux/debian/gpg | sha256sum` and `gpg --show-keys` on the downloaded key, put the digest in `DOCKER_GPG_SHA256` and the fingerprint in the comment beside it, then rerun the boot script.
 
 Terraform delivers the three files as instance metadata. A change to any of them reaches the
 VM only after a Terraform apply, and then at the next boot or through the VM step that kind of
@@ -295,7 +297,10 @@ re-mints every client.
   `APP_ORIGIN/api/blog/*`, which is `dev.standardenvs.com` through this tunnel. That web
   route is outside the AuthKit sign-in and forwards only the API's `/blog/review*`,
   `/blog/reviews*` and `/blog/comments*` routes, with the caller's token; a new comment needs the
-  Worker's own short-lived signature. Public comments have request-size, posting-rate and
+  Worker's own short-lived signature. Comment reads with more than one `post` are refused
+  before forwarding; the contact form accepts quoted local parts with valid escapes, and
+  rejects malformed quotes, backslashes and address-list punctuation elsewhere in an address.
+  Public comments have request-size, posting-rate and
   thread-capacity limits; public and moderation reads page through retained comments
   (limits, legacy compatibility and exceptional oversized rows: "Comments" in `landing/README.md`). While the tunnel or
   the VM is down, the landing page keeps the last counts the API stored, reviewer pages and the panel
@@ -583,6 +588,9 @@ Zero VM keeps its image, as Deploy's own rollback leaves it.
 For STA-112, merge the 1.12 web and cache release first. In its Deploy logs, verify
 that Zero's new digest was running before the main VM released, then verify live
 sync in a signed-in session. The separate landing PR can merge after those checks.
+After the landing merge, open its `Deploy landing` run and match the run to the
+merge commit. Verify the Wrangler deploy step succeeded, then open the public
+Benchmarks list and a benchmark detail page and confirm both sync with Zero.
 Zero 1.12 served a 1.11.5 landing client in the rehearsal. Before rolling the cache
 back to 1.11.5 after both PRs ship, restore the 1.11.5 landing build and roll back
 the main VM. Zero resets client groups that used 1.12 aggregates, `groupBy`, `distinct`

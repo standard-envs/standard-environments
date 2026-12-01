@@ -91,7 +91,9 @@ regrade copies that agent's artifacts. The result covers text, structured values
 retained names, reconstructed CSS and revealed configuration, and preparation refuses
 credential-bearing paths and names. Reads do no vault work. Since 2026-11-15
 `open_output_member_download` and the other trial file routes serve the same files under
-the same `run_scrubber` (`run-submission.md`), so the two match except for the fallback above.
+the same `run_scrubber` (`run-submission.md`), so the two match except for the fallback above;
+since 2026-12-01 (STA-115), revoking the source run's credential no longer withholds a
+regrade's files, continuing to mask with remaining live keys and shape patterns.
 
 A raster whose bytes the scrubber would change refuses display, because changing them
 would corrupt the image.

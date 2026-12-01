@@ -1,0 +1,24 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/sta-86-edge-parsing"
+  at: "2026-12-01T05:45:18.419592Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched cache headers and the admin, settings, identity and whoami paths in the first three notes; searched prototype names and highlighting in the harness note. These dependency changes alter no described flow; the notes were not otherwise re-read."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-86-edge-parsing"
+  at: "2026-12-01T05:45:18.419592Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched cache headers and the admin, settings, identity and whoami paths in the first three notes; searched prototype names and highlighting in the harness note. These dependency changes alter no described flow; the notes were not otherwise re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-86-edge-parsing"
+  at: "2026-12-01T05:45:18.419592Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched cache headers and the admin, settings, identity and whoami paths in the first three notes; searched prototype names and highlighting in the harness note. These dependency changes alter no described flow; the notes were not otherwise re-read."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/sta-86-edge-parsing"
+  at: "2026-12-01T05:45:18.419592Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched cache headers and the admin, settings, identity and whoami paths in the first three notes; searched prototype names and highlighting in the harness note. These dependency changes alter no described flow; the notes were not otherwise re-read."

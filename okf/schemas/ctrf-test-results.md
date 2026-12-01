@@ -12,6 +12,7 @@ timestamp: "2026-10-03T03:46:52Z"
 status: stable
 sources:
   - "packages/ge-criteria/src/ge_criteria/verifier.py"
+  - "packages/ge-criteria/src/ge_criteria/_evidence.py"
   - "images/verifier/README.md"
   - "services/api/tests/test_reward_details.py"
 verified:
@@ -84,6 +85,8 @@ An object keyed by reward name. A value is one detail object, or a list of the f
 Since Harbor 0.24 (RewardKit 0.2.1), each criteria Python file or judge TOML is its own scoring component. A dimension with one file is written as that file's detail object, as above. A dimension with several files is a group: `{"kind": "group", "score", "aggregation", "components": [{"name", "weight", "detail"}]}`, where each `detail` is a detail object or another group. `detail_leaves` walks the groups down to the detail objects, and ingest, the attempt-outcome score reason and run-analysis metrics all read their criteria under the dimension; the group's own score and weights are not stored per criterion. The test fixture `packages/ge-core/tests/fixtures/rewardkit_0_2/grouped-reward-details.json` is real `rewardkit.run` output.
 
 Ingest (`parse_reward_details`) keys each criterion by its `id`. Harbor's RewardKit 0.1.8 writes `id` only when a criterion sets one and always writes `name`, so a criterion without an `id` is stored under its `name` and one with neither is skipped.
+
+A programmatic criterion whose agent artifact is missing is written with `value: 0` and `raw: false`. So is one whose artifact is a symbolic link, resolves outside the workspace, sits under `tests/reference` or is not a regular file (`resolve_artifact` in `_sheets.py`, rules in `_evidence.py`).
 
 A criterion that carries an `error` fails its whole dimension (`_score_error`): the dimension is written as `errored`, never as `scored`, and is left out of `reward.json`.
 

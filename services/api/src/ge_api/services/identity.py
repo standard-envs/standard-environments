@@ -14,6 +14,7 @@ from sqlalchemy.orm import aliased
 
 from ge_api.db.base import text_array
 from ge_api.db.tables.identity import (
+    AccountProfileRow,
     Contributor,
     Identity,
     IdentityDeletion,
@@ -226,6 +227,24 @@ async def apply_workos_profile(
         .returning(User.display_name)
     )
     names = written.scalars().all()
+    if names:
+        first, last, linkedin = (
+            await session.execute(
+                sa.select(User.first_name, User.last_name, User.linkedin_url).where(
+                    User.user_id == user_id
+                )
+            )
+        ).one()
+        await session.execute(
+            sa.update(AccountProfileRow)
+            .where(AccountProfileRow.user_id == user_id)
+            .values(
+                first_name=first,
+                last_name=last,
+                linkedin_url=linkedin,
+                profile_complete=profile_complete(first, last, linkedin),
+            )
+        )
     if unnamed and any(names):
         # Function-local: `live_changes` imports this module through `sync_reads`.
         from ge_api.services.live_changes import notify_leaderboard_pages

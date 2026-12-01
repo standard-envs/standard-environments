@@ -15,7 +15,7 @@ describe("Repositories refresh alerts", () => {
   it("keeps cached repositories and shows an alert when a refresh fails", async () => {
     let fail = false;
     routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () =>
+      [`GET ${apiUrl("/repo-sources")}`]: () =>
         fail ? response({ detail: "Server error" }, 500) : response([sourceWire]),
       [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
         response({
@@ -45,7 +45,7 @@ describe("Repositories refresh alerts", () => {
   it("keeps the empty-list notice and shows an alert when refreshing an empty list fails", async () => {
     let fail = false;
     routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () =>
+      [`GET ${apiUrl("/repo-sources")}`]: () =>
         fail ? response({ detail: "Server error" }, 500) : response([]),
     });
     const client = mount();
@@ -66,7 +66,7 @@ describe("Repositories refresh alerts", () => {
     let failManifest = false;
     let failImports = false;
     routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([sourceWire]),
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([sourceWire]),
       [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
         failManifest
           ? response({ detail: "Manifest refresh failed" }, 500)

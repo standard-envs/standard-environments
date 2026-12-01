@@ -1,0 +1,54 @@
+- note: "okf/architectures/review-runners.md"
+  by: "antigravity/sta-128-single-reconcile"
+  at: "2026-12-01T04:12:38.976904Z"
+  kind: reread
+  status: pass
+  method: "Searched review-runners.md for list_jobs, list_reservations, list_secret_ids and reconcile; line 96 describes review-runner-relaunch, which does not call GoogleBatchClient list helpers changed by STA-128. Did not re-read the rest of the note."
+- note: "okf/architectures/security-threat-model.md"
+  by: "antigravity/sta-128-single-reconcile"
+  at: "2026-12-01T04:12:40.866448Z"
+  kind: reread
+  status: pass
+  method: "Searched security-threat-model.md for list_jobs, list_reservations, list_secret_ids and reconcile; checked line 646 against GcpBatchRunner.reconcile(live_only=True), which still cancels lost leases and cleans reservations/secrets, and TM-38 (line 505), which is untouched. Did not re-read the rest of the note."
+- note: "okf/architectures/analyze-board.md"
+  by: "antigravity/sta-128-single-reconcile"
+  at: "2026-12-01T04:12:42.457480Z"
+  kind: reread
+  status: pass
+  method: "Searched analyze-board.md for pass_timing, ROW_FIELDS and reconcile; lines 1682 and 1755 cite timed_pass and lap in pass_timing.py, neither of which changed (only ROW_FIELDS['reconcile_remote_lanes'] changed). Did not re-read the rest of the note."
+- note: "okf/architectures/in-app-docs.md"
+  by: "antigravity/sta-128-single-reconcile"
+  at: "2026-12-01T04:12:43.948852Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for list_jobs, list_reservations, list_secret_ids, pass_timing, ROW_FIELDS, reconcile_remote_lanes, local-recovery, recover_local, remote-lane-reconcile and reconcile; found zero matches. Did not re-read the rest of these notes."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "antigravity/sta-128-single-reconcile"
+  at: "2026-12-01T04:12:43.948852Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for list_jobs, list_reservations, list_secret_ids, pass_timing, ROW_FIELDS, reconcile_remote_lanes, local-recovery, recover_local, remote-lane-reconcile and reconcile; found zero matches. Did not re-read the rest of these notes."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "antigravity/sta-128-single-reconcile"
+  at: "2026-12-01T04:12:43.948852Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for list_jobs, list_reservations, list_secret_ids, pass_timing, ROW_FIELDS, reconcile_remote_lanes, local-recovery, recover_local, remote-lane-reconcile and reconcile; found zero matches. Did not re-read the rest of these notes."
+- note: "okf/architectures/capacity-model.md"
+  by: "antigravity/sta-128-single-reconcile"
+  at: "2026-12-01T04:12:43.948852Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for list_jobs, list_reservations, list_secret_ids, pass_timing, ROW_FIELDS, reconcile_remote_lanes, local-recovery, recover_local, remote-lane-reconcile and reconcile; found zero matches. Did not re-read the rest of these notes."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "antigravity/sta-128-single-reconcile"
+  at: "2026-12-01T04:12:43.948852Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for list_jobs, list_reservations, list_secret_ids, pass_timing, ROW_FIELDS, reconcile_remote_lanes, local-recovery, recover_local, remote-lane-reconcile and reconcile; found zero matches. Did not re-read the rest of these notes."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "antigravity/sta-128-single-reconcile"
+  at: "2026-12-01T04:33:51.925199Z"
+  kind: reread
+  status: pass
+  method: "Read the State changes arrive as events section against GcpBatchRunner.reconcile (live_only, per-phase cached lazy known lookup, concurrent region listing, prefix filters) and JobService._maybe_reconcile_remote_lanes (status NOT IN PENDING/RUNNING). Did not re-read the rest of the note."
