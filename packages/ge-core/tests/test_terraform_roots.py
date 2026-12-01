@@ -65,14 +65,17 @@ def _repo(tmp_path: Path, registry: str = REGISTRY_TWO, **extra: str) -> Path:
 
 
 def test_this_repository_registers_every_root_it_has() -> None:
+    """This repository's registry names every root and passes every check."""
     assert _roots().problems(ROOT) == []
 
 
 def test_deploy_applies_the_live_roots_in_registry_order() -> None:
+    """Deploy's terraform job gets control-plane/dev, then gcpbatch."""
     assert _roots().deployed(ROOT) == ["infra/control-plane/dev", "infra/gcpbatch"]
 
 
 def test_a_module_is_not_a_root_and_registered_roots_pass(tmp_path: Path) -> None:
+    """A directory another uses as a module is no root; named roots pass."""
     roots = _roots()
     repo = _repo(tmp_path)
 
@@ -81,6 +84,7 @@ def test_a_module_is_not_a_root_and_registered_roots_pass(tmp_path: Path) -> Non
 
 
 def test_an_unregistered_root_is_refused(tmp_path: Path) -> None:
+    """A root the registry does not name is refused."""
     repo = _repo(tmp_path, **{"infra/new/main.tf": 'resource "x" "n" {}\n'})
 
     assert _roots().problems(repo) == [
@@ -89,6 +93,7 @@ def test_an_unregistered_root_is_refused(tmp_path: Path) -> None:
 
 
 def test_an_entry_for_a_missing_root_is_refused(tmp_path: Path) -> None:
+    """A registry entry whose path is not a root is refused."""
     registry = REGISTRY_TWO + '\n[[roots]]\npath = "infra/gone"\njob = "terraform"\n'
 
     assert _roots().problems(_repo(tmp_path, registry)) == [
@@ -112,6 +117,7 @@ def test_an_entry_for_a_missing_root_is_refused(tmp_path: Path) -> None:
 def test_each_entry_is_applied_by_a_deploy_job_or_exempt_with_a_reason(
     tmp_path: Path, entry: str, problem: str
 ) -> None:
+    """Each entry names a job that applies it, or only an exemption reason."""
     registry = (
         f'[[roots]]\npath = "infra/app"\n{entry}\n\n'
         '[[roots]]\npath = "infra/app/bootstrap"\nexempt = "one-time"\n'
@@ -134,6 +140,7 @@ jobs:
 
 
 def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> None:
+    """A job whose TF_ROOT is the entry's path may be that entry's job."""
     registry = REGISTRY_TWO.replace('job = "terraform"', 'job = "gateway"')
     repo = _repo(tmp_path, registry)
     _write(repo, {".github/workflows/deploy.yml": DEPLOY.replace("other", "app")})
@@ -156,6 +163,7 @@ def test_a_secret_version_inside_a_module_is_checked_too(tmp_path: Path) -> None
 
 
 def test_a_secret_version_an_apply_would_destroy_is_refused(tmp_path: Path) -> None:
+    """A secret version on DELETE or DISABLE is refused; ABANDON passes."""
     deleting = (
         'resource "google_secret_manager_secret_version" "config" {\n'
         '  secret = "a"\n}\n'
@@ -179,6 +187,7 @@ def test_a_secret_version_an_apply_would_destroy_is_refused(tmp_path: Path) -> N
 
 
 def test_check_exits_red_with_an_annotation(tmp_path: Path) -> None:
+    """`check` exits 1 and prints an error annotation per problem."""
     repo = _repo(tmp_path, **{"infra/new/main.tf": 'resource "x" "n" {}\n'})
     done = subprocess.run(
         [
@@ -258,6 +267,7 @@ def _apply(tmp_path: Path, plans: list[int], apply_code: int = 0, gcloud: int = 
 
 
 def test_an_empty_plan_applies_nothing(tmp_path: Path) -> None:
+    """With no changes planned, the root is neither applied nor re-planned."""
     done, calls = _apply(tmp_path, [0])
 
     assert done.returncode == 0, done.stdout + done.stderr
@@ -267,6 +277,7 @@ def test_an_empty_plan_applies_nothing(tmp_path: Path) -> None:
 def test_a_non_empty_plan_is_applied_and_checked_by_a_fresh_plan(
     tmp_path: Path,
 ) -> None:
+    """A plan with changes is applied, then planned again from the state bucket."""
     done, calls = _apply(tmp_path, [2, 0])
 
     assert done.returncode == 0, done.stdout + done.stderr
@@ -284,6 +295,7 @@ def test_each_token_is_masked_in_the_log(tmp_path: Path) -> None:
 
 
 def test_no_token_stops_the_root_before_terraform_runs(tmp_path: Path) -> None:
+    """Without a gcloud token the root stops red before Terraform runs."""
     done, calls = _apply(tmp_path, [0], gcloud=1)
 
     assert done.returncode == 1
@@ -292,6 +304,7 @@ def test_no_token_stops_the_root_before_terraform_runs(tmp_path: Path) -> None:
 
 
 def test_changes_left_after_the_apply_turn_the_step_red(tmp_path: Path) -> None:
+    """Changes a fresh plan still shows after the apply turn the step red."""
     done, calls = _apply(tmp_path, [2, 2])
 
     assert done.returncode == 1
@@ -299,7 +312,18 @@ def test_changes_left_after_the_apply_turn_the_step_red(tmp_path: Path) -> None:
     assert "::error title=Terraform drift::infra/app" in done.stdout
 
 
+def test_a_failed_plan_after_the_apply_turns_the_step_red(tmp_path: Path) -> None:
+    """Review finding 2026-11-30: an apply the fresh plan cannot check stays red."""
+    done, calls = _apply(tmp_path, [2, 1])
+
+    assert done.returncode == 1
+    assert calls == ["mint", "init", "plan", "mint", "apply", "mint", "plan"]
+    assert "::error title=Terraform drift::infra/app" in done.stdout
+    assert "the root is unverified" in done.stdout
+
+
 def test_a_failed_apply_turns_the_step_red(tmp_path: Path) -> None:
+    """A failed apply turns the step red without a fresh plan."""
     done, calls = _apply(tmp_path, [2], apply_code=1)
 
     assert done.returncode == 1
@@ -308,6 +332,7 @@ def test_a_failed_apply_turns_the_step_red(tmp_path: Path) -> None:
 
 
 def test_a_failed_plan_turns_the_step_red(tmp_path: Path) -> None:
+    """A failed first plan turns the step red without an apply."""
     done, calls = _apply(tmp_path, [1])
 
     assert done.returncode == 1
@@ -324,6 +349,7 @@ def _job() -> dict:
 
 
 def test_the_job_applies_merges_only_one_at_a_time_and_pauses_with_deploy() -> None:
+    """The job runs one apply at a time, after pending, and pauses with Deploy."""
     job = _job()
 
     assert job["needs"] == "pending"
@@ -339,6 +365,7 @@ def test_the_job_applies_merges_only_one_at_a_time_and_pauses_with_deploy() -> N
 
 
 def test_the_job_refuses_unregistered_roots_before_it_applies_any() -> None:
+    """The registry check runs before any root is planned."""
     runs = [step.get("run", "") for step in _job()["steps"]]
     check = next(i for i, run in enumerate(runs) if "terraform_roots.py check" in run)
     apply = next(i for i, run in enumerate(runs) if "terraform_apply_root.sh" in run)
@@ -374,6 +401,7 @@ def test_an_older_merge_is_skipped_only_when_a_newer_apply_attempt_carries_it() 
 
 
 def test_each_apply_is_recorded_as_a_terraform_release_deployment() -> None:
+    """Each apply opens a terraform-release Deployment and records its outcome."""
     job, steps = _job(), _steps()
     opened = steps["Open the Deployment"]["run"]
     record = steps["Record the outcome"]

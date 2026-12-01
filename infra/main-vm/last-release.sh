@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# The newest successful production release among GitHub Deployments (KTD9), the one for
-# <commit>, the newest attempt's state or commit, the commit whose migrations the database holds,
-# the commit Deploy's gateway job last applied or last failed to apply, the newest Terraform
-# apply attempt's commit, or one Deployment's state.
+# One fact about production releases from GitHub Deployments (KTD9), per mode: a release's
+# commit or payload, the newest attempt, the database's schema, or a gateway or Terraform apply.
 # Usage: last-release.sh sha | payload [<commit>] | billing-digest <commit> | newest-state | newest-sha | schema-sha | gateway-sha | gateway-failed | terraform-sha | state <id>
 set -euo pipefail
 

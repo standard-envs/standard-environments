@@ -149,10 +149,14 @@ def test_abandoning_any_secret_version_is_applied(
     disabled["change"]["after"]["enabled"] = False
     unchanged = copy.deepcopy(abandon)
     unchanged["change"]["after"]["deletion_policy"] = "DELETE"
+    # Review finding 2026-11-30: a state-only change back to DELETE is refused too.
+    lowered = copy.deepcopy(abandon)
+    lowered["change"]["before"]["deletion_policy"] = "ABANDON"
+    lowered["change"]["after"]["deletion_policy"] = "DELETE"
     rest = [c for c in STALE_CALLBACK if c["address"] != abandon["address"]]
 
     assert _run(rest + [abandon], capsys)[:2] == (0, "apply=true")
-    for refused in (disabled, unchanged):
+    for refused in (disabled, unchanged, lowered):
         code, _, err = _run(rest + [refused], capsys)
         assert code == 1 and abandon["address"] in err
 

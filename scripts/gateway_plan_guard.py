@@ -49,6 +49,12 @@ def _state_only(change: dict[str, Any]) -> bool:
     return any(before.get(field) != after.get(field) for field in STATE_ONLY)
 
 
+def _abandons(change: dict[str, Any]) -> bool:
+    """Whether the change leaves the version on ABANDON, never lowering it to a
+    policy that would destroy or disable the version on a later replace."""
+    return (change["change"].get("after") or {}).get("deletion_policy") == KEPT
+
+
 def _kept(change: dict[str, Any]) -> bool:
     """Whether a replace leaves the old version alone: Terraform destroys with the
     policy in state, so a version still on DELETE would strand its revision."""
@@ -84,7 +90,7 @@ def judge(plan: dict[str, Any], service: str) -> tuple[bool, list[str]]:
                 and _kept(change)
             )
             # Any version: -target also pulls in the env-var secrets in depends_on.
-            or (actions == ["update"] and _state_only(change))
+            or (actions == ["update"] and _state_only(change) and _abandons(change))
         ):
             continue
         refused.append(f"{change['address']} ({'/'.join(actions)})")

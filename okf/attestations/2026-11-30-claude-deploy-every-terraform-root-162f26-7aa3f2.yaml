@@ -103,3 +103,10 @@
   status: pass
   method: "Re-read 'After a merge that changes the VM's config' against terraform_roots.py problems() and _applies()."
   details: "The check list now names a job that does not apply its root (only terraform or a job whose TF_ROOT is that root) and scans module directories for secret versions too."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/deploy-every-terraform-root-162f26"
+  at: "2026-12-01T00:49:10.733871Z"
+  kind: reread
+  status: pass
+  method: "Re-read section 1's guard paragraph against _abandons in gateway_plan_guard.py."
+  details: "A state-only update is admitted only when it leaves deletion_policy on ABANDON; one lowering it goes by hand."
