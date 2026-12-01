@@ -94,6 +94,7 @@
 .runActions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .runTable td strong, .runTable td code { display: block; }
 .runTable td strong { font-size: 11.5px; }
+.runVersion { margin-left: 6px; vertical-align: middle; }
 .runTable td code { margin-top: 4px; color: var(--muted); font-size: 9.5px; }
 .rewardVoid, .rewardOk, .rewardPartial, .rewardFail { display: grid; place-items: center; width: 45px; height: 34px; border-radius: 9px; font: 700 13px var(--font-mono); }
 .rewardVoid { color: var(--muted); background: var(--surface-tertiary); }

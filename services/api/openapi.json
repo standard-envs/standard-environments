@@ -32546,6 +32546,17 @@
             "title": "Task Name",
             "type": "string"
           },
+          "task_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Version"
+          },
           "trial_id": {
             "format": "uuid",
             "title": "Trial Id",
@@ -33506,6 +33517,17 @@
           "task_name": {
             "title": "Task Name",
             "type": "string"
+          },
+          "task_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Version"
           },
           "trial_id": {
             "format": "uuid",
@@ -58915,6 +58937,18 @@
                 }
               ],
               "title": "Task Id"
+            }
+          },
+          {
+            "description": "With task_id: trials of every version of that task",
+            "in": "query",
+            "name": "all_versions",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "With task_id: trials of every version of that task",
+              "title": "All Versions",
+              "type": "boolean"
             }
           },
           {

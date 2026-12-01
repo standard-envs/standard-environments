@@ -249,6 +249,8 @@ export const trialWireSchema = z.object({
   /* The run (job) the trial belongs to; GE analyze on the trial page analyzes it. */
   job_id: z.string().uuid().nullable().optional().default(null),
   task_id: z.string().uuid().nullable(),
+  /* The task version the trial ran on; only the trial list sends it. */
+  task_version: z.number().int().positive().nullable().optional().default(null),
   agent_name: z.string().min(1),
   model_name: z.string().nullable(),
   /* 191: the model the CLI actually ran, read from its trajectory at ingest. */

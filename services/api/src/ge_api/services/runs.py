@@ -97,11 +97,10 @@ from ge_api.services.reward_rules import (
 )
 from ge_api.services.run_visibility import (
     HARBOR_RUN_KIND,
+    family_task_ids,
     job_visible_to,
     pinned_version_of,
-    returned_fork_ids,
     run_family,
-    task_versions,
 )
 from ge_api.services.sandbox_stage import sandbox_stage
 from ge_api.services.trial_policy import (
@@ -767,17 +766,8 @@ def run_conditions(
         conditions.append(JobSubmission.status.in_(list(filters.statuses)))
     if filters.task_id is not None and filters.all_versions:
         # Every version of the task: the runs a row tracks across imports.
-        # Only a task the caller can see names its family; a hidden id reads nothing.
-        named = (
-            sa.select(Task.org, Task.name)
-            .where(Task.task_id == filters.task_id, visible_to(principal))
-            .subquery()
-        )
         conditions.append(
-            sa.or_(
-                JobSubmission.task_id.in_(task_versions(named.c.org, named.c.name)),
-                JobSubmission.task_id.in_(returned_fork_ids(named.c.org, named.c.name)),
-            )
+            family_task_ids(principal, filters.task_id, JobSubmission.task_id)
         )
     elif filters.task_id is not None:
         conditions.append(JobSubmission.task_id == filters.task_id)
