@@ -18,9 +18,9 @@ COLUMNS = (
 
 
 # Review note (pre-push, shown invalid): activations and refinement targets name the
-# plugin being refined; this one has no editable files, so none name it (0 rows on
-# 2026-12-01). A settings row already under the new name should abort the migration,
-# so the insert has no ON CONFLICT.
+# plugin being refined, and this one has no editable files, so none can name it. A
+# settings row already under the new name should abort the migration, so the insert
+# has no ON CONFLICT.
 def _rename(old: str, new: str) -> None:
     """Move every row keyed by plugin *old* to *new*; the settings row goes first
     because `plugin_role_settings` references it, and producers keep their version."""
@@ -40,10 +40,10 @@ def _rename(old: str, new: str) -> None:
     op.execute(
         sa.text("DELETE FROM plugin_settings WHERE plugin = :old").bindparams(old=old)
     )
-    # Review note (pre-push, shown invalid): queued rows are renamed too, so a 0.5.0 run
-    # stops on the version mismatch ("launch it again"), not on a missing plugin; none
-    # were queued on 2026-12-01. Checked by an up/down round trip on a ge_test database,
-    # since tests never run migrations (Tests rule 9).
+    # Review note (pre-push, shown invalid): live rows are renamed too. Only staging,
+    # launch and sign-in refresh resolve a plugin from `producer`, so a running run is
+    # never looked up again, and a queued one stages on the shipped version or stops on
+    # the version mismatch instead of a missing plugin. Tests never run migrations.
     op.execute(
         sa.text(
             "UPDATE analyses SET producer = :new || substr(producer, length(:old) + 1)"
