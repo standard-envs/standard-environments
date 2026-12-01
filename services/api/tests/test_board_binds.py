@@ -1,9 +1,11 @@
-"""The board's stored-cells and cells SQL read exactly the binds their callers pass."""
+"""The board's stored-cells and cells SQL: the binds their callers pass, and the stored
+keys they read."""
 
 import re
 
 from ge_api.services import analyze_cells, analyze_stats
 from ge_api.services import analyze_queries as q
+from ge_api.services.metric_registry import REWARD_PREFIX, STORED_METRICS
 
 
 def _binds(sql: str) -> set[str]:
@@ -21,3 +23,15 @@ def test_every_bind_the_cells_query_reads_is_one_the_board_passes():
     """A bind `CELLS` reads but `_binds` drops fails the board's store at run time."""
     passed = analyze_stats._binds({"configs": [], "trials": [], "meta": []})
     assert _binds(q.CELLS) <= set(passed)
+
+
+def test_the_trial_rows_read_only_the_registrys_keys_and_reward_dimensions():
+    """A stored key the registry no longer names, such as a `criteria_pass:` row stored
+    before STA-110, reaches no cell while its rows wait for the migration."""
+    for sql in (q.BASE, q.KEYED_BASE, analyze_cells.STORED):
+        named = re.search(r"x\.metric_key IN \(([^)]*)\)", sql)
+        assert named, "RAW reads every stored key"
+        assert set(re.findall(r"'([^']+)'", named.group(1))) == {
+            m.key for m in STORED_METRICS
+        }
+        assert f"starts_with(x.metric_key, '{REWARD_PREFIX}')" in sql

@@ -18,3 +18,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because run-outcome-classification.md changed. Searched the body for criteria_, criterion_pass, criterion_all, judge:, Rubric, GRADER_PREFIXES, CRITERIA_ROWS, metric_row, REWARD_PREFIX and trial_metric_values; no hit. The note was not otherwise read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-110-board-parts-cleanup"
+  at: "2026-12-01T05:34:47.521319Z"
+  kind: reread
+  status: pass
+  method: "After Gitar's #3071 finding, searched the note for BASE's stored-key rule (projector inputs, retried_attempts, agent_failure, the STA-110 stale-row sentence) and read both passages against analyze_queries.RAW, _filled and metric_registry.STORED_METRICS. Passages naming neither were not re-read."

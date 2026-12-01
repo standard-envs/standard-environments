@@ -840,7 +840,8 @@ because `DIMENSIONS` reads them to name each case's graders for Grader agreement
 `criteria_pass:` dimensions and each `judge:` criterion, and a `Rubric` group held
 `criterion_pass_fraction` and `criterion_all_pass`. No card read them, so the projector and
 the board compute and store none. Rows stored before then stay until the STA-110 migration
-PR deletes them; no card reads them meanwhile.
+PR deletes them. `BASE` reads a stored row only for a registry key or a `reward:*` dimension,
+so none of them reaches a cell meanwhile.
 Wherever the board prints a p-value inline beside another number, it is written `p = x`, or `p < 0.001` below the printed precision.
 For example, the omnibus card shows `χ² = 13.839, p = 0.031`, never a dot that reads as times.
 
@@ -1231,8 +1232,9 @@ failure reason; the reason is a watched column of the score trigger), an `agent_
 row in `trial_metric_values` (1 for an agent failure, 0 for a scored trial, none for a
 void, unscored or system-failed one) and, on a run's root trial, `retried:<usage key>` and
 `retried_attempts` (what its earlier attempts spent and how many there were, so a task
-whose retry recorded no usage still counts as retried). `BASE` skips the last two as
-measures. `board_inputs.py` holds these as pure functions the projector and the start-up
+whose retry recorded no usage still counts as retried). `BASE` reads none of these rows as a
+measure, because it reads a stored row only for a registry key or a `reward:*` dimension, and it
+takes `agent_failure` from `trial_outcomes`. `board_inputs.py` holds these as pure functions the projector and the start-up
 backfill (a few hundred rows a commit, no re-projection, no board marked) share. The
 backfill skips a row another writer stored after it read the row missing (a second
 start-up pass against the same database, or the live drain), so the pass goes on to its

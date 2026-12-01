@@ -2,11 +2,7 @@
 counts; the `BASE` queries share one set of binds, the others bind trial ids alone."""
 
 from ge_api.services.agent_receipts import EARLIER_RECEIPT_TEXT
-from ge_api.services.metric_registry import (
-    AGENT_FAILURE,
-    RETRIED_ATTEMPTS,
-    RETRIED_PREFIX,
-)
+from ge_api.services.metric_registry import REWARD_PREFIX, STORED_METRICS
 
 #: Counted trials' (config, task `org/name`, key, value) rows, then per-task cells:
 #: values from scored trials, `agent_failure` from agent failures too, void from none.
@@ -34,9 +30,10 @@ raw AS (
       ON x.trial_id IN (c.trial_id, c.root_trial_id) AND x.complete
      AND x.trial_id = CASE WHEN x.metric_key = ANY(CAST(:run_keys AS text[]))
                            THEN c.root_trial_id ELSE c.trial_id END
-     -- The projector's own inputs, stored beside the registry's keys, are no measure.
-     AND x.metric_key NOT IN ('{AGENT_FAILURE}', '{RETRIED_ATTEMPTS}')
-     AND NOT starts_with(x.metric_key, '{RETRIED_PREFIX}'){ONLY_METRIC}
+     -- Only registry keys and reward dimensions are measures: not the projector's
+     -- inputs, nor a key the registry dropped whose rows are still stored (STA-110).
+     AND (x.metric_key IN ({MEASURES})
+          OR starts_with(x.metric_key, '{REWARD_PREFIX}')){ONLY_METRIC}
    WHERE c.outcome_class = 'scored')
 """
 
@@ -54,16 +51,19 @@ _ONLY = {
 }
 
 
+#: The registry's stored keys, quoted for `RAW`'s `IN` list.
+_MEASURES = ", ".join(f"'{m.key}'" for m in STORED_METRICS)
+
+
 def _filled(body: str, members: str, keyed: bool = False) -> str:
-    """*body* over this member source, with the stored inputs' keys named; *keyed*
+    """*body* over this member source, with the registry's measure keys named; *keyed*
     reads only the keys bound as `:keys`."""
     for slot, limit in _ONLY.items():
         body = body.replace(slot, limit if keyed else "")
     return (
         body.replace("{MEMBERS}", members)
-        .replace("{AGENT_FAILURE}", AGENT_FAILURE)
-        .replace("{RETRIED_ATTEMPTS}", RETRIED_ATTEMPTS)
-        .replace("{RETRIED_PREFIX}", RETRIED_PREFIX)
+        .replace("{MEASURES}", _MEASURES)
+        .replace("{REWARD_PREFIX}", REWARD_PREFIX)
     )
 
 
