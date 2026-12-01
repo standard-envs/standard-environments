@@ -56,6 +56,7 @@ MAX_PLAYBACK_BYTES = 64 * 1024 * 1024
 MAX_PLAYBACK_CHUNKS = 4096
 MAX_TRIAL_BYTES = 128 * 1024 * 1024
 INSERT_BATCH_CHUNKS = 32
+MAX_PREPARATION_ATTEMPTS = 5
 DEFAULT_ARTIFACT = "agent/trajectory.json"
 TERMINAL_RUN_STATUSES = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
 
@@ -280,14 +281,20 @@ async def read_display(
         if preserved_ready_display(row):
             return projection_response(row)
         root = await session.get(TrialDisplayProjection, (trial_id, DEFAULT_ARTIFACT))
-        if row is None and current_display(root, *loaded):
+        if row is None and (
+            current_display(root, *loaded) or preserved_ready_display(root)
+        ):
             preparing = await session.scalar(
                 sa.select(DisplayProjectionJob).where(
                     DisplayProjectionJob.trial_id == trial_id,
                 )
             )
             if preparing is not None and root and root.state != "failed":
-                if preparing.error is not None and preparing.lease_id is None:
+                if (
+                    preparing.error is not None
+                    and preparing.lease_id is None
+                    and preparing.attempts >= MAX_PREPARATION_ATTEMPTS
+                ):
                     return {
                         **projection_response(None),
                         "state": "failed",

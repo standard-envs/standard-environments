@@ -268,17 +268,29 @@ async def test_failed_prep_and_non_purge_updates_never_delete_a_ready_transcript
     exhausted = await session.scalar(
         sa.select(DisplayProjectionJob).where(DisplayProjectionJob.trial_id == trial_id)
     )
+    # A retryable attempt (< MAX_ATTEMPTS) stays pending even with error set;
+    # only an exhausted unleased request reports failed for an unfinished scope.
     if exhausted is None:
         exhausted = DisplayProjectionJob(
             trial_id=trial_id,
-            attempts=display_preparation.MAX_ATTEMPTS,
+            attempts=1,
             error="preparation_failed",
         )
         session.add(exhausted)
     else:
-        exhausted.attempts = display_preparation.MAX_ATTEMPTS
+        exhausted.attempts = 1
         exhausted.lease_id = None
         exhausted.error = "preparation_failed"
+    await session.commit()
+    retrying_step = await client.get(
+        f"/trials/{trial_id}/display",
+        params={"artifact_path": "steps/step-unfinished/agent/trajectory.json"},
+        headers=as_user(RUNNER),
+    )
+    assert retrying_step.status_code == 200
+    assert retrying_step.json()["state"] == "pending"
+
+    exhausted.attempts = display_preparation.MAX_ATTEMPTS
     await session.commit()
     missing_step = await client.get(
         f"/trials/{trial_id}/display",
@@ -370,10 +382,36 @@ async def test_failed_prep_and_non_purge_updates_never_delete_a_ready_transcript
     )
     assert chunks_after.status_code == 200 and chunks_after.json()["chunks"]
 
-    # _record_failure on a pending saved row also restores ready without deleting.
+    # _record_failure on a pending saved row also restores ready without deleting,
+    # and a missing step scope beside that preserved root still reports failed
+    # when the queue request is exhausted.
     row.state = "pending"
     await session.commit()
     await display_preparation._record_failure(session, None, trial_id)
+    preserved_exhausted = await session.scalar(
+        sa.select(DisplayProjectionJob).where(DisplayProjectionJob.trial_id == trial_id)
+    )
+    if preserved_exhausted is None:
+        preserved_exhausted = DisplayProjectionJob(
+            trial_id=trial_id,
+            attempts=display_preparation.MAX_ATTEMPTS,
+            error="preparation_failed",
+        )
+        session.add(preserved_exhausted)
+    else:
+        preserved_exhausted.attempts = display_preparation.MAX_ATTEMPTS
+        preserved_exhausted.lease_id = None
+        preserved_exhausted.error = "preparation_failed"
+    await session.commit()
+    preserved_missing_step = await client.get(
+        f"/trials/{trial_id}/display",
+        params={"artifact_path": "steps/step-unfinished/agent/trajectory.json"},
+        headers=as_user(RUNNER),
+    )
+    assert preserved_missing_step.status_code == 200
+    assert preserved_missing_step.json()["state"] == "failed"
+    assert preserved_missing_step.json()["reason"] == "preparation_failed"
+    await session.delete(preserved_exhausted)
     await session.commit()
     row = await session.get(
         TrialDisplayProjection,

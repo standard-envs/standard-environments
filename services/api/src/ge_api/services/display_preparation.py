@@ -30,6 +30,7 @@ from ge_api.services.task_workspace import _produce_projection
 from ge_api.services.trace_metrics import finished_trial, source_revision
 from ge_api.services.trial_display import (
     DEFAULT_ARTIFACT,
+    MAX_PREPARATION_ATTEMPTS,
     SCRUB_VERSION,
     TERMINAL_RUN_STATUSES,
     display_revision,
@@ -45,7 +46,7 @@ from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
 LEASE_SECONDS = 300
-MAX_ATTEMPTS = 5
+MAX_ATTEMPTS = MAX_PREPARATION_ATTEMPTS
 DISPLAY_QUEUE_SUBJECT = "queue:display-preparation"
 
 
