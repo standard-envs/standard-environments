@@ -24,7 +24,7 @@ import {
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { addPendingWrite, applyPending, usePendingWrites, useWriteExpired } from "@/lib/pending-writes";
+import { addPendingWrite, applyPending, lastWriteKind, usePendingWrites, useWriteExpired } from "@/lib/pending-writes";
 import { zeroQueryStatus } from "@/lib/zero-query";
 import { useZeroRepoSources, type ZeroRepoSource } from "@/lib/zero-reads";
 import { formatRelative } from "@/lib/utils";
@@ -42,23 +42,30 @@ export const repoImportKeys = {
 export const repoSourcesWriteKey = (userId: string) => `repo-sources:${userId}`;
 
 /** Register a repository write: an add matches the returned fields, a remove confirms
- * when the replica no longer lists the source. */
+ * after a connect's row was seen, or at once when no connect preceded it. */
 export function markRepoWrite(
   userId: string,
   source: RepoSource,
   kind: "add" | "remove",
   sequence?: number,
 ): void {
-  addPendingWrite<RepoSource[] | undefined>(repoSourcesWriteKey(userId), {
-    subject: `source:${source.source_id}`,
+  const key = repoSourcesWriteKey(userId);
+  const subject = `source:${source.source_id}`;
+  const afterAdd = kind === "remove" && lastWriteKind(key, subject) === "add";
+  const seen = { value: false };
+  addPendingWrite<RepoSource[] | undefined>(key, {
+    subject,
+    kind,
     sequence,
     apply: /** Put or drop this source in the rows shown. */ (rows) => kind === "add"
-      ? [source, ...(rows ?? []).filter((each) => each.source_id !== source.source_id)]
-      : (rows ?? []).filter((each) => each.source_id !== source.source_id),
-    matches: /** Whether the replica lists the added source, or no longer lists the removed one. */ (replica) => {
+      ? [source, ...(rows ?? []).filter(/** Every row but this source. */ (each) => each.source_id !== source.source_id)]
+      : (rows ?? []).filter(/** Every row but this source. */ (each) => each.source_id !== source.source_id),
+    matches: /** Whether the replica lists the add, or no longer lists the remove after a connect. */ (replica) => {
       if (!Array.isArray(replica)) return false;
-      const present = replica.some((row) => repoSourceMatches(row, source));
-      return kind === "add" ? present : !present;
+      const present = replica.some(/** A row carrying this source's fields. */ (row) => repoSourceMatches(row, source));
+      if (kind === "add") return present;
+      if (present) { seen.value = true; return false; }
+      return afterAdd ? seen.value : true;
     },
   });
 }

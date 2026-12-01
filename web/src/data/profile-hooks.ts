@@ -81,6 +81,8 @@ export function useWriteProfile(userId: string) {
             && row.githubUsername === profile.githubUsername && row.linkedinUrl === profile.linkedinUrl
             && row.websiteUrl === profile.websiteUrl && row.profileComplete === profile.profileComplete;
         },
+        supersedes: /** A replica row that changed after this answer, even to another tab's values. */ (previous, replica) =>
+          previous !== replica && !!replica && typeof replica === "object",
       });
       if (accepted) queryClient.setQueryData(profileKeys.own(userId), profile);
       // Names shown elsewhere (Owner column, People, leaderboard credits) are now stale.

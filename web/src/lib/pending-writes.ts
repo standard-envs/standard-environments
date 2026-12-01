@@ -8,8 +8,12 @@ export type PendingWrite<T> = {
   readonly matches: (replica: unknown) => boolean;
   /** The row this write names; a later write for it replaces this one. */
   readonly subject?: string;
+  /** What the write did, so a remove knows whether a connect preceded it. */
+  readonly kind?: string;
   /** The order the caller started the request in, so a late answer cannot win. */
   readonly sequence?: number;
+  /** Whether a replica answer different from the first one seen has moved past this write. */
+  readonly supersedes?: (previous: unknown, replica: unknown) => boolean;
 };
 
 /** Why the override has to end (2026-12-01, STA-145): a write this replica never receives
@@ -20,6 +24,8 @@ const pending = new Map<string, PendingWrite<unknown>[]>();
 const timers = new Map<PendingWrite<unknown>, ReturnType<typeof setTimeout>>();
 const expired = new Map<string, PendingWrite<unknown>[]>();
 const watermarks = new Map<string, Map<string, number>>();
+const kinds = new Map<string, Map<string, string>>();
+const firstReplica = new WeakMap<object, unknown>();
 const listeners = new Set<() => void>();
 const EMPTY: readonly PendingWrite<never>[] = [];
 let nextSequence = 0;
@@ -73,6 +79,11 @@ export function addPendingWrite<T>(key: string, write: PendingWrite<T>): boolean
     held.set(subject, Math.max(watermark ?? 0, stored.sequence));
     watermarks.set(key, held);
   }
+  if (subject !== undefined && stored.kind !== undefined) {
+    const held = kinds.get(key) ?? new Map<string, string>();
+    held.set(subject, stored.kind);
+    kinds.set(key, held);
+  }
   const kept = (pending.get(key) ?? []).filter(/** Drop the write this subject replaces. */ (old) => {
     if (!subject || old.subject !== subject) return true;
     const timer = timers.get(old);
@@ -96,7 +107,10 @@ export function usePendingWrites<T>(key: string, replica: unknown): readonly Pen
     /** No pending writes on the server. */ () => EMPTY as unknown as readonly PendingWrite<T>[],
   );
   useEffect(/** Drop a write once the replica shows its commit. */ () => {
-    for (const write of list) if (write.matches(replica)) forget(key, write as PendingWrite<unknown>);
+    for (const write of list) {
+      if (!firstReplica.has(write)) firstReplica.set(write, replica);
+      if (write.matches(replica)) forget(key, write as PendingWrite<unknown>);
+    }
   }, [key, replica, list]);
   return list;
 }
@@ -104,6 +118,11 @@ export function usePendingWrites<T>(key: string, replica: unknown): readonly Pen
 /** The pending writes for a key, without a React subscription, for tests and debugging. */
 export function pendingWrites<T>(key: string): readonly PendingWrite<T>[] {
   return (pending.get(key) ?? []) as PendingWrite<T>[];
+}
+
+/** The kind of the latest write for a subject, so a remove can tell whether a connect preceded it. */
+export function lastWriteKind(key: string, subject: string): string | undefined {
+  return kinds.get(key)?.get(subject);
 }
 
 /** The expired writes for a key, without a React subscription, for tests and debugging. */
@@ -123,6 +142,7 @@ export function clearPendingWrites(key?: string): void {
     pending.delete(target);
     expired.delete(target);
     watermarks.delete(target);
+    kinds.delete(target);
   }
   emit();
 }
@@ -134,8 +154,12 @@ export function useWriteExpired(key: string, replica: unknown): boolean {
     /** The expired writes for this key. */ () => (expired.get(key) ?? EMPTY) as readonly PendingWrite<unknown>[],
     /** No expired writes on the server. */ () => EMPTY as unknown as readonly PendingWrite<unknown>[],
   );
-  useEffect(/** Drop each expired write the replica now confirms. */ () => {
-    const left = list.filter(/** An expired write the replica does not confirm yet. */ (write) => !write.matches(replica));
+  useEffect(/** Drop each expired write the replica now confirms or a later replica answer supersedes. */ () => {
+    const left = list.filter(/** An expired write still waiting for its commit. */ (write) => {
+      if (write.matches(replica)) return false;
+      if (!firstReplica.has(write)) { firstReplica.set(write, replica); return true; }
+      return !write.supersedes?.(firstReplica.get(write), replica);
+    });
     if (left.length !== list.length) { setExpired(key, left); emit(); }
   }, [key, list, replica]);
   return list.length > 0;

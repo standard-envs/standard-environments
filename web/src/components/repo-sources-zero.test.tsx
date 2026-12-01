@@ -12,7 +12,7 @@ const replica = vi.hoisted(() => ({ sources: undefined as ZeroRepoSource[] | und
 vi.mock("@/lib/zero-reads", () => ({ useZeroRepoSources: /** The rows this test holds. */ () => replica.sources }));
 
 import { IdentityProvider } from "@/lib/identity";
-import { addPendingWrite, usePendingWrites } from "@/lib/pending-writes";
+import { addPendingWrite, clearPendingWrites, usePendingWrites } from "@/lib/pending-writes";
 
 import { markRepoWrite, repoSourceMatches, repoSourcesWriteKey, useRepoSources } from "./repo-imports";
 
@@ -42,8 +42,9 @@ function wrapper({ children }: { children: ReactNode }) {
   );
 }
 
-beforeEach(/** Start each test with no replica rows. */ () => {
+beforeEach(/** Start each test with no replica rows or pending writes. */ () => {
   replica.sources = undefined;
+  clearPendingWrites();
   vi.unstubAllGlobals();
 });
 
@@ -89,6 +90,27 @@ it("keeps a repository write until the replica carries its fields", /** A stale 
   });
   expect(result.current).toHaveLength(1);
   rerender({ rows: [{ ...stale[0], installationId: 8, fullName: "acme/renamed" }] });
+  expect(result.current).toHaveLength(0);
+});
+
+it("keeps a removal over a replica that has not shown the connect", /** A pre-connect snapshot is not evidence of the removal. */ () => {
+  markRepoWrite("alice", PAGE_SOURCE, "add");
+  markRepoWrite("alice", PAGE_SOURCE, "remove");
+  const { result, rerender } = renderHook(/** Render the removal override for a replica snapshot. */ ({ rows }) => usePendingWrites<RepoSource[] | undefined>(repoSourcesWriteKey("alice"), rows), {
+    initialProps: { rows: [] as ZeroRepoSource[] },
+  });
+  expect(result.current).toHaveLength(1);
+  rerender({ rows: [SOURCE] });
+  expect(result.current).toHaveLength(1);
+  rerender({ rows: [] });
+  expect(result.current).toHaveLength(0);
+});
+
+it("confirms a removal at once when no connect preceded it", /** A normal removal sees the row absent. */ () => {
+  markRepoWrite("alice", PAGE_SOURCE, "remove");
+  const { result } = renderHook(/** Render the removal override for a replica snapshot. */ ({ rows }) => usePendingWrites<RepoSource[] | undefined>(repoSourcesWriteKey("alice"), rows), {
+    initialProps: { rows: [] as ZeroRepoSource[] },
+  });
   expect(result.current).toHaveLength(0);
 });
 

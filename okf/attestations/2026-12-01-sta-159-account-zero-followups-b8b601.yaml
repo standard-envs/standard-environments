@@ -31,3 +31,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched the diff for changes these notes describe; this slice touches the owner read hooks and the repository write store, and these notes were not re-read."
+- note: "okf/architectures/repo-sources.md"
+  by: "pi/agent10-sta-159"
+  at: "2026-12-01T16:58:53.384641Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed pending-write sentences against markRepoWrite's after-connect rule and the profile supersession; the rest of each note was not re-read."
+  details: "STA-159 review: remove after connect waits for presence; a changed profile row supersedes an expired save."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "pi/agent10-sta-159"
+  at: "2026-12-01T16:58:53.384641Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed pending-write sentences against markRepoWrite's after-connect rule and the profile supersession; the rest of each note was not re-read."
+  details: "STA-159 review: remove after connect waits for presence; a changed profile row supersedes an expired save."

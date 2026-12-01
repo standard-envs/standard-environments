@@ -90,10 +90,27 @@ it("keeps a write over a replica row it did not write", /** Another tab's row is
       !!replica && typeof replica === "object"
       && (replica as { firstName?: string }).firstName === "Saved",
   });
-  const { result, rerender } = renderHook(({ replica }) => usePendingWrites<{ firstName: string }>("profile", replica), {
+  const { result, rerender } = renderHook(/** Render pending writes for a replica snapshot. */ ({ replica }) => usePendingWrites<{ firstName: string }>("profile", replica), {
     initialProps: { replica: { firstName: "Other" } },
   });
   expect(result.current).toHaveLength(1);
   rerender({ replica: { firstName: "Saved" } });
   expect(result.current).toHaveLength(0);
+});
+
+it("ends an expired write when the replica changes to a newer answer", /** A superseding commit ends the REST fallback. */ () => {
+  vi.useFakeTimers();
+  addPendingWrite("profile", {
+    apply: /** Keep the saved profile. */ () => ({ firstName: "Saved" }),
+    matches: /** The replica shows the saved profile. */ (replica) => !!replica && typeof replica === "object"
+      && (replica as { firstName?: string }).firstName === "Saved",
+    supersedes: /** Any changed replica row is newer than the expired answer. */ (previous, replica) => previous !== replica,
+  });
+  const { result, rerender } = renderHook(/** Render the expiry flag for a replica snapshot. */ ({ replica }) => useWriteExpired("profile", replica), {
+    initialProps: { replica: { firstName: "Stale" } },
+  });
+  act(/** End its one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
+  expect(result.current).toBe(true);
+  rerender({ replica: { firstName: "Other" } });
+  expect(result.current).toBe(false);
 });
