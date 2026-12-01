@@ -1,19 +1,14 @@
-"""A prepared runner launch uses the stored digest and does not call the registry."""
+"""A prepared runner launch pins the stored digest and does not call the registry."""
 
-from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from test_durability import FakeRunner, make_service
 
-from ge_api.db.tables import PreparationBuild
-from ge_core.gcp_batch.testing import FakeImages, Harness, batch_settings
-from ge_core.ports.runner import RunStatus
-from ge_core.runner_contract import worker_runner_contract_digest
+from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
+from ge_core.gcp_batch.testing import FakeImages, MemoryHandleStore, batch_settings
 from ge_core.runner_images import RunnerImageRequest
-from ge_worker import store
-from ge_worker.runner_policy import preparation_identity
 from ge_worker.settings import WorkerSettings
-from ge_worker.testing import select_runner_policy
 
 
 class _CountingImages(FakeImages):
@@ -46,67 +41,77 @@ class _CountingImages(FakeImages):
         return await super().digest_for(reference)
 
 
-async def test_a_bound_runner_launch_makes_no_registry_call(
-    session, tmp_path, monkeypatch
-) -> None:
-    """Launch uses the ready preparation_builds digest and leaves that row in place."""
-    repository = "us-east1-docker.pkg.dev/proj/ge/runner"
-    reference = repository + ":main"
-    digest = repository + "@sha256:" + "a" * 64
-    harness = Harness(tmp_path, batch_settings(runner_image=reference))
-    images = _CountingImages("sha256:" + "b" * 64)
-    harness.images = images
-    request = RunnerImageRequest(
-        "gcpbatch", repository, worker_runner_contract_digest(), "a" * 40, "c" * 64
-    )
-    monkeypatch.setattr(
-        harness.runner, "runner_image_request", lambda _: request, raising=False
-    )
-    spec = harness.spec()
-    row = await store.enqueue(
-        session,
-        harbor_job_config={**spec.harbor_job_config, "agents": [{"name": "nop"}]},
+def _bound_job(digest: str, identity: str) -> SimpleNamespace:
+    """A row that already finished preparation for `digest`."""
+    return SimpleNamespace(
         environment="gcpbatch",
+        runner_image_workflow_id=identity,
+        runner_image_digest=digest,
+        runner_image_started_at=None,
+        runner_image_error=None,
+        external_ref=None,
+        harbor_job_config={},
     )
-    row.sandbox_project_id = spec.environment_kwargs["project_id"]
-    row.sandbox_region = spec.environment_kwargs["region"]
-    row.status = RunStatus.RUNNING
-    row.attempts = 1
-    row.workflow_run_id = "owner"
-    row.runner_image_workflow_id = preparation_identity(
-        request.workflow_id, harness.runner.runner_image_reference
-    )
-    row.runner_image_digest = digest
-    service = make_service(session, FakeRunner(), WorkerSettings())
-    service._services = replace(service._services, runners={"gcpbatch": harness.runner})
-    monkeypatch.setattr(service, "_capture_log_redaction_context", AsyncMock())
-    monkeypatch.setattr(service, "_placement_observer", lambda *_: None)
-    monkeypatch.setattr(service, "_task_secret_names", AsyncMock(return_value=set()))
-    session.add(
-        PreparationBuild(
-            deployment=service.deployment,
-            workflow_id=request.workflow_id,
-            kind="runner_image",
-            environment="gcpbatch",
-            state="ready",
-            digest=digest,
-            run_id="built",
-        )
-    )
-    await select_runner_policy(
-        session, service.deployment, request, harness.runner.runner_image_reference
-    )
-    await session.commit()
 
-    await service.claim_and_launch(session, claimed_job=row, run_id="owner")
-    await session.commit()
-    await session.refresh(row)
 
+async def test_a_bound_launch_pins_the_stored_digest_without_a_probe(
+    monkeypatch,
+) -> None:
+    """Launch returns the stored digest and does not inspect or delete a verdict."""
+    repository = "registry.test/ge/runner"
+    digest = repository + "@sha256:" + "a" * 64
+    runner = FakeRunner()
+    inspected = 0
+
+    async def inspect(reference=None):
+        nonlocal inspected
+        inspected += 1
+        return [f"runner_image_missing: {digest}"], None
+
+    def pin(reference):
+        pinned = FakeRunner()
+        pinned._job_runner_image = reference
+        return pinned
+
+    runner.inspect_runner_image = inspect
+    runner.for_runner_image = pin
+    runner.runner_image_request = lambda _provider: RunnerImageRequest(
+        "gcpbatch", repository, "a" * 16, "b" * 40
+    )
+    service = make_service(SimpleNamespace(), runner, WorkerSettings())
+    identity = "workflow"
+    monkeypatch.setattr(service, "_runner_for", lambda *_args, **_kwargs: runner)
+    monkeypatch.setattr(
+        service, "_runner_policy_identity", AsyncMock(return_value=identity)
+    )
+    job = _bound_job(digest, identity)
+    session = AsyncMock()
+
+    pinned = await service._prepared_launch_runner(job, session)
+
+    assert inspected == 0
+    assert pinned._job_runner_image == digest
+    assert job.runner_image_digest == digest
+    session.execute.assert_not_called()
+
+
+async def test_a_job_pin_skips_the_registry(tmp_path) -> None:
+    """The digest a bound launch submits is not looked up."""
+    repository = "registry.test/ge/runner"
+    digest = repository + "@sha256:" + "a" * 64
+    images = _CountingImages("sha256:" + "b" * 64)
+
+    async def clients():
+        return SimpleNamespace(images=images)
+
+    runner = GcpBatchRunner(
+        tmp_path,
+        settings=batch_settings(runner_image=repository + ":main"),
+        task_cas=None,
+        clients=clients,
+        handles=MemoryHandleStore(),
+    )
+    pinned = runner.for_runner_image(digest)
+
+    assert await pinned._runner_image() == digest
     assert images.calls == 0
-    assert row.runner_image_digest == digest
-    verdict = await session.get(
-        PreparationBuild, (service.deployment, request.workflow_id)
-    )
-    assert verdict is not None and verdict.state == "ready" and verdict.digest == digest
-    await service.poll(session, row)
-    assert [item.image for item in harness.batch.requests] == [digest]
