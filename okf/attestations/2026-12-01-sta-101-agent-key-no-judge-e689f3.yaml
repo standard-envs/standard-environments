@@ -47,3 +47,10 @@
   status: pass
   method: "After the review round, read the judge-key paragraph and the judge_secret_ref paragraph against judge_key_secret_ref (now None when the judge is the route's model), its three callers, and the widened lock condition in _gateway_runtime; the rest of each note was not re-read."
   details: "A route whose judge is its own model stores no judge key; the judge mint runs behind the agent mint's job-row lock and run check."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-101-agent-key-no-judge"
+  at: "2026-12-01T05:16:03.057164Z"
+  kind: reread
+  status: pass
+  method: "After the orchestrator's ruling, read the judge-key paragraph against _gateway_runtime (lock condition back to main's), _forget_agent_token_without_judge_key and its call in the launch's failure handler; the rest of the note was not re-read."
+  details: "The judge key is minted only inside the agent mint's locked section; a failed half-minted launch drops its agent token."

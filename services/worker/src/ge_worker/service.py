@@ -601,6 +601,13 @@ def _route_model_identity(route: JobGatewayRoute | None) -> tuple[str, str] | No
     return row.harbor_model_name(model_id), route.provider.value
 
 
+def _forget_agent_token_without_judge_key(row: JobGatewayRoute | None) -> None:
+    """After a failed launch, drop an agent token whose judge key was never minted, so
+    the relaunch mints both behind the agent mint's lock (STA-101)."""
+    if row is not None and row.judge_secret_ref and row.judge_token_id is None:
+        row.token_id = None
+
+
 def _agent_key_extra_models(row: JobGatewayRoute) -> tuple[str, ...]:
     """Models the run's key reaches besides its own. Only a route from before STA-101,
     which has no judge key, adds the judge; a regrade's route names it as its model."""
@@ -1200,10 +1207,7 @@ class JobService:
             self._require_lane_reaches_gateway(job)
         if row.gateway_id != lifecycle.gateway_id and row.token_id is None:
             raise RuntimeError("gateway route manager is unavailable")
-        # The judge key (STA-101) is minted next in this transaction, under this fence.
-        if row.token_id is None or (
-            row.judge_secret_ref and row.judge_token_id is None
-        ):
+        if row.token_id is None:
             expected_run_id = job.workflow_run_id
             locked_job = await session.scalar(
                 sa.select(JobSubmission)
@@ -2729,6 +2733,7 @@ class JobService:
         except store.StaleRun:
             raise
         except Exception as exc:  # noqa: BLE001 -- missing route material refuses launch
+            _forget_agent_token_without_judge_key(job.gateway_route)
             transient = isinstance(exc, LiteLlmProxyError) and not isinstance(
                 exc, LiteLlmProxyContractError
             )
