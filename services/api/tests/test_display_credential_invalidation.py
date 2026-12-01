@@ -237,7 +237,11 @@ async def test_failed_prep_and_non_purge_updates_never_delete_a_ready_transcript
     trial_id = trial.trial_id
     await trial_display.save_trial_display(session, trial_id, secrets)
 
-    # Credential add/revoke does not bump generation or hide ready projections.
+    # Credential add/revoke does not bump generation or hide ready projections,
+    # and the legacy services/api/src/ge_api/services/display_scrub.py module is gone.
+    assert not (
+        Path(__file__).resolve().parents[1] / "src/ge_api/services/display_scrub.py"
+    ).exists()
     gen_before = await session.scalar(
         sa.select(User.display_scrub_generation).where(User.user_id == RUNNER)
     )
