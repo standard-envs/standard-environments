@@ -52,15 +52,13 @@ class DeletionEvent(BaseModel):
 class RevokedSession(BaseModel):
     """The session ID WorkOS revoked."""
 
-    id: str = Field(pattern=r"^session_[A-Za-z0-9]+$", max_length=256)
+    id: str = Field(pattern=r"^session_[A-Za-z0-9]+$")
 
 
 class WorkOSApplication(BaseModel):
     """Optional application attribution on a WorkOS event."""
 
-    client_id: str | None = Field(
-        default=None, pattern=r"^client_[A-Za-z0-9]+$", max_length=256
-    )
+    client_id: str | None = Field(default=None, pattern=r"^client_[A-Za-z0-9]+$")
 
 
 class SessionRevokedEvent(BaseModel):
@@ -68,7 +66,7 @@ class SessionRevokedEvent(BaseModel):
 
     model_config = ConfigDict(hide_input_in_errors=True)
 
-    id: str = Field(pattern=r"^event_[A-Za-z0-9]+$", max_length=256)
+    id: str = Field(pattern=r"^event_[A-Za-z0-9]+$")
     event: Literal["session.revoked"]
     data: RevokedSession
     context: WorkOSApplication | None = None

@@ -48,6 +48,19 @@ def mock_database():
     return MagicMock(return_value=session), session
 
 
+def test_revocation_event_accepts_provider_identifiers_without_local_length_caps():
+    """Preserve identifiers from WorkOS rather than truncating or dropping a page."""
+    sid, event_id, client_id = (
+        "session_" + "a" * 260,
+        "event_" + "b" * 260,
+        "client_" + "c" * 260,
+    )
+    event = SessionRevokedEvent.model_validate(revocation(sid, event_id, client_id))
+    assert event.id == event_id
+    assert event.data.id == sid
+    assert event.matches_application(client_id)
+
+
 async def test_revocation_query_rides_with_the_existing_principal_lookup():
     """Assert one lookup contains both identity and revocation predicates."""
     sessions, session = mock_database()
@@ -125,6 +138,8 @@ async def test_feed_uses_client_scoped_idempotent_inserts_and_its_own_cursor():
     assert "event_last" in advance.params.values()
     assert "event_previous" in advance.params.values()
     assert "WHERE session_revocation_cursors.event_id" in str(advance)
+    session.begin.assert_called_once()
+    session.begin.return_value.__aexit__.assert_awaited_once_with(None, None, None)
 
 
 async def test_retry_reads_same_cursor_if_insert_fails():
