@@ -346,8 +346,8 @@ On every merge (not a rollback, and not while `DEPLOY_PAUSED` is `true`) the `te
   copy of the merge's `infra/litellm/gcp`; either job counts only while the job and a step of
   it, neither turned off with `if: false` or `${{ false }}` in any spacing, have a
   command outside a shell heredoc body (opened only by an
-  unquoted `<<` before any comment, never a shift inside an unquoted `((` or `$((` until its parentheses balance, its body starting on the next line even inside `$(...)`, and closed only by a line that is exactly its whole marker word with its quotes (`$'...'` included) and backslashes removed, `<<-` stripping tabs and an unquoted marker's body joining backslash-newlines first) and before any trailing `#` comment, continuations
-  and quoted strings that span lines joined into one command (a `$'...'` string letting `\'` escape its quote), each `$(...)` or backtick substitution quoting apart from the string around it and running each of its lines as a command,
+  unquoted `<<` before any comment, never a shift inside an unquoted `((` or `$((` until its parentheses balance, its body starting on the next line even inside `$(...)` and several on one line read in turn, and closed only by a line that is exactly its whole marker word with its quotes (`$'...'` included) and backslashes removed, `<<-` stripping tabs and an unquoted marker's body joining backslash-newlines first) and before any trailing `#` comment (a `#` starting a word after a space or an operator such as `;` or `|`), continuations
+  and quoted strings that span lines joined into one command (a `$'...'` string letting `\'` escape its quote), each `$(...)` or backtick substitution quoting apart from the string around it and running each of its lines as a command (a `case` pattern's `)` inside one leaving it open),
   that is `terraform [-chdir=...] apply` or `scripts/terraform_apply_root.sh`
   without `--check`; the `terraform` job counts only while one step pipes
   `terraform_roots.py deploy` into a `while ... read` loop on that line or, after a trailing `|`, the next, or writes it to a file a later
@@ -356,7 +356,7 @@ On every merge (not a rollback, and not while `DEPLOY_PAUSED` is `true`) the `te
   `deletion_policy = "ABANDON"` (one inside `secret_data`'s object, a heredoc or a `#`, `//`
   or `/* */` comment does not count, and comment markers inside strings, strings nested in a
   `${...}` or `%{...}` template (whose comments and heredocs hide no brace), or heredocs are
-  text), which an apply
+  text, a heredoc marker such as `EO-T` may hold `-`, and its closing line may be indented), which an apply
   replacing it would destroy (or, with `DISABLE`, disable) while a running revision still
   mounts it (2026-11-30: the gateway's first apply destroyed the config and callback versions
   its serving revision mounted);

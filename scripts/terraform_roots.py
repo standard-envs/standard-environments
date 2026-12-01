@@ -24,7 +24,7 @@ SECRET_VERSION = re.compile(
 #: The one policy that leaves a replaced version mountable: DISABLE strands it too.
 KEPT = re.compile(r'^\s*deletion_policy\s*=\s*"ABANDON"', re.MULTILINE)
 #: A line opening a heredoc (`<<EOT` or `<<-EOT`), whose body is data, not attributes.
-HEREDOC = re.compile(r"<<-?\s*([A-Za-z_]\w*)\s*$")
+HEREDOC = re.compile(r"<<-?\s*([A-Za-z_][\w-]*)\s*$")
 #: A step line whose command applies Terraform: `terraform [-chdir=...] apply`, or the
 #: apply script without its read-only `--check`.
 APPLY = re.compile(
@@ -52,8 +52,12 @@ SHELL_HEREDOC = re.compile(
 #: One quoted part of a shell word (`$'...'` with its escapes too), or one
 #: backslash-escaped character.
 WORD_QUOTING = re.compile(r"\$'((?:\\.|[^'\\])*)'|'([^']*)'|\"([^\"]*)\"|\\(.)")
+#: The words that open and close a `case`, whose patterns end in an unpaired `)`.
+CASE_WORD = re.compile(r"(?<![\w-])(case|esac)\b")
+#: What a word follows to start a command: an operator or one of these keywords.
+COMMAND_KEYWORDS = {"then", "do", "else", "{", "!"}
 #: An HCL heredoc opener inside an expression, its body starting on the next line.
-HCL_HEREDOC = re.compile(r"<<-?([A-Za-z_]\w*)[ \t]*(?=\n)")
+HCL_HEREDOC = re.compile(r"<<-?([A-Za-z_][\w-]*)[ \t]*(?=\n)")
 #: `TF_ROOT=<anything>/infra/<root>` as a step writes it to $GITHUB_ENV.
 EXPORTED_ROOT = re.compile(r"TF_ROOT=\S*?(infra/[\w./-]*\w)")
 
@@ -94,20 +98,21 @@ def _commands(run: str) -> list[str]:
     lines are joined, without comments or heredoc bodies, which are data."""
     lines: list[str] = []
     code, i, n = "", 0, len(run)
-    # One [quote, open parens, arithmetic, closer] frame per `$(`, `((` or backtick,
-    # which quotes apart from its enclosing string; the bottom frame is the line itself.
-    frames: list[list[Any]] = [[None, 0, False, None]]
-    heredoc: tuple[str, bool, bool] | None = None
+    # A [quote, open parens, arithmetic, closer, open cases] frame per `$(`, `((` or
+    # backtick, quoting apart from its enclosing string; the bottom one is the line.
+    frames: list[list[Any]] = [[None, 0, False, None, 0]]
+    heredocs: list[tuple[str, bool, bool]] = []
     while i < n:
         ch, frame = run[i], frames[-1]
         quote = frame[0]
         # An unquoted newline ends a command at any `$(` depth, since bash runs each
-        # line inside one, and a heredoc's body starts after it.
+        # line inside one, and the line's heredoc bodies follow it in turn.
         if ch == "\n" and quote is None:
             lines += [code] if code.strip() else []
-            code = ""
-            i = _heredoc_end(run, i + 1, *heredoc) if heredoc else i + 1
-            heredoc = None
+            code, i = "", i + 1
+            for heredoc in heredocs:
+                i = _heredoc_end(run, i, *heredoc)
+            heredocs = []
             continue
         if ch == "\\" and quote != "'":
             # Bash drops a backslash-newline outside single quotes, joining the lines;
@@ -121,11 +126,11 @@ def _commands(run: str) -> list[str]:
             continue
         # `$((` and a bare `((` open arithmetic, closed by its frame's last `)`.
         if ch == "$" and quote in (None, '"') and run.startswith("(", i + 1):
-            frames.append([None, 0, run.startswith("(", i + 2), ")"])
+            frames.append([None, 0, run.startswith("(", i + 2), ")", 0])
             code, i = code + "$(", i + 2
             continue
         if ch == "(" and quote is None and not frame[2] and run.startswith("(", i + 1):
-            frames.append([None, 0, True, ")"])
+            frames.append([None, 0, True, ")", 0])
             code, i = code + "(", i + 1
             continue
         # A backtick substitution, unquoted or in `"..."`, ends at the next backtick.
@@ -133,12 +138,11 @@ def _commands(run: str) -> list[str]:
             if frame[3] == "`":
                 frames.pop()
             else:
-                frames.append([None, 0, False, "`"])
+                frames.append([None, 0, False, "`", 0])
             code, i = code + ch, i + 1
             continue
-        # An unpaired `'` (`echo it's`) runs to the next `'` in bash too,
-        # taking later lines into one string, so keeping quote state across lines
-        # matches bash; such a step would hide its apply from bash as well.
+        # An unpaired `'` (`echo it's`) takes later lines into one string in bash too,
+        # so quote state carries across lines and such a step hides its apply from both.
         if quote:
             frame[0] = None if ch == quote[-1] else quote
         elif ch in "'\"":
@@ -147,26 +151,33 @@ def _commands(run: str) -> list[str]:
             frame[1] += 1
         elif ch == ")" and frame[1]:
             frame[1] -= 1
-        elif ch == ")" and frame[3] == ")":
+        # Inside an open `case`, an unpaired `)` ends a pattern, not the substitution.
+        elif ch == ")" and frame[3] == ")" and not frame[4]:
             frames.pop()
-        elif ch == "#" and (not code or code[-1].isspace()):
+        elif ch == "#" and (not code or code[-1].isspace() or code[-1] in ";|&()<>"):
             end = run.find("\n", i)
             i = n if end < 0 else end
             continue
+        elif (cased := CASE_WORD.match(run, i)) and _starts_command(code):
+            frame[4] = max(0, frame[4] + (1 if cased[1] == "case" else -1))
         # Inside arithmetic, `<<` is a shift, never a heredoc.
-        elif (
-            ch == "<"
-            and heredoc is None
-            and not frame[2]
-            and (opened := SHELL_HEREDOC.match(run, i))
-        ):
+        elif ch == "<" and not frame[2] and (opened := SHELL_HEREDOC.match(run, i)):
             # Any quoting in the word, a backslash included, keeps the body as written.
             word = opened.group(2)
             marker = WORD_QUOTING.sub(lambda m: "".join(filter(None, m.groups())), word)
-            heredoc = (marker, bool(opened.group(1)), marker != word)
+            heredocs.append((marker, bool(opened.group(1)), marker != word))
         code += ch
         i += 1
     return lines + ([code] if code.strip() else [])
+
+
+def _starts_command(code: str) -> bool:
+    """Whether a word after *code* starts a command: first on its line, or after an
+    operator or a keyword such as `then` that a command follows."""
+    before = code.rstrip()
+    return (
+        not before or before[-1] in ";|&()`" or before.split()[-1] in COMMAND_KEYWORDS
+    )
 
 
 def _heredoc_end(run: str, i: int, marker: str, tabs: bool, quoted: bool) -> int:
@@ -187,9 +198,8 @@ def _heredoc_end(run: str, i: int, marker: str, tabs: bool, quoted: bool) -> int
 
 
 def _read_names(opener: re.Match[str] | None) -> set[str]:
-    """The variables a `while ... read` opener assigns, as shell words up to its first
-    operator, skipping options, redirections and their operands; else `REPLY`; none
-    when it reads another file or descriptor than the loop's input."""
+    """The variables a `while ... read` opener assigns (else `REPLY`), skipping options
+    and redirections; none when it reads another file or descriptor than the loop's."""
     if opener is None:
         return set()
     lexer = shlex.shlex(opener.group(1), posix=True, punctuation_chars=True)
@@ -326,6 +336,9 @@ def _string_end(text: str, i: int) -> int:
                 opened = HCL_HEREDOC.match(text, i)
                 if opened:
                     marker = re.escape(opened[1])
+                    # Review said a plain `<<EOT` closes only on an unindented marker,
+                    # but HCL trims the line before comparing, and Terraform 1.x closes
+                    # `<<EOT` on an indented `  EOT`, so both forms allow the spaces.
                     ending = re.compile(rf"^[ \t]*{marker}[ \t]*$", re.M)
                     found = ending.search(text, opened.end() + 1)
                     i = n if found is None else found.end()

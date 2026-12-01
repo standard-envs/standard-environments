@@ -295,6 +295,19 @@ jobs:
                 "          EOF",
             ),
         ),
+        # Bash reads the bodies of two heredocs on one line in turn, so the apply in
+        # the second body is text too.
+        (
+            "gateway",
+            DEPLOY.replace(
+                '      - run: terraform -chdir="$TF_ROOT" apply -input=false '
+                "gateway.tfplan",
+                "      - run: |\n          cat <<A; cat <<B > x\n"
+                "          a\n          A\n"
+                '          terraform -chdir="$TF_ROOT" apply gateway.tfplan\n'
+                "          B",
+            ),
+        ),
     ],
     ids=[
         "check-only",
@@ -324,6 +337,7 @@ jobs:
         "in-multiline-string",
         "after-quoted-parens",
         "after-nested-arithmetic",
+        "in-second-heredoc",
     ],
 )
 def test_a_job_whose_apply_steps_were_removed_applies_nothing(
@@ -432,6 +446,9 @@ def test_the_loops_read_sets_its_root(
         "echo $((\n          1 << 2\n          ))",
         # A heredoc inside `$(...)` ends at its own marker, before the `)`.
         "x=$(cat <<EOF\n          it's\n          EOF\n          )",
+        # A `#` starting a word after an operator opens a comment, as after a space.
+        "echo hi;# it's",
+        "true|# <<EOF",
     ],
     ids=[
         "double-quoted",
@@ -448,6 +465,8 @@ def test_the_loops_read_sets_its_root(
         "quote-in-substitution",
         "multiline-arithmetic-shift",
         "heredoc-in-substitution",
+        "comment-after-semicolon",
+        "comment-after-pipe",
     ],
 )
 def test_a_heredoc_marker_inside_quotes_or_a_comment_hides_no_apply(
@@ -499,12 +518,15 @@ def test_a_job_that_exports_its_root_at_run_time_applies_that_root(
         ("echo \"`printf '%s' '\"'`\"", ""),
         # `<<$'EOF'` closes on `EOF`, its `$'...'` quoting removed.
         ("cat <<$'EOF' > notes\n          body\n          EOF", ""),
+        # A `case` pattern's `)` inside `$(...)` leaves the substitution open.
+        ('echo "$(case a in a) echo "\'";; esac)"', ""),
     ],
     ids=[
         "in-substitution",
         "after-ansi-c-string",
         "after-backtick-quote",
         "after-ansi-c-heredoc-marker",
+        "after-case-in-substitution",
     ],
 )
 def test_an_apply_bash_runs_on_its_own_line_applies(
@@ -565,6 +587,7 @@ def test_a_secret_version_an_apply_would_destroy_is_refused(tmp_path: Path) -> N
     [
         'jsonencode({\n    deletion_policy = "ABANDON"\n  })',
         '<<EOT\ndeletion_policy = "ABANDON"\nEOT',
+        '<<EO-T\ndeletion_policy = "ABANDON"\nEO-T',
         '"x"\n  /*\n  deletion_policy = "ABANDON"\n  */',
         '"x" /* deletion_policy = "ABANDON" */',
     ],
@@ -597,8 +620,15 @@ def test_only_the_versions_own_policy_keeps_it(tmp_path: Path, data: str) -> Non
         '  # see /* below\n  deletion_policy = "ABANDON"\n  // done */\n',
         # A `/*` in a heredoc body is data.
         '  secret_data = <<EOT\n/*\nEOT\n  deletion_policy = "ABANDON"\n  # */\n',
+        '  secret_data = <<EO-T\n/*\nEO-T\n  deletion_policy = "ABANDON"\n  # */\n',
     ],
-    ids=["in-string", "brace-in-comment", "in-line-comment", "in-heredoc"],
+    ids=[
+        "in-string",
+        "brace-in-comment",
+        "in-line-comment",
+        "in-heredoc",
+        "in-hyphenated-heredoc",
+    ],
 )
 def test_a_comment_marker_inside_a_string_or_comment_hides_no_policy(
     tmp_path: Path, body: str
@@ -626,6 +656,7 @@ def test_a_comment_marker_inside_a_string_or_comment_hides_no_policy(
         'pattern = "${format( # } "/*\n    "%s", "project")}"',
         # A heredoc in an interpolation: its `}` and `"/*` are body text.
         'pattern = "${<<EOT\n}"/*\nEOT\n}"',
+        'pattern = "${<<EO-T\n}"/*\nEO-T\n}"',
         # Escaped template openers are literal text, so their braces open nothing.
         'pattern = "$${ /* }"',
         'pattern = "%%{ # } */"',
@@ -639,6 +670,7 @@ def test_a_comment_marker_inside_a_string_or_comment_hides_no_policy(
         "brace-in-slash-comment",
         "brace-in-hash-comment",
         "heredoc-in-interpolation",
+        "hyphenated-heredoc-in-interpolation",
         "escaped-dollar",
         "escaped-percent",
     ],
