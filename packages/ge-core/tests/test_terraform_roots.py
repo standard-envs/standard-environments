@@ -399,8 +399,9 @@ def test_a_comment_marker_inside_a_string_or_comment_hides_no_policy(
         'pattern = "${format("%s/*", var.project_id)}"',
         'pattern = "%{ if true }${"/*"}%{ endif }"',
         'pattern = "${{ a = "}" }.a}/*"',
+        'pattern = "${format(/* } */ "%s/*", "project")}"',
     ],
-    ids=["join", "format", "directive", "brace-in-inner-string"],
+    ids=["join", "format", "directive", "brace-in-inner-string", "brace-in-comment"],
 )
 def test_a_string_inside_an_interpolation_hides_no_later_resource(
     tmp_path: Path, local: str

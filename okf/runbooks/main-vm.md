@@ -354,7 +354,8 @@ On every merge (not a rollback, and not while `DEPLOY_PAUSED` is `true`) the `te
   `google_secret_manager_secret_version` in a root or module without its own top-level
   `deletion_policy = "ABANDON"` (one inside `secret_data`'s object, a heredoc or a `#`, `//`
   or `/* */` comment does not count, and comment markers inside strings, strings nested in a
-  `${...}` or `%{...}` template, or heredocs are text), which an apply
+  `${...}` or `%{...}` template (whose `/* */` comments hide no brace), or heredocs are
+  text), which an apply
   replacing it would destroy (or, with `DISABLE`, disable) while a running revision still
   mounts it (2026-11-30: the gateway's first apply destroyed the config and callback versions
   its serving revision mounted);

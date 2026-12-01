@@ -60,3 +60,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check for infra/zero/README.md; searched the README diff (one clause on a paused Deploy skipping the terraform job), did not reread the note."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup"
+  at: "2026-12-01T03:25:32.487169Z"
+  kind: reread
+  status: pass
+  method: "Reread the registry-check bullet's comment and template clause against scripts/terraform_roots.py _string_end; did not reread unrelated sections."
+  details: "A /* */ comment inside a ${...} or %{...} template no longer ends the interpolation at a brace it contains."

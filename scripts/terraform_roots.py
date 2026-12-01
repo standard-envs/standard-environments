@@ -183,7 +183,7 @@ def _block(text: str, start: int) -> str:
 
 def _string_end(text: str, i: int) -> int:
     """The index after the quoted string opening at `text[i]`, stepping over `${...}`
-    and `%{...}` templates and any strings nested in them; a line end closes it."""
+    and `%{...}` templates and the strings and `/* */` comments in them."""
     n = len(text)
     i += 1
     while i < n and text[i] not in '"\n':
@@ -194,6 +194,10 @@ def _string_end(text: str, i: int) -> int:
             while i < n and depth:
                 if text[i] == '"':
                     i = _string_end(text, i)
+                    continue
+                if text.startswith("/*", i):
+                    close = text.find("*/", i + 2)
+                    i = n if close < 0 else close + 2
                     continue
                 depth += {"{": 1, "}": -1}.get(text[i], 0)
                 i += 1
