@@ -1,0 +1,13 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-160-clear-cache-on-403"
+  at: "2026-12-01T18:01:36.643449Z"
+  kind: reread
+  status: pass
+  method: "Read the sources list and the failed re-read paragraph (heartbeat retry, refusals, benchmark-cache purge) against web/src/lib/live-events.tsx refused(), web/src/lib/query-client.ts and web/src/lib/benchmark-cache/provider.tsx:257-261; the rest of the note was not re-read."
+  details: "A 403 on any read now drops that query's cached rows (createQueryClient's QueryCache onError); a 401, 5xx or network failure keeps them. Added web/src/lib/query-client.ts to sources."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-160-clear-cache-on-403"
+  at: "2026-12-01T18:01:38.579182Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because it sources live-events.md. Searched it for live events, 403, refusal, cached rows, query-client, queryView and keepsData: it covers documentation persistence and the docs API, not a client's cached rows after a refusal. Not re-read in full."

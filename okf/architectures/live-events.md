@@ -22,6 +22,7 @@ sources:
   - resource: "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
   - resource: "packages/ge-core/src/ge_core/adapters/api_key_identity.py"
   - resource: "web/src/lib/live-events.tsx"
+  - resource: "web/src/lib/query-client.ts"
   - resource: "web/src/lib/api-transport.ts"
   - resource: "services/worker/src/ge_worker/service.py"
   - resource: "services/worker/src/ge_worker/schedules.py"
@@ -193,7 +194,12 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   retried: an error whose `status` is 400 to 499, other than 408 and 429, whichever web client
   threw it (`refused` in `web/src/lib/live-events.tsx`). The rule reads that status, so a web
   read that runs again on an event puts the response's status on the error it throws for a
-  failed response. When the benchmark cache clears results after a 401, 403 or 404, it gives a
+  failed response. On every page, a 403 on any read also drops the rows that query had cached
+  (`createQueryClient` in `web/src/lib/query-client.ts`). A viewer who lost access (a run or
+  benchmark made private, removal from an org, a revoked key) then sees the page's failure view
+  instead of those rows. A 401, a 5xx or a network failure keeps the rows, because a refreshed
+  token or the next read brings them back. When the benchmark cache clears results after a
+  401, 403 or 404, it gives a
   query with no error of its own a stand-in marked `purged`. The stand-in is not a refusal, so
   that query is asked again. Only a query a page has mounted is retried: an error left under a
   key the viewer paged away from is skipped, so it cannot keep the page's other reads repeating.
