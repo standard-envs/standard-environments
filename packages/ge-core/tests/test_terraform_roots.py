@@ -132,11 +132,53 @@ def test_each_entry_is_applied_by_a_deploy_job_or_exempt_with_a_reason(
 #: applies one fixed root through its TF_ROOT.
 DEPLOY = """
 jobs:
-  terraform: {}
+  terraform:
+    steps:
+      - run: |
+          uv run python scripts/terraform_roots.py deploy > roots.txt
+          while read -r root; do
+            scripts/terraform_apply_root.sh "$root" < /dev/null
+          done < roots.txt
   build: {}
   gateway:
     env: {TF_ROOT: infra/other}
+    steps:
+      - run: terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan
 """
+
+
+@pytest.mark.parametrize(
+    ("job", "deploy"),
+    [
+        ("terraform", DEPLOY.replace('"$root" <', '--check "$root" <')),
+        ("terraform", DEPLOY.replace("terraform_roots.py deploy", "true")),
+        (
+            "terraform",
+            DEPLOY.replace("    scripts/terraform", "    # scripts/terraform"),
+        ),
+        ("gateway", DEPLOY.replace(" apply -input", " plan -input")),
+    ],
+    ids=["check-only", "no-registry-loop", "commented-out", "plan-only"],
+)
+def test_a_job_whose_apply_steps_were_removed_applies_nothing(
+    tmp_path: Path, job: str, deploy: str
+) -> None:
+    """CodeRabbit 2026-11-30: a job named for a root passed with no apply step, so a
+    root could stay registered while nothing applied it."""
+    path = "infra/other" if job == "gateway" else "infra/app"
+    registry = (
+        '[[roots]]\npath = "infra/app"\njob = "terraform"\n\n'
+        '[[roots]]\npath = "infra/app/bootstrap"\nexempt = "one-time"\n'
+    )
+    files = {".github/workflows/deploy.yml": deploy}
+    if job == "gateway":
+        registry += f'\n[[roots]]\npath = "{path}"\njob = "gateway"\n'
+        files[f"{path}/main.tf"] = 'resource "x" "o" {}\n'
+    repo = _write(_repo(tmp_path, registry), files)
+
+    assert _roots().problems(repo) == [
+        f"{path} names job {job}, which does not apply it"
+    ]
 
 
 def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> None:
@@ -155,6 +197,7 @@ jobs:
   gateway:
     steps:
       - run: echo "TF_ROOT=$RUNNER_TEMP/target/infra/app" >> "$GITHUB_ENV"
+      - run: terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan
 """
 
 
@@ -222,8 +265,8 @@ def test_a_secret_version_an_apply_would_destroy_is_refused(tmp_path: Path) -> N
     ],
 )
 def test_only_the_versions_own_policy_keeps_it(tmp_path: Path, data: str) -> None:
-    """A `deletion_policy` line inside secret_data's object, a heredoc or a block comment
-    passed the scan, though the resource itself kept the default DELETE."""
+    """A `deletion_policy` line inside secret_data's object, a heredoc or a block
+    comment passed the scan, though the resource itself kept the default DELETE."""
     unsafe = (
         'resource "google_secret_manager_secret_version" "pw" {\n'
         f'  secret      = "a"\n  secret_data = {data}\n}}\n'

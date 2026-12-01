@@ -26,6 +26,11 @@ KEPT = re.compile(r'^\s*deletion_policy\s*=\s*"ABANDON"', re.MULTILINE)
 HEREDOC = re.compile(r"<<-?\s*([A-Za-z_]\w*)\s*$")
 #: An HCL block comment, which sets no attribute however its lines read.
 BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
+#: A step line that applies Terraform: `terraform ... apply` or the apply script, not
+#: its read-only `--check`.
+APPLY = re.compile(r"\bterraform\b.*\sapply\b|terraform_apply_root\.sh\b(?!.*--check)")
+#: The terraform job's registry-driven list of the roots it applies.
+DEPLOY_LIST = "terraform_roots.py deploy"
 #: `TF_ROOT=<anything>/infra/<root>` as a step writes it to $GITHUB_ENV.
 EXPORTED_ROOT = re.compile(r"TF_ROOT=\S*?(infra/[\w./-]*\w)")
 
@@ -48,12 +53,30 @@ def find_roots(repo: Path) -> set[str]:
 
 
 def _applied_roots(repo: Path) -> dict[str, str | None] | None:
-    """Each deploy.yml job and the one root its TF_ROOT applies, or None without one."""
+    """Each deploy.yml job with an apply step and the one root its TF_ROOT names, or
+    None without a deploy.yml."""
     workflow = repo / WORKFLOW
     if not workflow.exists():
         return None
     jobs = yaml.safe_load(workflow.read_text())["jobs"]
-    return {name: _job_root(spec or {}) for name, spec in jobs.items()}
+    return {
+        name: _job_root(spec or {})
+        for name, spec in jobs.items()
+        if _runs_apply(name, spec or {})
+    }
+
+
+def _runs_apply(name: str, spec: dict[str, Any]) -> bool:
+    """Whether a job's steps apply Terraform outside a comment; the terraform job must
+    also list its roots from the registry, since that list is what it applies."""
+    lines = [
+        line
+        for step in spec.get("steps") or []
+        for line in (step.get("run") or "").splitlines()
+        if not line.lstrip().startswith("#")
+    ]
+    applies = any(APPLY.search(line) for line in lines)
+    return applies and (name != TERRAFORM_JOB or any(DEPLOY_LIST in x for x in lines))
 
 
 def _job_root(spec: dict[str, Any]) -> str | None:
