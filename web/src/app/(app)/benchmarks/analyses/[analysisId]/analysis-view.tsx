@@ -8,7 +8,7 @@ import { useState } from "react";
 import { pluginSettingsHref } from "@/app/(app)/settings/settings-sections";
 import { AnalysisDeleteMenu } from "@/components/analysis-delete";
 import { AnalysisReport } from "@/components/analysis-report";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import {
@@ -153,7 +153,10 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
       <WorkspaceHeader
         eyebrow={
           head ? (
-            <Link href={head.href} className="hover:text-text">
+            <Link
+              href={head.href}
+              className={buttonVariants({ variant: "default", size: "sm" })}
+            >
               {head.eyebrow}
             </Link>
           ) : "analysis"

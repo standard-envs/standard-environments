@@ -343,6 +343,36 @@ async def test_jobs_target_context_row_scoped_trials_ignore_sibling_jobs() -> No
         target_model="openai/gpt-6.2-sol",
     )
     assert session.execute.await_count == 3
+    trial_sql = _compile_pg(session.execute.await_args_list[1].args[0])
+    assert "trials.trial_id IN" in trial_sql
+
+
+@pytest.mark.asyncio
+async def test_jobs_target_context_resolves_unknown_trial_task_name_from_task() -> None:
+    """When SQL nulls `unknown`, visible Task org/name populates task_name."""
+    job_id, task_id = uuid4(), uuid4()
+    session = _session_with_results(
+        [_job_row(job_id, task_id)],
+        _summary_row(
+            trial_count=1,
+            task_id=task_id,
+            task_name=None,
+            agent_name="codex",
+            model_name="openai/gpt-6.2-sol",
+        ),
+        [_task_row(task_id, "dev-admin", "remotion-video-gen")],
+    )
+
+    found = await jobs_target_context(session, VIEWER, [job_id], [])
+
+    assert found == JobsTargetContext(
+        task_id=task_id,
+        task_name="dev-admin/remotion-video-gen",
+        target_agent="codex",
+        target_model="openai/gpt-6.2-sol",
+    )
+    trial_sql = _compile_pg(session.execute.await_args_list[1].args[0])
+    assert "trials.task_name =" in trial_sql
 
 
 @pytest.mark.asyncio

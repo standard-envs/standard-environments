@@ -109,7 +109,10 @@ def _trial_summary_query(
 ) -> sa.Select[Any]:
     """Build a single-row SQL aggregate over targeted trials and their access checks."""
     task_id_text = sa.cast(Trial.task_id, sa.String)
-    task_name_val = sa.func.nullif(Trial.task_name, "")
+    task_name_val = sa.case(
+        (sa.or_(Trial.task_name == "", Trial.task_name == "unknown"), None),
+        else_=Trial.task_name,
+    )
     agent_val = sa.func.nullif(Trial.agent_name, "")
     qualified_model_val = _qualified_model_expr(Trial.model_provider, Trial.model_name)
     hidden_task = sa.and_(
@@ -266,9 +269,26 @@ async def jobs_target_context(
         task_names.add(visible_tasks.get(task_id) if task_id is not None else None)
         _collect_config_agents(config, agents, models)
 
+    resolved_task_id = _sole_value(task_ids)
+    resolved_task_name = _sole_value(task_names)
+    if resolved_task_name is None and resolved_task_id is not None:
+        if resolved_task_id in visible_tasks:
+            resolved_task_name = visible_tasks[resolved_task_id]
+        else:
+            row = (
+                await session.execute(
+                    sa.select(Task.org, Task.name).where(
+                        Task.task_id == resolved_task_id,
+                        visible_to(principal),
+                    )
+                )
+            ).one_or_none()
+            if row is not None and row[0] and row[1]:
+                resolved_task_name = f"{row[0]}/{row[1]}"
+
     return JobsTargetContext(
-        task_id=_sole_value(task_ids),
-        task_name=_sole_value(task_names),
+        task_id=resolved_task_id,
+        task_name=resolved_task_name,
         target_agent=_sole_value(agents),
         target_model=_sole_value(models),
     )
