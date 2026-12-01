@@ -400,6 +400,8 @@ def test_a_listing_piped_into_the_apply_loop_applies_each_root(
         ("while read -r -pRoot root; do", "$root"),
         # A redirection and its operand come before the variable, not after it.
         ("while read -r <&0 root; do", "$root"),
+        # `read` assigns an array element the same way.
+        ("while read -r roots[0]; do", "${roots[0]}"),
     ],
     ids=[
         "first-read",
@@ -407,6 +409,7 @@ def test_a_listing_piped_into_the_apply_loop_applies_each_root(
         "implicit-reply",
         "attached-prompt",
         "redirect-first",
+        "array-element",
     ],
 )
 def test_the_loops_read_sets_its_root(
@@ -520,6 +523,8 @@ def test_a_job_that_exports_its_root_at_run_time_applies_that_root(
         ("cat <<$'EOF' > notes\n          body\n          EOF", ""),
         # A `case` pattern's `)` inside `$(...)` leaves the substitution open.
         ('echo "$(case a in a) echo "\'";; esac)"', ""),
+        # A `#` right after `$(` starts a comment, so its `'` opens no string.
+        ("out=$(# it's a comment\n          printf hi\n          )", ""),
     ],
     ids=[
         "in-substitution",
@@ -527,6 +532,7 @@ def test_a_job_that_exports_its_root_at_run_time_applies_that_root(
         "after-backtick-quote",
         "after-ansi-c-heredoc-marker",
         "after-case-in-substitution",
+        "after-comment-opening-substitution",
     ],
 )
 def test_an_apply_bash_runs_on_its_own_line_applies(

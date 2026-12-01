@@ -35,12 +35,16 @@ APPLY = re.compile(
 OFF = {"false", "${{false}}"}
 #: The terraform job's registry listing and its output: a file, or (no group) a pipe.
 LISTED = re.compile(r"terraform_roots\.py deploy\s*(?:>\s*(\S+)|\|)")
-#: The apply script given a shell variable as its root, as a loop over a listing does.
-VARIABLE_ROOT = re.compile(r'terraform_apply_root\.sh\s+"?\$\{?([A-Za-z_]\w*)')
+#: The apply script given a shell variable as its root, as a loop over a listing does;
+#: a braced one may name an array element (`${roots[0]}`).
+VARIABLE_ROOT = re.compile(
+    r'terraform_apply_root\.sh\s+"?\$(?:\{([A-Za-z_]\w*(?:\[[^]}]*\])?)|([A-Za-z_]\w*))'
+)
 #: A `while ... read` loop's opener with the rest of its line after the first `read`,
 #: and its `done` with the file it reads, if any.
 READ_LOOP = re.compile(r"\bwhile\b.*?\bread\b(.*)")
-READ_NAME = re.compile(r"[A-Za-z_]\w*")
+#: A variable or array element `read` assigns.
+READ_NAME = re.compile(r"[A-Za-z_]\w*(?:\[[^]]*\])?")
 #: `read` options whose next word is their argument rather than a variable.
 READ_ARGUMENT = set("dinNptu")
 DONE = re.compile(r"^\s*done\b\s*(?:<\s*(\S+))?")
@@ -263,7 +267,8 @@ def _applies_listing(lines: list[str]) -> bool:
             done = DONE.match(later)
             if done is None:
                 root = VARIABLE_ROOT.search(later)
-                applies |= bool(APPLY.search(later) and root and root[1] in names)
+                named = root and (root[1] or root[2])
+                applies |= bool(APPLY.search(later) and named in names)
             elif applies and done.group(1) == out:
                 return True
             else:
