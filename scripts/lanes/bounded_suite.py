@@ -68,7 +68,7 @@ class Budget:
 
 
 #: 2026-11-14 (Code rule 12 incident): test_worker_queue_idle.py (since deleted)
-#: peaked at 1159 MB alone (pytest, worker, Temporal). A lane gets 1.5 GB and one core.
+#: peaked at 1159 MB alone (pytest, worker, Temporal), so a lane gets 1.5 GB, one core.
 BUDGETS = {"gate": Budget("gate", lanes=1, memory_mb=1536, cpus=1)}
 #: A process's memory grows with every test it runs, so none runs more than this.
 CHUNK_FILES = 5
