@@ -84,7 +84,10 @@ export function markRepoWrite(
           && (row as { sourceId?: string }).sourceId === source.source_id);
         const before = same(previous);
         const after = same(replica);
-        return !!before && !!after && repoSourceFields(before) !== repoSourceFields(after);
+        if (!after) return false;
+        // No row at expiry: the source's first appearance is the add, even at changed fields.
+        if (!before) return true;
+        return repoSourceFields(before) !== repoSourceFields(after);
       }
       : undefined,
   });

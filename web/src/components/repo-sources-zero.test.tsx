@@ -138,6 +138,20 @@ it("confirms a removal after a connect the replica already showed", /** Presence
   expect(result.current).toHaveLength(0);
 });
 
+it("ends an expired add whose source was absent at expiry", /** The first row after an empty snapshot is the add. */ () => {
+  vi.useFakeTimers();
+  markRepoWrite("alice", PAGE_SOURCE, "add");
+  act(/** End its one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
+  const changed = [{ ...SOURCE, fullName: "acme/renamed" }];
+  const { result, rerender } = renderHook(/** Render the expiry flag for a replica snapshot. */ ({ rows }) => useWriteExpired(repoSourcesWriteKey("alice"), rows), {
+    initialProps: { rows: [] as ZeroRepoSource[] },
+  });
+  expect(result.current).toBe(true);
+  rerender({ rows: changed });
+  expect(result.current).toBe(false);
+  vi.useRealTimers();
+});
+
 it("keeps a removal over a row whose source id is still present", /** A renamed source is not absent. */ () => {
   markRepoWrite("alice", PAGE_SOURCE, "remove");
   const changed = [{ ...SOURCE, fullName: "acme/renamed" }];
