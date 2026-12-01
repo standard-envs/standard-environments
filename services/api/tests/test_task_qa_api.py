@@ -1234,6 +1234,7 @@ async def test_other_admin_cannot_read_or_mutate_conversation(
             {"request_id": str(uuid4()), "message": "private?", "context_revision": 1},
         ),
         ("PUT", "/context", {"expected_revision": 1, "context": context}),
+        ("POST", "/open", None),
         ("POST", "/interrupt", None),
         ("POST", f"/proposals/{uuid4()}/approve", None),
         ("POST", f"/proposals/{uuid4()}/experiment", None),

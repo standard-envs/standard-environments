@@ -742,6 +742,9 @@ async def open_session(
 ) -> TaskQaSession:
     """Queue an idle or failed benchmark-builder chat so its runtime starts on open.
     A queued, starting or running chat is left as it is."""
+    # Review finding (PR 3051, file past 1,000 lines) shown invalid: a size cap
+    # with no recorded incident is not kept (Code rule 12). This stays with the
+    # other session transitions.
     # Review finding (local review, hardcode the plugin) shown invalid: this ticket
     # starts the benchmark builder only. Another conversational plugin would add its
     # own row; Task QA stays out on purpose, and the PR names that.

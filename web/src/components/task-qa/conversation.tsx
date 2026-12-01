@@ -221,6 +221,7 @@ export function Conversation({
   );
   const ready = Boolean(row);
   const openedChat = useRef(false);
+  /** Queue a builder chat once on mount; this page does not ask again after a later idle. */
   useEffect(() => {
     if (openedChat.current || row?.plugin !== BUILDER.name) return;
     openedChat.current = true;
