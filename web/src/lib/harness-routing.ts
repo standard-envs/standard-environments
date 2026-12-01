@@ -9,7 +9,9 @@ import type {
   CredentialSource,
   ModelEndpoint,
   RunTargetSelection,
+  UnreadableAgent,
 } from "@/contracts";
+import type { AgentCatalogEntry } from "@/data/agent-catalog-client";
 import type { CredentialModelListing } from "@/data/client";
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
 import { cardRow } from "@/lib/harness-versions";
@@ -748,4 +750,38 @@ export function catalogUnavailableText(
   provider?: CredentialProvider,
 ): string {
   return catalogUnavailableReasonLabel(reason, provider) ?? reason ?? "catalog unavailable";
+}
+
+/** Append unintegrated catalog harnesses as unavailable options so launch selectors show all 72. */
+export function withCatalogHarnesses(
+  verdicts: readonly AgentVerdict[],
+  catalogItems: readonly AgentCatalogEntry[] | undefined,
+  unreadable: readonly UnreadableAgent[] = [],
+): readonly AgentVerdict[] {
+  if (!catalogItems?.length) return verdicts;
+  const seen = new Set([
+    ...verdicts.map((agent) => agent.name),
+    ...unreadable.map((agent) => agent.name),
+  ]);
+  const extras: AgentVerdict[] = [];
+  for (const item of catalogItems) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    extras.push({
+      name: item.id,
+      state: "unavailable",
+      credentialKinds: [],
+      reason:
+        item.blockers.length > 0
+          ? item.blockers.join("; ")
+          : `Not integrated into Harbor runtime (${item.status}).`,
+      routing: {
+        classification: "unproven",
+        acceptedProviders: [],
+        credentialChannel: "undetermined",
+        evidenceFreshness: "unavailable",
+      },
+    });
+  }
+  return extras.length > 0 ? [...verdicts, ...extras] : verdicts;
 }

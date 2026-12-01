@@ -20,6 +20,7 @@ import {
   type JudgeSourceCatalog,
   type SandboxProvider,
 } from "@/data/client";
+import { useAgentCatalog } from "@/data/agent-catalog-hooks";
 import {
   type PlatformRunSubject,
   queryKeys,
@@ -58,6 +59,7 @@ import {
   studioLoadNoticeText,
   studioLoadNotices,
   studioLoadRefusal,
+  withCatalogHarnesses,
   withSatisfyingCredential,
 } from "@/lib/harness-routing";
 import { cardRow, cardRowKey, rowKeyOf, listingStalledMessage } from "@/lib/harness-versions";
@@ -599,20 +601,28 @@ export function useTargetPick(
   pluginPicks = false,
 ) {
   const agents = usePickerRoster(devUserId, chosenTargets ?? NO_CHOSEN_TARGETS, pluginPicks);
+  const catalog = useAgentCatalog(devUserId, !pluginPicks);
   // The picker's live listings ride the roster (424, Codex r6), so route
   // recognition, target validation and defaults all see the same catalog.
   const roster = useMemo(
     () => rosterWithListings([...agents.rows.values()], credentialListings),
     [agents.rows, credentialListings],
   );
+  const selectorAgents = useMemo(
+    () =>
+      pluginPicks
+        ? agents.verdicts
+        : withCatalogHarnesses(agents.verdicts, catalog.data?.items, agents.unreadable),
+    [agents.verdicts, agents.unreadable, catalog.data?.items, pluginPicks],
+  );
   const picker = useMemo<PickerView>(
     () => ({
-      agents: agents.verdicts,
+      agents: selectorAgents,
       rows: new Map(roster.map((agent) => [rowKeyOf(agent), agent])),
       rowErrors: agents.rowErrors,
       unreadable: agents.unreadable,
     }),
-    [agents.verdicts, agents.rowErrors, agents.unreadable, roster],
+    [selectorAgents, agents.rowErrors, agents.unreadable, roster],
   );
   const confirmedDelisted = useDelistedTargetConfirmation(
     devUserId,

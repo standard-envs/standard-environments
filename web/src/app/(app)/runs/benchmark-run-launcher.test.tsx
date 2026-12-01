@@ -9,6 +9,7 @@ import type { JudgeSourceCatalog } from "@/data/client";
 import { JUDGE_SOURCE_LEVELS } from "@/data/judge-source-levels.fixture";
 import type { CorpusTask, CorpusTaskPage } from "@/data/dataset-client";
 import * as datasetApi from "@/data/dataset-client";
+import * as agentCatalogApi from "@/data/agent-catalog-client";
 import * as api from "@/data/client";
 import { useRunGroup } from "@/data/run-groups-hooks";
 import aiderTwoKeysRow from "@/data/__fixtures__/aider-two-openrouter-keys-row.json";
@@ -5088,5 +5089,81 @@ describe("BenchmarkRunLauncher kept picks", () => {
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
     expect(screen.getByRole("status", { name: "aider model selection" })).toHaveTextContent("vendor/model");
+  });
+});
+
+describe("BenchmarkRunLauncher catalog harnesses (STA-108)", () => {
+  it("lists catalog-only harnesses as disabled unavailable options with their blocker", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [task(1)], total: 1, limit: 500, offset: 0 });
+    stubAgentRoster({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
+    vi.spyOn(agentCatalogApi, "fetchAgentCatalog").mockResolvedValue({
+      schemaVersion: 1,
+      items: [
+        {
+          id: "aider",
+          name: "Aider",
+          family: "harbor",
+          origin: "harbor_native",
+          description: "Aider CLI",
+          upstreamUrl: null,
+          upstreamRevision: null,
+          sourcePaths: [],
+          license: null,
+          benchmarkIds: [],
+          status: "discovered",
+          blockers: [],
+          runtimeRequirements: [],
+          docsPath: null,
+          evidence: [],
+          variants: [],
+        },
+        {
+          id: "handbook-openhands",
+          name: "Handbook OpenHands",
+          family: "handbook",
+          origin: "benchmark_native",
+          description: "Handbook",
+          upstreamUrl: null,
+          upstreamRevision: null,
+          sourcePaths: [],
+          license: null,
+          benchmarkIds: ["handbook"],
+          status: "discovered",
+          blockers: ["Handbook SDK decision pending."],
+          runtimeRequirements: [],
+          docsPath: null,
+          evidence: [],
+          variants: [],
+        },
+        {
+          id: "ale-claw",
+          name: "ALE Claw",
+          family: "ale",
+          origin: "benchmark_native",
+          description: "ALE",
+          upstreamUrl: null,
+          upstreamRevision: null,
+          sourcePaths: [],
+          license: null,
+          benchmarkIds: ["ale"],
+          status: "blocked",
+          blockers: ["Direct Harbor policy unimplemented.", "Needs ATIF converter."],
+          runtimeRequirements: [],
+          docsPath: null,
+          evidence: [],
+          variants: [],
+        },
+      ],
+    });
+
+    await renderLauncher();
+    const handbook = await screen.findByRole("option", { name: "handbook-openhands — unavailable" });
+    const aleClaw = screen.getByRole("option", { name: "ale-claw — unavailable" });
+    expect(handbook).toBeDisabled();
+    expect(handbook).toHaveAttribute("title", "Handbook SDK decision pending.");
+    expect(aleClaw).toBeDisabled();
+    expect(aleClaw).toHaveAttribute("title", "Direct Harbor policy unimplemented.; Needs ATIF converter.");
+    expect(screen.getAllByRole("option", { name: /^aider/ })).toHaveLength(1);
+    expect(screen.getByText(/handbook-openhands — .*Handbook SDK decision pending\./)).toBeInTheDocument();
   });
 });

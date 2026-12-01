@@ -5121,3 +5121,13 @@ custom benchmark rounds, leaderboard tables and round-completion views display j
 and model through `displayModelName` or `judgesText`. A `REWARDKIT_JUDGE` value shaped as
 `openai/byok/<provider>/<model>` loses only that prefix in the label; the stored judge
 snapshot and transcript retain the original fields.
+
+## All 72 catalog harnesses in launch selectors (2026-11-30)
+
+Both trial-launch surfaces — `BenchmarkRunLauncher` (`web/src/app/(app)/runs/benchmark-run-launcher.tsx`)
+and `useTargetPick` (`web/src/components/run-setup.tsx`, when `pluginPicks` is false) — read
+`useAgentCatalog` (`web/src/data/agent-catalog-hooks.ts`) in addition to `usePickerRoster` and
+merge missing `GET /agents/catalog` items with `withCatalogHarnesses` (`web/src/lib/harness-routing.ts`).
+Unintegrated catalog harnesses render as disabled `unavailable` options in `AgentSelector` with
+their catalog blockers in `title` and `Harness compatibility`, keeping all 72 `/harnesses` entries
+visible on launch forms while `GET /agents` remains the 58 runtime-discoverable harnesses.

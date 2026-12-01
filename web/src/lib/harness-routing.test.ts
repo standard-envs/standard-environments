@@ -27,6 +27,7 @@ import {
   studioLoadNoticeText,
   studioLoadNotices,
   samplingPendingRefusal,
+  withCatalogHarnesses,
   withSamplingPending,
   studioLoadRefusal,
   withSatisfyingCredential,
@@ -1068,6 +1069,101 @@ describe("withSatisfyingCredential (488)", () => {
       providerModelId: "acme/one",
       credentialId: "cred-1",
       credentialSource: "byo_api_key",
+    });
+  });
+});
+
+describe("withCatalogHarnesses (STA-108)", () => {
+  it("appends catalog-only entries as unavailable verdicts without duplicating roster or unreadable rows", () => {
+    const base = [agent({ name: "goose" })];
+    const catalog = [
+      {
+        id: "goose",
+        name: "Goose",
+        family: "harbor",
+        origin: "harbor_native" as const,
+        description: "",
+        upstreamUrl: null,
+        upstreamRevision: null,
+        sourcePaths: [],
+        license: null,
+        benchmarkIds: [],
+        status: "discovered" as const,
+        blockers: [],
+        runtimeRequirements: [],
+        docsPath: null,
+        evidence: [],
+        variants: [],
+      },
+      {
+        id: "broken-agent",
+        name: "Broken",
+        family: "harbor",
+        origin: "harbor_native" as const,
+        description: "",
+        upstreamUrl: null,
+        upstreamRevision: null,
+        sourcePaths: [],
+        license: null,
+        benchmarkIds: [],
+        status: "blocked" as const,
+        blockers: ["Blocked"],
+        runtimeRequirements: [],
+        docsPath: null,
+        evidence: [],
+        variants: [],
+      },
+      {
+        id: "ale-claw",
+        name: "ALE Claw",
+        family: "ale",
+        origin: "benchmark_native" as const,
+        description: "",
+        upstreamUrl: null,
+        upstreamRevision: null,
+        sourcePaths: [],
+        license: null,
+        benchmarkIds: [],
+        status: "blocked" as const,
+        blockers: ["Needs Harbor adapter."],
+        runtimeRequirements: [],
+        docsPath: null,
+        evidence: [],
+        variants: [],
+      },
+      {
+        id: "handbook-openhands",
+        name: "Handbook",
+        family: "handbook",
+        origin: "benchmark_native" as const,
+        description: "",
+        upstreamUrl: null,
+        upstreamRevision: null,
+        sourcePaths: [],
+        license: null,
+        benchmarkIds: [],
+        status: "discovered" as const,
+        blockers: [],
+        runtimeRequirements: [],
+        docsPath: null,
+        evidence: [],
+        variants: [],
+      },
+    ];
+    expect(withCatalogHarnesses(base, undefined)).toBe(base);
+    expect(withCatalogHarnesses(base, [catalog[0]], [{ name: "broken-agent", error: "bad row" }])).toBe(base);
+    const merged = withCatalogHarnesses(base, catalog, [{ name: "broken-agent", error: "bad row" }]);
+    expect(merged.map((entry) => entry.name)).toEqual(["goose", "ale-claw", "handbook-openhands"]);
+    expect(merged[1]).toMatchObject({
+      name: "ale-claw",
+      state: "unavailable",
+      reason: "Needs Harbor adapter.",
+      routing: { classification: "unproven", evidenceFreshness: "unavailable" },
+    });
+    expect(merged[2]).toMatchObject({
+      name: "handbook-openhands",
+      state: "unavailable",
+      reason: "Not integrated into Harbor runtime (discovered).",
     });
   });
 });

@@ -1,0 +1,56 @@
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "agent7/sta-108-launch-form-harnesses"
+  at: "2026-12-01T02:44:09.260896Z"
+  kind: reread
+  status: pass
+  method: "Read the added Catalog harnesses sections against web/src/lib/harness-routing.ts (withCatalogHarnesses), web/src/data/agent-catalog-hooks.ts (useAgentCatalog), web/src/app/(app)/runs/benchmark-run-launcher.tsx, and web/src/components/run-setup.tsx (useTargetPick); harness-routing.test.ts (58), benchmark-run-launcher.test.tsx (111), and workbench-run-setup.test.tsx (40) passed. Earlier sections were not re-read."
+  details: "Documented merging GET /agents/catalog via useAgentCatalog and withCatalogHarnesses into both trial-launch selectors so all 72 harnesses appear (the 14 catalog-only entries disabled as unavailable with their blockers)."
+- note: "okf/architectures/run-submission.md"
+  by: "agent7/sta-108-launch-form-harnesses"
+  at: "2026-12-01T02:44:09.260896Z"
+  kind: reread
+  status: pass
+  method: "Read the added Catalog harnesses sections against web/src/lib/harness-routing.ts (withCatalogHarnesses), web/src/data/agent-catalog-hooks.ts (useAgentCatalog), web/src/app/(app)/runs/benchmark-run-launcher.tsx, and web/src/components/run-setup.tsx (useTargetPick); harness-routing.test.ts (58), benchmark-run-launcher.test.tsx (111), and workbench-run-setup.test.tsx (40) passed. Earlier sections were not re-read."
+  details: "Documented merging GET /agents/catalog via useAgentCatalog and withCatalogHarnesses into both trial-launch selectors so all 72 harnesses appear (the 14 catalog-only entries disabled as unavailable with their blockers)."
+- note: "okf/architectures/campaigns.md"
+  by: "agent7/sta-108-launch-form-harnesses"
+  at: "2026-12-01T02:44:10.524892Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for withCatalogHarnesses, useAgentCatalog, useTargetPick, AgentSelector, run-setup-agent-p, and 72 harnesses (no matches). These notes were not otherwise read."
+  details: "Attestation only: ui/launch-form catalog merge and run-setup.json guide addition do not alter campaign, review-artifact, task-qa, temporal, worker-loop, or docs-authoring contracts."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent7/sta-108-launch-form-harnesses"
+  at: "2026-12-01T02:44:10.524892Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for withCatalogHarnesses, useAgentCatalog, useTargetPick, AgentSelector, run-setup-agent-p, and 72 harnesses (no matches). These notes were not otherwise read."
+  details: "Attestation only: ui/launch-form catalog merge and run-setup.json guide addition do not alter campaign, review-artifact, task-qa, temporal, worker-loop, or docs-authoring contracts."
+- note: "okf/architectures/task-qa.md"
+  by: "agent7/sta-108-launch-form-harnesses"
+  at: "2026-12-01T02:44:10.524892Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for withCatalogHarnesses, useAgentCatalog, useTargetPick, AgentSelector, run-setup-agent-p, and 72 harnesses (no matches). These notes were not otherwise read."
+  details: "Attestation only: ui/launch-form catalog merge and run-setup.json guide addition do not alter campaign, review-artifact, task-qa, temporal, worker-loop, or docs-authoring contracts."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent7/sta-108-launch-form-harnesses"
+  at: "2026-12-01T02:44:10.524892Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for withCatalogHarnesses, useAgentCatalog, useTargetPick, AgentSelector, run-setup-agent-p, and 72 harnesses (no matches). These notes were not otherwise read."
+  details: "Attestation only: ui/launch-form catalog merge and run-setup.json guide addition do not alter campaign, review-artifact, task-qa, temporal, worker-loop, or docs-authoring contracts."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent7/sta-108-launch-form-harnesses"
+  at: "2026-12-01T02:44:10.524892Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for withCatalogHarnesses, useAgentCatalog, useTargetPick, AgentSelector, run-setup-agent-p, and 72 harnesses (no matches). These notes were not otherwise read."
+  details: "Attestation only: ui/launch-form catalog merge and run-setup.json guide addition do not alter campaign, review-artifact, task-qa, temporal, worker-loop, or docs-authoring contracts."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent7/sta-108-launch-form-harnesses"
+  at: "2026-12-01T02:44:10.524892Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for withCatalogHarnesses, useAgentCatalog, useTargetPick, AgentSelector, run-setup-agent-p, and 72 harnesses (no matches). These notes were not otherwise read."
+  details: "Attestation only: ui/launch-form catalog merge and run-setup.json guide addition do not alter campaign, review-artifact, task-qa, temporal, worker-loop, or docs-authoring contracts."

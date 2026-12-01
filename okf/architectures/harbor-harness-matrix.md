@@ -964,3 +964,15 @@ package from `downloads.cursor.com`; with no catalog yet it still runs
 because the install script names a version and no digest. Copilot and Rovo Dev still
 need their own account and catalog. Not covered: a judge, a platform refresh of the
 login, and a switch that stops the CLI replacing its binary.
+
+## Catalog harnesses in the launch selector (2026-11-30)
+
+`GET /agents` serves the 58 harnesses Harbor loads directly (46 pinned native definitions plus
+12 direct custom-agent bindings), while `GET /agents/catalog` lists all 72 library entries
+including the 14 unintegrated `okf/agents/catalog.json` research candidates. On both launch
+forms (`benchmark-run-launcher.tsx` and `useTargetPick` in `run-setup.tsx` when `!pluginPicks`),
+`useAgentCatalog` fetches `/agents/catalog` alongside the roster and `withCatalogHarnesses` in
+`web/src/lib/harness-routing.ts` appends any catalog entry absent from `verdicts` and
+`unreadable` as a disabled `unavailable` `AgentVerdict` carrying its catalog `blockers` (or
+status fallback) so `AgentSelector` shows all 72 harnesses without admitting unadapted agents
+to the runtime roster. Settings › Plugins (`pluginPicks = true`) disables the catalog read.

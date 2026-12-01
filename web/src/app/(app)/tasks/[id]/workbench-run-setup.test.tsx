@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EmptyRun } from "@/components/run-setup";
 import type { AgentRosterEntry, Task } from "@/contracts";
 import * as authoringApi from "@/data/authoring-client";
+import * as agentCatalogApi from "@/data/agent-catalog-client";
 import * as api from "@/data/client";
 import { queryKeys } from "@/data/hooks";
 import { modelsFrom, pickerOf, stubAgentRoster } from "@/data/roster.test-support";
@@ -1467,5 +1468,37 @@ describe("continue until budget", () => {
     expect(
       screen.queryByRole("checkbox", { name: "Keep agent working until time budget" }),
     ).toBeNull();
+  });
+
+  it("lists catalog-only harnesses as disabled unavailable options with their blocker", async () => {
+    vi.spyOn(agentCatalogApi, "fetchAgentCatalog").mockResolvedValue({
+      schemaVersion: 1,
+      items: [
+        {
+          id: "handbook-openhands",
+          name: "Handbook OpenHands",
+          family: "handbook",
+          origin: "benchmark_native",
+          description: "Handbook",
+          upstreamUrl: null,
+          upstreamRevision: null,
+          sourcePaths: [],
+          license: null,
+          benchmarkIds: ["handbook"],
+          status: "discovered",
+          blockers: ["Handbook SDK decision pending."],
+          runtimeRequirements: [],
+          docsPath: null,
+          evidence: [],
+          variants: [],
+        },
+      ],
+    });
+    renderWorkbench();
+
+    const option = await screen.findByRole("option", { name: "handbook-openhands — unavailable" });
+    expect(option).toBeDisabled();
+    expect(option).toHaveAttribute("title", "Handbook SDK decision pending.");
+    expect(screen.getByText(/handbook-openhands — .*Handbook SDK decision pending\./)).toBeInTheDocument();
   });
 });
