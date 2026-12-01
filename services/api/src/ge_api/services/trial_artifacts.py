@@ -1329,6 +1329,46 @@ def list_artifacts(resolved: ResolvedTrialArtifacts) -> list[TrialArtifactRead]:
     return rows
 
 
+def trajectory_paths(resolved: ResolvedTrialArtifacts) -> list[str]:
+    """The agent trajectory files *resolved*'s trial tree holds, from the trace catalog
+    alone so no output archive is scanned. Blocking."""
+    return [
+        entry.name
+        for entry in _catalog(resolved)
+        if entry.kind == "agent-trajectory"
+        and _unmasked(resolved, entry.name)
+        and _stat_entry(entry) is not None
+    ]
+
+
+async def with_agent_tree(
+    resolved: ResolvedTrialArtifacts,
+    locate_agent_tree: Callable[[], Awaitable[ResolvedTrialArtifacts | None]],
+) -> tuple[ResolvedTrialArtifacts, list[str]]:
+    """*resolved* and its trajectory paths, or the agent phase's tree when *resolved*
+    holds none: a grader refusing a regrade never copies the agent's files (STA-170)."""
+    from ge_api.services.transcript_projection import run_in_projection_slot
+
+    paths = await run_in_projection_slot(partial(trajectory_paths, resolved))
+    if paths:
+        return resolved, paths
+    agent_tree = await locate_agent_tree()
+    if agent_tree is None:
+        return resolved, paths
+    try:
+        agent_paths = await run_in_projection_slot(
+            partial(trajectory_paths, agent_tree)
+        )
+    except BaseException:
+        await agent_tree.aclose()
+        raise
+    if not agent_paths:
+        await agent_tree.aclose()
+        return resolved, paths
+    await resolved.aclose()
+    return agent_tree, agent_paths
+
+
 def read_artifact(
     resolved: ResolvedTrialArtifacts, name: str, *, max_bytes: int | None = None
 ) -> TrialArtifactContent | None:

@@ -1,0 +1,196 @@
+"""`with_agent_tree`: a trial tree with no agent trajectory reads the agent phase's."""
+
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+
+from ge_api.services.trial_artifacts import ResolvedTrialArtifacts, with_agent_tree
+
+
+def _tree(root, *, transcript: bool) -> ResolvedTrialArtifacts:
+    """A local trial tree under *root*, with an agent trajectory when *transcript*."""
+    trial_dir = root / "trial"
+    (trial_dir / "agent").mkdir(parents=True)
+    if transcript:
+        (trial_dir / "agent" / "trajectory.json").write_text(
+            json.dumps({"schema_version": "ATIF-v1.7", "steps": []})
+        )
+    return ResolvedTrialArtifacts(
+        trial_id=uuid4(),
+        trial_dir=trial_dir,
+        job_dir=root,
+        agent_name="codex",
+        reference=SimpleNamespace(close=AsyncMock()),
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_tree_with_a_trajectory_is_kept_without_looking_further(tmp_path):
+    """The trial's own transcript wins; the agent phase is never located."""
+    own = _tree(tmp_path / "own", transcript=True)
+    locate = AsyncMock()
+
+    tree, paths = await with_agent_tree(own, locate)
+
+    assert tree is own
+    assert paths == ["agent/trajectory.json"]
+    locate.assert_not_awaited()
+    own.reference.close.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_refused_regrade_reads_the_agent_phase_tree(tmp_path):
+    """A grader tree with no trajectory is closed and the agent phase's tree is read."""
+    own = _tree(tmp_path / "grader", transcript=False)
+    agent = _tree(tmp_path / "agent", transcript=True)
+
+    tree, paths = await with_agent_tree(own, AsyncMock(return_value=agent))
+
+    assert tree is agent
+    assert paths == ["agent/trajectory.json"]
+    own.reference.close.assert_awaited_once()
+    agent.reference.close.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_an_agent_tree_with_no_trajectory_keeps_the_trial_tree(tmp_path):
+    """No agent transcript either: the trial's tree stays and the agent's closes."""
+    own = _tree(tmp_path / "grader", transcript=False)
+    agent = _tree(tmp_path / "agent", transcript=False)
+
+    tree, paths = await with_agent_tree(own, AsyncMock(return_value=agent))
+
+    assert tree is own
+    assert paths == []
+    agent.reference.close.assert_awaited_once()
+    own.reference.close.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_no_agent_phase_keeps_the_trial_tree(tmp_path):
+    """A trial that was never regraded has no agent phase to read."""
+    own = _tree(tmp_path / "grader", transcript=False)
+
+    tree, paths = await with_agent_tree(own, AsyncMock(return_value=None))
+
+    assert tree is own
+    assert paths == []
+    own.reference.close.assert_not_awaited()
+
+
+def test_trajectory_discovery_never_scans_output_archives(tmp_path, monkeypatch):
+    """Finding the transcript reads the trace catalog, never the output archives."""
+    from ge_api.services import trial_artifacts
+
+    def scanned(_resolved):
+        """Fail the test if any output entry is listed."""
+        raise AssertionError("output catalog listed")
+
+    monkeypatch.setattr(trial_artifacts, "_output_catalog", scanned)
+
+    assert trial_artifacts.trajectory_paths(_tree(tmp_path, transcript=True)) == [
+        "agent/trajectory.json"
+    ]
+
+
+class _Extracted(Exception):
+    """Stops `_project_metrics` once extraction is reached."""
+
+
+def _metrics_session() -> SimpleNamespace:
+    """A session with no saved projection."""
+    return SimpleNamespace(scalar=AsyncMock(return_value=None), close=AsyncMock())
+
+
+@pytest.mark.asyncio
+async def test_metrics_read_the_agent_tree_of_a_refused_regrade(tmp_path, monkeypatch):
+    """Cold reads and saves alike extract from the agent tree and close both trees."""
+    from ge_api.services import trace_metrics
+
+    grader = _tree(tmp_path / "grader", transcript=False)
+    agent = _tree(tmp_path / "agent", transcript=True)
+    trial = SimpleNamespace(harbor_payload={})
+    read = []
+
+    async def extract(resolved, _steps):
+        """Record which tree is extracted."""
+        read.append(resolved)
+        raise _Extracted
+
+    monkeypatch.setattr(trace_metrics, "source_revision", lambda *_: "r")
+    monkeypatch.setattr(trace_metrics, "extract_async", extract)
+    locate_agent = AsyncMock(return_value=agent)
+
+    with pytest.raises(_Extracted):
+        await trace_metrics._project_metrics(
+            _metrics_session(),
+            uuid4(),
+            AsyncMock(return_value=(trial, SimpleNamespace(job_id=uuid4()))),
+            AsyncMock(return_value=grader),
+            locate_agent,
+        )
+
+    assert read == [agent]
+    locate_agent.assert_awaited_once_with(trial)
+    grader.reference.close.assert_awaited_once()
+    agent.reference.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_agent_lookup_closes_the_trial_tree(tmp_path, monkeypatch):
+    """The trial tree's bucket client is released when locating the agent tree fails."""
+    from ge_api.services import trace_metrics
+
+    grader = _tree(tmp_path / "grader", transcript=False)
+    monkeypatch.setattr(trace_metrics, "source_revision", lambda *_: "r")
+
+    with pytest.raises(OSError, match="lane bucket"):
+        await trace_metrics._project_metrics(
+            _metrics_session(),
+            uuid4(),
+            AsyncMock(
+                return_value=(SimpleNamespace(harbor_payload={}), SimpleNamespace())
+            ),
+            AsyncMock(return_value=grader),
+            AsyncMock(side_effect=OSError("lane bucket unavailable")),
+        )
+
+    grader.reference.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_metrics_release_the_connection_before_extracting(tmp_path, monkeypatch):
+    """The agent lookup's database connection is released before extraction waits."""
+    from ge_api.services import trace_metrics
+
+    events: list[str] = []
+
+    async def locate_agent(_trial):
+        """Record the lookup that reopens the session's connection."""
+        events.append("locate")
+
+    async def extract(_resolved, _steps):
+        """Record extraction and stop."""
+        events.append("extract")
+        raise _Extracted
+
+    session = _metrics_session()
+    session.close = AsyncMock(side_effect=lambda: events.append("close"))
+    monkeypatch.setattr(trace_metrics, "source_revision", lambda *_: "r")
+    monkeypatch.setattr(trace_metrics, "extract_async", extract)
+
+    with pytest.raises(_Extracted):
+        await trace_metrics._project_metrics(
+            session,
+            uuid4(),
+            AsyncMock(
+                return_value=(SimpleNamespace(harbor_payload={}), SimpleNamespace())
+            ),
+            AsyncMock(return_value=_tree(tmp_path, transcript=False)),
+            locate_agent,
+        )
+
+    assert events[events.index("locate") :] == ["locate", "close", "extract"]

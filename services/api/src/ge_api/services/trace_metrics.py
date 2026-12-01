@@ -11,6 +11,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequenc
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -60,6 +61,7 @@ from ge_api.services.trace_tool_metrics import (
 )
 from ge_api.services.transcript_projection import run_in_projection_slot
 from ge_api.services.trial_artifacts import (
+    AGENT_PHASE,
     ResolvedTrialArtifacts,
     locate_trial_artifacts,
     project_single_step_transcript,
@@ -67,6 +69,7 @@ from ge_api.services.trial_artifacts import (
     read_trajectory_metrics_source,
     resolve_trial_artifacts,
     trial_traces_visible_to,
+    with_agent_tree,
 )
 from ge_core.harbor.step_agents import steps_with_agent
 from ge_core.harbor.trajectory_metrics import (
@@ -593,6 +596,29 @@ async def _read_metrics_locked(
             # exact masking needs the secret store in every builder of the saved copy.
             secrets=None,
         ),
+        partial(
+            _locate_agent_tree,
+            session,
+            storage=artifact_storage,
+            lane_output_storage=lane_outputs,
+        ),
+    )
+
+
+async def _locate_agent_tree(
+    session: AsyncSession,
+    trial: Trial,
+    *,
+    storage: ObjectStorage | None,
+    lane_output_storage: LaneOutputStorage | None,
+) -> ResolvedTrialArtifacts | None:
+    """The agent-phase tree of an already authorized *trial*, or None (STA-170)."""
+    return await locate_trial_artifacts(
+        session,
+        trial,
+        storage=storage,
+        lane_output_storage=lane_output_storage,
+        phase=AGENT_PHASE,
     )
 
 
@@ -629,13 +655,14 @@ async def save_trial_metrics(
         loaded = await finished_trial(session, trial_id)
         if loaded is None:
             return None
-        return await locate_trial_artifacts(
+        resolved = await locate_trial_artifacts(
             session,
             loaded[0],
             storage=storage,
             original_storage=original_storage,
             lane_output_storage=lane_output_storage,
         )
+        return resolved
 
     async with _TRACE_READ_LOCKS[trial_id.int % len(_TRACE_READ_LOCKS)]:
         return await _project_metrics(
@@ -643,6 +670,12 @@ async def save_trial_metrics(
             trial_id,
             lambda lock: finished_trial(session, trial_id, lock=lock),
             locate,
+            partial(
+                _locate_agent_tree,
+                session,
+                storage=storage,
+                lane_output_storage=lane_output_storage,
+            ),
             unsaved,
         )
 
@@ -837,6 +870,7 @@ async def _project_metrics(
     trial_id: UUID,
     load: Callable[[bool], Awaitable[tuple[Trial, JobSubmission] | None]],
     resolve: Callable[[], Awaitable[ResolvedTrialArtifacts | None]],
+    locate_agent: Callable[[Trial], Awaitable[ResolvedTrialArtifacts | None]],
     unsaved: Unsaved | None = None,
 ) -> dict[str, Any] | None:
     """Cache terminal extraction outcomes while source identity and access agree;
@@ -888,6 +922,10 @@ async def _project_metrics(
         return {"state": "unavailable", "revision": revision}
     limit_refused = False
     try:
+        await session.close()
+        # A refused regrade's tree holds no transcript; read the agent phase's.
+        resolved, _paths = await with_agent_tree(resolved, partial(locate_agent, trial))
+        # The agent lookup reopened the connection; release it before extraction.
         await session.close()
         extracted = await extract_async(resolved, step_names)
         document = extracted.document

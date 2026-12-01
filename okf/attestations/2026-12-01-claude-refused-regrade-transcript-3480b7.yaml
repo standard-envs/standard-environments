@@ -1,0 +1,21 @@
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/refused-regrade-transcript"
+  at: "2026-12-01T18:42:14.213924Z"
+  kind: reread
+  status: pass
+  method: "Re-read the note against save_trial_display, _trajectory_paths and locate_trial_artifacts in trial_display.py and trial_artifacts.py; did not re-read the web display hooks."
+  details: "save_trial_display falls back to the agent-phase tree when the trial's own tree holds no agent trajectory."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/refused-regrade-transcript"
+  at: "2026-12-01T18:55:11.853968Z"
+  kind: reread
+  status: pass
+  method: "Re-read the note against with_agent_tree and trajectory_paths in trial_artifacts.py, save_trial_display in trial_display.py, save_trial_metrics in trace_metrics.py and the record copy in trial_records.py; did not re-read the web display hooks."
+  details: "with_agent_tree gives saved transcripts and trace metrics the agent-phase tree when the trial's tree holds no agent trajectory; trial records keep the trial's own tree."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/refused-regrade-transcript"
+  at: "2026-12-01T19:09:52.138689Z"
+  kind: reread
+  status: pass
+  method: "Re-read the note against trajectory_paths and with_agent_tree in trial_artifacts.py, _project_metrics, _read_metrics_locked and save_trial_metrics in trace_metrics.py, save_trial_display in trial_display.py and migration e3b9c7a1d5f2; did not re-read the web display hooks."
+  details: "Trajectory discovery reads the trace catalog only; trace metrics swap to the agent tree inside _project_metrics for cold reads and saves; the migration requeues regraded trials saved unavailable."

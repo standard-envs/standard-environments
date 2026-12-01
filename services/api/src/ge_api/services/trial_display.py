@@ -33,12 +33,14 @@ from ge_api.services.trace_metrics import (
 )
 from ge_api.services.transcript_projection import run_in_projection_slot
 from ge_api.services.trial_artifacts import (
+    AGENT_PHASE,
     ResolvedTrialArtifacts,
     locate_trial_artifacts,
     projection_eligible,
     read_sealed_trajectory,
     read_single_step_transcript_source,
     read_trajectory_metrics_source,
+    with_agent_tree,
 )
 from ge_core.harbor.task_instruction import is_step_name
 from ge_core.ports.identity import Principal
@@ -427,8 +429,6 @@ async def save_trial_display(
             return
         raise OSError("retained_artifacts_unavailable")
     try:
-        from ge_api.services.trial_artifacts import list_artifacts
-
         existing_paths = list(
             await session.scalars(
                 sa.select(TrialDisplayProjection.artifact_path).where(
@@ -439,12 +439,19 @@ async def save_trial_display(
         )
         # Release the connection before queuing for a slot, as each extraction does.
         await session.close()
-        paths = await run_in_projection_slot(
-            lambda: [
-                item.name
-                for item in list_artifacts(resolved)
-                if item.kind == "agent-trajectory"
-            ]
+        # Review (2026-12-01, pass original_storage here too) does not hold: with a
+        # phase, locate_trial_artifacts returns from the agent branch before it reads
+        # original_storage, so passing it would change nothing.
+        resolved, paths = await with_agent_tree(
+            resolved,
+            partial(
+                locate_trial_artifacts,
+                session,
+                trial,
+                storage=storage,
+                lane_output_storage=lane_output_storage,
+                phase=AGENT_PHASE,
+            ),
         )
         paths = list(
             dict.fromkeys(
