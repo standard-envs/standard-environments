@@ -49,7 +49,7 @@ export const REFERENCE_FAILURE_MEANING =
 
 /** A line a grader emits as its own refusal or error, never quoted prose. */
 const GRADER_FAILURE_LINE =
-  /^(?:\[[^\]\n]+\]\s+(?:NOT SCORED|HARD FAIL)\b|HARD FAIL\b|ERROR\b)/i;
+  /^(?:\[[^\]\n]+\]\s+(?:NOT SCORED|HARD FAIL)\b|HARD FAIL\b)/i;
 /** Quoted spans, dropped before the reference phrase is read on that line. */
 const QUOTED_SPAN =
   /(?<!\w)'[^'\n]*'(?!\w)|"[^"\n]*"|‘[^’\n]*’|“[^”\n]*”/g;

@@ -85,18 +85,18 @@ describe("failure-reasons", () => {
     ).toBe(REFERENCE_FAILURE_MEANING);
     expect(
       referenceFailureMeaning(
-        "ERROR: The grader's reference solution failed because the task's tests are incorrect",
+        "ERROR: the reference failed previously, but this failure is caused by the agent",
         "verifier",
         "verifier_not_scored",
       ),
-    ).toBe(REFERENCE_FAILURE_MEANING);
+    ).toBeNull();
     expect(
       referenceFailureMeaning(
         "ERROR: the reference solution failed",
         "verifier",
         "verifier_not_scored",
       ),
-    ).toBe(REFERENCE_FAILURE_MEANING);
+    ).toBeNull();
     expect(
       referenceFailureMeaning(null, "verifier", "verifier_not_scored"),
     ).toBeNull();
