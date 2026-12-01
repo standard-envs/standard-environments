@@ -1355,6 +1355,11 @@ def test_zero_package_json_preserves_conditional_imports_order() -> None:
             True,
         ),
         (
+            'let x\n/[//]/.test("x"); console.log("old");',
+            'let x\n/[//]/.test("x"); console.log("old");',
+            True,
+        ),
+        (
             "const x = (a + b) / c; // ambiguous",
             "const x = (a + b) / c; // ambiguous",
             True,

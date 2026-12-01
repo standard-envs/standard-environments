@@ -119,7 +119,7 @@ def zero_package_runtime_manifest(raw: bytes) -> bytes:
     return ("{" + ",".join(parts) + "}").encode()
 
 
-def _can_precede_regex(prev: tuple[str, str] | None) -> bool:
+def _can_precede_regex(prev: tuple[str, str] | None, *, saw_newline: bool) -> bool:
     """Return True for regex start, False for division, else raise for raw fallback."""
     if prev is None:
         return True
@@ -129,6 +129,8 @@ def _can_precede_regex(prev: tuple[str, str] | None) -> bool:
     if kind == "ident" and text in _REGEX_PREFIX_KEYWORDS:
         return True
     if kind in ("div_target", "ident"):
+        if saw_newline:
+            raise _AmbiguousLex()
         return False
     raise _AmbiguousLex()
 
@@ -208,35 +210,39 @@ def strip_js_comments(raw: bytes) -> tuple[bytes, bool]:
     out: list[str] = []
     pending_space = False
     line_has_code = False
+    saw_newline_since_prev = False
     prev: tuple[str, str] | None = None
     expr_braces: list[int] = []
     i, n = 0, len(text)
 
     def flush_token(token: str, next_prev: tuple[str, str]) -> None:
         """Emit one code token, restoring a collapsed space if needed."""
-        nonlocal pending_space, line_has_code, prev
+        nonlocal pending_space, line_has_code, prev, saw_newline_since_prev
         if pending_space and line_has_code:
             out.append(" ")
         pending_space = False
         line_has_code = True
+        saw_newline_since_prev = False
         out.append(token)
         prev = next_prev
 
     def emit_newline() -> None:
         """Emit at most one newline per non-empty line, trimming trailing spaces."""
-        nonlocal pending_space, line_has_code
+        nonlocal pending_space, line_has_code, saw_newline_since_prev
         pending_space = False
+        saw_newline_since_prev = True
         if line_has_code:
             out.append("\n")
             line_has_code = False
 
     def resume_template(token_start: int, text_start: int, *, flush_space: bool) -> int:
         """Copy template text after an opening backtick or closing `${...}` brace."""
-        nonlocal line_has_code, pending_space, prev
+        nonlocal line_has_code, pending_space, prev, saw_newline_since_prev
         if flush_space and pending_space and line_has_code:
             out.append(" ")
         pending_space = False
         line_has_code = True
+        saw_newline_since_prev = False
         end, opened_expr = _scan_template_segment(text, text_start)
         out.append(text[token_start:end])
         if opened_expr:
@@ -300,7 +306,7 @@ def strip_js_comments(raw: bytes) -> tuple[bytes, bool]:
                         pending_space = True
                     i = end + 2
                     continue
-                if _can_precede_regex(prev):
+                if _can_precede_regex(prev, saw_newline=saw_newline_since_prev):
                     end = _scan_regex(text, i)
                     flush_token(text[i:end], ("div_target", text[i:end]))
                     i = end

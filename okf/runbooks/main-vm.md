@@ -17,6 +17,7 @@ sources:
   - resource: ".github/workflows/migrate-database.yml"
   - resource: ".github/workflows/deploy.yml"
   - resource: "scripts/build_hosted_image.py"
+  - resource: "packages/ge-core/src/ge_core/zero_runtime_inputs.py"
   - resource: ".github/workflows/deploy-landing.yml"
   - resource: "scripts/prod_logs.py"
   - resource: "images/control-plane/Dockerfile"
