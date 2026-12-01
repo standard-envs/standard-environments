@@ -1579,9 +1579,18 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   `_launch_estimate_usd` budgets a judge share into the estimate the ceiling derives from.
   The launch stores that share in `job_submissions.judge_estimated_usd`; an agent retry,
   a grading replacement and a version regrade copy it, and a slot replacement stores one
-  slot's part (`_per_slot`, the divisor its estimate uses). A paid judge counts the larger
-  of its `judge_cost_usd` and that share (`_paid_judge_spend`), since the worker reads the
-  judge key once and that read can return nothing or less than the judge spent. A row
+  slot's part (`_per_slot`, the divisor its estimate uses). A paid judge on its own key
+  counts the larger of its `judge_cost_usd` and that share (`_paid_judge_spend`), since
+  the worker reads the judge key once and that read can return nothing or less than the
+  judge spent. A retry with no `cost_usd` counts its estimate, which holds that share,
+  plus any `judge_cost_usd` past it (`_judge_above_share`). The share counts only when the
+  job's route holds a judge-only key (`job_gateway_routes.judge_secret_ref`, read by an
+  outer join in the same query). A judge that rides the agent's key has no such key: a
+  route whose judge model is its model, a regrade's route serving only its judge, or a
+  route from before STA-101. Its calls are in that key's metered spend, which
+  `project_retained_job_metrics` writes as `cost_usd` when the harness reported no cost
+  of its own, so nothing is added for it. When that `cost_usd` came from the harness
+  instead, such a judge stays uncounted, as before STA-101. A row
   written before the share column has none and counts `judge_cost_usd` alone. Other
   submit paths store no share, but the sum reads only jobs with a run-group execution
   row, which only `submit_task_job` and the three retry builders write.

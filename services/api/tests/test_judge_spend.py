@@ -64,11 +64,13 @@ def _lineage(
     *rows: tuple[
         float | None, float | None, Decimal | None, float | None, int, str | None
     ],
+    judge_key: bool = True,
 ) -> Any:
     """A session whose lineage read yields (cost, judge cost, estimate, judge share,
-    attempt, judge selector)."""
+    attempt, judge selector), each job's route holding a judge-only key or not."""
+    keyed = tuple((*row, judge_key) for row in rows)
     return SimpleNamespace(
-        execute=AsyncMock(return_value=SimpleNamespace(tuples=lambda: rows))
+        execute=AsyncMock(return_value=SimpleNamespace(tuples=lambda: keyed))
     )
 
 
@@ -159,6 +161,51 @@ async def test_a_judge_only_launch_job_stays_out_of_the_sum_and_its_baseline() -
     assert await _retained_group_spend(
         _lineage(*rows), uuid4(), initial_only=True
     ) == Decimal("1.25")
+
+
+async def test_a_judge_on_the_agents_key_adds_no_share() -> None:
+    """TN0b: a judge riding the agent's key is in that key's metered `cost_usd`, so its
+    share is not added again; with a judge-only key the share still floors it."""
+    rows = ((1.0, None, Decimal("2"), 0.5, 1, _PAID_JUDGE),)
+
+    shared = await _retained_group_spend(_lineage(*rows, judge_key=False), uuid4())
+    assert shared == Decimal("1.0")
+    assert await _retained_group_spend(_lineage(*rows), uuid4()) == Decimal("1.5")
+
+
+async def test_an_unmeasured_retry_counts_judge_spend_above_its_share() -> None:
+    """TLVb/TN0j: an unmeasured retry's estimate holds its judge share, so a paid judge
+    reading above it adds the excess; with no stored share it counts as before."""
+    rows = (
+        (None, 0.7, Decimal("1"), 0.4, 1, _PAID_JUDGE),
+        (None, 0.1, Decimal("1"), 0.4, 2, _PAID_JUDGE),
+        (None, 0.5, Decimal("1"), None, 3, _PAID_JUDGE),
+    )
+
+    assert await _retained_group_spend(_lineage(*rows), uuid4()) == Decimal("3.3")
+    shared = await _retained_group_spend(_lineage(*rows, judge_key=False), uuid4())
+    assert shared == Decimal("3")
+
+
+async def test_the_ceiling_joins_hold_their_predicates() -> None:
+    """TLVU: the judge selector and the judge-key route join on the job, the selector
+    by its name, so neither filter can drift into the WHERE clause or vanish."""
+    session = _lineage((1.0, None, Decimal("2"), None, 0, _PAID_JUDGE))
+
+    await _retained_group_spend(session, uuid4())
+
+    statement = session.execute.await_args.args[0]
+    sql = " ".join(
+        str(statement.compile(compile_kwargs={"literal_binds": True})).split()
+    )
+    assert (
+        "LEFT OUTER JOIN job_env ON job_env.job_id = job_submissions.job_id "
+        "AND job_env.name = 'REWARDKIT_JUDGE'"
+    ) in sql
+    assert (
+        "LEFT OUTER JOIN job_gateway_routes "
+        "ON job_gateway_routes.job_id = job_submissions.job_id"
+    ) in sql
 
 
 def _frozen_source(**columns: Any) -> JobSubmission:

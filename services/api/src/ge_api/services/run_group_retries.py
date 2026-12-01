@@ -2365,6 +2365,7 @@ async def _retained_group_spend(
                     JobSubmission.judge_estimated_usd,
                     lineage_jobs.c.attempt_number,
                     JobEnv.value.label("judge_selector"),
+                    JobGatewayRoute.judge_secret_ref.is_not(None).label("judge_key"),
                 )
                 .select_from(JobSubmission)
                 .join(lineage_jobs, lineage_jobs.c.job_id == JobSubmission.job_id)
@@ -2374,18 +2375,24 @@ async def _retained_group_spend(
                     (JobEnv.job_id == JobSubmission.job_id)
                     & (JobEnv.name == JUDGE_SELECTOR),
                 )
+                .outerjoin(
+                    JobGatewayRoute, JobGatewayRoute.job_id == JobSubmission.job_id
+                )
             )
         ).tuples()
     )
     # Review finding shown invalid: a launch job with judge but no agent spend drops out
     # of this sum and its `initial_only` baseline alike, so the extra ceiling still
-    # holds; an unmeasured retry counts its estimate, which budgets that judge.
+    # holds; an unmeasured retry counts its estimate plus judge spend past its share.
     return sum(
         (
-            Decimal(str(actual)) + _paid_judge_spend(judge, share, selector)
+            Decimal(str(actual)) + _paid_judge_spend(judge, share, selector, judge_key)
             if actual is not None
             else Decimal(str(estimate))
-            for actual, judge, estimate, share, attempt_number, selector in retained
+            + _judge_above_share(judge, share, selector, judge_key)
+            for actual, judge, estimate, share, attempt_number, selector, judge_key in (
+                retained
+            )
             if (not initial_only or attempt_number == 0)
             and (actual is not None or (estimate is not None and attempt_number > 0))
         ),
@@ -2394,13 +2401,27 @@ async def _retained_group_spend(
 
 
 def _paid_judge_spend(
-    judge: float | None, share: float | None, selector: str | None
+    judge: float | None, share: float | None, selector: str | None, judge_key: bool
 ) -> Decimal:
-    """The judge spend a measured job adds to the ceiling: none unless the platform pays
-    for the judge, else no less than its launch's share, as one read can fall short."""
+    """A measured job's platform-paid judge spend, no less than its share when the judge
+    has its own key; on the agent's key it is already in that key's metered cost."""
     if not _billed_gateway_judge(selector):
         return Decimal(0)
-    return Decimal(str(max(judge or 0.0, share or 0.0)))
+    # A shared-key judge with a harness-reported cost_usd stays uncounted, as before:
+    # jobs record no cost source (only trials do), so it can't be told apart (STA-177).
+    floor = share if judge_key else None
+    return Decimal(str(max(judge or 0.0, floor or 0.0)))
+
+
+def _judge_above_share(
+    judge: float | None, share: float | None, selector: str | None, judge_key: bool
+) -> Decimal:
+    """What an unmeasured job's paid judge read past the share its estimate holds."""
+    if judge is None or share is None or not judge_key:
+        return Decimal(0)
+    if not _billed_gateway_judge(selector):
+        return Decimal(0)
+    return max(Decimal(str(judge)) - Decimal(str(share)), Decimal(0))
 
 
 def _target_ordinal(slot: RunGroupAttemptSlot, attempt_number: int) -> int:

@@ -124,3 +124,24 @@
   status: pass
   method: "Read the automatic-ceiling paragraph against _retained_group_spend's lineage join (run_group_attempt_executions), the execution writers in run_groups.py (attempt 0, jobs from submit_task_job) and run_group_retries.py (retry builders), and _paid_judge_spend. The rest of the note was not re-read."
   details: "STA-101 judge spend: the ceiling paragraph's no-share sentence now says a row written before the share column counts judge_cost_usd alone, and that other submit paths store no share but never reach the sum, which reads only jobs with a run-group execution row."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T21:36:37.373878Z"
+  kind: reread
+  status: pass
+  method: "Read the retry-ceiling passage against run_group_retries._retained_group_spend, _paid_judge_spend and _judge_above_share at the round-4 change, retained_job_metrics.project_retained_job_metrics (gateway spend_usd written as Job.cost_usd), jobs.judge_key_secret_ref and jobs._regrade_judge_route."
+  details: "STA-101 #3146 round 4 (TN0b, TLVb): the share floor applies only to a judge with its own key; an unmeasured retry adds judge spend past its share; a judge on the agent's key whose cost came from the harness stays uncounted."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T21:36:39.147489Z"
+  kind: reread
+  status: pass
+  method: "Read the retry-ceiling passage against run_group_retries._retained_group_spend, _paid_judge_spend and _judge_above_share at the round-4 change, retained_job_metrics.project_retained_job_metrics (gateway spend_usd written as Job.cost_usd), jobs.judge_key_secret_ref and jobs._regrade_judge_route."
+  details: "STA-101 #3146 round 4 (TN0b, TLVb): the share floor applies only to a judge with its own key; an unmeasured retry adds judge spend past its share; a judge on the agent's key whose cost came from the harness stays uncounted."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T21:36:41.005201Z"
+  kind: reread
+  status: pass
+  method: "Read the retry-ceiling passage against run_group_retries._retained_group_spend, _paid_judge_spend and _judge_above_share at the round-4 change, retained_job_metrics.project_retained_job_metrics (gateway spend_usd written as Job.cost_usd), jobs.judge_key_secret_ref and jobs._regrade_judge_route."
+  details: "STA-101 #3146 round 4 (TN0b, TLVb): the share floor applies only to a judge with its own key; an unmeasured retry adds judge spend past its share; a judge on the agent's key whose cost came from the harness stays uncounted."
