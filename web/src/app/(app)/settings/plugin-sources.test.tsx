@@ -1,10 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { ApiRequestError } from "@/data/client";
 import type { PluginSources } from "@/data/plugin-settings-client";
 import * as sourcesApi from "@/data/plugin-sources-client";
+import { createQueryClient } from "@/lib/query-client";
 
 import { PluginSourcesSection } from "./plugin-sources";
 
@@ -19,15 +21,36 @@ const SPEC: PluginSources = {
   fields: [{ name: "address", label: "Sender address", kind: "text", required: true, help: "" }],
 };
 
-/** The section under a fresh query client, as Settings mounts it. */
-function renderSection() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+/** The section under a query client, a fresh one unless given, as Settings mounts it. */
+function renderSection(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   render(
     <QueryClientProvider client={client}>
       <PluginSourcesSection plugin="alert-triage" spec={SPEC} />
     </QueryClientProvider>,
   );
 }
+
+it("closes the editor and drops found senders once a re-read of the list is refused with 403", async () => {
+  vi.spyOn(sourcesApi, "fetchSources")
+    .mockResolvedValueOnce({ rows: [{ values: { address: "hello@aikido.dev" }, checks: [] }], needs_sign_in: false, sign_in: false })
+    .mockRejectedValueOnce(new ApiRequestError("forbidden", 403));
+  vi.spyOn(sourcesApi, "fetchSourceSuggestions").mockResolvedValue([
+    { values: { address: "sc-noreply@google.com" }, detail: "New reasons prevent pages from being indexed" },
+  ]);
+  const client = createQueryClient();
+  renderSection(client);
+  const user = userEvent.setup();
+  await screen.findByText("hello@aikido.dev");
+  await user.click(screen.getByRole("button", { name: "Edit" }));
+  await user.click(screen.getByRole("button", { name: "Find senders" }));
+  await screen.findByRole("list", { name: "Suggested senders" });
+
+  await act(() => client.refetchQueries({ queryKey: ["settings", "plugins", "alert-triage", "sources"], exact: true }));
+
+  await screen.findByText(/Could not read the sources/);
+  expect(screen.queryByRole("form", { name: "Edit source" }), "RED-WITNESS a refused list closes the editor").toBeNull();
+  expect(screen.queryByRole("list", { name: "Suggested senders" }), "RED-WITNESS a refused list drops found senders").toBeNull();
+});
 
 it("offers no change until the saved list has loaded, so a failed read cannot replace it", async () => {
   vi.spyOn(sourcesApi, "fetchSources").mockRejectedValue(new Error("Gmail did not answer"));

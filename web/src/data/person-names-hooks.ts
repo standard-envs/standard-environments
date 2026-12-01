@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
+import { refusedAccess } from "@/lib/query-client";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { useZeroPersonNames, type ZeroPersonRow } from "@/lib/zero-reads";
 
@@ -44,5 +45,7 @@ export function usePersonNames(userIds: readonly string[]): PersonNames {
   const answered = synced ? live : rows === ZERO_PENDING ? undefined : query.data;
   const [shown, setShown] = useState(answered);
   if (answered && answered !== shown) setShown(answered);
+  // A read refused with 403 drops the names kept from earlier answers too, so a viewer who lost access sees none.
+  if (!answered && shown && refusedAccess(query.error)) setShown(undefined);
   return { data: answered ?? shown, isSuccess: synced ? !held : rows !== ZERO_PENDING && query.isSuccess };
 }

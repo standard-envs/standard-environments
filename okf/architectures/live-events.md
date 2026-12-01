@@ -198,7 +198,10 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   request error classes. On every page, a 403 on any read also drops the rows that query had
   cached, and the read is not retried (`createQueryClient` in `web/src/lib/query-client.ts`).
   A viewer who lost access (a run or benchmark made private, removal from an org, a revoked
-  key) then sees the page's failure view instead of those rows. A 401, a 5xx or a network
+  key) then sees the page's failure view instead of those rows. Copies a page keeps outside the
+  cache are dropped on the same 403 (`refusedAccess`): `usePersonNames` drops the names it kept
+  from earlier answers, and the plugin sources section closes its editor and hides found senders.
+  A 401, a 5xx or a network
   failure keeps the rows, because a refreshed token or the next read brings them back. When
   the benchmark cache clears results after a 401, 403 or 404, it gives a query with no error
   of its own a stand-in marked `purged`. The stand-in is not a refusal, so

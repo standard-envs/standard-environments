@@ -3,11 +3,13 @@ import { act, render, renderHook, screen, waitFor } from "@testing-library/react
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { createQueryClient } from "@/lib/query-client";
 import { ZERO_WAIT_DEADLINE_MS } from "@/lib/zero-connection";
 import { ZeroReadProvider } from "@/lib/zero-reads";
 import { connectTo, resetSync, sync } from "@/lib/zero-reads.test-support";
 import { fallbacks, visitFresh } from "@/test/beacons";
 
+import { ApiRequestError } from "./client";
 import * as client from "./person-names-client";
 import { personNamesKeys, usePersonNames } from "./person-names-hooks";
 
@@ -38,6 +40,22 @@ function stubReplica() {
 function named(...entries: [string, string][]) {
   return new Map(entries.map(/** One account's id and its person. */ ([id, name]) => [id, { name, role: "contributor" as const }]));
 }
+
+/** A 403 on a re-read leaves no names: the hook drops the map it kept from earlier answers too. */
+it("shows no names once a re-read of them is refused with 403", async () => {
+  const queries = createQueryClient();
+  vi.spyOn(client, "fetchPersonNames")
+    .mockResolvedValueOnce(named(["a", "Alice"]))
+    .mockRejectedValueOnce(new ApiRequestError("forbidden", 403));
+  const { result } = renderHook(/** The names hook for one account. */ () => usePersonNames(["a"]), {
+    wrapper: /** The app's own query client, which drops refused rows. */ ({ children }) => <QueryClientProvider client={queries}>{children}</QueryClientProvider>,
+  });
+  await waitFor(() => expect(result.current.data?.get("a")?.name).toBe("Alice"));
+
+  await act(() => queries.refetchQueries({ queryKey: personNamesKeys.all }));
+
+  await waitFor(() => expect(result.current.data, "RED-WITNESS a refused re-read leaves no names on screen").toBeUndefined());
+});
 
 /** Names already shown stay while a larger id set loads, and the hook is not settled until it arrives. */
 it("keeps the names it has while a new set of ids loads", async () => {

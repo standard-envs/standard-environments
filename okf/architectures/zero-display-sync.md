@@ -407,7 +407,8 @@ the names last shown, from either source, until the set asked is answered (held 
 replace them, a replica answer drops every cached REST names map no reader has on, and while the
 replica's answer is pending no cached REST map is shown; one a reader still had on at that answer
 stays under the app's 30-second query cache for a later REST read), and drops empty ids, which the
-query refuses. A saved name or a role change reaches an open page as its row replicates,
+query refuses. A REST read refused with 403 is the exception: the hook drops the names it kept and
+shows none (STA-160, "Rules this sets for users" in `live-events.md`). A saved name or a role change reaches an open page as its row replicates,
 with no request. The web calls
 `GET /identity/names` only where the first table above sends a read to REST (no replica mounted
 or coming, one that will not answer, one silent past `ZERO_WAIT_DEADLINE_MS`, or a revoked

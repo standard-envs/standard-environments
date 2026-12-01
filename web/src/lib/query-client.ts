@@ -1,7 +1,7 @@
 import { QueryCache, QueryClient, type Query } from "@tanstack/react-query";
 
 /** Whether the server refused a read with 403, which means the viewer lost access to it. */
-function refusedAccess(error: unknown): boolean {
+export function refusedAccess(error: unknown): boolean {
   // Review note: a 403 here is never a transient edge refusal. The API sends 403 only to refuse
   // authorization, and nothing in infra/ (no WAF or Cloud Armor policy) answers before it.
   return (error as { status?: unknown } | null)?.status === 403;

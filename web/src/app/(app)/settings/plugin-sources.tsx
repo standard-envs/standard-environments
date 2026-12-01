@@ -14,6 +14,7 @@ import {
 } from "@/data/plugin-sources-client";
 import type { PluginSourceField, PluginSources } from "@/data/plugin-settings-client";
 import { API_BASE_URL } from "@/lib/api-base";
+import { refusedAccess } from "@/lib/query-client";
 
 /** The form's text for one value: a list is comma-separated. */
 function shown(field: PluginSourceField, value: unknown): string {
@@ -62,9 +63,13 @@ export function PluginSourcesSection({ plugin, spec }: { plugin: string; spec: P
   // and no new draft starts while a save is in flight (its success clears the draft).
   const loaded = view.data !== undefined;
   const busy = !loaded || save.isPending;
+  // A list read refused with 403 also closes the editor and drops the senders found in the provider,
+  // which the viewer reached through the same access.
+  const refused = refusedAccess(view.error);
+  if (draft && refused) setDraft(null);
   const rows = view.data?.rows.map((row) => row.values) ?? [];
   const savedKeys = new Set(rows.map((row) => String(row[spec.key])));
-  const offered = suggestions.data?.filter((item) => !savedKeys.has(String(item.values[spec.key])));
+  const offered = refused ? undefined : suggestions.data?.filter((item) => !savedKeys.has(String(item.values[spec.key])));
   const refusal = save.error instanceof SourceRefusal ? save.error : null;
 
   /** Save the list with the draft put in place, or with one row removed. */
