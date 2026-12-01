@@ -804,6 +804,7 @@ async def list_trials(
     limit = min(limit, settings.max_page_size)
     conditions: list[sa.ColumnElement[bool]] = [trial_visible_to(principal)]
 
+    # Like GET /runs, all_versions only widens a task_id; alone it filters nothing.
     if task_id is not None and all_versions:
         conditions.append(family_task_ids(principal, task_id, Trial.task_id))
     elif task_id is not None:

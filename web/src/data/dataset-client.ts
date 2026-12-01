@@ -1693,7 +1693,7 @@ function millisBetween(startedAt: string | null, finishedAt: string | null) {
   return Date.parse(finishedAt) - Date.parse(startedAt);
 }
 
-/** Orders runs newest start first, as the API does; a run that has not started sorts last. */
+/** Orders runs newest start first, a run that has not started last; ties keep their read order. */
 function newestFirst(a: TaskRun, b: TaskRun) {
   if (a.startedAt === b.startedAt) return 0;
   if (a.startedAt === null) return 1;
