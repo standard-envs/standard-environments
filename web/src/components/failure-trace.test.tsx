@@ -7,7 +7,10 @@ import * as trialStream from "@/data/trial-stream";
 import { saveBlob } from "@/lib/download";
 import { FailureTrace } from "./failure-trace";
 
-vi.mock("@/data/client", () => ({ fetchApiTrial: vi.fn() }));
+vi.mock("@/data/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/data/client")>()),
+  fetchApiTrial: vi.fn(),
+}));
 vi.mock("@/data/trial-stream", () => ({ fetchTrialFileDownload: vi.fn() }));
 vi.mock("@/lib/download", () => ({ saveBlob: vi.fn() }));
 
@@ -80,6 +83,75 @@ it("falls back to the failed step's verifier log folder", async () => {
     expect(trialStream.fetchTrialFileDownload).toHaveBeenLastCalledWith(
       TRIAL,
       `${TRIAL_FOLDER}/steps/tests/verifier/test-stdout.txt`,
+    ),
+  );
+  expect(saveBlob).toHaveBeenCalledWith(file.filename, file.blob);
+});
+
+it("does not fall back to another log when the step request fails", async () => {
+  vi.mocked(client.fetchApiTrial).mockResolvedValue({
+    trial_name: TRIAL_FOLDER,
+  } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
+  vi.mocked(trialStream.fetchTrialFileDownload).mockImplementation(
+    async (_trialId, path) => {
+      if (path.includes("/steps/tests/")) {
+        throw new client.ApiRequestError("boom", 500);
+      }
+      return { filename: "root.txt", blob: new Blob(["root"]) };
+    },
+  );
+  render(
+    <FailureTrace
+      stage="grader"
+      reason="verifier_not_scored"
+      message="step tests: [verifier] NOT SCORED: the check broke"
+      trialId={TRIAL}
+      devUserId="dev-contributor"
+      canReadRunFolder
+    />,
+  );
+
+  await userEvent.click(
+    screen.getByRole("button", { name: "Download verifier log" }),
+  );
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Download failed");
+  expect(trialStream.fetchTrialFileDownload).toHaveBeenCalledTimes(1);
+  expect(saveBlob).not.toHaveBeenCalled();
+});
+
+it("falls back to the trial log only when the step log is missing", async () => {
+  const file = { filename: "root.txt", blob: new Blob(["root"]) };
+  vi.mocked(client.fetchApiTrial).mockResolvedValue({
+    trial_name: TRIAL_FOLDER,
+  } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
+  vi.mocked(trialStream.fetchTrialFileDownload).mockImplementation(
+    async (_trialId, path) => {
+      if (path.includes("/steps/tests/")) {
+        throw new client.ApiRequestError("missing", 404);
+      }
+      return file;
+    },
+  );
+  render(
+    <FailureTrace
+      stage="grader"
+      reason="verifier_not_scored"
+      message="step tests: [verifier] NOT SCORED: the check broke"
+      trialId={TRIAL}
+      devUserId="dev-contributor"
+      canReadRunFolder
+    />,
+  );
+
+  await userEvent.click(
+    screen.getByRole("button", { name: "Download verifier log" }),
+  );
+
+  await waitFor(() =>
+    expect(trialStream.fetchTrialFileDownload).toHaveBeenLastCalledWith(
+      TRIAL,
+      `${TRIAL_FOLDER}/verifier/test-stdout.txt`,
     ),
   );
   expect(saveBlob).toHaveBeenCalledWith(file.filename, file.blob);

@@ -5,6 +5,7 @@
 
 /** The server's failure reason codes, each as the sentence a reader needs. */
 const FAILURE_REASON_LABEL: Readonly<Record<string, string>> = {
+  agent_environment_error: "The agent environment failed before a score could be recorded.",
   agent_execution: "The agent stopped before grading completed.",
   batch_job_failed: "The phase's Batch VM exited with an error before finishing.",
   bundle_unavailable: "The task bundle could not be prepared.",

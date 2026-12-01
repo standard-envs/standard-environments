@@ -1,7 +1,7 @@
 "use client";
 
 import { Download } from "@/components/run-folder";
-import { fetchApiTrial } from "@/data/client";
+import { ApiRequestError, fetchApiTrial } from "@/data/client";
 import {
   failureReasonSentence,
   referenceFailureMeaning,
@@ -78,6 +78,10 @@ export function FailureTrace({
                 try {
                   return await fetchTrialFileDownload(trialId, path);
                 } catch (error) {
+                  // Only a missing file moves on; a 5xx or network fault is the answer.
+                  if (!(error instanceof ApiRequestError) || error.status !== 404) {
+                    throw error;
+                  }
                   last = error;
                 }
               }
