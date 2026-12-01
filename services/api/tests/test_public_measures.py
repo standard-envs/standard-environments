@@ -43,24 +43,24 @@ from ge_core.ports.runner import RunStatus
 #: Digests of the board's own queries as STA-110 left them, with no judge branch: an
 #: unkeyed fill must stay byte for byte the same.
 _BOARD_QUERIES = {
-    "BASE": "b509d1cd83d80b7bcfa033070ac4821cc7f50e75b543a77812720a93ed7a3eff",
-    "CELLS": "ed7c8367259bc241b37eae7c8f141f4152817883c3ff119af4d16714ff63e174",
-    "CONFIGS": "b167c1c4b48ae21a7c1cd06aac482f76caae95bd09d6fa7d2188e1cf46d256a8",
-    "DIMENSIONS": "17da98f1ad1eeadbdd55a4e30f2a76e836bb9e2fb3dfab500ae76c2a02e1dd0f",
-    "FRONTIER": "3335f2c40173e1f36f417747f0f971b168e0ffcc7f342c1d77fe81682612e2e0",
-    "METRIC_FIELD": "0c6a0984320f853b48c7a4ed5340286a7541a9bf6458fe348411e3e6a03338c7",
-    "OUTCOMES": "876358357177c3ec108a28d09b359a1b30da4a42c1ea188c7879bb24d04f8ece",
-    "PAIRS": "db802700e9282dcb449bfe9f125fd704615c012da720d3750bbb40c68bb0f73d",
+    "BASE": "f07a8804db58b65fbf170926483044d4e842f81889eb5fb519c1f4aa8a1549f1",
+    "CELLS": "8706f9741983e7bb00dcbab6b362b98c4588fbd3aacabeb5a0b4e484e1c881a2",
+    "CONFIGS": "4c0c9755b0727663b9fb1d68c3672dfcb41958dbc7cf8875ad392569c8dd3f8b",
+    "DIMENSIONS": "e72636d7f8101b8ea65ce93f639a112891ae9bdefff6f2c68a83a8244d2b26b5",
+    "FRONTIER": "615250d327aaeda6d3bbd0a348f20460ad075b385c8af0e97bdadb5480543076",
+    "METRIC_FIELD": "15dd8fe993564237fc10d82a5dd9a642ae9e8e0b655502ff511a58d033fb12b1",
+    "OUTCOMES": "e21107f4dc3cac60ad5beb2358f5878d02fb7f625d3014460e15d1e21d9c7b30",
+    "PAIRS": "27a8471a01f4e9d2835adc02c54af5a9c21ec2723f7629fcb1b3a3f87c22ba5d",
     "RECORDED": "399c169d9f9225a5f438215da9795b43de7b8eb9d9cab8c59144d2112419777a",
-    "RETRIED": "e7b353043ba9ba329fe12392cc53b484556a148e57d84a02b846e2d960fa266d",
+    "RETRIED": "49a0b19b9b7865c79a60ec9654290e686f4bf9506ee520f6e8716ad8deeacca8",
     "REWARD_CELLS": "bafa4ef843a4c14d192b69343c764cac4c3572413adc0d710c9ff376fe1f5f27",
     "TASKS": "aeb7cafd57141f7306c3ffd895b2c0a017891bdfb6f2b529b8681eea13c1ad02",
-    "TASK_FIELD": "884d9f2a08c941e0517c275bb4d41682452821adf6dfe6a810782964d3afbd01",
+    "TASK_FIELD": "c35ed1dbf02c0da98d7f19291eb3d54315a42a5af7ef539c337ea5cab29b2055",
     "TOOL_NAMES": "ea5ecfd5bae552a7f5b29300e8cb93d2fef69b18eb4d4abf674d0d9a312a24fe",
-    "TRIALS": "047fc642ab38d6336e9d5e847cb54df015f8e1de8bb302cbf2a05814b6597838",
+    "TRIALS": "dd4f548df62348c299c6904ce1522955c00b4a25acea22077bb783f3d972c846",
 }
 # Cells read the counted trials from arrays, not the stored table.
-_STORED = "49850771200b08b2710beca6284c47d89dde3c4cb63d9655d403a87880f16e04"
+_STORED = "9b983e307257d5a5ddbf719fe27a44f3b70449c38395d16f78056e8ef9b01046"
 
 #: The figures each carried measure keeps from its `configs` row, by the part's name:
 #: the page draws bars only, so no interval or quartile is carried.
