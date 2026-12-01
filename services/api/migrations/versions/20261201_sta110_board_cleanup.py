@@ -1,7 +1,5 @@
 """Delete what STA-110 stopped computing from stored boards and per-trial values.
-
-Revision ID: 1c1cdbefc61b.
-"""
+Revision ID: 1c1cdbefc61b."""
 
 import json
 from collections.abc import Sequence
