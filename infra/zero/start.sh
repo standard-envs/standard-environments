@@ -28,24 +28,39 @@ exec 9>"$lock_file"
 export GE_ZERO_LOCK_HELD=1
 
 slot="$(cat "$config_dir/active-slot" 2>/dev/null || true)"
+legacy=""
 case "$slot" in
-  blue|green) ;;
+  blue|green)
+    slot_image="$(sed -n "s/^GE_ZERO_$(printf '%s' "$slot" | tr '[:lower:]' '[:upper:]')_IMAGE=//p" "$config_dir/.env" 2>/dev/null | head -n 1)"
+    blue_img="$(sed -n 's/^GE_ZERO_BLUE_IMAGE=//p' "$config_dir/.env" 2>/dev/null | head -n 1)"
+    green_img="$(sed -n 's/^GE_ZERO_GREEN_IMAGE=//p' "$config_dir/.env" 2>/dev/null | head -n 1)"
+    ;;
   *)
     legacy="$(sed -n 's/^GE_ZERO_IMAGE=//p' "$config_dir/.env" 2>/dev/null | head -n 1)"
     slot="blue"
-    "$release_bin" --retire-legacy
-    if [ -n "$legacy" ]; then
-      printf 'GE_ZERO_BLUE_IMAGE=%s\nGE_ZERO_GREEN_IMAGE=%s\n' "$legacy" "$legacy" >"$config_dir/.env.new.$$"
-      mv "$config_dir/.env.new.$$" "$config_dir/.env"
-    fi
-    printf '%s\n' "$slot" >"$config_dir/active-slot.new.$$"
-    mv "$config_dir/active-slot.new.$$" "$config_dir/active-slot"
+    slot_image="$legacy"
+    blue_img="$legacy"
+    green_img="$legacy"
     ;;
 esac
 
 "$release_bin" --ensure-slot-dirs "$slot"
 other="$( [ "$slot" = green ] && echo blue || echo green )"
-docker compose --project-directory "$config_dir" stop "zero-$other" >/dev/null 2>&1 || true
-docker compose --project-directory "$config_dir" pull "zero-$slot" || docker image inspect "$(sed -n "s/^GE_ZERO_$(printf '%s' "$slot" | tr '[:lower:]' '[:upper:]')_IMAGE=//p" "$config_dir/.env" 2>/dev/null)" >/dev/null 2>&1
-docker compose --project-directory "$config_dir" up --detach --wait "zero-$slot"
+GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
+  docker compose --project-directory "$config_dir" stop "zero-$other" >/dev/null 2>&1 || true
+GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
+  docker compose --project-directory "$config_dir" pull "zero-$slot" \
+  || docker image inspect "$slot_image" >/dev/null 2>&1
+GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
+  docker compose --project-directory "$config_dir" up --detach --wait "zero-$slot"
 "$release_bin" --redirect "$slot"
+
+if [ -z "$(cat "$config_dir/active-slot" 2>/dev/null || true)" ]; then
+  "$release_bin" --retire-legacy
+  if [ -n "$legacy" ]; then
+    printf 'GE_ZERO_BLUE_IMAGE=%s\nGE_ZERO_GREEN_IMAGE=%s\n' "$legacy" "$legacy" >"$config_dir/.env.new.$$"
+    mv "$config_dir/.env.new.$$" "$config_dir/.env"
+  fi
+  printf '%s\n' "$slot" >"$config_dir/active-slot.new.$$"
+  mv "$config_dir/active-slot.new.$$" "$config_dir/active-slot"
+fi

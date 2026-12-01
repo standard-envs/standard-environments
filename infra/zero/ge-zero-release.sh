@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Polls the release bucket's zero.json (written by Deploy) and swaps Zero between blue/green slots
-# with an atomic nftables redirect on port 4848. A failed standby swap keeps the active slot untouched.
-# Usage: ge-zero-release.sh [--once | --ensure-slot-dirs <slot> | --redirect <slot> | --lock-fd]
+# Polls GCS zero.json and atomically swaps Zero blue/green slots on port 4848 via nftables.
+# Usage: ge-zero-release.sh [--once | --ensure-slot-dirs <slot> | --retire-legacy | --redirect <slot> | --lock-fd]
 set -uo pipefail
 umask 077
 readonly config_dir="${GE_ZERO_CONFIG_DIR:-/etc/ge-zero}"
@@ -190,6 +189,8 @@ apply_redirect() {
     echo "ge-zero-release: nft binary missing: $nft_bin" >&2
     return 1
   }
+  # Review note: nftables `add table` is idempotent on Debian 12 nft v1.0.6 (`SECOND_BATCH_RC=0`),
+  # so this batch atomically replaces an existing table rather than failing with EEXIST.
   "$nft_bin" -f - <<EOF
 add table inet ge_zero_redirect
 delete table inet ge_zero_redirect
@@ -288,12 +289,14 @@ write_slot_state() {
   fi
 }
 
-# Recover verified_new_lineage after an interrupted handover or return "unknown" if indeterminate.
+# Return verified new lineage on exact 1 addition, or "unknown" when indeterminate.
 resolve_new_lineage() {
   local before="$1" added=""
   added="$(list_new_lineages "$before")"
   if [ -n "$added" ] && [ "$(printf '%s\n' "$added" | grep -c .)" -eq 1 ]; then
     printf '%s\n' "$added"
+  else
+    printf 'unknown\n'
   fi
 }
 
@@ -338,9 +341,12 @@ swap_to_standby() {
 
   compose_with_images "$standby" "$new_image" "$keep_image" pull "zero-$standby" \
     || docker image inspect "$new_image" >/dev/null 2>&1 || return 1
-  if [ -n "$(compose_with_images "$standby" "$new_image" "$keep_image" ps --all --format '{{.Image}}' "zero-$standby" 2>/dev/null)" ]; then
+  local ps_out=""
+  ps_out="$(compose_with_images "$standby" "$new_image" "$keep_image" ps --all --format '{{.Image}}' "zero-$standby" 2>/dev/null)" || return 1
+  if [ -n "$ps_out" ]; then
     teardown_slot "$standby" "$new_image" "$keep_image" || return 1
   else
+    [ ! -L "$data_dir/$standby" ] || return 1
     rm -rf "$data_dir/$standby"
   fi
   ensure_slot_dir "$data_dir/litestream" && ensure_slot_dir "$data_dir/$standby" || return 1
@@ -412,7 +418,9 @@ apply_locked() {
       || report "$running"
     return 0
   fi
-  [ "$release" = "$(cat "$config_dir/failed-image" 2>/dev/null)" ] && return 0
+  if [ "$release" = "$(cat "$config_dir/failed-image" 2>/dev/null)" ] && [ "$(redirected_port)" != "$(slot_port "$standby")" ]; then
+    return 0
+  fi
   printf '%s' "$token" | docker login -u oauth2accesstoken --password-stdin "$registry" >/dev/null 2>&1 \
     || { report "registry login failed; keeping $current"; return 0; }
 
@@ -426,7 +434,7 @@ apply_locked() {
     prune_images
     prune_lineages "$verified_new_lineage"
   else
-    printf '%s\n' "$release" >"$config_dir/failed-image"
+    [ "$(redirected_port)" = "$(slot_port "$standby")" ] || printf '%s\n' "$release" >"$config_dir/failed-image"
     if [ -n "$current" ]; then
       report "could not start $image; keeping $current"
     else
