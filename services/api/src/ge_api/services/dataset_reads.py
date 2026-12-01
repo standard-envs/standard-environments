@@ -27,12 +27,13 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
+from functools import cache
+from typing import cast
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.base import text_array
 from ge_api.db.tables import (
     CanonicalDatasetComponent,
     CanonicalDatasetPublication,
@@ -55,16 +56,19 @@ from ge_api.services.dataset_filters import (
 )
 from ge_api.services.run_visibility import (
     HARBOR_RUN_KIND,
+    Audience,
     fallback_run_keys,
     graded_counts,
     job_visible_to,
     live_shared_runs,
     pinned_version_of,
     run_family,
+    viewer_audience,
 )
+from ge_api.services.task_access import QueryViewer
 from ge_api.services.trial_policy import completed_graded_run
 from ge_api.services.visibility import job_evidence_allowed, visible_to
-from ge_core.ports.identity import Principal
+from ge_core.ports.identity import ADMIN_ROLES, Principal, Role
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,6 +123,63 @@ def _publication_join() -> sa.Select[tuple[CanonicalDatasetPublication, Dataset]
     )
 
 
+_RANK_VIEWER_ID = "catalog_rank_viewer_id"
+_RANK_FALLBACK_KEYS = "catalog_rank_fallback_keys"
+
+
+@dataclass(frozen=True, slots=True)
+class _BoundRankViewer:
+    """Access shape and SQL identity placeholder for the catalog ranking."""
+
+    user_id: sa.ColumnElement[str]
+    role: Role
+
+    @property
+    def is_admin(self) -> bool:
+        """Whether ranking uses the operator access predicates."""
+        return self.role in ADMIN_ROLES
+
+
+def _publication_rank_statement(
+    run_counts: sa.CTE, conditions: list[sa.ColumnElement[bool]]
+) -> sa.Select:
+    """Order matching publication IDs and counts before page slicing."""
+    scored_run_count = sa.func.coalesce(run_counts.c.run_count, 0).label(
+        "scored_run_count"
+    )
+    return (
+        sa.select(CanonicalDatasetPublication.dataset_id, scored_run_count)
+        .join(Dataset, Dataset.dataset_id == CanonicalDatasetPublication.dataset_id)
+        .outerjoin(
+            run_counts,
+            run_counts.c.dataset_id == CanonicalDatasetPublication.dataset_id,
+        )
+        .where(*conditions)
+        .order_by(
+            sa.desc("scored_run_count"),
+            CanonicalDatasetPublication.source_published_at.desc().nulls_last(),
+            CanonicalDatasetPublication.name.asc(),
+        )
+    )
+
+
+@cache
+def _unfiltered_publication_rank(audience: Audience) -> sa.Select:
+    """Build one unbound unfiltered ranking statement per access shape."""
+    viewer = (
+        None
+        if audience == "public"
+        else _BoundRankViewer(
+            sa.bindparam(_RANK_VIEWER_ID, type_=User.user_id.type, required=True),
+            Role.ADMIN if audience == "evidence" else Role.CONTRIBUTOR,
+        )
+    )
+    return _publication_rank_statement(
+        _publication_run_counts(viewer),
+        publication_conditions(None, PublicationFilters()),
+    )
+
+
 async def list_publications(
     session: AsyncSession,
     principal: Principal | None,
@@ -129,47 +190,38 @@ async def list_publications(
 ) -> PublicationListing:
     """Current named publications ordered by scored runs, upstream date, and name."""
     filters = await with_text_counts(filters or PublicationFilters())
-    conditions = publication_conditions(principal, filters)
-    if filters.q:
-        publications = (
-            sa.select(CanonicalDatasetPublication.dataset_id)
-            .join(Dataset, Dataset.dataset_id == CanonicalDatasetPublication.dataset_id)
-            .where(*conditions)
-            .cte("catalog_matched_publications")
-            .prefix_with("MATERIALIZED")
-        )
-        run_counts = _matched_publication_run_counts(principal, publications)
-        conditions = [
-            CanonicalDatasetPublication.dataset_id.in_(
-                sa.select(publications.c.dataset_id)
+    if filters.q or filters.filters_tasks:
+        conditions = publication_conditions(principal, filters)
+        if filters.q:
+            publications = (
+                sa.select(CanonicalDatasetPublication.dataset_id)
+                .join(
+                    Dataset,
+                    Dataset.dataset_id == CanonicalDatasetPublication.dataset_id,
+                )
+                .where(*conditions)
+                .cte("catalog_matched_publications")
+                .prefix_with("MATERIALIZED")
             )
-        ]
-    elif filters.filters_tasks:
-        run_counts = _live_publication_run_counts(principal, sa.true())
+            run_counts = _matched_publication_run_counts(principal, publications)
+            conditions = [
+                CanonicalDatasetPublication.dataset_id.in_(
+                    sa.select(publications.c.dataset_id)
+                )
+            ]
+        else:
+            run_counts = _live_publication_run_counts(principal, sa.true())
+        keys = (
+            await session.execute(_publication_rank_statement(run_counts, conditions))
+        ).all()
     else:
-        run_counts = _publication_run_counts(principal)
-    scored_run_count = sa.func.coalesce(run_counts.c.run_count, 0).label(
-        "scored_run_count"
-    )
-    keys = (
-        await session.execute(
-            sa.select(
-                CanonicalDatasetPublication.dataset_id,
-                scored_run_count,
-            )
-            .join(Dataset, Dataset.dataset_id == CanonicalDatasetPublication.dataset_id)
-            .outerjoin(
-                run_counts,
-                run_counts.c.dataset_id == CanonicalDatasetPublication.dataset_id,
-            )
-            .where(*conditions)
-            .order_by(
-                sa.desc("scored_run_count"),
-                CanonicalDatasetPublication.source_published_at.desc().nulls_last(),
-                CanonicalDatasetPublication.name.asc(),
-            )
-        )
-    ).all()
+        rank_statement = _unfiltered_publication_rank(viewer_audience(principal))
+        rank_params: dict[str, str | list[str]] = {
+            _RANK_FALLBACK_KEYS: fallback_run_keys(principal)
+        }
+        if principal is not None:
+            rank_params[_RANK_VIEWER_ID] = principal.user_id
+        keys = (await session.execute(rank_statement, rank_params)).all()
     order_digest = hashlib.sha256(
         json.dumps(
             [str(dataset_id) for dataset_id, _ in keys], separators=(",", ":")
@@ -253,7 +305,7 @@ async def get_publication(
 
 
 def _scored_run_conditions(
-    principal: Principal | None,
+    principal: QueryViewer | None,
 ) -> tuple[sa.ColumnElement[bool], ...]:
     """Keep publication list and detail counts on the same eligibility policy."""
     return (
@@ -278,9 +330,14 @@ def _ranking_row_current() -> sa.ColumnElement[bool]:
     )
 
 
-def _ranking_viewer_keys(principal: Principal | None) -> sa.ColumnElement[list[str]]:
+def _ranking_viewer_keys(principal: QueryViewer | None) -> sa.ColumnElement[list[str]]:
     """The viewer's keys from the ranking statement's snapshot, as `viewer_run_keys`."""
-    fallback = text_array(fallback_run_keys(principal))
+    # SQLAlchemy types ARRAY by element, while this bind takes the whole list.
+    fallback = sa.bindparam(
+        _RANK_FALLBACK_KEYS,
+        type_=cast(sa.types.TypeEngine[list[str]], sa.ARRAY(sa.Text)),
+        required=True,
+    )
     if principal is None:
         return fallback
     stored = sa.select(User.permissions).where(User.user_id == principal.user_id)
@@ -288,7 +345,7 @@ def _ranking_viewer_keys(principal: Principal | None) -> sa.ColumnElement[list[s
 
 
 def _ranking_jobs(
-    principal: Principal | None, keys: sa.ColumnElement[list[str]]
+    principal: QueryViewer | None, keys: sa.ColumnElement[list[str]]
 ) -> sa.CTE:
     """Current stored eligibility, with live checks only for jobs awaiting a row."""
     from ge_api.services.run_list_rows import SHAPE
@@ -353,7 +410,7 @@ def _ranking_jobs(
     )
 
 
-def _publication_run_counts(principal: Principal | None) -> sa.CTE:
+def _publication_run_counts(principal: QueryViewer | None) -> sa.CTE:
     """Sum eligible jobs by ran task before the indexed family and membership joins."""
     from ge_api.services.run_list_rows import SHAPE
 
@@ -404,7 +461,7 @@ def _publication_run_counts(principal: Principal | None) -> sa.CTE:
 
 
 def _live_publication_run_counts(
-    principal: Principal | None, enabled: sa.ColumnElement[bool]
+    principal: QueryViewer | None, enabled: sa.ColumnElement[bool]
 ) -> sa.CTE:
     """Live catalog ranking for task facets or before the current build finishes."""
     jobs = (

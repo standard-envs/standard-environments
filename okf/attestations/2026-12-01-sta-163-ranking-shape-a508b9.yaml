@@ -1,0 +1,14 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/agent4"
+  at: "2026-12-01T21:39:29.767412Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared benchmark_grant, shared_task, visible_to, shared_group and shared_job against their access and sharing paragraphs. The predicate bodies are identical and the dependency diff broadens only their accepted SQL viewer type. Other sections were outside this check."
+  details: "Catalog ranking can pass an SQL-bound viewer through the existing benchmark share predicates."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-12-01T21:39:31.279180Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the REST reads passage on viewer_run_keys and fallback_run_keys with run_visibility.py. Reviewed job_visible_to and live_shared_runs for annotation-only changes. Other sections were outside this check."
+  details: "The rank statement binds fallback_run_keys at execution, using the same defaults as the run list."

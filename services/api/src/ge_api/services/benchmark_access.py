@@ -24,12 +24,13 @@ from ge_api.db.tables.custom_benchmarks import (
 )
 from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
 from ge_api.services.task_access import (
-    benchmark_grant as benchmark_grant,
-)
-from ge_api.services.task_access import (
+    QueryViewer,
     is_published,
     public_benchmark,
     visible_to,
+)
+from ge_api.services.task_access import (
+    benchmark_grant as benchmark_grant,
 )
 from ge_api.services.task_access import (
     shared_task as shared_task,
@@ -149,7 +150,7 @@ def unapproved_group(group: Any = RunGroup) -> sa.ColumnElement[bool]:
 
 
 def shared_group(
-    principal: Principal | None,
+    principal: QueryViewer | None,
     group: Any = RunGroup,
     *,
     benchmark_id: Any | None = None,
@@ -283,7 +284,7 @@ def _in_shared_run(shared: Any, job_id: Any) -> sa.ColumnElement[bool]:
 
 
 def shared_job(
-    principal: Principal | None,
+    principal: QueryViewer | None,
     job_id: Any,
     *,
     benchmark_id: Any | None = None,
