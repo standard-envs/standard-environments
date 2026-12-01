@@ -1,4 +1,4 @@
-"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
+"""Helpers for tests of campaigns on published custom benchmarks."""
 
 from __future__ import annotations
 

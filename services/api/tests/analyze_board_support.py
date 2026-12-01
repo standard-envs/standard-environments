@@ -1,4 +1,4 @@
-"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
+"""Helpers for tests of Analyze boards scored in a run's commit."""
 
 from datetime import timedelta
 from types import SimpleNamespace

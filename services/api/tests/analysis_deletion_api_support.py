@@ -1,4 +1,4 @@
-"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
+"""Helpers for tests of deleting analyses and the comparisons built on them."""
 
 from __future__ import annotations
 

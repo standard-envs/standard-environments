@@ -1,4 +1,4 @@
-"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
+"""Helpers for tests of boards held while a run is still going."""
 
 from analyze_board_support import THREE, _scored
 from custom_benchmark_rounds_api_support import (

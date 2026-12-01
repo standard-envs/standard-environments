@@ -1,4 +1,4 @@
-"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
+"""Helpers for tests of boards when a pause or cancel ends a run."""
 
 from analyze_board_marks_support import _trialless_job
 from test_run_ends import _slot

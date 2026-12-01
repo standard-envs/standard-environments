@@ -1,4 +1,4 @@
-"""Helpers other tests import, kept after STA-107 deleted this file's tests."""
+"""Helpers for tests of leaderboard groups."""
 
 from custom_benchmark_rounds_api_support import (
     OWNER,
