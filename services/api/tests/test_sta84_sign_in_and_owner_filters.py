@@ -141,11 +141,20 @@ class _Job:
     trials: tuple[_Trial, ...] = ()
 
 
-def _private(job: _Job) -> bool:
-    """Whether *job* carries owner-only evidence, on the run or its skill overlay."""
+def _overlay_owner_only(job: _Job) -> bool:
+    """Whether *job*'s skill overlay is owner-only."""
     overlay = job.harbor_job_config.get("skill_overlay")
-    return job.harbor_job_config.get("owner_only") is True or (
-        isinstance(overlay, dict) and overlay.get("owner_only") is True
+    return isinstance(overlay, dict) and overlay.get("owner_only") is True
+
+
+def _privacy_hides(job: _Job, sql: str) -> bool:
+    """Whether the compiled owner-only clauses, not a shared column name, hide *job*."""
+    if job.submitted_by == _CALLER.user_id and _CALLER.user_id in sql:
+        return False
+    run = "harbor_job_config ->> 'owner_only'" in sql
+    overlay = "harbor_job_config['skill_overlay']" in sql
+    return (job.harbor_job_config.get("owner_only") is True and run) or (
+        _overlay_owner_only(job) and overlay
     )
 
 
@@ -180,11 +189,7 @@ def _kept(job: _Job, sql: str) -> bool:
         on_lane = True
     if not on_lane or not any(_trial_kept(trial, sql) for trial in _trials(job)):
         return False
-    return not (
-        _private(job)
-        and "harbor_job_config" in sql
-        and (job.submitted_by != _CALLER.user_id or _CALLER.user_id not in sql)
-    )
+    return not _privacy_hides(job, sql)
 
 
 def _job_named(sql: str, rows: list[_Job]) -> _Job:
@@ -233,6 +238,11 @@ async def test_source_job_replays_the_job_the_caller_may_see(monkeypatch) -> Non
     monkeypatch.setattr(
         "ge_api.services.round_completion.execution_snapshot",
         lambda _job: None,
+    )
+    # The caller holds this overlay, so the privacy clause is what skips it.
+    monkeypatch.setattr(
+        "ge_api.services.round_completion.own_overlay_like",
+        _async_return(True),
     )
     session = _session_for_jobs(
         [
