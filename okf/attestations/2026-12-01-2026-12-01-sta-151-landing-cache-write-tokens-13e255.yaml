@@ -1,0 +1,56 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "deepseek/sta-151-landing-cache-write-tokens"
+  at: "2026-12-01T09:13:38.370990Z"
+  kind: reread
+  status: pass
+  method: "Read the See more paragraphs against landing/src/lib/public-benchmark/analysis-more.ts and about.ts and the landing test helpers; the four removed metrics are gone from Ranked and By task, and the rest of the note was not re-read."
+  details: "Records that the landing's Ranked and By task now offer the app's remaining five measures."
+- note: "okf/runbooks/main-vm.md"
+  by: "deepseek/sta-151-landing-cache-write-tokens"
+  at: "2026-12-01T09:13:40.584705Z"
+  kind: reread
+  status: pass
+  method: "Read the landing paragraph's benchmark sentence against landing/src/lib/public-benchmark/analysis-more.ts and about.ts and the landing test suite; the rest of the runbook was not re-read."
+  details: "Records the See more measure list matching the app after STA-110."
+- note: "okf/architectures/analyze-board.md"
+  by: "deepseek/sta-151-landing-cache-write-tokens"
+  at: "2026-12-01T09:13:42.520219Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for landing, See more, Ranked and token-measure references; this note describes the app board, whose cards STA-110 already removed, and this landing-only edit changes none of it. The rest was not read."
+  details: "Named only through its dependency on custom-benchmarks.md."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "deepseek/sta-151-landing-cache-write-tokens"
+  at: "2026-12-01T09:13:44.477238Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for landing, See more and Ranked references; this note's builder text is unchanged by the landing measure list. The rest was not read."
+  details: "Named only through its dependency on custom-benchmarks.md."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "deepseek/sta-151-landing-cache-write-tokens"
+  at: "2026-12-01T09:13:46.450438Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for landing, See more and Ranked references; none of this note's benchmark-hardening statements change. The rest was not read."
+  details: "Named only through its dependency on custom-benchmarks.md."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "deepseek/sta-151-landing-cache-write-tokens"
+  at: "2026-12-01T11:14:43.038975Z"
+  kind: reread
+  status: pass
+  method: "Read the See more sentence after removing the ticket-history parenthetical against analysis-more.ts; the current five-measure behavior is unchanged. The rest was not re-read."
+  details: "Removes STA-110/STA-151 history from the note text."
+- note: "okf/runbooks/main-vm.md"
+  by: "deepseek/sta-151-landing-cache-write-tokens"
+  at: "2026-12-01T11:14:44.788400Z"
+  kind: reread
+  status: pass
+  method: "Read the landing benchmark sentence after removing the ticket-history parenthetical against analysis-more.ts; the current five-measure behavior is unchanged. The rest was not re-read."
+  details: "Removes STA-110/date history from the runbook text."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "deepseek/sta-151-landing-cache-write-tokens"
+  at: "2026-12-01T12:44:51.609171Z"
+  kind: reread
+  status: pass
+  method: "Read the merged See more paragraph against the rebased analysis-more.ts; the four metrics are not offered in Ranked or By task, so #3112's why-only sentence is superseded and removed. The rest was not re-read."
+  details: "Keeps the merged note consistent with the five-measure switches."

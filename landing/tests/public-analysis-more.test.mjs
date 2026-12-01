@@ -49,7 +49,7 @@ test("the opened tiles carry no caption or note: only each title, the switch and
     /** The titles and buttons *node* shows. */ node => [...node.querySelectorAll("h3, button:not(.aboutButton)")].map(/** *each*'s text. */ each => (each.matches("h3") ? each.firstChild : each).textContent));
   assert.deepEqual(words, [
     ["Per round", "Cost", "Total tokens", "Input tokens", "Cached tokens", "Output tokens", "Reasoning tokens"],
-    ["Ranked", "Input tokens", "Output tokens", "Cached tokens", "Reasoning tokens", "Cache write tokens", "Uncached input tokens", "Thinking share", "Cache hit rate", "Cost"],
+    ["Ranked", "Input tokens", "Output tokens", "Cached tokens", "Reasoning tokens", "Cost"],
     ["Wall time per trial"], ["Score per $100"], [BY_TASK, ...RANKED_KEYS.map(/** The button. */ ([name]) => name)],
   ]);
   for (const node of host.querySelectorAll(".moreTile p, .moreTile figcaption")) assert.ok(node.closest(".srOnly"), node.textContent);
@@ -835,8 +835,7 @@ function appAbout(key) {
 
 test("each (i)'s text is the app card's for its key, word for word as a model board words it", async () => {
   const { ABOUT } = await import("../src/lib/public-benchmark/about.ts");
-  const keys = ["reward", "round_total", "wall_seconds", "input_tokens", "output_tokens", "cached_tokens", "reasoning_tokens",
-    "cache_write_tokens", "uncached_input_tokens", "thinking_share", "cache_hit_rate", "cost_usd"];
+  const keys = ["reward", "round_total", "wall_seconds", "input_tokens", "output_tokens", "cached_tokens", "reasoning_tokens", "cost_usd"];
   assert.deepEqual(Object.keys(ABOUT).sort(), [...keys, "score_per_100"].sort());
   for (const key of keys) assert.deepEqual(ABOUT[key], appAbout(key), key);
   assert.match(ABOUT.round_total.what, /summed over the tasks a model group covered/);
@@ -853,8 +852,8 @@ test("each tile's title carries an (i) that opens on focus or hover and closes o
   assert.deepEqual(aboutText(section(root).querySelector("h2")), ["What it is", ABOUT.reward.what, "Why it matters", ABOUT.reward.why]);
   assert.deepEqual(of("Per round"), ["What it is", ABOUT.round_total.what, "Why it matters", ABOUT.round_total.why]);
   assert.deepEqual(of("Ranked"), ["What it is", ABOUT.input_tokens.what, "Why it matters", ABOUT.input_tokens.why]);
-  measure(root, "Cache hit rate", "Ranked").click();
-  assert.deepEqual(of("Ranked"), ["What it is", ABOUT.cache_hit_rate.what]);
+  measure(root, "Cost", "Ranked").click();
+  assert.deepEqual(of("Ranked"), ["What it is", ABOUT.cost_usd.what, "Why it matters", ABOUT.cost_usd.why]);
   assert.deepEqual(of("Wall time per trial")[1], ABOUT.wall_seconds.what);
   assert.deepEqual(of("Score per $100"), ["What it is", ABOUT.score_per_100.what]);
   const info = tile(root, "Per round").querySelector(".aboutButton");
