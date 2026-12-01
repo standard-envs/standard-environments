@@ -48,3 +48,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched all six notes for skill_overlay, RunGroupRead, run_group_summaries, DETAIL_FIELDS, CALCULATION_VERSION, can_read_run_group, and image's skills. Hits in task-qa.md:479 (MCP tool source=skill_overlay) and worker-loop.md:398,472 (runner materialisation and summary consumer queue) do not describe RunGroupRead.skill_overlay visibility or summary field layout; the other four notes had zero body matches. The remaining text was not read."
+- note: "okf/architectures/run-submission.md"
+  by: "gemini/sta-78-hide-run-group-skill-overlay"
+  at: "2026-12-01T05:22:30.188531Z"
+  kind: reread
+  status: pass
+  method: "Re-read Stored run group rows, Skill overlays, and Run group lists sections against run_groups.py (group_viewer_owns, group_skill_overlay, _run_group_reads, _calculated_reads), run_group_summaries.py (DETAIL_FIELDS, CALCULATION_VERSION, refresh_group, _reads, _viewer_read), and run-groups-table.tsx after review fixes; test_run_group_skill_overlay_visibility.py (13 passed) and run-groups-table.test.tsx (99 passed) pass. The remaining sections were not re-read."
+  details: "Clarifies expansion-only prompts label on Zero-listed rows and the CALCULATION_VERSION 7 refill window for pre-v7 Zero summary rows."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "gemini/sta-78-hide-run-group-skill-overlay"
+  at: "2026-12-01T05:22:30.188531Z"
+  kind: reread
+  status: pass
+  method: "Re-read Stored run group rows, Skill overlays, and Run group lists sections against run_groups.py (group_viewer_owns, group_skill_overlay, _run_group_reads, _calculated_reads), run_group_summaries.py (DETAIL_FIELDS, CALCULATION_VERSION, refresh_group, _reads, _viewer_read), and run-groups-table.tsx after review fixes; test_run_group_skill_overlay_visibility.py (13 passed) and run-groups-table.test.tsx (99 passed) pass. The remaining sections were not re-read."
+  details: "Clarifies expansion-only prompts label on Zero-listed rows and the CALCULATION_VERSION 7 refill window for pre-v7 Zero summary rows."

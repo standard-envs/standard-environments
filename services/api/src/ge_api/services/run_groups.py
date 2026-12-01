@@ -2085,19 +2085,29 @@ async def fail_fast_queued_run_group_siblings(
 async def group_skill_overlay(
     session: AsyncSession, group_id: UUID
 ) -> RunSkillOverlayRead | None:
-    """The frozen skill overlay of one group's initial child job, if any."""
-    config = await session.scalar(
-        sa.select(JobSubmission.harbor_job_config)
+    """The frozen skill overlay of one group's lowest-ordinal target, if any."""
+    initial_job = (
+        sa.select(
+            RunGroupAttemptSlot.target_ordinal,
+            sa.func.min(sa.cast(RunGroupAttemptInitialJob.job_id, sa.Text))
+            .cast(sa.Uuid)
+            .label("job_id"),
+        )
         .join(
             RunGroupAttemptInitialJob,
-            RunGroupAttemptInitialJob.job_id == JobSubmission.job_id,
-        )
-        .join(
-            RunGroupAttemptSlot,
-            RunGroupAttemptSlot.slot_id == RunGroupAttemptInitialJob.slot_id,
+            RunGroupAttemptInitialJob.slot_id == RunGroupAttemptSlot.slot_id,
         )
         .where(RunGroupAttemptSlot.group_id == group_id)
-        .order_by(RunGroupAttemptSlot.target_ordinal, RunGroupAttemptInitialJob.job_id)
+        .group_by(RunGroupAttemptSlot.target_ordinal)
+        .subquery()
+    )
+    config = await session.scalar(
+        sa.select(JobSubmission.harbor_job_config)
+        .select_from(RunGroupTarget)
+        .outerjoin(initial_job, initial_job.c.target_ordinal == RunGroupTarget.ordinal)
+        .outerjoin(JobSubmission, JobSubmission.job_id == initial_job.c.job_id)
+        .where(RunGroupTarget.group_id == group_id)
+        .order_by(RunGroupTarget.ordinal)
         .limit(1)
     )
     return skill_overlay_read(config or {})

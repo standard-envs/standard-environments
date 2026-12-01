@@ -646,6 +646,50 @@ it("does not guess image's skills when a comparison overlay is withheld or un-sy
   expect(screen.queryByText("prompts: image's skills")).toBeNull();
 });
 
+it("shows an owner's Zero-listed prompts label once expanded detail loads", async () => {
+  const overlay = {
+    overlay_id: "8e37a62f-4dc0-4ad3-99b4-76f0f3e24110",
+    label: "tighter security prompt",
+    folders: ["review-security"],
+    manifest_digest: `sha256:${"d".repeat(64)}`,
+  };
+  const summary: Record<string, unknown> = { ...groupWire({ stockout: null }) };
+  delete summary.children;
+  delete summary.harbor_aggregates;
+  delete summary.skill_overlay;
+  replica.rows = [
+    { groupId: GROUP_ID, summary: { ...summary, has_nonterminal_child: false, has_analyzable_slots: false } },
+  ];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL) =>
+      String(input) === apiUrl(`/run-groups/${GROUP_ID}`)
+        ? Promise.resolve(
+            new Response(JSON.stringify(groupWire({ skill_overlay: overlay })), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+          )
+        : Promise.resolve(
+            new Response(JSON.stringify({ items: [], total: 0, limit: 50, offset: 0 }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+          ),
+    ),
+  );
+  renderTable();
+
+  expect(await screen.findByText(GROUP_ID.slice(0, 8))).toBeInTheDocument();
+  expect(screen.queryByText("prompts: tighter security prompt")).toBeNull();
+
+  const details = screen.getByText(GROUP_ID.slice(0, 8)).closest("details")!;
+  details.open = true;
+  fireEvent(details, new Event("toggle"));
+
+  expect(await screen.findByText("prompts: tighter security prompt")).toBeInTheDocument();
+});
+
 it("presents graded cohort counts with the exact visible comparison inputs", async () => {
   const taskSetDigest = `sha256:${"b".repeat(64)}`;
   const fingerprintDigest = `sha256:${"c".repeat(64)}`;

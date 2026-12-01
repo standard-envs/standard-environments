@@ -4568,9 +4568,13 @@ or an admin when the run or group is not `owner_only`), on every lane (`docker`,
 `gke`, `gcpbatch`), and return `null` to share recipients and other readers on
 `GET /run-groups` and `GET /run-groups/{id}`; `run_group_summaries.summary` omits
 `skill_overlay` (kept in `detail`, unpublished to Zero; `CALCULATION_VERSION` 7).
-The run groups table and the completed-runs table print "prompts: <label>" when
-visible, and the run groups table prints "prompts: image's skills" for a comparison
-sibling only when the viewer owns the group and REST or expanded detail confirmed
+REST stops serving pre-v7 rows immediately via `SHAPE` mismatch, while Zero stops
+syncing `skill_overlay` from pre-v7 `summary` rows once worker start's
+`ask_for_stale_rows` and `drain_asks` pass refills them. The run groups table and
+the completed-runs table print "prompts: <label>" when visible (for Zero-listed
+groups, once the owner expands the row and `GET /run-groups/{id}` loads `detail`),
+and the run groups table prints "prompts: image's skills" for a comparison sibling
+only when the viewer owns the group and REST or expanded detail confirmed
 `skill_overlay` is null.
 
 ## Compaction switch (2026-10-06)

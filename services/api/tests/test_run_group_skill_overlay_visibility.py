@@ -317,6 +317,44 @@ async def test_list_run_groups_missing_summary_fallback_gates_skill_overlay(
     )
     assert share_items[0].skill_overlay is None
 
+    admin_session = _calc_session(group.group_id, OVERLAY_RECORD)
+    admin_session.execute = AsyncMock(
+        side_effect=[
+            _Result([(group, None, NOW, False, 1)]),
+            *admin_session.execute.side_effect,
+        ]
+    )
+    admin_items, _ = await summaries.list_run_groups(
+        admin_session,
+        Principal(user_id=ADMIN_ID, role=Role.ADMIN),
+        dataset_id=None,
+        custom_benchmark_id=group.custom_benchmark_id,
+        limit=50,
+        offset=0,
+    )
+    assert admin_items[0].skill_overlay == RunSkillOverlayRead.model_validate(
+        OVERLAY_RECORD
+    )
+    assert admin_items[0].trial_data_visible is False
+
+    private_group = _group(owner_only=True)
+    private_admin_session = _calc_session(private_group.group_id, OVERLAY_RECORD)
+    private_admin_session.execute = AsyncMock(
+        side_effect=[
+            _Result([(private_group, None, NOW, False, 1)]),
+            *private_admin_session.execute.side_effect,
+        ]
+    )
+    private_admin_items, _ = await summaries.list_run_groups(
+        private_admin_session,
+        Principal(user_id=ADMIN_ID, role=Role.ADMIN),
+        dataset_id=None,
+        custom_benchmark_id=private_group.custom_benchmark_id,
+        limit=50,
+        offset=0,
+    )
+    assert private_admin_items[0].skill_overlay is None
+
 
 async def _sample_read(group: SimpleNamespace) -> RunGroupRead:
     """Construct a valid `RunGroupRead` carrying `OVERLAY_RECORD` for summary tests."""
