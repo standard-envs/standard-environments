@@ -9,6 +9,10 @@ import {
 import { fetchTrialFileDownload, fetchTrialFiles } from "@/data/trial-stream";
 import { cn } from "@/lib/utils";
 
+//: Review findings (2026-12-01, STA-67): unbounded fan-out over task-controlled
+//: steps; four bounds concurrency without serializing thousands of listings.
+const STEP_LISTING_BATCH = 4;
+
 /**
  * One failed run's trace: the task and stage it failed at, what that failure
  * means, the stored failure text, and the verifier log the run kept.
@@ -85,10 +89,10 @@ export function FailureTrace({
                 const withStdout: string[] = [];
                 // Batches of four bound both request fan-out and latency; stop
                 // after two stdout logs, since neither can be attributed alone.
-                for (let start = 0; start < steps.directories.length; start += 4) {
+                for (let start = 0; start < steps.directories.length; start += STEP_LISTING_BATCH) {
                   const stepListings = await Promise.all(
                     steps.directories
-                      .slice(start, start + 4)
+                      .slice(start, start + STEP_LISTING_BATCH)
                       .map(async (step) => ({
                         listing: await fetchTrialFiles(trialId, step),
                       })),
