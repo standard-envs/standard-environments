@@ -207,9 +207,10 @@ same payload through the campaign's stored key.
 Standings show Building until the first result arrives, then rank the live tiles with
 `campaignStanding`. An empty comparison in a connected Zero view updates when the snapshot
 replicates. When Zero disconnects during Building, REST reads the stored snapshot.
-A revoked campaign, tile, or comparison read hides the board until a fresh REST read
-authorizes the campaign. Standings then come from a fresh comparison read while the
-revocation marker remains. A refusal leaves the previous standings hidden.
+On every lane, a revoked campaign, tile, or comparison read hides the board until a
+fresh REST read authorizes the campaign, even if Zero has already supplied a new row.
+Standings then come from a fresh comparison read while the revocation marker remains.
+A refusal leaves the previous standings hidden.
 Refresh is available while REST shows Building and when a completed campaign's REST
 comparison shows a saved snapshot or an error. Those two completed states show the
 button by itself.

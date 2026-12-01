@@ -19,6 +19,8 @@ export const campaignKeys = {
   list: (userId: string, offset: number) => ["campaigns", userId, "list", offset] as const,
   /** One campaign and every read under it. */
   detail: (userId: string, campaignId: string) => ["campaigns", userId, campaignId] as const,
+  /** Fresh detail reads started by a replica revocation. */
+  authorization: (userId: string, campaignId: string) => [...campaignKeys.detail(userId, campaignId), "reauthorize"] as const,
   /** A campaign's stored tiles. */
   tasks: (userId: string, campaignId: string) => ["campaigns", userId, campaignId, "tasks"] as const,
   /** The run groups a campaign's ladder ranks against. */
@@ -37,7 +39,7 @@ export function useCampaigns(userId: string, offset: number) {
 export function useCampaign(userId: string, campaignId: string, revokedAt?: number) {
   const detail = campaignKeys.detail(userId, campaignId);
   return useQuery({
-    queryKey: revokedAt === undefined ? detail : [...detail, "reauthorize", revokedAt],
+    queryKey: revokedAt === undefined ? detail : [...campaignKeys.authorization(userId, campaignId), revokedAt],
     queryFn: ({ signal }) => fetchCampaign(campaignId, signal),
   });
 }

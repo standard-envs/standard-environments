@@ -40,3 +40,10 @@
   status: pass
   method: "Checked the completed-board display and retry behavior against the guide and the browser and mocked regressions."
   details: "Document where Refresh appears and the completed states that display only the button."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-175-campaign-comparison-followup"
+  at: "2026-12-01T21:54:17.281609Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign revocation and Refresh notes against the retained authorization scope and completed-board regressions."
+  details: "Name every lane, describe the fresh REST gate after replica rows return, and preserve the button-only error view."

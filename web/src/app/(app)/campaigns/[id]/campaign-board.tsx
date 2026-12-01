@@ -150,11 +150,30 @@ export function CampaignBoard({
   const liveTiles = useZeroCampaignTasks(campaignId, true);
   const liveComparison = useZeroCampaignComparison(campaignId, true);
   const live = Array.isArray(liveTiles);
-  const revoked = Math.max(revokedAt(liveCampaign) ?? 0, revokedAt(liveTiles) ?? 0, revokedAt(liveComparison) ?? 0) || undefined;
+  const observedRevocation = Math.max(revokedAt(liveCampaign) ?? 0, revokedAt(liveTiles) ?? 0, revokedAt(liveComparison) ?? 0) || undefined;
+  const [authorization, setAuthorization] = useState({ userId: identity.userId, campaignId, revokedAt: observedRevocation });
+  const sameBoard = authorization.userId === identity.userId && authorization.campaignId === campaignId;
+  const priorRevocation = sameBoard ? authorization.revokedAt : undefined;
+  // A replica row can return before REST reauthorizes the viewer's fields.
+  const revoked = Math.max(priorRevocation ?? 0, observedRevocation ?? 0) || undefined;
+  if (!sameBoard || authorization.revokedAt !== revoked) {
+    setAuthorization({ userId: identity.userId, campaignId, revokedAt: revoked });
+  }
   // A new key starts a fresh authorized read even when the old key has a request in flight.
   const stored = useCampaign(identity.userId, campaignId, revoked);
   const { refetch: reread } = stored;
   const reauthorizing = revoked !== undefined && stored.data === undefined;
+  useEffect(() => {
+    if (revoked === undefined) return;
+    // Drop pre-revocation entries so reopening the board cannot reuse them.
+    queryClient.removeQueries({ queryKey: campaignKeys.detail(identity.userId, campaignId), exact: true });
+    for (const queryKey of [campaignKeys.authorization(identity.userId, campaignId), campaignKeys.comparison(identity.userId, campaignId)]) {
+      queryClient.removeQueries({
+        queryKey,
+        predicate: /** Keep data fetched under the current revocation marker. */ query => query.queryKey.at(-1) !== revoked,
+      });
+    }
+  }, [queryClient, identity.userId, campaignId, revoked]);
   // Review finding shown invalid: stored tiles carry no notice while a connected replica warms
   // up, since that view is moments old and the notice would flash on every load. A join claims
   // at most the count the form showed, and a claim skips taken tasks.
@@ -168,7 +187,7 @@ export function CampaignBoard({
   }, [liveStatus, storedStatus, reread]);
   const pendingWhileOffline = Array.isArray(liveComparison) && isPendingComparisonPayload(liveComparison[0]?.payload) && !connected;
   const paused = !replica || pendingWhileOffline || (liveTiles !== undefined && liveTiles !== ZERO_PENDING && !live);
-  const comparisonUsesRest = revoked !== undefined || liveComparison === undefined || pendingWhileOffline;
+  const comparisonUsesRest = observedRevocation !== undefined || liveComparison === undefined || pendingWhileOffline;
   const comparison = useCampaignComparison(
     identity.userId, campaignId, liveStatus ?? storedStatus, comparisonUsesRest && !reauthorizing && !stored.error, revoked,
   );
@@ -205,7 +224,7 @@ export function CampaignBoard({
   const { status, taskTotal, viewerCanEnd, viewerRef } = campaign;
   const filling = status === "filling";
   const isLive = filling || status === "open";
-  const showPauseNotice = (paused && isLive) || (comparisonUsesRest && comparisonData === null);
+  const showPauseNotice = (paused && isLive) || (comparisonUsesRest && comparisonData === null && !comparison.isError);
   const finishedComparisonCanRefresh = status === "complete" && comparisonUsesRest &&
     (comparisonData !== undefined || comparison.isError);
   // A join's own claims move the automatic range, so a running join keeps the one it started on.

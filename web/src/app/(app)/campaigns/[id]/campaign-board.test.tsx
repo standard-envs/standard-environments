@@ -785,6 +785,28 @@ describe("the finish", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  /** An error after Building keeps the button and drops the finished board's pause notice. */
+  it("shows only Refresh after a completed comparison's Building read fails", async () => {
+    zero.tiles = [finished(0, 1)];
+    vi.spyOn(campaignsApi, "fetchCampaign").mockResolvedValue(campaign({ status: "complete", publishedAt: 5 }));
+    vi.spyOn(campaignsApi, "fetchCampaignComparison")
+      .mockResolvedValueOnce(null)
+      .mockRejectedValueOnce(new Error("comparison unavailable"));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("Building")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("comparison unavailable");
+    expect(screen.queryByText(/Live updates are paused/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled();
+  });
+
   /** A refusal hides standings previously read under the same revocation marker. */
   it("drops previously authorized standings when their refresh is refused", async () => {
     zero.comparison = { zeroReadRevokedAt: Date.now() };
@@ -1525,6 +1547,41 @@ describe("joining", () => {
 });
 
 describe("losing access", () => {
+  /** A new replica row cannot let an old REST result authorize the suspended board. */
+  it("keeps old viewer fields and standings hidden when the revocation marker clears", async () => {
+    const { rerender, client } = renderBoard(campaign({ viewerCanEnd: true }), [finished(0, 1)], [run("previous", 1, 0.5)]);
+    expect(await screen.findByRole("button", { name: "End campaign" })).toBeInTheDocument();
+    expect(await screen.findByText("openai/previous")).toBeInTheDocument();
+
+    const authorization = deferred<Campaign>();
+    vi.mocked(campaignsApi.fetchCampaign).mockReturnValueOnce(authorization.promise);
+    vi.mocked(campaignsApi.fetchCampaignComparison).mockResolvedValue({
+      rows: [run("fresh", 1, 0.7)], outsideTrials: 0,
+    });
+    /** Rerender the board on the same query client. */
+    function updateReplica() {
+      rerender(
+        <QueryClientProvider client={client}>
+          <CampaignBoard campaignId={ID} duplicateOf={null} />
+        </QueryClientProvider>,
+      );
+    }
+    zero.campaign = { zeroReadRevokedAt: Date.now() };
+    updateReplica();
+    await waitFor(() => expect(campaignsApi.fetchCampaign).toHaveBeenCalledTimes(2));
+
+    zero.campaign = { status: "open" };
+    updateReplica();
+    expect(screen.queryByRole("button", { name: "End campaign" })).toBeNull();
+    expect(screen.queryByText("openai/previous")).toBeNull();
+    expect(campaignsApi.fetchCampaign).toHaveBeenCalledTimes(2);
+    expect(campaignsApi.fetchCampaignComparison).toHaveBeenCalledTimes(1);
+
+    authorization.resolve(campaign({ viewerCanEnd: false }));
+    expect(await screen.findByText("openai/fresh")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "End campaign" })).toBeNull();
+  });
+
   /** A comparison-only revocation hides the old rankings until both fresh REST reads finish. */
   it("reauthorizes and reloads standings when only the comparison is revoked", async () => {
     zero.campaign = campaign();
