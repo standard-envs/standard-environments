@@ -21,6 +21,7 @@ from ge_api.services import dataset_leaderboard as live_service
 from ge_core.ports.identity import Principal, Role
 
 BUILT_AT = datetime(2026, 12, 1, 2, 0, tzinfo=UTC)
+REBUILT_AT = datetime(2026, 12, 1, 2, 5, tzinfo=UTC)
 COMPLETED_AT = datetime(2026, 12, 1, 1, 30, tzinfo=UTC)
 DIGEST_A = f"sha256:{'a' * 64}"
 DIGEST_B = f"sha256:{'b' * 64}"
@@ -107,6 +108,67 @@ def _header(
     )
 
 
+_ROW_FIELDS = (
+    "config_digest",
+    "round_pool",
+    "round_number",
+    "score",
+    "completed_at",
+    "covered_tasks",
+    "payload",
+)
+
+
+def _row_fields(row: StoredDatasetRoundRow | None, prefix: str = "") -> dict[str, Any]:
+    """Project stored-round columns with *prefix* (or Nones when *row* is absent)."""
+    return {
+        f"{prefix}{field}": (getattr(row, field) if row is not None else None)
+        for field in _ROW_FIELDS
+    }
+
+
+def _snapshot_rows(
+    *,
+    stored_at: datetime | None = BUILT_AT,
+    task_count: int | None = 4,
+    total: int | None = None,
+    progress_total: int | None = None,
+    ranked: list[tuple[StoredDatasetRoundRow, UUID | None, UUID | None]] | None = None,
+    nearest: StoredDatasetRoundRow | None = None,
+    nearest_position: int | None = None,
+    missing_tasks: list[dict[str, Any]] | None = None,
+    missing_total: int | None = None,
+) -> Any:
+    """Build the single-statement mappings result for `stored_dataset_leaderboard`."""
+    entries = ranked or []
+    resolved_missing = (
+        missing_total
+        if missing_total is not None
+        else (max(0, (task_count or 0) - nearest.covered_tasks) if nearest else 0)
+    )
+    base: dict[str, Any] = {
+        "stored_at": stored_at,
+        "task_count": task_count,
+        "total": total if total is not None else len(entries),
+        "progress_total": (
+            progress_total if progress_total is not None else (1 if nearest else 0)
+        ),
+        **_row_fields(nearest, "progress_"),
+        "nearest_position": (
+            nearest_position
+            if nearest_position is not None
+            else (0 if nearest else None)
+        ),
+        "progress_missing_tasks": (missing_tasks or []) if nearest else None,
+        "progress_missing_total": resolved_missing if nearest else 0,
+    }
+    rows = [
+        {**base, **_row_fields(row), "round_id": rid, "latest_analysis_id": aid}
+        for row, rid, aid in entries
+    ] or [{**base, **_row_fields(None), "round_id": None, "latest_analysis_id": None}]
+    return _result(rows, mappings=True)
+
+
 def _result(rows: list[Any], *, mappings: bool = False) -> Any:
     """Wrap scripted rows in a SQLAlchemy-like Result double."""
     res = MagicMock()
@@ -115,25 +177,22 @@ def _result(rows: list[Any], *, mappings: bool = False) -> Any:
     else:
         res.all.return_value = rows
         res.tuples.return_value.all.return_value = rows
-        res.first.return_value = rows[0] if rows else None
     return res
 
 
 class _ScriptedSession:
-    """Minimal AsyncSession double answering get, scalar, scalars, and execute."""
+    """Minimal AsyncSession double answering get, scalars, and execute."""
 
     def __init__(
         self,
         *,
         header: StoredDatasetRounds | None,
         scalars: list[list[Any]] | None = None,
-        scalar: list[Any] | None = None,
         executed: list[Any] | None = None,
     ) -> None:
         """Initialize scripted query answers and statement recording."""
         self._header = header
         self._scalars = list(scalars or [])
-        self._scalar = list(scalar or [])
         self._executed = list(executed or [])
         self.executed_statements: list[Any] = []
         self.writes = 0
@@ -141,10 +200,6 @@ class _ScriptedSession:
     async def get(self, model: Any, key: Any, **kwargs: Any) -> Any:
         """Return the scripted header when `StoredDatasetRounds` is fetched."""
         return self._header if model is StoredDatasetRounds else None
-
-    async def scalar(self, statement: Any) -> Any:
-        """Return the next scripted scalar answer."""
-        return self._scalar.pop(0)
 
     async def scalars(self, statement: Any) -> Any:
         """Return the next scripted scalars answer."""
@@ -159,6 +214,25 @@ class _ScriptedSession:
         ):
             self.writes += 1
         return self._executed.pop(0)
+
+
+async def _read(
+    session: _ScriptedSession, dataset_id: UUID, **kwargs: Any
+) -> live_service.DatasetLeaderboard:
+    """Invoke `stored_dataset_leaderboard` with standard paging defaults."""
+    defaults: dict[str, Any] = {
+        "limit": 20,
+        "offset": 0,
+        "incomplete_offset": 0,
+        "missing_limit": 20,
+        "missing_offset": 0,
+    }
+    defaults.update(kwargs)
+    return await stored_dataset_rounds.stored_dataset_leaderboard(
+        session,  # type: ignore[arg-type]
+        dataset_id,
+        **defaults,
+    )
 
 
 def _wire_stored_read(
@@ -228,11 +302,12 @@ async def test_routes_never_call_live_dataset_leaderboard_for_built_or_unbuilt(
         session=_ScriptedSession(
             header=header,
             scalars=[header.task_ids],
-            scalar=[1, 1],
             executed=[
-                _result([(complete_row, round_id, analysis_id)]),
-                _result([(incomplete_row, 4)]),
-                _result([task_gap], mappings=True),
+                _snapshot_rows(
+                    ranked=[(complete_row, round_id, analysis_id)],
+                    nearest=incomplete_row,
+                    missing_tasks=[task_gap],
+                )
             ],
         ),  # type: ignore[arg-type]
         settings=SETTINGS,
@@ -250,8 +325,7 @@ async def test_routes_never_call_live_dataset_leaderboard_for_built_or_unbuilt(
         session=_ScriptedSession(
             header=header,
             scalars=[header.task_ids],
-            scalar=[1],
-            executed=[_result([(complete_row, round_id, analysis_id)])],
+            executed=[_snapshot_rows(ranked=[(complete_row, round_id, analysis_id)])],
         ),  # type: ignore[arg-type]
         settings=SETTINGS,
         dataset_id=dataset_id,
@@ -292,31 +366,21 @@ async def test_definition_mark_answers_building_and_held_score_sets_updating(
     header = _header(dataset_id)
     _wire_stored_read(monkeypatch, marks={header.board_id: ("d1", "definition")})
 
-    rebuilding = await stored_dataset_rounds.stored_dataset_leaderboard(
-        _ScriptedSession(header=header),  # type: ignore[arg-type]
-        dataset_id,
-        limit=20,
-        offset=0,
-        incomplete_offset=0,
-        missing_limit=20,
-        missing_offset=0,
-    )
+    rebuilding = await _read(_ScriptedSession(header=header), dataset_id)
     assert rebuilding.building is True and rebuilding.rows == []
 
     _wire_stored_read(monkeypatch, marks={header.board_id: ("s1", "score")})
-    updating = await stored_dataset_rounds.stored_dataset_leaderboard(
+    updating = await _read(
         _ScriptedSession(
             header=header,
             scalars=[header.task_ids],
-            scalar=[1],
-            executed=[_result([(_stored_row(dataset_id, score=0.9), None, None)])],
-        ),  # type: ignore[arg-type]
+            executed=[
+                _snapshot_rows(
+                    ranked=[(_stored_row(dataset_id, score=0.9), None, None)]
+                )
+            ],
+        ),
         dataset_id,
-        limit=20,
-        offset=0,
-        incomplete_offset=0,
-        missing_limit=20,
-        missing_offset=0,
         section="completed",
     )
     assert (updating.building, updating.scores_updating, len(updating.rows)) == (
@@ -358,11 +422,12 @@ async def test_every_reader_gets_identical_stored_board(
                 session=_ScriptedSession(
                     header=header,
                     scalars=[header.task_ids],
-                    scalar=[1, 1],
                     executed=[
-                        _result([(complete_row, None, None)]),
-                        _result([(incomplete_row, 4)]),
-                        _result(gaps, mappings=True),
+                        _snapshot_rows(
+                            ranked=[(complete_row, None, None)],
+                            nearest=incomplete_row,
+                            missing_tasks=gaps,
+                        )
                     ],
                 ),  # type: ignore[arg-type]
                 settings=SETTINGS,
@@ -396,26 +461,25 @@ async def test_held_round_resolves_against_stored_rows_without_scoring(
     assert published_digest != DIGEST_RAW
     _wire_stored_read(monkeypatch)
 
-    board = await stored_dataset_rounds.stored_dataset_leaderboard(
+    board = await _read(
         _ScriptedSession(
             header=header,
             scalars=[header.task_ids],
-            scalar=[2],
             executed=[
                 _result([(DIGEST_RAW, cfg)]),
-                _result([(held_row, 1, 4)]),
-                _result(
-                    [{"task_id": uuid4(), "name": "t1", "task_version": 1}],
-                    mappings=True,
+                _snapshot_rows(
+                    total=0,
+                    progress_total=2,
+                    nearest=held_row,
+                    nearest_position=1,
+                    missing_tasks=[
+                        {"task_id": uuid4(), "name": "t1", "task_version": 1}
+                    ],
                 ),
             ],
-        ),  # type: ignore[arg-type]
+        ),
         dataset_id,
-        limit=20,
-        offset=0,
-        incomplete_offset=0,
         missing_limit=1,
-        missing_offset=0,
         section="progress",
         held_round=DatasetRoundKey(
             config_digest=published_digest, round_pool="community", round_number=1
@@ -504,42 +568,41 @@ async def test_empty_built_dataset_and_unpublished_dataset(
     assert exc.value.status_code == 404
 
 
-async def test_missing_header_data_mark_public_gaps_held_fallback_and_torn_count(
+async def test_missing_header_data_mark_single_snapshot_and_public_gap_paging(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Cover absent header, DATA mark, public gap filter, held fallback, and torn
-    header task_count during a concurrent publish rebuild."""
+    """Cover absent header, DATA mark, single-statement snapshot consistency for
+    completed/progress counts, and SQL-filtered public missing-task paging."""
     dataset_id = uuid4()
     absent_session = _ScriptedSession(header=None)
-    absent = await stored_dataset_rounds.stored_dataset_leaderboard(
-        absent_session,  # type: ignore[arg-type]
-        dataset_id,
-        limit=20,
-        offset=0,
-        incomplete_offset=0,
-        missing_limit=20,
-        missing_offset=0,
-    )
+    absent = await _read(absent_session, dataset_id)
     assert absent.building is True and absent_session.writes == 0
 
     header = _header(dataset_id, task_count=4)
     _wire_stored_read(monkeypatch, marks={header.board_id: ("m1", "data")})
-    data_board = await stored_dataset_rounds.stored_dataset_leaderboard(
-        _ScriptedSession(
-            header=header,
-            scalars=[header.task_ids],
-            scalar=[1],
-            executed=[_result([(_stored_row(dataset_id, score=0.7), None, None)])],
-        ),  # type: ignore[arg-type]
-        dataset_id,
-        limit=20,
-        offset=0,
-        incomplete_offset=0,
-        missing_limit=20,
-        missing_offset=0,
-        section="completed",
+    completed_session = _ScriptedSession(
+        header=header,
+        scalars=[header.task_ids],
+        executed=[
+            _snapshot_rows(
+                stored_at=REBUILT_AT,
+                task_count=6,
+                total=1,
+                ranked=[
+                    (_stored_row(dataset_id, score=0.7, covered_tasks=6), None, None)
+                ],
+            )
+        ],
     )
-    assert data_board.building is False and data_board.scores_updating is True
+    data_board = await _read(completed_session, dataset_id, section="completed")
+    assert (data_board.building, data_board.scores_updating) == (False, True)
+    assert (data_board.stored_at, data_board.task_count, data_board.total) == (
+        REBUILT_AT,
+        6,
+        1,
+    )
+    assert data_board.rows[0].task_count == 6
+    assert len(completed_session.executed_statements) == 1
 
     _wire_stored_read(monkeypatch)
     fallback_row = _stored_row(
@@ -553,32 +616,57 @@ async def test_missing_header_data_mark_public_gaps_held_fallback_and_torn_count
     torn_session = _ScriptedSession(
         header=header,
         scalars=[header.task_ids],
-        scalar=[1],
         executed=[
             _result([]),
-            _result([(fallback_row, 6)]),
-            _result(
-                [{"task_id": uuid4(), "name": "t4", "task_version": 1}], mappings=True
+            _snapshot_rows(
+                stored_at=REBUILT_AT,
+                task_count=6,
+                total=0,
+                progress_total=1,
+                nearest=fallback_row,
+                missing_tasks=[{"task_id": uuid4(), "name": "t4", "task_version": 1}],
+                missing_total=1,
             ),
         ],
     )
-    torn_board = await stored_dataset_rounds.stored_dataset_leaderboard(
-        torn_session,  # type: ignore[arg-type]
+    torn_board = await _read(
+        torn_session,
         dataset_id,
-        limit=20,
-        offset=0,
-        incomplete_offset=0,
-        missing_limit=20,
-        missing_offset=0,
+        missing_limit=1,
         section="progress",
         held_round=DatasetRoundKey(
             config_digest=DIGEST_A, round_pool="community", round_number=1
         ),
     )
     assert torn_board.nearest_incomplete_round is not None
-    assert torn_board.nearest_incomplete_round.missing_task_total == 2
-    assert torn_board.nearest_incomplete_round.task_count == 6
-    gaps_sql = str(
+    assert (
+        torn_board.nearest_incomplete_round.missing_task_total,
+        torn_board.nearest_incomplete_round.task_count,
+    ) == (1, 6)
+    snapshot_sql = str(
         torn_session.executed_statements[-1].compile(dialect=postgresql.dialect())
     )
-    assert "tasks.visibility" in gaps_sql and "tasks.state" in gaps_sql
+    assert "tasks.visibility" in snapshot_sql and "tasks.state" in snapshot_sql
+    window_end = snapshot_sql.index("AS stored_missing_task_window")
+    window_clause = snapshot_sql[snapshot_sql.index("tasks.visibility") : window_end]
+    assert "LIMIT" in window_clause and "OFFSET" in window_clause
+
+    hidden_gaps_board = await _read(
+        _ScriptedSession(
+            header=header,
+            scalars=[header.task_ids],
+            executed=[
+                _snapshot_rows(
+                    task_count=6,
+                    total=0,
+                    progress_total=1,
+                    nearest=fallback_row,
+                    missing_tasks=[],
+                    missing_total=0,
+                )
+            ],
+        ),
+        dataset_id,
+        section="progress",
+    )
+    assert hidden_gaps_board.nearest_incomplete_round is None

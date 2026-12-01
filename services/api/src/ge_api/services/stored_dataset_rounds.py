@@ -377,89 +377,102 @@ def _nearest_stored_order() -> tuple[Any, ...]:
     )
 
 
-async def _read_nearest_incomplete(
-    session: AsyncSession,
+def _unpack_stored_row(row: Mapping[Any, Any], *, prefix: str = "") -> dict[str, Any]:
+    """Unpack one stored round's columns and JSON payload from a query mapping."""
+    return {
+        **row[f"{prefix}payload"],
+        "config_digest": row[f"{prefix}config_digest"],
+        "round_pool": row[f"{prefix}round_pool"],
+        "round_number": row[f"{prefix}round_number"],
+        "score": row[f"{prefix}score"],
+        "completed_at": row[f"{prefix}completed_at"],
+        "covered_tasks": row[f"{prefix}covered_tasks"],
+    }
+
+
+async def _held_stored_digests(
+    session: AsyncSession, dataset_id: UUID, held_round: DatasetRoundKey
+) -> list[str]:
+    """Stored digests of incomplete rounds matching *held_round*'s published digest."""
+    table = StoredDatasetRoundRow
+    candidates = (
+        (
+            await session.execute(
+                sa.select(table.config_digest, table.payload["config"]).where(
+                    table.dataset_id == dataset_id,
+                    ~table.complete,
+                    table.round_pool == held_round.round_pool,
+                    table.round_number == held_round.round_number,
+                )
+            )
+        )
+        .tuples()
+        .all()
+    )
+    return [
+        digest
+        for digest, config in candidates
+        if progress_configuration(config, digest, [], [], levels=()).digest
+        == held_round.config_digest
+    ]
+
+
+def _nearest_stored_cte(
     dataset_id: UUID,
     incomplete_offset: int,
+    *,
+    section: Literal["all", "completed", "progress"],
     held_round: DatasetRoundKey | None,
-) -> tuple[StoredDatasetRoundRow | None, int, int | None]:
-    """Read the nearest stored incomplete round, offset, and snapshot task count."""
+    digests: list[str],
+) -> sa.CTE:
+    """One-row CTE picking the held or offset stored incomplete round and its offset."""
     table = StoredDatasetRoundRow
     mine = table.dataset_id == dataset_id
-    if held_round is not None:
-        candidates = (
-            (
-                await session.execute(
-                    sa.select(table.config_digest, table.payload["config"]).where(
-                        mine,
-                        ~table.complete,
-                        table.round_pool == held_round.round_pool,
-                        table.round_number == held_round.round_number,
-                    )
-                )
-            )
-            .tuples()
-            .all()
-        )
-        digests = [
-            digest
-            for digest, config in candidates
-            if progress_configuration(config, digest, [], [], levels=()).digest
-            == held_round.config_digest
-        ]
-        if digests:
-            ranked_inc = (
-                sa.select(
-                    table,
-                    StoredDatasetRounds.task_count.label("snapshot_task_count"),
-                    (
-                        sa.func.row_number().over(order_by=_nearest_stored_order()) - 1
-                    ).label("position"),
-                )
-                .join(
-                    StoredDatasetRounds,
-                    StoredDatasetRounds.dataset_id == table.dataset_id,
-                )
-                .where(mine, ~table.complete)
-                .subquery("ranked_stored_incomplete")
-            )
-            row_alias = sa.orm.aliased(table, ranked_inc)
-            is_held = sa.and_(
-                ranked_inc.c.config_digest == sa.any_(text_array(digests)),
-                ranked_inc.c.round_pool == held_round.round_pool,
-                ranked_inc.c.round_number == held_round.round_number,
-            )
-            picked = (
-                await session.execute(
-                    sa.select(
-                        row_alias,
-                        ranked_inc.c.position,
-                        ranked_inc.c.snapshot_task_count,
-                    )
-                    .where(sa.or_(is_held, ranked_inc.c.position == incomplete_offset))
-                    .order_by(sa.case((is_held, 0), else_=1), ranked_inc.c.position)
-                    .limit(1)
-                )
-            ).first()
-            if picked is None:
-                return None, incomplete_offset, None
-            return picked[0], int(picked[1]), picked[2]
-    found = (
-        await session.execute(
-            sa.select(table, StoredDatasetRounds.task_count)
-            .join(
-                StoredDatasetRounds,
-                StoredDatasetRounds.dataset_id == table.dataset_id,
+    columns = (
+        table.config_digest,
+        table.round_pool,
+        table.round_number,
+        table.score,
+        table.completed_at,
+        table.covered_tasks,
+        table.payload,
+        table.missing_ordinals,
+    )
+    if held_round is not None and digests and section != "completed":
+        ranked_inc = (
+            sa.select(
+                *columns,
+                (sa.func.row_number().over(order_by=_nearest_stored_order()) - 1).label(
+                    "position"
+                ),
             )
             .where(mine, ~table.complete)
-            .order_by(*_nearest_stored_order())
-            .limit(1)
-            .offset(incomplete_offset)
+            .subquery("ranked_stored_incomplete")
         )
-    ).first()
-    if found is None:
-        return None, incomplete_offset, None
-    return found[0], incomplete_offset, found[1]
+        is_held = sa.and_(
+            ranked_inc.c.config_digest == sa.any_(text_array(digests)),
+            ranked_inc.c.round_pool == held_round.round_pool,
+            ranked_inc.c.round_number == held_round.round_number,
+        )
+        return (
+            sa.select(ranked_inc)
+            .where(sa.or_(is_held, ranked_inc.c.position == incomplete_offset))
+            .order_by(sa.case((is_held, 0), else_=1), ranked_inc.c.position)
+            .limit(1)
+            .cte("nearest_stored_incomplete")
+        )
+    return (
+        sa.select(*columns, sa.literal(incomplete_offset).label("position"))
+        .where(
+            mine,
+            ~table.complete,
+            sa.true() if section != "completed" else sa.false(),
+        )
+        .order_by(*_nearest_stored_order())
+        .limit(1)
+        .offset(incomplete_offset)
+        .cte("nearest_stored_incomplete")
+    )
 
 
 async def stored_dataset_leaderboard(
@@ -515,115 +528,219 @@ async def stored_dataset_leaderboard(
     updating, stale = await scores_state(session, public_task_ids)
     scores_updating = updating or has_mark
 
+    held_digests = (
+        await _held_stored_digests(session, dataset_id, held_round)
+        if held_round is not None and section != "completed"
+        else []
+    )
     table = StoredDatasetRoundRow
     mine = table.dataset_id == dataset_id
-    total = 0
-    ranked_entries: list[Any] = []
-    if section != "progress":
-        total = int(
-            await session.scalar(sa.select(sa.func.count()).where(mine, table.complete))
-            or 0
+    complete_total = (
+        sa.select(sa.func.count())
+        .select_from(table)
+        .where(mine, table.complete)
+        .scalar_subquery()
+        if section != "progress"
+        else sa.literal(0)
+    )
+    incomplete_total_sq = (
+        sa.select(sa.func.count())
+        .select_from(table)
+        .where(mine, ~table.complete)
+        .scalar_subquery()
+        if section != "completed"
+        else sa.literal(0)
+    )
+    ranked_page = (
+        sa.select(
+            table.config_digest,
+            table.round_pool,
+            table.round_number,
+            table.score,
+            table.completed_at,
+            table.covered_tasks,
+            table.payload,
         )
-        if total > 0:
-            latest_analysis = (
-                sa.select(Analysis.analysis_id)
-                .where(
-                    Analysis.round_id == CompletedRound.round_id,
-                    Analysis.status == AnalysisStatus.READY,
-                    ~Analysis.owner_only,
-                )
-                .order_by(
-                    Analysis.round_revision.desc(),
-                    Analysis.created_at.desc(),
-                    Analysis.analysis_id.desc(),
-                )
-                .limit(1)
-                .correlate(CompletedRound)
-                .scalar_subquery()
-            )
-            ranked_entries = list(
-                (
-                    await session.execute(
-                        sa.select(
-                            table,
-                            CompletedRound.round_id,
-                            latest_analysis.label("latest_analysis_id"),
-                        )
-                        .outerjoin(
-                            CompletedRound,
-                            sa.and_(
-                                CompletedRound.dataset_id == table.dataset_id,
-                                CompletedRound.config_digest == table.config_digest,
-                                CompletedRound.round_pool == table.round_pool,
-                                CompletedRound.round_number == table.round_number,
-                            ),
-                        )
-                        .where(mine, table.complete)
-                        .order_by(
-                            table.score.desc(),
-                            table.completed_at.desc(),
-                            table.config_digest,
-                            table.round_pool,
-                            table.round_number,
-                        )
-                        .limit(limit)
-                        .offset(offset)
-                    )
-                ).all()
-            )
-
-    incomplete_total = 0
-    resolved_offset = incomplete_offset
-    nearest_row: StoredDatasetRoundRow | None = None
-    nearest_task_count: int | None = None
-    gaps: list[Mapping[Any, Any]] = []
-    if section != "completed":
-        incomplete_total = int(
-            await session.scalar(
-                sa.select(sa.func.count()).where(mine, ~table.complete)
-            )
-            or 0
+        .where(
+            mine,
+            table.complete,
+            sa.true() if section != "progress" else sa.false(),
         )
-        if incomplete_total > 0:
-            (
-                nearest_row,
-                resolved_offset,
-                nearest_task_count,
-            ) = await _read_nearest_incomplete(
-                session, dataset_id, incomplete_offset, held_round
+        .order_by(
+            table.score.desc(),
+            table.completed_at.desc(),
+            table.config_digest,
+            table.round_pool,
+            table.round_number,
+        )
+        .limit(limit)
+        .offset(offset)
+        .cte("stored_round_page")
+    )
+    nearest = _nearest_stored_cte(
+        dataset_id,
+        incomplete_offset,
+        section=section,
+        held_round=held_round,
+        digests=held_digests,
+    )
+    latest_analysis = (
+        sa.select(Analysis.analysis_id)
+        .where(
+            Analysis.round_id == CompletedRound.round_id,
+            Analysis.status == AnalysisStatus.READY,
+            ~Analysis.owner_only,
+        )
+        .order_by(
+            Analysis.round_revision.desc(),
+            Analysis.created_at.desc(),
+            Analysis.analysis_id.desc(),
+        )
+        .limit(1)
+        .correlate(CompletedRound)
+        .scalar_subquery()
+    )
+    public_missing_where = (
+        CanonicalDatasetTask.dataset_id == dataset_id,
+        CanonicalDatasetTask.ordinal == sa.any_(nearest.c.missing_ordinals),
+        public_task_clause(),
+    )
+    missing_window = (
+        sa.select(
+            CanonicalDatasetTask.task_id.label("missing_task_id"),
+            CanonicalDatasetTask.harbor_name.label("missing_task_name"),
+            CanonicalDatasetTask.ordinal.label("missing_task_ordinal"),
+            Task.version.label("missing_task_version"),
+        )
+        .select_from(CanonicalDatasetTask)
+        .join(Task, pinned_task())
+        .join(nearest, sa.true())
+        .where(*public_missing_where)
+        .order_by(CanonicalDatasetTask.ordinal)
+        .limit(missing_limit)
+        .offset(missing_offset)
+        .subquery("stored_missing_task_window")
+    )
+    missing_tasks_sq = (
+        sa.select(
+            sa.func.jsonb_agg(
+                aggregate_order_by(
+                    sa.func.jsonb_build_object(
+                        "task_id",
+                        missing_window.c.missing_task_id,
+                        "name",
+                        missing_window.c.missing_task_name,
+                        "task_version",
+                        missing_window.c.missing_task_version,
+                    ),
+                    missing_window.c.missing_task_ordinal,
+                )
             )
-            if nearest_row is not None:
-                ordinals = (nearest_row.missing_ordinals or [])[
-                    missing_offset : missing_offset + missing_limit
-                ]
-                if ordinals:
-                    gaps = list(
-                        (
-                            await session.execute(
-                                sa.select(
-                                    CanonicalDatasetTask.task_id,
-                                    CanonicalDatasetTask.harbor_name.label("name"),
-                                    Task.version.label("task_version"),
-                                )
-                                .join(Task, pinned_task())
-                                .where(
-                                    CanonicalDatasetTask.dataset_id == dataset_id,
-                                    CanonicalDatasetTask.ordinal
-                                    == sa.any_(
-                                        sa.literal(list(ordinals), sa.ARRAY(sa.Integer))
-                                    ),
-                                    public_task_clause(),
-                                )
-                                .order_by(CanonicalDatasetTask.ordinal)
-                            )
-                        )
-                        .mappings()
-                        .all()
-                    )
+        )
+        .select_from(missing_window)
+        .scalar_subquery()
+    )
+    missing_total_sq = (
+        sa.select(sa.func.count())
+        .select_from(CanonicalDatasetTask)
+        .join(Task, pinned_task())
+        .join(nearest, sa.true())
+        .where(*public_missing_where)
+        .scalar_subquery()
+    )
+    # Read header, counts, completed page, nearest incomplete round and SQL-paged
+    # public missing tasks in one statement so concurrent rebuilds cannot tear them.
+    result = await session.execute(
+        sa.select(
+            StoredDatasetRounds.stored_at,
+            StoredDatasetRounds.task_count,
+            complete_total.label("total"),
+            incomplete_total_sq.label("progress_total"),
+            ranked_page.c.config_digest,
+            ranked_page.c.round_pool,
+            ranked_page.c.round_number,
+            ranked_page.c.score,
+            ranked_page.c.completed_at,
+            ranked_page.c.covered_tasks,
+            ranked_page.c.payload,
+            CompletedRound.round_id,
+            latest_analysis.label("latest_analysis_id"),
+            nearest.c.config_digest.label("progress_config_digest"),
+            nearest.c.round_pool.label("progress_round_pool"),
+            nearest.c.round_number.label("progress_round_number"),
+            nearest.c.score.label("progress_score"),
+            nearest.c.completed_at.label("progress_completed_at"),
+            nearest.c.covered_tasks.label("progress_covered_tasks"),
+            nearest.c.payload.label("progress_payload"),
+            nearest.c.position.label("nearest_position"),
+            (missing_tasks_sq if section != "completed" else sa.null()).label(
+                "progress_missing_tasks"
+            ),
+            (missing_total_sq if section != "completed" else sa.literal(0)).label(
+                "progress_missing_total"
+            ),
+        )
+        .select_from(StoredDatasetRounds)
+        .outerjoin(ranked_page, sa.true())
+        .outerjoin(
+            CompletedRound,
+            sa.and_(
+                CompletedRound.dataset_id == dataset_id,
+                CompletedRound.config_digest == ranked_page.c.config_digest,
+                CompletedRound.round_pool == ranked_page.c.round_pool,
+                CompletedRound.round_number == ranked_page.c.round_number,
+            ),
+        )
+        .outerjoin(nearest, sa.true())
+        .where(StoredDatasetRounds.dataset_id == dataset_id)
+        .order_by(
+            ranked_page.c.score.desc(),
+            ranked_page.c.completed_at.desc(),
+            ranked_page.c.config_digest,
+            ranked_page.c.round_pool,
+            ranked_page.c.round_number,
+        )
+    )
+    fetched = list(result.mappings().all())
+    if (
+        not fetched
+        or fetched[0]["stored_at"] is None
+        or fetched[0]["task_count"] is None
+    ):
+        logger.info(
+            "leaderboard_building kind=dataset owner=%s reason=missing", dataset_id
+        )
+        return DatasetLeaderboard([], 0, 0, None, building=True)
+    first = fetched[0]
+    snapshot_stored_at: datetime = first["stored_at"]
+    snapshot_task_count = int(first["task_count"])
+    total = int(first["total"] or 0)
+    incomplete_total = int(first["progress_total"] or 0)
+    if snapshot_task_count == 0:
+        return DatasetLeaderboard(
+            [],
+            0,
+            0,
+            None,
+            scores_updating=scores_updating,
+            scores_stale=stale,
+            building=False,
+            stored_at=snapshot_stored_at,
+        )
 
-    raw_rounds = [stored_round(row) for row, _, _ in ranked_entries]
-    if nearest_row is not None:
-        raw_rounds.append(stored_round(nearest_row))
+    ranked_rows = [row for row in fetched if row["config_digest"] is not None]
+    has_progress = (
+        first["progress_config_digest"] is not None
+        and int(first["progress_missing_total"] or 0) > 0
+    )
+    resolved_offset = (
+        int(first["nearest_position"])
+        if first["nearest_position"] is not None
+        else incomplete_offset
+    )
+    raw_rounds = [_unpack_stored_row(row) for row in ranked_rows]
+    if has_progress:
+        raw_rounds.append(_unpack_stored_row(first, prefix="progress_"))
     named_rounds = await with_names(session, raw_rounds) if raw_rounds else []
     observed = (
         await observed_efforts(
@@ -636,37 +753,40 @@ async def stored_dataset_leaderboard(
         round_row(
             {
                 **named_rounds[index],
-                "round_id": round_id,
-                "latest_analysis_id": analysis_id,
+                "round_id": row["round_id"],
+                "latest_analysis_id": row["latest_analysis_id"],
             },
-            task_count=header.task_count,
+            task_count=snapshot_task_count,
             observed=observed,
         )
-        for index, (_, round_id, analysis_id) in enumerate(ranked_entries)
+        for index, row in enumerate(ranked_rows)
     ]
-    progress_task_count = (
-        nearest_task_count if nearest_task_count is not None else header.task_count
-    )
-    progress = (
-        progress_read(
-            {**named_rounds[-1], "missing_tasks": [dict(gap) for gap in gaps]},
-            task_count=progress_task_count,
+    progress = None
+    if has_progress:
+        progress = progress_read(
+            {
+                **named_rounds[-1],
+                "missing_tasks": list(first["progress_missing_tasks"] or []),
+            },
+            task_count=snapshot_task_count,
             observed=observed,
             missing_limit=missing_limit,
             missing_offset=missing_offset,
         )
-        if nearest_row is not None
-        else None
-    )
+        public_missing_total = int(first["progress_missing_total"])
+        if public_missing_total != progress.missing_task_total:
+            progress = progress.model_copy(
+                update={"missing_task_total": public_missing_total}
+            )
     return DatasetLeaderboard(
         rows,
         total,
-        header.task_count,
+        snapshot_task_count,
         progress,
         incomplete_total,
         resolved_offset,
         scores_updating,
         stale,
         building=False,
-        stored_at=header.stored_at,
+        stored_at=snapshot_stored_at,
     )

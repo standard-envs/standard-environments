@@ -529,9 +529,11 @@ Since 2026-12-01 (STA-135, 34a PR 3/3), `GET /datasets/{id}/leaderboard` and
 `GET /datasets/{id}/leaderboard/snapshot` read exclusively from `stored_dataset_rounds`
 and `stored_dataset_round_rows` (`stored_dataset_rounds.stored_dataset_leaderboard`) and
 never score trials or write marks on read. Every viewer (visitor or signed-in) receives the
-same stored board, including missing tasks filtered by `public_task_clause()`, and
-`held_round` resolves against `stored_dataset_round_rows` (joining `stored_dataset_rounds.task_count`
-in the same statement so concurrent publish rebuilds cannot tear `missing_task_total`). A
+same stored board: one SQL statement anchored on `stored_dataset_rounds` reads header
+metadata (`stored_at`, `task_count`), round counts, the completed page, the nearest or
+`held_round` incomplete round, and SQL-filtered/SQL-paged public missing tasks
+(`public_task_clause()` before `LIMIT`/`OFFSET` plus the filtered count) so concurrent
+rebuilds cannot tear counts, rows, or task totals. A
 dataset with no built header (`stored_at` null) or a `definition` mark answers
 `building: true` (logged `leaderboard_building`) with empty items on every lane serving the
 public dataset Standard leaderboard (both REST routes, the Benchmarks Library page, which
