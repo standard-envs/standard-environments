@@ -411,6 +411,36 @@ def open_regular(
 
 
 @contextlib.contextmanager
+def open_subdirectory_at(
+    dir_fd: int, name: str, resolved_parent: Path
+) -> Iterator[tuple[int, Path]]:
+    """Open regular directory *name* inside pinned *dir_fd* without following links."""
+    target = resolved_parent / name
+    if is_reference_path(target):
+        raise NotRegularFileError("benchmark reference paths are not evidence")
+    dir_nofollow, _search_flags, _search_nofollow = _dir_open_flags()
+    meta = os.lstat(name, dir_fd=dir_fd)
+    if stat.S_ISLNK(meta.st_mode) or not stat.S_ISDIR(meta.st_mode):
+        raise NotRegularFileError("path is not a regular directory")
+    try:
+        sub_fd = os.open(name, dir_nofollow, dir_fd=dir_fd)
+    except OSError as exc:
+        if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+            raise NotRegularFileError("path is not a regular directory") from exc
+        raise
+    try:
+        sub_stat = os.fstat(sub_fd)
+        if not stat.S_ISDIR(sub_stat.st_mode) or (
+            sub_stat.st_dev,
+            sub_stat.st_ino,
+        ) != (meta.st_dev, meta.st_ino):
+            raise NotRegularFileError("path is not a regular directory")
+        yield sub_fd, target
+    finally:
+        os.close(sub_fd)
+
+
+@contextlib.contextmanager
 def open_directory(
     path: Path,
     *,
@@ -419,28 +449,18 @@ def open_directory(
     resolved_root: Path | None = None,
 ) -> Iterator[tuple[int, Path]]:
     """Open regular directory *path* under *root* without following a leaf link."""
-    dir_nofollow, _search_flags, _search_nofollow = _dir_open_flags()
-    with _walk_to_parent(path, root, root_fd=root_fd, resolved_root=resolved_root) as (
-        parent_fd,
-        leaf,
-        resolved,
-        rel_names,
+    with (
+        _walk_to_parent(path, root, root_fd=root_fd, resolved_root=resolved_root) as (
+            parent_fd,
+            leaf,
+            resolved,
+            rel_names,
+        ),
+        open_subdirectory_at(
+            parent_fd, leaf, resolved.joinpath(*rel_names)
+        ) as opened_dir,
     ):
-        meta = os.lstat(leaf, dir_fd=parent_fd)
-        if stat.S_ISLNK(meta.st_mode) or not stat.S_ISDIR(meta.st_mode):
-            raise NotRegularFileError("path is not a regular directory")
-        try:
-            dir_fd = os.open(leaf, dir_nofollow, dir_fd=parent_fd)
-        except OSError as exc:
-            if exc.errno in (errno.ELOOP, errno.ENOTDIR):
-                raise NotRegularFileError("path is not a regular directory") from exc
-            raise
-        try:
-            if not stat.S_ISDIR(os.fstat(dir_fd).st_mode):
-                raise NotRegularFileError("path is not a regular directory")
-            yield dir_fd, resolved.joinpath(*rel_names, leaf)
-        finally:
-            os.close(dir_fd)
+        yield opened_dir
 
 
 def open_regular_at(dir_fd: int, name: str, resolved_parent: Path) -> BinaryIO:

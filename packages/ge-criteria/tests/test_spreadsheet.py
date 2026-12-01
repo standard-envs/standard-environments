@@ -690,3 +690,55 @@ def test_xls_conversion_reused_across_criteria_on_same_descriptor(
     # Cache releases cleanly once the run scope exits.
     assert check_xls() is True
     assert convert_calls == warm_calls + 1
+
+
+def test_nested_companion_open_does_not_rewalk_swapped_parent(tmp_path, monkeypatch):
+    """Nested companion staging opens child dirs via cur_fd without re-walking."""
+    import contextlib
+
+    from ge_criteria import _sheets
+    from ge_criteria._sheets import load_grid
+
+    ws = tmp_path / "workspace"
+    ws_moved_comp = tmp_path / "moved_comp"
+    outside_comp = tmp_path / "outside_comp"
+    ws.mkdir()
+
+    (ws / "report.xls").write_text(
+        '<html><frameset><frame src="report_files/tabstrip.htm" name="frTabs">'
+        "</frameset><table></table></html>",
+        encoding="utf-8",
+    )
+    comp = ws / "report_files"
+    (comp / "nested").mkdir(parents=True)
+    (comp / "tabstrip.htm").write_text(
+        '<table><tr><td><a href="nested/sheet002.htm">Details</a></td></tr></table>',
+        encoding="utf-8",
+    )
+    (comp / "nested" / "sheet002.htm").write_text(
+        "<table><tr><td>pinned-nested</td></tr></table>", encoding="utf-8"
+    )
+
+    (outside_comp / "nested").mkdir(parents=True)
+    (outside_comp / "tabstrip.htm").write_text(
+        '<table><tr><td><a href="nested/sheet002.htm">Details</a></td></tr></table>',
+        encoding="utf-8",
+    )
+    (outside_comp / "nested" / "sheet002.htm").write_text(
+        "<table><tr><td>swapped-nested</td></tr></table>", encoding="utf-8"
+    )
+
+    real_open_dir = _sheets.open_directory
+
+    @contextlib.contextmanager
+    def swap_report_files_after_pin(path, **kwargs):
+        """Swap ws/report_files for an outside symlink once report_files is pinned."""
+        with real_open_dir(path, **kwargs) as opened:
+            if path == comp and comp.exists() and not comp.is_symlink():
+                comp.rename(ws_moved_comp)
+                comp.symlink_to(outside_comp)
+            yield opened
+
+    monkeypatch.setattr(_sheets, "open_directory", swap_report_files_after_pin)
+    grid = load_grid(ws, "report.xls", sheet="Details")
+    assert grid.rows[0][0] == "pinned-nested"

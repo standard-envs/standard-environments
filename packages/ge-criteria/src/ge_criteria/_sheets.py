@@ -40,6 +40,7 @@ from ._evidence import (
     open_regular,
     open_regular_at,
     open_root_dir,
+    open_subdirectory_at,
     private_temp_dir,
 )
 
@@ -442,9 +443,6 @@ def _open_companion_dir(
 
 
 def _iter_companion_entries(
-    workspace: Path,
-    root_fd: int,
-    resolved_root: Path,
     cur_dir: Path,
     cur_fd: int,
     cur_resolved: Path,
@@ -452,7 +450,7 @@ def _iter_companion_entries(
     *,
     allow_missing: bool = False,
 ) -> Iterator[tuple[Path, Path, int, Path, str, os.stat_result | None]]:
-    """Yield verified companion files and subdirectories below *cur_fd*."""
+    """Yield verified companion files and subdirectories below pinned *cur_fd*."""
     for name in sorted(os.listdir(cur_fd)):
         try:
             st = os.stat(name, dir_fd=cur_fd, follow_symlinks=False)
@@ -470,16 +468,11 @@ def _iter_companion_entries(
         if stat.S_ISDIR(st.st_mode):
             entry_path = cur_dir / name
             try:
-                with open_directory(
-                    entry_path,
-                    root=workspace,
-                    root_fd=root_fd,
-                    resolved_root=resolved_root,
-                ) as (sub_fd, sub_resolved):
+                with open_subdirectory_at(cur_fd, name, cur_resolved) as (
+                    sub_fd,
+                    sub_resolved,
+                ):
                     yield from _iter_companion_entries(
-                        workspace,
-                        root_fd,
-                        resolved_root,
                         entry_path,
                         sub_fd,
                         sub_resolved,
@@ -504,16 +497,13 @@ def _xls_cache_key(artifact: OpenedArtifact, workspace: Path | None) -> tuple[An
                 stack, workspace, artifact.path, artifact=artifact
             )
             if opened is not None:
-                companion_dir, comp_fd, comp_resolved, resolved_root, root_fd = opened
+                companion_dir, comp_fd, comp_resolved, _resolved_root, root_fd = opened
                 if root_id is None:
                     root_st = os.fstat(root_fd)
                     root_id = (root_st.st_dev, root_st.st_ino)
                 entries: list[tuple[Any, ...]] = []
                 with _translate_companion_refusals(companion_dir.name):
                     for rel_dir, _, _, _, name, st in _iter_companion_entries(
-                        workspace,
-                        root_fd,
-                        resolved_root,
                         companion_dir,
                         comp_fd,
                         comp_resolved,
@@ -550,7 +540,7 @@ def _stage_xls_companions(
         opened = _open_companion_dir(stack, workspace, xls_path, artifact=artifact)
         if opened is None:
             return
-        companion_dir, comp_fd, comp_resolved, resolved_root, root_fd = opened
+        companion_dir, comp_fd, comp_resolved, _resolved_root, _root_fd = opened
         staged_dir = temp_dir / companion_dir.name
         staged_dir.mkdir(mode=0o700)
         with _translate_companion_refusals(companion_dir.name):
@@ -561,14 +551,7 @@ def _stage_xls_companions(
                 cur_resolved,
                 name,
                 st,
-            ) in _iter_companion_entries(
-                workspace,
-                root_fd,
-                resolved_root,
-                companion_dir,
-                comp_fd,
-                comp_resolved,
-            ):
+            ) in _iter_companion_entries(companion_dir, comp_fd, comp_resolved):
                 if st is not None and stat.S_ISDIR(st.st_mode):
                     (staged_dir / rel_dir / name).mkdir(mode=0o700)
                 else:
