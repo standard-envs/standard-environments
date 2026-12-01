@@ -1,0 +1,6 @@
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/billing-user-signup-plan-ef3224"
+  at: "2026-12-01T03:41:12.807833Z"
+  kind: reread
+  status: pass
+  method: "Read item 10 against CLAUDE.md Plans rules 1 and 3 as edited in this PR; the rest of the note was not re-read."

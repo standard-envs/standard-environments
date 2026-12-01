@@ -68,9 +68,9 @@ The rules are in `CLAUDE.md`:
    No runtime, image or library pin is older than the main project's own version of it, so every Node pin is `.nvmrc`'s release (`CLAUDE.md` Dependencies rule 4).
 9. A rule that hides, refuses or relabels a result a user expects to see is stated in the note
    for the page or API that enforces it, naming the lanes it affects (`CLAUDE.md` OKF rule 3).
-10. A plan is written to `.notes/plans/` by absolute path, and a Claude Code session also
-    publishes it as a private Claude doc the principal can comment on, gives the full URL,
-    and applies each comment to the doc and the file together (`CLAUDE.md` Plans rule 1).
+10. A plan is written to `.notes/plans/` by absolute path and posted to its Linear issue (in
+    the description, or in a Linear document linked from it), where the principal comments,
+    and each comment is applied to the issue and the file together (`CLAUDE.md` Plans rule 1).
 11. No long command holds a session in the foreground: the gate, a push that runs it, a test
     suite, a build, a server or a headless review is started as a background process with a
     watcher on its output, and the session stays free while it runs (`CLAUDE.md` Agents rule 3).
