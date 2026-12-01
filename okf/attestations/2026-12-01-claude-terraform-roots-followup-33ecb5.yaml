@@ -74,3 +74,10 @@
   status: pass
   method: "Re-read the healer passage against release_healer.py apply_jobs, displaced_deploy(checkout) and _repair(marker), and the once-per-commit summary against chain_decision's displaced retry."
   details: "The displaced retry now checks every job infra/terraform-roots.toml names as applying a root, an unreadable registry counts as not displaced, and the once-per-commit rule names the one Migrate retry per displaced Deploy."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup"
+  at: "2026-12-01T03:44:49.224820Z"
+  kind: reread
+  status: pass
+  method: "Re-read the registry-check bullet against terraform_roots.py _shell_code and _applies_listing, and the healer passage against release_healer.py displaced_deploy and _repair(marker)."
+  details: "The check ignores a trailing shell comment and accepts the loop opener on the line after a trailing pipe; the displaced retry now requires every other job in the Deploy, the VM release's apply included, to have succeeded, been skipped or been displaced."

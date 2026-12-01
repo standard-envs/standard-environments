@@ -115,12 +115,17 @@ def _applies_listing(lines: list[str]) -> bool:
     piped or by its `done <` from the file it wrote, applies a variable root."""
     for k, line in enumerate(lines):
         listed = LISTED.search(line)
-        out = listed.group(1) if listed else None
+        if not listed:
+            continue
+        out, piped, body = listed.group(1), line[listed.end() :], k + 1
+        # A line ending in `|` continues on the next, which then opens the loop.
+        if out is None and not piped.strip() and body < len(lines):
+            piped, body = lines[body], body + 1
         # A piped listing feeds the loop it opens; a written one, a later loop.
-        if not listed or (out is None and not READ_LOOP.search(line[listed.end() :])):
+        if out is None and not READ_LOOP.search(piped):
             continue
         inside, applies = out is None, False
-        for later in lines[k + 1 :]:
+        for later in lines[body:]:
             if not inside:
                 inside = out is not None and bool(READ_LOOP.search(later))
                 continue

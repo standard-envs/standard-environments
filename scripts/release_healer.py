@@ -8,7 +8,6 @@ import json
 import os
 import subprocess
 import sys
-import tomllib
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -35,8 +34,6 @@ MIGRATE = "migrate-database.yml"
 DEPLOY = "deploy.yml"
 LANDING = "deploy-landing.yml"
 CHAIN = (CI, BUILD, MIGRATE, DEPLOY)
-#: The registry naming each Terraform root and the Deploy job that applies it.
-ROOTS_REGISTRY = "infra/terraform-roots.toml"
 
 Run = dict[str, Any]
 
@@ -401,18 +398,8 @@ def terraform_owes(repo: str, checkout: Path, tip: str) -> bool:
         return False
 
 
-def apply_jobs(checkout: Path) -> set[str]:
-    """The Deploy jobs the Terraform root registry names as applying a root."""
-    registry = tomllib.loads((checkout / ROOTS_REGISTRY).read_text())
-    return {root["job"] for root in registry["roots"] if "job" in root}
-
-
 def displaced_deploy(
-    repo: str,
-    snap: Snapshot,
-    lanes: set[str],
-    gh: Callable[..., Any] = _gh,
-    checkout: Path = REPO_ROOT,
+    repo: str, snap: Snapshot, lanes: set[str], gh: Callable[..., Any] = _gh
 ) -> int | None:
     """The tip's newest Deploy run, started after its newest Migrate, when one of its
     `lanes` jobs was cancelled before any step ran; else (or on a failed read) None."""
@@ -436,20 +423,18 @@ def displaced_deploy(
         jobs = [
             job for page in gh(path, "--paginate", "--slurp") for job in page["jobs"]
         ]
-        appliers = apply_jobs(checkout)
+        unstarted = [
+            job
+            for job in jobs
+            if job["conclusion"] == "cancelled" and not job.get("steps")
+        ]
+        # Any other unfinished job, the VM release included, owes the one repair.
+        displaced = any(job["name"] in lanes for job in unstarted) and all(
+            job in unstarted or job["conclusion"] in SUCCEEDED for job in jobs
+        )
     except (subprocess.CalledProcessError, OSError, ValueError, KeyError) as exc:
         print(f"release-healer: job read failed ({exc!r}); not displaced", flush=True)
         return None
-    applies = [job for job in jobs if job["name"] in appliers]
-    unstarted = [
-        job
-        for job in applies
-        if job["conclusion"] == "cancelled" and not job.get("steps")
-    ]
-    # Any other unfinished apply owes the one repair, which a retry would bypass.
-    displaced = any(job["name"] in lanes for job in unstarted) and all(
-        job in unstarted or job["conclusion"] in SUCCEEDED for job in applies
-    )
     return int(deploy["id"]) if displaced else None
 
 
@@ -535,9 +520,7 @@ def main(argv: list[str] | None = None) -> int:
     lanes = {"terraform"} if snap.terraform_owed else set()
     lanes |= {"gateway"} if snap.gateway_owed else set()
     if lanes:
-        snap = replace(
-            snap, displaced=displaced_deploy(args.repo, snap, lanes, _gh, args.checkout)
-        )
+        snap = replace(snap, displaced=displaced_deploy(args.repo, snap, lanes, _gh))
 
     def send(decision: Decision) -> bool:
         """Send the decision's repair for this tick's tip."""

@@ -5,7 +5,6 @@ from __future__ import annotations
 import dataclasses
 import importlib.util
 import json
-import shutil
 import subprocess
 import sys
 from datetime import datetime
@@ -766,35 +765,26 @@ def test_a_deploy_whose_other_apply_job_failed_is_not_displaced(
     )
 
 
-def test_the_registry_names_the_apply_jobs_a_displaced_retry_checks(
-    tmp_path: Path,
-) -> None:
-    """A job infra/terraform-roots.toml names applies too, so its failure keeps the
-    Deploy to its one repair though no list in the healer names it."""
-    registry = tmp_path / "infra" / "terraform-roots.toml"
-    registry.parent.mkdir(parents=True)
-    registry.write_text(
-        '[[roots]]\npath = "infra/a"\njob = "terraform"\n\n'
-        '[[roots]]\npath = "infra/b"\njob = "network"\n\n'
-        '[[roots]]\npath = "infra/c"\nexempt = "one-time"\n'
-    )
+@pytest.mark.parametrize("failed", ["apply", "build", "network"])
+def test_any_failed_deploy_job_keeps_the_deploy_to_its_one_repair(failed: str) -> None:
+    """The VM release runs after a cancelled terraform job, so its failure (or any
+    other job's) is a failed release a displaced retry would repeat."""
     snap = _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED, live=HEALTHY)
 
     def gh(path: str, *flags: str) -> Any:
-        """The displaced terraform job and a failed apply the registry names."""
+        """The displaced terraform job, a skipped gateway and one failed job."""
         return [
             {
                 "jobs": [
+                    {"name": "pending", "conclusion": "success", "steps": [{}]},
                     {"name": "terraform", "conclusion": "cancelled", "steps": []},
-                    {"name": "network", "conclusion": "failure", "steps": [{}]},
+                    {"name": "gateway", "conclusion": "skipped", "steps": []},
+                    {"name": failed, "conclusion": "failure", "steps": [{}]},
                 ]
             }
         ]
 
-    assert healer.apply_jobs(tmp_path) == {"terraform", "network"}
-    assert (
-        healer.displaced_deploy(healer.REPO, snap, {"terraform"}, gh, tmp_path) is None
-    )
+    assert healer.displaced_deploy(healer.REPO, snap, {"terraform"}, gh) is None
 
 
 def test_a_migrate_newer_than_the_displaced_deploy_is_not_retried_again() -> None:
@@ -949,9 +939,6 @@ def test_a_tick_dispatches_migrate_again_only_for_a_displaced_apply_job(
     state = tmp_path / ".ge-data" / "release-healer"
     state.mkdir(parents=True)
     (state / f"{HEALTHY}:{healer.MIGRATE}").touch()
-    registry = tmp_path / healer.ROOTS_REGISTRY
-    registry.parent.mkdir()
-    shutil.copy(healer.REPO_ROOT / healer.ROOTS_REGISTRY, registry)
     sends: list[str] = []
 
     def send(repo: str, tip: str, workflow: str, *, rerun: int | None = None) -> bool:

@@ -265,6 +265,26 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
 
 
 @pytest.mark.parametrize(
+    "pipe",
+    ["deploy | while read -r root; do", "deploy |\n          while read -r root; do"],
+    ids=["same-line", "next-line"],
+)
+def test_a_listing_piped_into_the_apply_loop_applies_each_root(
+    tmp_path: Path, pipe: str
+) -> None:
+    """Bash continues a line ending in `|` onto the next, so the loop opener may
+    follow the piped listing on its own line."""
+    deploy = DEPLOY.replace(
+        "deploy > roots.txt\n          while read -r root; do", pipe
+    ).replace("done < roots.txt", "done")
+    repo = _write(
+        _repo(tmp_path, REGISTRY_TWO), {".github/workflows/deploy.yml": deploy}
+    )
+
+    assert _roots().problems(repo) == []
+
+
+@pytest.mark.parametrize(
     "line",
     ['echo "<<EOF"', "echo 'a <<-EOF'", "true  # writes <<EOF later"],
     ids=["double-quoted", "single-quoted", "in-comment"],
