@@ -147,10 +147,9 @@ async def _refresh(session, listing) -> int:
 
 
 def test_the_public_shape_digest_is_pinned():
-    """Moves with the public models, figure precision or By task chunk format; each
-    asks each listing a pass: update on purpose."""
+    """Moves with public models, precision, chunk format or measured keys."""
     assert public_benchmarks._SHAPE_DIGEST == (
-        "f6b0b855fdd27c8ba700ed3628cb346546d84d368dde4c52ec1aaa4718a86e58"
+        "e635d34e9e52d4f7eb9797a915edd116f1314efff1e0b80525188d0a4eef6fb8"
     )
 
 

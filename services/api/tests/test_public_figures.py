@@ -3,6 +3,8 @@ under $0.00005 is never published as zero, and a large token count is never trim
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -75,6 +77,70 @@ def test_a_group_with_a_tiny_cost_keeps_it_in_its_measures_row():
     cost = next(m for m in part.rows[0].measures if m.key == "cost_usd")
     assert (cost.value, cost.median) == (1.2e-05, 3.4e-05)
     assert part.rows[0].rounds[0].total == 12345678.5
+
+
+def test_public_measures_drop_retired_keys_but_keep_the_remaining_figures():
+    """A removed key must not return even when an older board still has its value."""
+    remaining = {
+        "reward",
+        "cost_usd",
+        "wall_seconds",
+        "input_tokens",
+        "output_tokens",
+        "cached_tokens",
+        "reasoning_tokens",
+    }
+    retired = {
+        "cache_write_tokens",
+        "uncached_input_tokens",
+        "thinking_share",
+        "cache_hit_rate",
+    }
+    configs = [
+        {"config": "c", "key": key, "value": 2.0, "median": 2.0, "n": 1}
+        for key in remaining | retired
+    ]
+    part = public_benchmarks._measures(
+        configs, [], ["c"], ["g"], [SimpleNamespace(covered_tasks=1)]
+    )
+    assert {measure.key for measure in part.rows[0].measures} == remaining
+    assert all(measure.value == 2.0 for measure in part.rows[0].measures)
+
+
+def test_public_by_task_drops_retired_parts_but_keeps_the_other_measures():
+    """Old cells cannot cause a retired by-task part to be written."""
+    remaining = {
+        "reward",
+        "cost_usd",
+        "wall_seconds",
+        "input_tokens",
+        "output_tokens",
+        "cached_tokens",
+        "reasoning_tokens",
+    }
+    retired = {
+        "cache_write_tokens",
+        "uncached_input_tokens",
+        "thinking_share",
+        "cache_hit_rate",
+    }
+    member = SimpleNamespace(task=SimpleNamespace(org="o", name="t"))
+    cells = [
+        {"key": key, "task": "o/t", "config": "c", "mean": 2.0, "n": 1}
+        for key in remaining | retired
+    ]
+    parts = public_benchmarks._by_task(cells, ["c"], ["g"], [member])
+    assert set(parts) == {f"bytask:{key}:0" for key in remaining}
+    assert all(part.tasks[0].means == [2.0] for part in parts.values())
+
+
+def test_landing_measures_fixture_matches_the_writer():
+    """The public page's fixture must describe a row the writer can publish."""
+    path = Path(__file__).parents[3] / "landing/tests/fixtures/public-measures-row.json"
+    fixture = json.loads(path.read_text())
+    assert [measure["key"] for measure in fixture["measures"]] == list(
+        public_benchmarks.MEASURED
+    )
 
 
 def test_a_task_with_a_tiny_cost_keeps_it_in_its_by_task_mean():

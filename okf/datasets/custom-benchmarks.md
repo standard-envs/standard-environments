@@ -516,7 +516,7 @@ pass and store the parts without the new fields; the score and control workers r
 fails is logged (`unsourced listing ask failed`) and the worker serves on while it asks again after a failure-only
 backoff of 5, 10, 20, then every 30 seconds, until an ask succeeds or the worker stops. The same ask covers
 each listing whose `shape` digest is missing or differs from `_SHAPE_DIGEST`, the hash of the `PublicLeaderboard`,
-`PublicAnalysis`, `PublicMeasures` and `PublicByTask` JSON schemas with their titles and descriptions removed, plus the By task chunk format and size, so a field, type or chunk format change moves it and a
+`PublicAnalysis`, `PublicMeasures` and `PublicByTask` JSON schemas with their titles and descriptions removed, plus the By task chunk format, size and `MEASURED` keys, so a field, type, chunk format or measure change moves it and a
 docstring edit does not. That pass rebuilds the three parts whatever their source digests say, and a run going does not hold it (2026-11-16): a stored `analysis` or `measures` part under an older shape is built again at once from the scores so far, as a listing with no part yet is, and the pass records the current shape, so a deployed field reaches a listing whose run is long. Both are read from the trials (`public_sectors`, and `public_measures`, which reads the stored board only while it carries no mark), not from the held board's statistics, so the rebuild has every new field. The rebuilt part then holds again for the run's end as above, and a part already on the current shape is held exactly as before. Until 2026-11-16 a part under an older shape was held with the rest and the shape was recorded only after the run's end, so a field added by #1947 (`means`, `thin`) was missing from the stored `analysis` of a listing with a run going. The start-up ask (`ask_unsourced_listings`) is the only reader of the unrecorded shape; it asks one pass per control worker start, as before, and no other pass is added. The `tasks` and `runs` parts are not covered: a field added to `PublicTaskChunk` asks no pass at
 start-up and lands on a listing's next pass for any reason, since every pass rebuilds the `tasks` parts, and one added
 to `PublicRunChunk` lands only when that chunk's fingerprint moves. With no run going, the pass that rewrites the `leaderboard` part rewrites this one too. This
@@ -560,7 +560,7 @@ judge branch runs only when a `judge:` key is bound. Each of `rows` names its le
 `group`, its public key from `analyze_cells.public_keys` (`config_keys`' shortest unique prefix, eight or more
 characters, over a sha256 of the same saved model group id or configuration digest, so it is no prefix of either),
 which a page joins on instead of position, and `scored` (the row's `covered_tasks`). `measures` lists every key in `MEASURED`: mean
-reward, cost and wall time per trial, and the Ranked card's token kinds, thinking share and cache hit rate. Each entry
+reward, cost and wall time per trial, plus input, output, cached and reasoning tokens. Each entry
 gives the registry's aggregate over task means as `value` (a median for the token kinds) and the tasks it was recorded
 on as `tasks` (the app's "recorded on N of M"), and the task means' `median`, which wall time draws. It carries no
 interval or quartile (owner, 2026-11-15: the page draws bars only, no whiskers or box). A key no task recorded for that row has every figure null and

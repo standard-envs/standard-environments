@@ -138,10 +138,6 @@ MEASURED = (
     "output_tokens",
     "cached_tokens",
     "reasoning_tokens",
-    "cache_write_tokens",
-    "uncached_input_tokens",
-    "thinking_share",
-    "cache_hit_rate",
 )
 #: The status part's digest, the literal the migration's trigger writes too; nothing
 #: compares it.
@@ -208,14 +204,14 @@ SHAPE = "shape"
 _FINE = 0.0001
 _DIGITS = 6
 _NOISE = 12
-#: The `SOURCED` parts' current shape and precision; a listing under another is asked
+#: The `SOURCED` parts' shape, precision and measured keys; an older listing is asked
 #: at each control worker start until a pass stores this one, which no run delays.
 _SHAPE_DIGEST = _digest(
     [
         _bare(model.model_json_schema(mode="serialization"))
         for model in (PublicLeaderboard, PublicAnalysis, PublicMeasures, PublicByTask)
     ]
-    + [[_FINE, _DIGITS, _NOISE], [BYTASK, CHUNK]]
+    + [[_FINE, _DIGITS, _NOISE], [BYTASK, CHUNK], list(MEASURED)]
 )
 
 
