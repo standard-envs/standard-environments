@@ -301,8 +301,15 @@ def _fake_gcloud(bin_dir: Path, tmp_path: Path, code: int = 0) -> None:
     script.chmod(script.stat().st_mode | stat.S_IEXEC)
 
 
-def _apply(tmp_path: Path, plans: list[int], apply_code: int = 0, gcloud: int = 0):
-    """Run the apply script on a root in *tmp_path* with a fake terraform and gcloud."""
+def _apply(
+    tmp_path: Path,
+    plans: list[int],
+    apply_code: int = 0,
+    gcloud: int = 0,
+    *flags: str,
+):
+    """Run the apply script on a root in *tmp_path* with a fake terraform and gcloud,
+    passing *flags* before the root."""
     _write(tmp_path, {"infra/app/x.auto.tfvars": 'project_id = "proj-1"\n'})
     bin_dir = _fake_terraform(tmp_path, plans, apply_code)
     _fake_gcloud(bin_dir, tmp_path, gcloud)
@@ -312,7 +319,7 @@ def _apply(tmp_path: Path, plans: list[int], apply_code: int = 0, gcloud: int = 
         "RUNNER_TEMP": str(tmp_path / "rt"),
     }
     done = subprocess.run(
-        ["bash", str(APPLY), "infra/app"],
+        ["bash", str(APPLY), *flags, "infra/app"],
         cwd=tmp_path,
         env=env,
         capture_output=True,
@@ -381,6 +388,20 @@ def test_a_failed_plan_after_the_apply_turns_the_step_red(tmp_path: Path) -> Non
     assert calls == ["mint", "init", "plan", "mint", "apply", "mint", "plan"]
     assert "::error title=Terraform drift::infra/app" in done.stdout
     assert "the root is unverified" in done.stdout
+
+
+@pytest.mark.parametrize(("plan", "code"), [(0, 0), (2, 1), (1, 1)])
+def test_a_check_only_plans_and_turns_red_on_what_remains(
+    tmp_path: Path, plan: int, code: int
+) -> None:
+    """`--check`, which the gateway job runs after its targeted apply, applies nothing
+    and fails as Terraform drift when a fresh plan shows changes or fails."""
+    done, calls = _apply(tmp_path, [plan], 0, 0, "--check")
+
+    assert done.returncode == code, done.stdout + done.stderr
+    assert calls == ["mint", "init", "mint", "plan"]
+    assert "-out=" not in (tmp_path / "calls").read_text().splitlines()[-1]
+    assert ("::error title=Terraform drift::infra/app" in done.stdout) == bool(code)
 
 
 def test_a_failed_apply_turns_the_step_red(tmp_path: Path) -> None:

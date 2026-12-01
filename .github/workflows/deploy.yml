@@ -553,7 +553,9 @@ jobs:
       deployments: write
     env:
       COMMIT: ${{ needs.pending.outputs.commit }}
-      SERVICE: google_cloud_run_v2_service.gateway
+      # The services Deploy updates in place with the files they mount; a fresh plan of the
+      # whole root afterwards fails the job on anything else (2026-12-01).
+      SERVICES: google_cloud_run_v2_service.gateway google_cloud_run_v2_service.runtime_proxy
       TF_IN_AUTOMATION: "true"
     steps:
       # The helpers come from this revision, as the apply job's do; a delayed run for an
@@ -616,7 +618,7 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/deployments/$id/statuses" -f state=in_progress >/dev/null
 
       # Beast's own login (the project owner's, as Build images uses); no step here sets another.
-      - name: Plan the gateway service and the files it mounts
+      - name: Plan the gateway services and the files they mount
         if: steps.decide.outputs.gateway == 'true'
         id: plan
         run: |
@@ -628,26 +630,17 @@ jobs:
           test -n "$project"
           terraform -chdir="$TF_ROOT" init -input=false -backend-config="bucket=${project}-tfstate"
           # The provider keys (variables.tf) stay what the state holds, so the plan keeps them.
-          state="$(terraform -chdir="$TF_ROOT" show -json)"
-          for name in openrouter_api_key cheaperinference_api_key; do
-            value="$(printf '%s' "$state" | jq -er --arg a "google_secret_manager_secret_version.$name" \
-              '.values.root_module.resources[] | select(.address == $a) | .values.secret_data')"
-            echo "::add-mask::$value"
-            export "TF_VAR_$name=$value"
+          . scripts/gateway_provider_keys.sh
+          targets=()
+          guarded=()
+          for service in $SERVICES; do
+            targets+=("-target=$service")
+            guarded+=(--service "$service")
           done
-          unset state value
-          terraform -chdir="$TF_ROOT" plan -input=false -no-color -target="$SERVICE" \
+          terraform -chdir="$TF_ROOT" plan -input=false -no-color "${targets[@]}" \
             -out="$RUNNER_TEMP/gateway.tfplan"
           terraform -chdir="$TF_ROOT" show -json "$RUNNER_TEMP/gateway.tfplan" \
-            | uv run --no-project python scripts/gateway_plan_guard.py --service "$SERVICE" >> "$GITHUB_OUTPUT"
-          # The whole root's plan names, as warnings, every change Deploy leaves for a hand apply;
-          # it only warns, so its own failure never blocks the admitted apply.
-          if ! terraform -chdir="$TF_ROOT" plan -input=false -no-color \
-              -out="$RUNNER_TEMP/gateway-all.tfplan" \
-            || ! terraform -chdir="$TF_ROOT" show -json "$RUNNER_TEMP/gateway-all.tfplan" \
-              | uv run --no-project python scripts/gateway_plan_guard.py --service "$SERVICE" --pending; then
-            echo "::warning::the whole-root plan failed, so changes left for a hand apply are not listed"
-          fi
+            | uv run --no-project python scripts/gateway_plan_guard.py "${guarded[@]}" >> "$GITHUB_OUTPUT"
 
       - name: Apply the gateway plan
         if: steps.plan.outputs.apply == 'true'
@@ -658,13 +651,26 @@ jobs:
           export GOOGLE_OAUTH_ACCESS_TOKEN TF_DATA_DIR="$RUNNER_TEMP/gateway-terraform"
           terraform -chdir="$TF_ROOT" apply -input=false -no-color "$RUNNER_TEMP/gateway.tfplan"
 
+      # As for the terraform job's roots, what a fresh plan still shows turns the job red with a
+      # Terraform drift error; it runs when the guard found nothing to apply, too.
+      - name: Fail when the gateway root still shows changes
+        if: steps.decide.outputs.gateway == 'true'
+        id: drift
+        run: |
+          set -euo pipefail
+          GOOGLE_OAUTH_ACCESS_TOKEN="$(gcloud auth print-access-token)"
+          echo "::add-mask::$GOOGLE_OAUTH_ACCESS_TOKEN"
+          export GOOGLE_OAUTH_ACCESS_TOKEN TF_DATA_DIR="$RUNNER_TEMP/gateway-terraform"
+          . scripts/gateway_provider_keys.sh
+          scripts/terraform_apply_root.sh --check "$TF_ROOT" < /dev/null
+
       - name: Record the outcome
         if: always() && env.DEPLOYMENT_ID != ''
         env:
           GH_TOKEN: ${{ github.token }}
           OUTCOME: ${{ job.status == 'success' && 'success' || 'failure' }}
         run: |
-          rm -f "$RUNNER_TEMP/gateway.tfplan" "$RUNNER_TEMP/gateway-all.tfplan"
+          rm -f "$RUNNER_TEMP/gateway.tfplan"
           gh api "repos/${GITHUB_REPOSITORY}/deployments/${DEPLOYMENT_ID}/statuses" \
             -f state="$OUTCOME" \
             -f log_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null

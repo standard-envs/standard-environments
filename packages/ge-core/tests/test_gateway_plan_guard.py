@@ -15,6 +15,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 SERVICE = "google_cloud_run_v2_service.gateway"
+PROXY = "google_cloud_run_v2_service.runtime_proxy"
 PROJECT = "projects/general-envs-poc-20260824/secrets/"
 
 
@@ -185,25 +186,39 @@ def test_a_plan_without_the_service_is_refused(
     assert code == 1 and f"{SERVICE} is not in the plan" in err
 
 
-def test_changes_left_outside_the_gateway_are_named_for_a_hand_apply(
+def _proxy(actions: list[str]) -> dict[str, Any]:
+    """The runtime facade's change: a new image and no mounted files."""
+
+    def template(image: str) -> dict[str, Any]:
+        """A service template running *image*."""
+        return {"template": [{"containers": [{"image": image}]}]}
+
+    return {
+        "address": PROXY,
+        "type": "google_cloud_run_v2_service",
+        "change": {
+            "actions": actions,
+            "before": template("gateway-runtime@sha256:67d64307"),
+            "after": template("gateway-runtime@sha256:170994f4"),
+        },
+    }
+
+
+def test_the_runtime_proxys_new_image_is_applied_with_the_gateway(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Review finding 2026-11-30: a merge changing only hand-applied resources planned
-    to nothing and went unmentioned; the untargeted plan now names each one."""
-    left = [
-        _other("google_storage_bucket.call_records", ["update"]),
-        _other("google_cloud_run_v2_service.runtime_proxy", ["update"]),
-    ]
+    """2026-12-01: #2479's runtime_proxy image sat unapplied for ten days, since Deploy
+    only warned of it; an in-place update of either named service is now admitted."""
+    both = ("--service", PROXY)
 
-    code, out, _ = _run(STALE_CALLBACK + left, capsys, "--pending")
-    quiet = _run(STALE_CALLBACK, capsys, "--pending")
-
-    lines = out.splitlines()
-    assert code == 0 and len(lines) == 2
-    for change, line in zip(left, lines, strict=True):
-        assert line.startswith("::warning::") and change["address"] in line
-        assert "okf/runbooks/platform-gateway-cloud-run.md" in line
-    assert quiet[:2] == (0, "")
+    assert _run(STALE_CALLBACK + [_proxy(["update"])], capsys, *both)[:2] == (
+        0,
+        "apply=true",
+    )
+    code, _, err = _run(STALE_CALLBACK + [_proxy(["delete", "create"])], capsys, *both)
+    assert code == 1 and PROXY in err
+    code, _, err = _run(STALE_CALLBACK, capsys, *both)
+    assert code == 1 and f"{PROXY} is not in the plan" in err
 
 
 def test_deploy_reads_from_state_exactly_the_variables_with_no_value() -> None:
@@ -220,7 +235,7 @@ def test_deploy_reads_from_state_exactly_the_variables_with_no_value() -> None:
         for line in path.read_text().splitlines()
         if "=" in line and not line.lstrip().startswith("#")
     }
-    plan_step = (ROOT / ".github" / "workflows" / "deploy.yml").read_text()
-    loop = re.search(r"for name in ([\w ]+); do", plan_step)
+    keys = (ROOT / "scripts" / "gateway_provider_keys.sh").read_text()
+    loop = re.search(r"for name in ([\w ]+); do", keys)
     assert loop is not None
     assert set(loop.group(1).split()) == no_default - given

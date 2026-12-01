@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 # Deploy's apply of one Terraform root: plan the whole root, apply a non-empty plan, then
-# fail if a fresh plan still shows changes. Usage: terraform_apply_root.sh <root>
+# fail if a fresh plan still shows changes; --check runs only that fresh plan.
 set -uo pipefail
-root="${1:?usage: terraform_apply_root.sh <root>}"
+check=false
+if [ "${1:-}" = "--check" ]; then
+  check=true
+  shift
+fi
+root="${1:?usage: terraform_apply_root.sh [--check] <root>}"
 
 # Prints an error annotation naming the root and exits 1.
 fail() {
@@ -27,18 +32,20 @@ plan="$TF_DATA_DIR/deploy.tfplan"
 mint "Terraform not applied"
 terraform -chdir="$root" init -input=false -no-color -backend-config="bucket=${project}-tfstate" \
   || fail "Terraform not applied" "init failed"
-terraform -chdir="$root" plan -input=false -no-color -detailed-exitcode -out="$plan"
-case $? in
-  0) echo "$root: no changes"; exit 0 ;;
-  2) ;;
-  *) fail "Terraform not applied" "plan failed" ;;
-esac
-mint "Terraform not applied"
-terraform -chdir="$root" apply -input=false -no-color "$plan" || fail "Terraform not applied" "apply failed"
+if [ "$check" = false ]; then
+  terraform -chdir="$root" plan -input=false -no-color -detailed-exitcode -out="$plan"
+  case $? in
+    0) echo "$root: no changes"; exit 0 ;;
+    2) ;;
+    *) fail "Terraform not applied" "plan failed" ;;
+  esac
+  mint "Terraform not applied"
+  terraform -chdir="$root" apply -input=false -no-color "$plan" || fail "Terraform not applied" "apply failed"
+fi
 mint "Terraform drift"
 terraform -chdir="$root" plan -input=false -no-color -detailed-exitcode
 case $? in
-  0) echo "$root: applied, and a fresh plan shows no changes" ;;
+  0) echo "$root: a fresh plan after the apply shows no changes" ;;
   2) fail "Terraform drift" "a fresh plan after the apply still shows changes" ;;
   *) fail "Terraform drift" "the plan after the apply failed, so the root is unverified" ;;
 esac
