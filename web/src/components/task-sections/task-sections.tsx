@@ -360,7 +360,7 @@ function statusLabel(status: GateCheck["status"]) {
   return status[0].toUpperCase() + status.slice(1);
 }
 
-/** Every run of any version of this task the viewer may read, with outcome, cost and trace links. */
+/** The runs of this task across its versions that the viewer may read, with outcome, cost and trace links. */
 export function TaskRunsSection({ task, devUserId }: { task: Task; devUserId: string }) {
   const runs = useTaskRuns(task.id, task.digest, devUserId, true);
   return <div className={styles.root}><RunsWorkspace runs={runs} devUserId={devUserId} /></div>;

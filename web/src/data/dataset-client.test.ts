@@ -1613,6 +1613,7 @@ describe("fetchTaskRuns", () => {
     const runs = await fetchTaskRuns(TASK_ID, null);
 
     expect(runs.items.map((run) => run.trialId)).toEqual([CORPUS_TRIAL_ID]);
+    expect(runs.items[0].taskVersion).toBeNull();
   });
 
   /** The dataset client keeps a listed trial's leaderboard reason. */

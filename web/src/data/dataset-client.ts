@@ -1744,7 +1744,8 @@ export async function fetchTaskRuns(
   // so another version with no row here has no corpus runs; they add to the page, which is never trimmed.
   const taskIds = new Set([taskId, ...wire.items.map((trial) => trial.task_id)]);
   const digests = new Set([taskDigest, ...wire.items.map((trial) => trial.task_digest)]);
-  // Task ids and digests never collide, so one map gives a corpus run its version by either.
+  // Task ids and digests never collide, so one map gives a corpus run its version by either;
+  // one that no row names has no known version, so it gets no chip.
   const versions = new Map<string, number | null>();
   for (const trial of wire.items) {
     for (const key of [trial.task_id, trial.task_digest]) {
