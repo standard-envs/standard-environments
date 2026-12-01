@@ -101,6 +101,23 @@ WORD_QUOTING = re.compile(r"\$'((?:\\.|[^'\\])*)'|'([^']*)'|\"([^\"]*)\"|\\(.)")
 CASE_WORD = re.compile(r"(?<![\w-])(case|esac)(?![^\s;&|()<>])")
 #: What a word follows to start a command: an operator or one of these keywords.
 COMMAND_KEYWORDS = {"then", "do", "else", "elif", "if", "while", "until", "{", "!"}
+#: How a reserved word leading a command moves the depth of open compounds: `if`, a
+#: loop, `case` and `{` open one, and `fi`, `done`, `esac` and `}` close it.
+COMPOUND_DEPTH = {
+    "if": 1,
+    "while": 1,
+    "until": 1,
+    "for": 1,
+    "select": 1,
+    "case": 1,
+    "{": 1,
+    "fi": -1,
+    "done": -1,
+    "esac": -1,
+    "}": -1,
+}
+#: One word, or an `||`, at the start of a command.
+LEADING_WORD = re.compile(r"\s*(\|\||[^\s;&|()<>]+)")
 #: An HCL heredoc opener inside an expression, its body starting on the next line.
 HCL_HEREDOC = re.compile(r"<<-?([A-Za-z_][\w-]*)[ \t]*(?=\n)")
 #: `TF_ROOT=<anything>/infra/<root>` as a step writes it to $GITHUB_ENV.
@@ -158,6 +175,11 @@ class _Frame:
     braces: int = 0
     # Inside `[[ ... ]]`, whose `&&` and `||` join tests, not commands.
     conditional: bool = False
+    # Compounds open in a command that runs only when an `||`'s left side fails,
+    # the `parens` depth an `||` subshell opened at (-1 for none), and its command's.
+    held: int = 0
+    held_parens: int = -1
+    start_parens: int = 0
 
 
 def _close(frames: list[_Frame]) -> _Frame:
@@ -166,6 +188,34 @@ def _close(frames: list[_Frame]) -> _Frame:
     closed = frames.pop()
     frames[-1].heredocs += closed.heredocs
     return closed
+
+
+def _depth(code: str) -> int:
+    """How far a command's leading reserved words (`if`, `{`, `fi`, `done` and the like)
+    move the depth of the compound commands open around it."""
+    depth, i = 0, 0
+    while word := LEADING_WORD.match(code, i):
+        if word[1] in COMPOUND_DEPTH:
+            depth += COMPOUND_DEPTH[word[1]]
+        elif word[1] != "||" and word[1] not in COMMAND_KEYWORDS:
+            break
+        i = word.end()
+    return depth
+
+
+def _guard(frame: _Frame, code: str) -> str:
+    """A command as the scan keeps it: in a compound an `||` command opened it runs only
+    when the left side fails, so it keeps an `||` in front, where no apply matches."""
+    lead = code.lstrip().startswith("||")
+    held = frame.held > 0 or 0 <= frame.held_parens < frame.start_parens
+    if held or lead:
+        frame.held = max(0, frame.held + _depth(code))
+        if frame.held_parens < 0 and frame.parens > frame.start_parens:
+            frame.held_parens = frame.start_parens
+    if frame.parens <= frame.held_parens:
+        frame.held_parens = -1
+    frame.start_parens = frame.parens
+    return "|| " + code if held and not lead else code
 
 
 def _commands(run: str) -> list[str]:
@@ -186,7 +236,9 @@ def _commands(run: str) -> list[str]:
         if ch == "\n" and quote is None:
             # A newline right after `||` keeps its list going, so the `||` stays.
             pending = code if code.strip() == "||" else ""
-            lines += [code] if code.strip() and not pending else []
+            if not pending:
+                kept = _guard(frames[0], code)
+                lines += [kept] if code.strip() else []
             code, i, glued = pending, i + 1, -1
             for heredoc in frame.heredocs:
                 i = _heredoc_end(run, i, *heredoc)
@@ -323,7 +375,8 @@ def _commands(run: str) -> list[str]:
             and (ch == ";" or run.startswith(("&&", "||"), i))
             and not (frame.conditional and ch != ";")
         ):
-            lines += [code] if code.strip() else []
+            kept = _guard(frames[0], code)
+            lines += [kept] if code.strip() else []
             # Bash runs what `||` joins only when the command before fails, so it
             # keeps the `||` in front, where no apply matches.
             code, glued = ("|| " if run.startswith("||", i) else ""), -1
@@ -331,7 +384,7 @@ def _commands(run: str) -> list[str]:
             continue
         code += ch
         i += 1
-    return lines + ([code] if code.strip() else [])
+    return lines + ([_guard(frames[0], code)] if code.strip() else [])
 
 
 def _read_prefix(prefix: str) -> tuple[str | None, list[str]]:

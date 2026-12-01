@@ -313,6 +313,33 @@ from test_terraform_roots import (
                 'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
             ),
         ),
+        # So does every command in the `if`, `{ }` or `( )` an `||` opens.
+        (
+            "gateway",
+            DEPLOY.replace(
+                'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+                'true || if true; then terraform -chdir="$TF_ROOT" apply '
+                "-input=false gateway.tfplan; fi",
+            ),
+        ),
+        (
+            "gateway",
+            DEPLOY.replace(
+                '      - run: terraform -chdir="$TF_ROOT" apply '
+                "-input=false gateway.tfplan",
+                "      - run: |\n          true ||\n          {\n            "
+                'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan'
+                "\n          }",
+            ),
+        ),
+        (
+            "gateway",
+            DEPLOY.replace(
+                'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+                'true || (cd . && terraform -chdir="$TF_ROOT" apply '
+                "-input=false gateway.tfplan)",
+            ),
+        ),
     ],
     ids=[
         "check-only",
@@ -366,6 +393,9 @@ from test_terraform_roots import (
         "apply-inside-test",
         "apply-after-or",
         "apply-after-or-on-next-line",
+        "apply-in-if-after-or",
+        "apply-in-group-after-or-on-next-line",
+        "apply-in-subshell-after-or",
     ],
 )
 def test_a_job_whose_apply_steps_were_removed_applies_nothing(
@@ -406,6 +436,11 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         # `||` joins the echo, and `&&` the apply to that whole list.
         "true || echo x && "
         'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # The `||` holds only until the compound it opens closes.
+        "true || { echo x; }; "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        "true || (echo x); "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
         '|\n          if true; then terraform -chdir="$TF_ROOT" apply x.tfplan; fi',
         "|\n          case a in\n"
         '            a|b) terraform -chdir="$TF_ROOT" apply x.tfplan ;;\n'
@@ -421,6 +456,8 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         "after-and",
         "after-semicolon",
         "after-or-then-and",
+        "after-group-after-or",
+        "after-subshell-after-or",
         "after-then",
         "in-case-pattern",
         "after-closed-test",
