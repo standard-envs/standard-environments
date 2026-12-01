@@ -1,0 +1,6 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "agent8/sta-107-ruff-e501"
+  at: "2026-12-01T20:19:18.917224Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for the gate budget (1.5 GB, one core, bounded_suite.py) and read that paragraph. The wrap does not change those numbers. Did not read the rest of the note."
