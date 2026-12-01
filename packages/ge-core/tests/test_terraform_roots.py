@@ -141,6 +141,22 @@ def test_an_entry_naming_no_directory_is_refused(tmp_path: Path, entry: str) -> 
 
 
 @pytest.mark.parametrize(
+    ("entry", "path"),
+    [
+        ('[[roots]]\npath = "infra/app"\njob = "terraform"', "infra/app"),
+        ('[[roots]]\npath = "infra/modules/db"\njob = "terraform"', "infra/modules/db"),
+    ],
+    ids=["root-twice", "module-and-root"],
+)
+def test_a_path_named_twice_is_refused(tmp_path: Path, entry: str, path: str) -> None:
+    """Review finding 2026-12-01: a path named twice, as two roots or a root and a
+    module, passed `check`, so Deploy applied it twice or applied a module as a root."""
+    repo = _repo(tmp_path, f"{REGISTRY_TWO}\n{entry}\n")
+
+    assert _roots().problems(repo) == [f"{path} is in {REGISTRY} more than once"]
+
+
+@pytest.mark.parametrize(
     ("entry", "problem"),
     [
         ('job = "terraform"\nexempt = "both"', "names both a job and exempt"),
@@ -307,6 +323,21 @@ def test_a_version_planned_on_another_policy_is_refused(
 
     assert code == 1 and out.startswith(NOT_KEPT)
     assert 'deletion_policy = "ABANDON"' in out and CLEAR not in out
+
+
+def test_a_policy_known_only_after_apply_is_refused_as_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Review finding 2026-12-01: Terraform leaves a value unknown until apply out of
+    `after` and marks it in `after_unknown`, so the refusal says unknown, not unset."""
+    version = _version(["create"], None, _values(None))
+    version["change"]["after_unknown"] = {"deletion_policy": True}
+
+    code, out = _check_plan(_plan(version), monkeypatch, capsys)
+
+    assert code == 1 and out.startswith(NOT_KEPT)
+    assert "planned on deletion_policy unknown;" in out and CLEAR not in out
 
 
 @pytest.mark.parametrize(

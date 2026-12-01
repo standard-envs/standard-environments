@@ -348,8 +348,9 @@ On every merge (not a rollback, and not while `DEPLOY_PAUSED` is `true`) the `te
 
 - fails red when `scripts/terraform_roots.py check` finds a directory of `.tf` files under
   `infra/` that the registry names neither as a root nor as a module, an entry whose path holds
-  no `.tf` files, or a root that names both a job and an exemption, neither, or a job other
-  than `terraform` or `gateway`. The check reads only the registry and the directory listing,
+  no `.tf` files, a path the registry names more than once (as two roots, or a root and a
+  module), or a root that names both a job and an exemption, neither, or a job other than
+  `terraform` or `gateway`. The check reads only the registry and the directory listing,
   never a `.tf` file or a workflow, so a new root or module is added to the registry by hand;
 - skips a merge from before `infra/terraform-roots.toml` existed, since Deploy runs main's
   workflow on that merge's checkout, which lacks the job's scripts, and the registry's own merge
@@ -365,17 +366,17 @@ On every merge (not a rollback, and not while `DEPLOY_PAUSED` is `true`) the `te
   `terraform_roots.py check-plan` (an empty plan too, so every merge's log shows each root's
   check), applies a non-empty plan the check passed, then plans again and fails red with a
   `Terraform drift` error when changes remain. A failed init, plan, check or apply fails it with
-  `Terraform not applied`.
+  `Terraform not applied`. The red job fails the Deploy run, which GitHub reports as it does any
+  failed stage, and the next merge's Deploy plans and applies again.
 - `check-plan` refuses, with a `Secret version not kept` error, any managed
   `google_secret_manager_secret_version` the plan deletes (a replace, a destroy or a deposed
   object) while its state holds a `deletion_policy` other than `ABANDON`, because Terraform
   destroys with the policy in state, and `DELETE` or `DISABLE` strands a revision that mounts the
   version (2026-11-30: the gateway's first apply destroyed the config and callback versions its
   serving revision mounted). It also refuses any version the plan leaves on a policy other than
-  `ABANDON`, whether the plan creates, updates or keeps it, so a later replace cannot destroy it. It refuses a
-  JSON plan format other than 1.x with `Terraform plan not read`, and prints only addresses,
-  actions and policy names, never the `secret_data` the plan holds in clear. The red job fails the Deploy run, which GitHub reports as
-  it does any failed stage, and the next merge's Deploy plans and applies again.
+  `ABANDON`, whether the plan creates, updates or keeps it, so a later replace cannot destroy
+  it. It refuses a JSON plan format other than 1.x with `Terraform plan not read`, and prints
+  only addresses, actions and policy names, never the `secret_data` the plan holds in clear.
 
 Before this job no workflow applied these two roots. On 2026-11-30 a plan of `main` found #2477's
 alert filter, #2620's and #2623's Error Reporting grants and #2639's deployer grant never

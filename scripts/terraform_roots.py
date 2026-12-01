@@ -33,18 +33,25 @@ def _registry(repo: Path) -> dict[str, Any]:
 
 def problems(repo: Path = REPO_ROOT) -> list[str]:
     """Each way the registry and the .tf directories under infra/ disagree."""
+    # Review 2026-12-01 asked for the old ABANDON scan of .tf files: STA-164 reads no
+    # HCL, and this check runs only in Deploy's terraform job, as check-plan does, so
+    # the scan gave no earlier signal than check-plan's on the plan Deploy applies.
     registry = _registry(repo)
     roots, modules = registry.get("roots", []), registry.get("modules", [])
     dirs = _tf_dirs(repo)
-    named = {entry.get("path", "") for entry in roots + modules}
+    paths = [entry.get("path", "") for entry in roots + modules]
     found = [
         f"{path} has .tf files that {REGISTRY} names neither as a root nor a module"
-        for path in sorted(dirs - named)
+        for path in sorted(dirs - set(paths))
     ]
     found += [
-        f"{entry.get('path', '')} is in {REGISTRY} but has no .tf files"
-        for entry in roots + modules
-        if entry.get("path", "") not in dirs
+        f"{path} is in {REGISTRY} but has no .tf files"
+        for path in paths
+        if path not in dirs
+    ]
+    found += [
+        f"{path} is in {REGISTRY} more than once"
+        for path in sorted({path for path in paths if paths.count(path) > 1})
     ]
     for entry in roots:
         path = entry.get("path", "")
@@ -82,6 +89,8 @@ def lost_versions(plan: dict[str, Any]) -> list[str]:
         held = (change.get("before") or {}).get("deletion_policy") or "unset"
         after = change.get("after")
         planned = (after or {}).get("deletion_policy") or "unset"
+        if (change.get("after_unknown") or {}).get("deletion_policy"):
+            planned = "unknown"
         if "delete" in change["actions"] and held != KEPT:
             found.append(
                 f"{address} ({actions}) is destroyed on deletion_policy {held}; "

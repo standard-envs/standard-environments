@@ -69,7 +69,9 @@ def judge(plan: dict[str, Any], services: list[str]) -> tuple[bool, list[str]]:
         if change["address"] in services and actions == ["update"]:
             continue
         # terraform_roots.py check-plan, run on this plan first, already refused any
-        # version it destroys or leaves on a policy other than ABANDON.
+        # version it destroys or leaves on a policy other than ABANDON (review
+        # 2026-12-01: test_the_plan_step_refuses_a_file_version_on_delete fails if
+        # the step drops that check, so the guard keeps no copy of it).
         if change["type"] == SECRET_VERSION and (
             (_secret_id(change) in mounted and actions in VERSION_ACTIONS)
             # Any version: -target also pulls in the env-var secrets in depends_on.

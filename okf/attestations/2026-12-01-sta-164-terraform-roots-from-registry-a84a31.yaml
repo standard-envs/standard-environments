@@ -26,3 +26,10 @@
   status: pass
   method: "STA-164: read the 'How a callback change reaches the gateway' paragraph against deploy.yml's gateway plan step (check-plan, then the guard). The rest of the note was not re-read."
   details: "The gateway job applies only after check-plan and the guard both pass."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-164-terraform-roots-from-registry"
+  at: "2026-12-01T14:15:21.696620Z"
+  kind: reread
+  status: pass
+  method: "STA-164 review fixes: re-read the check bullet, the per-root apply bullet and the check-plan bullet against scripts/terraform_roots.py problems (duplicate paths) and lost_versions (after_unknown), and terraform_apply_root.sh; test_a_path_named_twice_is_refused and test_a_policy_known_only_after_apply_is_refused_as_unknown red then green. The rest of the note was not re-read."
+  details: "check also refuses a path named more than once; the 'red job fails the Deploy run' sentence is back on the per-root apply bullet it describes."
