@@ -12,7 +12,6 @@ covers:
   - "services/api/src/ge_api/db/tables/__init__.py"
   - "services/api/src/ge_api/db/schema_revision.py"
   - "services/api/migrations/versions/20261105_collaborative_docs.py"
-  - "services/api/tests/test_docs_foundation.py"
   - "services/api/src/ge_api/services/docs_content.py"
   - "services/api/tests/test_docs_content.py"
   - "services/api/tests/fixtures/docs-editor-blocknote.json"
