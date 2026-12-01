@@ -343,13 +343,14 @@ On every merge (not a rollback, and not while `DEPLOY_PAUSED` is `true`) the `te
   is not a root, names neither a job nor an exemption reason, or names a job that does not
   apply it (only `terraform`, or a job whose `TF_ROOT` is that root, does: set in the job's
   `env`, or written to `$GITHUB_ENV` by a step, as the gateway job does for its archived
-  copy of the merge's `infra/litellm/gcp`; either job counts only while a step not turned off
-  with `if: false` has an uncommented line outside a shell heredoc body (opened only by an
+  copy of the merge's `infra/litellm/gcp`; either job counts only while the job and a step of
+  it, neither turned off with `if: false` or `${{ false }}` in any spacing, have an
+  uncommented line outside a shell heredoc body (opened only by an
   unquoted `<<` before any comment), continuations
   joined, whose command is `terraform [-chdir=...] apply` or `scripts/terraform_apply_root.sh`
   without `--check`; the `terraform` job counts only while one step pipes
-  `terraform_roots.py deploy`, or writes it to a file a later line reads with `<`, into that
-  script given a `$variable` root), or a
+  `terraform_roots.py deploy` into a `while ... read` loop, or writes it to a file a later
+  loop's `done <` reads, and that loop gives the script a `$variable` root), or a
   `google_secret_manager_secret_version` in a root or module without its own top-level
   `deletion_policy = "ABANDON"` (one inside `secret_data`'s object, a heredoc or a `#`, `//`
   or `/* */` comment does not count, and comment markers inside strings, strings nested in a
@@ -647,8 +648,8 @@ while `last-release.sh terraform-sha` names another commit, as when an older mer
 replaced the tip's in `terraform-apply`. A failed read counts as not owing, so a blip never re-releases a live tip; the next
 tick reads it again. The one repair per tip has one exception: when Terraform or the gateway is
 still owed and the tip's newest Deploy, started after its newest Migrate, ended with that lane's
-`terraform` or `gateway` job `cancelled` before any step ran (`displaced_deploy`, as GitHub ends a
-pending job another merge's job
+`terraform` or `gateway` job `cancelled` before any step ran (`displaced_deploy`, which reads
+every page of the run's jobs, as GitHub ends a pending job another merge's job
 replaced) and its other apply job succeeded, was skipped or was displaced too, the healer
 dispatches Migrate again, since no apply in that Deploy failed and so none can be repeated. A
 Deploy whose other apply failed or stopped mid-run gets only the one repair. It records that retry under the displaced Deploy's run id

@@ -192,6 +192,22 @@ jobs:
             ),
         ),
         ("terraform", DEPLOY.replace("done < roots.txt", "done < old-roots.txt")),
+        # The listing read by a command that is not the loop applying each root.
+        (
+            "terraform",
+            DEPLOY.replace("done < roots.txt", "done < old-roots.txt").replace(
+                "          while", "          cat < roots.txt\n          while"
+            ),
+        ),
+        ("terraform", DEPLOY.replace('"$root" <', '"$root" --check <')),
+        ("gateway", DEPLOY.replace("  gateway:\n", "  gateway:\n    if: false\n")),
+        (
+            "gateway",
+            DEPLOY.replace(
+                "      - run: terraform",
+                "      - if: ${{false}}\n        run: terraform",
+            ),
+        ),
     ],
     ids=[
         "check-only",
@@ -204,6 +220,10 @@ jobs:
         "in-heredoc",
         "listing-discarded",
         "listing-unread",
+        "listing-read-elsewhere",
+        "check-after-root",
+        "job-off",
+        "step-off-unspaced",
     ],
 )
 def test_a_job_whose_apply_steps_were_removed_applies_nothing(

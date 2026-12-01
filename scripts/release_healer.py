@@ -424,7 +424,9 @@ def displaced_deploy(
         return None
     try:
         path = f"repos/{repo}/actions/runs/{deploy['id']}/jobs?per_page=100"
-        jobs = gh(path)["jobs"]
+        jobs = [
+            job for page in gh(path, "--paginate", "--slurp") for job in page["jobs"]
+        ]
     except (subprocess.CalledProcessError, OSError, ValueError, KeyError) as exc:
         print(f"release-healer: job read failed ({exc!r}); not displaced", flush=True)
         return None

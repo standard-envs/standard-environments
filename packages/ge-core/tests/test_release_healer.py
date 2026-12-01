@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import importlib.util
 import json
+import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -707,18 +708,22 @@ def test_an_apply_job_is_displaced_only_when_github_cancelled_it_unstarted(
     """A pending job another merge's job replaced in `terraform-apply` or
     `gateway-apply` ends cancelled with no steps; a failed or started apply is not."""
     snap = _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED, live=HEALTHY)
-    asked: list[str] = []
+    asked: list[tuple[str, ...]] = []
 
-    def gh(path: str) -> Any:
-        """The jobs of the tip's Deploy run."""
-        asked.append(path)
+    def gh(path: str, *flags: str) -> Any:
+        """The jobs of the tip's Deploy run, the lane's job on the second page."""
+        asked.append((path, *flags))
         lane = {"name": job, "conclusion": conclusion, "steps": steps}
-        return {"jobs": [{"name": "apply", "conclusion": "cancelled"}, lane]}
+        return [
+            {"jobs": [{"name": "apply", "conclusion": "cancelled"}]},
+            {"jobs": [lane]},
+        ]
 
     assert healer.displaced_deploy(healer.REPO, snap, lanes, gh) == (
         39311005316 if displaced else None
     )
-    assert asked == [f"repos/{healer.REPO}/actions/runs/39311005316/jobs?per_page=100"]
+    path = f"repos/{healer.REPO}/actions/runs/39311005316/jobs?per_page=100"
+    assert asked == [(path, "--paginate", "--slurp")]
 
 
 @pytest.mark.parametrize(
@@ -744,14 +749,16 @@ def test_a_deploy_whose_other_apply_job_failed_is_not_displaced(
     repeat that failed apply past the limit."""
     snap = _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED, live=HEALTHY)
 
-    def gh(path: str) -> Any:
+    def gh(path: str, *flags: str) -> Any:
         """The displaced lane's job and its sibling apply job."""
-        return {
-            "jobs": [
-                {"name": lane, "conclusion": "cancelled", "steps": []},
-                {"name": sibling, "conclusion": conclusion, "steps": steps},
-            ]
-        }
+        return [
+            {
+                "jobs": [
+                    {"name": lane, "conclusion": "cancelled", "steps": []},
+                    {"name": sibling, "conclusion": conclusion, "steps": steps},
+                ]
+            }
+        ]
 
     assert healer.displaced_deploy(healer.REPO, snap, {lane}, gh) == (
         39311005316 if displaced else None
@@ -770,22 +777,31 @@ def test_a_migrate_newer_than_the_displaced_deploy_is_not_retried_again() -> Non
     runs = {**snap.runs, healer.MIGRATE: [*snap.runs[healer.MIGRATE], retried]}
     snap = dataclasses.replace(snap, runs=runs)
 
-    def gh(path: str) -> Any:
+    def gh(path: str, *flags: str) -> Any:
         """A displaced terraform job, which must not be read."""
         raise AssertionError(path)
 
     assert healer.displaced_deploy(healer.REPO, snap, {"terraform"}, gh) is None
 
 
-@pytest.mark.parametrize("error", [ValueError("empty body"), KeyError("jobs")])
+@pytest.mark.parametrize(
+    "error",
+    [
+        ValueError("empty body"),
+        KeyError("jobs"),
+        subprocess.CalledProcessError(1, ["gh", "api"]),
+        OSError("no gh"),
+    ],
+    ids=["bad-json", "no-jobs", "gh-failed", "no-gh"],
+)
 def test_an_unreadable_job_list_counts_as_not_displaced(
     error: Exception, capsys
 ) -> None:
-    """A bad JSON body or missing `jobs` crashed the tick, though a failed read
-    counts as not displaced."""
+    """A failed `gh api` call, a bad JSON body or a missing `jobs` crashed the tick,
+    though a failed read counts as not displaced."""
     snap = _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED, live=HEALTHY)
 
-    def gh(path: str) -> Any:
+    def gh(path: str, *flags: str) -> Any:
         """A read that fails the way `_gh` can."""
         raise error
 
@@ -895,9 +911,8 @@ def test_a_tick_dispatches_migrate_for_a_live_tip_an_apply_still_owes(
 def test_a_tick_dispatches_migrate_again_only_for_a_displaced_apply_job(
     tmp_path: Path, lane: str, conclusion: str, sent: int
 ) -> None:
-    """main() reads the tip's Deploy jobs when a lane is owed, so a tip it already
-    dispatched Migrate for is dispatched again only when that lane's job was displaced,
-    and only once while GitHub has yet to list that Migrate."""
+    """With a lane owed, main() reads the tip's Deploy jobs and re-dispatches Migrate
+    only for that lane's displaced job, once while GitHub has yet to list it."""
     snap = _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED)
     state = tmp_path / ".ge-data" / "release-healer"
     state.mkdir(parents=True)
@@ -909,9 +924,9 @@ def test_a_tick_dispatches_migrate_again_only_for_a_displaced_apply_job(
         sends.append(workflow)
         return True
 
-    def gh(path: str) -> Any:
+    def gh(path: str, *flags: str) -> Any:
         """The Deploy run's jobs, the owed lane's job ending as the case says."""
-        return {"jobs": [{"name": lane, "conclusion": conclusion, "steps": []}]}
+        return [{"jobs": [{"name": lane, "conclusion": conclusion, "steps": []}]}]
 
     terraform, gateway = lane == "terraform", lane == "gateway"
     with (
