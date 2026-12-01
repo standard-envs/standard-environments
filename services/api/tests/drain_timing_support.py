@@ -1,4 +1,4 @@
-"""Helpers for tests of drain timing log lines."""
+"""Each process's root log level, shared by the launch-stage and rebuild-timing tests."""
 
 from __future__ import annotations
 

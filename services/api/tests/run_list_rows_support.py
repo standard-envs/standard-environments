@@ -27,8 +27,6 @@ from ge_api.services.runs import (
     viewer_owns,
 )
 
-IMMUTABLE, POINTED_AT = "23514", ("23503", "23001")
-
 
 async def _stored(session) -> tuple[dict[UUID, Any], dict[UUID, list[RunListPart]]]:
     """Every run stored, then each stored row and its parts by run."""
