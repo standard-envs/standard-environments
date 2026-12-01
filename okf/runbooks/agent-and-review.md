@@ -70,7 +70,7 @@ The rules are in `CLAUDE.md`:
    for the page or API that enforces it, naming the lanes it affects (`CLAUDE.md` OKF rule 3).
 10. A plan is written to `.notes/plans/` by absolute path and posted to its Linear issue (in
     the description, or in a Linear document linked from it), where the principal comments,
-    and each comment is applied to the issue and the file together (`CLAUDE.md` Plans rule 1).
+    and each comment is applied to that Linear copy and the file together (`CLAUDE.md` Plans rule 1).
 11. No long command holds a session in the foreground: the gate, a push that runs it, a test
     suite, a build, a server or a headless review is started as a background process with a
     watcher on its output, and the session stays free while it runs (`CLAUDE.md` Agents rule 3).
