@@ -69,7 +69,8 @@ export function useCreateApiKey(userId: string) {
     // The new row joins the cache at once; the refresh is not awaited, so the one-time
     // secret reaches the page even while it hangs, and a failed one still lists the key.
     onSuccess: (created) => {
-      queryClient.setQueryData<ApiKey[]>(apiKeyKeys.own(userId), (keys) => [created.apiKey, ...(keys ?? [])]);
+      // A replica-backed list has no REST cache to seed; the new row arrives from its commit.
+      queryClient.setQueryData<ApiKey[]>(apiKeyKeys.own(userId), (keys) => (keys ? [created.apiKey, ...keys] : keys));
       void queryClient.invalidateQueries({ queryKey: apiKeyKeys.own(userId) });
     },
   });

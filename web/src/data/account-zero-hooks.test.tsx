@@ -19,7 +19,7 @@ vi.mock("@/lib/zero-reads", async (importOriginal) => ({
   useZeroKeyPrefix: /** The prefix the token mint answered with. */ () => replica.prefix,
 }));
 
-import { apiKeyKeys, useApiKeys, useRecordGatewayCalls } from "./api-keys-hooks";
+import { apiKeyKeys, useApiKeys, useCreateApiKey, useRecordGatewayCalls } from "./api-keys-hooks";
 import { profileKeys, useProfile } from "./profile-hooks";
 
 /** The query client each test can write a save answer into. */
@@ -108,4 +108,21 @@ it("shows a saved call-record switch until the replica row catches up", async ()
   await waitFor(() => expect(result.current.data).toBe(false));
   client.setQueryData(apiKeyKeys.recordCalls("alice"), true);
   await waitFor(() => expect(result.current.data).toBe(true));
+});
+
+it("does not hide the replica's other keys when a create seeds no REST cache", async () => {
+  replica.keys = [KEY];
+  const fetchMock = vi.fn(async () => Response.json({
+    key: "ge-sk-new.secret",
+    api_key: { prefix: "newkey", starts_with: "ge-sk-newkey", label: "new", created_at: "2026-12-01T00:00:00Z", last_used_at: null, expires_at: null, revoked_at: null, reaches_models: false },
+    reaches_models: false,
+    gateway_base_url: null,
+  }));
+  vi.stubGlobal("fetch", fetchMock);
+  const keys = renderHook(() => useApiKeys("alice"), { wrapper });
+  const create = renderHook(() => useCreateApiKey("alice"), { wrapper });
+  await waitFor(() => expect(keys.result.current.data).toHaveLength(1));
+  create.result.current.mutate({ label: "new", expiresInDays: 90 });
+  await waitFor(() => expect(create.result.current.isSuccess).toBe(true));
+  expect(keys.result.current.data?.map(/** The listed prefix. */ (key) => key.prefix)).toEqual(["abc123"]);
 });
