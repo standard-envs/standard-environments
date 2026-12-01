@@ -583,6 +583,9 @@ Zero VM keeps its image, as Deploy's own rollback leaves it.
 For STA-112, merge the 1.12 web and cache release first. In its Deploy logs, verify
 that Zero's new digest was running before the main VM released, then verify live
 sync in a signed-in session. The separate landing PR can merge after those checks.
+After the landing merge, open its `Deploy landing` run and match the run to the
+merge commit. Verify the Wrangler deploy step succeeded, then open the public
+Benchmarks list and a benchmark detail page and confirm both sync with Zero.
 Zero 1.12 served a 1.11.5 landing client in the rehearsal. Before rolling the cache
 back to 1.11.5 after both PRs ship, restore the 1.11.5 landing build and roll back
 the main VM. Zero resets client groups that used 1.12 aggregates, `groupBy`, `distinct`

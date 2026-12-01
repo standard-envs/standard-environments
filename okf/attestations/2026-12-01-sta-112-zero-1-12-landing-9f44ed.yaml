@@ -12,12 +12,6 @@
   status: pass
   method: "Read the Zero version and rollout passages against the landing manifest and lock, the cache and web pins, and the restored exact-pin test. Read the Aikido override paragraph against the landing lock entries for Zero, oxfmt and tinypool."
   details: "Records the final equal pins and the sequence of the two STA-112 releases."
-- note: "okf/runbooks/main-vm.md"
-  by: "codex/sta-112-zero-1-12-landing"
-  at: "2026-12-01T02:58:03.455606Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched for landing, Zero, deploy order, rollback and the release chain. The runbook already requires the first release and its live read before this landing upgrade, with the inverse order on rollback. The remaining text was not read."
 - note: "okf/research/aikido-2026-10-25.md"
   by: "codex/sta-112-zero-1-12-landing"
   at: "2026-12-01T02:58:04.926379Z"
@@ -54,3 +48,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for the Zero pin, permission path and live query behavior. The changes update the separately shipped public landing client and preserve the measured backend results and campaign reads. The remaining text was not read."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-112-zero-1-12-landing"
+  at: "2026-12-01T03:16:57.003667Z"
+  kind: reread
+  status: pass
+  method: "Read the two-stage release and rollback passage against the Zero gate in Deploy and the landing workflow main-push trigger, latest-tree check and Wrangler deploy step."
+  details: "Records the landing merge, release log and public sync checks."
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "codex/sta-112-zero-1-12-landing"
+  at: "2026-12-01T05:12:23.242725Z"
+  kind: reread
+  status: pass
+  method: "Read the Tinypool history against the rebased landing manifest and lockfile, the released web and Zero locks, and the floor test for each package."
+  details: "All three scopes use oxfmt 0.74.0 and its declared Tinypool 2.2.0; landing removes the override."
