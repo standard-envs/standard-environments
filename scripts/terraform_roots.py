@@ -124,6 +124,17 @@ COMPOUND_DEPTH = {
     "esac": -1,
     "}": -1,
 }
+#: The reserved words a `then` or `do` follows, and those whose body bash skips when
+#: the condition fails.
+CONDITION_WORDS = {"if", "elif", "while", "until", "for", "select"}
+SKIPPED_WHEN_FAILED = {"if", "elif", "while"}
+#: The builtins whose status the scan knows: `false` fails, `true` and `:` succeed.
+KNOWN_STATUS = frozenset({"false", "true", ":"})
+#: A function a step defines with one of those names, whose status is then unknown.
+REDEFINED = re.compile(
+    r"(?<![^\s;&|(){}])"
+    r"(?:function\s+(false|true|:)(?![^\s;&|()<>])|(false|true|:)\s*\(\s*\))"
+)
 #: One word, or an `||`, at the start of a command.
 LEADING_WORD = re.compile(r"\s*(\|\||[^\s;&|()<>]+)")
 #: The `in` after a `case` word, before its first pattern.
@@ -198,6 +209,10 @@ class _Frame:
     failed: bool = False
     start: int = 0
     split: bool = False
+    # The word opening the condition a `then` or `do` follows, and whether the hold
+    # is a body skipped for its failed condition, which an `elif` or `else` ends.
+    condition: str = ""
+    branch: bool = False
 
 
 def _close(frames: list[_Frame]) -> _Frame:
@@ -274,9 +289,15 @@ def _command_start(code: str, i: int, pattern: bool) -> int:
             return i
 
 
-def _fails(code: str, pattern: bool, failed: bool, substituted: bool = False) -> bool:
-    """Whether *code* fails: a pipeline's last command decides, `false` fails whatever
-    its arguments, a `}` keeps *failed* and an `&` with nothing after succeeds."""
+def _fails(
+    code: str,
+    pattern: bool,
+    failed: bool,
+    substituted: bool = False,
+    known: frozenset[str] = KNOWN_STATUS,
+) -> bool:
+    """Whether *code* fails: a pipeline's last command decides, `false` fails if in
+    *known*, `!` inverts a known status, a `}` keeps *failed*, a lone `&` succeeds."""
     i = stage = _command_start(code, 0, pattern)
     # Without pipefail the last command decides, and with it any `false` does, so only
     # a last `false` fails either way; what follows a `&` runs as its own command.
@@ -306,7 +327,13 @@ def _fails(code: str, pattern: bool, failed: bool, substituted: bool = False) ->
     # did (*substituted*), and an `&` with nothing after it succeeds.
     if not words:
         return substituted and bool(code[stage:].strip())
-    return failed if words[:1] == ["}"] else words[:1] == ["false"]
+    if words[:1] == ["}"]:
+        return failed
+    # Bash runs `'false'` as `false`, and `! true` and `! :` fail.
+    name, *rest = [WORD_QUOTING.sub(_unquote, word) for word in words[:2]]
+    if name == "!":
+        return rest[:1] in (["true"], [":"]) and rest[0] in known
+    return name == "false" and name in known
 
 
 def _skip_space(code: str, i: int) -> int:
@@ -332,38 +359,56 @@ def _pattern_end(code: str, i: int) -> int | None:
         i += 1
 
 
-def _depth(code: str, pattern: bool) -> int:
-    """How far a command's leading reserved words (`if`, `{`, `fi`, `done` and the like)
-    move the depth of compounds open around it; *pattern* if a case pattern leads."""
-    depth, i = 0, 0
+def _leading(code: str, pattern: bool) -> list[str]:
+    """A command's leading reserved words (`if`, `then`, `{`, `fi`, `done` and the
+    like), past an `||`; *pattern* if a case pattern leads."""
+    words: list[str] = []
+    i = 0
     while True:
         # A case pattern (`for)`, `(a|b)`) is text, and a compound may follow it.
         if pattern and (patterned := _pattern_end(code, i)) is not None:
             i, pattern = patterned, False
             continue
         if not (word := LEADING_WORD.match(code, i)):
-            return depth
+            return words
         i = word.end()
-        if word[1] in COMPOUND_DEPTH:
-            depth += COMPOUND_DEPTH[word[1]]
+        if word[1] in COMPOUND_DEPTH or word[1] in COMMAND_KEYWORDS:
+            words.append(word[1])
             # `case WORD in` comes before the first pattern.
             if word[1] == "case":
                 start = _skip_space(code, i)
                 end = _word_end(code, start)
                 if end > start and (head := CASE_IN.match(code, end)):
                     i, pattern = head.end(), True
-        elif word[1] != "||" and word[1] not in COMMAND_KEYWORDS:
-            return depth
+        elif word[1] != "||":
+            return words
 
 
-def _guard(frames: list[_Frame], code: str) -> str:
-    """A command as the scan keeps it: bash skips what a skipped command opens, as in
-    `true || { ...; }`, so it keeps an `||` in front, where no apply matches."""
+def _guard(frames: list[_Frame], code: str, failed: bool) -> str:
+    """A command as the scan keeps it: what a skipped command opens (`true || {...}`)
+    and a body after a condition that failed (*failed*) keep an `||` in front."""
     frame, lead = frames[0], code.lstrip().startswith("||")
     opened = len(frames) - 1 + sum(f.parens for f in frames)
     held = frame.held > 0 or 0 <= frame.held_open < frame.start_open
+    words = _leading(code, frame.start_pattern)
+    # An `elif` or `else` ends a body skipped for its condition, and a `then` or `do`
+    # after an `if`, `elif` or `while` condition that failed starts one.
+    if held and frame.branch and frame.held == 1 and words[:1] in (["elif"], ["else"]):
+        frame.held, frame.branch, held = 0, False, False
+    elif (
+        not (held or lead)
+        and failed
+        and words[:1] in (["then"], ["do"])
+        and frame.condition in SKIPPED_WHEN_FAILED
+    ):
+        frame.held, frame.branch, held = 1, True, True
+    for word in words:
+        if word in CONDITION_WORDS or word in ("then", "do"):
+            frame.condition = word if word in CONDITION_WORDS else ""
     if held or lead:
-        frame.held = max(0, frame.held + _depth(code, frame.start_pattern))
+        depth = sum(COMPOUND_DEPTH.get(word, 0) for word in words)
+        frame.held = max(0, frame.held + depth)
+        frame.branch = frame.branch and frame.held > 0
         if frame.held_open < 0 and opened > frame.start_open:
             frame.held_open = frame.start_open
     if opened <= frame.held_open:
@@ -389,6 +434,8 @@ def _commands(run: str) -> list[str]:
     # text then, where in `code` it resumes, and the last substitution's status.
     head: tuple[str, int] | None = None
     substituted = False
+    # A builtin the step redefines as a function no longer has a known status.
+    known = KNOWN_STATUS - {m[1] or m[2] for m in REDEFINED.finditer(run)}
 
     def status_text() -> str:
         """The current command's text, rejoined across the substitutions in it."""
@@ -401,7 +448,9 @@ def _commands(run: str) -> list[str]:
         if not closed.arithmetic:
             inner = code if closed.split else code[closed.start :]
             skipped = inner.lstrip().startswith("||")
-            substituted = failed if skipped else _fails(inner, False, failed)
+            substituted = (
+                failed if skipped else _fails(inner, False, failed, known=known)
+            )
         if closed.split:
             head = (closed.outer + "x", len(code) + 1)
         failed = closed.failed
@@ -423,8 +472,12 @@ def _commands(run: str) -> list[str]:
             # A newline right after `||` keeps its list going, so the `||` stays.
             pending = code if code.strip() == "||" else ""
             if not pending:
-                kept = _guard(frames, code)
+                leads = frames[0].start_pattern
+                kept = _guard(frames, code, failed)
                 lines += [kept] if code.strip() else []
+                # A later line's `}`, `then` or `do` reads the status this line left.
+                if code.strip() and not kept.lstrip().startswith("||"):
+                    failed = _fails(status_text(), leads, failed, substituted, known)
                 ended()
             code, i, glued = pending, i + 1, -1
             for heredoc in frame.heredocs:
@@ -583,12 +636,12 @@ def _commands(run: str) -> list[str]:
         ):
             # Whether a case pattern leads this command, as the last split left it.
             leads = frames[0].start_pattern
-            kept = _guard(frames, code)
+            kept = _guard(frames, code, failed)
             lines += [kept] if code.strip() else []
             # Bash runs what `&&` joins after a success and `||` after a failure; only
             # `false` is known to fail, and a skipped command keeps the status it found.
             if not kept.lstrip().startswith("||"):
-                failed = _fails(status_text(), leads, failed, substituted)
+                failed = _fails(status_text(), leads, failed, substituted, known)
             ended()
             operator = "" if ch == ";" else run[i : i + 2]
             # Review note: any other command counts as succeeding, so an apply after
@@ -599,7 +652,7 @@ def _commands(run: str) -> list[str]:
             continue
         code += ch
         i += 1
-    return lines + ([_guard(frames, code)] if code.strip() else [])
+    return lines + ([_guard(frames, code, failed)] if code.strip() else [])
 
 
 def _read_loop(line: str) -> tuple[list[str], str] | None:

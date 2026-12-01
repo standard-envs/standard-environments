@@ -525,6 +525,47 @@ from test_terraform_roots import (
                 "x=$(printf hi; false) && ",
             )
         ),
+        # A quoted `false` fails, `! true` and `! :` fail, and a `false` the step
+        # defines as a function is unknown, so the `||` after it stays skipped.
+        *(
+            (
+                "gateway",
+                DEPLOY.replace(
+                    'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+                    f"|\n          {joined}"
+                    'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+                ),
+            )
+            for joined in (
+                "'false' && ",
+                '"false" && ',
+                "! true && ",
+                "! : && ",
+                "false() { return 0; }; false || ",
+                "function false { :; }; false || ",
+            )
+        ),
+        # A `then` or `do` body after a condition that fails never runs, and a group
+        # closed on a later line keeps the status of its last command.
+        *(
+            (
+                "gateway",
+                DEPLOY.replace(
+                    'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+                    f"|\n          {before}"
+                    'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan'
+                    f"{after}",
+                ),
+            )
+            for before, after in (
+                ("false || if false; then ", "; fi"),
+                ("if false; then ", "; fi"),
+                ("while false; do ", "; done"),
+                ("if false; then :; elif false; then ", "; fi"),
+                ("if false\n          then ", "\n          fi"),
+                ("{ false\n          } && ", ""),
+            )
+        ),
     ],
     ids=[
         "check-only",
@@ -611,6 +652,18 @@ from test_terraform_roots import (
         "apply-after-and-after-false-with-substituted-argument",
         "apply-after-and-after-assignment-from-false",
         "apply-after-and-after-assignment-from-substitution-ending-false",
+        "apply-after-and-after-single-quoted-false",
+        "apply-after-and-after-double-quoted-false",
+        "apply-after-and-after-negated-true",
+        "apply-after-and-after-negated-colon",
+        "apply-after-or-after-false-defined-as-function",
+        "apply-after-or-after-false-defined-with-function-keyword",
+        "apply-in-if-false-after-or-after-false",
+        "apply-in-if-false",
+        "apply-in-while-false",
+        "apply-in-elif-false",
+        "apply-in-if-false-across-lines",
+        "apply-after-and-after-group-ending-false-on-earlier-line",
     ],
 )
 def test_a_job_whose_apply_steps_were_removed_applies_nothing(
@@ -704,6 +757,21 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
         "echo `true; false` && "
         'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # `! true` fails, so the `||` after it runs.
+        "|\n          ! true || "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # After a condition that fails, bash runs the `else` or the next `elif`.
+        "|\n          if false; then :; else "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan; fi',
+        "|\n          if false; then :; elif true; then "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan; fi',
+        "|\n          if false; then if true; then :; else :; fi; else "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan; fi',
+        "|\n          if false\n          then :\n          else "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan\n          fi',
+        # `until` runs its body while the condition fails.
+        "|\n          until false; do "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan; break; done',
     ],
     ids=[
         "after-and",
@@ -730,6 +798,12 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         "after-and-after-wait-after-backgrounded-false",
         "after-and-after-echo-of-substitution-ending-false",
         "after-and-after-echo-of-backticks-ending-false",
+        "after-or-after-negated-true",
+        "in-else-after-false-condition",
+        "in-elif-after-false-condition",
+        "in-else-after-if-in-skipped-branch",
+        "in-else-across-lines-after-false-condition",
+        "in-until-loop-after-false-condition",
     ],
 )
 def test_an_apply_joined_to_another_command_applies(tmp_path: Path, run: str) -> None:
