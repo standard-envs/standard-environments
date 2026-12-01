@@ -413,6 +413,22 @@ from test_terraform_roots import (
                 'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan;; esac',
             ),
         ),
+        # A `$(...)` pattern is read whole, so its `)` does not end the pattern.
+        (
+            "gateway",
+            DEPLOY.replace(
+                'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+                "true || case x in $(echo x)) if true; then echo x; fi; "
+                'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan;; esac',
+            ),
+        ),
+        # A computed assignment before the read does not hide the `IFS` before it.
+        (
+            "terraform",
+            DEPLOY.replace(
+                "read -r root;", "IFS=/ LC_ALL=$(printf C) read -ra roots;"
+            ).replace('"$root" <', '"${roots[0]}" <'),
+        ),
     ],
     ids=[
         "check-only",
@@ -481,6 +497,8 @@ from test_terraform_roots import (
         "array-read-tilde-ifs",
         "apply-in-case-with-substituted-word-after-or",
         "apply-in-quoted-paren-pattern-if-after-or",
+        "apply-in-substituted-pattern-if-after-or",
+        "array-read-split-at-slash-before-computed-assignment",
     ],
 )
 def test_a_job_whose_apply_steps_were_removed_applies_nothing(
@@ -549,6 +567,10 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         # The `||` holds only until the loop it opens closes.
         "true || while false; do x; done; "
         'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # A pattern inside a `$(...)` is text there too, so `for)` opens no loop.
+        "|\n          true || x=$(\n          case x in\n          for) : ;;\n"
+        "          esac\n          )\n"
+        '          terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
     ],
     ids=[
         "after-and",
@@ -565,6 +587,7 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         "after-spaced-esac-with-unquoted-redirect-after-or",
         "after-or-after-false",
         "after-loop-after-or",
+        "after-case-in-substitution-after-or",
     ],
 )
 def test_an_apply_joined_to_another_command_applies(tmp_path: Path, run: str) -> None:
@@ -623,6 +646,8 @@ def test_a_listing_piped_into_the_apply_loop_applies_each_root(
         ("while read -r -a first -a second; do", "${second[0]}"),
         # `FOO=read` is an assignment, so the `read` after it is the command.
         ("while FOO=read read -r root; do", "$root"),
+        # An assignment's `$(...)` value is one word, spaces and all.
+        ("while LC_ALL=$(printf C) read -r root; do", "$root"),
     ],
     ids=[
         "first-read",
@@ -638,6 +663,7 @@ def test_a_listing_piped_into_the_apply_loop_applies_each_root(
         "read-count-just-longer-than-roots",
         "last-array-read",
         "read-in-assignment-before-read",
+        "read-after-computed-assignment",
     ],
 )
 def test_the_loops_read_sets_its_root(

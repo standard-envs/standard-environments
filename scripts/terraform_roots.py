@@ -44,19 +44,14 @@ VARIABLE_ROOT = re.compile(
     r"\$(?:\{(?P<braced>[A-Za-z_]\w*(?:\[[^]}]*\])?)\}|(?P<bare>[A-Za-z_]\w*))"
     r"(?(quote)\")(?=[\s;&|)<>]|$)"
 )
-#: One word a command's prefix holds: a `NAME=word` assignment, or a redirection
-#: such as `2>/dev/null`, `<&0` or `> log`.
-PREFIX_TEXT = (
-    r"(?<!\S)(?:(?P<name>[A-Za-z_]\w*)=(?P<value>(?:'[^']*'|\"[^\"]*\"|\\.|[^\s'\"\\])*)"
-    r"|(?P<redirect>\d*(?:<<<|&>>|&>|>>|<>|>\||<&|>&|<|>)\s*"
-    r"(?:'[^']*'|\"[^\"]*\"|\\.|[^\s'\"\\;&|()<>])+))"
-)
-PREFIX_WORD = re.compile(PREFIX_TEXT)
-#: A `while ... read` loop's opener: the prefix words before its `read` command, so
-#: `FOO=read` is no `read`, and the rest of its line.
-READ_LOOP = re.compile(
-    rf"\bwhile\s+(?P<prefix>(?:{PREFIX_TEXT}\s+)*)read(?![^\s;&|()<>])(?P<args>.*)"
-)
+#: A `while` loop's opener, and the start of each prefix word before its command: a
+#: `NAME=word` assignment, or a redirection such as `2>/dev/null`, `<&0` or `> log`.
+WHILE = re.compile(r"\bwhile\s+")
+ASSIGNMENT = re.compile(r"([A-Za-z_]\w*)=")
+REDIRECTION = re.compile(r"\d*(?:<<<|&>>|&>|>>|<>|>\||<&|>&|<|>)\s*")
+#: `read` as a whole command word, and `esac` as one where a case pattern goes.
+READ = re.compile(r"read(?![^\s;&|()<>])")
+ESAC = re.compile(r"esac(?![^\s;&|()<>])")
 #: An unquoted `~` after an assignment's `=` or a `:`, which bash expands to a home
 #: directory; each quoted part is a NUL here.
 TILDE_PREFIX = re.compile(r"(?:^|:)~")
@@ -126,10 +121,6 @@ COMPOUND_DEPTH = {
 }
 #: One word, or an `||`, at the start of a command.
 LEADING_WORD = re.compile(r"\s*(\|\||[^\s;&|()<>]+)")
-#: A case pattern through its first unquoted `)`, where `esac` would close the case.
-CASE_PATTERN = re.compile(
-    r"(?!\s*esac(?![^\s;&|()<>]))\s*\(?(?:'[^']*'|\"[^\"]*\"|\\.|[^)'\"\\])*\)"
-)
 #: The `in` after a `case` word, before its first pattern.
 CASE_IN = re.compile(r"\s+in(?![^\s;&|()<>])")
 #: An HCL heredoc opener inside an expression, its body starting on the next line.
@@ -232,14 +223,35 @@ def _word_end(code: str, i: int) -> int:
     return i
 
 
+def _skip_space(code: str, i: int) -> int:
+    """The index of the first character at or after *i* that is not whitespace."""
+    return len(code) - len(code[i:].lstrip())
+
+
+def _pattern_end(code: str, i: int) -> int | None:
+    """Where a case pattern at *i* ends, after its `)`, each alternative read as one
+    shell word with its `$(...)` and quotes; None at an `esac`, closing the case."""
+    i = _skip_space(code, i)
+    if ESAC.match(code, i):
+        return None
+    i += code.startswith("(", i)
+    while True:
+        i = _skip_space(code, _word_end(code, _skip_space(code, i)))
+        if code.startswith(")", i):
+            return i + 1
+        if not code.startswith("|", i):
+            return None
+        i += 1
+
+
 def _depth(code: str, pattern: bool) -> int:
     """How far a command's leading reserved words (`if`, `{`, `fi`, `done` and the like)
     move the depth of compounds open around it; *pattern* if a case pattern leads."""
     depth, i = 0, 0
     while True:
         # A case pattern (`for)`, `(a|b)`) is text, and a compound may follow it.
-        if pattern and (patterned := CASE_PATTERN.match(code, i)):
-            i, pattern = patterned.end(), False
+        if pattern and (patterned := _pattern_end(code, i)) is not None:
+            i, pattern = patterned, False
             continue
         if not (word := LEADING_WORD.match(code, i)):
             return depth
@@ -248,7 +260,7 @@ def _depth(code: str, pattern: bool) -> int:
             depth += COMPOUND_DEPTH[word[1]]
             # `case WORD in` comes before the first pattern.
             if word[1] == "case":
-                start = len(code) - len(code[i:].lstrip())
+                start = _skip_space(code, i)
                 end = _word_end(code, start)
                 if end > start and (head := CASE_IN.match(code, end)):
                     i, pattern = head.end(), True
@@ -268,7 +280,8 @@ def _guard(frames: list[_Frame], code: str) -> str:
             frame.held_open = frame.start_open
     if opened <= frame.held_open:
         frame.held_open = -1
-    frame.start_open, frame.start_pattern = opened, frame.pattern
+    # The next command is a case pattern by the innermost frame, where it is read.
+    frame.start_open, frame.start_pattern = opened, frames[-1].pattern
     return "|| " + code if held and not lead else code
 
 
@@ -448,24 +461,39 @@ def _commands(run: str) -> list[str]:
     return lines + ([_guard(frames, code)] if code.strip() else [])
 
 
-def _read_prefix(prefix: str) -> tuple[str | None, list[str]]:
+def _read_loop(line: str) -> tuple[list[str], str] | None:
+    """A `while ... read` opener on *line*: the assignment and redirection words before
+    its `read` command (so `FOO=read` is no `read`), and the rest of its line."""
+    for opened in WHILE.finditer(line):
+        i, words = opened.end(), []
+        while not (read := READ.match(line, i)):
+            redirect = REDIRECTION.match(line, i)
+            start = redirect.end() if redirect else i
+            end = _word_end(line, start)
+            if end == start or not (redirect or ASSIGNMENT.match(line, i)):
+                break
+            words.append(line[i:end])
+            i = _skip_space(line, end)
+        if read:
+            return words, line[read.end() :]
+    return None
+
+
+def _read_prefix(words: list[str]) -> tuple[str | None, list[str]]:
     """A read's prefix words: the characters its line splits at (the `IFS` it assigns
     last, else whitespace, None when that expands) and its redirections."""
     split: str | None = None
     redirections: list[str] = []
-    end, assigned = len(prefix.rstrip()), False
-    for word in reversed(list(PREFIX_WORD.finditer(prefix))):
-        if word.end() != end:
-            break
-        if word["redirect"]:
-            redirections.insert(0, word["redirect"])
-        elif word["name"] == "IFS" and not assigned:
-            value, assigned = word["value"], True
+    assigned = False
+    for word in reversed(words):
+        if not (assignment := ASSIGNMENT.match(word)):
+            redirections.insert(0, word)
+        elif assignment[1] == "IFS" and not assigned:
+            value, assigned = word[assignment.end() :], True
             expands = EXPANSION.search(LITERAL_PART.sub("", value)) or (
                 TILDE_PREFIX.search(WORD_QUOTING.sub("\0", value))
             )
             split = None if expands else WORD_QUOTING.sub(_unquote, value)
-        end = len(prefix[: word.start()].rstrip())
     return (split if assigned else " \t\n"), redirections
 
 
@@ -532,16 +560,16 @@ def _heredoc_end(run: str, i: int, marker: str, tabs: bool, quoted: bool) -> int
     return len(run)
 
 
-def _read_names(opener: re.Match[str] | None, roots: list[str]) -> set[str]:
+def _read_names(opener: tuple[list[str], str] | None, roots: list[str]) -> set[str]:
     """The variables a `while ... read` opener assigns (else `REPLY`), skipping options
     and redirections; none when it reads another file or descriptor than the loop's."""
     if opener is None:
         return set()
     # A descriptor number touching its `<` or `>` becomes `@N`, set apart from a
     # numeric word, which shlex would otherwise read the same.
-    split, redirections = _read_prefix(opener["prefix"])
+    split, redirections = _read_prefix(opener[0])
     # Bash applies a redirection before `read` as it does one after it.
-    text = IO_NUMBER.sub(r"@\1", " ".join([*redirections, opener["args"]]))
+    text = IO_NUMBER.sub(r"@\1", " ".join([*redirections, opener[1]]))
     # shlex reads `$'\n'` as `$\n`, so decode it into a plain quoted string first.
     text = ANSI_C.sub(lambda m: shlex.quote(_ansi_c(m[1])), text)
     lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
@@ -614,13 +642,13 @@ def _applies_listing(lines: list[str], roots: list[str]) -> bool:
         if out is None and not piped.strip() and body < len(lines):
             piped, body = lines[body], body + 1
         # A piped listing feeds the loop it opens; a written one, a later loop.
-        opener = READ_LOOP.search(piped) if out is None else None
+        opener = _read_loop(piped) if out is None else None
         if out is None and not opener:
             continue
         inside, applies, names = out is None, False, _read_names(opener, roots)
         for later in lines[body:]:
             if not inside:
-                opener = READ_LOOP.search(later) if out is not None else None
+                opener = _read_loop(later) if out is not None else None
                 inside, names = opener is not None, _read_names(opener, roots)
                 continue
             done = DONE.match(later)

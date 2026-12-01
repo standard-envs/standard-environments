@@ -26,3 +26,10 @@
   status: pass
   method: "reread against code"
   details: "Reread the terraform job's apply-detection clauses against _commands, _guard, _depth, _word_end, _read_prefix and READ_LOOP: false sets a failed status for && and ||, a substitution a skipped command opens is held, a case word is read whole to its in, a leading ~ in IFS expands, and a loop's read follows only prefix words."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup-5"
+  at: "2026-12-01T09:27:03.298541Z"
+  kind: reread
+  status: pass
+  method: "reread against code"
+  details: "Reread the terraform-roots rule against scripts/terraform_roots.py at this branch: case patterns read word by word through _word_end, a case inside a substitution read by the innermost frame's pattern state, and the read loop's prefix words read whole by _read_loop."
