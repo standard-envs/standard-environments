@@ -159,3 +159,38 @@ async def test_a_failed_agent_lookup_closes_the_trial_tree(tmp_path, monkeypatch
         )
 
     grader.reference.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_metrics_release_the_connection_before_extracting(tmp_path, monkeypatch):
+    """The agent lookup's database connection is released before extraction waits."""
+    from ge_api.services import trace_metrics
+
+    events: list[str] = []
+
+    async def locate_agent(_trial):
+        """Record the lookup that reopens the session's connection."""
+        events.append("locate")
+
+    async def extract(_resolved, _steps):
+        """Record extraction and stop."""
+        events.append("extract")
+        raise _Extracted
+
+    session = _metrics_session()
+    session.close = AsyncMock(side_effect=lambda: events.append("close"))
+    monkeypatch.setattr(trace_metrics, "source_revision", lambda *_: "r")
+    monkeypatch.setattr(trace_metrics, "extract_async", extract)
+
+    with pytest.raises(_Extracted):
+        await trace_metrics._project_metrics(
+            session,
+            uuid4(),
+            AsyncMock(
+                return_value=(SimpleNamespace(harbor_payload={}), SimpleNamespace())
+            ),
+            AsyncMock(return_value=_tree(tmp_path, transcript=False)),
+            locate_agent,
+        )
+
+    assert events[events.index("locate") :] == ["locate", "close", "extract"]

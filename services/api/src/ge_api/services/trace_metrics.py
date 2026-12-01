@@ -925,6 +925,8 @@ async def _project_metrics(
         await session.close()
         # A refused regrade's tree holds no transcript; read the agent phase's.
         resolved, _paths = await with_agent_tree(resolved, partial(locate_agent, trial))
+        # The agent lookup reopened the connection; release it before extraction.
+        await session.close()
         extracted = await extract_async(resolved, step_names)
         document = extracted.document
         limit_refused = extracted.terminal_refusal
