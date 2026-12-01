@@ -1,0 +1,28 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agy/sta-165b-zero-runtime-tag"
+  at: "2026-12-01T15:55:41.035627Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Zero content-tag sentences in zero-display-sync.md and main-vm.md against scripts/build_hosted_image.py (normalize_zero_input, zero_package_runtime_manifest, strip_js_comments, _listed_inputs, content_version), infra/zero/README.md, and test_build_hosted_image_script.py (99 passed in 16.61s). Did not re-read the rest of either note."
+  details: "Updated Zero content-tag description to reflect runtime-input normalization (package.json runtime/lifecycle fields and comment-stripped services/zero/src)."
+- note: "okf/runbooks/main-vm.md"
+  by: "agy/sta-165b-zero-runtime-tag"
+  at: "2026-12-01T15:55:41.035627Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Zero content-tag sentences in zero-display-sync.md and main-vm.md against scripts/build_hosted_image.py (normalize_zero_input, zero_package_runtime_manifest, strip_js_comments, _listed_inputs, content_version), infra/zero/README.md, and test_build_hosted_image_script.py (99 passed in 16.61s). Did not re-read the rest of either note."
+  details: "Updated Zero content-tag description to reflect runtime-input normalization (package.json runtime/lifecycle fields and comment-stripped services/zero/src)."
+- note: "okf/architectures/campaigns.md"
+  by: "agy/sta-165b-zero-runtime-tag"
+  at: "2026-12-01T15:55:42.222497Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md, which they depend on, updated its Zero content-tag sentence. Searched both notes for build_hosted_image, content_version, content-, _ZERO_INPUTS, ca-certificates, and comment-stripped and found 0 matches. Not read otherwise."
+  details: "No text change needed."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agy/sta-165b-zero-runtime-tag"
+  at: "2026-12-01T15:55:42.222497Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md, which they depend on, updated its Zero content-tag sentence. Searched both notes for build_hosted_image, content_version, content-, _ZERO_INPUTS, ca-certificates, and comment-stripped and found 0 matches. Not read otherwise."
+  details: "No text change needed."

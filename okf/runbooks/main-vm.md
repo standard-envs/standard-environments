@@ -97,8 +97,7 @@ file the web starts importing needs no list edit; Next builds
 only what the web imports. The same merge chain converges the Zero publication (Migrate) and rolls out
 the Zero image (Deploy's `zero.json`); until both land, the browser reads over REST.
 
-Zero's image is tagged `content-<sha256>` (2026-11-16), a hash of what its build reads (the
-files its stage ships at the commit, its Dockerfile and ignore file as checked out) and of the
+Zero's image is tagged `content-<sha256>` (2026-11-16), a hash of its runtime inputs (since 2026-12-01, `STA-165`: `package-lock.json`, `.nvmrc` and Node installer inputs raw, `package.json` dependency/type/imports/lifecycle fields, comment-stripped `services/zero/src` files, and its raw `Dockerfile` and ignore file as checked out) and of the
 `ca-certificates-bundle` file Alpine's index serves when the build runs, read with the base image's
 own `apk fetch --stdout`. Build reuses that tag when its digest matches the preceding Build record, then adds
 its own `sha-<commit>` tag. If the Zero VM already runs that digest, it keeps its container.

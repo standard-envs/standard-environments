@@ -223,7 +223,8 @@ _WEB_INPUTS = (
 )
 
 #: Zero's manifest, lockfile, sources and pinned Node installer. The stage archives
-#: these paths at HEAD and the tag hashes them there, so the tag covers every file.
+#: these paths at HEAD; its content tag hashes package-lock.json and Node inputs raw,
+#: dependency/lifecycle fields of package.json, and comment-stripped src files.
 _ZERO_INPUTS = (
     "services/zero/package.json",
     "services/zero/package-lock.json",
@@ -232,6 +233,395 @@ _ZERO_INPUTS = (
     "images/web/fetch_node.py",
     "images/web/node-releases.json",
 )
+_ZERO_PACKAGE_RUNTIME_FIELDS = (
+    "dependencies",
+    "optionalDependencies",
+    "peerDependencies",
+    "overrides",
+    "type",
+    "imports",
+)
+_ZERO_LIFECYCLE_SCRIPTS = (
+    "preinstall",
+    "install",
+    "postinstall",
+    "preprepare",
+    "prepare",
+    "postprepare",
+)
+_ZERO_SOURCE_EXTENSIONS = (".ts", ".mts", ".cts", ".js", ".mjs", ".cjs")
+_REGEX_PREFIX_KEYWORDS = frozenset(
+    {
+        "return",
+        "throw",
+        "case",
+        "delete",
+        "void",
+        "typeof",
+        "await",
+        "yield",
+        "in",
+        "instanceof",
+        "else",
+        "do",
+        "export",
+        "default",
+    }
+)
+_MULTI_CHAR_OPS = (
+    ">>>=",
+    "===",
+    "!==",
+    ">>>",
+    "<<=",
+    ">>=",
+    "**=",
+    "&&=",
+    "||=",
+    "??=",
+    "...",
+    "=>",
+    "++",
+    "--",
+    "?.",
+    "==",
+    "!=",
+    "<=",
+    ">=",
+    "&&",
+    "||",
+    "??",
+    "**",
+    "<<",
+    ">>",
+    "+=",
+    "-=",
+    "*=",
+    "/=",
+    "%=",
+    "&=",
+    "|=",
+    "^=",
+)
+_REGEX_PUNCT_CHARS = frozenset("({[,;:?=~+-%&|^<>*/")
+
+
+class _AmbiguousLex(Exception):
+    """Raised when stripping cannot safely distinguish code, regex, or literals."""
+
+
+def zero_package_runtime_manifest(raw: bytes) -> bytes:
+    """Serialize Zero's runtime manifest fields and npm lifecycle hooks deterministically."""
+    try:
+        manifest = json.loads(raw)
+    except ValueError:
+        return raw
+    if not isinstance(manifest, dict):
+        return raw
+    kept: dict[str, object] = {
+        field: manifest[field]
+        for field in _ZERO_PACKAGE_RUNTIME_FIELDS
+        if field in manifest
+    }
+    scripts = manifest.get("scripts")
+    if isinstance(scripts, dict):
+        lifecycle = {
+            name: scripts[name]
+            for name in _ZERO_LIFECYCLE_SCRIPTS
+            if name in scripts
+        }
+        if lifecycle:
+            kept["scripts"] = lifecycle
+    return json.dumps(kept, sort_keys=True, separators=(",", ":")).encode()
+
+
+def _can_precede_regex(prev: tuple[str, str] | None) -> bool:
+    """Return True for known regex starts, False for division, else raise for raw fallback."""
+    if prev is None:
+        return True
+    kind, text = prev
+    if kind in ("regex_punct", "bang"):
+        return True
+    if kind == "ident" and text in _REGEX_PREFIX_KEYWORDS:
+        return True
+    if kind in ("div_target", "ident"):
+        return False
+    raise _AmbiguousLex()
+
+
+def _scan_quoted(text: str, start: int, quote: str) -> int:
+    """Return the index after a single/double quoted string, or raise if unterminated."""
+    i, n = start + 1, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\":
+            if i + 1 >= n:
+                raise _AmbiguousLex()
+            if text[i + 1] == "\r" and i + 2 < n and text[i + 2] == "\n":
+                i += 3
+            else:
+                i += 2
+            continue
+        if ch in ("\n", "\r"):
+            raise _AmbiguousLex()
+        if ch == quote:
+            return i + 1
+        i += 1
+    raise _AmbiguousLex()
+
+
+def _scan_regex(text: str, start: int) -> int:
+    """Return the index after `/pattern/flags`, respecting escapes and `[...]` classes."""
+    i, n = start + 1, len(text)
+    in_class = False
+    while i < n:
+        ch = text[i]
+        if ch == "\\":
+            if i + 1 >= n or text[i + 1] in ("\n", "\r"):
+                raise _AmbiguousLex()
+            i += 2
+            continue
+        if ch in ("\n", "\r"):
+            raise _AmbiguousLex()
+        if ch == "[" and not in_class:
+            in_class = True
+        elif ch == "]" and in_class:
+            in_class = False
+        elif ch == "/" and not in_class:
+            i += 1
+            while i < n and text[i].isalpha():
+                i += 1
+            return i
+        i += 1
+    raise _AmbiguousLex()
+
+
+def _scan_template_segment(text: str, start: int) -> tuple[int, bool]:
+    """Scan a template literal chunk until `${` (returns True) or closing backtick."""
+    i, n = start, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\":
+            if i + 1 >= n:
+                raise _AmbiguousLex()
+            i += 2
+            continue
+        if ch == "`":
+            return i + 1, False
+        if ch == "$" and i + 1 < n and text[i + 1] == "{":
+            return i + 2, True
+        i += 1
+    raise _AmbiguousLex()
+
+
+def strip_js_comments(raw: bytes) -> tuple[bytes, bool]:
+    """Strip JS/TS comments conservatively; return `(raw, True)` on any lexer ambiguity."""
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw, True
+
+    out: list[str] = []
+    pending_space = False
+    line_has_code = False
+    prev: tuple[str, str] | None = None
+    expr_braces: list[int] = []
+    i, n = 0, len(text)
+
+    def flush_token(token: str, next_prev: tuple[str, str]) -> None:
+        nonlocal pending_space, line_has_code, prev
+        if pending_space and line_has_code:
+            out.append(" ")
+        pending_space = False
+        line_has_code = True
+        out.append(token)
+        prev = next_prev
+
+    def emit_newline() -> None:
+        nonlocal pending_space, line_has_code
+        pending_space = False
+        if line_has_code:
+            out.append("\n")
+            line_has_code = False
+
+    def resume_template(token_start: int, text_start: int, *, flush_space: bool) -> int:
+        nonlocal line_has_code, pending_space, prev
+        if flush_space and pending_space and line_has_code:
+            out.append(" ")
+        pending_space = False
+        line_has_code = True
+        end, opened_expr = _scan_template_segment(text, text_start)
+        out.append(text[token_start:end])
+        if opened_expr:
+            expr_braces.append(1)
+            prev = None
+        else:
+            prev = ("div_target", "`")
+        return end
+
+    try:
+        while i < n:
+            ch = text[i]
+            if i == 0 and text.startswith("#!"):
+                end = text.find("\n")
+                end = n if end == -1 else end + 1
+                out.append(text[:end])
+                line_has_code = False
+                i = end
+                continue
+            if ch in (" ", "\t", "\r"):
+                if ch != "\r":
+                    pending_space = True
+                i += 1
+                continue
+            if ch == "\n":
+                emit_newline()
+                i += 1
+                continue
+            if ch == "/":
+                nxt = text[i + 1] if i + 1 < n else ""
+                if nxt == "/":
+                    end = text.find("\n", i + 2)
+                    i = n if end == -1 else end
+                    continue
+                if nxt == "*":
+                    end = text.find("*/", i + 2)
+                    if end == -1:
+                        raise _AmbiguousLex()
+                    comment = text[i + 2 : end]
+                    if "\n" in comment:
+                        emit_newline()
+                    else:
+                        pending_space = True
+                    i = end + 2
+                    continue
+                if _can_precede_regex(prev):
+                    end = _scan_regex(text, i)
+                    flush_token(text[i:end], ("div_target", text[i:end]))
+                    i = end
+                    continue
+                # Division (or `/=` compound assignment) after a known non-regex operand
+                if nxt == "=":
+                    flush_token("/=", ("regex_punct", "/="))
+                    i += 2
+                else:
+                    flush_token("/", ("regex_punct", "/"))
+                    i += 1
+                continue
+            if ch in ("'", '"'):
+                end = _scan_quoted(text, i, ch)
+                flush_token(text[i:end], ("div_target", ch))
+                i = end
+                continue
+            if ch == "`":
+                i = resume_template(i, i + 1, flush_space=True)
+                continue
+            if ch == "#" and i + 1 < n and (text[i + 1].isalpha() or text[i + 1] in "$_"):
+                j = i + 2
+                while j < n and (text[j].isalnum() or text[j] in "$_"):
+                    j += 1
+                flush_token(text[i:j], ("div_target", text[i:j]))
+                i = j
+                continue
+            if ch.isdigit() or (ch == "." and i + 1 < n and text[i + 1].isdigit()):
+                j = i + 1
+                while j < n:
+                    c = text[j]
+                    if c.isalnum() or c in "_.":
+                        j += 1
+                    elif c in "+-" and text[j - 1] in "eE":
+                        j += 1
+                    else:
+                        break
+                flush_token(text[i:j], ("div_target", text[i:j]))
+                i = j
+                continue
+            if ch.isalpha() or ch in "$_" or ord(ch) > 127:
+                j = i + 1
+                while j < n and (text[j].isalnum() or text[j] in "$_" or ord(text[j]) > 127):
+                    j += 1
+                ident = text[i:j]
+                flush_token(ident, ("ident", ident))
+                i = j
+                continue
+            if ch == "{":
+                if expr_braces:
+                    expr_braces[-1] += 1
+                flush_token("{", ("regex_punct", "{"))
+                i += 1
+                continue
+            if ch == "}":
+                if expr_braces:
+                    expr_braces[-1] -= 1
+                    if expr_braces[-1] == 0:
+                        expr_braces.pop()
+                        i = resume_template(i, i + 1, flush_space=False)
+                        continue
+                flush_token("}", ("ambiguous", "}"))
+                i += 1
+                continue
+            if ch == "]":
+                flush_token("]", ("div_target", "]"))
+                i += 1
+                continue
+            if ch == ")":
+                flush_token(")", ("ambiguous", ")"))
+                i += 1
+                continue
+            op = next((m for m in _MULTI_CHAR_OPS if text.startswith(m, i)), ch)
+            if op in ("++", "--", ".", "?."):
+                next_prev = ("ambiguous", op)
+            elif op == "!":
+                is_unary = prev is None or prev[0] in ("regex_punct", "bang") or (
+                    prev[0] == "ident" and prev[1] in _REGEX_PREFIX_KEYWORDS
+                )
+                next_prev = ("bang", "!") if is_unary else ("ambiguous", "!")
+            elif op[-1] in _REGEX_PUNCT_CHARS or op == "...":
+                next_prev = ("regex_punct", op)
+            else:
+                next_prev = ("ambiguous", op)
+            flush_token(op, next_prev)
+            i += len(op)
+    except _AmbiguousLex:
+        return raw, True
+
+    if expr_braces:
+        return raw, True
+    return "".join(out).encode("utf-8"), False
+
+
+def _git_blobs(blobs: list[str]) -> dict[str, bytes]:
+    """Read `blobs` from git's object store in one batch call."""
+    if not blobs:
+        return {}
+    batch_in = "\n".join(blobs).encode() + b"\n"
+    raw = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "cat-file", "--batch"],
+        input=batch_in,
+        check=True,
+        capture_output=True,
+    ).stdout
+    contents: dict[str, bytes] = {}
+    pos = 0
+    for expected in blobs:
+        nl = raw.index(b"\n", pos)
+        header = raw[pos:nl].decode().split()
+        if len(header) != 3 or header[2] == "missing":
+            raise ValueError(f"missing git blob {expected}")
+        size = int(header[2])
+        start = nl + 1
+        contents[expected] = raw[start : start + size]
+        pos = start + size + 1
+    return contents
+
+
+def normalize_zero_input(path: str, raw: bytes) -> bytes | None:
+    """Return runtime-relevant bytes for Zero manifest/src files, or None to hash raw."""
+    if path == "services/zero/package.json":
+        return zero_package_runtime_manifest(raw)
+    if path.startswith("services/zero/src/") and path.endswith(_ZERO_SOURCE_EXTENSIONS):
+        return strip_js_comments(raw)[0]
+    return None
 
 
 def _stage_zero(context: Path) -> None:
@@ -282,6 +672,8 @@ class HostedImage:
     inputs: tuple[str, ...] = ()
     apt_packages: tuple[str, ...] = ()
     package_manager_manifest: Callable[[], bytes] | None = None
+    normalized_inputs: tuple[str, ...] = ()
+    normalize_input: Callable[[str, bytes], bytes | None] | None = None
 
 
 IMAGES: dict[str, HostedImage] = {
@@ -304,6 +696,8 @@ IMAGES: dict[str, HostedImage] = {
         REPO_ROOT / "services" / "zero" / "Dockerfile",
         _stage_zero,
         inputs=_ZERO_INPUTS,
+        normalized_inputs=("services/zero/package.json", "services/zero/src/"),
+        normalize_input=normalize_zero_input,
     ),
     "plugin-run": HostedImage(
         "plugin-run",
@@ -370,6 +764,47 @@ def offered_files(image: HostedImage) -> dict[str, str]:
     return {package: alpine_package_digest(base, package) for package in packages}
 
 
+def _listed_inputs(image: HostedImage) -> bytes:
+    """Return canonical tree entries for `image.inputs`, normalizing selected paths."""
+    if not image.inputs:
+        return b""
+    if not image.normalize_input or not image.normalized_inputs:
+        return subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "ls-tree", "-r", "HEAD", "--", *image.inputs],
+            check=True,
+            capture_output=True,
+        ).stdout
+    raw_tree = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "ls-tree", "-r", "-z", "HEAD", "--", *image.inputs],
+        check=True,
+        capture_output=True,
+    ).stdout
+    entries: list[tuple[str, str, str, str]] = []
+    for record in raw_tree.split(b"\0"):
+        if not record:
+            continue
+        meta, path = record.split(b"\t", 1)
+        mode, obj_type, blob = meta.decode().split()
+        entries.append((mode, obj_type, blob, path.decode()))
+    target_blobs = sorted(
+        {
+            blob
+            for _mode, obj_type, blob, path in entries
+            if obj_type == "blob" and path.startswith(image.normalized_inputs)
+        }
+    )
+    contents = _git_blobs(target_blobs)
+    lines: list[str] = []
+    for mode, obj_type, blob, path in entries:
+        digest = blob
+        if obj_type == "blob" and path.startswith(image.normalized_inputs):
+            normalized = image.normalize_input(path, contents[blob])
+            if normalized is not None:
+                digest = "norm-" + hashlib.sha256(normalized).hexdigest()
+        lines.append(f"{mode} {obj_type} {digest}\t{path}\n")
+    return "".join(lines).encode()
+
+
 def content_version(
     image: HostedImage,
     offered: Mapping[str, str],
@@ -379,13 +814,7 @@ def content_version(
     """Hash the archived and checked-out files, resolved packages, and build inputs."""
     # `_archive` stages the inputs from HEAD, while buildx reads the Dockerfile and its
     # ignore file from the checkout, so an uncommitted edit to either names a new image.
-    listed = b""
-    if image.inputs:
-        listed = subprocess.run(
-            ["git", "-C", str(REPO_ROOT), "ls-tree", "-r", "HEAD", "--", *image.inputs],
-            check=True,
-            capture_output=True,
-        ).stdout
+    listed = _listed_inputs(image)
     dockerfile = image.dockerfile
     ignore = dockerfile.with_name(f"{dockerfile.name}.dockerignore")
     read = [path for path in (dockerfile, ignore) if path.exists()]
