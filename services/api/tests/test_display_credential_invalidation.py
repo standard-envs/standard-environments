@@ -261,8 +261,34 @@ async def test_failed_prep_and_non_purge_updates_never_delete_a_ready_transcript
         await client.get(f"/trials/{trial_id}/display", headers=as_user(RUNNER))
     ).json()["state"] == "ready"
 
-    # _record_failure never deletes or overwrites an existing ready transcript.
+    # _record_failure never deletes or overwrites an existing ready transcript,
+    # while an exhausted queue request exposes failure for an unfinished scope
+    # instead of leaving it pending indefinitely.
     await display_preparation._record_failure(session, None, trial_id)
+    exhausted = await session.scalar(
+        sa.select(DisplayProjectionJob).where(DisplayProjectionJob.trial_id == trial_id)
+    )
+    if exhausted is None:
+        exhausted = DisplayProjectionJob(
+            trial_id=trial_id,
+            attempts=display_preparation.MAX_ATTEMPTS,
+            error="preparation_failed",
+        )
+        session.add(exhausted)
+    else:
+        exhausted.attempts = display_preparation.MAX_ATTEMPTS
+        exhausted.lease_id = None
+        exhausted.error = "preparation_failed"
+    await session.commit()
+    missing_step = await client.get(
+        f"/trials/{trial_id}/display",
+        params={"artifact_path": "steps/step-unfinished/agent/trajectory.json"},
+        headers=as_user(RUNNER),
+    )
+    assert missing_step.status_code == 200
+    assert missing_step.json()["state"] == "failed"
+    assert missing_step.json()["reason"] == "preparation_failed"
+    await session.delete(exhausted)
     await session.commit()
     row = await session.get(
         TrialDisplayProjection, (trial_id, trial_display.DEFAULT_ARTIFACT)

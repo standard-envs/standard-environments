@@ -282,11 +282,17 @@ async def read_display(
         root = await session.get(TrialDisplayProjection, (trial_id, DEFAULT_ARTIFACT))
         if row is None and current_display(root, *loaded):
             preparing = await session.scalar(
-                sa.select(DisplayProjectionJob.job_id).where(
+                sa.select(DisplayProjectionJob).where(
                     DisplayProjectionJob.trial_id == trial_id,
                 )
             )
             if preparing is not None and root and root.state != "failed":
+                if preparing.error is not None and preparing.lease_id is None:
+                    return {
+                        **projection_response(None),
+                        "state": "failed",
+                        "reason": preparing.error,
+                    }
                 return projection_response(None)
             return {
                 **projection_response(None),
