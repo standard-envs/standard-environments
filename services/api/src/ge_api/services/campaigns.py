@@ -2019,6 +2019,9 @@ async def start_campaign(
             )
         )
         await recount_campaigns(session, {campaign_id})
+        from ge_api.services.campaign_comparison import mark_campaign_comparisons
+
+        await mark_campaign_comparisons(session, campaigns={campaign_id})
         await session.commit()
     except Exception:
         await session.rollback()

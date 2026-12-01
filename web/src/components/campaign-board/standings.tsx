@@ -80,11 +80,13 @@ export function CampaignStandings({
   standing,
   provisional,
   loading,
+  building,
   children,
 }: {
   standing: CampaignStanding<CampaignComparisonRow>;
   provisional: boolean;
   loading: boolean;
+  building: boolean;
   /** Notes about the comparison, shown under the tables. */
   children?: ReactNode;
 }) {
@@ -99,7 +101,9 @@ export function CampaignStandings({
   return (
     <section aria-label="Standings" className="flex flex-col gap-3 rounded-lg border border-border-soft bg-panel p-4">
       <h2 className="section-label">Standings{provisional ? " · provisional" : ""}</h2>
-      {finished === 0 ? (
+      {building ? (
+        <p role="status" className="font-mono text-[11.5px] text-warn">Building</p>
+      ) : finished === 0 ? (
         <p className="font-mono text-[11.5px] text-faint">The ladder starts with the first finished task.</p>
       ) : loading ? (
         <p className="font-mono text-[11.5px] text-faint">loading…</p>

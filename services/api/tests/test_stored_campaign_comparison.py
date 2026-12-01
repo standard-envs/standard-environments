@@ -1,0 +1,150 @@
+"""The campaign comparison endpoint serves only persisted, shared standings."""
+
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+from uuid import UUID
+
+import pytest
+from fastapi import HTTPException
+from fastapi.responses import JSONResponse
+from sqlalchemy.dialects import postgresql
+
+from ge_api.routers.campaigns import read_campaign_comparison_route
+from ge_api.schemas import CampaignComparisonRead
+from ge_api.services import campaign_comparison
+from ge_api.services.campaign_comparison import (
+    build_campaign_comparison,
+    drain_campaign_comparisons,
+    mark_campaign_comparisons,
+)
+from ge_core.ports.identity import Principal, Role
+
+CAMPAIGN_ID = UUID(int=1)
+VIEWER = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected_status"),
+    [(({"rows": [], "outside_trials": 7},), 200), ((None,), 202), (None, 404)],
+)
+async def test_comparison_answers_from_the_stored_row_only(stored, expected_status):
+    """A saved payload, pending build, and inaccessible campaign are distinct."""
+    result = Mock()
+    result.one_or_none.return_value = stored
+    session = AsyncMock()
+    session.execute.return_value = result
+    session.scalar.side_effect = AssertionError("the comparison must not score trials")
+
+    if expected_status == 404:
+        with pytest.raises(HTTPException) as refused:
+            await read_campaign_comparison_route(VIEWER, session, CAMPAIGN_ID)
+        assert refused.value.status_code == 404
+    else:
+        reply = await read_campaign_comparison_route(VIEWER, session, CAMPAIGN_ID)
+        if expected_status == 202:
+            assert isinstance(reply, JSONResponse)
+            assert reply.status_code == 202
+            assert reply.body == b'{"status":"building"}'
+        else:
+            assert reply.model_dump() == {"rows": [], "outside_trials": 7}
+
+    session.execute.assert_awaited_once()
+    assert "campaign_comparisons" in str(session.execute.await_args.args[0])
+
+
+async def test_campaign_inputs_coalesce_and_withdraw_in_the_marking_commit():
+    """One ordered upsert covers a score burst and clears withdrawn evidence."""
+    session = AsyncMock()
+    await mark_campaign_comparisons(
+        session,
+        campaigns={CAMPAIGN_ID},
+        jobs={UUID(int=2), UUID(int=3)},
+        families={("org", "task")},
+    )
+    session.execute.assert_awaited_once()
+    sql = str(session.execute.await_args.args[0].compile(dialect=postgresql.dialect()))
+    assert "ON CONFLICT (campaign_id) DO UPDATE" in sql
+    assert "campaign_comparisons.generation +" in sql
+    assert "CASE WHEN true THEN NULL" in sql
+    assert "ELSE campaign_comparisons.payload END" in sql
+    assert "ORDER BY campaigns.campaign_id" in sql
+    assert "task_run_returns.parent_name" in sql
+    assert "run_group_attempt_executions" in sql
+    assert "pg_notify" in sql
+
+
+async def test_failed_build_retains_its_request_and_other_generations_still_store(
+    monkeypatch,
+):
+    """A failed campaign keeps its request and peers store only their generation."""
+    session = AsyncMock()
+    session.execute.return_value.all = Mock(
+        return_value=[(CAMPAIGN_ID, 4), (UUID(int=2), 7)]
+    )
+
+    @asynccontextmanager
+    async def transaction():
+        """Supply the session without opening a connection."""
+        yield session
+
+    sessions = Mock(side_effect=transaction)
+    sessions.begin.side_effect = transaction
+    build = AsyncMock(
+        side_effect=[
+            RuntimeError("build failed"),
+            CampaignComparisonRead(rows=[], outside_trials=2),
+        ]
+    )
+    monkeypatch.setattr(campaign_comparison, "build_campaign_comparison", build)
+
+    assert await drain_campaign_comparisons(sessions) == (True, True)
+    assert session.execute.await_count == 2
+    update = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    assert "campaign_comparisons.generation = " in str(update)
+    assert update.params["generation_1"] == 7
+    assert update.params["campaign_id_1"] == UUID(int=2)
+    assert update.params["pending"] is False
+    assert update.params["payload"] == {"rows": [], "outside_trials": 2}
+
+
+async def test_community_build_uses_shared_groups_and_keeps_the_newest_grade():
+    """Keep the newest shared grade and count outside trials of the campaign setup."""
+    session = AsyncMock()
+    session.scalar.return_value = SimpleNamespace(
+        campaign_id=CAMPAIGN_ID,
+        dataset_id=None,
+        custom_benchmark_id=UUID(int=2),
+        config_digest="campaign",
+    )
+    session.begin_nested = Mock(return_value=AsyncMock())
+    plan = Mock()
+    plan.scalar_one.return_value = "auto"
+    means = Mock()
+    config = {
+        "harness": "codex",
+        "harness_version": "1",
+        "model_provider": "openai",
+        "model_name": "gpt-6-luna",
+        "reasoning_effort": "high",
+    }
+    means.all.return_value = [
+        ("other", config, 1, 0.8, 0, 3),
+        ("other", config, 1, 0.2, 0, 2),
+        ("campaign", config, 1, 1.0, 4, 3),
+    ]
+    session.execute.side_effect = [plan, means, None, []]
+
+    comparison = await build_campaign_comparison(session, CAMPAIGN_ID)
+
+    assert comparison is not None
+    assert comparison.outside_trials == 4
+    assert [(row.config_digest, row.task_means) for row in comparison.rows] == [
+        ("other", {1: 0.8})
+    ]
+    pool = (
+        session.execute.await_args_list[1].args[0].compile(dialect=postgresql.dialect())
+    )
+    assert "scored_group.owner_only IS true" in str(pool)
+    assert "run_group_task_revisions" in str(pool)
+    assert not any(name.startswith("submitted_by") for name in pool.params)

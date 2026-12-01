@@ -88,6 +88,7 @@ test('analyze_board_keys replicates the two columns a board is read through', /*
 test('campaign_keys replicates the two columns a campaign is read through, and its pending rows stay out', /** Pin the campaign key allowlist. */ () => {
   const columns = /** One table's published columns. */ (name: string) => committed.tables.find(/** The table of that name. */ (entry: {table: string}) => entry.table === name)?.columns;
   assert.deepEqual(columns('campaign_keys'), ['campaign_id', 'key']);
+  assert.deepEqual(columns('campaign_comparisons'), ['campaign_id', 'payload']);
   assert.equal(columns('campaign_key_pending'), undefined);
 });
 

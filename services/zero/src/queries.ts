@@ -107,7 +107,7 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'viewer.profile': viewerArgs, 'apiKeys.own': viewerArgs, 'repoSources.own': viewerArgs,
   'analyzeBoards.parts': boardArgs, 'leaderboards.page': leaderboardPageArgs, 'leaderboards.datasetPage': datasetPageArgs,
   'leaderboards.modelPage': modelPageArgs, 'leaderboards.datasetModelPage': modelPageArgs, 'leaderboards.evidence': evidenceArgs,
-  'campaigns.get': campaignArgs, 'campaigns.viewport': campaignViewportArgs, 'campaigns.tasks': campaignArgs, 'people.names': personNamesArgs,
+  'campaigns.get': campaignArgs, 'campaigns.viewport': campaignViewportArgs, 'campaigns.tasks': campaignArgs, 'campaigns.comparison': campaignArgs, 'people.names': personNamesArgs,
   'customBenchmarks.get': benchmarkArgs,
 };
 // Review finding (RUN_WINDOW is a cap with no incident) does not hold: a page size refuses nothing, and every later page starts after its cursor row.
@@ -199,6 +199,11 @@ export const queries = defineQueries({
       const keys = ctx.keys;
       const rows = zql.campaigns.where('campaignId', 'IN', args.campaignIds);
       return (keys ? rows.whereExists('keys', /** One of the viewer's keys. */ held => held.where('key', 'IN', keys)) : rows).limit(100);
+    }),
+    comparison: defineQuery(campaignArgs, /** Shared standings for a campaign the viewer can read. */ ({args, ctx}) => {
+      const keys = ctx.keys;
+      const rows = zql.campaignComparisons.where('campaignId', args.campaignId);
+      return keys ? rows.whereExists('keys', /** One of the viewer's keys. */ held => held.where('key', 'IN', keys)) : rows;
     }),
     // Every cell of one campaign, up to its benchmark's size, in benchmark order.
     tasks: defineQuery(campaignArgs, /** One campaign's tiles, when it holds one of the viewer's keys. */ ({args, ctx}) => {

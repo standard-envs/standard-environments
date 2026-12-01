@@ -391,10 +391,9 @@ export async function fetchCampaignTasks(campaignId: string, signal?: AbortSigna
   }
 }
 
-/** The run groups a campaign is compared against. */
-export async function fetchCampaignComparison(campaignId: string, signal?: AbortSignal): Promise<CampaignComparison> {
-  const response = await fetch(`${API_BASE_URL}/campaigns/${campaignId}/comparison`, { cache: "no-store", signal });
-  const body = comparisonWireSchema.parse(await campaignReply(response));
+/** Decode the stored comparison shared by Zero and the REST endpoint. */
+export function campaignComparisonFromWire(payload: unknown): CampaignComparison {
+  const body = comparisonWireSchema.parse(payload);
   return {
     outsideTrials: body.outside_trials,
     rows: body.rows.map((row) => ({
@@ -408,6 +407,13 @@ export async function fetchCampaignComparison(campaignId: string, signal?: Abort
       taskMeans: row.task_means,
     })),
   };
+}
+
+/** Read the stored comparison when Zero is unavailable. Null means Building. */
+export async function fetchCampaignComparison(campaignId: string, signal?: AbortSignal): Promise<CampaignComparison | null> {
+  const response = await fetch(`${API_BASE_URL}/campaigns/${campaignId}/comparison`, { cache: "no-store", signal });
+  const payload = await campaignReply(response);
+  return response.status === 202 ? null : campaignComparisonFromWire(payload);
 }
 
 /** End a campaign: an admin at any time, or a starter still alone in it. */

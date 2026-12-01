@@ -43,8 +43,8 @@ CONSUMERS: dict[str, tuple[ModuleType, Any, str, str, list[float], str]] = {
     "campaign follows": (
         campaign_follow_asks,
         campaign_follow_asks.campaign_follows,
-        "_nothing_stale",
-        "drain_follow_asks",
+        "seed_campaign_comparisons",
+        "_drain_campaign_work",
         [],
         campaign_follow_asks.FOLLOW_SUBJECT,
     ),

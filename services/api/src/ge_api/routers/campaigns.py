@@ -9,6 +9,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
+from fastapi.responses import JSONResponse
 
 from ge_api import leaderboard_admission
 from ge_api.deps import (
@@ -27,6 +28,7 @@ from ge_api.routers.round_completion_http import (
 )
 from ge_api.routers.run_groups import http_refusals, submit_group
 from ge_api.schemas import (
+    CampaignComparisonBuilding,
     CampaignComparisonRead,
     CampaignDatasetRound,
     CampaignJoinRead,
@@ -240,19 +242,25 @@ async def list_campaign_tasks_route(
 @router.get(
     "/{campaign_id}/comparison",
     response_model=CampaignComparisonRead,
+    responses={202: {"model": CampaignComparisonBuilding}},
     summary="Read the run groups a campaign is compared against",
 )
 async def read_campaign_comparison_route(
     principal: CurrentUser, session: DbSession, campaign_id: UUID
-) -> CampaignComparisonRead:
-    """Each other run group's mean per task on this benchmark, queued before its first
-    read with the live leaderboard reads it shares a calculation with."""
+) -> CampaignComparisonRead | JSONResponse:
+    """Return the shared snapshot, or Building while the first one is owed."""
     slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
         principal.user_id, asyncio.Semaphore(1)
     )
     with http_refusals():
         async with leaderboard_admission.admission(slot):
-            return await read_campaign_comparison(session, principal, campaign_id)
+            comparison = await read_campaign_comparison(session, campaign_id)
+    if comparison is None:
+        return JSONResponse(
+            CampaignComparisonBuilding().model_dump(),
+            status_code=status.HTTP_202_ACCEPTED,
+        )
+    return comparison
 
 
 @router.post(

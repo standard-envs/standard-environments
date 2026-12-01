@@ -119,6 +119,13 @@
       ]
     },
     {
+      "table": "campaign_comparisons",
+      "columns": [
+        "campaign_id",
+        "payload"
+      ]
+    },
+    {
       "table": "campaign_keys",
       "columns": [
         "campaign_id",

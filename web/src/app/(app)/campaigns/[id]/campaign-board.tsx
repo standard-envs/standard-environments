@@ -14,7 +14,7 @@ import { CampaignTaskGrid, notOnLeaderboard } from "@/components/campaign-board/
 import { CampaignTeamPanel } from "@/components/campaign-board/team-panel";
 import { Button } from "@/components/ui/button";
 import { WorkspaceHeader } from "@/components/workspace-header";
-import { endCampaign, type Campaign } from "@/data/campaigns-client";
+import { campaignComparisonFromWire, endCampaign, type Campaign } from "@/data/campaigns-client";
 import { campaignKeys, useCampaign, useCampaignComparison, useCampaignTasks } from "@/data/campaigns-hooks";
 import { sourceHref } from "@/data/run-groups-client";
 import { FIRST_RANGE, nextOpenRange, type CampaignRange } from "@/lib/campaign-range";
@@ -23,7 +23,7 @@ import { campaignBenchmarkName, campaignSource } from "@/lib/campaign-target";
 import { useIdentity } from "@/lib/identity";
 import { useMarkContent } from "@/lib/page-reads";
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { useZeroCampaign, useZeroCampaignTasks, useZeroReadClient } from "@/lib/zero-reads";
+import { useZeroCampaign, useZeroCampaignComparison, useZeroCampaignTasks, useZeroReadClient } from "@/lib/zero-reads";
 
 import { CampaignJoin } from "./campaign-join";
 
@@ -161,10 +161,19 @@ export function CampaignBoard({
   useEffect(() => {
     if (storedStatus === "filling" && liveStatus === "open") void reread({ cancelRefetch: false });
   }, [liveStatus, storedStatus, reread]);
-  const comparison = useCampaignComparison(identity.userId, campaignId, liveStatus ?? stored.data?.status);
+  const liveComparison = useZeroCampaignComparison(campaignId, true);
+  const comparison = useCampaignComparison(
+    identity.userId, campaignId, liveStatus ?? storedStatus, liveComparison === undefined && revoked === undefined,
+  );
+  const comparisonData = useMemo(() => {
+    if (liveComparison === undefined) return comparison.data;
+    if (!Array.isArray(liveComparison)) return undefined;
+    const payload = liveComparison[0]?.payload;
+    return payload == null ? null : campaignComparisonFromWire(payload);
+  }, [liveComparison, comparison.data]);
   const tiles = useMemo(() => (live ? liveTiles : (storedTiles.data ?? [])), [live, liveTiles, storedTiles.data]);
   const tilesLoaded = live || storedTiles.data !== undefined;
-  const rows = comparison.data?.rows;
+  const rows = comparisonData?.rows;
   const standing = useMemo(() => campaignStanding(tiles, rows ?? []), [tiles, rows]);
   const [picked, setPicked] = useState<CampaignRange | null>(null);
   const [moving, setMoving] = useState(false);
@@ -200,7 +209,7 @@ export function CampaignBoard({
   const pledged = tiles.filter((tile) => tile.state !== "open").length;
   // Ending a campaign lets its started tasks finish, so its score can still move.
   const provisional = isLive || running > 0;
-  const outside = comparison.data?.outsideTrials ?? 0;
+  const outside = comparisonData?.outsideTrials ?? 0;
 
   /** Reread everything this viewer sees from the stored rows. */
   const refresh = () => queryClient.invalidateQueries({ queryKey: campaignKeys.detail(identity.userId, campaignId) });
@@ -255,11 +264,12 @@ export function CampaignBoard({
             />
           </section>
           <div className="flex min-w-0 flex-col gap-2 lg:col-span-2">
-            {comparison.error && !rows ? null : (
+            {liveComparison === undefined && comparison.error && !rows ? null : (
               <CampaignStandings
                 standing={standing}
                 provisional={provisional}
-                loading={comparison.isPending}
+                loading={comparisonData === undefined}
+                building={comparisonData === null}
               >
                 {/* Review finding shown invalid: this note cannot vanish with a hidden panel, since
                     `outside` reads the comparison data and is 0 whenever a failed read hides it. */}

@@ -131,6 +131,10 @@ const campaignTasks = table('campaignTasks').from('campaign_tasks').columns({
   lastFailure: string().from('last_failure').optional(), finishedAt: number().from('finished_at').optional(),
   updatedAt: number().from('updated_at'),
 }).primaryKey('campaignId', 'taskId');
+// The public standings snapshot; pending build state is kept in Postgres.
+const campaignComparisons = table('campaignComparisons').from('campaign_comparisons').columns({
+  campaignId: string().from('campaign_id'), payload: json().optional(),
+}).primaryKey('campaignId');
 // The key a campaign's board is read through, held while `campaign_readable` serves the campaign (`campaign_keys.py`).
 const campaignKeys = table('campaignKeys').from('campaign_keys').columns({
   campaignId: string().from('campaign_id'), key: string(),
@@ -207,6 +211,9 @@ const datasetModelLeaderboardPageRelations = relationships(datasetModelLeaderboa
 const campaignRelations = relationships(campaigns, /** A campaign's keys: the `campaignKeys` rows that share its id. */ ({many}) => ({
   keys: many({sourceField: ['campaignId'], destField: ['campaignId'], destSchema: campaignKeys}),
 }));
+const campaignComparisonRelations = relationships(campaignComparisons, /** A comparison is read through its campaign's keys. */ ({many}) => ({
+  keys: many({sourceField: ['campaignId'], destField: ['campaignId'], destSchema: campaignKeys}),
+}));
 const campaignTaskRelations = relationships(campaignTasks, /** A tile is read through its campaign's keys. */ ({many}) => ({
   keys: many({sourceField: ['campaignId'], destField: ['campaignId'], destSchema: campaignKeys}),
 }));
@@ -240,8 +247,8 @@ const customBenchmarkRelations = relationships(customBenchmarks, /** A custom be
   publicListing: one({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: publicBenchmarks}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, accountProfile, apiKeys, repoSources, repoBenchmarks, customBenchmarks, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, taskDisplay, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
-  relationships: [taskDisplayRelations, trialDisplayRelations, analyzeBoardPartRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, campaignRelations, campaignTaskRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, repoSourcesRelations, repoBenchmarkRelations, customBenchmarkRelations]});
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, accountProfile, apiKeys, repoSources, repoBenchmarks, customBenchmarks, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, taskDisplay, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
+  relationships: [taskDisplayRelations, trialDisplayRelations, analyzeBoardPartRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, campaignRelations, campaignTaskRelations, campaignComparisonRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, repoSourcesRelations, repoBenchmarkRelations, customBenchmarkRelations]});
 export type Schema = typeof schema;
 /** `keys` is the viewer's stored permission list (`users.permissions`); a client evaluating a query has none. */
 export type SyncContext = {userId: string; keys?: string[]};

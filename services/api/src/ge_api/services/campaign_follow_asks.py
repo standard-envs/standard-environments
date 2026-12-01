@@ -22,13 +22,16 @@ from ge_api.db.tables import (
 )
 from ge_api.services.ask_consumer import AskQueue, serve_asks
 from ge_api.services.campaign_cells import follow_jobs, recount_campaigns
+from ge_api.services.campaign_comparison import (
+    FOLLOW_SUBJECT,
+    drain_campaign_comparisons,
+    mark_campaign_comparisons,
+    seed_campaign_comparisons,
+)
 from ge_api.services.lock_order import lock_families
 from ge_api.services.score_projection import project_before_locks
 
 logger = logging.getLogger(__name__)
-
-#: The worker wake a new ask sends, on the channel every live change uses.
-FOLLOW_SUBJECT = "queue:campaign-follows"
 
 
 def _follow_families(
@@ -174,6 +177,7 @@ async def finish_ask(session: AsyncSession, ask_id: int) -> list[int]:
     campaigns = moved | set(ask.campaign_ids)
     if campaigns:
         await recount_campaigns(session, campaigns, ask_for_publish=False)
+        await mark_campaign_comparisons(session, campaigns=campaigns)
     due = list(
         await session.scalars(
             sa.select(Campaign.campaign_id)
@@ -249,8 +253,13 @@ async def drain_follow_asks(
     return bool(ask_ids), failed
 
 
-async def _nothing_stale() -> None:
-    """Write no asks at worker start, since every outstanding ask is already a row."""
+async def _drain_campaign_work(
+    factory: async_sessionmaker[AsyncSession],
+) -> tuple[bool, bool]:
+    """Apply campaign follow events before building snapshots from their results."""
+    followed, follow_failed = await drain_follow_asks(factory)
+    compared, comparison_failed = await drain_campaign_comparisons(factory)
+    return followed or compared, follow_failed or comparison_failed
 
 
 async def campaign_follows(
@@ -260,7 +269,7 @@ async def campaign_follows(
     queue = AskQueue(
         "campaign follow",
         FOLLOW_SUBJECT,
-        _nothing_stale,
-        lambda: drain_follow_asks(factory),
+        lambda: seed_campaign_comparisons(factory),
+        lambda: _drain_campaign_work(factory),
     )
     await serve_asks(queue, stop)

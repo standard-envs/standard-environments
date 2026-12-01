@@ -27,6 +27,7 @@ const zero = vi.hoisted(() => ({
   client: {} as object | undefined,
   campaign: undefined as unknown,
   tiles: undefined as unknown,
+  comparison: undefined as unknown,
   groups: undefined as unknown,
   saving: undefined as Promise<void> | undefined,
 }));
@@ -38,6 +39,7 @@ vi.mock("@/lib/zero-reads", () => ({
   useZeroReadClient: () => zero.client,
   useZeroCampaign: () => zero.campaign,
   useZeroCampaignTasks: () => zero.tiles,
+  useZeroCampaignComparison: () => zero.comparison,
   useZeroOwnRunGroupList: (source: unknown, enabled: boolean) => {
     groupLists(source, enabled);
     return enabled ? zero.groups : undefined;
@@ -244,6 +246,7 @@ beforeEach(() => {
   zero.client = {};
   zero.campaign = undefined;
   zero.tiles = undefined;
+  zero.comparison = undefined;
   zero.groups = undefined;
   zero.saving = undefined;
   groupLists.mockClear();
@@ -252,6 +255,35 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("campaign standings", () => {
+  it("shows Building until Zero supplies the comparison then ranks without REST", async () => {
+    zero.comparison = [{ payload: null }];
+    const { rerender, client } = renderBoard(campaign(), [finished(0, 1)]);
+    expect(await screen.findByText("Building")).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Ranked run groups" })).toBeNull();
+
+    zero.comparison = [{ payload: {
+      outside_trials: 0,
+      rows: [{
+        config_digest: "other",
+        harness: "codex",
+        harness_version: "1",
+        model_provider: "openai",
+        model_name: "other",
+        reasoning_effort: "high",
+        task_means: { 0: 0.5 },
+      }],
+    } }];
+    rerender(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("1st of 2 on these 1 tasks")).toBeInTheDocument();
+    expect(screen.queryByText("Building")).toBeNull();
+    expect(campaignsApi.fetchCampaignComparison).not.toHaveBeenCalled();
+  });
+
   it("reads third of nine and a difference for the tenth row (AE4)", async () => {
     const tiles = Array.from({ length: 57 }, (_unused, ordinal) => finished(ordinal, 0.5));
     const others = [

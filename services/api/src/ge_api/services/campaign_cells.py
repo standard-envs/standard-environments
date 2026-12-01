@@ -321,6 +321,12 @@ async def follow_new_versions(
         )
         if (new_task_id := moved.scalar_one_or_none()) is not None:
             current_keys[campaign_id, task_id] = (campaign_id, new_task_id)
+    from ge_api.services.campaign_comparison import mark_campaign_comparisons
+
+    await mark_campaign_comparisons(
+        session,
+        campaigns={key[0] for key, moved in current_keys.items() if key != moved},
+    )
     return current_keys
 
 
@@ -1357,4 +1363,13 @@ async def follow_queued_jobs(
                     family_names=[name for _, name in families],
                 )
             )
+    from ge_api.services.campaign_comparison import mark_campaign_comparisons
+
+    await mark_campaign_comparisons(
+        session,
+        campaigns=campaigns | set(extra),
+        jobs=job_ids,
+        families=families,
+        withdrawing=withdrawing,
+    )
     return added

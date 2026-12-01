@@ -1,0 +1,70 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T04:22:28.093163Z"
+  kind: reread
+  status: pass
+  method: "Read campaign comparison read/build/mark paths, the campaign worker, and Zero query, publication, and campaign board against these notes."
+  details: "Campaign standings are stored per campaign, refreshed after a write, and published with the existing campaign access key."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T04:22:28.093163Z"
+  kind: reread
+  status: pass
+  method: "Read campaign comparison read/build/mark paths, the campaign worker, and Zero query, publication, and campaign board against these notes."
+  details: "Campaign standings are stored per campaign, refreshed after a write, and published with the existing campaign access key."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T04:22:28.093163Z"
+  kind: reread
+  status: pass
+  method: "Read campaign comparison read/build/mark paths, the campaign worker, and Zero query, publication, and campaign board against these notes."
+  details: "Campaign standings are stored per campaign, refreshed after a write, and published with the existing campaign access key."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T04:22:29.534435Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the changed table exports, schemas, campaign guide seed and live-events note for these dependencies. The added comparison model and existing guide section affect none of their contracts. Full notes and unrelated schemas or guide blocks were not reread."
+  details: "Only campaign comparison behavior changed."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T04:22:29.534435Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the changed table exports, schemas, campaign guide seed and live-events note for these dependencies. The added comparison model and existing guide section affect none of their contracts. Full notes and unrelated schemas or guide blocks were not reread."
+  details: "Only campaign comparison behavior changed."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T04:22:29.534435Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the changed table exports, schemas, campaign guide seed and live-events note for these dependencies. The added comparison model and existing guide section affect none of their contracts. Full notes and unrelated schemas or guide blocks were not reread."
+  details: "Only campaign comparison behavior changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T04:22:29.534435Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the changed table exports, schemas, campaign guide seed and live-events note for these dependencies. The added comparison model and existing guide section affect none of their contracts. Full notes and unrelated schemas or guide blocks were not reread."
+  details: "Only campaign comparison behavior changed."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T04:22:29.534435Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the changed table exports, schemas, campaign guide seed and live-events note for these dependencies. The added comparison model and existing guide section affect none of their contracts. Full notes and unrelated schemas or guide blocks were not reread."
+  details: "Only campaign comparison behavior changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T04:22:29.534435Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the changed table exports, schemas, campaign guide seed and live-events note for these dependencies. The added comparison model and existing guide section affect none of their contracts. Full notes and unrelated schemas or guide blocks were not reread."
+  details: "Only campaign comparison behavior changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T04:22:29.534435Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the changed table exports, schemas, campaign guide seed and live-events note for these dependencies. The added comparison model and existing guide section affect none of their contracts. Full notes and unrelated schemas or guide blocks were not reread."
+  details: "Only campaign comparison behavior changed."

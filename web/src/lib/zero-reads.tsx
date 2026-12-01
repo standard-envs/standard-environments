@@ -483,6 +483,20 @@ export function useZeroCampaignCards(campaignIds: readonly string[], enabled: bo
   return settled(useZeroRows(campaignIds.join(",") || undefined, openCampaignCards, pickCampaign, enabled));
 }
 
+/** The shared standings snapshot, whose payload is null until it is built. */
+type ZeroCampaignComparison = { payload: unknown };
+const openCampaignComparison = (zero: Zero<Schema>, campaignId: string) =>
+  zero.materialize(queries.campaigns.comparison({ campaignId }), { ttl: 60 }) as FileView;
+/** Pick only what the standings use. */
+const pickCampaignComparison = ({ payload }: ZeroCampaignComparison): ZeroCampaignComparison => ({ payload });
+
+/** Follow the shared comparison with the campaign's stored visibility key. */
+export function useZeroCampaignComparison(campaignId: string, enabled: boolean) {
+  return useZeroRows(campaignId, openCampaignComparison, pickCampaignComparison, enabled, {
+    emptyIsAnswer: true, read: "campaigns.comparison",
+  });
+}
+
 /** The replica view of every tile of one campaign. */
 const openCampaignTasks = (zero: Zero<Schema>, campaignId: string) => zero.materialize(queries.campaigns.tasks({ campaignId }), { ttl: 60 }) as FileView;
 /** A tile copied off the live row. */

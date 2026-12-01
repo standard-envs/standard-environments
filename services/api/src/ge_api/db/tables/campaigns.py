@@ -102,6 +102,20 @@ class Campaign(Base):
     published_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
 
 
+class CampaignComparison(Base):
+    """One shared comparison and the newest build its campaign has requested."""
+
+    __tablename__ = "campaign_comparisons"
+
+    campaign_id: Mapped[UUID] = mapped_column(
+        sa.ForeignKey("campaigns.campaign_id", ondelete="CASCADE"), primary_key=True
+    )
+    payload: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    computed_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    generation: Mapped[int] = mapped_column(sa.BigInteger, server_default="1")
+    pending: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.true())
+
+
 class CampaignTask(Base):
     """A task's claim and live cell in one row; an open task has state `open`, or no row
     on a dataset. Keys to a run are nullable so a purge can pass."""
