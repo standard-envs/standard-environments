@@ -557,11 +557,15 @@ test("robots.txt allows every crawler and names the sitemap at the site origin",
   assert.ok(lines.includes(`Sitemap: ${workerVars().SITE_ORIGIN}/sitemap.xml`), "robots.txt names no sitemap at the site origin");
 });
 
-/** Checks every `Sitemap:` line in robots.txt points at a built file, and `/sitemap.xml` is the index that lists `sitemap-0.xml`. */
+/** Checks every `Sitemap:` line in robots.txt names this site's origin and a built file, and `/sitemap.xml` is the index that lists `sitemap-0.xml`. */
 test("the sitemap robots.txt names is built, and is the index of the page sitemap", () => {
   const named = (readBuilt(site.out, "robots.txt") ?? "").split("\n").filter((line) => line.startsWith("Sitemap: "));
   assert.ok(named.length > 0, "robots.txt names no sitemap");
-  for (const line of named) assert.ok(readBuilt(site.out, new URL(line.slice(9)).pathname.slice(1)), `${line} points at nothing that was built`);
+  for (const line of named) {
+    const url = new URL(line.slice(9));
+    assert.equal(url.origin, workerVars().SITE_ORIGIN, `${line} names another site`);
+    assert.ok(readBuilt(site.out, url.pathname.slice(1)), `${line} points at nothing that was built`);
+  }
   assert.equal(readBuilt(site.out, "sitemap.xml"), readBuilt(site.out, "sitemap-index.xml"), "sitemap.xml is not the built sitemap index");
   assert.match(readBuilt(site.out, "sitemap.xml"), /<loc>[^<]*\/sitemap-0\.xml<\/loc>/, "the index lists no page sitemap");
   assert.match(readBuilt(site.out, "sitemap-0.xml"), /<loc>[^<]*\/terms\/<\/loc>/, "the page sitemap omits a public page");

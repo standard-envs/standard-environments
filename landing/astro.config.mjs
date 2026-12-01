@@ -28,6 +28,9 @@ const sitemapAlias = {
   hooks: {
     /** Copies the built index once the sitemap integration, listed before this one, has written it. */
     "astro:build:done": async ({ dir }) => {
+      // Review findings shown invalid: with no index written, or this hook listed before the sitemap one, copyFile throws
+      // ENOENT naming sitemap-index.xml and fails the build, so a build without /sitemap.xml cannot ship. `filenameBase`
+      // only renames the `-index.xml` pair, so it cannot write /sitemap.xml.
       await copyFile(new URL("sitemap-index.xml", dir), new URL("sitemap.xml", dir));
     },
   },

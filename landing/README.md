@@ -43,7 +43,8 @@ page is always served as built.
 `sitemap-index.xml` and `sitemap-0.xml` (blog drafts left out), and a build hook in
 `astro.config.mjs` copies the index to `sitemap.xml`. `robots.txt` and `sitemap.xml` are
 static files in `dist/`, and neither is in `run_worker_first`, the list of paths the Worker
-runs first for, so the Worker does not run for them.
+runs first for, so the Worker does not run for them. `astro dev` serves `/robots.txt` but none
+of the sitemap files, since only `astro build` writes them.
 
 ## Preview
 
