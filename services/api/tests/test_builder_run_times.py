@@ -21,6 +21,7 @@ from ge_api.db.tables import (
     RunListKey,
     Task,
     Trial,
+    TrialMetricValue,
 )
 from ge_api.services import benchmark_builder_tools
 from ge_api.services.run_list_rows import store_runs
@@ -488,6 +489,35 @@ async def test_a_no_answer_counts_only_after_real_work(session, users) -> None:
     assert (found["items"][0]["runs"], found["items"][0]["median_seconds"]) == (
         1,
         800.0,
+    )
+
+
+async def test_a_partial_agent_time_gives_way_to_the_whole_trial(
+    session, users
+) -> None:
+    """An agent time missing a step's timing is stored incomplete, so the task is timed
+    by its whole trial and never ranked short on a partial figure."""
+    (task,) = await _catalog(session, 1, name="bench", seed="pt")
+    _fork, holder = await _forked(session, task)
+    job = await _ran(session, holder, task, agent=30.0, wall=700.0)
+    await _settle(session, [job])
+    await session.execute(
+        sa.update(TrialMetricValue)
+        .where(
+            TrialMetricValue.trial_id
+            == sa.select(Trial.trial_id).where(Trial.job_id == job).scalar_subquery(),
+            TrialMetricValue.metric_key == "agent_execution_seconds",
+        )
+        .values(complete=False)
+    )
+
+    found = await _tools(session).call("task_times", {"task_ids": [str(task.task_id)]})
+
+    row = found["items"][0]
+    assert (row["runs"], row["median_seconds"], row["timing"]) == (
+        1,
+        700.0,
+        "whole_trial",
     )
 
 
