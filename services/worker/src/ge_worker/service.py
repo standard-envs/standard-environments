@@ -142,6 +142,7 @@ from ge_api.services.job_demotion import (
     stored_trials_failure,
 )
 from ge_api.services.job_log_redaction import (
+    JobLogRedactionMissing,
     JobLogRedactionUnavailable,
     JobLogRedactionUncertified,
     load_job_log_redaction_materials,
@@ -5771,46 +5772,51 @@ class JobService:
             and job.gateway_route.credential_id is not None
         ):
             credential_ids.add(job.gateway_route.credential_id)
-        if not credential_ids:
+        if not credential_ids and job.gateway_route is None:
             return shape_scrub
-        if job.submitted_by is None:
-            return None
         secrets: list[str] = []
-        for credential_id in credential_ids:
-            credential = await session.get(UserCredential, credential_id)
-            if credential is None or credential.user_id != job.submitted_by:
-                return None
-            try:
-                secrets.append(await self._services.secrets.get(credential.secret_ref))
-            except SecretNotFound:
-                return None
+        if job.submitted_by is not None:
+            for credential_id in credential_ids:
+                credential = await session.get(UserCredential, credential_id)
+                if credential is None or credential.user_id != job.submitted_by:
+                    continue
+                try:
+                    secrets.append(
+                        await self._services.secrets.get(credential.secret_ref)
+                    )
+                except SecretNotFound:
+                    continue
+            secrets.extend(
+                await live_secrets(
+                    session,
+                    self._services.secrets,
+                    user_id=job.submitted_by,
+                    include_revoked=True,
+                )
+            )
         if job.gateway_route is not None:
-            try:
+            with contextlib.suppress(SecretNotFound):
                 secrets.append(
                     await self._services.secrets.get(job.gateway_route.secret_ref)
                 )
-            except SecretNotFound:
-                return None
         try:
             captured = await self._captured_redaction_materials(session, job)
         except JobLogRedactionUnavailable:
-            return None
-        if captured is None:
             return None
         secrets.extend(captured)
         return _scrubber_over(secrets)
 
     async def _captured_redaction_materials(
         self, session: AsyncSession, job: JobSubmission
-    ) -> list[str] | None:
-        """The values injected at launch, None once revoked or purged; an unreadable
-        capture raises, since an in-place edit leaves the vault without them."""
+    ) -> list[str]:
+        """The values injected at launch, or empty once revoked or purged; an unreadable
+        capture still raises so a real vault outage is not hidden."""
         try:
             captured = await load_job_log_redaction_materials(
                 session, self._services.secrets, job.job_id
             )
-        except JobLogRedactionUncertified:
-            return None
+        except (JobLogRedactionUncertified, JobLogRedactionMissing):
+            return []
         # No capture row: a run launched before 2026-09-29 without credentials, or
         # a later run, which keeps no copy and is scrubbed from the vault and patterns.
         return captured or []

@@ -14,7 +14,7 @@ sources:
   - "services/api/src/ge_api/services/display_preparation.py"
   - "services/api/src/ge_api/services/worker_wakes.py"
   - "services/api/migrations/versions/20261105_display_queue_wakes.py"
-  - "services/api/src/ge_api/services/display_scrub.py"
+  - "services/api/migrations/versions/20261130_keep_display_transcripts.py"
   - "services/api/src/ge_api/db/tables/display_projections.py"
   - "services/api/src/ge_api/services/sync_reads.py"
   - "web/src/data/prepared-display.ts"
@@ -68,9 +68,15 @@ one complete revision atomically. It releases its database connection before it 
 the trial's artifacts or extracts any step in a projection slot, so no transaction or
 lock is held while it waits for a slot (2026-10-28). Queue generations preserve an update that arrives
 during a lease; expired leases can be retried. Five failed attempts leave a visible
-failure state until re-enqueued. Historical backfill scans bounded UUID-ordered pages.
-A failed scrub-material lookup withholds content. Purge deletes derived playback as
-well as pending preparation work.
+failure state until re-enqueued, without deleting an already `ready` projection.
+Historical backfill (`backfill_display_jobs`) scans bounded UUID-ordered pages across
+all unpurged finished or terminal-status trials (all outcomes, lanes, harnesses, and
+retry attempts). Only a genuine vault or database outage blocks preparation; missing,
+revoked, or expired credentials fall back to live vault keys and shape patterns.
+Only admin per-run purge (`purged_at IS NOT NULL`) deletes derived playback as well as
+pending preparation work; non-purge source updates preserve existing `ready` rows while
+enqueuing replacement preparation, and `save_trial_display` never overwrites an existing
+`ready` row with `unavailable`.
 
 The consumer subscribes to `queue:display-preparation` on the worker's existing
 `ge_live_changes` listener before its first queue read. Queue inserts, deletions and
@@ -108,17 +114,16 @@ delete the sole future request, observe a wait with no deadline, and verify that
 old deadline produces no additional queue read. Cold-cache and deployed measurements
 were not run.
 
-Credential mutations increment one indexed user scrub generation, without deleting
-or enqueuing that user's historical trials. Every prepared REST metadata or chunk
-read compares the projection's captured job owner and generation to the current
-owner row under a shared lock. Stale content stays hidden and the first requested
-trial durably enqueues its own preparation; repeated reads coalesce that request.
-Preparation checks the generation before cache reuse and publication, and failures
-stamp the current generation so their retry state remains visible. A generation
-change detected during active preparation requeues only that trial; expired final
-leases retain their visible failure and explicit Retry contract. Job-specific
-scrub-context changes still invalidate that job's scopes and queue generation.
-This rule applies to all retained trajectory scopes, harnesses and execution lanes.
+Since 2026-12-01 (STA-115, migration `b7d4e2a9c1f0`), credential and redaction-context
+mutations no longer increment `users.display_scrub_generation`, invalidate ready
+projections, or withhold transcripts, grading details, logs, or files (`display_scrub.py`
+and the five `display_scrub_*` triggers are removed; the existing `display_scrub_generation`,
+`scrub_owner_id`, and `scrub_generation` columns stay in place for publication
+compatibility). Every prepared REST metadata or chunk read checks only `source_revision`,
+`projector_version`, and `scrub_version` (alongside the unchanged authorization checks).
+Zero's `trials.display` query filters on `status`, `projectorVersion`, `scrubVersion`, and
+`trial_keys`, with no `currentScrubOwner` generation join. Every finished trial and every
+retry attempt saves its transcript across all outcomes, lanes, and harnesses until purged.
 
 `trial_display.PROJECTOR_VERSION` is 2 since #2641 (2026-11-23, issue #2155): the fold
 now feeds blank lines as paragraph breaks, so a projection stamped 1 is prepared
@@ -127,8 +132,6 @@ saved key's ASCII-escaped and more deeply nested JSON-encoded forms, so a projec
 stamped 1 stays hidden and is prepared again on its first read, in every scope,
 harness and lane. Zero's `trials.display` query names the same version
 (`services/zero/src/queries.ts`), held equal by `test_display_projections.py`.
-The optional replica joins each captured owner generation to the same current user
-generation, so a replicated credential mutation removes stale metadata rows.
 Previously downloaded content remains subject to the browser revocation boundary.
 
 The page shell no longer waits for its transcript. Transcript loading and errors stay

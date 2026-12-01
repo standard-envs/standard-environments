@@ -1,10 +1,8 @@
-"""Credential rotations invalidate prepared reads without processing run history."""
+"""Credential changes keep saved transcripts readable and never hide finished runs."""
 
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock
 from uuid import uuid4
 
-import pytest
 import sqlalchemy as sa
 from test_trial_artifacts_api import RUNNER, _run, _task
 
@@ -14,11 +12,8 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.services import trial_display
-from ge_api.services.display_scrub import DisplayScrubChanged
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.task import TaskVisibility
-from ge_core.ports.identity import Principal, Role
-from ge_core.scrubber import Scrubber
 
 
 def credential() -> UserCredential:
@@ -36,180 +31,359 @@ def credential() -> UserCredential:
     )
 
 
-async def test_rotation_coalesces_history_and_lazily_prepares_requested_trial(
-    session, users, tmp_path, monkeypatch
+async def test_revoked_judge_key_prepares_ready_transcript_and_reads_grading_and_logs(
+    client, api_app, session, users, tmp_path
 ):
-    """Each rotation leaves history alone and only requested stale trials enqueue."""
-    task = await _task(
-        session, name="credential-history", visibility=TaskVisibility.PRIVATE
-    )
-    trial = await _run(session, tmp_path, task=task)
-    trial.finished_at = datetime.now(UTC)
-    await session.flush()
-    monkeypatch.setattr(session, "close", AsyncMock())
-    monkeypatch.setattr(
-        trial_display,
-        "credential_scrubber",
-        AsyncMock(return_value=(Scrubber(), "fixed")),
-    )
-    await trial_display.save_trial_display(session, trial.trial_id, object())
-    await session.execute(sa.delete(DisplayProjectionJob))
-    session.add(credential())
-    await session.flush()
-    assert (
-        await session.scalar(
-            sa.select(sa.func.count()).select_from(DisplayProjectionJob)
-        )
-        == 0
-    )
-    row = await session.get(
-        TrialDisplayProjection, (trial.trial_id, trial_display.DEFAULT_ARTIFACT)
-    )
-    assert row is not None
-    owner = Principal(user_id=RUNNER, role=Role.CONTRIBUTOR)
-    response = await trial_display.read_display(
-        session, owner, trial.trial_id, trial_display.DEFAULT_ARTIFACT
-    )
-    assert response["state"] == "pending" and response["metadata"] is None
-    chunks = await trial_display.read_chunks(
-        session,
-        owner,
-        trial.trial_id,
-        trial_display.DEFAULT_ARTIFACT,
-        row.revision,
-        0,
-        10,
-    )
-    assert chunks["chunks"] == [] and chunks["state"] == "pending"
-    assert (
-        await session.scalar(
-            sa.select(sa.func.count()).select_from(DisplayProjectionJob)
-        )
-        == 1
-    )
-    session.add(credential())
-    await session.flush()
-    assert (
-        await session.scalar(
-            sa.select(sa.func.count()).select_from(DisplayProjectionJob)
-        )
-        == 1
-    )
-    await trial_display.save_trial_display(session, trial.trial_id, object())
-    response = await trial_display.read_display(
-        session, owner, trial.trial_id, trial_display.DEFAULT_ARTIFACT
-    )
-    assert response["state"] == "ready"
-
-
-async def test_rotation_during_preparation_refuses_old_scrub_material(
-    session, users, tmp_path, monkeypatch
-):
-    """A rotation after scrub capture cannot publish a stale revision."""
-    task = await _task(
-        session, name="credential-inflight", visibility=TaskVisibility.PRIVATE
-    )
-    trial = await _run(session, tmp_path, task=task)
-    trial.finished_at = datetime.now(UTC)
-    await session.flush()
-    monkeypatch.setattr(session, "close", AsyncMock())
-
-    async def rotate(*args, **kwargs):
-        """Change the indexed owner epoch after preparation captured its value."""
-        session.add(credential())
-        await session.flush()
-        return Scrubber(), "old-material"
-
-    monkeypatch.setattr(trial_display, "credential_scrubber", rotate)
-    with pytest.raises(OSError, match="display_scrub_generation_changed"):
-        await trial_display.save_trial_display(session, trial.trial_id, object())
-    assert (
-        await session.get(
-            TrialDisplayProjection, (trial.trial_id, trial_display.DEFAULT_ARTIFACT)
-        )
-        is None
-    )
-
-
-@pytest.mark.parametrize(
-    "path", [trial_display.DEFAULT_ARTIFACT, "agent/root-trajectory.json"]
-)
-async def test_rotation_restarts_exhausted_scrub_once_without_poll_resets(
-    session, users, tmp_path, monkeypatch, path
-):
-    """A new scrub epoch gets a fresh budget while current failures stay exhausted."""
-    from ge_api.services.display_preparation import _record_failure
-
-    task = await _task(
-        session, name="credential-exhausted", visibility=TaskVisibility.PRIVATE
-    )
-    trial = await _run(session, tmp_path, task=task)
-    trial.finished_at = datetime.now(UTC)
-    await session.flush()
-    trial_id = trial.trial_id
-    await _record_failure(session, None, trial_id)
-    request = await session.scalar(
-        sa.select(DisplayProjectionJob).where(DisplayProjectionJob.trial_id == trial_id)
-    )
-    request.attempts = 5
-    request.error = "preparation_failed"
-    await session.flush()
-    session.add(credential())
-    await session.flush()
-    owner = Principal(user_id=RUNNER, role=Role.CONTRIBUTOR)
-    first = await trial_display.read_display(session, owner, trial_id, path)
-    assert first["state"] == "pending"
-    await session.refresh(request)
-    assert request.attempts == 0
-    request.attempts = 5
-    await session.flush()
-    await _record_failure(session, None, trial_id)
-    await session.flush()
-    second = await trial_display.read_display(session, owner, trial_id, path)
-    await session.refresh(request)
-    assert second["state"] == "failed" and request.attempts == 5
-
-
-@pytest.mark.parametrize("failure", [DisplayScrubChanged, OSError, RuntimeError])
-async def test_inflight_scrub_change_preserves_fresh_attempt_budget(
-    session, users, tmp_path, monkeypatch, failure
-):
-    """A rotation on the last old attempt returns only that request to the queue."""
+    """STA-115 Ruling 3: revoked judge key keeps transcript, grading, and logs;
+    strangers still receive 404."""
+    import json
     from contextlib import asynccontextmanager
+    from pathlib import Path
 
+    from test_trial_artifacts_api import STRANGER
+
+    from ge_api.db.tables import JobCredential, JobSubmission
     from ge_api.services import display_preparation
+    from ge_api.testing import as_user
+    from ge_core.models.credential import CredentialRole
 
+    secrets = api_app.state.services.secrets
+    remaining_live = "Qx7vR2mT9pLw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM"
+    revoked_shaped = "sk-ant-api03-1234567890abcdef1234567890abcdef1234567890abcdef"
+    live_ref = await secrets.put(remaining_live)
+    session.add(
+        UserCredential(
+            user_id=RUNNER,
+            provider=CredentialProvider.OPENAI,
+            kind=CredentialKind.API_KEY,
+            label="remaining_live_key",
+            secret_ref=live_ref,
+            fingerprint=str(uuid4()),
+            hint="live",
+        )
+    )
+    judge_cred = UserCredential(
+        user_id=RUNNER,
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        label="judge_revoked",
+        secret_ref="deleted-revoked-blob",
+        fingerprint=str(uuid4()),
+        hint="sk-ant",
+        revoked_at=datetime.now(UTC),
+    )
+    session.add(judge_cred)
     task = await _task(
-        session, name="credential-worker", visibility=TaskVisibility.PRIVATE
+        session, name="revoked-judge-readable", visibility=TaskVisibility.PRIVATE
     )
     trial = await _run(session, tmp_path, task=task)
     trial.finished_at = datetime.now(UTC)
+    root = Path(trial.trial_uri.removeprefix("file://"))
+    (root / "agent/trajectory.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "ATIF-v1.7",
+                "agent": {"name": "codex"},
+                "steps": [
+                    {
+                        "step_id": 1,
+                        "source": "agent",
+                        "message": f"completed step {revoked_shaped} {remaining_live}",
+                    },
+                    {"step_id": 2, "source": "agent", "message": "finished"},
+                ],
+            }
+        )
+    )
+    (root / "verifier").mkdir(exist_ok=True)
+    (root / "verifier/reward-details.json").write_text(
+        json.dumps(
+            {
+                "reward": {
+                    "score": 1.0,
+                    "criteria": [
+                        {
+                            "id": "c1",
+                            "name": "Correctness",
+                            "value": 1,
+                            "weight": 1,
+                            "reasoning": (
+                                f"Grader saw {revoked_shaped} and {remaining_live}"
+                            ),
+                        }
+                    ],
+                }
+            }
+        )
+    )
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None
+    job.log_redaction_by_pattern = True
+    (Path(job.output_dir) / "harbor.log").write_text(
+        f"run log {revoked_shaped} {remaining_live}\n"
+    )
+    await session.flush()
+    session.add(
+        JobCredential(
+            job_id=job.job_id,
+            role=CredentialRole.JUDGE,
+            credential_id=judge_cred.credential_id,
+        )
+    )
     await session.flush()
     trial_id = trial.trial_id
+    job_id = job.job_id
+    # Seed the stuck 5/5 failed state production had for f5e13446.
+    await display_preparation._record_failure(session, None, trial_id)
     request = await session.scalar(
         sa.select(DisplayProjectionJob).where(DisplayProjectionJob.trial_id == trial_id)
     )
-    request.attempts = 4
-    await session.flush()
+    assert request is not None
+    request.attempts = display_preparation.MAX_ATTEMPTS
+    request.error = "preparation_failed"
+    await session.commit()
+
+    scanned, _ = await display_preparation.backfill_display_jobs(
+        session, kind="trial", limit=100
+    )
+    assert scanned >= 1
+    await session.commit()
 
     @asynccontextmanager
     async def factory():
-        """Keep claims and acknowledgments within the isolated test transaction."""
+        """Run display preparation inside the test session."""
         yield session
 
-    async def changed(*args, **kwargs):
-        """Commit the independent credential mutation before discarding old work."""
-        session.add(credential())
-        await session.commit()
-        raise failure("vault failed during credential rotation")
-
-    monkeypatch.setattr(display_preparation, "save_trial_display", changed)
-    assert await display_preparation.prepare_one_display(factory, object(), object())
-    await session.refresh(request)
-    assert request.attempts == 0 and request.lease_id is None
+    assert await display_preparation.prepare_one_display(factory, object(), secrets)
     assert (
-        await session.get(
-            TrialDisplayProjection, (trial_id, trial_display.DEFAULT_ARTIFACT)
+        await session.scalar(
+            sa.select(DisplayProjectionJob).where(
+                DisplayProjectionJob.trial_id == trial_id
+            )
         )
         is None
     )
+
+    display = await client.get(f"/trials/{trial_id}/display", headers=as_user(RUNNER))
+    assert display.status_code == 200, display.text
+    assert display.json()["state"] == "ready"
+    rev = display.json()["revision"]
+    chunks = await client.get(
+        f"/trials/{trial_id}/display/chunks",
+        params={"revision": rev},
+        headers=as_user(RUNNER),
+    )
+    assert chunks.status_code == 200, chunks.text
+    assert "completed step" in chunks.text
+    assert revoked_shaped not in chunks.text
+    assert remaining_live not in chunks.text
+
+    grading = await client.get(
+        f"/trials/{trial_id}/grading-details", headers=as_user(RUNNER)
+    )
+    assert grading.status_code == 200, grading.text
+    assert grading.json()["status"] == "available"
+    assert "Grader saw" in grading.text
+    assert revoked_shaped not in grading.text
+    assert remaining_live not in grading.text
+
+    logs = await client.get(f"/jobs/{job_id}/logs", headers=as_user(RUNNER))
+    assert logs.status_code == 200, logs.text
+    assert logs.json()[0]["status"] == "available"
+    assert "run log" in (logs.json()[0]["content"] or "")
+    assert revoked_shaped not in logs.text
+    assert remaining_live not in logs.text
+
+    # Ruling 5 Guard 1: a stranger still cannot read any route of a private trial.
+    for path, params in (
+        (f"/trials/{trial_id}/display", None),
+        (f"/trials/{trial_id}/display/chunks", {"revision": rev}),
+        (f"/trials/{trial_id}/grading-details", None),
+        (f"/jobs/{job_id}/logs", None),
+    ):
+        denied = await client.get(path, params=params, headers=as_user(STRANGER))
+        assert denied.status_code == 404, (path, denied.status_code, denied.text)
+
+
+async def test_failed_prep_and_non_purge_updates_never_delete_a_ready_transcript(
+    client, api_app, session, users, tmp_path
+):
+    """STA-115 Ruling 4: only run_purge deletes a saved ready transcript."""
+    import json
+    from pathlib import Path
+
+    from ge_api.db.tables import JobSubmission, TrialDisplayChunk, User
+    from ge_api.services import display_preparation
+    from ge_api.testing import as_user
+
+    secrets = api_app.state.services.secrets
+    task = await _task(
+        session, name="keep-ready-transcript", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    trial.finished_at = datetime.now(UTC)
+    root = Path(trial.trial_uri.removeprefix("file://"))
+    traj = root / "agent/trajectory.json"
+    traj.write_text(
+        json.dumps(
+            {
+                "schema_version": "ATIF-v1.7",
+                "agent": {"name": "codex"},
+                "steps": [{"step_id": 1, "source": "agent", "message": "saved step"}],
+            }
+        )
+    )
+    await session.commit()
+    trial_id = trial.trial_id
+    await trial_display.save_trial_display(session, trial_id, secrets)
+
+    # Credential add/revoke does not bump generation or hide ready projections.
+    gen_before = await session.scalar(
+        sa.select(User.display_scrub_generation).where(User.user_id == RUNNER)
+    )
+    cred = credential()
+    session.add(cred)
+    await session.flush()
+    cred.revoked_at = datetime.now(UTC)
+    await session.commit()
+    gen_after = await session.scalar(
+        sa.select(User.display_scrub_generation).where(User.user_id == RUNNER)
+    )
+    assert gen_after == gen_before
+    assert (
+        await client.get(f"/trials/{trial_id}/display", headers=as_user(RUNNER))
+    ).json()["state"] == "ready"
+
+    # _record_failure never deletes or overwrites an existing ready transcript.
+    await display_preparation._record_failure(session, None, trial_id)
+    await session.commit()
+    row = await session.get(
+        TrialDisplayProjection, (trial_id, trial_display.DEFAULT_ARTIFACT)
+    )
+    assert row is not None and row.state == "ready"
+    chunks = list(
+        await session.scalars(
+            sa.select(TrialDisplayChunk).where(TrialDisplayChunk.trial_id == trial_id)
+        )
+    )
+    assert chunks
+
+    # Non-purge updates to trial/job do not delete the ready projection.
+    trial_row = await session.get(type(trial), trial_id, populate_existing=True)
+    assert trial_row is not None
+    trial_row.harbor_payload = {**(trial_row.harbor_payload or {}), "updated": True}
+    await session.commit()
+    row = await session.get(
+        TrialDisplayProjection, (trial_id, trial_display.DEFAULT_ARTIFACT)
+    )
+    assert row is not None and row.state == "ready"
+
+    # Re-preparing when the trajectory file is gone preserves the existing ready copy.
+    traj.unlink()
+    await trial_display.save_trial_display(session, trial_id, secrets)
+    row = await session.get(
+        TrialDisplayProjection, (trial_id, trial_display.DEFAULT_ARTIFACT)
+    )
+    assert row is not None and row.state == "ready"
+
+    # Admin run_purge (purged_at) is the one deletion that removes it.
+    job = await session.get(JobSubmission, trial_row.job_id, populate_existing=True)
+    assert job is not None
+    job.purged_at = datetime.now(UTC)
+    await session.commit()
+    assert (
+        await session.get(
+            TrialDisplayProjection,
+            (trial_id, trial_display.DEFAULT_ARTIFACT),
+            populate_existing=True,
+        )
+        is None
+    )
+
+
+async def test_every_finished_outcome_and_retry_attempt_keeps_a_saved_transcript(
+    client, api_app, session, users, tmp_path
+):
+    """STA-115 Ruling 4: failed, cancelled, and earlier retries all keep transcripts."""
+    import json
+    from contextlib import asynccontextmanager
+    from pathlib import Path
+
+    from ge_api.db.tables import JobSubmission
+    from ge_api.services import display_preparation
+    from ge_api.testing import as_user
+    from ge_core.ports.runner import RunStatus
+
+    secrets = api_app.state.services.secrets
+    task = await _task(
+        session, name="all-outcomes-retries", visibility=TaskVisibility.PRIVATE
+    )
+    attempt0 = await _run(session, tmp_path / "a0", task=task)
+    attempt0.finished_at = datetime.now(UTC)
+    attempt0.exception_type = "AgentTimeoutError"
+    job0 = await session.get(JobSubmission, attempt0.job_id)
+    assert job0 is not None
+    job0.status = RunStatus.FAILED
+
+    attempt1 = await _run(session, tmp_path / "a1", task=task)
+    attempt1.finished_at = datetime.now(UTC)
+    job1 = await session.get(JobSubmission, attempt1.job_id)
+    assert job1 is not None
+    job1.status = RunStatus.SUCCEEDED
+    job1.retry_of_trial_id = attempt0.trial_id
+
+    cancelled = await _run(session, tmp_path / "c0", task=task)
+    cancelled.finished_at = None
+    job2 = await session.get(JobSubmission, cancelled.job_id)
+    assert job2 is not None
+    job2.status = RunStatus.CANCELLED
+
+    for label, tr in (
+        ("attempt-0-failed", attempt0),
+        ("attempt-1-succeeded", attempt1),
+        ("attempt-cancelled", cancelled),
+    ):
+        root = Path(tr.trial_uri.removeprefix("file://"))
+        (root / "agent/trajectory.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": "ATIF-v1.7",
+                    "agent": {"name": "codex"},
+                    "steps": [
+                        {"step_id": 1, "source": "agent", "message": label},
+                        {"step_id": 2, "source": "agent", "message": "done"},
+                    ],
+                }
+            )
+        )
+    await session.commit()
+
+    await display_preparation.backfill_display_jobs(session, kind="trial", limit=100)
+    await session.commit()
+
+    @asynccontextmanager
+    async def factory():
+        """Run display preparation inside the test session."""
+        yield session
+
+    while await display_preparation.prepare_one_display(factory, object(), secrets):
+        pass
+
+    for label, tr in (
+        ("attempt-0-failed", attempt0),
+        ("attempt-1-succeeded", attempt1),
+        ("attempt-cancelled", cancelled),
+    ):
+        disp = await client.get(
+            f"/trials/{tr.trial_id}/display", headers=as_user(RUNNER)
+        )
+        assert disp.status_code == 200 and disp.json()["state"] == "ready", (
+            label,
+            disp.text,
+        )
+        chunks = await client.get(
+            f"/trials/{tr.trial_id}/display/chunks",
+            params={"revision": disp.json()["revision"]},
+            headers=as_user(RUNNER),
+        )
+        assert chunks.status_code == 200 and label in chunks.text, (label, chunks.text)

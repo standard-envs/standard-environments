@@ -7950,14 +7950,15 @@ async def test_every_scrubber_masks_a_bare_token_printed_from_a_file_credential(
         assert _FILE_TOKEN not in scrub(f"agent printed {_FILE_TOKEN}")
 
 
-async def test_an_unreadable_capture_after_an_edit_skips_preview_and_holds_ingest(
-    session, users, bundle_storage, tmp_path
+async def test_a_missing_capture_falls_back_while_a_vault_outage_fails_closed(
+    session, users, bundle_storage, tmp_path, monkeypatch
 ) -> None:
-    """After an in-place edit the capture is the only copy of the launch key; if it
-    cannot be read, the preview is skipped and terminal ingest fails closed."""
+    """A deleted capture blob falls back to live keys and shapes; only a real
+    vault outage skips live preview and holds terminal ingest."""
     from ge_api.db.tables import JobCredential, JobLogRedactionContext
     from ge_api.services.credentials import replace_credential_secret
     from ge_api.services.job_log_redaction import (
+        JobLogRedactionMissing,
         JobLogRedactionUnavailable,
         load_job_log_redaction_materials,
         record_job_log_redaction_context,
@@ -7971,6 +7972,7 @@ async def test_an_unreadable_capture_after_an_edit_skips_preview_and_holds_inges
         storage=bundle_storage,
     )
     injected = "Unr3adKq8Wm2pZx7Vb4Tn8rLp9Hy5"
+    replaced = "R3plac3dKq8Wm2pZx7Vb4Tn8rLp9Hy"
     credential = await register_credential(
         session,
         service._services.secrets,
@@ -8014,25 +8016,39 @@ async def test_an_unreadable_capture_after_an_edit_skips_preview_and_holds_inges
         service._services.secrets,
         credential_id=credential.credential_id,
         user_id="dev-contributor",
-        secret="R3plac3dKq8Wm2pZx7Vb4Tn8rLp9Hy",
+        secret=replaced,
         salt="unreadable-capture-test",
     )
 
-    with pytest.raises(JobLogRedactionUnavailable):
+    with pytest.raises(JobLogRedactionMissing):
         await load_job_log_redaction_materials(
             session, service._services.secrets, job.job_id
         )
+    preview_scrub = await service._live_preview_scrubber(session, job)
+    assert preview_scrub is not None
+    assert replaced not in preview_scrub(f"current {replaced}")
+    _, terminal_scrub, _ = await service._credential_provenance(session, job)
+    assert replaced not in terminal_scrub(f"current {replaced}")
+
+    real_get = service._services.secrets.get
+
+    async def vault_down(ref: str) -> str:
+        """Simulate a vault outage reading the capture blob."""
+        if ref == capture_ref:
+            raise RuntimeError("vault unreachable")
+        return await real_get(ref)
+
+    monkeypatch.setattr(service._services.secrets, "get", vault_down)
     assert await service._live_preview_scrubber(session, job) is None
-    # Terminal ingest raises into its retry path rather than scrub for the new key.
     with pytest.raises(JobLogRedactionUnavailable):
         await service._credential_provenance(session, job)
 
 
-async def test_an_uncertified_capture_skips_the_live_preview(
+async def test_an_uncertified_capture_still_scrubs_the_live_preview(
     session, users, bundle_storage, tmp_path
 ) -> None:
-    """Revoking erases the launch capture; a preview is best-effort, so it is
-    skipped rather than published through a scrubber missing those values."""
+    """Revoking erases the launch capture; live preview and terminal ingest
+    still scrub with remaining live keys and shape patterns."""
     from ge_api.db.tables import JobCredential
     from ge_api.services.job_log_redaction import record_job_log_redaction_context
     from ge_core.models.credential import CredentialRole
@@ -8090,9 +8106,9 @@ async def test_an_uncertified_capture_skips_the_live_preview(
         await load_job_log_redaction_materials(
             session, service._services.secrets, job.job_id
         )
-    assert await service._live_preview_scrubber(session, job) is None
-    # The terminal path keeps its pre-capture behaviour: the uncertified capture
-    # adds nothing, and the scrubber still builds from what the vault holds.
+    preview_scrub = await service._live_preview_scrubber(session, job)
+    assert preview_scrub is not None
+    assert "[redacted" in preview_scrub("key sk-ant-api03-" + "Zq7Wm2p" * 8)
     _, terminal_scrub, _ = await service._credential_provenance(session, job)
     assert "[redacted" in terminal_scrub("key sk-ant-api03-" + "Zq7Wm2p" * 8)
 

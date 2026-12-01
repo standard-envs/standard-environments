@@ -472,15 +472,17 @@ async def test_regrade_preparation_scrubs_original_agent_and_current_grader_mate
         prepared.files["after.htm"].raw_sha256
         == hashlib.sha256((output / "after.htm").read_bytes()).hexdigest()
     )
-    # A source run whose credential was revoked cannot be masked by value, so the
-    # regrade gets no scrubber and its file routes refuse.
+    # Revoking the source run's credential must not hide the regrade's files;
+    # the scrubber keeps masking remaining live keys and shape patterns.
     source_credential.revoked_at = datetime.now(UTC)
     await session.commit()
     async with review_session_factory(session.bind)() as request_session:
-        assert (
-            await job_logs.run_scrubber(request_session, vault, graded.job_id) is None
+        after_revoke = await job_logs.run_scrubber(
+            request_session, vault, graded.job_id
         )
+    assert after_revoke is not None
+    assert grader_secret not in after_revoke(f"judge {grader_secret}")
     listing = await client.get(
         f"/trials/{graded.trial_id}/files", headers=as_user(caller)
     )
-    assert listing.status_code == 503, listing.text
+    assert listing.status_code == 200, listing.text

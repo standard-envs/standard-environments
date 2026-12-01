@@ -86,13 +86,15 @@ async def test_source_trigger_requeues_all_scopes_after_mid_publish_change(
     )
     assert request is not None and request.generation == 2
     assert request.attempts == 0 and request.lease_id is None
-    assert not list(
+    # Non-purge source updates keep already-committed ready rows intact until refreshed.
+    prior_rows = list(
         await session.scalars(
             sa.select(TrialDisplayProjection).where(
                 TrialDisplayProjection.trial_id == trial_id
             )
         )
     )
+    assert prior_rows and all(row.state == "ready" for row in prior_rows)
     assert await display_preparation.prepare_one_display(factory, object(), object())
     rows = list(
         await session.scalars(

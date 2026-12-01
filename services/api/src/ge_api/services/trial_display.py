@@ -21,8 +21,10 @@ from ge_api.db.tables import (
     TrialDisplayProjection,
 )
 from ge_api.services.display_limits import bounded_json_size
-from ge_api.services.display_scrub import DisplayScrubChanged, scrub_generation
-from ge_api.services.job_logs import credential_scrubber
+from ge_api.services.job_logs import (
+    build_run_scrubber_with_fingerprint,
+    credential_scrubber,
+)
 from ge_api.services.run_outputs import LaneOutputStorage
 from ge_api.services.trace_metrics import (
     authorized_trial,
@@ -40,6 +42,7 @@ from ge_api.services.trial_artifacts import (
 )
 from ge_core.harbor.task_instruction import is_step_name
 from ge_core.ports.identity import Principal
+from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub, scrub_structure
@@ -54,6 +57,12 @@ MAX_PLAYBACK_CHUNKS = 4096
 MAX_TRIAL_BYTES = 128 * 1024 * 1024
 INSERT_BATCH_CHUNKS = 32
 DEFAULT_ARTIFACT = "agent/trajectory.json"
+TERMINAL_RUN_STATUSES = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
+
+
+def trial_is_finished(trial: Trial, job: JobSubmission) -> bool:
+    """Whether a trial has finished or its owning run reached any terminal outcome."""
+    return trial.finished_at is not None or job.status in TERMINAL_RUN_STATUSES
 
 
 def artifact_step_name(path: str) -> str | None:
@@ -231,16 +240,13 @@ def current_display(
     row: TrialDisplayProjection | None,
     trial: Trial,
     job: JobSubmission,
-    generation: int,
 ) -> bool:
-    """Reject old source identities and old projection or scrubbing rules."""
+    """Reject old source identities and old projection or scrubbing rule versions."""
     return bool(
         row
         and row.source_revision == source_revision(trial, job)
         and row.projector_version == PROJECTOR_VERSION
         and row.scrub_version == SCRUB_VERSION
-        and row.scrub_owner_id == job.submitted_by
-        and row.scrub_generation == generation
     )
 
 
@@ -251,7 +257,6 @@ async def read_display(
     loaded = await authorized_trial(session, principal, trial_id)
     if loaded is None:
         return None
-    epoch = await scrub_generation(session, loaded[1], lock=True)
     row = await session.scalar(
         sa.select(TrialDisplayProjection)
         .where(
@@ -260,9 +265,9 @@ async def read_display(
         )
         .with_for_update(read=True)
     )
-    if not current_display(row, *loaded, epoch):
+    if not current_display(row, *loaded):
         root = await session.get(TrialDisplayProjection, (trial_id, DEFAULT_ARTIFACT))
-        if row is None and current_display(root, *loaded, epoch):
+        if row is None and current_display(root, *loaded):
             preparing = await session.scalar(
                 sa.select(DisplayProjectionJob.job_id).where(
                     DisplayProjectionJob.trial_id == trial_id,
@@ -280,12 +285,11 @@ async def read_display(
                 else "artifact_absent",
             }
         scrub_row = row or root
-        stale_scrub = scrub_row is not None and (
+        stale_version = scrub_row is not None and (
             scrub_row.projector_version != PROJECTOR_VERSION
-            or scrub_row.scrub_generation != epoch
-            or scrub_row.scrub_owner_id != loaded[1].submitted_by
+            or scrub_row.scrub_version != SCRUB_VERSION
         )
-        await enqueue_display(session, trial_id=trial_id, retry_failed=stale_scrub)
+        await enqueue_display(session, trial_id=trial_id, retry_failed=stale_version)
         return projection_response(None)
     return projection_response(row)
 
@@ -356,7 +360,7 @@ async def save_trial_display(
 ) -> None:
     """Prepare every retained scope and publish each complete revision atomically."""
     loaded = await finished_trial(session, trial_id)
-    if loaded is None or loaded[0].finished_at is None:
+    if loaded is None or not trial_is_finished(*loaded):
         return
     trial, job = loaded
     source = source_revision(trial, job)
@@ -366,10 +370,12 @@ async def save_trial_display(
             DisplayProjectionJob.trial_id == trial_id
         )
     )
-    epoch = await scrub_generation(session, job)
-    scrubber, fingerprint = await credential_scrubber(session, secrets, job)
-    if await scrub_generation(session, job) != epoch:
-        raise DisplayScrubChanged("display_scrub_generation_changed")
+    built = await build_run_scrubber_with_fingerprint(
+        session, secrets, job.job_id, build_scrubber=credential_scrubber
+    )
+    if built is None:
+        raise OSError("credential_scrubber_unavailable")
+    scrubber, fingerprint = built
     resolved = await locate_trial_artifacts(
         session,
         trial,
@@ -378,6 +384,21 @@ async def save_trial_display(
         lane_output_storage=lane_output_storage,
     )
     if resolved is None:
+        existing_ready = list(
+            await session.scalars(
+                sa.select(TrialDisplayProjection).where(
+                    TrialDisplayProjection.trial_id == trial_id,
+                    TrialDisplayProjection.state == "ready",
+                    TrialDisplayProjection.projector_version == PROJECTOR_VERSION,
+                    TrialDisplayProjection.scrub_version == SCRUB_VERSION,
+                )
+            )
+        )
+        if existing_ready:
+            for existing in existing_ready:
+                existing.source_revision = source
+            await session.commit()
+            return
         raise OSError("retained_artifacts_unavailable")
     try:
         from ge_api.services.trial_artifacts import list_artifacts
@@ -397,15 +418,13 @@ async def save_trial_display(
         for path in paths:
             if not valid_artifact_path(path):
                 continue
-            if await scrub_generation(session, job) != epoch:
-                raise DisplayScrubChanged("display_scrub_generation_changed")
             cached = await session.get(TrialDisplayProjection, (trial_id, path))
-            revision = display_revision(source, path, f"{fingerprint}:{epoch}")
+            revision = display_revision(source, path, fingerprint)
             if (
                 cached
                 and cached.revision == revision
                 and cached.state == "ready"
-                and current_display(cached, trial, job, epoch)
+                and current_display(cached, trial, job)
             ):
                 continue
             await session.close()
@@ -419,8 +438,7 @@ async def save_trial_display(
                 reason = "display_limit"
             current = await finished_trial(session, trial_id, lock=True)
             if current is None or source_revision(*current) != source:
-                # Source-field triggers delete all scopes and advance the generation.
-                # The worker retains newer generations; purges remove the request.
+                # Non-purge source updates bump generation; purges drop the request.
                 return
             current_generation = await session.scalar(
                 sa.select(DisplayProjectionJob.generation)
@@ -429,11 +447,20 @@ async def save_trial_display(
             )
             if current_generation != generation:
                 return
+            current_row = await session.get(
+                TrialDisplayProjection, (trial_id, path), populate_existing=True
+            )
             if (
-                current[1].submitted_by != scrub_owner
-                or await scrub_generation(session, current[1], lock=True) != epoch
+                content is None
+                and reason is None
+                and current_row is not None
+                and current_row.state == "ready"
+                and current_row.projector_version == PROJECTOR_VERSION
+                and current_row.scrub_version == SCRUB_VERSION
             ):
-                raise DisplayScrubChanged("display_scrub_generation_changed")
+                current_row.source_revision = source
+                await session.commit()
+                continue
             metadata, chunks, total = content if content is not None else (None, [], 0)
             stored_bytes = await session.scalar(
                 sa.select(
@@ -474,7 +501,7 @@ async def save_trial_display(
                 scrub_version=SCRUB_VERSION,
                 scrub_fingerprint=fingerprint,
                 scrub_owner_id=scrub_owner,
-                scrub_generation=epoch,
+                scrub_generation=0,
                 state="ready" if content is not None else "unavailable",
                 metadata_document=metadata,
                 chunk_count=len(chunks),
@@ -511,15 +538,14 @@ async def retry_display(
     loaded = await authorized_trial(session, principal, trial_id, lock=True)
     if loaded is None:
         return None
-    epoch = await scrub_generation(session, loaded[1], lock=True)
     row = await session.get(TrialDisplayProjection, (trial_id, path))
-    current = current_display(row, *loaded, epoch)
+    current = current_display(row, *loaded)
     if current and row and row.state == "ready":
         return projection_response(row)
     queued = await enqueue_display(session, trial_id=trial_id, retry_failed=True)
     if not queued:
         return projection_response(row) if current else projection_response(None)
-    if row:
+    if row and row.state != "ready":
         row.state = "pending"
         row.reason = None
         row.metadata_document = None
