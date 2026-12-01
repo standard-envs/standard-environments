@@ -9,7 +9,6 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
-import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import (
@@ -146,14 +145,6 @@ async def preview(evidence):
         return result["preview_token"]
 
 
-async def purge(evidence, token):
-    """Run the actual confirmed deletion, including its outcome commits."""
-    async with evidence.factory() as session:
-        return await deletion.delete_owned_runs(
-            session, "owner", token, live_relay_store=None, data_root=evidence.root
-        )
-
-
 async def admit(evidence, session, kind):
     """Use the public service admissions with credentialless native fixtures."""
     if kind != "analysis":
@@ -175,21 +166,6 @@ async def admit(evidence, session, kind):
         submitted_by="owner",
         environment="docker",
     )
-
-
-async def blocked_by(evidence, waiter, holder):
-    """Observe PostgreSQL's real blocking graph with a bounded polling window."""
-    async with evidence.factory() as observer:
-        # Postgres sends a client no event when a backend starts waiting on a lock, so
-        # this reads pg_blocking_pids in a bounded window.
-        for _ in range(100):
-            blockers = await observer.scalar(
-                sa.text("SELECT pg_blocking_pids(:pid)"), {"pid": waiter}
-            )
-            if holder in blockers:
-                return True
-            await asyncio.sleep(0.01)
-    return False
 
 
 async def replacement_trial(evidence):

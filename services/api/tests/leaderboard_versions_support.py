@@ -7,7 +7,6 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from dataset_reads_api_support import (
-    READER,
     _digest,
     _publication,
     _run,
@@ -21,8 +20,6 @@ from ge_api.db.tables import (
     CanonicalDatasetTask,
     Task,
 )
-from ge_api.services.completed_rounds import register_completed_rounds
-from ge_api.testing import as_user, drain_score_queue
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.runner import RunStatus
 
@@ -119,15 +116,6 @@ async def _complete_round(
         )
 
 
-async def _board(client, dataset_id: UUID) -> dict:
-    """The dataset's public leaderboard page."""
-    response = await client.get(
-        f"/datasets/{dataset_id}/leaderboard", headers=as_user(READER)
-    )
-    assert response.status_code == 200, response.text
-    return response.json()
-
-
 async def _first_alpha_tasks(session: AsyncSession, alpha: UUID) -> list[Task]:
     """Alpha 1.0.0's pinned tasks in order."""
     return list(
@@ -138,9 +126,3 @@ async def _first_alpha_tasks(session: AsyncSession, alpha: UUID) -> list[Task]:
             .order_by(CanonicalDatasetTask.ordinal)
         )
     )
-
-
-async def _register(session):
-    """Project queued families, then run the round sweep, as the worker does."""
-    await drain_score_queue(session)
-    return await register_completed_rounds(session)

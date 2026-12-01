@@ -2,20 +2,16 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from argparse import Namespace
-from collections.abc import Iterator
 from datetime import datetime
 from uuid import UUID, uuid4
 
-import pytest
 import sqlalchemy as sa
 from dataset_reads_api_support import _member, _publication
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from ge_api.db.tables.identity import User
-from ge_api.testing import API_ROOT, temporary_migrated_database
+from ge_api.testing import API_ROOT
 from ge_core.ports.identity import Role
 
 BEFORE = "c4e1d8a2f6b9"
@@ -40,19 +36,6 @@ DOCUMENT = {
     },
 }
 LARGER_JUDGE = {**DOCUMENT, "judge": {**DOCUMENT["judge"], "model": "claude-x-1m"}}
-
-
-def _whole(document: dict) -> str:
-    """The pre-migration digest: the whole document, judge included."""
-    encoded = json.dumps(document, separators=(",", ":"), sort_keys=True).encode()
-    return f"sha256:{hashlib.sha256(encoded).hexdigest()}"
-
-
-@pytest.fixture
-def migration_database(database_url: str) -> Iterator[str]:
-    """A physical database at head this test may move between revisions."""
-    with temporary_migrated_database(database_url, purpose="round-identity") as url:
-        yield url
 
 
 def _alembic(url: str):
@@ -83,21 +66,6 @@ async def _dataset(url: str) -> UUID:
             return dataset
     finally:
         await engine.dispose()
-
-
-def _insert_trial(conn: sa.Connection, document: dict) -> UUID:
-    """A trial as ingest wrote it before the migration: whole-document digest."""
-    trial_id = uuid4()
-    conn.execute(
-        sa.text(
-            "INSERT INTO trials (trial_id, trial_name, task_name, agent_name, "
-            "credential_source, harbor_payload, evaluation_config, "
-            "evaluation_config_digest) VALUES (:id, :id, 'task', 'claude-code', "
-            "'platform', '{}', CAST(:doc AS jsonb), :digest)"
-        ),
-        {"id": trial_id, "doc": json.dumps(document), "digest": _whole(document)},
-    )
-    return trial_id
 
 
 def _insert_round(

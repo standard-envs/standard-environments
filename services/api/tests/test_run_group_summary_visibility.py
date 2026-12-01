@@ -20,8 +20,8 @@ from custom_benchmark_rounds_api_support import (
 from group_void_rerun_support import _api_trial, _group_with_voids, _shared_job
 from run_group_summary_support import VISIBILITY_MIGRATION, _asked, _migration, _row
 from run_groups_api_support import USER, _benchmark
+from run_list_rows_support import _both_reads
 from test_run_audience_keys import VIEWERS
-from test_run_list_rows import _both_reads
 from zero_key_support import keyed_groups
 
 from ge_api.db.tables import (

@@ -8,7 +8,6 @@ from uuid import UUID, uuid4
 import sqlalchemy as sa
 from custom_benchmark_rounds_api_support import (
     FINISHED,
-    _rounds,
     _trial,
 )
 from run_groups_api_support import USER, _benchmark, _digest, _request
@@ -30,9 +29,7 @@ from ge_api.db.tables import (
 from ge_api.services.run_outputs import LOCAL_SHIP_PHASE
 from ge_api.testing import as_user
 from ge_core.harbor.attempt_outcome import (
-    ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
-    VERIFIER_NOT_SCORED,
 )
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import RewardStatus
@@ -160,12 +157,6 @@ async def _replace_slot(
     return job, trial
 
 
-async def _rounds_scores(client, benchmark) -> list[tuple[int, float]]:
-    """The benchmark's (round number, score) pairs, in round order."""
-    page = (await _rounds(client, benchmark)).json()
-    return sorted((row["round_number"], row["score"]) for row in page["items"])
-
-
 # --- run-group API: retry state, operator retry, per-job retry, card counts ---
 
 
@@ -271,15 +262,6 @@ def _api_trial(job_id: UUID, task: Task, index: int, *, void: bool) -> Trial:
     )
 
 
-async def _state(client, group_id: UUID) -> dict:
-    """The group's retry-state body."""
-    response = await client.get(
-        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
-    )
-    assert response.status_code == 200, response.text
-    return response.json()
-
-
 async def _rerun(client, group_id: UUID, key: str, **body):
     """POST the operator retry for void trials only."""
     return await client.post(
@@ -292,63 +274,6 @@ async def _rerun(client, group_id: UUID, key: str, **body):
         },
         headers=as_user(USER),
     )
-
-
-async def _executions_from(
-    session, job: JobSubmission
-) -> list[RunGroupAttemptExecution]:
-    """The replacement executions a rerun of *job* wrote."""
-    return list(
-        await session.scalars(
-            sa.select(RunGroupAttemptExecution).where(
-                RunGroupAttemptExecution.predecessor_job_id == job.job_id
-            )
-        )
-    )
-
-
-async def _finished_agent(
-    client, session, *, key: str, arm: str, lane: str = "docker", kept: bool = True
-) -> tuple[UUID, JobSubmission, Trial]:
-    """A group whose slot-3 trial's agent finished, then the trial voided or its grader
-    did not score (*arm*), on *lane*, its run tree *kept* or not."""
-    group_id, job, _, trials = await _group_with_voids(
-        client,
-        session,
-        key=key,
-        void_at=frozenset({3}) if arm == "void" else frozenset(),
-        failed_at=frozenset({3}) if arm == "grader-crash" else frozenset(),
-        shipped=kept and lane == "docker",
-    )
-    if lane == "gcpbatch":  # a remote lane keeps its run as one `cas:` tree
-        job.environment = lane
-        job.retained_output_ref = (
-            f"cas:{_digest(f'run-tree-{job.job_id}')}:{job.job_id}" if kept else None
-        )
-    trial = trials[3]
-    trial.harbor_payload = {
-        **trial.harbor_payload,
-        "agent_result": {
-            "n_input_tokens": 9,
-            "n_cache_tokens": 0,
-            "n_output_tokens": 9,
-        },
-        "step_results": None,
-        **(
-            {
-                ATTEMPT_FAILURE_KEY: {
-                    "phase": "verifier",
-                    "code": VERIFIER_NOT_SCORED,
-                    "message": "[verifier] NOT SCORED",
-                    "retryable": True,
-                }
-            }
-            if arm == "grader-crash"
-            else {}
-        ),
-    }
-    await session.commit()
-    return group_id, job, trial
 
 
 _RECORD_DIGEST = "sha256:" + "0" * 64

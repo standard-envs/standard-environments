@@ -1,8 +1,6 @@
 """Helpers other tests import, kept after STA-107 deleted this file's tests."""
 
 import json
-import re
-from collections.abc import Iterator
 
 import sqlalchemy as sa
 from custom_benchmark_rounds_api_support import (
@@ -14,75 +12,18 @@ from custom_benchmark_rounds_api_support import (
 )
 from group_void_rerun_support import _replace_slot, _slots
 from sqlalchemy.dialects import postgresql
-from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import (
     CustomBenchmark,
     CustomBenchmarkTask,
     JobSubmission,
-    RunGroup,
-    RunGroupAttemptExecution,
-    RunGroupJob,
     Task,
-    Trial,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
-from ge_api.services.benchmark_access import shared_group
-from ge_api.services.task_access import visible_to
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
 READER = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
-
-
-def _walk_down(principal: Principal, job_id):
-    """The check as it stood before 2026-11-13: every shared run's jobs, then each
-    retry and regrade under them, kept as the answer the new form must give."""
-    initial = sa.union(
-        sa.select(RunGroupJob.job_id, JobSubmission.task_id)
-        .select_from(RunGroupJob)
-        .join(JobSubmission, JobSubmission.job_id == RunGroupJob.job_id)
-        .join(RunGroup, RunGroup.group_id == RunGroupJob.group_id)
-        .where(shared_group(principal)),
-        sa.select(RunGroupAttemptExecution.job_id, JobSubmission.task_id)
-        .select_from(RunGroupAttemptExecution)
-        .join(JobSubmission, JobSubmission.job_id == RunGroupAttemptExecution.job_id)
-        .join(RunGroup, RunGroup.group_id == RunGroupAttemptExecution.group_id)
-        .where(shared_group(principal)),
-    ).subquery()
-    lineage = sa.select(initial.c.job_id, initial.c.task_id).cte(recursive=True)
-    child, source_trial = aliased(JobSubmission), aliased(Trial)
-    readable_task = (
-        sa.select(1)
-        .where(Task.task_id == child.task_id, visible_to(principal))
-        .correlate(child)
-        .exists()
-    )
-    lineage = lineage.union(
-        sa.select(child.job_id, child.task_id)
-        .select_from(lineage)
-        .outerjoin(source_trial, source_trial.job_id == lineage.c.job_id)
-        .join(
-            child,
-            sa.or_(
-                child.retry_of_job_id == lineage.c.job_id,
-                child.source_agent_job_id == lineage.c.job_id,
-                child.retry_of_trial_id == source_trial.trial_id,
-            ),
-        )
-        .where(
-            sa.or_(
-                child.task_id.is_not_distinct_from(lineage.c.task_id),
-                sa.and_(
-                    lineage.c.task_id.is_(None),
-                    child.retry_of_trial_id == source_trial.trial_id,
-                    child.task_id == source_trial.task_id,
-                ),
-                readable_task,
-            )
-        )
-    )
-    return job_id.in_(sa.select(lineage.c.job_id))
 
 
 async def _lineage(session) -> tuple[dict[str, JobSubmission], CustomBenchmark, Task]:
@@ -160,23 +101,6 @@ LENT = {
 }
 
 
-async def _granted(
-    session, jobs, form, reader: Principal = READER
-) -> tuple[set[str], set[str]]:
-    """The fixture's jobs *form* grants *reader*, asked by job row and by trial row."""
-    names = {job.job_id: name for name, job in jobs.items()}
-    by_job = await session.scalars(
-        sa.select(JobSubmission.job_id).where(form(reader, JobSubmission.job_id))
-    )
-    by_trial = await session.scalars(
-        sa.select(Trial.job_id).where(form(reader, Trial.job_id))
-    )
-    return (
-        {names[job_id] for job_id in by_job if job_id in names},
-        {names[job_id] for job_id in by_trial if job_id in names},
-    )
-
-
 GRANTS = ["view", "withdrawn", "successor readable", "published", "owner"]
 
 
@@ -199,15 +123,3 @@ async def _walked(session, statement) -> float:
     plan = await session.scalar(sa.text(f"EXPLAIN (ANALYZE, FORMAT JSON) {compiled}"))
     plan = json.loads(plan) if isinstance(plan, str) else plan
     return _recursed(plan[0]["Plan"])
-
-
-def _execution_lookups(statement: str) -> Iterator[str]:
-    """Each subquery of *statement* that looks a job up among slot executions."""
-    opening = r"\(SELECT 1\s+FROM run_group_attempt_executions\b"
-    for match in re.finditer(opening, statement):
-        depth = 0
-        for end in range(match.start(), len(statement)):
-            depth += {"(": 1, ")": -1}.get(statement[end], 0)
-            if not depth:
-                yield statement[match.start() : end + 1]
-                break

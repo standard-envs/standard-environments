@@ -89,11 +89,6 @@ async def _benchmark_with_forks(session, client, count: int):
     return created["benchmark_id"], forks
 
 
-def _versions(tasks) -> list[dict]:
-    """The exact versions of *tasks* as a create or append body names them."""
-    return [{"task_id": str(task.task_id), "digest": task.digest} for task in tasks]
-
-
 def _runnable(tasks: list[Task]) -> list[Task]:
     """Give *tasks* a stored bundle and an accepted review, so each reads runnable."""
     for task in tasks:

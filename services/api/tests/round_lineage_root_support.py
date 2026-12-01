@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import Any
 
-import sqlalchemy as sa
 from dataset_reads_api_support import (
     CURATOR,
     _digest,
@@ -66,24 +64,3 @@ async def _lineages(session: AsyncSession) -> SimpleNamespace:
     await _graded(session, moved_task, seed="stray", regrades=unpinned_root)
     await drain_score_queue(session)
     return SimpleNamespace(dataset=dataset, plain=plain, root=root, regrade=regrade)
-
-
-async def _analyzed(session: AsyncSession, statement: sa.Select[Any]) -> dict[str, Any]:
-    """The executed plan of *statement* as the app's driver sends it."""
-    connection = await session.connection()
-    sent: list[tuple[str, Any]] = []
-
-    def capture(_conn, _cursor, text, parameters, _context, _many) -> None:
-        """Keep each statement with its parameters."""
-        sent.append((text, parameters))
-
-    sa.event.listen(connection.sync_connection, "before_cursor_execute", capture)
-    try:
-        await session.execute(statement)
-    finally:
-        sa.event.remove(connection.sync_connection, "before_cursor_execute", capture)
-    ((text, parameters),) = [pair for pair in sent if "scoped_trials" in pair[0]]
-    explained = await connection.exec_driver_sql(
-        "EXPLAIN (ANALYZE, FORMAT JSON) " + text, parameters
-    )
-    return explained.scalar_one()[0]["Plan"]
