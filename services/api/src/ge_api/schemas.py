@@ -5078,6 +5078,9 @@ class RunRead(BaseModel):
     #: Ingested trials, in start order. Ids only -- whether one of them opens
     #: is `trial_visible_to`'s decision at `/trials/{id}`, not this row's.
     trial_ids: list[UUID] = Field(default_factory=list)
+    #: The failed trial whose stored failure names `last_error`; null when none
+    #: or several differ, so a multi-attempt run opens its own verifier log.
+    failure_trial_id: UUID | None = None
     trial_rewards: dict[UUID, float | None] = Field(default_factory=dict)
     trial_summaries: dict[UUID, RunTrialSummaryRead] = Field(default_factory=dict)
     trial_summaries_deferred: bool = False

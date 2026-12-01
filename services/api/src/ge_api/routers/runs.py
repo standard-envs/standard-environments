@@ -49,6 +49,7 @@ from ge_api.schemas import (
     TaskRunPage,
 )
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
+from ge_api.services.run_group_failures import failure_trials
 from ge_api.services.run_list_reads import (
     RunFilters,
     graded_runs_by_tasks,
@@ -221,6 +222,19 @@ async def list_runs_route(
     items, total = await read_runs(
         session, principal, filters, sort=sort, order=order, limit=limit, offset=offset
     )
+    failures = {
+        item.job_id: item.last_error
+        for item in items
+        if item.last_error is not None and len(item.trial_ids) > 1
+    }
+    if failures:
+        matched = await failure_trials(session, failures)
+        items = [
+            item.model_copy(update={"failure_trial_id": matched.get(item.job_id)})
+            if item.job_id in matched
+            else item
+            for item in items
+        ]
     return Page(items=items, total=total, limit=limit, offset=offset)
 
 
