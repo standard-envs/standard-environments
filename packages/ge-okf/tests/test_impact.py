@@ -395,6 +395,34 @@ def test_retiring_one_of_two_covering_notes_counts_as_the_update(
     assert report.missing_updates == ()
 
 
+def test_deleting_a_source_still_needs_its_live_note_when_another_retires(
+    repository: Path,
+) -> None:
+    """A deleted source's live note must change even when the diff retires the other
+    note covering it, so it cannot keep describing removed code."""
+    _write_concept(repository, "resource: services/api/src/service.py\n")
+    other = repository / "okf/architectures/other.md"
+    other.write_text(
+        "---\ntype: architecture\ntitle: Other\ndescription: Also covers it.\n"
+        "resource: services/api/src/service.py\n---\n# Other\n",
+        encoding="utf-8",
+    )
+    source = repository / "services/api/src/service.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("before\n", encoding="utf-8")
+    base = _commit(repository, "baseline")
+
+    _write_concept(
+        repository, "status: deprecated\nresource: services/api/src/service.py\n"
+    )
+    source.unlink()
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert not report.is_current
+    assert report.missing_updates[0].concept_paths == ("okf/architectures/other.md",)
+
+
 def test_a_retired_note_still_rejects_an_invalid_pattern(repository: Path) -> None:
     """Retiring a note stops it governing, not the checks on what it declares."""
     _write_concept(repository, "status: deprecated\ncovers:\n  - ../outside/**\n")

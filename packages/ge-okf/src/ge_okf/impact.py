@@ -554,7 +554,10 @@ def check_impact(
             missing.append(MissingConceptUpdate(source_path, removed_covering))
         elif not covering:
             unmapped.append(source_path)
-        elif changed_concepts.isdisjoint(covering) and not retired_here:
+        # A deleted source keeps the every-note rule above: its live notes still change.
+        elif changed_concepts.isdisjoint(covering) and not (
+            retired_here and os.path.lexists(workspace / source_path)
+        ):
             missing.append(MissingConceptUpdate(source_path, covering))
 
     required_unmapped = tuple(
