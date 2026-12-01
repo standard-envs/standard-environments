@@ -8,6 +8,9 @@ down_revision = "d9c2e7a41b58"
 branch_labels = None
 depends_on = None
 
+# Review finding (no test for this drop) stands: only a migration run on a database
+# could check it, which Tests rule 9 rules out, and no code is left to read the table.
+
 
 def upgrade() -> None:
     """Drop `run_list_floors` and its key index; no code reads or writes it."""
