@@ -183,6 +183,24 @@ def test_direct_url_rejects_neighbor_resources(
     assert code == 1 and plan[index]["address"] in error
 
 
+@pytest.mark.parametrize("index", [1, 3])
+@pytest.mark.parametrize(
+    "actions", [["update"], ["delete"], ["delete", "create"], ["create", "delete"]]
+)
+def test_direct_url_secret_and_grant_only_allow_creation(
+    index: int, actions: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The gateway job refuses updates, deletions and replacements."""
+    plan = _direct_url_plan()
+    change = plan[index]["change"]
+    change["actions"] = actions
+    change["before"] = copy.deepcopy(change["after"])
+    if actions == ["delete"]:
+        change["after"] = None
+    code, _, error = _run(plan, capsys)
+    assert code == 1 and plan[index]["address"] in error
+
+
 def test_direct_url_rejects_a_different_gateway_identity(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

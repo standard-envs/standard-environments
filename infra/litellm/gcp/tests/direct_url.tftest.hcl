@@ -61,6 +61,14 @@ run "gateway_direct_url_uses_socket_and_secret" {
   }
 
   assert {
+    condition = alltrue([
+      for env in google_cloud_run_v2_service.gateway.template[0].containers[0].env :
+      env.value_source[0].secret_key_ref[0].version == "latest" if length(env.value_source) > 0
+    ])
+    error_message = "Gateway secret-backed environment variables must use the latest version."
+  }
+
+  assert {
     condition = (
       one([for env in google_cloud_run_v2_service.gateway.template[0].containers[0].env : env.value_source[0].secret_key_ref[0].secret if env.name == "DIRECT_URL"]) == google_secret_manager_secret.gateway["direct-database-url"].secret_id &&
       one([for env in google_cloud_run_v2_service.gateway.template[0].containers[0].env : env.value_source[0].secret_key_ref[0].secret if env.name == "DATABASE_URL"]) == google_secret_manager_secret.gateway["database-url"].secret_id &&
