@@ -88,6 +88,13 @@ it("names a reference failure only when a grading phase's line does", () => {
     ).toBe(REFERENCE_FAILURE_MEANING);
     expect(
       referenceFailureMeaning(
+        "[grade] NOT SCORED: could not confirm from the available verifier output that the reference solution failed",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBeNull();
+    expect(
+      referenceFailureMeaning(
         "[grade] NOT SCORED: could not confirm the cause; the reference solution failed",
         "verifier",
         "verifier_not_scored",
