@@ -1107,7 +1107,9 @@ since in production they were mostly quotas that reset hours later.
   and a multi-trial job's shared calls prove nothing. Nor do the calls of a job whose
   judge rides the agent's own gateway (`JobGatewayRoute.judge_model` matching a
   self-hosted or CheaperInference judge route, with or without litellm's `openai/`
-  wrapper): its usage mixes the judge's traffic, so the job is left out of the count.
+  wrapper): its usage mixes the judge's traffic, so the job is left out of the count. A
+  route submitted since STA-101 keeps the judge's calls on a key of their own, but is
+  left out all the same.
   An unknown provenance record and a legacy row with no record both use the existing
   source-evidence path. Unattested source trials on that path are tracked in #2472.
   On that path a GCP Batch source-only grade that scores is stored errored unless its
@@ -2855,6 +2857,14 @@ beside `model_quantization`: `_platform_gateway_intent` copies
 them. `owned_alias_facts` finds a row by either alias column and keys the facts
 by the name the frozen route asked for, so a retry frozen on a pre-quant alias
 still resolves.
+
+A route that names a gateway judge also records where its judge-only key is stored
+(STA-101, TM-26). `PlatformGatewayIntent.route_row` and both retry paths set
+`job_gateway_routes.judge_secret_ref` through `judge_key_secret_ref`, named by the job's
+judge role. The worker mints that key for the verifier, and the agent's key lists the
+agent's model alone (`platform-gateway.md`). A route whose judge is its own model, as
+a regrade's is, and an agent-only retry set none. The secret sweep counts `judge_secret_ref` as owned
+(`credentials._SECRET_REFERENCE_COLUMNS`).
 
 A self-hosted run does the same since 2026-10-06: `model` and the Harbor config hold
 `self-hosted/<model id>`, `deployment_alias` holds the endpoint model's alias, and the

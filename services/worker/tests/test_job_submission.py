@@ -2743,7 +2743,9 @@ async def test_a_saved_key_judge_launches_on_its_own_gateway_key(
     assert route.ended_at is None
 
     # A relaunch keeps the frozen route and mints a fresh key.
-    await service._judge_gateway_runtime(session, job, judge.credential_id, selector)
+    await service._judge_gateway_runtime(
+        session, job, judge.credential_id, selector, beside_agent_mint=False
+    )
     assert sum(r.job_id == route.route_id for r in lifecycle.prepared) == 2
     assert asked == ["claude-opus-5-5"]
 
@@ -6176,7 +6178,8 @@ def test_route_target_matching_is_provider_wide_not_openrouter_specific() -> Non
 async def test_gateway_activation_asks_the_key_for_the_judge_alias_too(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
-    """The run key reaches the judge alias too, and only when there is one."""
+    """A route from before STA-101 (no judge key) lets its one key reach the judge
+    alias too, and only when there is one."""
     from ge_core.ports.model_gateway import ModelTarget
 
     runner = FakeRunner(
@@ -6242,9 +6245,8 @@ async def test_gateway_activation_asks_the_key_for_the_judge_alias_too(
 async def test_gateway_activation_asks_the_key_for_a_cheaperinference_judge_too(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
-    """425 layer B: the same key-widening mechanism the self-hosted judge test
-    above proves also carries a CheaperInference judge -- one virtual key, one
-    gateway usage row, the same meter the openrouter judge lands in."""
+    """425 layer B: on a route from before STA-101, the same key-widening the
+    self-hosted judge test above proves also carries a CheaperInference judge."""
     from ge_core.ports.model_gateway import ModelTarget
 
     runner = FakeRunner(

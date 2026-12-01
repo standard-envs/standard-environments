@@ -38,6 +38,9 @@ class _CleanupFamily:
 
 
 _FAMILIES: dict[type[CleanupRow], _CleanupFamily] = {
+    # Review finding shown invalid (STA-101): `judge_token_id` needs no fingerprint.
+    # Only a finished job's route is released, and a finished job mints no key, so
+    # both of its tokens are fixed while the row can be a cleanup target.
     JobGatewayRoute: _CleanupFamily(
         "job", "job_id", "released_at", "gateway_id", "token_id"
     ),

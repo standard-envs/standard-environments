@@ -84,6 +84,7 @@ from ge_api.services.jobs import (
     JobSubmissionRefused,
     grading_evidence_refusal,
     grading_replacement_is_active,
+    judge_key_secret_ref,
     no_task_refusal,
     regrade_root_trial,
     replacement_gradings,
@@ -2459,6 +2460,9 @@ def _clone_gateway_route(
         protocol=source.protocol,
         token_id=None,
         secret_ref=lifecycle.secret_ref(replacement_job_id),
+        judge_secret_ref=judge_key_secret_ref(
+            lifecycle, replacement_job_id, source.model, source.judge_model
+        ),
         funding_route=source.funding_route,
         credential_id=source.credential_id,
         provider=source.provider,

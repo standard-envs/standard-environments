@@ -106,7 +106,8 @@ class JobGatewayRoute(Base):
     gateway_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
     key_alias: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
     model: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    #: A self-hosted judge alias the same key must also reach (ticket 144).
+    #: The gateway judge alias the verifier calls (ticket 144); since STA-101 a
+    #: fresh run reaches it on its judge-only key, never the agent's.
     judge_model: Mapped[str | None] = mapped_column(sa.Text)
     model_quantization: Mapped[str | None] = mapped_column(sa.Text)
     judge_model_quantization: Mapped[str | None] = mapped_column(sa.Text)
@@ -146,6 +147,10 @@ class JobGatewayRoute(Base):
     )
     token_id: Mapped[str | None] = mapped_column(sa.Text, unique=True)
     secret_ref: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
+    #: The verifier's judge-only key (STA-101), set when a fresh run names a gateway
+    #: judge; NULL on regrades and on routes from before, whose one key lists both.
+    judge_secret_ref: Mapped[str | None] = mapped_column(sa.Text, unique=True)
+    judge_token_id: Mapped[str | None] = mapped_column(sa.Text, unique=True)
     funding_route: Mapped[str] = mapped_column(
         sa.Text, nullable=False, default="platform", server_default="platform"
     )

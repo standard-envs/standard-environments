@@ -339,6 +339,24 @@ the per-run spend limit that capped it was removed on 2026-11-06. The key's `mod
 the canonical model and its `aliases` map sends that name to the login's entry. Harbor
 gets only the virtual key, the gateway URL and the canonical model.
 
+A run that names a gateway judge (self-hosted or CheaperInference) gets a second key for
+its verifier (STA-101, TM-26). Submission stores that key's secret path in
+`job_gateway_routes.judge_secret_ref`, named by the job's judge role (`role_route_id`, as
+plugin role keys are). The agent's key then lists the agent's model alone. A route whose
+judge is its own model, as a regrade's is, stores none. The worker mints the judge key
+only in a launch that also mints the agent's, right after it in the same transaction, so
+behind the agent mint's job-row lock and run check, with the judge alias as its only model
+(`_launch_gateway_runtimes`, `_activate_judge_key`). A failed launch that minted only the
+agent key drops its token (`_forget_agent_token_without_judge_key`), so the relaunch mints
+both again under that lock. It saves the token in `judge_token_id` and passes the key to
+the verifier as `judge_gateway_runtime`. Release revokes the agent's key first, then the
+judge key, and tries each even when the other fails, so a judge cleanup that keeps failing
+never leaves the agent's key live; the route stays unreleased for the cleanup pass until both
+succeed. A pause hand-back drops both tokens. A route submitted before this change has no `judge_secret_ref`, so its
+one key still lists the judge through `extra_models`. A route whose agent key a worker from
+before this change minted has a `judge_secret_ref` but no judge token; that key lists the
+judge, so its verifier keeps it until the job ends and no judge key is minted for it.
+
 Before minting, `prepare` deletes any key under the alias `ge-job-<job id>`. Such a key exists
 only when a worker minted it and died before saving its token. `revoke_virtual_key_alias` first
 calls `GET /key/list?key_alias=<alias>&return_full_object=true&substring_matching=false`, which
@@ -1410,8 +1428,8 @@ with that running job, which starts no new spend), an active direct job of the s
 is still running (it is replayed as it started, never refused as a changed gateway intent;
 if that job ends before the submission lock the order runs direct as before, and a gateway
 job another request started in that window makes a retriable 409), the order names a judge
-the gateway serves (self-hosted or CheaperInference: the redirect would put the judge's
-alias on the agent's key, the TM-26 exposure, where the direct route refuses such an order),
+the gateway serves (self-hosted or CheaperInference, which the direct route refuses; before
+STA-101 the redirect would also have put that judge's alias on the agent's key, TM-26),
 or `_litellm_byok_intent` refuses it (no fresh price, a platform-billed judge, an unrunnable
 key): `submit_task_job` then drops the redirect and runs the order direct, so the direct
 route's refusal text stands. A run

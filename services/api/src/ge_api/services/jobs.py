@@ -264,6 +264,7 @@ from ge_core.ports.model_gateway import (
 )
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
+from ge_core.run_plugins import JUDGE_ROLE, role_route_id
 from ge_core.task_judge import names_no_judge_selector
 from ge_core.task_tree import ManifestTree
 
@@ -511,11 +512,21 @@ class ActiveJobInvariantError(RuntimeError):
     """A principal/task scope contains more than one nonterminal platform run."""
 
 
+def judge_key_secret_ref(
+    lifecycle: GatewayRouteLifecycle, job_id: UUID, model: str, judge_model: str | None
+) -> str | None:
+    """Where a run's judge-only key is stored (STA-101, TM-26), so an agent phase
+    never holds a gateway judge's alias. None without one, or when it is *model*."""
+    if judge_model is None or judge_model == model:
+        return None
+    return lifecycle.secret_ref(role_route_id(job_id, JUDGE_ROLE))
+
+
 @dataclass(frozen=True, slots=True)
 class PlatformGatewayIntent:
     lifecycle: GatewayRouteLifecycle
     plan: GatewayRoutePlan
-    #: A self-hosted judge alias the run's key must also reach (ticket 144).
+    #: A gateway judge alias the verifier reaches on its own key (144, STA-101).
     judge_model: str | None = None
     model_quantization: str | None = None
     judge_model_quantization: str | None = None
@@ -591,6 +602,9 @@ class PlatformGatewayIntent:
             model_parallel_slots=self.model_parallel_slots,
             protocol=self.plan.protocol.value,
             secret_ref=self.lifecycle.secret_ref(job_id),
+            judge_secret_ref=judge_key_secret_ref(
+                self.lifecycle, job_id, self.plan.gateway_model, self.judge_model
+            ),
             funding_route=("byo_api_key" if self.credential_id else "platform"),
             credential_id=self.credential_id,
             credential_secret_ref=self.credential_secret_ref,
@@ -1753,6 +1767,12 @@ async def _retry_gateway_route(
         protocol=source.protocol,
         token_id=None,
         secret_ref=lifecycle.secret_ref(replacement_job_id),
+        judge_secret_ref=judge_key_secret_ref(
+            lifecycle,
+            replacement_job_id,
+            source.model,
+            None if agent_only else source.judge_model,
+        ),
         funding_route=source.funding_route,
         credential_id=source.credential_id,
         provider=source.provider,
