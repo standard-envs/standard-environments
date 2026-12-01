@@ -510,3 +510,34 @@ def test_the_outcome_migration_installs_the_live_ask(monkeypatch) -> None:
         and re.search(r"ALTER TABLE\s+run_list_parts\s+ADD", args[0])
     ]
     assert len(rewrites) == 1
+
+
+@pytest.mark.parametrize("upgraded", [False, True], ids=["downgrade", "upgrade"])
+def test_the_outcome_migration_moves_the_grades_ask_with_the_registry(
+    monkeypatch, upgraded
+) -> None:
+    """The outcome migration replaces the `trial_grades` ask with the live registry's,
+    which watches `grading_job_id`, and a downgrade puts back the one before it."""
+    installed = _migration(OUTCOME_MIGRATION)
+    steps = MagicMock()
+    monkeypatch.setattr(installed, "op", steps)
+    if upgraded:
+        installed.upgrade()
+    else:
+        installed.downgrade()
+
+    table, seeds, columns = next(
+        row for row in stored.ASK_TABLES if row[0] == "trial_grades"
+    )
+    if not upgraded:
+        columns = tuple(column for column in columns if column != "grading_job_id")
+    expected = stored.ask_sql(table, stored.ask_key(table), seeds, columns)[0]
+    replaced = [
+        args[0]
+        for name, args, _kwargs in steps.mock_calls
+        if name == "execute" and "run_list_ask_trial_grades()" in args[0]
+    ]
+    assert replaced[0] == expected.replace(
+        "CREATE FUNCTION", "CREATE OR REPLACE FUNCTION", 1
+    )
+    assert "grading_job_id" in columns or not upgraded

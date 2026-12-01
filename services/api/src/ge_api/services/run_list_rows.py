@@ -310,7 +310,7 @@ ASK_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "trial_grades",
         f"""{_TRIAL_JOBS.format(trial="{r}.grade_trial_id")}
         UNION ALL {_TRIAL_JOBS.format(trial="{r}.run_trial_id")}""",
-        ("run_trial_id",),
+        ("grading_job_id", "run_trial_id"),
     ),
     (
         "tasks",

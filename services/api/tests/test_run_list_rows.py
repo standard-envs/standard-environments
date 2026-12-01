@@ -214,14 +214,11 @@ def _migration(path: Path = MIGRATION) -> Any:
 
 def _unmarked_registry() -> tuple[tuple[str, str, tuple[str, ...]], ...]:
     """The live registry as its first migration installed it: no benchmark or outcome
-    ask, and the tasks ask before it tracked the mark."""
+    ask, the tasks ask before it tracked the mark, and grades before their job."""
+    later = {"tasks": "generated_origin", "trial_grades": "grading_job_id"}
     return tuple(
-        (
-            table,
-            seeds,
-            tuple(column for column in columns if column != "generated_origin"),
-        )
-        if table == "tasks"
+        (table, seeds, tuple(column for column in columns if column != later[table]))
+        if table in later
         else (table, seeds, columns)
         for table, seeds, columns in stored.ASK_TABLES
         if table not in ("custom_benchmarks", "trial_outcomes")
