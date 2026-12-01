@@ -55,10 +55,7 @@ export function FailureTrace({
           {message}
         </pre>
       ) : null}
-      {stage === "grader" &&
-      reason === "verifier_not_scored" &&
-      trialId &&
-      canReadRunFolder ? (
+      {stage === "grader" && trialId && canReadRunFolder ? (
         <div>
           <Download
             label="Download verifier log"
@@ -67,7 +64,7 @@ export function FailureTrace({
               // A step-scoped failure keeps its log under `steps/<step>/verifier/`.
               const trial = await fetchApiTrial(trialId, devUserId);
               if (!trial.trial_name) throw new Error("no trial folder");
-              const step = /^step ([^:]+):/.exec(message ?? "")?.[1];
+              const step = /^step (.+?):\s/.exec(message ?? "")?.[1];
               const path = step
                 ? `${trial.trial_name}/steps/${step}/verifier/test-stdout.txt`
                 : `${trial.trial_name}/verifier/test-stdout.txt`;

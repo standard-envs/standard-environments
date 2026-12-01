@@ -66,7 +66,7 @@ it("falls back to the failed step's verifier log folder", async () => {
   } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
   vi.mocked(trialStream.fetchTrialFileDownload).mockImplementation(
     async (_trialId, path) => {
-      if (path.includes("/steps/tests/")) return file;
+      if (path.includes("/steps/tests:unit/")) return file;
       throw new Error("404");
     },
   );
@@ -74,7 +74,7 @@ it("falls back to the failed step's verifier log folder", async () => {
     <FailureTrace
       stage="grader"
       reason="verifier_not_scored"
-      message="step tests: [verifier] NOT SCORED: the check broke"
+      message="step tests:unit: [verifier] NOT SCORED: the check broke"
       trialId={TRIAL}
       devUserId="dev-contributor"
       canReadRunFolder
@@ -88,10 +88,27 @@ it("falls back to the failed step's verifier log folder", async () => {
   await waitFor(() =>
     expect(trialStream.fetchTrialFileDownload).toHaveBeenLastCalledWith(
       TRIAL,
-      `${TRIAL_FOLDER}/steps/tests/verifier/test-stdout.txt`,
+      `${TRIAL_FOLDER}/steps/tests:unit/verifier/test-stdout.txt`,
     ),
   );
   expect(saveBlob).toHaveBeenCalledWith(file.filename, file.blob);
+});
+
+it("offers the verifier log for any grader failure with a linked trial", () => {
+  render(
+    <FailureTrace
+      stage="grader"
+      reason="grader_exception"
+      message="RuntimeError: the grader could not prepare its evidence"
+      trialId={TRIAL}
+      devUserId="dev-contributor"
+      canReadRunFolder
+    />,
+  );
+
+  expect(
+    screen.getByRole("button", { name: "Download verifier log" }),
+  ).toBeVisible();
 });
 
 it("reads a reference refusal as a task defect only at the grader stage", () => {
