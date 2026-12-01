@@ -27,6 +27,8 @@ import {
   studioLoadNoticeText,
   studioLoadNotices,
   samplingPendingRefusal,
+  selectorVerdictsWithCatalog,
+  withCatalogHarnesses,
   withSamplingPending,
   studioLoadRefusal,
   withSatisfyingCredential,
@@ -1070,5 +1072,204 @@ describe("withSatisfyingCredential (488)", () => {
       credentialSource: "byo_api_key",
     });
   });
+});
+
+describe("withCatalogHarnesses (STA-108)", () => {
+  it(
+    "appends catalog-only entries as unavailable verdicts without duplicating roster or unreadable rows",
+    /** Verify catalog entries merge once, respect unreadable names, and derive reasons by status/origin. */
+    () => {
+    const base = [agent({ name: "goose" })];
+    const catalog = [
+      {
+        id: "goose",
+        name: "Goose",
+        family: "harbor",
+        origin: "harbor_native" as const,
+        description: "",
+        upstreamUrl: null,
+        upstreamRevision: null,
+        sourcePaths: [],
+        license: null,
+        benchmarkIds: [],
+        status: "discovered" as const,
+        blockers: [],
+        runtimeRequirements: [],
+        docsPath: null,
+        evidence: [],
+        variants: [],
+      },
+      {
+        id: "broken-agent",
+        name: "Broken",
+        family: "harbor",
+        origin: "harbor_native" as const,
+        description: "",
+        upstreamUrl: null,
+        upstreamRevision: null,
+        sourcePaths: [],
+        license: null,
+        benchmarkIds: [],
+        status: "blocked" as const,
+        blockers: ["Blocked"],
+        runtimeRequirements: [],
+        docsPath: null,
+        evidence: [],
+        variants: [],
+      },
+      {
+        id: "ale-claw",
+        name: "ALE Claw",
+        family: "ale",
+        origin: "benchmark_native" as const,
+        description: "",
+        upstreamUrl: null,
+        upstreamRevision: null,
+        sourcePaths: [],
+        license: null,
+        benchmarkIds: [],
+        status: "blocked" as const,
+        blockers: ["Needs Harbor adapter."],
+        runtimeRequirements: [],
+        docsPath: null,
+        evidence: [],
+        variants: [],
+      },
+      {
+        id: "handbook-openhands",
+        name: "Handbook",
+        family: "handbook",
+        origin: "benchmark_native" as const,
+        description: "",
+        upstreamUrl: null,
+        upstreamRevision: null,
+        sourcePaths: [],
+        license: null,
+        benchmarkIds: [],
+        status: "discovered" as const,
+        blockers: [],
+        runtimeRequirements: [],
+        docsPath: null,
+        evidence: [],
+        variants: [],
+      },
+      {
+        id: "validated-unrouted",
+        name: "Validated",
+        family: "custom",
+        origin: "benchmark_native" as const,
+        description: "",
+        upstreamUrl: null,
+        upstreamRevision: null,
+        sourcePaths: [],
+        license: null,
+        benchmarkIds: [],
+        status: "validated" as const,
+        blockers: [],
+        runtimeRequirements: [],
+        docsPath: null,
+        evidence: [],
+        variants: [],
+      },
+      {
+        id: "harbor-unrouted",
+        name: "Harbor Unrouted",
+        family: "harbor",
+        origin: "harbor_native" as const,
+        description: "",
+        upstreamUrl: null,
+        upstreamRevision: null,
+        sourcePaths: [],
+        license: null,
+        benchmarkIds: [],
+        status: "discovered" as const,
+        blockers: [],
+        runtimeRequirements: [],
+        docsPath: null,
+        evidence: [],
+        variants: [],
+      },
+    ];
+    expect(withCatalogHarnesses(base, undefined)).toBe(base);
+    expect(withCatalogHarnesses(base, [catalog[0]], [{ name: "broken-agent", error: "bad row" }])).toBe(base);
+    const merged = withCatalogHarnesses(base, catalog, [{ name: "broken-agent", error: "bad row" }]);
+    expect(merged.map(/** Read each verdict's harness identifier for order verification. */ (entry) => entry.name)).toEqual([
+      "goose",
+      "ale-claw",
+      "handbook-openhands",
+      "validated-unrouted",
+      "harbor-unrouted",
+    ]);
+    expect(merged[1]).toMatchObject({
+      name: "ale-claw",
+      state: "unavailable",
+      reason: "Needs Harbor adapter.",
+      routing: { classification: "unproven", evidenceFreshness: "unavailable" },
+    });
+    expect(merged[2]).toMatchObject({
+      name: "handbook-openhands",
+      state: "unavailable",
+      reason: "Catalog status: discovered; no Harbor runtime integration yet.",
+    });
+    expect(merged[3]).toMatchObject({
+      name: "validated-unrouted",
+      state: "unavailable",
+      reason: "Catalog status: validated; not in the runnable roster.",
+    });
+    expect(merged[4]).toMatchObject({
+      name: "harbor-unrouted",
+      state: "unavailable",
+      reason: "Catalog status: discovered; not in the runnable roster.",
+    });
+  });
+
+  it(
+    "selectorVerdictsWithCatalog preserves catalog on refetch error but skips on initial error or pending",
+    /** Exercise pending, disabled, empty initial error, and cached refetch error states. */
+    () => {
+      const goose = agent({ name: "goose" });
+      const catalog = [
+        {
+          id: "handbook-openhands",
+          name: "Handbook",
+          family: "handbook",
+          origin: "benchmark_native" as const,
+          description: "",
+          upstreamUrl: null,
+          upstreamRevision: null,
+          sourcePaths: [],
+          license: null,
+          benchmarkIds: [],
+          status: "discovered" as const,
+          blockers: ["Needs adapter."],
+          runtimeRequirements: [],
+          docsPath: null,
+          evidence: [],
+          variants: [],
+        },
+      ];
+      expect(
+        selectorVerdictsWithCatalog({ isPending: true, isError: false, verdicts: [], unreadable: [] }, catalog),
+      ).toEqual([]);
+      expect(
+        selectorVerdictsWithCatalog({ isPending: false, isError: false, verdicts: [goose], unreadable: [] }, catalog, false),
+      ).toEqual([goose]);
+      expect(
+        selectorVerdictsWithCatalog({ isPending: false, isError: true, verdicts: [], unreadable: [] }, catalog),
+      ).toEqual([]);
+      expect(
+        selectorVerdictsWithCatalog({ isPending: false, isError: true, verdicts: [goose], unreadable: [] }, catalog).map(
+          /** Read each merged verdict name. */
+          (entry) => entry.name,
+        ),
+      ).toEqual(["goose", "handbook-openhands"]);
+      expect(
+        selectorVerdictsWithCatalog(
+          { isPending: false, isError: true, verdicts: [], unreadable: [{ name: "broken", error: "bad" }] },
+          catalog,
+        ).map(/** Read each merged verdict name. */ (entry) => entry.name),
+      ).toEqual(["handbook-openhands"]);
+    },
+  );
 });
 

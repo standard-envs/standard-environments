@@ -5141,3 +5141,17 @@ custom benchmark rounds, leaderboard tables and round-completion views display j
 and model through `displayModelName` or `judgesText`. A `REWARDKIT_JUDGE` value shaped as
 `openai/byok/<provider>/<model>` loses only that prefix in the label; the stored judge
 snapshot and transcript retain the original fields.
+
+## Catalog harnesses in launch selectors (2026-11-30)
+
+Both trial-launch surfaces — `BenchmarkRunLauncher` (`web/src/app/(app)/runs/benchmark-run-launcher.tsx`)
+and `useTargetPick` (`web/src/components/run-setup.tsx`, when `pluginPicks` is false) — read
+`useAgentCatalog` (`web/src/data/agent-catalog-hooks.ts`) in addition to `usePickerRoster` and
+merge missing `GET /agents/catalog` items with `selectorVerdictsWithCatalog` / `withCatalogHarnesses`
+(`web/src/lib/harness-routing.ts`).
+Unintegrated catalog harnesses render as disabled `unavailable` options in `AgentSelector` with
+their catalog blockers or status in `title` and `Harness compatibility`, keeping every `/harnesses`
+library entry visible on launch forms while `GET /agents` remains the runtime-discoverable roster;
+a pending or failed initial roster read with empty cached `verdicts`/`unreadable` leaves the
+selector unpopulated (while a failed refetch preserves cached verdicts and catalog merges), and a
+pending or failed catalog read leaves the runtime roster intact without blocking launch.

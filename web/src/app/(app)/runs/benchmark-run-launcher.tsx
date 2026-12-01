@@ -28,10 +28,12 @@ import {
   siblingRunGroups,
 } from "@/lib/harness-versions";
 import { ApiRequestError, HarnessVersionRequestError, type CredentialModelListing } from "@/data/client";
+import { useAgentCatalog } from "@/data/agent-catalog-hooks";
 import { queryKeys, useCorpusTasks, usePickerRoster, useVault, useVersionFallbackRows } from "@/data/hooks";
 import {
   credentialListingRefusal,
   rosterWithListings,
+  selectorVerdictsWithCatalog,
   studioLoadNoticeText,
   studioLoadNotices,
   samplingPendingRefusal,
@@ -283,6 +285,21 @@ function BenchmarkRunLauncherIntent({
     locked ? [seedTarget(locked)] : (draft?.targets ?? []),
   );
   const agents = usePickerRoster(devUserId, rawTargets);
+  const catalog = useAgentCatalog(devUserId);
+  const selectorAgents = useMemo(
+    /** Append unavailable catalog harnesses once the roster settles or keeps cached rows. */
+    () =>
+      selectorVerdictsWithCatalog(
+        {
+          isPending: agents.isPending,
+          isError: agents.isError,
+          verdicts: agents.verdicts,
+          unreadable: agents.unreadable,
+        },
+        catalog.data?.items,
+      ),
+    [agents.isPending, agents.isError, agents.verdicts, agents.unreadable, catalog.data?.items],
+  );
   const versionFallbackRows = useVersionFallbackRows(devUserId, rawTargets, agents.rowErrors);
   const [credentialListings, setCredentialListings] = useState<
     ReadonlyMap<string, CredentialModelListing>
@@ -961,7 +978,7 @@ function BenchmarkRunLauncherIntent({
           <fieldset className="min-w-0 grid gap-3">
             <legend className="mb-3 text-sm font-semibold text-text">Agent</legend>
             <AgentSelector
-              agents={agents.verdicts}
+              agents={selectorAgents}
               rows={pickerRows}
               rowErrors={agents.rowErrors}
               versionFallbackRows={versionFallbackRows}

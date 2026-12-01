@@ -9,6 +9,7 @@ import type { JudgeSourceCatalog } from "@/data/client";
 import { JUDGE_SOURCE_LEVELS } from "@/data/judge-source-levels.fixture";
 import type { CorpusTask, CorpusTaskPage } from "@/data/dataset-client";
 import * as datasetApi from "@/data/dataset-client";
+import * as agentCatalogApi from "@/data/agent-catalog-client";
 import * as api from "@/data/client";
 import { useRunGroup } from "@/data/run-groups-hooks";
 import aiderTwoKeysRow from "@/data/__fixtures__/aider-two-openrouter-keys-row.json";
@@ -5089,4 +5090,187 @@ describe("BenchmarkRunLauncher kept picks", () => {
     await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
     expect(screen.getByRole("status", { name: "aider model selection" })).toHaveTextContent("vendor/model");
   });
+});
+
+describe("BenchmarkRunLauncher catalog harnesses (STA-108)", () => {
+  it(
+    "lists catalog-only harnesses as disabled unavailable options with their blocker",
+    /** Render the launcher with mocked catalog blockers and check disabled unavailable options. */
+    async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [task(1)], total: 1, limit: 500, offset: 0 });
+    stubAgentRoster({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
+    vi.spyOn(agentCatalogApi, "fetchAgentCatalog").mockResolvedValue({
+      schemaVersion: 1,
+      items: [
+        {
+          id: "aider",
+          name: "Aider",
+          family: "harbor",
+          origin: "harbor_native",
+          description: "Aider CLI",
+          upstreamUrl: null,
+          upstreamRevision: null,
+          sourcePaths: [],
+          license: null,
+          benchmarkIds: [],
+          status: "discovered",
+          blockers: [],
+          runtimeRequirements: [],
+          docsPath: null,
+          evidence: [],
+          variants: [],
+        },
+        {
+          id: "handbook-openhands",
+          name: "Handbook OpenHands",
+          family: "handbook",
+          origin: "benchmark_native",
+          description: "Handbook",
+          upstreamUrl: null,
+          upstreamRevision: null,
+          sourcePaths: [],
+          license: null,
+          benchmarkIds: ["handbook"],
+          status: "discovered",
+          blockers: ["Handbook SDK decision pending."],
+          runtimeRequirements: [],
+          docsPath: null,
+          evidence: [],
+          variants: [],
+        },
+        {
+          id: "ale-claw",
+          name: "ALE Claw",
+          family: "ale",
+          origin: "benchmark_native",
+          description: "ALE",
+          upstreamUrl: null,
+          upstreamRevision: null,
+          sourcePaths: [],
+          license: null,
+          benchmarkIds: ["ale"],
+          status: "blocked",
+          blockers: ["Direct Harbor policy unimplemented.", "Needs ATIF converter."],
+          runtimeRequirements: [],
+          docsPath: null,
+          evidence: [],
+          variants: [],
+        },
+      ],
+    });
+
+    await renderLauncher();
+    const handbook = await screen.findByRole("option", { name: "handbook-openhands — unavailable" });
+    const aleClaw = screen.getByRole("option", { name: "ale-claw — unavailable" });
+    expect(handbook).toBeDisabled();
+    expect(handbook).toHaveAttribute("title", "Handbook SDK decision pending.");
+    expect(aleClaw).toBeDisabled();
+    expect(aleClaw).toHaveAttribute("title", "Direct Harbor policy unimplemented.; Needs ATIF converter.");
+    expect(screen.getAllByRole("option", { name: /^aider/ })).toHaveLength(1);
+    expect(screen.getByText(/handbook-openhands — .*Handbook SDK decision pending\./)).toBeInTheDocument();
+  });
+
+  it(
+    "keeps the Harness selector disabled and empty when the roster read fails even if catalog succeeds",
+    /** Reject the roster query while catalog resolves and verify the harness selector stays empty/disabled. */
+    async () => {
+      vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [task(1)], total: 1, limit: 500, offset: 0 });
+      const roster = stubAgentRoster({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
+      roster.verdicts.mockRejectedValueOnce(new Error("agent roster down"));
+      vi.spyOn(agentCatalogApi, "fetchAgentCatalog").mockResolvedValue({
+        schemaVersion: 1,
+        items: [
+          {
+            id: "aider",
+            name: "Aider",
+            family: "harbor",
+            origin: "harbor_native",
+            description: "Aider CLI",
+            upstreamUrl: null,
+            upstreamRevision: null,
+            sourcePaths: [],
+            license: null,
+            benchmarkIds: [],
+            status: "discovered",
+            blockers: [],
+            runtimeRequirements: [],
+            docsPath: null,
+            evidence: [],
+            variants: [],
+          },
+        ],
+      });
+
+      await renderLauncher();
+      expect(await screen.findByRole("alert")).toHaveTextContent("agent roster down");
+      expect(screen.getByRole("combobox", { name: "Harness" })).toBeDisabled();
+      expect(screen.queryByRole("option", { name: /aider/ })).not.toBeInTheDocument();
+    },
+  );
+
+  it(
+    "keeps runtime harnesses selectable when the catalog request fails",
+    /** Reject fetchAgentCatalog while the roster succeeds and verify aider remains selectable without error. */
+    async () => {
+      vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [task(1)], total: 1, limit: 500, offset: 0 });
+      stubAgentRoster({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
+      vi.spyOn(agentCatalogApi, "fetchAgentCatalog").mockRejectedValueOnce(new Error("catalog unavailable"));
+      const user = userEvent.setup();
+
+      await renderLauncher();
+      await screen.findByRole("option", { name: /aider/ });
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      const select = screen.getByRole("combobox", { name: "Harness" });
+      expect(select).toBeEnabled();
+      await user.selectOptions(select, "aider");
+      expect(screen.getByRole("status", { name: "aider model selection" })).toHaveTextContent("vendor/model");
+      expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
+    },
+  );
+
+  it(
+    "keeps catalog harnesses visible when a roster refetch fails with cached verdicts",
+    /** Reject a follow-up roster refetch after initial success and verify catalog options stay listed. */
+    async () => {
+      vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [task(1)], total: 1, limit: 500, offset: 0 });
+      const roster = stubAgentRoster({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
+      const cachedPage = await roster.verdicts();
+      roster.verdicts
+        .mockReset()
+        .mockResolvedValueOnce(cachedPage)
+        .mockRejectedValueOnce(new Error("transient refresh outage"));
+      vi.spyOn(agentCatalogApi, "fetchAgentCatalog").mockResolvedValue({
+        schemaVersion: 1,
+        items: [
+          {
+            id: "handbook-openhands",
+            name: "Handbook OpenHands",
+            family: "handbook",
+            origin: "benchmark_native",
+            description: "Handbook",
+            upstreamUrl: null,
+            upstreamRevision: null,
+            sourcePaths: [],
+            license: null,
+            benchmarkIds: ["handbook"],
+            status: "discovered",
+            blockers: ["Handbook SDK decision pending."],
+            runtimeRequirements: [],
+            docsPath: null,
+            evidence: [],
+            variants: [],
+          },
+        ],
+      });
+
+      const { client } = await renderLauncher();
+      expect(await screen.findByRole("option", { name: "handbook-openhands — unavailable" })).toBeDisabled();
+      await act(/** Invalidate the agent roster query so its follow-up refetch fails. */ async () => {
+        await client.invalidateQueries({ queryKey: ["agents"] });
+      });
+      expect(await screen.findByRole("alert")).toHaveTextContent("transient refresh outage");
+      expect(screen.getByRole("option", { name: "handbook-openhands — unavailable" })).toBeDisabled();
+      expect(screen.getByRole("option", { name: /aider/ })).toBeEnabled();
+    },
+  );
 });
