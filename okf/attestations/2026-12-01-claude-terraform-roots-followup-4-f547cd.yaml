@@ -40,3 +40,10 @@
   status: pass
   method: "read against scripts/terraform_roots.py"
   details: "Checked the last-assigned and expanding IFS rule against _read_split and the ]] after ) rule against _commands, with the new tests."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup-4"
+  at: "2026-12-01T08:25:15.603314Z"
+  kind: reread
+  status: pass
+  method: "read against scripts/terraform_roots.py"
+  details: "Checked the || rule (the joined command never an apply, on its line or after a newline) against _commands, with the new tests."

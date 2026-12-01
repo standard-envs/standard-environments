@@ -179,8 +179,10 @@ def _commands(run: str) -> list[str]:
         # An unquoted newline ends a command at any `$(` depth, since bash runs each
         # line inside one, and the heredocs opened in that frame follow it in turn.
         if ch == "\n" and quote is None:
-            lines += [code] if code.strip() else []
-            code, i, glued = "", i + 1, -1
+            # A newline right after `||` keeps its list going, so the `||` stays.
+            pending = code if code.strip() == "||" else ""
+            lines += [code] if code.strip() and not pending else []
+            code, i, glued = pending, i + 1, -1
             for heredoc in frame.heredocs:
                 i = _heredoc_end(run, i, *heredoc)
             frame.heredocs = []
@@ -317,7 +319,9 @@ def _commands(run: str) -> list[str]:
             and not (frame.conditional and ch != ";")
         ):
             lines += [code] if code.strip() else []
-            code, glued = "", -1
+            # Bash runs what `||` joins only when the command before fails, so it
+            # keeps the `||` in front, where no apply matches.
+            code, glued = ("|| " if run.startswith("||", i) else ""), -1
             i += 1 if ch == ";" else 2
             continue
         code += ch
