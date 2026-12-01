@@ -134,8 +134,8 @@ class PriceCatalog:
         return found
 
 
-def _tier_usd(tier: Any, display_qty: Decimal) -> Decimal | None:
-    """One tiered rate's USD unit price, or None when non-USD or malformed."""
+def _tier_usd(tier: Any) -> Decimal | None:
+    """One tiered rate's USD price per usage unit, or None when non-USD or malformed."""
     if not isinstance(tier, Mapping):
         return None
     money = tier.get("unitPrice") or {}
@@ -146,7 +146,7 @@ def _tier_usd(tier: Any, display_qty: Decimal) -> Decimal | None:
         nanos = Decimal(str(money.get("nanos") or 0))
     except InvalidOperation:
         return None
-    price = (units + nanos / _NANOS_PER_DOLLAR) / display_qty
+    price = units + nanos / _NANOS_PER_DOLLAR
     return None if price < 0 else price
 
 
@@ -166,13 +166,7 @@ def _parse_sku(raw: Any) -> list[CatalogPrice]:
     tiers = expr.get("tieredRates") or []
     if not unit or not isinstance(tiers, list) or not tiers:
         return []
-    try:
-        display_qty = Decimal(str(expr.get("displayQuantity") or 1))
-    except InvalidOperation:
-        return []
-    if display_qty <= 0:
-        return []
-    prices = [p for tier in tiers if (p := _tier_usd(tier, display_qty)) is not None]
+    prices = [p for tier in tiers if (p := _tier_usd(tier)) is not None]
     if not prices:
         return []
     # Prefer the first positive tier so a free allowance never prices a paid SKU at $0.

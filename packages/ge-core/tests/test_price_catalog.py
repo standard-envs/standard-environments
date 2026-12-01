@@ -327,3 +327,57 @@ async def test_catalog_skips_free_tier_and_malformed_numbers() -> None:
             unit_price=Decimal("0.000018"),
         )
     ]
+
+
+async def test_catalog_ignores_display_quantity_for_unit_price() -> None:
+    """`displayQuantity` is display-only; `unitPrice` already prices one usageUnit."""
+    url = (
+        "https://cloudbilling.googleapis.com/v1/services/"
+        f"{CATALOG_SERVICES['Cloud Run']}/skus"
+    )
+    session = _FakeSession(
+        {
+            (url, None): _Response(
+                200,
+                {
+                    "skus": [
+                        {
+                            "skuId": "DISP-1",
+                            "description": "Jobs CPU in us-east1",
+                            "serviceRegions": ["us-east1"],
+                            "pricingInfo": [
+                                {
+                                    "pricingExpression": {
+                                        "usageUnitDescription": "second",
+                                        "displayQuantity": 1000,
+                                        "tieredRates": [
+                                            {
+                                                "startUsageAmount": 0,
+                                                "unitPrice": {
+                                                    "currencyCode": "USD",
+                                                    "units": "0",
+                                                    "nanos": 18000,
+                                                },
+                                            }
+                                        ],
+                                    }
+                                }
+                            ],
+                        }
+                    ]
+                },
+            )
+        }
+    )
+    catalog = PriceCatalog(
+        services={"Cloud Run": CATALOG_SERVICES["Cloud Run"]}, session=session
+    )
+    assert await catalog.prices() == [
+        CatalogPrice(
+            sku="Jobs CPU in us-east1",
+            sku_id="DISP-1",
+            region="us-east1",
+            unit="second",
+            unit_price=Decimal("0.000018"),
+        )
+    ]
