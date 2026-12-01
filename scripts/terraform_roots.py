@@ -79,20 +79,22 @@ def _applied_roots(repo: Path) -> dict[str, str | None] | None:
 def _commands(run: str) -> list[str]:
     """A step's shell lines with continuations joined, without comment lines or
     heredoc bodies, which are data the step writes rather than commands it runs."""
-    lines, heredoc = [], None
+    lines: list[str] = []
+    heredoc: str | None = None
     for line in run.replace("\\\n", " ").splitlines():
         if heredoc is not None:
             heredoc = None if line.strip() == heredoc else heredoc
-        elif not line.lstrip().startswith("#"):
-            lines.append(line)
-            heredoc = _heredoc_opened(line)
+            continue
+        code, heredoc = _shell_code(line)
+        if code.strip():
+            lines.append(code)
     return lines
 
 
-def _heredoc_opened(line: str) -> str | None:
-    """The delimiter of the heredoc a shell line opens with an unquoted `<<` before any
-    comment, or None; a `<<` inside quotes or a comment is text."""
-    quote, i = None, 0
+def _shell_code(line: str) -> tuple[str, str | None]:
+    """A shell line up to its comment, and the delimiter of the heredoc it opens with
+    an unquoted `<<`, if any; a `#` or `<<` inside quotes is text."""
+    quote, i, heredoc = None, 0, None
     while i < len(line):
         ch = line[i]
         if quote:
@@ -100,13 +102,12 @@ def _heredoc_opened(line: str) -> str | None:
             i += 2 if ch == "\\" and quote == '"' else 1
             continue
         if ch == "#" and (i == 0 or line[i - 1].isspace()):
-            return None
-        opened = SHELL_HEREDOC.match(line, i) if ch == "<" else None
-        if opened:
-            return opened.group(2)
+            return line[:i], heredoc
+        opened = SHELL_HEREDOC.match(line, i) if ch == "<" and not heredoc else None
+        heredoc = opened.group(2) if opened else heredoc
         quote = ch if ch in "'\"" else None
         i += 2 if ch == "\\" else 1
-    return None
+    return line, heredoc
 
 
 def _applies_listing(lines: list[str]) -> bool:

@@ -67,3 +67,10 @@
   status: pass
   method: "Reread the registry-check bullet's comment and template clause against scripts/terraform_roots.py _string_end; did not reread unrelated sections."
   details: "A /* */ comment inside a ${...} or %{...} template no longer ends the interpolation at a brace it contains."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup"
+  at: "2026-12-01T03:42:24.483845Z"
+  kind: reread
+  status: pass
+  method: "Re-read the healer passage against release_healer.py apply_jobs, displaced_deploy(checkout) and _repair(marker), and the once-per-commit summary against chain_decision's displaced retry."
+  details: "The displaced retry now checks every job infra/terraform-roots.toml names as applying a root, an unreadable registry counts as not displaced, and the once-per-commit rule names the one Migrate retry per displaced Deploy."

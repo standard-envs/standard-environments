@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import tomllib
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -34,8 +35,8 @@ MIGRATE = "migrate-database.yml"
 DEPLOY = "deploy.yml"
 LANDING = "deploy-landing.yml"
 CHAIN = (CI, BUILD, MIGRATE, DEPLOY)
-#: Deploy's jobs that apply infrastructure, each waiting in a one-slot apply group.
-APPLY_JOBS = ("terraform", "gateway")
+#: The registry naming each Terraform root and the Deploy job that applies it.
+ROOTS_REGISTRY = "infra/terraform-roots.toml"
 
 Run = dict[str, Any]
 
@@ -232,8 +233,7 @@ def chain_decision(
     ):
         return Decision(None, f"Migrate was already dispatched for {snap.tip}")
     reason = f"{stalled}; dispatching {MIGRATE}"
-    marker = retry if again else None
-    return _repair(snap, now, since, reason, MIGRATE, again=again, marker=marker)
+    return _repair(snap, now, since, reason, MIGRATE, marker=retry if again else None)
 
 
 def _repair(
@@ -243,12 +243,11 @@ def _repair(
     reason: str,
     workflow: str,
     rerun: int | None = None,
-    again: bool = False,
     marker: str | None = None,
 ) -> Decision:
-    """The one repair for the tip, once STALL has passed since the chain stopped;
-    `again` repeats it for a displaced Deploy, recorded under `marker`."""
-    if workflow in snap.dispatched and not again:
+    """The one repair for the tip, once STALL has passed since the chain stopped; a
+    `marker` repeats it for a displaced Deploy, recorded under that marker."""
+    if workflow in snap.dispatched and marker is None:
         return Decision(None, f"{workflow} was already repaired for {snap.tip}")
     if now - since < STALL:
         return Decision(None, f"{snap.tip}'s chain is still inside {STALL}")
@@ -402,8 +401,18 @@ def terraform_owes(repo: str, checkout: Path, tip: str) -> bool:
         return False
 
 
+def apply_jobs(checkout: Path) -> set[str]:
+    """The Deploy jobs the Terraform root registry names as applying a root."""
+    registry = tomllib.loads((checkout / ROOTS_REGISTRY).read_text())
+    return {root["job"] for root in registry["roots"] if "job" in root}
+
+
 def displaced_deploy(
-    repo: str, snap: Snapshot, lanes: set[str], gh: Callable[..., Any] = _gh
+    repo: str,
+    snap: Snapshot,
+    lanes: set[str],
+    gh: Callable[..., Any] = _gh,
+    checkout: Path = REPO_ROOT,
 ) -> int | None:
     """The tip's newest Deploy run, started after its newest Migrate, when one of its
     `lanes` jobs was cancelled before any step ran; else (or on a failed read) None."""
@@ -427,10 +436,11 @@ def displaced_deploy(
         jobs = [
             job for page in gh(path, "--paginate", "--slurp") for job in page["jobs"]
         ]
+        appliers = apply_jobs(checkout)
     except (subprocess.CalledProcessError, OSError, ValueError, KeyError) as exc:
         print(f"release-healer: job read failed ({exc!r}); not displaced", flush=True)
         return None
-    applies = [job for job in jobs if job["name"] in APPLY_JOBS]
+    applies = [job for job in jobs if job["name"] in appliers]
     unstarted = [
         job
         for job in applies
@@ -525,7 +535,9 @@ def main(argv: list[str] | None = None) -> int:
     lanes = {"terraform"} if snap.terraform_owed else set()
     lanes |= {"gateway"} if snap.gateway_owed else set()
     if lanes:
-        snap = replace(snap, displaced=displaced_deploy(args.repo, snap, lanes, _gh))
+        snap = replace(
+            snap, displaced=displaced_deploy(args.repo, snap, lanes, _gh, args.checkout)
+        )
 
     def send(decision: Decision) -> bool:
         """Send the decision's repair for this tick's tip."""

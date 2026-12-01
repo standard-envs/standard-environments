@@ -199,6 +199,13 @@ jobs:
                 "          while", "          cat < roots.txt\n          while"
             ),
         ),
+        (
+            "terraform",
+            DEPLOY.replace(
+                "uv run python scripts/terraform_roots.py deploy",
+                "echo ignored # terraform_roots.py deploy",
+            ),
+        ),
         ("terraform", DEPLOY.replace('"$root" <', '"$root" --check <')),
         ("gateway", DEPLOY.replace("  gateway:\n", "  gateway:\n    if: false\n")),
         (
@@ -221,6 +228,7 @@ jobs:
         "listing-discarded",
         "listing-unread",
         "listing-read-elsewhere",
+        "listing-in-comment",
         "check-after-root",
         "job-off",
         "step-off-unspaced",

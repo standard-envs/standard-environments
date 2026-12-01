@@ -651,13 +651,13 @@ tick reads it again. The one repair per tip has one exception: when Terraform or
 still owed and the tip's newest Deploy, started after its newest Migrate, ended with that lane's
 `terraform` or `gateway` job `cancelled` before any step ran (`displaced_deploy`, which reads
 every page of the run's jobs, as GitHub ends a pending job another merge's job
-replaced) and its other apply job succeeded, was skipped or was displaced too, the healer
+replaced) and every other job `infra/terraform-roots.toml` names as applying a root succeeded, was skipped or was displaced too, the healer
 dispatches Migrate again, since no apply in that Deploy failed and so none can be repeated. A
 Deploy whose other apply failed or stopped mid-run gets only the one repair. It records that retry under the displaced Deploy's run id
 (`<tip>:migrate-database.yml@<run id>`), so a tick that runs before GitHub lists the new Migrate
 sends nothing more for that Deploy. A failed apply records its attempt, a job cancelled while running has steps, and a
 retried Migrate that started no Deploy is newer than that Deploy, so none of them is retried; an
-unreadable job list counts as not displaced, and `DEPLOY_PAUSED` stops the retries.
+unreadable job list or root registry counts as not displaced, and `DEPLOY_PAUSED` stops the retries.
 Otherwise, 20 minutes after the chain stopped, it sends one repair as the owner
 through beast's `gh` login, chosen by where the chain stopped:
 
@@ -673,9 +673,10 @@ Migrate waits on a successful Build on purpose, since without one it would migra
 image exists, so a Build is re-run rather than skipped. On 2026-10-22 #1150's Deploy finished
 without releasing it and the healer, which then stopped at "reached Deploy", left it for a
 hand dispatch; the live-release test catches that case and any other reason the tip is not
-live. The healer repairs each workflow at most once per commit. It records each repair under
-the worktree's `.ge-data/release-healer/`, because a dispatched run can appear late, and any
-dispatched Migrate for the tip also counts. A second failure is in the journal for the owner.
+live. The healer repairs each workflow at most once per commit, apart from the one Migrate retry per
+displaced Deploy above. It records each repair under the worktree's `.ge-data/release-healer/`,
+because a dispatched run can appear late, and any dispatched Migrate for the tip also counts
+against the one repair. A second failure is in the journal for the owner.
 Just before dispatching, the healer re-reads `main`'s tip and `DEPLOY_PAUSED` and sends
 nothing if either changed, so the next tick judges again. Nothing runs while
 `DEPLOY_PAUSED` is `true`; an unset variable reads as not paused, as in the workflows. A tip with no push CI is only logged, since Migrate's guard

@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 from datetime import datetime
@@ -765,6 +766,37 @@ def test_a_deploy_whose_other_apply_job_failed_is_not_displaced(
     )
 
 
+def test_the_registry_names_the_apply_jobs_a_displaced_retry_checks(
+    tmp_path: Path,
+) -> None:
+    """A job infra/terraform-roots.toml names applies too, so its failure keeps the
+    Deploy to its one repair though no list in the healer names it."""
+    registry = tmp_path / "infra" / "terraform-roots.toml"
+    registry.parent.mkdir(parents=True)
+    registry.write_text(
+        '[[roots]]\npath = "infra/a"\njob = "terraform"\n\n'
+        '[[roots]]\npath = "infra/b"\njob = "network"\n\n'
+        '[[roots]]\npath = "infra/c"\nexempt = "one-time"\n'
+    )
+    snap = _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED, live=HEALTHY)
+
+    def gh(path: str, *flags: str) -> Any:
+        """The displaced terraform job and a failed apply the registry names."""
+        return [
+            {
+                "jobs": [
+                    {"name": "terraform", "conclusion": "cancelled", "steps": []},
+                    {"name": "network", "conclusion": "failure", "steps": [{}]},
+                ]
+            }
+        ]
+
+    assert healer.apply_jobs(tmp_path) == {"terraform", "network"}
+    assert (
+        healer.displaced_deploy(healer.REPO, snap, {"terraform"}, gh, tmp_path) is None
+    )
+
+
 def test_a_migrate_newer_than_the_displaced_deploy_is_not_retried_again() -> None:
     """A re-dispatched Migrate that failed left the old displaced Deploy newest, so
     the healer re-dispatched every STALL, without end."""
@@ -896,7 +928,7 @@ def test_a_tick_dispatches_migrate_for_a_live_tip_an_apply_still_owes(
         patch.object(healer, "live_release", lambda repo, checkout: HEALTHY),
         patch.object(healer, owing, owed),
         patch.object(healer, other, lambda repo, checkout, tip: False),
-        patch.object(healer, "displaced_deploy", lambda repo, snap, lanes, gh: None),
+        patch.object(healer, "displaced_deploy", lambda *args: None),
         patch.object(healer, "dispatch", send),
         patch.object(healer, "landing_changed", lambda checkout: lambda s, h: False),
     ):
@@ -917,6 +949,9 @@ def test_a_tick_dispatches_migrate_again_only_for_a_displaced_apply_job(
     state = tmp_path / ".ge-data" / "release-healer"
     state.mkdir(parents=True)
     (state / f"{HEALTHY}:{healer.MIGRATE}").touch()
+    registry = tmp_path / healer.ROOTS_REGISTRY
+    registry.parent.mkdir()
+    shutil.copy(healer.REPO_ROOT / healer.ROOTS_REGISTRY, registry)
     sends: list[str] = []
 
     def send(repo: str, tip: str, workflow: str, *, rerun: int | None = None) -> bool:
