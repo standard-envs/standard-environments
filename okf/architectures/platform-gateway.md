@@ -1626,8 +1626,9 @@ applied that root. The callbacks secret kept its 2026-11-11 versions while #2396
 trace, timing, cache and error-code metadata, so 22,115 rows (2026-11-11 to 2026-11-28) were indexed
 with those columns empty. Deploy's `gateway` job now plans the gateway and the runtime facade
 (`runtime_proxy`, since 2026-12-01) with the versions they mount whenever a merge changes
-`infra/litellm/`, and applies the plan only when `scripts/gateway_plan_guard.py` finds nothing else
-in it ([the gateway runbook](../runbooks/platform-gateway-cloud-run.md) section 1). A fresh plan of
+`infra/litellm/`, and applies the plan only when `scripts/terraform_roots.py check-plan` finds no
+secret version it destroys or leaves on a policy other than `ABANDON`, and `scripts/gateway_plan_guard.py` finds nothing
+else in it ([the gateway runbook](../runbooks/platform-gateway-cloud-run.md) section 1). A fresh plan of
 the whole root after the apply that still shows any change turns the job red as `Terraform drift`.
 
 **Backfill.** `uv run python -m ge_worker.call_record_backfill --bucket <project>-gateway-calls`

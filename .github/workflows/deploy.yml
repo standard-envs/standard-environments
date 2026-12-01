@@ -577,15 +577,18 @@ jobs:
           uv run --no-project python scripts/deploy_decide.py gateway \
             --since "$since" --head "$COMMIT" --failed "$failed" >> "$GITHUB_OUTPUT"
 
-      # Terraform plans the commit's own gateway files, which reach only infra/litellm/.
+      # Terraform plans the commit's own gateway files, which reach only infra/litellm/, in
+      # the one root the commit's infra/terraform-roots.toml gives this job.
       - name: Take the commit's gateway inputs
         if: steps.decide.outputs.gateway == 'true'
         id: inputs
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/target"
-          git archive "$COMMIT" infra/litellm | tar -x -C "$RUNNER_TEMP/target"
-          echo "TF_ROOT=$RUNNER_TEMP/target/infra/litellm/gcp" >> "$GITHUB_ENV"
+          git archive "$COMMIT" infra/litellm infra/terraform-roots.toml | tar -x -C "$RUNNER_TEMP/target"
+          root="$(uv run --no-project python scripts/terraform_roots.py deploy --job gateway --one \
+            --repo "$RUNNER_TEMP/target")"
+          echo "TF_ROOT=$RUNNER_TEMP/target/$root" >> "$GITHUB_ENV"
 
       # mise.toml states the Terraform pin once; the merge's own pin, since its archived
       # root requires that exact version.
@@ -639,6 +642,9 @@ jobs:
           done
           terraform -chdir="$TF_ROOT" plan -input=false -no-color "${targets[@]}" \
             -out="$RUNNER_TEMP/gateway.tfplan"
+          # The plan's JSON holds secret values in clear, so it goes only to the two checks.
+          terraform -chdir="$TF_ROOT" show -json "$RUNNER_TEMP/gateway.tfplan" \
+            | uv run --no-project python scripts/terraform_roots.py check-plan
           terraform -chdir="$TF_ROOT" show -json "$RUNNER_TEMP/gateway.tfplan" \
             | uv run --no-project python scripts/gateway_plan_guard.py "${guarded[@]}" >> "$GITHUB_OUTPUT"
 
@@ -676,7 +682,8 @@ jobs:
             -f log_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
 
   # Every root infra/terraform-roots.toml gives this job, in its order: each merge plans the
-  # whole root, applies a non-empty plan, and fails red when a fresh plan still shows changes.
+  # whole root, checks the saved plan (terraform_roots.py check-plan), applies a non-empty
+  # plan, and fails red when a fresh plan still shows changes.
   terraform:
     needs: pending
     # A rollback re-releases images only; Terraform is applied only from merges.

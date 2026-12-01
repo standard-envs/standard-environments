@@ -70,8 +70,10 @@ so traffic stayed on the old revision, which mounted the destroyed versions and 
 not start another instance. Terraform now only forgets a replaced version, which stays
 enabled in Secret Manager for any revision still mounting it; destroy one by hand
 (`gcloud secrets versions destroy`) once no revision mounts it. `DISABLE` would strand
-the revision too, since a disabled version cannot be mounted, and Deploy's `terraform`
-job refuses a secret version in any root without `ABANDON`. Terraform destroys a
+the revision too, since a disabled version cannot be mounted. Before any apply, Deploy
+refuses a saved plan of any root that destroys a version whose state holds another policy,
+or leaves a version on a policy other than `ABANDON` (`scripts/terraform_roots.py check-plan`, [the main VM
+runbook](main-vm.md) "After a merge that changes the VM's config"). Terraform destroys a
 replaced version with the policy in its state, not the one being applied, so a hand
 apply that replaces a version whose state still holds `DELETE` applies the policy alone
 first. `-target` picks the resource, not the attribute: with its other inputs (such as
@@ -89,16 +91,18 @@ in cleartext into the saved plan file under `$RUNNER_TEMP`, which the job delete
 ends. It plans only the two services in the job's `SERVICES`,
 `google_cloud_run_v2_service.gateway` and `google_cloud_run_v2_service.runtime_proxy`
 (the runtime facade, since 2026-12-01), and what they depend on. It runs
-`last-release.sh`, `deploy_decide.py` and the guard from the workflow's own revision, as
-the `apply` job does, and plans the merge's own `infra/litellm/` files, taken with `git archive`, with the
-Terraform that merge's `mise.toml` pins, since its root requires that exact version.
-`scripts/gateway_plan_guard.py` admits the plan only when every change is a new
+`last-release.sh`, `deploy_decide.py`, `terraform_roots.py` and the guard from the
+workflow's own revision, as the `apply` job does, and plans the merge's own `infra/litellm/`
+files, taken with `git archive`, in the one root that merge's `infra/terraform-roots.toml`
+gives the `gateway` job (red unless it gives exactly one), with the Terraform that merge's
+`mise.toml` pins, since its root requires that exact version.
+`scripts/terraform_roots.py check-plan` first refuses the plan when it destroys a secret
+version whose state holds a policy other than `ABANDON`, or leaves one on such a policy.
+`scripts/gateway_plan_guard.py` then admits the plan only when every change is a new
 version of a secret either service mounts, a change to any secret version that only
-Terraform's state holds (its `deletion_policy` set to `ABANDON`, never lowered, with
-nothing else changed or unknown;
+Terraform's state holds (its `deletion_policy`, with nothing else changed or unknown;
 the env-var secrets' versions are in the plan through the service's `depends_on`),
-or an in-place update of either service. It admits a replaced version only when the state
-already holds `ABANDON` for it. Any
+or an in-place update of either service. Any
 other change (a provider key, the database, a bucket, a replaced service) fails the
 job, and you apply it by hand with the commands above. Each apply is a GitHub
 Deployment with task `gateway-release`. The job diffs its commit against the last

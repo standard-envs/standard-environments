@@ -333,37 +333,24 @@ It ends by starting `ge-release.service`, which waits for the first release.
 
 ### After a merge that changes the VM's config
 
-`infra/terraform-roots.toml` names every Terraform root under `infra/` and the Deploy job
-that applies it, or why none does. Deploy's `terraform` job applies `infra/control-plane/dev`,
-then `infra/gcpbatch`; its `gateway` job applies the `infra/litellm/gcp` gateway and runtime
-facade services and the files they mount, then fails red with `Terraform drift` on whatever a
-fresh plan of that root still shows, through the same `terraform_apply_root.sh --check`
-([the gateway runbook](platform-gateway-cloud-run.md) section 1); `infra/gcpbatch/bootstrap`
-is exempt, as the one-time root that creates the state bucket on local state.
+`infra/terraform-roots.toml` names every directory of `.tf` files under `infra/`: each root
+with the Deploy job that applies it (`terraform` or `gateway`) or why none does, and each
+module a root calls (`[[modules]]`). Deploy's `terraform` job applies `infra/control-plane/dev`,
+then `infra/gcpbatch`. Its `gateway` job applies `infra/litellm/gcp`, the one root the
+merge's own registry gives it (`terraform_roots.py deploy --job gateway --one` turns red unless
+there is exactly one). That job applies the gateway and runtime facade services and the files
+they mount, then fails red with `Terraform drift` on whatever a fresh plan of that root still
+shows, through the same `terraform_apply_root.sh --check` ([the gateway
+runbook](platform-gateway-cloud-run.md) section 1). `infra/gcpbatch/bootstrap` is exempt, as
+the one-time root that creates the state bucket on local state.
 
 On every merge (not a rollback, and not while `DEPLOY_PAUSED` is `true`) the `terraform` job:
 
-- fails red when `scripts/terraform_roots.py check` finds a root under `infra/` that the registry
-  does not name (a directory of `.tf` files no other directory uses as a module), an entry that
-  is not a root, names neither a job nor an exemption reason, or names a job that does not
-  apply it (only `terraform`, or a job whose `TF_ROOT` is that root, does: set in the job's
-  `env`, or written to `$GITHUB_ENV` by a step, as the gateway job does for its archived
-  copy of the merge's `infra/litellm/gcp`; either job counts only while the job and a step of
-  it, neither turned off with `if: false` or `${{ false }}` in any spacing, have a
-  line outside a shell heredoc body (opened only by an
-  unquoted `<<` before any comment and closed only by its exact marker line, `<<-` stripping tabs) and before any trailing `#` comment, continuations
-  joined, whose command is `terraform [-chdir=...] apply` or `scripts/terraform_apply_root.sh`
-  without `--check`; the `terraform` job counts only while one step pipes
-  `terraform_roots.py deploy` into a `while ... read` loop on that line or, after a trailing `|`, the next, or writes it to a file a later
-  loop's `done <` reads, and that loop gives the script a `$variable` root), or a
-  `google_secret_manager_secret_version` in a root or module without its own top-level
-  `deletion_policy = "ABANDON"` (one inside `secret_data`'s object, a heredoc or a `#`, `//`
-  or `/* */` comment does not count, and comment markers inside strings, strings nested in a
-  `${...}` or `%{...}` template (whose comments hide no brace), or heredocs are
-  text), which an apply
-  replacing it would destroy (or, with `DISABLE`, disable) while a running revision still
-  mounts it (2026-11-30: the gateway's first apply destroyed the config and callback versions
-  its serving revision mounted);
+- fails red when `scripts/terraform_roots.py check` finds a directory of `.tf` files under
+  `infra/` that the registry names neither as a root nor as a module, an entry whose path holds
+  no `.tf` files, or a root that names both a job and an exemption, neither, or a job other
+  than `terraform` or `gateway`. The check reads only the registry and the directory listing,
+  never a `.tf` file or a workflow, so a new root or module is added to the registry by hand;
 - skips a merge from before `infra/terraform-roots.toml` existed, since Deploy runs main's
   workflow on that merge's checkout, which lacks the job's scripts, and the registry's own merge
   applies every root after it;
@@ -374,9 +361,20 @@ On every merge (not a rollback, and not while `DEPLOY_PAUSED` is `true`) the `te
   whose status is the job's outcome;
 - for each root in registry order (`scripts/terraform_apply_root.sh`), plans with the Terraform
   that `mise.toml` pins and beast's own gcloud login, minting a fresh token before the first plan,
-  the apply and the second plan, applies a non-empty plan, then plans again
-  and fails red with a `Terraform drift` error when changes remain. A failed init, plan or apply
-  fails it with `Terraform not applied`. The red job fails the Deploy run, which GitHub reports as
+  the apply and the second plan, pipes the saved plan's `terraform show -json` into
+  `terraform_roots.py check-plan` (an empty plan too, so every merge's log shows each root's
+  check), applies a non-empty plan the check passed, then plans again and fails red with a
+  `Terraform drift` error when changes remain. A failed init, plan, check or apply fails it with
+  `Terraform not applied`.
+- `check-plan` refuses, with a `Secret version not kept` error, any managed
+  `google_secret_manager_secret_version` the plan deletes (a replace, a destroy or a deposed
+  object) while its state holds a `deletion_policy` other than `ABANDON`, because Terraform
+  destroys with the policy in state, and `DELETE` or `DISABLE` strands a revision that mounts the
+  version (2026-11-30: the gateway's first apply destroyed the config and callback versions its
+  serving revision mounted). It also refuses any version the plan leaves on a policy other than
+  `ABANDON`, whether the plan creates, updates or keeps it, so a later replace cannot destroy it. It refuses a
+  JSON plan format other than 1.x with `Terraform plan not read`, and prints only addresses,
+  actions and policy names, never the `secret_data` the plan holds in clear. The red job fails the Deploy run, which GitHub reports as
   it does any failed stage, and the next merge's Deploy plans and applies again.
 
 Before this job no workflow applied these two roots. On 2026-11-30 a plan of `main` found #2477's
@@ -629,7 +627,7 @@ An eligible merge can start three workflows in turn.
 |---|---|---|
 | Build images | CI's successful `merged` marker for the current commit on `main` | admits the commit on a hosted runner, supersedes older waiting Build runs, then on `beast`, builds or reuses each image by its own inputs and labels the digest with `sha-<commit>` when the release has deployable changes. A Zero build failure emits a warning |
 | Migrate database | after Build images succeeds, or `gh workflow run migrate-database.yml` | a merge's run is skipped while `DEPLOY_PAUSED` is `true`; applies `main`'s migrations if any landed since the last applied run, or if the newest run failed |
-| Deploy | after Migrate database, or dispatched with `-f release=<sha>` | on `beast`, names the images by digest (reusing the merge's build), releases Zero first and waits for the Zero VM's report (a rollback releases Zero after the main VM), writes the release to the bucket, points the `ge-plugin-run` job at its image, moves beast's orchestrator and checks it stays up for 30 s, records a GitHub Deployment. Its separate `gateway` job, which does not run on a rollback, applies the LiteLLM gateway's and runtime facade's Cloud Run services and the secret versions they mount when `infra/litellm/` changed since the last successful `gateway-release` Deployment (2026-11-30; the facade since 2026-12-01), then turns red on what a fresh plan of that root still shows. Its `terraform` job, which also skips rollbacks and pauses with `DEPLOY_PAUSED`, applies every root `infra/terraform-roots.toml` gives it, `infra/control-plane/dev` and then `infra/gcpbatch`, and turns red on what a fresh plan still shows ("After a merge that changes the VM's config"); the release job starts only after it ends, whatever its result, since the release reads main VM metadata such as `ge-zero-instance` that the apply writes. As the last step of a release that landed (a skipped older merge prunes nothing, and Zero's image is skipped when a rollback could not point the Zero VM), inside the release's turn, the release job runs `scripts/prune_hosted_images.py --delete`, which keeps each hosted image's two newest `sha-` builds and deletes every older version, by exact package name (2026-11-10). It also keeps the release's own build and every build whose commit descends from the release's (`git merge-base --is-ancestor`), because a queued release reuses its merge's push, and a release that rebuilt an older commit's image gives that build a newer creation time: on 2026-11-14 the 05:46 prune deleted `sha-71061008`, and its release failed at the Zero step with `not found`. A reused image carries each release's `sha-` tag. The cleanup also holds the current and previous successful release payloads' exact digests and their child manifests. If the previous successful payload is unreadable, the release skips cleanup. The prune reads those tags from the paged `gcloud artifacts docker tags list`, since `images list --include-tags` names at most 100 tags a version and one such build would have collected 154 in the 30 days to 2026-11-16. The descent hold forks one `git merge-base` per tag, which took 6.5 ms on 2026-11-16, so those 154 tags add 1-2 s to a pass. A tag whose commit the checkout cannot place is judged by age alone; a checkout that cannot place the release itself, or a shallow one, prunes nothing, and the step warns; a dry pass (no `--delete`) reports such an image as not pruned and goes on to the next. A delete counts as refused only when its version is still listed afterwards, since beast's login may start a delete it cannot read back. After the prune, Deploy resolves the Error Reporting group a merged fix names: it reads the pull request's `Error-Group:` marker, impersonates `alert-triage-resolver`, changes only `resolutionStatus`, and turns every failure into a warning. When the deployer cannot mint the resolver token, it marks the pending checkpoint retry and copies it to the fresh object too, so the next deploy retries those groups instead of resolving them unresolved |
+| Deploy | after Migrate database, or dispatched with `-f release=<sha>` | on `beast`, names the images by digest (reusing the merge's build), releases Zero first and waits for the Zero VM's report (a rollback releases Zero after the main VM), writes the release to the bucket, points the `ge-plugin-run` job at its image, moves beast's orchestrator and checks it stays up for 30 s, records a GitHub Deployment. Its separate `gateway` job, which does not run on a rollback, applies the LiteLLM gateway's and runtime facade's Cloud Run services and the secret versions they mount when `infra/litellm/` changed since the last successful `gateway-release` Deployment (2026-11-30; the facade since 2026-12-01), then turns red on what a fresh plan of that root still shows. Its `terraform` job, which also skips rollbacks and pauses with `DEPLOY_PAUSED`, applies every root `infra/terraform-roots.toml` gives it, `infra/control-plane/dev` and then `infra/gcpbatch`, after `terraform_roots.py check-plan` finds no secret version its saved plan loses, and turns red on what a fresh plan still shows ("After a merge that changes the VM's config"); the release job starts only after it ends, whatever its result, since the release reads main VM metadata such as `ge-zero-instance` that the apply writes. As the last step of a release that landed (a skipped older merge prunes nothing, and Zero's image is skipped when a rollback could not point the Zero VM), inside the release's turn, the release job runs `scripts/prune_hosted_images.py --delete`, which keeps each hosted image's two newest `sha-` builds and deletes every older version, by exact package name (2026-11-10). It also keeps the release's own build and every build whose commit descends from the release's (`git merge-base --is-ancestor`), because a queued release reuses its merge's push, and a release that rebuilt an older commit's image gives that build a newer creation time: on 2026-11-14 the 05:46 prune deleted `sha-71061008`, and its release failed at the Zero step with `not found`. A reused image carries each release's `sha-` tag. The cleanup also holds the current and previous successful release payloads' exact digests and their child manifests. If the previous successful payload is unreadable, the release skips cleanup. The prune reads those tags from the paged `gcloud artifacts docker tags list`, since `images list --include-tags` names at most 100 tags a version and one such build would have collected 154 in the 30 days to 2026-11-16. The descent hold forks one `git merge-base` per tag, which took 6.5 ms on 2026-11-16, so those 154 tags add 1-2 s to a pass. A tag whose commit the checkout cannot place is judged by age alone; a checkout that cannot place the release itself, or a shallow one, prunes nothing, and the step warns; a dry pass (no `--delete`) reports such an image as not pruned and goes on to the next. A delete counts as refused only when its version is still listed afterwards, since beast's login may start a delete it cannot read back. After the prune, Deploy resolves the Error Reporting group a merged fix names: it reads the pull request's `Error-Group:` marker, impersonates `alert-triage-resolver`, changes only `resolutionStatus`, and turns every failure into a warning. When the deployer cannot mint the resolver token, it marks the pending checkpoint retry and copies it to the fresh object too, so the next deploy retries those groups instead of resolving them unresolved |
 
 The surviving release moves production's code and schema together. Migrate runs before Deploy,
 because the worker's schema gate needs the exact Alembic head. CI → Build images →

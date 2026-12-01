@@ -11,8 +11,6 @@ from typing import Any
 SECRET_VERSION = "google_secret_manager_secret_version"
 #: Terraform replaces a version whose data changed; a new file is a create.
 VERSION_ACTIONS = (["create"], ["delete", "create"], ["create", "delete"])
-#: The policy a replaced version must hold in state, so a replace never destroys it.
-KEPT = "ABANDON"
 #: What a plan shows for a resource it leaves alone or a data source it reads.
 UNCHANGED = (["no-op"], ["read"])
 #: Fields only Terraform's state holds: changing one calls no API.
@@ -49,20 +47,6 @@ def _state_only(change: dict[str, Any]) -> bool:
     return any(before.get(field) != after.get(field) for field in STATE_ONLY)
 
 
-def _abandons(change: dict[str, Any]) -> bool:
-    """Whether the change leaves the version on ABANDON, never lowering it to a
-    policy that would destroy or disable the version on a later replace."""
-    return (change["change"].get("after") or {}).get("deletion_policy") == KEPT
-
-
-def _kept(change: dict[str, Any]) -> bool:
-    """Whether a replace leaves the old version alone: Terraform destroys with the
-    policy in state, so a version still on DELETE would strand its revision."""
-    if "delete" not in change["change"]["actions"]:
-        return True
-    return (change["change"]["before"] or {}).get("deletion_policy") == KEPT
-
-
 def judge(plan: dict[str, Any], services: list[str]) -> tuple[bool, list[str]]:
     """Whether the plan changes anything, and each change outside the files and
     revisions this step owns; an empty refusal list admits the plan."""
@@ -84,14 +68,12 @@ def judge(plan: dict[str, Any], services: list[str]) -> tuple[bool, list[str]]:
         # PR is the review for a revision change, as it is for an image release.
         if change["address"] in services and actions == ["update"]:
             continue
+        # terraform_roots.py check-plan, run on this plan first, already refused any
+        # version it destroys or leaves on a policy other than ABANDON.
         if change["type"] == SECRET_VERSION and (
-            (
-                _secret_id(change) in mounted
-                and actions in VERSION_ACTIONS
-                and _kept(change)
-            )
+            (_secret_id(change) in mounted and actions in VERSION_ACTIONS)
             # Any version: -target also pulls in the env-var secrets in depends_on.
-            or (actions == ["update"] and _state_only(change) and _abandons(change))
+            or (actions == ["update"] and _state_only(change))
         ):
             continue
         refused.append(f"{change['address']} ({'/'.join(actions)})")
