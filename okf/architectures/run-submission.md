@@ -4429,8 +4429,8 @@ The withholding ends with the ask. Until 2026-11-30 the pass also wrote a releas
 (`run_list_floors`, revision `3f1d6b9a2c47`) for each run its rewrite narrowed, which the
 permission endpoint answered so that a trailing Zero replica could not serve the old row. Zero
 stopped reading floors on 2026-11-29 (STA-71), when it began listing a run by the keys stored
-with its row, and the writer (`run_list_floors.py`) went with the endpoint (STA-76); the table
-is left unread and unwritten, on every lane. Readers
+with its row, and the writer (`run_list_floors.py`) went with the endpoint (STA-76); revision
+`c4a8e1f6b2d7` dropped the table on 2026-12-01. Readers
 match a run by `bench:open` since 2026-11-29 (STA-71: `viewer_run_keys` returns the stored list),
 so on a Zero replica an unpublish closes a run to other accounts when its pass rewrites the row
 and that row arrives, and until then the replica lists the row stored before the unpublish

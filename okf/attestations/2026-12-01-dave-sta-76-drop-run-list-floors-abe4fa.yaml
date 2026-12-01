@@ -1,0 +1,50 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-76-drop-run-list-floors"
+  at: "2026-12-01T16:04:25.228231Z"
+  kind: reread
+  status: pass
+  method: "Re-read the floors paragraph of each note (run-submission \u00a7 Stored run rows, the withholding paragraph; zero-display-sync, the Release floors paragraph) against services/api/migrations/versions/20261201_drop_run_list_floors.py, services/api/src/ge_api/db/tables/run_list_rows.py and git grep of 393cea5f17^ for the pass's floor writer. The rest of both notes was not re-read; production was not read."
+  details: "Revision c4a8e1f6b2d7 drops the run_list_floors table and the RunListFloor model goes with it; both notes now say the table is dropped instead of left in place, and zero-display-sync says a release from before STA-76 cannot run against the database any more."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-76-drop-run-list-floors"
+  at: "2026-12-01T16:04:25.228231Z"
+  kind: reread
+  status: pass
+  method: "Re-read the floors paragraph of each note (run-submission \u00a7 Stored run rows, the withholding paragraph; zero-display-sync, the Release floors paragraph) against services/api/migrations/versions/20261201_drop_run_list_floors.py, services/api/src/ge_api/db/tables/run_list_rows.py and git grep of 393cea5f17^ for the pass's floor writer. The rest of both notes was not re-read; production was not read."
+  details: "Revision c4a8e1f6b2d7 drops the run_list_floors table and the RunListFloor model goes with it; both notes now say the table is dropped instead of left in place, and zero-display-sync says a release from before STA-76 cannot run against the database any more."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/dave/sta-76-drop-run-list-floors"
+  at: "2026-12-01T16:05:24.717662Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md and zero-display-sync.md changed. Searched each of the six notes for run_list_floors, RunListFloor and 'release floor' (rg -i): no match in any. None of the six was read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/dave/sta-76-drop-run-list-floors"
+  at: "2026-12-01T16:05:24.717662Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md and zero-display-sync.md changed. Searched each of the six notes for run_list_floors, RunListFloor and 'release floor' (rg -i): no match in any. None of the six was read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/dave/sta-76-drop-run-list-floors"
+  at: "2026-12-01T16:05:24.717662Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md and zero-display-sync.md changed. Searched each of the six notes for run_list_floors, RunListFloor and 'release floor' (rg -i): no match in any. None of the six was read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/dave/sta-76-drop-run-list-floors"
+  at: "2026-12-01T16:05:24.717662Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md and zero-display-sync.md changed. Searched each of the six notes for run_list_floors, RunListFloor and 'release floor' (rg -i): no match in any. None of the six was read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/dave/sta-76-drop-run-list-floors"
+  at: "2026-12-01T16:05:24.717662Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md and zero-display-sync.md changed. Searched each of the six notes for run_list_floors, RunListFloor and 'release floor' (rg -i): no match in any. None of the six was read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/dave/sta-76-drop-run-list-floors"
+  at: "2026-12-01T16:05:24.717662Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md and zero-display-sync.md changed. Searched each of the six notes for run_list_floors, RunListFloor and 'release floor' (rg -i): no match in any. None of the six was read."
