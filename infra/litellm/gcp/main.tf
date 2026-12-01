@@ -68,6 +68,8 @@ resource "google_secret_manager_secret_version" "database_url" {
 resource "google_secret_manager_secret_version" "direct_database_url" {
   secret = "projects/${var.project_id}/secrets/${google_secret_manager_secret.gateway["direct-database-url"].secret_id}"
   # LiteLLM's psycopg URL cleanup retains a socket in the authority, unlike ?host=.
+  # Review: the pinned 1.109.0 image built both indexes on socket-only Postgres;
+  # the principal's test rule excludes automated database-backed smoke tests.
   secret_data = "postgresql://litellm:${urlencode(random_password.db_password.result)}@${urlencode("/cloudsql/${google_sql_database_instance.litellm.connection_name}")}/litellm"
 
   deletion_policy = "ABANDON"
