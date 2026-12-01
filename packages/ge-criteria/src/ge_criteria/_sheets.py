@@ -20,6 +20,7 @@ import contextlib
 import contextvars
 import csv
 import errno
+import hashlib
 import io
 import os
 import re
@@ -342,7 +343,7 @@ def _pick_sheet(workbook: Any, sheet: str | None, filename: str):
 class _XlsCacheState:
     """Lock-free run cache state allocating a temp folder on first ``.xls`` miss."""
 
-    entries: dict[tuple[int, int, int, int, int], Path] = field(default_factory=dict)
+    entries: dict[tuple[Any, ...], Path] = field(default_factory=dict)
     meta: dict[str, Path] = field(default_factory=dict)
     stacks: list[contextlib.ExitStack] = field(default_factory=list)
 
@@ -383,39 +384,89 @@ def _lazy_cache_dir(state: _XlsCacheState) -> Path:
     return chosen
 
 
+@contextlib.contextmanager
+def _translate_companion_refusals(companion_name: str) -> Iterator[None]:
+    """Translate companion symlink/type errors into ``RefusedArtifact``."""
+    try:
+        yield
+    except NotRegularFileError as exc:
+        raise RefusedArtifact(
+            f"agent artifact {companion_name!r} refused: {exc}"
+        ) from exc
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise RefusedArtifact(
+                f"agent artifact {companion_name!r} refused: "
+                "symbolic links are not allowed"
+            ) from exc
+        raise
+
+
+def _open_companion_dir(
+    stack: contextlib.ExitStack, workspace: Path, xls_path: Path
+) -> tuple[Path, int, Path] | None:
+    """Open pinned ``<stem>_files`` under *workspace*, or return ``None`` if absent."""
+    companion_dir = xls_path.with_name(f"{xls_path.stem}_files")
+    with _translate_companion_refusals(companion_dir.name):
+        resolved_root, root_fd = stack.enter_context(open_root_dir(workspace))
+        try:
+            comp_fd, comp_resolved = stack.enter_context(
+                open_directory(
+                    companion_dir,
+                    root=workspace,
+                    root_fd=root_fd,
+                    resolved_root=resolved_root,
+                )
+            )
+        except FileNotFoundError:
+            return None
+        return companion_dir, comp_fd, comp_resolved
+
+
+def _xls_cache_key(artifact: OpenedArtifact, workspace: Path | None) -> tuple[Any, ...]:
+    """Build a cache key covering workbook stats, path, and companion stats."""
+    companion_stats: tuple[tuple[Any, ...], ...] = ()
+    if workspace is not None:
+        with contextlib.ExitStack() as stack:
+            opened = _open_companion_dir(stack, workspace, artifact.path)
+            if opened is not None:
+                _, comp_fd, _ = opened
+                entries: list[tuple[Any, ...]] = []
+                for name in sorted(os.listdir(comp_fd)):
+                    try:
+                        st = os.stat(name, dir_fd=comp_fd, follow_symlinks=False)
+                        entries.append(
+                            (
+                                name,
+                                st.st_mode,
+                                st.st_dev,
+                                st.st_ino,
+                                st.st_size,
+                                st.st_mtime_ns,
+                                st.st_ctime_ns,
+                            )
+                        )
+                    except FileNotFoundError:
+                        entries.append((name, None))
+                companion_stats = tuple(entries)
+    return (artifact.stat_key(), str(artifact.path), companion_stats)
+
+
 def _stage_xls_companions(workspace: Path, xls_path: Path, temp_dir: Path) -> None:
     """Copy one-level verified ``<stem>_files`` regular entries into *temp_dir*."""
-    companion_dir = xls_path.with_name(f"{xls_path.stem}_files")
-    try:
-        with (
-            open_root_dir(workspace) as (resolved_root, root_fd),
-            open_directory(
-                companion_dir,
-                root=workspace,
-                root_fd=root_fd,
-                resolved_root=resolved_root,
-            ) as (comp_fd, comp_resolved),
-        ):
-            staged_dir = temp_dir / companion_dir.name
-            staged_dir.mkdir(mode=0o700)
+    with contextlib.ExitStack() as stack:
+        opened = _open_companion_dir(stack, workspace, xls_path)
+        if opened is None:
+            return
+        companion_dir, comp_fd, comp_resolved = opened
+        staged_dir = temp_dir / companion_dir.name
+        staged_dir.mkdir(mode=0o700)
+        with _translate_companion_refusals(companion_dir.name):
             for name in sorted(os.listdir(comp_fd)):
                 with open_regular_at(comp_fd, name, comp_resolved) as handle:
                     OpenedArtifact(companion_dir / name, handle).temp_copy(
                         staged_dir, filename=name
                     )
-    except FileNotFoundError:
-        return
-    except NotRegularFileError as exc:
-        raise RefusedArtifact(
-            f"agent artifact {companion_dir.name!r} refused: {exc}"
-        ) from exc
-    except OSError as exc:
-        if exc.errno == errno.ELOOP:
-            raise RefusedArtifact(
-                f"agent artifact {companion_dir.name!r} refused: "
-                "symbolic links are not allowed"
-            ) from exc
-        raise
 
 
 def _convert_xls_to(
@@ -454,15 +505,18 @@ def _xlsx_stream(
                 yield handle
         return
 
-    cache_key = artifact.stat_key()
+    cache_key = _xls_cache_key(artifact, workspace)
     cached = state.entries.get(cache_key)
     if cached is not None:
+        cached_handle: BinaryIO | None = None
         try:
-            with cached.open("rb") as handle:
-                yield handle
-            return
+            cached_handle = cached.open("rb")
         except FileNotFoundError:
-            pass
+            cached_handle = None
+        if cached_handle is not None:
+            with cached_handle:
+                yield cached_handle
+            return
 
     cache_dir = _lazy_cache_dir(state)
     work_dir = Path(tempfile.mkdtemp(dir=cache_dir, prefix="work-"))
@@ -470,11 +524,11 @@ def _xlsx_stream(
         staged = _convert_xls_to(
             artifact, work_dir, work_dir / "converted.xlsx", workspace=workspace
         )
-        if artifact.stat_key() == cache_key:
-            slot = cache_dir / (
-                f"{cache_key[0]}-{cache_key[1]}-{cache_key[2]}-"
-                f"{cache_key[3]}-{cache_key[4]}.xlsx"
-            )
+        if _xls_cache_key(artifact, workspace) == cache_key:
+            slot_digest = hashlib.sha256(repr(cache_key).encode("utf-8")).hexdigest()[
+                :24
+            ]
+            slot = cache_dir / f"{slot_digest}.xlsx"
             os.replace(staged, slot)
             state.entries[cache_key] = slot
             target = slot

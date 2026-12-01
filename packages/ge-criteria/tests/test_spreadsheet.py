@@ -416,3 +416,110 @@ def test_csv_cp1252_fallback_rewinds_stream_between_decode_attempts(
     monkeypatch.setattr(_sheets.OpenedArtifact, "stream", spy_stream)
     assert rk.sheet_cell_matches("legacy.csv", "A2", expected="“smart”")(ws) is True
     assert start_offsets == [0, 0, 0]
+
+
+def test_xlsx_stream_propagates_caller_file_not_found_on_cache_hit(tmp_path):
+    """Caller FileNotFoundError inside cached _xlsx_stream must propagate directly."""
+    from ge_criteria import _sheets
+    from ge_criteria._evidence import open_regular
+
+    ws = tmp_path / "workspace"
+    ws.mkdir()
+    (ws / "book.xls").write_text(
+        "<table><tr><td>ok</td></tr></table>", encoding="utf-8"
+    )
+
+    with (
+        _sheets.xls_conversion_cache(),
+        open_regular(ws / "book.xls", root=ws) as handle,
+    ):
+        artifact = _sheets.OpenedArtifact(ws / "book.xls", handle)
+        with _sheets._xlsx_stream(artifact, ws) as first_stream:
+            assert first_stream.read(2) == b"PK"
+        with (
+            pytest.raises(FileNotFoundError, match="caller missing path"),
+            _sheets._xlsx_stream(artifact, ws),
+        ):
+            raise FileNotFoundError("caller missing path")
+
+
+def test_xls_cache_tracks_companion_changes_and_hardlinked_stems(tmp_path):
+    """Cache invalidates on companion edits and isolates hard-linked stems."""
+    import os
+
+    from ge_criteria import _sheets
+    from ge_criteria._sheets import RefusedArtifact, load_grid
+
+    ws = tmp_path / "workspace"
+    outside = tmp_path / "outside"
+    ws.mkdir()
+    outside.mkdir()
+    (outside / "secret.htm").write_text("<table><tr><td>bad</td></tr></table>")
+
+    a_xls = ws / "a.xls"
+    a_xls.write_text(
+        '<html><frameset><frame src="a_files/tabstrip.htm" name="frTabs">'
+        "</frameset><table></table></html>",
+        encoding="utf-8",
+    )
+    a_comp = ws / "a_files"
+    a_comp.mkdir()
+    (a_comp / "tabstrip.htm").write_text(
+        '<table><tr><td><a href="sheet001.htm">Details</a></td></tr></table>',
+        encoding="utf-8",
+    )
+    (a_comp / "sheet001.htm").write_text(
+        "<table><tr><td>v1</td></tr></table>", encoding="utf-8"
+    )
+
+    b_xls = ws / "b.xls"
+    os.link(a_xls, b_xls)
+    b_comp = ws / "b_files"
+    b_comp.mkdir()
+    (b_comp / "tabstrip.htm").write_text(
+        '<table><tr><td><a href="sheet001.htm">Details</a></td></tr></table>',
+        encoding="utf-8",
+    )
+    (b_comp / "sheet001.htm").symlink_to(outside / "secret.htm")
+
+    with _sheets.xls_conversion_cache():
+        assert rk.sheet_cell_matches("a.xls", "A1", expected="v1", sheet="Details")(ws)
+        # Hard-linked b.xls must not reuse a.xls cache entry across distinct stems.
+        with pytest.raises(RefusedArtifact):
+            load_grid(ws, "b.xls", sheet="Details")
+        # Mutating a_files/sheet001.htm must miss stale cache and reflect v2.
+        (a_comp / "sheet001.htm").write_text(
+            "<table><tr><td>v2</td></tr></table>", encoding="utf-8"
+        )
+        assert rk.sheet_cell_matches("a.xls", "A1", expected="v2", sheet="Details")(ws)
+
+
+def test_stage_xls_companions_raises_when_companion_vanishes_mid_copy(
+    tmp_path, monkeypatch
+):
+    """Concurrent removal of a companion file raises rather than partial staging."""
+    from ge_criteria import _sheets
+
+    ws = tmp_path / "workspace"
+    temp_dir = tmp_path / "temp"
+    ws.mkdir()
+    temp_dir.mkdir()
+    xls = ws / "report.xls"
+    xls.write_text("<table></table>", encoding="utf-8")
+    comp = ws / "report_files"
+    comp.mkdir()
+    (comp / "sheet001.htm").write_text("<table><tr><td>1</td></tr></table>")
+    vanishing = comp / "sheet002.htm"
+    vanishing.write_text("<table><tr><td>2</td></tr></table>")
+
+    real_open_regular_at = _sheets.open_regular_at
+
+    def unlink_second_before_open(dir_fd, name, dir_resolved):
+        """Remove sheet002.htm right before opening it to expose broad catches."""
+        if name == "sheet002.htm" and vanishing.exists():
+            vanishing.unlink()
+        return real_open_regular_at(dir_fd, name, dir_resolved)
+
+    monkeypatch.setattr(_sheets, "open_regular_at", unlink_second_before_open)
+    with pytest.raises(FileNotFoundError):
+        _sheets._stage_xls_companions(ws, xls, temp_dir)
