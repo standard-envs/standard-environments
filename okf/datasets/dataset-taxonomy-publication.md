@@ -960,7 +960,12 @@ and page slicing. Keyword searches first select the current publications that
 match the filters, then evaluate eligibility only for jobs that can count toward
 their pinned task members. A run can count under each distinct pinned member it
 matches. Duplicate memberships of one task do not multiply its run count.
-The list and detail share the same eligibility predicate; ordering digests and
+Unfiltered lists use the stored graded flag and run access keys from a current
+run projection. They still check evidence access and live sharing.
+Missing rows, older rows and jobs awaiting a rebuild use live eligibility. During
+a projection shape rebuild, or when only task facets are selected, the list uses
+live ranking for all jobs.
+The list and detail apply the same eligibility policy. Ordering digests and
 filtered totals retain their existing meaning.
 
 The browser reads completed rounds from `GET /datasets/{id}/leaderboard/snapshot`,
