@@ -22,7 +22,7 @@ depends_on: []
 
 # LiteLLM 1.97.0 Runtime Route Inventory
 
-The OpenAPI document from the then-deployed, digest-pinned LiteLLM 1.97.0 image (the gateway is pinned to 1.100.4 since 2026-10-12) has
+The OpenAPI document from the then-deployed, digest-pinned LiteLLM 1.97.0 image (the gateway is now pinned to 1.109.0) has
 521 paths. Thirteen are health-prefixed and 150 begin with known management
 families such as key, model, user, team, budget, spend, configuration,
 credential, organization, files, batches, fine-tuning, vector-store, guardrail,
@@ -49,13 +49,14 @@ They are not required by the supported harness contract and could create a
 cross-job object-discovery surface when several routes share one upstream
 provider account.
 
-A named route (2026-11-09) is `/k/<saved key name>` before any `POST` route in this table. The facade
+A named route (2026-11-09) is `/k/<saved key name>` before a route in this table. The facade
 checks the rest of the path against the same allowlist, and it needs an SE key. See "One SE key
 reaches every saved API key" in `okf/architectures/platform-gateway.md`.
 
 ## Private contract
 
-Everything else is private, including health, docs/OpenAPI/UI, model
+The facade answers its own `/healthz` liveness check. Other routes are private, including
+upstream health, docs/OpenAPI/UI, model
 registration and inspection, key mint/revoke, users, teams, organizations,
 budgets, global spend, usage logs, provider credentials, files, batches,
 fine-tuning, vector stores, guardrails, and MCP administration. The facade

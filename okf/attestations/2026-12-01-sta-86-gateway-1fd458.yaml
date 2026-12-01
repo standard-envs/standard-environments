@@ -1,0 +1,7 @@
+- note: "okf/research/litellm-runtime-route-inventory.md"
+  by: "codex/sta-86-gateway"
+  at: "2026-12-01T06:08:25.145510Z"
+  kind: reread
+  status: pass
+  method: "Read the public and private route claims against gateway main.py route allowlist, proxy and healthz, and security.tftest.hcl; checked encoded delimiter and SDK slash tests. Historical LiteLLM 1.97 OpenAPI counts were not rechecked."
+  details: "Records the encoded delimiter refusal and clarifies healthz and named GET routes."
