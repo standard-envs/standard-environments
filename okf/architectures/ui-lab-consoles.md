@@ -251,8 +251,9 @@ The Runs section reads each run's outcome from `reward` on `GET /trials?task_id=
 (before 2026-10-22 it read a `rewards` field that list never sends, so every run
 showed a dash). Since 2026-11-30 (STA-114) it asks with `all_versions=true`, so the list is one
 history across every version of the task, newest `startedAt` first with unstarted runs last.
-Each row carries a `v<N>` chip from `task_version`, and the section's count, mean duration and
-total cost cover every version. A run on a version the viewer cannot read stays hidden, as does a task id the
+Each row carries a `v<N>` chip from `task_version`. The read is still one page of 50 (`limit=50&offset=0`),
+so a family past 50 runs shows its newest 50, and the section's count, mean duration and total cost cover
+those rows. A run on a version the viewer cannot read stays hidden, as does a task id the
 viewer cannot see. The paged `fetchTaskRuns` overload that the sharing flow uses stays on the
 exact version, because a share names runs of one task row. Bundled corpus trials join by the
 task ids and digests of the rows the same response returns. A run the platform failed before grading (`attempt_outcome: failed`)
