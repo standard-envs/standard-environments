@@ -618,6 +618,9 @@ function RunFailure({
       stage={run.failureStage}
       reason={run.failureReason}
       message={run.lastError}
+      /* Review note: explicit null means unresolved or hidden; Zero omits
+         run_list_parts.body for all derived fields including trial_ids
+         (run_list_rows.py), so soleTrialId was already null on mixed runs. */
       trialId={
         run.failureTrialId === undefined
           ? soleTrialId(run.trialIds)

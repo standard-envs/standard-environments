@@ -240,31 +240,103 @@ def test_run_list_projector_shape_and_asks_cover_failure_trial_backfill() -> Non
     ]
 
 
-def test_failure_evidence_columns_preserve_whitespace_heavy_multi_trial_match() -> None:
-    """SQL projection avoids truncation so whitespace-heavy multi-trial errors match."""
+def test_failure_evidence_columns_normalize_and_bound_to_max_message_chars() -> None:
+    """SQL projection collapses whitespace and bounds slices to MAX_MESSAGE_CHARS."""
+    import re
+
     import sqlalchemy as sa
     from sqlalchemy.dialects import postgresql
 
-    stmt = sa.select(*runs.failure_evidence_columns())
-    compiled = str(stmt.compile(dialect=postgresql.dialect()))
-    assert "left(" not in compiled
-    assert "right(" not in compiled
+    from ge_core.harbor.attempt_outcome import MAX_MESSAGE_CHARS
 
-    whitespace_heavy = "start failure" + (" \n\t" * 2_000) + "tail stderr"
-    full_detail = exception_detail(
-        "VerifierError", {"exception_message": whitespace_heavy}
+    stmt = sa.select(*runs.failure_evidence_columns())
+    compiled = str(
+        stmt.compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
     )
+    expected_attempt = (
+        "left((trials.harbor_payload['_ge_attempt_failure']) ->> 'message', "
+        f"{MAX_MESSAGE_CHARS + 1})"
+    )
+    assert expected_attempt in compiled
+    assert "regexp_replace(" in compiled
+    assert "char_length(" in compiled
+    assert f"> {MAX_MESSAGE_CHARS}" in compiled
+    assert f", {MAX_MESSAGE_CHARS})" in compiled
+
+    def _sql_project(raw: str) -> str:
+        """Mirror `_bounded_exception_message_sql` in Python."""
+        norm = re.sub(r"\s+", " ", raw.strip())
+        if len(norm) > MAX_MESSAGE_CHARS:
+            return norm[:MAX_MESSAGE_CHARS] + " " + norm[-MAX_MESSAGE_CHARS:]
+        return norm
+
     other_trial = uuid4()
     failed_trial = uuid4()
-    assert (
-        matching_failure_trial(
-            [
-                FailureTrialEvidence(other_trial, None, None, None),
-                FailureTrialEvidence(
-                    failed_trial, None, "VerifierError", whitespace_heavy
-                ),
-            ],
-            full_detail,
+    for raw in (
+        "start failure" + (" \n\t" * 2_000) + "tail stderr",
+        "start failure " + ("x" * 10_000) + " tail stderr",
+    ):
+        projected = _sql_project(raw)
+        assert len(projected) <= 2 * MAX_MESSAGE_CHARS + 1
+        full_detail = exception_detail("VerifierError", {"exception_message": raw})
+        assert (
+            matching_failure_trial(
+                [
+                    FailureTrialEvidence(other_trial, None, None, None),
+                    FailureTrialEvidence(
+                        failed_trial, None, "VerifierError", projected
+                    ),
+                ],
+                full_detail,
+            )
+            == failed_trial
         )
-        == failed_trial
+
+
+async def test_trial_evidence_by_job_skips_failure_columns_for_non_failed_runs(
+    monkeypatch,
+) -> None:
+    """Non-failed pages omit JSONB exception extraction; mixed pages gate it in SQL."""
+    from sqlalchemy.dialects import postgresql
+
+    executed: list[tuple[str, tuple[object, ...]]] = []
+
+    class _EmptyResult:
+        """Minimal SQLAlchemy result supporting both `.all()` and iteration."""
+
+        def all(self) -> list[object]:
+            """Return no rows."""
+            return []
+
+        def __iter__(self):
+            """Yield no rows."""
+            return iter(())
+
+    async def _capture(stmt):
+        """Compile *stmt* for Postgres and yield an empty result set."""
+        compiled = stmt.compile(dialect=postgresql.dialect())
+        executed.append((str(compiled), tuple(compiled.params.values())))
+        return _EmptyResult()
+
+    monkeypatch.setattr(runs, "retained_trial_cost_totals", AsyncMock(return_value={}))
+    session = SimpleNamespace(execute=AsyncMock(side_effect=_capture))
+    ok_job = uuid4()
+    failed_job = uuid4()
+
+    await runs._trial_evidence_by_job(session, [ok_job], failed_job_ids=frozenset())
+    sql_ok, params_ok = executed[0]
+    assert "regexp_replace" not in sql_ok
+    assert "exception_info" not in params_ok
+    assert "_ge_attempt_failure" not in params_ok
+
+    executed.clear()
+    await runs._trial_evidence_by_job(
+        session, [ok_job, failed_job], failed_job_ids=frozenset({failed_job})
     )
+    sql_mixed, params_mixed = executed[0]
+    assert "CASE WHEN" in sql_mixed
+    assert "regexp_replace" in sql_mixed
+    assert "exception_info" in params_mixed
+    assert "_ge_attempt_failure" in params_mixed

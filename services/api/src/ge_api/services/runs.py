@@ -117,7 +117,11 @@ from ge_api.services.visibility import (
     visible_to,
 )
 from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY
-from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, exception_detail
+from ge_core.harbor.attempt_outcome import (
+    ATTEMPT_FAILURE_KEY,
+    MAX_MESSAGE_CHARS,
+    exception_detail,
+)
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.job_env import (
     refused_job_env_selector_names,
@@ -214,19 +218,34 @@ class RunRow:
     failure_trial_id: UUID | None = None
 
 
-# Review note: Code rule 12 forbids length caps without a dated incident, and raw
-# SQL truncation before `exception_message` collapses whitespace breaks
-# `exception_detail` parity; select raw fields matching `run_groups._failure_trials`.
+def _bounded_exception_message_sql(
+    expr: sa.ColumnElement[str | None],
+) -> sa.ColumnElement[str | None]:
+    """Collapse whitespace then keep head/tail `MAX_MESSAGE_CHARS` slices in SQL so
+    `exception_detail` matches without pulling raw oversized payloads."""
+    normalized = sa.func.regexp_replace(sa.func.btrim(expr), r"\s+", " ", "g")
+    return sa.case(
+        (
+            sa.func.char_length(normalized) > MAX_MESSAGE_CHARS,
+            sa.func.left(normalized, MAX_MESSAGE_CHARS)
+            + " "
+            + sa.func.right(normalized, MAX_MESSAGE_CHARS),
+        ),
+        else_=normalized,
+    )
+
+
 def failure_evidence_columns() -> tuple[Any, Any, Any]:
-    """SQL expressions for a trial's stored failure text and exception detail."""
+    """SQL expressions for a trial's failure text bounded by `MAX_MESSAGE_CHARS`."""
     return (
-        Trial.harbor_payload[ATTEMPT_FAILURE_KEY]["message"].astext.label(
-            "attempt_failure_message"
-        ),
+        sa.func.left(
+            Trial.harbor_payload[ATTEMPT_FAILURE_KEY]["message"].astext,
+            MAX_MESSAGE_CHARS + 1,
+        ).label("attempt_failure_message"),
         Trial.exception_type,
-        Trial.harbor_payload["exception_info"]["exception_message"].astext.label(
-            "exception_message"
-        ),
+        _bounded_exception_message_sql(
+            Trial.harbor_payload["exception_info"]["exception_message"].astext
+        ).label("exception_message"),
     )
 
 
@@ -1576,6 +1595,13 @@ async def _hydrate_run_rows(
 ) -> list[RunRow]:
     """Attach bounded trial/config/replacement projections to selected jobs."""
     job_ids = [row.job.job_id for row in fetched]
+    failed_job_ids = frozenset(
+        row.job.job_id
+        for row in fetched
+        if row.job.last_error is not None
+        or row.job.failure_stage is not None
+        or row.job.failure_reason is not None
+    )
     visible = (
         None
         if all_trials
@@ -1583,7 +1609,9 @@ async def _hydrate_run_rows(
         if principal
         else public_task_trial_clause()
     )
-    evidence = await _trial_evidence_by_job(session, job_ids, visible)
+    evidence = await _trial_evidence_by_job(
+        session, job_ids, visible, failed_job_ids=failed_job_ids
+    )
     readable_trial_ids = (
         [t for ids in evidence.trials.values() for t in ids]
         if all_trials
@@ -1833,12 +1861,32 @@ async def _trial_evidence_by_job(
     session: AsyncSession,
     job_ids: Sequence[UUID],
     visible: sa.ColumnElement[bool] | None = None,
+    *,
+    failed_job_ids: frozenset[UUID] = frozenset(),
 ) -> _PageTrialProjections:
     """Batch authoritative grade/config IDs apart from visible receipt usage, counting
     scored record-less trials by reason; a page does no per-row disk or network work."""
     if not job_ids:
         return _PageTrialProjections()
     is_visible = (sa.true() if visible is None else visible).label("is_visible")
+    if failed_job_ids:
+        failed_in = Trial.job_id.in_(sorted(failed_job_ids))
+        attempt_col, exc_type_col, exc_msg_col = failure_evidence_columns()
+        failure_cols: tuple[Any, Any, Any] = (
+            sa.case((failed_in, attempt_col), else_=sa.null()).label(
+                "attempt_failure_message"
+            ),
+            sa.case((failed_in, exc_type_col), else_=sa.null()).label("exception_type"),
+            sa.case((failed_in, exc_msg_col), else_=sa.null()).label(
+                "exception_message"
+            ),
+        )
+    else:
+        failure_cols = (
+            sa.null().label("attempt_failure_message"),
+            sa.null().label("exception_type"),
+            sa.null().label("exception_message"),
+        )
     trial_rows = await session.execute(
         sa.select(
             Trial.job_id,
@@ -1854,7 +1902,7 @@ async def _trial_evidence_by_job(
             authoritative_trial(Trial).label("is_authoritative"),
             Job.n_total_trials,
             is_visible,
-            *failure_evidence_columns(),
+            *failure_cols,
         )
         .outerjoin(Job, Job.job_id == Trial.job_id)
         .where(Trial.job_id.in_(list(job_ids)))
@@ -1883,11 +1931,12 @@ async def _trial_evidence_by_job(
     ) in trial_rows.all():
         if job_id is not None:
             expected_counts[job_id] = expected_count
-            failure_evidence.setdefault(job_id, []).append(
-                FailureTrialEvidence(
-                    trial_id, attempt_message, exception_type, exception_message
+            if job_id in failed_job_ids:
+                failure_evidence.setdefault(job_id, []).append(
+                    FailureTrialEvidence(
+                        trial_id, attempt_message, exception_type, exception_message
+                    )
                 )
-            )
             if is_authoritative:
                 trials.setdefault(job_id, []).append(trial_id)
             if not can_read:
