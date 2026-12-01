@@ -10,10 +10,10 @@ depends_on = None
 
 def upgrade() -> None:
     """Notify after any statement that writes the parts, so the cards follow."""
-    # Review findings shown invalid: it fires for every part, not only cards, because a
-    # statement trigger cannot see its rows' part, and narrowing it needs a trigger per
-    # event. No test fires it: that needs real database rows, which new tests do not
-    # build (Tests rule 9); mock tests cover the pass the notice wakes.
+    # Review findings shown invalid: it fires for every part because a statement trigger
+    # cannot see its rows' part, and narrowing it needs a trigger per event. The pass it
+    # wakes recounts, reads the cards and PUTs once, and the facet rebuild returns at
+    # once with no marks. No test fires it: that needs real rows (Tests rule 9).
     op.execute(
         """CREATE TRIGGER site_counts_public_benchmark_parts
            AFTER INSERT OR DELETE OR UPDATE OR TRUNCATE ON public_benchmark_parts

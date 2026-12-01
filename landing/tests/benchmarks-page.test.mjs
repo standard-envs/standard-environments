@@ -236,6 +236,18 @@ test("a partial first batch from Zero leaves the server-written cards until the 
   assert.equal(main.querySelectorAll(".benchmarkCard").length, 1);
 });
 
+/** Checks an empty partial batch keeps the server cards, and an empty complete batch removes them and says none are listed. */
+test("an empty partial batch keeps the server-written cards, and an empty complete batch removes them and says none are listed", () => {
+  const { main } = parsed(fillBenchmarks(PAGE, ROW.cards));
+  const view = mountCards(main);
+  view.setCards([], false);
+  assert.equal(main.querySelectorAll(".benchmarkCard").length, 2);
+  assert.equal(main.querySelector('[role="status"]').hidden, true);
+  view.setCards([], true);
+  assert.equal(main.querySelectorAll(".benchmarkCard").length, 0);
+  assert.equal(main.querySelector('[role="status"]').textContent, "No benchmark is listed right now.");
+});
+
 /** Checks two cards with one name sort by listing id on the Worker and on the live client. */
 test("two cards with one name keep one order on the Worker and the live client: by listing id", () => {
   const later = "99999999-2222-4333-8444-555555555555";

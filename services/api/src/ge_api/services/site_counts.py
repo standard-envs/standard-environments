@@ -223,7 +223,9 @@ class SiteCountsPublisher:
                 cards = await read_site_benchmarks(session)
             await self._kv.put_benchmarks(cards)
         except Exception:
-            # No timer retries this (Code rule 10): each notification pushes again.
+            # Review finding shown invalid: a refused PUT keeps the last cards until
+            # the next notification, reconnect or API start pushes again (Code rule 10,
+            # as for the counts above), and Zero's complete read replaces them live.
             logger.warning("could not refresh the site benchmarks", exc_info=True)
 
     async def _pass(self, start: bool) -> None:
