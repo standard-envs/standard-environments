@@ -2451,6 +2451,7 @@ class JobService:
                     session,
                     job,
                     bundle_root=self._services.settings.bundle_root,
+                    task_bundle_root=task_bundle_root,
                     storage=self._services.storage,
                     lane_output_storage=self._lane_output_storage,
                     before_recovery=commit_analysis_claim,
@@ -5771,7 +5772,7 @@ class JobService:
         if job.environment in REMOTE_PHASE_LANES:
             return None
         settings = self._services.settings
-        if not any(
+        if job.kind != TRIAL_ANALYZE_KIND and not any(
             isinstance(entry, dict)
             and isinstance(path := entry.get("path"), str)
             and managed_task_reference_digest(path, settings.bundle_root)

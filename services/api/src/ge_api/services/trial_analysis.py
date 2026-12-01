@@ -707,6 +707,7 @@ async def prepare_trial_analysis(
     job: JobSubmission,
     *,
     bundle_root: Path,
+    task_bundle_root: Path | None = None,
     storage: ObjectStorage | None = None,
     lane_output_storage: LaneOutputStorage | None = None,
     before_recovery: Callable[[], Awaitable[None]] | None = None,
@@ -731,13 +732,14 @@ async def prepare_trial_analysis(
     wrapper = resolve_task_path(
         wrapper_reference(f"analysis-{analysis_job_id}"), bundle_root
     )
+    materialised_root = task_bundle_root or bundle_root
     if analysis.bundle_digest and storage is not None:
         job.harbor_job_config = {
             **job.harbor_job_config,
             "tasks": [{"path": task_reference(analysis.bundle_digest)}],
         }
         if job.environment not in REMOTE_PHASE_LANES:
-            await materialise_bundle(storage, analysis.bundle_digest, bundle_root)
+            await materialise_bundle(storage, analysis.bundle_digest, materialised_root)
         return None if job.environment in REMOTE_PHASE_LANES else wrapper
     trial_id = trial.trial_id
     trial_name = trial.trial_name
@@ -849,7 +851,7 @@ async def prepare_trial_analysis(
                 "tasks": [{"path": task_reference(stored.digest)}],
             }
             if job.environment not in REMOTE_PHASE_LANES:
-                await materialise_bundle(storage, stored.digest, bundle_root)
+                await materialise_bundle(storage, stored.digest, materialised_root)
         await session.flush()
         return None if remote else wrapper
 

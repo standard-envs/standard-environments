@@ -1,6 +1,7 @@
 """The shared worker launch path refuses a job without verifier approval."""
 
 from contextlib import AsyncExitStack, asynccontextmanager
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -8,7 +9,7 @@ from uuid import uuid4
 import pytest
 
 from ge_api.db.tables import DraftRevisionRun, ValidityGateRun
-from ge_api.services import sandbox
+from ge_api.services import sandbox, trial_analysis
 from ge_api.services.jobs import prepare_task_job
 from ge_api.services.sandbox import TaskComposeRunRefused
 from ge_core.adapters.local_runner import LocalHarborRunner
@@ -36,6 +37,7 @@ async def test_local_launch_uses_fresh_archive_bytes(
     (cached / "task.toml").write_text("# stale local copy\n")
     job = SimpleNamespace(
         job_id=uuid4(),
+        kind=worker.HARBOR_RUN_KIND,
         environment=environment,
         harbor_job_config={"tasks": [{"path": ref}]},
     )
@@ -83,6 +85,7 @@ def test_runner_removes_task_inputs_at_terminal_cleanup(tmp_path):
     )
     job = SimpleNamespace(
         job_id=uuid4(),
+        kind=worker.HARBOR_RUN_KIND,
         environment="docker",
         harbor_job_config={"tasks": [{"path": task_reference("sha256:" + "a" * 64)}]},
     )
@@ -91,6 +94,62 @@ def test_runner_removes_task_inputs_at_terminal_cleanup(tmp_path):
     runner = LocalHarborRunner(tmp_path)
     assert runner.discard_secrets(job.job_id).complete
     assert not root.exists()
+
+
+async def test_analysis_retry_materialises_its_saved_archive_for_launch(
+    monkeypatch, tmp_path
+):
+    """The worker can read the saved analysis task at the path Harbor will use."""
+    storage = LocalFileStorage(tmp_path / "store")
+    source = tmp_path / "analysis"
+    source.mkdir()
+    (source / "task.toml").write_text("# saved analysis\n")
+    stored = await storage.put_dir_layered(source)
+    cache = tmp_path / "cache"
+    job = SimpleNamespace(
+        job_id=uuid4(),
+        attempts=2,
+        kind=worker.TRIAL_ANALYZE_KIND,
+        environment="docker",
+        source_agent_job_id=None,
+        retry_of_trial_id=None,
+        harbor_job_config={"tasks": [{"path": task_reference(stored.digest)}]},
+    )
+    service = object.__new__(worker.JobService)
+    service._services = SimpleNamespace(
+        storage=storage,
+        settings=SimpleNamespace(bundle_root=cache, runner_work_dir=tmp_path / "runs"),
+    )
+    for name in ("_stopped_before_launch", "_owner_suspended", "_prepare_pledge_quote"):
+        monkeypatch.setattr(service, name, AsyncMock(return_value=False))
+    monkeypatch.setattr(worker.store, "fail_unstarted_launch", AsyncMock())
+    monkeypatch.setattr(
+        trial_analysis,
+        "_load_job",
+        AsyncMock(return_value=SimpleNamespace(output_dir="unused")),
+    )
+    analysis = SimpleNamespace(source_trial_id=uuid4(), bundle_digest=stored.digest)
+    trial = SimpleNamespace(job_id=uuid4(), owner_only=True)
+    session = AsyncMock(
+        scalar=AsyncMock(return_value=job),
+        get=AsyncMock(side_effect=[analysis, trial]),
+    )
+    observed = []
+
+    async def inspect_path(_session, _job, *, task_bundle_root):
+        """Record the launch input without starting the runner."""
+        config = resolve_task_references(
+            job.harbor_job_config, cache, task_bundle_root=task_bundle_root
+        )
+        task_file = Path(config["tasks"][0]["path"]) / "task.toml"
+        observed.append(task_file.read_text() if task_file.is_file() else None)
+        raise TaskComposeRunRefused("fixture stops before runner handoff")
+
+    monkeypatch.setattr(service, "_require_job_compose", inspect_path)
+
+    await service.claim_and_launch(session, claimed_job=job, run_id="owner")
+
+    assert observed == ["# saved analysis\n"]
 
 
 @pytest.mark.parametrize("environment", ["docker", "gke", "gcpbatch"])
