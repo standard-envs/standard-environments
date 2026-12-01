@@ -192,7 +192,8 @@ class GatewayRouteRequest:
     user_id: str
     #: The model name the run asks for; on an own-key route it is the real model.
     model: str
-    #: Further gateway models the same key may reach (a self-hosted judge).
+    #: Further gateway models the same key may reach: a judge, on a route from
+    #: before STA-101 gave the verifier a judge-only key.
     extra_models: tuple[str, ...] = ()
     #: An own-key route's gateway entry; the key serves `model` from it.
     deployment_alias: str | None = None

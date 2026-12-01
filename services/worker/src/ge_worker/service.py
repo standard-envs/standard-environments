@@ -346,7 +346,7 @@ from ge_core.ports.storage import ObjectStorage
 from ge_core.retry_policy import (
     retryable_per_policy,
 )
-from ge_core.run_plugins import JUDGE_ROLE
+from ge_core.run_plugins import JUDGE_ROLE, role_route_id
 from ge_core.runner_images import (
     RUNNER_PREPARATION_DEADLINE,
     RunnerImagePreparation,
@@ -599,6 +599,18 @@ def _route_model_identity(route: JobGatewayRoute | None) -> tuple[str, str] | No
         return None
     model_id = route.upstream_model.removeprefix(f"{row.upstream.litellm_provider}/")
     return row.harbor_model_name(model_id), route.provider.value
+
+
+def _agent_key_extra_models(row: JobGatewayRoute) -> tuple[str, ...]:
+    """Models the run's key reaches besides its own: the judge only on a route from
+    before STA-101 (no judge key); a regrade's judge-only route names it as both."""
+    if (
+        row.judge_model
+        and row.judge_model != row.model
+        and row.judge_secret_ref is None
+    ):
+        return (row.judge_model,)
+    return ()
 
 
 def _judge_selector(job: JobSubmission) -> str | None:
@@ -1002,6 +1014,21 @@ class JobService:
             secret_ref=row.secret_ref,
         )
 
+    @staticmethod
+    def _judge_key_route(row: JobGatewayRoute) -> GatewayRoute | None:
+        """The gateway's view of the verifier's judge-only key (STA-101), named by the
+        job's judge role as plugin role keys are; None on a route without one."""
+        if row.judge_secret_ref is None:
+            return None
+        route_id = role_route_id(row.job_id, JUDGE_ROLE)
+        return GatewayRoute(
+            job_id=route_id,
+            gateway_id=row.gateway_id,
+            key_alias=f"ge-job-{route_id}",
+            token_id=row.judge_token_id,
+            secret_ref=row.judge_secret_ref,
+        )
+
     async def _pledge_group(
         self, session: AsyncSession, job_id: UUID
     ) -> tuple[datetime | None, UUID, int] | None:
@@ -1303,12 +1330,7 @@ class JobService:
                     job_id=job.job_id,
                     user_id=job.submitted_by,
                     model=row.model,
-                    # 445: a regrade's judge-only route names its judge as both.
-                    extra_models=(
-                        (row.judge_model,)
-                        if row.judge_model and row.judge_model != row.model
-                        else ()
-                    ),
+                    extra_models=_agent_key_extra_models(row),
                     deployment_alias=row.deployment_alias,
                 )
             )
@@ -1384,8 +1406,11 @@ class JobService:
         credential_id: UUID | None,
         selector: str | None,
     ) -> GatewayRuntime | None:
-        """The grader's own gateway key when its judge (*selector*) spends a saved API
-        key, which stays on the gateway; a relaunch keeps the route and mints a key."""
+        """The grader's own gateway key: the route's judge-only key for a gateway judge,
+        or one spending the saved API key its judge (*selector*) names."""
+        row = job.gateway_route
+        if row is not None and (judge_key := self._judge_key_route(row)) is not None:
+            return await self._activate_judge_key(job, row, judge_key)
         if selector is None or own_key_judge_row(selector) is None:
             return None
         if credential_id is None or job.submitted_by is None:
@@ -1425,6 +1450,39 @@ class JobService:
             payer=job.submitted_by,
         )
         return self._runtime_on_lane(job, runtime, current_gateway=True)
+
+    async def _activate_judge_key(
+        self, job: JobSubmission, row: JobGatewayRoute, route: GatewayRoute
+    ) -> GatewayRuntime:
+        """Mint the judge-only key beside the agent's (STA-101): it reaches only the
+        judge alias, and only the verifier gets it."""
+        lifecycle = self._services.gateway_route_lifecycle
+        if lifecycle is None or row.judge_model is None or job.submitted_by is None:
+            raise RuntimeError("gateway judge route is unavailable")
+        current_gateway = row.gateway_id == lifecycle.gateway_id
+        if route.token_id is None:
+            if not current_gateway:
+                raise RuntimeError("gateway route manager is unavailable")
+            activated = await lifecycle.prepare(
+                GatewayRouteRequest(
+                    job_id=route.job_id, user_id=job.submitted_by, model=row.judge_model
+                )
+            )
+            if activated.token_id is None or replace(activated, token_id=None) != route:
+                try:
+                    await lifecycle.release(activated)
+                except Exception as exc:  # noqa: BLE001 -- preserve integrity refusal
+                    logger.error(
+                        "gateway judge activation compensation failed for %s: %s",
+                        job.job_id,
+                        shape_scrub(f"{type(exc).__name__}: {exc}")[:1000],
+                    )
+                raise RuntimeError("gateway judge key disagreed with durable intent")
+            row.judge_token_id = activated.token_id
+            route = activated
+        return self._runtime_on_lane(
+            job, await lifecycle.runtime(route), current_gateway=current_gateway
+        )
 
     async def _task_default_judge_selector(
         self,
@@ -1503,13 +1561,14 @@ class JobService:
             request_gateway_cleanup(session)
 
     async def _release_gateway_route(self, job: JobSubmission) -> bool:
-        """Revoke the job's own key and mark its route released; False while live."""
+        """Revoke the job's keys, its judge-only one too, and mark its route released;
+        False while live."""
         row = job.gateway_route
         if row is None or row.released_at is not None:
             return True
         lifecycle = self._services.gateway_route_lifecycle
         if lifecycle is None:
-            if row.token_id is None:
+            if row.token_id is None and row.judge_token_id is None:
                 # Review: a pause hand-back clears `token_id` with the key live, but a
                 # manager's `release` revokes it by alias, and a worker with no manager
                 # never mints (`_gateway_runtime` raises). The manager exists whenever
@@ -1520,6 +1579,8 @@ class JobService:
             )
             return False
         try:
+            if (judge_key := self._judge_key_route(row)) is not None:
+                await lifecycle.release(judge_key)
             await lifecycle.release(self._gateway_route(row))
         except Exception as exc:  # noqa: BLE001 -- retained for orphan sweep
             self._record_gateway_release_failure(
@@ -4353,14 +4414,14 @@ class JobService:
             return False
         await self._discard_grading_retry_wrapper(job)
         # A minted gateway key lasts 16 days and a pause has no end, so the hand-back
-        # drops the token; the resumed launch's `prepare` revokes it and mints afresh.
+        # drops the tokens; the resumed launch's `prepare` revokes each and mints anew.
         await session.execute(
             sa.update(JobGatewayRoute)
             .where(
                 JobGatewayRoute.job_id == job.job_id,
                 JobGatewayRoute.token_id.is_not(None),
             )
-            .values(token_id=None)
+            .values(token_id=None, judge_token_id=None)
         )
         # Review finding shown invalid: a resume landing before this hand-back commits
         # only waits for the dispatcher's batched 30 s pass (Code rule 10); it is never

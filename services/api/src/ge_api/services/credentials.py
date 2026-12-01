@@ -327,6 +327,7 @@ CREDENTIAL_KIND_LABELS = {
 _SECRET_REFERENCE_COLUMNS = (
     UserCredential.secret_ref,
     JobGatewayRoute.secret_ref,
+    JobGatewayRoute.judge_secret_ref,
     PluginRunGatewayRoute.secret_ref,
     JobLogRedactionContext.secret_ref,
     ModelEndpoint.connector_secret_ref,
