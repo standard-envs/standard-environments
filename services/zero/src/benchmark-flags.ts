@@ -1,0 +1,49 @@
+/** Closed set of stored custom benchmark visibility states. */
+export type BenchmarkVisibility = 'private' | 'public';
+
+/** Closed set of caller roles accepted by `benchmarkFlags`. */
+export type BenchmarkViewerRole = 'public' | 'lab' | 'contributor' | 'admin' | 'dev';
+
+/** Input fields needed to compute a benchmark's viewer-scoped capability flags. */
+export interface BenchmarkFlagInput {
+  readonly ownerId: string;
+  readonly visibility: BenchmarkVisibility;
+  readonly archivedAt: number | null | undefined;
+  readonly deletionStartedAt: number | null | undefined;
+  readonly viewerUserId: string;
+  readonly viewerRole: BenchmarkViewerRole;
+  readonly shareCanEdit: boolean;
+}
+
+/** Derived capability and lock flags matching `custom_benchmark_reads.benchmark_read`. */
+export interface BenchmarkFlags {
+  readonly canEdit: boolean;
+  readonly canShare: boolean;
+  readonly canLaunch: boolean;
+  readonly canPublish: boolean;
+  readonly locked: boolean;
+}
+
+/** Check whether a caller role carries admin-wide benchmark capabilities. */
+export function isAdminRole(role: string): boolean {
+  return role === 'admin' || role === 'dev';
+}
+
+/** Derive caller edit/share/launch/publish/lock flags from replicated benchmark state. */
+export function benchmarkFlags(input: BenchmarkFlagInput): BenchmarkFlags {
+  const isAdmin = isAdminRole(input.viewerRole);
+  const canContribute = isAdmin || input.viewerRole === 'contributor';
+  const canShare = isAdmin || input.ownerId === input.viewerUserId;
+  const live =
+    (input.archivedAt === null || input.archivedAt === undefined) &&
+    (input.deletionStartedAt === null || input.deletionStartedAt === undefined);
+  const published = input.visibility === 'public';
+  const canEdit = canContribute && live && (canShare || input.shareCanEdit);
+  return {
+    canEdit,
+    canShare,
+    canLaunch: live && (canShare || canEdit || published),
+    canPublish: isAdmin && (live || published),
+    locked: published && !isAdmin,
+  };
+}

@@ -68,9 +68,7 @@ from ge_api.schemas import (
     LeaderboardGroupsWrite,
     Page,
     RoundCompletionRead,
-    TaxonomyAxisRead,
     TaxonomyRegistryRead,
-    TaxonomyTermRead,
 )
 from ge_api.services.analyze_stats import (
     AnalyzeStatsUnavailable,
@@ -186,25 +184,8 @@ def benchmark_fields(body: CustomBenchmarkWrite) -> BenchmarkFields:
 )
 async def read_taxonomy(principal: CurrentUser) -> TaxonomyRegistryRead:
     """The benchmark registry's axes and terms in display order, for the form."""
-    return TaxonomyRegistryRead(
-        version=BENCHMARK_TAXONOMY_REGISTRY.version,
-        axes=[
-            TaxonomyAxisRead(
-                axis=policy.axis.value,
-                max_selections=policy.max_selections,
-                requires_primary=policy.requires_primary,
-                terms=[
-                    TaxonomyTermRead(
-                        key=term.key, label=term.label, definition=term.definition
-                    )
-                    for term in sorted(
-                        BENCHMARK_TAXONOMY_REGISTRY.terms_for(policy.axis),
-                        key=lambda term: term.sort_order,
-                    )
-                ],
-            )
-            for policy in BENCHMARK_TAXONOMY_REGISTRY.policies
-        ],
+    return TaxonomyRegistryRead.model_validate(
+        BENCHMARK_TAXONOMY_REGISTRY.to_document()
     )
 
 

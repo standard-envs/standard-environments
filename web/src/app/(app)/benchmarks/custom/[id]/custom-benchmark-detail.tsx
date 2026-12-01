@@ -194,6 +194,9 @@ function CustomBenchmarkDetailView({
         exact: true,
       }),
     ]);
+    if (benchmark.fromZero) {
+      await benchmark.refetch({ cancelRefetch: true });
+    }
   }
 
   /** Saves edited fields, then refetches and closes the editor; a refusal shows inline. */
@@ -291,16 +294,18 @@ function CustomBenchmarkDetailView({
       setOrderDirty(false);
     }
   }
+  const refetchBenchmark = benchmark.refetch;
   useEffect(/** Refresh the shared permission-bearing detail on the recipient's own notice. */ () => {
     const subject = liveSubject.comparisonDefinition(benchmarkId, identity.userId);
     if (!liveEvents || !subject || !followsGrant) return;
-    const detail = { queryKey: customBenchmarkKeys.detail(identity.userId, benchmarkId), exact: true, type: "active" } as const;
+    const detail = { queryKey: customBenchmarkKeys.detail(identity.userId, benchmarkId), exact: true } as const;
+    const activeDetail = { ...detail, type: "active" } as const;
     return liveEvents.add([subject], oneAtATime(/** Keep an earlier detail response from masking the grant change. */ (covered) =>
       afterCurrentQueryReads(queryClient, detail, /** Read the exact detail used by every tab's permission checks. */ async () => {
         covered();
-        await queryClient.refetchQueries(detail, { cancelRefetch: false });
+        await (benchmark.fromZero ? refetchBenchmark({ cancelRefetch: true }) : queryClient.refetchQueries(activeDetail, { cancelRefetch: false }));
       })));
-  }, [benchmarkId, followsGrant, identity.userId, liveEvents, queryClient]);
+  }, [benchmark.fromZero, benchmarkId, followsGrant, identity.userId, liveEvents, queryClient, refetchBenchmark]);
   // The detail cannot distinguish an explicit View grant from public or operator access.
   const keepComparisonFocus = !owned && (capabilities.isAdmin || (published && !data?.canEdit));
   const mayManage = !!data && (data.canShare ?? (capabilities.isAdmin || data.ownerId === identity.userId));

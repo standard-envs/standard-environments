@@ -1,0 +1,155 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, expect, it, vi } from "vitest";
+
+import * as identityStore from "@/lib/identity-store";
+import { ZERO_PENDING } from "@/lib/zero-connection";
+import type { ZeroCustomBenchmark } from "@/lib/zero-reads";
+import * as customBenchmarksApi from "./custom-benchmarks-client";
+import { customBenchmark, zeroCustomBenchmark } from "./custom-benchmarks.test-support";
+import * as personNamesApi from "./person-names-client";
+import { useCustomBenchmark } from "./custom-benchmarks-hooks";
+
+const zeroBenchmarkMock = vi.hoisted(
+  /** Allocate mutable Zero custom benchmark stub state for header mapping tests. */
+  () => ({
+    value: undefined as typeof ZERO_PENDING | ZeroCustomBenchmark | { zeroReadRevokedAt: number } | undefined,
+  }),
+);
+
+vi.mock(
+  "@/lib/zero-reads",
+  /** Override `useZeroCustomBenchmark` while keeping real Zero read helpers intact. */
+  async (importOriginal) => {
+    const actual = await importOriginal<typeof import("@/lib/zero-reads")>();
+    return {
+      ...actual,
+      /** Return the stubbed Zero benchmark header state for hooks tests. */
+      useZeroCustomBenchmark: () => zeroBenchmarkMock.value,
+    };
+  },
+);
+
+afterEach(
+  /** Clear stubbed Zero header state and restore spies between tests. */
+  () => {
+    zeroBenchmarkMock.value = undefined;
+    vi.restoreAllMocks();
+  },
+);
+
+it("serves replicated header fields via Zero with 0 REST reads even when freshAfter advances", /** Assert replicated header reads make 0 REST calls across freshAfter advances. */ async () => {
+  zeroBenchmarkMock.value = zeroCustomBenchmark({
+    name: "Replicated benchmark",
+    description: "Header from Zero",
+    tags: ["zero"],
+    approvedTaskCount: 7,
+    hasPrompts: true,
+  });
+  const read = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark");
+  const names = vi.spyOn(personNamesApi, "fetchPersonNames");
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Provide query cache wrapper for replicated header test. */
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  }
+
+  const hook = renderHook(
+    /** Render `useCustomBenchmark` for replicated header test. */
+    ({ at }) => useCustomBenchmark("dev-contributor", "5d0c1e2f-0000-4000-8000-00000000c0de", at),
+    { wrapper: Wrapper, initialProps: { at: 5 } },
+  );
+  expect(hook.result.current.fromZero).toBe(true);
+  expect(hook.result.current.data?.name).toBe("Replicated benchmark");
+  expect(hook.result.current.data?.taskCount).toBe(7);
+  expect(hook.result.current.data?.hasPrompts).toBe(true);
+  expect(hook.result.current.data?.canEdit).toBe(true);
+  expect(read).not.toHaveBeenCalled();
+  expect(names).not.toHaveBeenCalled();
+
+  hook.rerender({ at: 6 });
+  await act(
+    /** Flush microtasks after `freshAfter` advances. */
+    async () => {
+      await new Promise(/** Yield one macrotask tick. */ (resolve) => setTimeout(resolve, 0));
+    },
+  );
+  expect(read).not.toHaveBeenCalled();
+});
+
+it("computes viewer-scoped taskCount from approvedTaskCount and matching unapprovedCounts", /** Verify taskCount totals for recipient, author, and admin viewers. */ () => {
+  const baseRow: ZeroCustomBenchmark = zeroCustomBenchmark({
+    ownerId: "owner-1",
+    name: "Shared with hidden draft",
+    approvedTaskCount: 2,
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Provide query cache wrapper for viewer count scoping test. */
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  }
+
+  // Recipient receives no unapproved count rows and sees only approved members.
+  zeroBenchmarkMock.value = { ...baseRow, unapprovedCounts: [] };
+  const recipient = renderHook(/** Render hook for recipient viewer. */ () => useCustomBenchmark("viewer-2", baseRow.benchmarkId, 0), { wrapper: Wrapper });
+  expect(recipient.result.current.data?.taskCount).toBe(2);
+
+  // Author receives their personal unapproved count row.
+  zeroBenchmarkMock.value = { ...baseRow, unapprovedCounts: [{ key: "user:owner-1", taskCount: 1 }] };
+  const owner = renderHook(/** Render hook for benchmark owner. */ () => useCustomBenchmark("owner-1", baseRow.benchmarkId, 0), { wrapper: Wrapper });
+  expect(owner.result.current.data?.taskCount).toBe(3);
+
+  // Admin uses audience:evidence exclusively rather than double-counting personal keys.
+  identityStore.setIdentity(identityStore.PRESETS.admin);
+  zeroBenchmarkMock.value = {
+    ...baseRow,
+    unapprovedCounts: [{ key: "audience:evidence", taskCount: 2 }, { key: "user:owner-1", taskCount: 1 }],
+  };
+  const admin = renderHook(/** Render hook for admin viewer. */ () => useCustomBenchmark("owner-1", baseRow.benchmarkId, 0), { wrapper: Wrapper });
+  expect(admin.result.current.data?.taskCount).toBe(4);
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+});
+
+it("resolves ownerName through usePersonNames for replicated public benchmarks only", /** Verify public replicated rows resolve ownerName through usePersonNames without detail fetch. */ async () => {
+  zeroBenchmarkMock.value = zeroCustomBenchmark({
+    ownerId: "owner-42",
+    name: "Public benchmark",
+    visibility: "public",
+    publishedAt: 1500,
+    approvedTaskCount: 3,
+  });
+  const names = vi
+    .spyOn(personNamesApi, "fetchPersonNames")
+    .mockResolvedValue(new Map([["owner-42", { name: "Ada Lovelace", role: "contributor" }]]));
+  const read = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark");
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Provide query cache wrapper for public owner name test. */
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  }
+
+  const hook = renderHook(
+    /** Render `useCustomBenchmark` for replicated public owner name test. */
+    () => useCustomBenchmark("viewer-1", "5d0c1e2f-0000-4000-8000-00000000c0de", 1),
+    { wrapper: Wrapper },
+  );
+  await waitFor(/** Wait for owner display name lookup to settle. */ () => expect(hook.result.current.data?.ownerName).toBe("Ada Lovelace"));
+  expect(names).toHaveBeenCalledWith(["owner-42"], expect.anything());
+  expect(read).not.toHaveBeenCalled();
+  expect(hook.result.current.data?.locked).toBe(true);
+
+  read.mockResolvedValueOnce(customBenchmark({ benchmarkId: "5d0c1e2f-0000-4000-8000-00000000c0de", visibility: "public", ownerId: "owner-42", ownerName: "Ada Old" }));
+  await act(
+    /** Trigger post-Zero REST recheck carrying an older ownerName snapshot. */
+    async () => { await hook.result.current.refetch(); },
+  );
+  expect(hook.result.current.data?.ownerName).toBe("Ada Lovelace");
+
+  names.mockResolvedValueOnce(new Map([["owner-42", { name: "Grace Hopper", role: "contributor" }]]));
+  await act(
+    /** Invalidate owner name query so live rename replaces overlay ownerName. */
+    async () => { await client.invalidateQueries({ queryKey: ["person-names"] }); },
+  );
+  await waitFor(/** Wait for updated live owner name to take precedence. */ () => expect(hook.result.current.data?.ownerName).toBe("Grace Hopper"));
+});

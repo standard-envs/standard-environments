@@ -21,14 +21,14 @@ function taskId(index: number): string {
 }
 
 /** A benchmark task the dialog can fork, in one domain. */
-function candidate(index: number, domain: string | null = "software"): ForkCandidate {
+function candidate(index: number, domain: string | null = "software_computing"): ForkCandidate {
   return {
     id: taskId(index),
     org: "acme",
     name: `task-${index}`,
     title: `Task ${index}`,
     primaryDomainKey: domain,
-    primaryCapabilityKey: domain ? "coding" : null,
+    primaryCapabilityKey: domain ? "coding_software_maintenance" : null,
   };
 }
 
@@ -73,8 +73,8 @@ function benchmarkWire(taskCount: number, name = "Tuning set") {
     name,
     description: "",
     visibility: "private",
-    domain_keys: ["software"],
-    capability_keys: ["coding"],
+    domain_keys: ["software_computing"],
+    capability_keys: ["coding_software_maintenance"],
     environment_keys: [],
     taxonomy_version: "v1",
     tags: [],
@@ -84,28 +84,6 @@ function benchmarkWire(taskCount: number, name = "Tuning set") {
     updated_at: "2026-09-30T12:00:00Z",
   };
 }
-
-const TAXONOMY = {
-  version: "v1",
-  axes: [
-    {
-      axis: "domain",
-      max_selections: 3,
-      requires_primary: true,
-      terms: [
-        { key: "software", label: "Software", definition: "" },
-        { key: "finance", label: "Finance", definition: "" },
-      ],
-    },
-    {
-      axis: "capability",
-      max_selections: 5,
-      requires_primary: true,
-      terms: [{ key: "coding", label: "Coding", definition: "" }],
-    },
-    { axis: "environment", max_selections: 3, requires_primary: false, terms: [] },
-  ],
-};
 
 /** A JSON response with this status and body. */
 function json(status: number, body: unknown): Response {
@@ -133,7 +111,6 @@ function server({
   let members = 0;
   let listCalls = 0;
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-    if (url === apiUrl("/custom-benchmarks/taxonomy")) return json(200, TAXONOMY);
     if (url.startsWith(apiUrl("/custom-benchmarks?"))) {
       listCalls += 1;
       if (listCalls <= failBenchmarkLists) return json(503, { detail: "unavailable" });
@@ -231,7 +208,6 @@ it("lets a stalled fork be closed, and stops its request", async () => {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
-      if (url === apiUrl("/custom-benchmarks/taxonomy")) return json(200, TAXONOMY);
       if (url.startsWith(apiUrl("/custom-benchmarks?"))) {
         return json(200, { items: [], total: 0, limit: 200, offset: 0 });
       }
@@ -344,13 +320,13 @@ it("creates a prefilled benchmark on the first chunk and fills it in order", asy
   const fetchMock = server();
   const user = userEvent.setup();
   const candidates = Array.from({ length: 60 }, (_, index) =>
-    candidate(index + 1, index < 25 ? "finance" : "software"),
+    candidate(index + 1, index < 25 ? "finance_accounting" : "software_computing"),
   );
   renderDialog(candidates);
 
   await user.click(await screen.findByRole("radio", { name: "New benchmark" }));
   const domains = await screen.findByRole("list", { name: "Domain selections" });
-  expect(within(domains).getByText(/Software/)).toBeInTheDocument();
+  expect(within(domains).getByText(/Software & Computing/)).toBeInTheDocument();
   expect(within(domains).getByText(/primary/)).toBeInTheDocument();
   await user.type(screen.getByRole("textbox", { name: "name" }), "Tuning set");
   await user.click(screen.getByRole("button", { name: "Fork 60 tasks" }));
@@ -361,8 +337,8 @@ it("creates a prefilled benchmark on the first chunk and fills it in order", asy
   expect(bodies[0]).toMatchObject({
     new_benchmark: {
       name: "Tuning set",
-      domain_keys: ["software"],
-      capability_keys: ["coding"],
+      domain_keys: ["software_computing"],
+      capability_keys: ["coding_software_maintenance"],
     },
   });
   expect(bodies[1]).toEqual({
@@ -383,7 +359,6 @@ it("holds the fork once the chosen benchmark leaves the refreshed list", async (
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string) => {
-      if (url === apiUrl("/custom-benchmarks/taxonomy")) return json(200, TAXONOMY);
       if (url.startsWith(apiUrl("/custom-benchmarks?"))) {
         lists += 1;
         const items = lists === 1 ? [benchmarkWire(0)] : [];
@@ -465,10 +440,10 @@ it("will not create a benchmark without a primary domain", async () => {
   await screen.findByRole("list", { name: "Domain selections" });
 
   expect(screen.getByRole("button", { name: "Fork 1 task" })).toBeDisabled();
-  await user.selectOptions(screen.getByRole("combobox", { name: "Add domain" }), "finance");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Add domain" }), "finance_accounting");
   await user.selectOptions(
     screen.getByRole("combobox", { name: "Add capability" }),
-    "coding",
+    "coding_software_maintenance",
   );
   await waitFor(() =>
     expect(screen.getByRole("button", { name: "Fork 1 task" })).toBeEnabled(),

@@ -6,6 +6,7 @@ import { API_BASE_URL } from "@/lib/api-base";
 
 import { requestErrorDetail, taskReadWireSchema } from "./client";
 import { corpusTaskFromWire, type CorpusTask } from "./dataset-client";
+import { normalizeTaxonomyRegistry, taxonomyWireSchema, type TaxonomyAxis, type TaxonomyRegistry } from "./taxonomy-registry";
 
 /** Tasks per `POST /forks`; the server caps a request at 50. */
 export const FORK_CHUNK_SIZE = 25;
@@ -49,31 +50,7 @@ export async function fetchCustomBenchmarkJson(path: string, init?: RequestInit)
 
 /* ── taxonomy registry ─────────────────────────────────────────────────── */
 
-const taxonomyWireSchema = z.object({
-  version: z.string(),
-  axes: z.array(
-    z.object({
-      axis: z.string(),
-      max_selections: z.number().int().positive(),
-      requires_primary: z.boolean(),
-      terms: z.array(
-        z.object({ key: z.string(), label: z.string(), definition: z.string() }),
-      ),
-    }),
-  ),
-});
-
-export interface TaxonomyAxis {
-  readonly axis: string;
-  readonly maxSelections: number;
-  readonly requiresPrimary: boolean;
-  readonly terms: readonly { readonly key: string; readonly label: string; readonly definition: string }[];
-}
-
-export interface TaxonomyRegistry {
-  readonly version: string;
-  readonly axes: readonly TaxonomyAxis[];
-}
+export type { TaxonomyAxis, TaxonomyRegistry };
 
 /** The taxonomy axes and terms a custom benchmark's keys are checked against. */
 export async function fetchTaxonomyRegistry(
@@ -82,15 +59,7 @@ export async function fetchTaxonomyRegistry(
   const wire = taxonomyWireSchema.parse(
     await fetchCustomBenchmarkJson("/custom-benchmarks/taxonomy", { signal }),
   );
-  return {
-    version: wire.version,
-    axes: wire.axes.map((axis) => ({
-      axis: axis.axis,
-      maxSelections: axis.max_selections,
-      requiresPrimary: axis.requires_primary,
-      terms: axis.terms.map(({ key, label, definition }) => ({ key, label, definition })),
-    })),
-  };
+  return normalizeTaxonomyRegistry(wire);
 }
 
 /* ── benchmarks ────────────────────────────────────────────────────────── */

@@ -29,10 +29,24 @@ test('model setup pages replicate their page columns, and no setup definition', 
   assert.equal(committed.tables.find(/** The settings table is not published. */ (entry: {table: string}) => entry.table === 'leaderboard_model_settings'), undefined);
 });
 
-test('the public site replicates its stored documents and nothing that links them to a benchmark', /** Publish only what a visitor reads. */ () => {
-  assert.deepEqual(committed.tables.find(/** Locate the public table. */ (entry: {table: string}) => entry.table === 'public_benchmark_parts').columns,
-    ['digest', 'listing_id', 'part', 'value']);
-  assert.equal(committed.tables.find(/** The listing row is not published. */ (entry: {table: string}) => entry.table === 'public_benchmarks'), undefined);
+test('the public site replicates its stored documents and admin-only listing timestamps without linking columns', /** Publish only non-linking columns on `public_benchmarks`. */ () => {
+  const columns = /** One table's published columns. */ (name: string) => committed.tables.find(/** The table of that name. */ (entry: {table: string}) => entry.table === name)?.columns;
+  assert.deepEqual(columns('public_benchmark_parts'), ['digest', 'listing_id', 'part', 'value']);
+  assert.deepEqual(columns('public_benchmarks'), ['benchmark_id', 'listed_at', 'listing_id', 'refreshed_at']);
+});
+
+test('custom benchmark header tables replicate approved columns and keep private tables unpublished', /** Pin the benchmark header allowlist. */ () => {
+  const columns = /** One table's published columns. */ (name: string) => committed.tables.find(/** The table of that name. */ (entry: {table: string}) => entry.table === name)?.columns;
+  assert.deepEqual(columns('custom_benchmarks'), [
+    'approved_task_count', 'archived_at', 'benchmark_id', 'capability_keys', 'created_at', 'deletion_started_at', 'description',
+    'domain_keys', 'environment_keys', 'has_prompts', 'name', 'owner_id', 'published_at', 'tags',
+    'taxonomy_version', 'updated_at', 'visibility',
+  ]);
+  assert.deepEqual(columns('custom_benchmark_keys'), ['benchmark_id', 'key']);
+  assert.deepEqual(columns('custom_benchmark_shares'), ['benchmark_id', 'can_edit', 'user_id']);
+  assert.deepEqual(columns('custom_benchmark_unapproved_counts'), ['benchmark_id', 'key', 'task_count']);
+  assert.equal(columns('custom_benchmark_tasks'), undefined);
+  assert.equal(columns('custom_benchmark_behind_forks'), undefined);
 });
 
 test('run list rows and their preference and outcome parts replicate approved columns only', /** Pin the run-list allowlist, so a widened schema fails here. */ () => {
@@ -83,7 +97,8 @@ test('the owner account tables publish only the columns the browser reads, and n
   assert.deepEqual(columns('account_profile_rows'), ['first_name', 'github_username', 'last_name', 'linkedin_url', 'profile_complete', 'record_gateway_calls', 'user_id', 'website_url']);
   assert.deepEqual(columns('repo_sources'), ['created_at', 'default_branch', 'full_name', 'github_repo_id', 'installation_id', 'manifest_path', 'owner_id', 'source_id']);
   assert.deepEqual(columns('repo_benchmarks'), ['benchmark_id', 'import_id', 'manifest_path', 'source_id']);
-  assert.deepEqual(columns('custom_benchmarks'), ['archived_at', 'benchmark_id']);
+  assert.ok(columns('custom_benchmarks')?.includes('archived_at'));
+  assert.ok(columns('custom_benchmarks')?.includes('benchmark_id'));
   for (const table of ['api_keys', 'account_profile_rows', 'repo_sources', 'repo_benchmarks', 'custom_benchmarks']) {
     for (const column of columns(table)) assert.doesNotMatch(column, /hash|salt|secret|token|email/);
   }

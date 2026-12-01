@@ -35,11 +35,30 @@ const repoBenchmarks = table('repoBenchmarks').from('repo_benchmarks').columns({
   benchmarkId: string().from('benchmark_id'), sourceId: string().from('source_id'),
   manifestPath: string().from('manifest_path').optional(), importId: string().from('import_id').optional(),
 }).primaryKey('benchmarkId');
-// A linked benchmark's archive state only: an archived benchmark frees its eval set, as the
-// REST list's live-benchmark join does; no title, owner or definition is published.
+// Custom benchmark header fields (`archived_at` + `benchmark_id` also feed `STA-130` repo links);
+// membership (`custom_benchmark_tasks`), unfiltered `task_count`, and owner display name (`users`) remain excluded.
 const customBenchmarks = table('customBenchmarks').from('custom_benchmarks').columns({
-  benchmarkId: string().from('benchmark_id'), archivedAt: number().from('archived_at').optional(),
+  benchmarkId: string().from('benchmark_id'), ownerId: string().from('owner_id'), name: string(), description: string(), visibility: string(),
+  publishedAt: number().from('published_at').optional(), domainKeys: json<string[]>().from('domain_keys'),
+  capabilityKeys: json<string[]>().from('capability_keys'), environmentKeys: json<string[]>().from('environment_keys'),
+  taxonomyVersion: string().from('taxonomy_version'), tags: json<string[]>(), approvedTaskCount: number().from('approved_task_count'),
+  hasPrompts: boolean().from('has_prompts'), deletionStartedAt: number().from('deletion_started_at').optional(),
+  archivedAt: number().from('archived_at').optional(), updatedAt: number().from('updated_at'), createdAt: number().from('created_at'),
 }).primaryKey('benchmarkId');
+const customBenchmarkKeys = table('customBenchmarkKeys').from('custom_benchmark_keys').columns({
+  benchmarkId: string().from('benchmark_id'), key: string(),
+}).primaryKey('benchmarkId', 'key');
+const customBenchmarkShares = table('customBenchmarkShares').from('custom_benchmark_shares').columns({
+  benchmarkId: string().from('benchmark_id'), userId: string().from('user_id'), canEdit: boolean().from('can_edit'),
+}).primaryKey('benchmarkId', 'userId');
+const customBenchmarkUnapprovedCounts = table('customBenchmarkUnapprovedCounts').from('custom_benchmark_unapproved_counts').columns({
+  benchmarkId: string().from('benchmark_id'), key: string(), taskCount: number().from('task_count'),
+}).primaryKey('benchmarkId', 'key');
+// Admin-only listing timestamps; `listing_id` is Postgres's PK (`benchmark_id` is unique) while `settings_id`, `listed_by`, and `source_digests` stay unpublished.
+const publicBenchmarks = table('publicBenchmarks').from('public_benchmarks').columns({
+  listingId: string().from('listing_id'), benchmarkId: string().from('benchmark_id'),
+  listedAt: number().from('listed_at'), refreshedAt: number().from('refreshed_at').optional(),
+}).primaryKey('listingId');
 const taskDisplay = table('taskDisplay').from('task_display_projections').columns({
   taskId: string().from('task_id'), sourceDigest: string().from('source_digest'),
   archiveDigest: string().from('archive_digest'), sourceRevision: string().from('source_revision'),
@@ -214,9 +233,15 @@ const repoSourcesRelations = relationships(repoSources, /** A repository's links
 const repoBenchmarkRelations = relationships(repoBenchmarks, /** A link names the benchmark whose archive state frees or keeps its set. */ ({one}) => ({
   benchmark: one({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: customBenchmarks}),
 }));
+const customBenchmarkRelations = relationships(customBenchmarks, /** A custom benchmark's read keys and header metadata links. */ ({many, one}) => ({
+  keys: many({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: customBenchmarkKeys}),
+  viewerShare: many({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: customBenchmarkShares}),
+  unapprovedCounts: many({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: customBenchmarkUnapprovedCounts}),
+  publicListing: one({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: publicBenchmarks}),
+}));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, accountProfile, apiKeys, repoSources, repoBenchmarks, customBenchmarks, taskDisplay, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
-  relationships: [taskDisplayRelations, trialDisplayRelations, analyzeBoardPartRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, campaignRelations, campaignTaskRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, repoSourcesRelations, repoBenchmarkRelations]});
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, accountProfile, apiKeys, repoSources, repoBenchmarks, customBenchmarks, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, taskDisplay, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
+  relationships: [taskDisplayRelations, trialDisplayRelations, analyzeBoardPartRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, campaignRelations, campaignTaskRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, repoSourcesRelations, repoBenchmarkRelations, customBenchmarkRelations]});
 export type Schema = typeof schema;
 /** `keys` is the viewer's stored permission list (`users.permissions`); a client evaluating a query has none. */
 export type SyncContext = {userId: string; keys?: string[]};

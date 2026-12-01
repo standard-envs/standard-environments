@@ -396,7 +396,7 @@ async function runsAsts(asked: {name: string; args: unknown}[], keys: string[] =
   return {asts: (await response.json()).queries.map((query: {ast: RunAST}) => query.ast) as RunAST[]};
 }
 
-const KEY_TABLES = ['run_list_keys', 'run_group_keys', 'task_keys', 'trial_keys', 'analyze_board_keys', 'analyze_page_keys', 'campaign_keys'];
+const KEY_TABLES = ['run_list_keys', 'run_group_keys', 'task_keys', 'trial_keys', 'analyze_board_keys', 'analyze_page_keys', 'campaign_keys', 'custom_benchmark_keys'];
 /** The test on `key` inside a key table's EXISTS, beside whatever else names its row (an evidence part's page version). */
 const keyTest = (condition: Predicate): Predicate | undefined => conjuncts(condition.related?.subquery.where).find(inner => inner.left?.name === 'key');
 /** A query's EXISTS conjuncts on the stored keys whose key test is *op*: `=` narrows to one key, `IN` opens to the viewer's. */
@@ -438,7 +438,8 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'leaderboards.modelPage', args: {settingsId: taskId}}, {name: 'leaderboards.datasetModelPage', args: {settingsId: taskId}},
     {name: 'leaderboards.evidence', args: {page: {benchmarkId, groupId: null, partitionId: null}, pageId, boardId: taskId, part: JSON.stringify(['pageEvidence', pageId, 'row'])}},
     {name: 'campaigns.get', args: {campaignId: taskId}}, {name: 'campaigns.viewport', args: {campaignIds: [taskId, deniedId]}},
-    {name: 'campaigns.tasks', args: {campaignId: taskId}}, {name: 'people.names', args: {userIds: [ACCOUNT]}}];
+    {name: 'campaigns.tasks', args: {campaignId: taskId}}, {name: 'people.names', args: {userIds: [ACCOUNT]}},
+    {name: 'customBenchmarks.get', args: {benchmarkId}}];
   assert.deepEqual(asked.map(query => query.name).sort(), Object.keys(KEYED_QUERIES).sort());
   // The own list opens by the viewer's own key alone, which no share moves; the viewer's counter,
   // profile, keys and repositories, and the account names, open by no key.
