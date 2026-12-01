@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from typing import Any
 
@@ -16,20 +17,24 @@ SLOW_SECONDS = 0.2
 
 
 class _RegionApi:
-    """Fake Batch API: `bad` fails now; `slow` and `late` finish after a wait."""
+    """Fake Batch API: `bad` fails now; `slow` waits; `late` fails once `bad` has."""
 
     def __init__(self) -> None:
-        """Start with no region finished."""
+        """Start with no region finished and no failure yet."""
         self.finished: set[str] = set()
+        self.bad_failed = threading.Event()
 
     def list_jobs(self, *, request: Any) -> list[batch_v1.Job]:
-        """Run one region's list: fail now, wait then answer, or wait then fail."""
+        """Run one region's list, failing or waiting as the fixture names require."""
         region = request.parent.rsplit("/", 1)[-1]
         if region == "bad":
             self.finished.add(region)
+            self.bad_failed.set()
             raise RuntimeError("bad region unreachable")
-        if region in ("slow", "late"):
+        if region == "slow":
             time.sleep(SLOW_SECONDS)
+        if region == "late":
+            self.bad_failed.wait(timeout=5)
         self.finished.add(region)
         if region == "late":
             raise ValueError("late region refused")
