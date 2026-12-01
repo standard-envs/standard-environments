@@ -16,3 +16,39 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched benchmark-builder-evals.md for open, idle and Starting: the hits are files read_task opens and the user's opening message, not the chat runtime. Searched catalog-search-index.md and catalog-search-bakeoff-2026-11-09.md for Opening the chat, starts nothing and idle_seconds: no hits. Did not read those notes."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent8/sta-89-builder-prewarm"
+  at: "2026-12-01T03:22:06.521078Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for task-qa/sessions and for the new /open operation. No hits. Did not read the notes. The OpenAPI change adds that one operation."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent8/sta-89-builder-prewarm"
+  at: "2026-12-01T03:22:06.521078Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for task-qa/sessions and for the new /open operation. No hits. Did not read the notes. The OpenAPI change adds that one operation."
+- note: "okf/architectures/run-submission.md"
+  by: "agent8/sta-89-builder-prewarm"
+  at: "2026-12-01T03:22:06.521078Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for task-qa/sessions and for the new /open operation. No hits. Did not read the notes. The OpenAPI change adds that one operation."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent8/sta-89-builder-prewarm"
+  at: "2026-12-01T03:22:06.521078Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for task-qa/sessions and for the new /open operation. No hits. Did not read the notes. The OpenAPI change adds that one operation."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent8/sta-89-builder-prewarm"
+  at: "2026-12-01T03:22:06.521078Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for task-qa/sessions and for the new /open operation. No hits. Did not read the notes. The OpenAPI change adds that one operation."
+- note: "okf/schemas/agent-roster.md"
+  by: "agent8/sta-89-builder-prewarm"
+  at: "2026-12-01T03:22:06.521078Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for task-qa/sessions and for the new /open operation. No hits. Did not read the notes. The OpenAPI change adds that one operation."
