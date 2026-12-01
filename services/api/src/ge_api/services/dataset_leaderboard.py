@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
@@ -112,6 +113,8 @@ _CREDENTIAL_PROVIDERS = tuple(provider.value for provider in CredentialProvider)
 
 @dataclass(frozen=True, slots=True)
 class DatasetLeaderboard:
+    """A dataset's Standard leaderboard slice, live or read from stored round rows."""
+
     rows: list[DatasetLeaderboardRow]
     total: int
     task_count: int
@@ -120,6 +123,8 @@ class DatasetLeaderboard:
     incomplete_round_offset: int = 0
     scores_updating: bool = False
     scores_stale: bool = False
+    building: bool = False
+    stored_at: datetime | None = None
 
 
 def _json_object_has_only(value: Any, keys: tuple[str, ...]) -> sa.ColumnElement[bool]:

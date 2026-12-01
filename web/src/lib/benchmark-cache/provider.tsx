@@ -254,7 +254,8 @@ export function BenchmarkCacheProvider({ children, shell = false }: { children: 
         }
         if (!cacheableKey(query.queryKey)) return;
         if (action.type === "fetch" && cache) generations.set(query.queryHash, cache.epoch);
-        if (action.type === "success" && cache && !action.manual && generations.get(query.queryHash) === cache.epoch) {
+        const building = typeof query.state.data === "object" && query.state.data !== null && "building" in query.state.data && (query.state.data as { building?: unknown }).building === true;
+        if (action.type === "success" && cache && !action.manual && !building && generations.get(query.queryHash) === cache.epoch) {
           void cache.put({ key: query.queryHash, value: query.state.data, updatedAt: query.state.dataUpdatedAt, epoch: cache.epoch }).catch(() => { console.warn("Benchmark browser cache write failed."); });
         }
       });

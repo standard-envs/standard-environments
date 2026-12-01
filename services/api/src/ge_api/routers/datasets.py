@@ -16,7 +16,6 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -74,7 +73,6 @@ from ge_api.services.dataset_groups import (
     read_dataset_groups,
     update_dataset_group,
 )
-from ge_api.services.dataset_leaderboard import dataset_leaderboard
 from ge_api.services.dataset_reads import (
     PublicationRow,
     get_publication,
@@ -85,6 +83,7 @@ from ge_api.services.dataset_reads import (
 from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
 from ge_api.services.leaderboard_sort import parse_sort
 from ge_api.services.round_completion import RoundCompletion, round_completion
+from ge_api.services.stored_dataset_rounds import stored_dataset_leaderboard
 from ge_api.services.task_reads import task_reads
 
 router = APIRouter(prefix="/datasets", tags=["datasets"])
@@ -336,20 +335,23 @@ async def _read_dataset_leaderboard(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"no dataset {dataset_id}",
             )
-        leaderboard = await dataset_leaderboard(
+        leaderboard = await stored_dataset_leaderboard(
             session,
-            principal,
             dataset_id,
             limit=limit,
             offset=offset,
             incomplete_offset=incomplete_offset,
             missing_limit=missing_limit,
             missing_offset=missing_offset,
+            section=section,
             held_round=held_round,
-            **({"section": section} if section != "all" else {}),
         )
     return DatasetLeaderboardPage(
-        generated_at=datetime.now(UTC) if section == "completed" else None,
+        generated_at=(
+            leaderboard.stored_at
+            if section == "completed" and not leaderboard.building
+            else None
+        ),
         items=leaderboard.rows,
         total=leaderboard.total,
         limit=limit,
@@ -361,6 +363,7 @@ async def _read_dataset_leaderboard(
         incomplete_round_offset=leaderboard.incomplete_round_offset,
         scores_updating=leaderboard.scores_updating,
         scores_stale=leaderboard.scores_stale,
+        building=leaderboard.building,
     )
 
 

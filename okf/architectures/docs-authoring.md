@@ -94,8 +94,10 @@ slice), and the Benchmarks guide's Tabs heading under Open a benchmark to the ca
 The Custom benchmarks guide's Delete a benchmark section covers deletion rules, preview counts, blockers, and that every Task QA chat on a removed benchmark is deleted. The Settings and
 credentials guide's What a run receives paragraph says what a revoke stops, and what a launch's
 key check stops when the provider rejects a key (2026-11-28).
-Its Open a benchmark paragraph also says an open leaderboard refreshes itself when its dataset's
-rounds are rebuilt, and its closest incomplete round each time a task in a public run is scored.
+Its Open a benchmark paragraph also says a Library benchmark's Standard leaderboard is shared
+across readers, updates after a run's end build or a publish lands (staying marked as updating
+while a public run is still in progress), and shows the Building notice until its first or
+publish build finishes (2026-12-01, STA-135).
 It says what a failed round progress refresh shows and retries (2026-11-27; `live-events.md` is
 a source ref). It also says a round whose Complete this round confirm is open stays on screen
 through those refreshes until Cancel or Done, whatever the launch's result, and that moving to

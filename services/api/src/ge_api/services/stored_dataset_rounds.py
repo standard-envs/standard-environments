@@ -3,36 +3,50 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import aggregate_order_by, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.base import text_array, uuid_array
 from ge_api.db.tables import (
+    Analysis,
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
+    CompletedRound,
     StoredDatasetRoundRow,
     StoredDatasetRounds,
     Task,
     User,
 )
+from ge_api.schemas import DatasetRoundKey
+from ge_api.services.analyze_parts import marks_of, serves_stored_page
 from ge_api.services.dataset_leaderboard import (
     ROUND_KEYS,
+    DatasetLeaderboard,
     community_scope,
     dataset_rounds,
     numbered_stored_trials,
     pinned_task,
+    progress_configuration,
+    progress_read,
     round_matches,
+    round_row,
     round_shares,
 )
+from ge_api.services.effective_effort import observed_efforts
+from ge_api.services.score_state import scores_state
 from ge_api.services.visibility import public_task_clause
+
+logger = logging.getLogger(__name__)
 
 # What a row holds in its own columns or only in the statement, so not in its payload.
 # Review: `round_id` and `latest_analysis_id` are joined when a row is read, because the
@@ -349,3 +363,286 @@ async def with_names(
         }
         for round_ in rounds
     ]
+
+
+def _nearest_stored_order() -> tuple[Any, ...]:
+    """Incomplete-round order matching `ix_stored_dataset_round_rows_nearest`."""
+    table = StoredDatasetRoundRow
+    return (
+        table.covered_tasks.desc(),
+        table.round_number,
+        table.completed_at.desc(),
+        table.config_digest,
+        table.round_pool,
+    )
+
+
+async def _read_nearest_incomplete(
+    session: AsyncSession,
+    dataset_id: UUID,
+    incomplete_offset: int,
+    held_round: DatasetRoundKey | None,
+) -> tuple[StoredDatasetRoundRow | None, int]:
+    """Read the nearest stored incomplete round and its offset for *held_round*."""
+    table = StoredDatasetRoundRow
+    mine = table.dataset_id == dataset_id
+    if held_round is not None:
+        candidates = (
+            (
+                await session.execute(
+                    sa.select(table.config_digest, table.payload["config"]).where(
+                        mine,
+                        ~table.complete,
+                        table.round_pool == held_round.round_pool,
+                        table.round_number == held_round.round_number,
+                    )
+                )
+            )
+            .tuples()
+            .all()
+        )
+        digests = [
+            digest
+            for digest, config in candidates
+            if progress_configuration(config, digest, [], [], levels=()).digest
+            == held_round.config_digest
+        ]
+        if digests:
+            ranked_inc = (
+                sa.select(
+                    table,
+                    (
+                        sa.func.row_number().over(order_by=_nearest_stored_order()) - 1
+                    ).label("position"),
+                )
+                .where(mine, ~table.complete)
+                .subquery("ranked_stored_incomplete")
+            )
+            row_alias = sa.orm.aliased(table, ranked_inc)
+            is_held = sa.and_(
+                ranked_inc.c.config_digest == sa.any_(text_array(digests)),
+                ranked_inc.c.round_pool == held_round.round_pool,
+                ranked_inc.c.round_number == held_round.round_number,
+            )
+            picked = (
+                await session.execute(
+                    sa.select(row_alias, ranked_inc.c.position)
+                    .where(sa.or_(is_held, ranked_inc.c.position == incomplete_offset))
+                    .order_by(sa.case((is_held, 0), else_=1), ranked_inc.c.position)
+                    .limit(1)
+                )
+            ).first()
+            if picked is None:
+                return None, incomplete_offset
+            return picked[0], int(picked[1])
+    found = list(
+        await session.scalars(
+            sa.select(table)
+            .where(mine, ~table.complete)
+            .order_by(*_nearest_stored_order())
+            .limit(1)
+            .offset(incomplete_offset)
+        )
+    )
+    return (found[0] if found else None), incomplete_offset
+
+
+async def stored_dataset_leaderboard(
+    session: AsyncSession,
+    dataset_id: UUID,
+    *,
+    limit: int,
+    offset: int,
+    incomplete_offset: int,
+    missing_limit: int,
+    missing_offset: int,
+    section: Literal["all", "completed", "progress"] = "all",
+    held_round: DatasetRoundKey | None = None,
+) -> DatasetLeaderboard:
+    """Read a public dataset's Standard leaderboard from stored rows only, or answer
+    Building when unbuilt or definition-marked; every reader sees the same board."""
+    header = await session.get(StoredDatasetRounds, dataset_id)
+    if header is None or header.stored_at is None or header.task_count is None:
+        logger.info(
+            "leaderboard_building kind=dataset owner=%s reason=missing", dataset_id
+        )
+        return DatasetLeaderboard([], 0, 0, None, building=True)
+    marks = await marks_of(session, [header.board_id])
+    if marks and not serves_stored_page(marks[header.board_id][1]):
+        logger.info(
+            "leaderboard_building kind=dataset owner=%s reason=definition", dataset_id
+        )
+        return DatasetLeaderboard([], 0, 0, None, building=True)
+    has_mark = bool(marks)
+    if header.task_count == 0:
+        return DatasetLeaderboard(
+            [],
+            0,
+            0,
+            None,
+            scores_updating=has_mark,
+            scores_stale=False,
+            building=False,
+            stored_at=header.stored_at,
+        )
+    public_task_ids = (
+        list(
+            await session.scalars(
+                sa.select(Task.task_id).where(
+                    Task.task_id == sa.any_(uuid_array(header.task_ids)),
+                    public_task_clause(),
+                )
+            )
+        )
+        if header.task_ids
+        else []
+    )
+    updating, stale = await scores_state(session, public_task_ids)
+    scores_updating = updating or has_mark
+
+    table = StoredDatasetRoundRow
+    mine = table.dataset_id == dataset_id
+    total = 0
+    ranked_entries: list[Any] = []
+    if section != "progress":
+        total = int(
+            await session.scalar(sa.select(sa.func.count()).where(mine, table.complete))
+            or 0
+        )
+        if total > 0:
+            latest_analysis = (
+                sa.select(Analysis.analysis_id)
+                .where(
+                    Analysis.round_id == CompletedRound.round_id,
+                    Analysis.status == AnalysisStatus.READY,
+                    ~Analysis.owner_only,
+                )
+                .order_by(
+                    Analysis.round_revision.desc(),
+                    Analysis.created_at.desc(),
+                    Analysis.analysis_id.desc(),
+                )
+                .limit(1)
+                .correlate(CompletedRound)
+                .scalar_subquery()
+            )
+            ranked_entries = list(
+                (
+                    await session.execute(
+                        sa.select(
+                            table,
+                            CompletedRound.round_id,
+                            latest_analysis.label("latest_analysis_id"),
+                        )
+                        .outerjoin(
+                            CompletedRound,
+                            sa.and_(
+                                CompletedRound.dataset_id == table.dataset_id,
+                                CompletedRound.config_digest == table.config_digest,
+                                CompletedRound.round_pool == table.round_pool,
+                                CompletedRound.round_number == table.round_number,
+                            ),
+                        )
+                        .where(mine, table.complete)
+                        .order_by(
+                            table.score.desc(),
+                            table.completed_at.desc(),
+                            table.config_digest,
+                            table.round_pool,
+                            table.round_number,
+                        )
+                        .limit(limit)
+                        .offset(offset)
+                    )
+                ).all()
+            )
+
+    incomplete_total = 0
+    resolved_offset = incomplete_offset
+    nearest_row: StoredDatasetRoundRow | None = None
+    gaps: list[Mapping[Any, Any]] = []
+    if section != "completed":
+        incomplete_total = int(
+            await session.scalar(
+                sa.select(sa.func.count()).where(mine, ~table.complete)
+            )
+            or 0
+        )
+        if incomplete_total > 0:
+            nearest_row, resolved_offset = await _read_nearest_incomplete(
+                session, dataset_id, incomplete_offset, held_round
+            )
+            if nearest_row is not None:
+                ordinals = (nearest_row.missing_ordinals or [])[
+                    missing_offset : missing_offset + missing_limit
+                ]
+                if ordinals:
+                    gaps = list(
+                        (
+                            await session.execute(
+                                sa.select(
+                                    CanonicalDatasetTask.task_id,
+                                    CanonicalDatasetTask.harbor_name.label("name"),
+                                    Task.version.label("task_version"),
+                                )
+                                .join(Task, pinned_task())
+                                .where(
+                                    CanonicalDatasetTask.dataset_id == dataset_id,
+                                    CanonicalDatasetTask.ordinal
+                                    == sa.any_(
+                                        sa.literal(list(ordinals), sa.ARRAY(sa.Integer))
+                                    ),
+                                )
+                                .order_by(CanonicalDatasetTask.ordinal)
+                            )
+                        )
+                        .mappings()
+                        .all()
+                    )
+
+    raw_rounds = [stored_round(row) for row, _, _ in ranked_entries]
+    if nearest_row is not None:
+        raw_rounds.append(stored_round(nearest_row))
+    named_rounds = await with_names(session, raw_rounds) if raw_rounds else []
+    observed = (
+        await observed_efforts(
+            session, {round_["config_digest"] for round_ in named_rounds}
+        )
+        if named_rounds
+        else {}
+    )
+    rows = [
+        round_row(
+            {
+                **named_rounds[index],
+                "round_id": round_id,
+                "latest_analysis_id": analysis_id,
+            },
+            task_count=header.task_count,
+            observed=observed,
+        )
+        for index, (_, round_id, analysis_id) in enumerate(ranked_entries)
+    ]
+    progress = (
+        progress_read(
+            {**named_rounds[-1], "missing_tasks": [dict(gap) for gap in gaps]},
+            task_count=header.task_count,
+            observed=observed,
+            missing_limit=missing_limit,
+            missing_offset=missing_offset,
+        )
+        if nearest_row is not None
+        else None
+    )
+    return DatasetLeaderboard(
+        rows,
+        total,
+        header.task_count,
+        progress,
+        incomplete_total,
+        resolved_offset,
+        scores_updating,
+        stale,
+        building=False,
+        stored_at=header.stored_at,
+    )

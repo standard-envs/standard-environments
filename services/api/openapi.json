@@ -9139,6 +9139,12 @@
       "DatasetLeaderboardPage": {
         "description": "A bounded leaderboard read and its server generation time.",
         "properties": {
+          "building": {
+            "default": false,
+            "description": "The dataset's stored board is still building.",
+            "title": "Building",
+            "type": "boolean"
+          },
           "dataset_id": {
             "format": "uuid",
             "title": "Dataset Id",

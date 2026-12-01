@@ -1,0 +1,53 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "agent9/sta-135-public-standard-board-stored"
+  at: "2026-12-01T07:24:43.550402Z"
+  kind: reread
+  status: pass
+  method: "Read the updated rounds header passage against stored_dataset_rounds.stored_dataset_leaderboard, routers/datasets.py, analyze_stats.backfill_dataset_headers, benchmarks-index.tsx, hooks.ts and benchmark-cache/provider.tsx. Rest of note not re-read."
+  details: "Documented STA-135 (34a PR 3/3): stored-only GET reads, Building on unbuilt/definition-marked headers across REST and web lanes, scores_updating on mid-run held score marks, and start-pass backfill marking unbuilt headers."
+- note: "okf/architectures/live-events.md"
+  by: "agent9/sta-135-public-standard-board-stored"
+  at: "2026-12-01T07:24:45.316734Z"
+  kind: reread
+  status: pass
+  method: "Read the updated dataset rounds header wake passage against routers/datasets.py and stored_dataset_rounds.stored_dataset_leaderboard. Rest of note not re-read."
+  details: "Updated mid-run wake passage: both GET routes read stored_dataset_rounds/stored_dataset_round_rows only, showing scores_updating=True until the run-end rebuild."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent9/sta-135-public-standard-board-stored"
+  at: "2026-12-01T07:24:47.169079Z"
+  kind: reread
+  status: pass
+  method: "Read the updated Stored dataset rounds paragraph against stored_dataset_rounds.stored_dataset_leaderboard and routers/datasets.py. Rest of note not re-read."
+  details: "Updated Stored dataset rounds section: both dataset leaderboard routes read stored rows exclusively and return building=True when unbuilt or definition-marked."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent9/sta-135-public-standard-board-stored"
+  at: "2026-12-01T07:24:48.514762Z"
+  kind: reread
+  status: pass
+  method: "Read the updated dataset_leaderboard paragraph against routers/datasets.py and stored_dataset_rounds.stored_dataset_leaderboard. Rest of note not re-read."
+  details: "Noted STA-135 switch of both public dataset leaderboard GET routes to stored_dataset_leaderboard while keeping dataset_leaderboard for completion panel and parity tests."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent9/sta-135-public-standard-board-stored"
+  at: "2026-12-01T07:24:49.974836Z"
+  kind: reread
+  status: pass
+  method: "Read the updated Benchmarks guide summary against services/api/src/ge_api/docs_seed/benchmarks.json. Rest of note not re-read."
+  details: "Updated Benchmarks guide summary to describe shared stored Standard board updates after run-end builds and the Building notice."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-135-public-standard-board-stored"
+  at: "2026-12-01T07:24:51.763020Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, live-events.md and run-outcome-classification.md changed. Searched all three notes with rg for stored_dataset_rounds, backfill_dataset_headers, stored_dataset_leaderboard, dataset_leaderboard, benchmarks.json and Building this leaderboard: no match. Rest of notes not read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent9/sta-135-public-standard-board-stored"
+  at: "2026-12-01T07:24:51.763020Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, live-events.md and run-outcome-classification.md changed. Searched all three notes with rg for stored_dataset_rounds, backfill_dataset_headers, stored_dataset_leaderboard, dataset_leaderboard, benchmarks.json and Building this leaderboard: no match. Rest of notes not read."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "agent9/sta-135-public-standard-board-stored"
+  at: "2026-12-01T07:24:51.763020Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, live-events.md and run-outcome-classification.md changed. Searched all three notes with rg for stored_dataset_rounds, backfill_dataset_headers, stored_dataset_leaderboard, dataset_leaderboard, benchmarks.json and Building this leaderboard: no match. Rest of notes not read."

@@ -435,3 +435,16 @@ it("asks a read the purge cleared again on a heartbeat, and never the read the A
   expect(await screen.findByText("Sibling scores")).toBeInTheDocument();
   expect(refused, "RED-WITNESS the refused read is left alone").toHaveBeenCalledTimes(1);
 });
+
+it("does not persist a Building leaderboard response in the browser cache", async () => {
+  const buildingQuery = vi.fn(async () => ({ items: [], total: 0, building: true }));
+  /** Render a cacheable leaderboard snapshot query that answers Building. */
+  function BuildingSnapshot() {
+    const result = useBenchmarkQuery({ queryKey: key, queryFn: buildingQuery });
+    return <p>{result.data?.building ? "Building" : "Ready"}</p>;
+  }
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><IdentityProvider initialIdentity={{ userId: "owner", role: "contributor", displayName: "Owner", canReview: false }}><BenchmarkCacheProvider><BuildingSnapshot /></BenchmarkCacheProvider></IdentityProvider></QueryClientProvider>);
+  expect(await screen.findByText("Building")).toBeInTheDocument();
+  expect(fake.entries.has(hashKey(key))).toBe(false);
+});

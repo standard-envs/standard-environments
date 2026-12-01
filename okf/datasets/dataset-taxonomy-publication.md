@@ -989,9 +989,17 @@ dataset on a session run in turn and the later one scores what the earlier commi
 rebuild scores with no transaction open (`dataset_rounds_for_store`) and `write_dataset_rounds`
 takes the lock only to write, where a mark check refuses a score older than a stored one. The
 header is a board: events that change what the rounds read mark it, and `rebuild_dataset`
-writes the rows again (`okf/architectures/analyze-board.md`). Nothing reads the rows yet: the dataset leaderboard
-still answers from the live relation. The shared round statement still carries the representative
-rule, and a score drain reads it through `family_round_rows`.
+writes the rows again (`okf/architectures/analyze-board.md`). Since 2026-12-01 (STA-135),
+both `GET /datasets/{id}/leaderboard` and `GET /datasets/{id}/leaderboard/snapshot` read
+exclusively from `stored_dataset_rounds` and `stored_dataset_round_rows` via
+`stored_dataset_leaderboard` (never calling `dataset_leaderboard` or scoring trials),
+serving the same shared board to every viewer and answering `building: true` when the
+header is missing, unbuilt (`stored_at` null), or carries a `definition` mark (affecting
+both REST routes and the Benchmarks Library Standard view on every lane); a `data` or held
+`score` mark serves the stored rows with `scores_updating: true` until the run-end rebuild
+lands. `dataset_leaderboard` remains for the completion panel action and build parity tests.
+The shared round statement still carries the representative rule, and a score drain reads it
+through `family_round_rows`.
 
 ## Round analyses on the benchmark page (2026-10-11)
 

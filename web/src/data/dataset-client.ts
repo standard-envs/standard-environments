@@ -269,6 +269,7 @@ export interface DatasetLeaderboardPage {
   readonly incompleteRoundOffset: number;
   readonly scoresUpdating?: boolean;
   readonly scoresStale?: boolean;
+  readonly building?: boolean;
 }
 
 export interface DatasetLeaderboardQuery {
@@ -404,6 +405,7 @@ const datasetLeaderboardWireSchema = z.object({
   incomplete_round_offset: z.number().int().nonnegative().optional(),
   scores_updating: z.boolean().default(false),
   scores_stale: z.boolean().default(false),
+  building: z.boolean().default(false),
   nearest_incomplete_round: datasetLeaderboardProgressWireSchema.nullable().optional(),
 });
 
@@ -769,6 +771,7 @@ async function readDatasetLeaderboard(path: string, signal?: AbortSignal): Promi
     incompleteRoundOffset: page.incomplete_round_offset ?? 0,
     scoresUpdating: page.scores_updating,
     scoresStale: page.scores_stale,
+    building: page.building,
     nearestIncompleteRound: page.nearest_incomplete_round
       ? progressFromWire(page.nearest_incomplete_round)
       : null,

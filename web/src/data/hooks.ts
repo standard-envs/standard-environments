@@ -646,7 +646,7 @@ export function useDatasetLeaderboard(
       }
       return page ?? null;
     },
-    enabled: enabled && allCompleted && !!completed.data,
+    enabled: enabled && allCompleted && !!completed.data && !completed.data.building,
     refetchOnWindowFocus: false,
     retry: (failures, error) => firstLoadRetries(queryClient, progressKey, failures, error),
   });
