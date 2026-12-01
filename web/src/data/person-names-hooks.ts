@@ -34,7 +34,8 @@ export function usePersonNames(userIds: readonly string[]): PersonNames {
     queryFn: ({ signal }) => fetchPersonNames(distinct, signal),
     enabled: distinct.length > 0 && !synced && rows !== ZERO_PENDING,
   });
-  const answered = synced ?? query.data;
+  // Held rows are an earlier id set's, which REST may since have added to, so they never replace the names shown.
+  const answered = synced && held ? undefined : synced ?? query.data;
   const [shown, setShown] = useState(answered);
   if (answered && answered !== shown) setShown(answered);
   return { data: answered ?? shown, isSuccess: synced ? !held : rows !== ZERO_PENDING && query.isSuccess };

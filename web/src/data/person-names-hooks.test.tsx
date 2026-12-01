@@ -144,6 +144,21 @@ it("reads REST for a grown id set the replica leaves unanswered, keeping the nam
   expect(fallbacks()).toEqual(["people.names: slow"]);
 });
 
+/** Names REST added stay shown when the replica, still silent, offers its older rows for the next set. */
+it("keeps REST's names when a later set waits beside the replica's older rows", async () => {
+  vi.spyOn(client, "fetchPersonNames").mockResolvedValue(named(["a", "Alice"], ["b", "Bob"]));
+  const { ask, shown } = watchNames(["a"]);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  act(() => sync.listeners[0]([{ userId: "a", displayName: "Alice", role: "contributor" }], "complete"));
+  ask(["a", "b"]);
+  await elapse(ZERO_WAIT_DEADLINE_MS);
+  await elapse(100);
+  expect(shown()).toBe("Alice,Bob|true");
+
+  ask(["a", "b", "c"]);
+  expect(shown()).toBe("Alice,Bob|false");
+});
+
 /** Names REST gave stay shown while the replica is waited on for a grown set. */
 it("keeps REST's names while the replica is waited on for a grown id set", async () => {
   vi.spyOn(client, "fetchPersonNames").mockResolvedValue(named(["a", "Alice"]));
