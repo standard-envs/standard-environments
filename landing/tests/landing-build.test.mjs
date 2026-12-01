@@ -818,7 +818,7 @@ test("every built page with a footer other than the terms page links to the term
   const hasFooter = (file) => /<footer\b/.test(readBuilt(site.out, file));
   /** Whether a page is not the terms page itself. */
   const notTerms = (page) => page !== "terms/index.html";
-  for (const route of ["index.html", "about/index.html", "contact/index.html", "benchmarks/index.html", "security-policy/index.html"]) {
+  for (const route of ["index.html", "blog/index.html", "about/index.html", "contact/index.html", "benchmarks/index.html", "security-policy/index.html"]) {
     assert.ok(hasFooter(route), `${route} has no footer, so it cannot link the terms page`);
   }
   const withFooter = readdirSync(site.out, { recursive: true }).filter(isHtml).filter(hasFooter);
