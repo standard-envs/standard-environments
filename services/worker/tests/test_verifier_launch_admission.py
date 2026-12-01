@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import pytest
 
+from ge_api.db.tables import DraftRevisionRun, ValidityGateRun
 from ge_api.services import sandbox
 from ge_api.services.sandbox import TaskComposeRunRefused
 from ge_core.bundle import task_reference
@@ -116,3 +117,58 @@ async def test_batch_phase_cancels_a_compose_refusal(monkeypatch, tmp_path, refu
     service._runner_cancel.assert_awaited_once()
     assert str(refusal) in outcome.error
     assert job.last_error == outcome.error
+
+
+@pytest.mark.parametrize(
+    ("gate", "draft", "stale_archive", "approved"),
+    [
+        (False, False, False, True),
+        (False, False, True, False),
+        (False, True, False, False),
+        (True, False, False, True),
+        (True, False, True, False),
+        (True, True, False, False),
+    ],
+)
+async def test_retained_verifier_approval_uses_its_committed_version_and_archive(
+    gate, draft, stale_archive, approved
+):
+    """Approve only the committed subject whose archive the retained job will run."""
+    task_id, job_id, revision_id = uuid4(), uuid4(), uuid4()
+    archive_digest = "sha256:" + "a" * 64
+    job = SimpleNamespace(
+        job_id=job_id,
+        task_id=None if gate else task_id,
+        kind=worker.GATE_KIND if gate else worker.HARBOR_RUN_KIND,
+    )
+
+    async def association(model, identity):
+        """Return the persisted draft or committed gate association for this job."""
+        if identity != job_id:
+            return None
+        if model is ValidityGateRun and gate:
+            return SimpleNamespace(
+                task_id=None if draft else task_id,
+                draft_revision_id=revision_id if draft else None,
+            )
+        if model is DraftRevisionRun and draft and not gate:
+            return SimpleNamespace(revision_id=revision_id)
+        return None
+
+    async def approved_archive(query):
+        """Only the approved catalog row at the exact id and digest is visible."""
+        parameters = query.compile().params.values()
+        if task_id in parameters and archive_digest in parameters:
+            return task_id
+        return None
+
+    session = AsyncMock(
+        get=AsyncMock(side_effect=association),
+        scalar=AsyncMock(side_effect=approved_archive),
+    )
+    service = object.__new__(worker.JobService)
+    pinned = "sha256:" + "b" * 64 if stale_archive else archive_digest
+
+    assert await service._approve_job_verifier(session, job, pinned) is approved
+    if draft:
+        session.scalar.assert_not_awaited()

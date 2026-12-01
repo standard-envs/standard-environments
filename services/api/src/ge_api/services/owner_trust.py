@@ -157,7 +157,8 @@ async def author_scoped_tasks(
 async def privileged_verifier_approved(
     session: AsyncSession | None, task_id: UUID | None, archive_digest: str | None
 ) -> bool:
-    """Check review or explicit owner trust for the exact stored task bytes."""
+    """Check review or explicit owner trust for the exact stored task bytes.
+    On-demand versions can use existing trust receipts. Prebuilt versions use review."""
     if session is None or task_id is None or archive_digest is None:
         return False
     owner_trusted = sa.exists().where(
