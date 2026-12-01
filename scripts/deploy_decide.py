@@ -24,6 +24,7 @@ DEPLOYABLE = (
     ".python-version",
     ".nvmrc",
     "scripts/build_hosted_image.py",
+    "scripts/zero_runtime_inputs.py",
     "scripts/hosted_image_apt.sh",
     "scripts/hosted_build_record.py",
     "scripts/temporal-dev.sh",

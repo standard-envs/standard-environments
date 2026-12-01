@@ -1,0 +1,28 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agy/sta-165b-zero-runtime-followup"
+  at: "2026-12-01T17:38:41.069766Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sources entries in zero-display-sync.md and main-vm.md against scripts/zero_runtime_inputs.py, scripts/build_hosted_image.py (_listed_inputs), scripts/deploy_decide.py (DEPLOYABLE), and test_build_hosted_image_script.py + test_deploy_workflow_script.py (206 passed in 31.01 s). Did not re-read the rest of either note."
+  details: "Updated sources resource path from packages/ge-core/src/ge_core/zero_runtime_inputs.py to scripts/zero_runtime_inputs.py."
+- note: "okf/runbooks/main-vm.md"
+  by: "agy/sta-165b-zero-runtime-followup"
+  at: "2026-12-01T17:38:41.069766Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sources entries in zero-display-sync.md and main-vm.md against scripts/zero_runtime_inputs.py, scripts/build_hosted_image.py (_listed_inputs), scripts/deploy_decide.py (DEPLOYABLE), and test_build_hosted_image_script.py + test_deploy_workflow_script.py (206 passed in 31.01 s). Did not re-read the rest of either note."
+  details: "Updated sources resource path from packages/ge-core/src/ge_core/zero_runtime_inputs.py to scripts/zero_runtime_inputs.py."
+- note: "okf/architectures/campaigns.md"
+  by: "agy/sta-165b-zero-runtime-followup"
+  at: "2026-12-01T17:38:42.302410Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md updated its sources entry for scripts/zero_runtime_inputs.py; neither dependent note mentions zero_runtime_inputs (0 matches). Not read otherwise."
+  details: "No text change needed."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agy/sta-165b-zero-runtime-followup"
+  at: "2026-12-01T17:38:42.302410Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md updated its sources entry for scripts/zero_runtime_inputs.py; neither dependent note mentions zero_runtime_inputs (0 matches). Not read otherwise."
+  details: "No text change needed."

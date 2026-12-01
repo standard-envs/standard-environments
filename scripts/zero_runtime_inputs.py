@@ -42,6 +42,7 @@ _REGEX_PREFIX_KEYWORDS = frozenset(
         "else",
         "do",
         "export",
+        "extends",
         "default",
         "debugger",
     }
@@ -386,6 +387,9 @@ def strip_js_comments(raw: bytes) -> tuple[bytes, bool]:
                 flush_token(")", ("ambiguous", ")"))
                 i += 1
                 continue
+            if ch == "\\":
+                # Escaped identifiers (e.g. `\u{61}return`) can look like keywords.
+                raise _AmbiguousLex()
             op = next((m for m in _MULTI_CHAR_OPS if text.startswith(m, i)), ch)
             if op in ("++", "--", ".", "?."):
                 next_prev = ("ambiguous", op)

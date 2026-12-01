@@ -30,13 +30,11 @@ def _no_host_images(monkeypatch) -> None:
     monkeypatch.setattr(subprocess, "run", run)
 
 
-def _load():
-    """Import the builder with its sibling scripts available."""
+def _load(name: str = "build_hosted_image"):
+    """Import a script from scripts/ with its sibling scripts available."""
     sys.path.insert(0, str(SCRIPTS))
     try:
-        spec = importlib.util.spec_from_file_location(
-            "build_hosted_image", SCRIPTS / "build_hosted_image.py"
-        )
+        spec = importlib.util.spec_from_file_location(name, SCRIPTS / f"{name}.py")
         module = importlib.util.module_from_spec(spec)
         assert spec.loader is not None
         sys.modules[spec.name] = module

@@ -42,12 +42,12 @@ from build_batch_runner_image import (
     harbor_fork_pin,
     stage_harbor_wheels,
 )
+from zero_runtime_inputs import normalize_zero_input
 
 from ge_core.baked_clis import baked_rows, render_rows
 from ge_core.run_plugins import MANIFEST_NAME
 from ge_core.runner_code import build_wheels, workspace_members, write_manifest
 from ge_core.runner_contract import runner_contract_digest
-from ge_core.zero_runtime_inputs import normalize_zero_input
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_REGISTRY = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge"
@@ -403,51 +403,45 @@ def _listed_inputs(image: HostedImage) -> bytes:
     """Return canonical tree entries for `image.inputs`, normalizing selected paths."""
     if not image.inputs:
         return b""
-    if not image.normalize_input or not image.normalized_inputs:
-        return subprocess.run(
-            ["git", "-C", str(REPO_ROOT), "ls-tree", "-r", "HEAD", "--", *image.inputs],
-            check=True,
-            capture_output=True,
-        ).stdout
+    use_norm = bool(image.normalize_input and image.normalized_inputs)
+    ls_cmd = ["git", "-C", str(REPO_ROOT), "ls-tree", "-r"] + (
+        ["-z"] if use_norm else []
+    )
     raw_tree = subprocess.run(
-        [
-            "git",
-            "-C",
-            str(REPO_ROOT),
-            "ls-tree",
-            "-r",
-            "-z",
-            "HEAD",
-            "--",
-            *image.inputs,
-        ],
-        check=True,
-        capture_output=True,
+        [*ls_cmd, "HEAD", "--", *image.inputs], check=True, capture_output=True
     ).stdout
-    entries: list[tuple[str, str, str, str]] = []
+    if not use_norm:
+        return raw_tree
+    assert image.normalize_input is not None
+    prefixes = tuple(prefix.encode("ascii") for prefix in image.normalized_inputs)
+    entries: list[tuple[bytes, bytes, bytes, bytes, bool]] = []
     for record in raw_tree.split(b"\0"):
         if not record:
             continue
         meta, raw_path = record.split(b"\t", 1)
-        mode, obj_type, blob = meta.decode().split()
-        entries.append((mode, obj_type, blob, raw_path.decode()))
-    target_blobs = sorted(
-        {
-            blob
-            for _mode, obj_type, blob, path in entries
-            if obj_type == "blob" and path.startswith(image.normalized_inputs)
-        }
+        mode, obj_type, blob = meta.split()
+        # Normalize only regular-file blobs (never 120000 symlinks or 160000 gitlinks).
+        should_norm = (
+            mode.startswith(b"100")
+            and obj_type == b"blob"
+            and raw_path.startswith(prefixes)
+        )
+        entries.append((mode, obj_type, blob, raw_path, should_norm))
+    contents = _git_blobs(
+        sorted({b.decode("ascii") for _, _, b, _, norm in entries if norm})
     )
-    contents = _git_blobs(target_blobs)
-    lines: list[str] = []
-    for mode, obj_type, blob, path in entries:
+    out: list[bytes] = []
+    for mode, obj_type, blob, raw_path, should_norm in entries:
         digest = blob
-        if obj_type == "blob" and path.startswith(image.normalized_inputs):
-            normalized = image.normalize_input(path, contents[blob])
+        if should_norm:
+            path_key = raw_path.decode("utf-8", errors="surrogateescape")
+            normalized = image.normalize_input(path_key, contents[blob.decode("ascii")])
             if normalized is not None:
-                digest = "norm-" + hashlib.sha256(normalized).hexdigest()
-        lines.append(f"{mode} {obj_type} {digest}\t{path}\n")
-    return "".join(lines).encode()
+                digest = b"norm-" + hashlib.sha256(normalized).hexdigest().encode(
+                    "ascii"
+                )
+        out.append(mode + b" " + obj_type + b" " + digest + b"\t" + raw_path + b"\0")
+    return b"".join(out)
 
 
 def content_version(

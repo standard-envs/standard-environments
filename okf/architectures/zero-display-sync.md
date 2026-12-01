@@ -17,7 +17,7 @@ sources:
   - resource: "services/zero/src/handler.ts"
   - resource: "infra/zero/bootstrap.sql"
   - resource: "infra/control-plane/dev/zero.tf"
-  - resource: "packages/ge-core/src/ge_core/zero_runtime_inputs.py"
+  - resource: "scripts/zero_runtime_inputs.py"
 covers:
   - "services/api/src/ge_api/db/zero_publication.py"
   - "services/api/src/ge_api/db/tables/zero_publication.py"
