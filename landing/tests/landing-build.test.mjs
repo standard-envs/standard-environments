@@ -813,10 +813,21 @@ test("every built page with a footer other than the terms page links to the term
   const withFooter = pages.filter((file) => /<footer\b/.test(readBuilt(site.out, file)));
   assert.ok(withFooter.length >= 4, `only ${withFooter.length} built pages have a footer`);
   for (const file of withFooter.filter((page) => page !== "terms/index.html")) {
-    assert.match(readBuilt(site.out, file), /href="\/terms\/"/, `${file} footer does not link to /terms/`);
+    const { document } = parseHTML(readBuilt(site.out, file));
+    for (const footer of document.querySelectorAll("footer")) {
+      assert.ok(footer.querySelector('a[href="/terms/"]'), `${file} footer does not link to /terms/`);
+    }
   }
 });
 
 test("the terms page footer links the security policy, like the other footers", () => {
-  assert.match(readBuilt(site.out, "terms/index.html"), /href="\/security-policy\/"/, "the terms page footer does not link the security policy");
+  const { document } = parseHTML(readBuilt(site.out, "terms/index.html"));
+  assert.ok(document.querySelector("footer").querySelector('a[href="/security-policy/"]'), "the terms page footer does not link the security policy");
+});
+
+test("every link in the terms page body is a button, as the UI rule asks", () => {
+  const { document } = parseHTML(readBuilt(site.out, "terms/index.html"));
+  for (const link of document.querySelectorAll("main a")) {
+    assert.ok(link.getAttribute("class")?.split(" ").includes("button"), `${link.textContent} is a text link`);
+  }
 });
