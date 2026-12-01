@@ -296,7 +296,8 @@ re-mints every client.
   route is outside the AuthKit sign-in and forwards only the API's `/blog/review*`,
   `/blog/reviews*` and `/blog/comments*` routes, with the caller's token; a new comment needs the
   Worker's own short-lived signature. Comment reads with more than one `post` are refused
-  before forwarding; the contact form rejects quotes and backslashes in email addresses.
+  before forwarding; the contact form accepts quoted local parts with valid escapes, and
+  rejects malformed quotes, backslashes and angle brackets in the rest of an email address.
   Public comments have request-size, posting-rate and
   thread-capacity limits; public and moderation reads page through retained comments
   (limits, legacy compatibility and exceptional oversized rows: "Comments" in `landing/README.md`). While the tunnel or

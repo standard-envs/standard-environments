@@ -26,7 +26,7 @@ export interface ContactEnv {
 
 
 const SITEVERIFY = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
-const EMAIL_SHAPE = /^[^\s@"\\]+@[^\s@"\\]+\.[^\s@"\\]+$/;
+const EMAIL_SHAPE = /^(?:"(?:[\x20-\x21\x23-\x5b\x5d-\x7e]|\\[\x20-\x7e])*"|[^\s@"\\<>]+)@[^\s@"\\<>]+\.[^\s@"\\<>]+$/;
 
 /** A JSON reply the contact form renders as sent, refused, try-again or unavailable. */
 function reply(status: number, body: Record<string, string>): Response {

@@ -126,3 +126,21 @@ test("GET is not a form handler, and an unconfigured endpoint says so instead of
   assert.equal(res.status, 503);
   assert.equal((await res.json()).status, "unavailable");
 });
+
+test("valid quoted local parts remain valid reply-to addresses", async () => {
+  for (const email of ['"ada"@example.com', '"ada\\"lovelace"@example.com']) {
+    const { env, sent } = envWith();
+    const res = await handleContact(submission({ email }), env, turnstile(true));
+    assert.equal(res.status, 200);
+    assert.equal(sent[0].replyTo.email, email);
+  }
+});
+
+test("malformed quoted emails cannot break the reply-to header", async () => {
+  for (const email of ['"ada@example.com', 'ada"@example.com', 'ada\\@example.com', 'ada>@example.com', '"ada"<>@example.com']) {
+    const { env, sent } = envWith();
+    const res = await handleContact(submission({ email }), env, turnstile(true));
+    assert.equal(res.status, 400, email);
+    assert.equal(sent.length, 0);
+  }
+});
