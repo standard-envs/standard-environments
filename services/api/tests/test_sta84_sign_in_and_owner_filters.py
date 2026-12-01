@@ -58,6 +58,8 @@ def _starts_subquery(clause: object) -> bool:
     """Whether *clause* is, or immediately wraps, an EXISTS or SELECT."""
     if _subquery(clause):
         return True
+    if not isinstance(clause, sa.ClauseElement):
+        return False
     return type(clause).__name__ == "Grouping" and any(
         _subquery(child) for child in clause.get_children()
     )
@@ -65,6 +67,8 @@ def _starts_subquery(clause: object) -> bool:
 
 def _negation(clause: object) -> bool:
     """Whether *clause* is NOT of a boolean, rather than NOT of a subquery."""
+    if not isinstance(clause, sa.ClauseElement):
+        return False
     if getattr(clause, "operator", None) is not operators.inv:
         return False
     children = list(clause.get_children())
@@ -73,7 +77,7 @@ def _negation(clause: object) -> bool:
 
 def _collect(
     clause: object,
-    expected: sa.ClauseElement[Any],
+    expected: sa.ClauseElement,
     negated: bool,
     found: list[bool],
 ) -> None:
@@ -94,7 +98,7 @@ def _collect(
         _collect(child, expected, negated, found)
 
 
-def _sense(clause: object, expected: sa.ClauseElement[Any]) -> int:
+def _sense(clause: object, expected: sa.ClauseElement) -> int:
     """1 when *expected* is required, -1 when negated, and 0 when absent."""
     found: list[bool] = []
     _collect(clause, expected, False, found)
@@ -235,7 +239,7 @@ def _trial_arm() -> sa.ColumnElement[bool]:
     )
 
 
-def _privacy_hides(job: _Job, clause: sa.ClauseElement[Any]) -> bool:
+def _privacy_hides(job: _Job, clause: sa.ClauseElement) -> bool:
     """Whether the positive owner-only arms, not a negated copy, hide *job*."""
     if job.submitted_by == _CALLER.user_id and _sense(clause, _caller_arm()) > 0:
         return False
@@ -259,7 +263,7 @@ def _trials(job: _Job) -> tuple[_Trial, ...]:
     )
 
 
-def _trial_kept(trial: _Trial, clause: sa.ClauseElement[Any]) -> bool:
+def _trial_kept(trial: _Trial, clause: sa.ClauseElement) -> bool:
     """Whether this trial predicate, including a NOT around it, would return *trial*."""
     sense = _sense(clause, _trial_arm())
     if sense == 0:
@@ -268,13 +272,13 @@ def _trial_kept(trial: _Trial, clause: sa.ClauseElement[Any]) -> bool:
     return allowed if sense > 0 else not allowed
 
 
-def _where(statement: sa.Select[Any]) -> sa.ClauseElement[Any]:
+def _where(statement: sa.Select[Any]) -> sa.ClauseElement:
     """The statement's WHERE clause, or the statement when it has none."""
     target = getattr(statement, "whereclause", None)
     return statement if target is None else target
 
 
-def _kept(job: _Job, clause: sa.ClauseElement[Any], sql: str) -> bool:
+def _kept(job: _Job, clause: sa.ClauseElement, sql: str) -> bool:
     """Whether this lookup's lane and privacy structure would return *job*."""
     if "NOT IN" in sql:
         on_lane = job.environment not in LIVE_LANES
