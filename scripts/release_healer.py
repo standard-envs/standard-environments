@@ -126,8 +126,8 @@ def _owner_ci(snap: Snapshot) -> tuple[Run | None, str]:
 def chain_decision(
     snap: Snapshot, now: datetime, owes: Callable[[str, str], bool]
 ) -> Decision:
-    """Repair the tip's chain once when, STALL after it stopped, the tip is not live;
-    `owes(live, tip)` says whether the tip carries anything deployable since `live`."""
+    """Repair the tip's chain once, STALL after it stopped, unless the tip is live and
+    no gateway apply is owed; `owes(live, tip)` says if anything deployable changed."""
     ci, why = _owner_ci(snap)
     if ci is None:
         return Decision(None, why)
