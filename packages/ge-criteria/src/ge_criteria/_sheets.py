@@ -22,7 +22,9 @@ import csv
 import errno
 import io
 import re
+import shutil
 import threading
+import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,6 +35,7 @@ from ._evidence import (
     OpenedArtifact,
     artifact_refusal,
     open_regular,
+    open_root_dir,
     private_temp_dir,
 )
 
@@ -183,12 +186,15 @@ def resolve_reference(workspace: Path, path: str) -> OpenedArtifact:
 
 def open_verified_artifact(workspace: Path, target: Path, label: str) -> OpenedArtifact:
     """Validate and open an existing workspace path with ``O_NOFOLLOW`` + ``fstat``."""
-    reason = artifact_refusal(target, workspace)
-    if reason is not None:
-        raise RefusedArtifact(f"agent artifact {label!r} refused: {reason}")
-    # Open the verified file descriptor right away so swaps between check and read fail.
     try:
-        return OpenedArtifact(target, open_regular(target, root=workspace))
+        with open_root_dir(workspace) as (_resolved_root, root_fd):
+            reason = artifact_refusal(target, workspace)
+            if reason is not None:
+                raise RefusedArtifact(f"agent artifact {label!r} refused: {reason}")
+            # Pin workspace fd before validation so root swaps cannot redirect open.
+            return OpenedArtifact(
+                target, open_regular(target, root=workspace, root_fd=root_fd)
+            )
     except NotRegularFileError as exc:
         raise RefusedArtifact(f"agent artifact {label!r} refused: {exc}") from exc
     except FileNotFoundError as exc:
@@ -272,12 +278,18 @@ def _coerce(value: str) -> Any:
 
 
 def _load_excel_values(artifact: OpenedArtifact, sheet: str | None) -> Grid:
-    workbook = _load_workbook(artifact, data_only=True, read_only=True)
-    try:
-        worksheet = _pick_sheet(workbook, sheet, artifact.name)
-        return Grid(rows=[list(row) for row in worksheet.iter_rows(values_only=True)])
-    finally:
-        workbook.close()
+    """Read evaluated cell values from an Excel *artifact* stream into a ``Grid``."""
+    from openpyxl import load_workbook
+
+    with _xlsx_stream(artifact) as stream:
+        workbook = load_workbook(stream, data_only=True, read_only=True)
+        try:
+            worksheet = _pick_sheet(workbook, sheet, artifact.name)
+            return Grid(
+                rows=[list(row) for row in worksheet.iter_rows(values_only=True)]
+            )
+        finally:
+            workbook.close()
 
 
 def load_workbook_styled(workspace: Path, path: str, sheet: str | None = None):
@@ -287,14 +299,17 @@ def load_workbook_styled(workspace: Path, path: str, sheet: str | None = None):
     ``data_only=False``, which is the only way to see formula text, and avoids
     read-only mode, which strips the style objects the formatting checks need.
     """
+    from openpyxl import load_workbook
+
     with resolve_artifact(workspace, path) as artifact:
         if artifact.suffix.lower() not in EXCEL_SUFFIXES:
             raise SheetError(
                 f"formatting checks require an Excel file, got {artifact.suffix!r}"
             )
 
-        workbook = _load_workbook(artifact, data_only=False, read_only=False)
-        return workbook, _pick_sheet(workbook, sheet, artifact.name)
+        with _xlsx_stream(artifact) as stream:
+            workbook = load_workbook(stream, data_only=False, read_only=False)
+            return workbook, _pick_sheet(workbook, sheet, artifact.name)
 
 
 def _pick_sheet(workbook: Any, sheet: str | None, filename: str):
@@ -316,64 +331,88 @@ def _pick_sheet(workbook: Any, sheet: str | None, filename: str):
     return workbook.worksheets[0]
 
 
-# Review note: a count-capped LRU (_XLS_CACHE_MAX) violates Code rule 12 unless
-# backed by a dated incident; scoping converted bytes to one verifier run via
-# ContextVar frees them on exit instead of retaining across runs.
 _XLS_CACHE: contextvars.ContextVar[
-    tuple[threading.Lock, dict[tuple[int, int, int, int, int], bytes]] | None
+    tuple[
+        threading.Lock,
+        Path,
+        dict[tuple[int, int, int, int, int], Path],
+        dict[tuple[int, int, int, int, int], threading.Event],
+    ]
+    | None
 ] = contextvars.ContextVar("ge_criteria_xls_cache", default=None)
 
 
 @contextlib.contextmanager
 def xls_conversion_cache() -> Iterator[None]:
-    """Scope a thread-safe ``.xls``-to-``.xlsx`` conversion cache to one run."""
+    """Scope a single-flight on-disk ``.xls``-to-``.xlsx`` cache to one run."""
     if _XLS_CACHE.get() is not None:
         yield
         return
-    token = _XLS_CACHE.set((threading.Lock(), {}))
-    try:
-        yield
-    finally:
-        _XLS_CACHE.reset(token)
+    with private_temp_dir() as cache_dir:
+        token = _XLS_CACHE.set((threading.Lock(), cache_dir, {}, {}))
+        try:
+            yield
+        finally:
+            _XLS_CACHE.reset(token)
 
 
-def _xlsx_stream(artifact: OpenedArtifact) -> io.BytesIO | BinaryIO:
-    """Return an openpyxl stream, converting ``.xls`` in a private temp dir."""
-    if artifact.suffix.lower() != ".xls":
-        return artifact.stream()
-
-    active = _XLS_CACHE.get()
-    cache_key = artifact.stat_key() if active is not None else None
-    if active is not None and cache_key is not None:
-        lock, cache = active
-        with lock:
-            cached = cache.get(cache_key)
-        if cached is not None:
-            return io.BytesIO(cached)
-
+def _convert_xls_to(
+    artifact: OpenedArtifact, temp_dir: Path, destination: Path
+) -> Path:
+    """Convert *artifact* from verified bytes inside *temp_dir* to *destination*."""
     from xls2xlsx import XLS2XLSX
 
-    # Convert from the verified open bytes inside a private folder removed on exit
-    # so nothing is ever written beside the workspace artifact.
-    with private_temp_dir() as temp_dir:
-        source = artifact.temp_copy(temp_dir, filename="source.xls")
-        destination = temp_dir / "converted.xlsx"
-        XLS2XLSX(str(source), dirname=str(temp_dir)).to_xlsx(str(destination))
-        converted = destination.read_bytes()
+    source = artifact.temp_copy(temp_dir, filename="source.xls")
+    XLS2XLSX(str(source), dirname=str(temp_dir)).to_xlsx(str(destination))
+    return destination
 
-    if active is not None and cache_key is not None:
-        lock, cache = active
+
+@contextlib.contextmanager
+def _xlsx_stream(artifact: OpenedArtifact) -> Iterator[BinaryIO]:
+    """Yield a readable workbook stream, converting ``.xls`` in a private temp dir."""
+    if artifact.suffix.lower() != ".xls":
+        yield artifact.stream()
+        return
+
+    active = _XLS_CACHE.get()
+    if active is None:
+        with private_temp_dir() as temp_dir:
+            converted = _convert_xls_to(artifact, temp_dir, temp_dir / "converted.xlsx")
+            with converted.open("rb") as handle:
+                yield handle
+        return
+
+    lock, cache_dir, cache, inflight = active
+    cache_key = artifact.stat_key()
+    owned_event: threading.Event | None = None
+    while True:
         with lock:
-            cache.setdefault(cache_key, converted)
-    return io.BytesIO(converted)
+            cached = cache.get(cache_key)
+            if cached is not None:
+                break
+            wait_event = inflight.get(cache_key)
+            if wait_event is None:
+                owned_event = threading.Event()
+                inflight[cache_key] = owned_event
+                break
+        wait_event.wait()
 
-
-def _load_workbook(
-    artifact: OpenedArtifact, *, data_only: bool, read_only: bool
-) -> Any:
-    """Load an openpyxl workbook from an already-opened spreadsheet artifact."""
-    from openpyxl import load_workbook
-
-    return load_workbook(
-        _xlsx_stream(artifact), data_only=data_only, read_only=read_only
-    )
+    if cached is None and owned_event is not None:
+        try:
+            work_dir = cache_dir / f"work-{uuid.uuid4().hex}"
+            work_dir.mkdir(mode=0o700)
+            try:
+                dest = cache_dir / f"cached-{uuid.uuid4().hex}.xlsx"
+                _convert_xls_to(artifact, work_dir, dest)
+            finally:
+                shutil.rmtree(work_dir, ignore_errors=True)
+            with lock:
+                cache[cache_key] = dest
+                cached = dest
+        finally:
+            with lock:
+                inflight.pop(cache_key, None)
+            owned_event.set()
+    assert cached is not None
+    with cached.open("rb") as handle:
+        yield handle

@@ -163,7 +163,10 @@ def _stage_database(
         if wal_suffix == "-wal":
             _check_rollback_journal(workspace, artifact)
         wal_before = _stat_wal_key(workspace, artifact, wal_path)
-        copy = artifact.temp_copy(temp_dir, filename=artifact.name)
+        staged_name = (
+            artifact.name if artifact.suffix.lower() in _DUCKDB_SUFFIXES else None
+        )
+        copy = artifact.temp_copy(temp_dir, filename=staged_name)
         wal_copy = copy.with_name(f"{copy.name}{wal_suffix}")
         wal_copy.unlink(missing_ok=True)
         wal_during: tuple[int, int, int, int, int] | None

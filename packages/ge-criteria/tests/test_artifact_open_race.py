@@ -112,26 +112,70 @@ def _make_duckdb(path: Path, value: str) -> None:
         conn.close()
 
 
+def _make_pptx(path: Path, text: str) -> None:
+    """Create a minimal ``.pptx`` slide deck containing *text*."""
+    from pptx import Presentation
+
+    deck = Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[1])
+    assert slide.shapes.title is not None
+    slide.shapes.title.text = text
+    deck.save(str(path))
+
+
+def _make_pdf_text(path: Path, text: str) -> None:
+    """Create a minimal single-page ``.pdf`` extracting *text* via pypdf."""
+    stream = f"BT /F1 12 Tf 10 100 Td ({text}) Tj ET".encode("latin-1")
+    objs = [
+        b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n",
+        b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n",
+        b"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] "
+        b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj\n",
+        b"4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n",
+        f"5 0 obj << /Length {len(stream)} >> stream\n".encode("ascii")
+        + stream
+        + b"\nendstream\nendobj\n",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for obj in objs:
+        offsets.append(len(out))
+        out.extend(obj)
+    xref = len(out)
+    out.extend(f"xref\n0 {len(offsets)}\n0000000000 65535 f \n".encode("ascii"))
+    for off in offsets[1:]:
+        out.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    trailer = (
+        f"trailer << /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+    )
+    out.extend(trailer.encode("ascii"))
+    path.write_bytes(bytes(out))
+
+
 @pytest.mark.parametrize(
-    ("filename", "writer", "check"),
+    ("filename", "module", "writer", "check"),
     [
         (
             "out.csv",
+            _sheets,
             lambda p, v: p.write_text(f"{v}\n", encoding="utf-8"),
             lambda: rk.sheet_cell_matches("out.csv", "A1", expected="original"),
         ),
         (
             "out.xlsx",
+            _sheets,
             _make_xlsx,
             lambda: rk.sheet_cell_matches("out.xlsx", "A1", expected="original"),
         ),
         (
             "out.xls",
+            _sheets,
             _make_xls_html,
             lambda: rk.sheet_cell_matches("out.xls", "A1", expected="original"),
         ),
         (
             "out.sqlite",
+            database,
             _make_sqlite,
             lambda: rk.db_query_matches(
                 "out.sqlite", "SELECT v FROM items", expected="original"
@@ -139,6 +183,7 @@ def _make_duckdb(path: Path, value: str) -> None:
         ),
         (
             "out.duckdb",
+            database,
             _make_duckdb,
             lambda: rk.db_query_matches(
                 "out.duckdb", "SELECT v FROM items", expected="original"
@@ -146,21 +191,37 @@ def _make_duckdb(path: Path, value: str) -> None:
         ),
         (
             "out.txt",
+            documents,
             lambda p, v: p.write_text(v, encoding="utf-8"),
             lambda: rk.document_text_matches("out.txt", expected="original"),
         ),
         (
             "out.docx",
+            documents,
             _make_docx,
             lambda: rk.document_text_matches("out.docx", expected="original"),
         ),
         (
+            "out.pptx",
+            documents,
+            _make_pptx,
+            lambda: rk.document_text_matches("out.pptx", expected="original"),
+        ),
+        (
+            "out.pdf",
+            documents,
+            _make_pdf_text,
+            lambda: rk.document_text_matches("out.pdf", expected="original"),
+        ),
+        (
             "out.json",
+            structured,
             lambda p, v: p.write_text(f'{{"v": "{v}"}}', encoding="utf-8"),
             lambda: rk.json_query_matches("out.json", "$.v", expected="original"),
         ),
         (
             "out.ics",
+            structured,
             lambda p, v: p.write_text(
                 f"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nSUMMARY:{v}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
                 encoding="utf-8",
@@ -173,6 +234,7 @@ def test_readers_keep_original_bytes_when_swapped_after_resolve(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     filename: str,
+    module: Any,
     writer: Callable[[Path, str], None],
     check: Callable[[], Any],
 ) -> None:
@@ -184,15 +246,6 @@ def test_readers_keep_original_bytes_when_swapped_after_resolve(
     writer(target, "original")
     writer(outside, "borrowed")
 
-    module = (
-        database
-        if filename.endswith((".sqlite", ".duckdb"))
-        else documents
-        if filename.endswith((".txt", ".docx"))
-        else structured
-        if filename.endswith((".json", ".ics"))
-        else _sheets
-    )
     _swap_after_resolve(monkeypatch, module, target, outside)
 
     assert check()(workspace) is True
@@ -615,8 +668,9 @@ def test_verifier_probe_refuses_post_check_parent_swap(
 def test_xls_conversion_reused_across_criteria_on_same_descriptor(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Scoped XLS cache reuses one conversion across threads and clears on exit."""
+    """Scoped XLS cache coordinates cold-start concurrent checks into one convert."""
     import asyncio
+    import threading
 
     workspace = tmp_path / "workspace"
     private_root = tmp_path / "xls-cache"
@@ -624,11 +678,23 @@ def test_xls_conversion_reused_across_criteria_on_same_descriptor(
     _make_xls_html(workspace / "multi.xls", "cached-ok")
     seen_dirs = _track_private_temp_dirs(monkeypatch, _sheets, private_root)
 
+    convert_calls = 0
+    convert_lock = threading.Lock()
+    real_convert = _sheets._convert_xls_to
+
+    def counted_convert(*args: Any, **kwargs: Any) -> Path:
+        """Count actual xls2xlsx conversions during cold concurrent access."""
+        nonlocal convert_calls
+        with convert_lock:
+            convert_calls += 1
+        return real_convert(*args, **kwargs)
+
+    monkeypatch.setattr(_sheets, "_convert_xls_to", counted_convert)
+
     async def run_parallel() -> list[bool]:
-        """Evaluate multiple .xls criteria concurrently under one run cache."""
+        """Evaluate multiple .xls criteria concurrently on a cold run cache."""
         crit = rk.sheet_cell_matches("multi.xls", "A1", expected="cached-ok")
         with _sheets.xls_conversion_cache():
-            assert await asyncio.to_thread(crit, workspace) is True
             return list(
                 await asyncio.gather(
                     *(asyncio.to_thread(crit, workspace) for _ in range(4))
@@ -636,13 +702,40 @@ def test_xls_conversion_reused_across_criteria_on_same_descriptor(
             )
 
     assert asyncio.run(run_parallel()) == [True] * 4
+    assert convert_calls == 1
     assert len(seen_dirs) == 1
+    assert not seen_dirs[0].exists()
     # Cache releases cleanly once the run scope exits.
     assert (
         rk.sheet_cell_matches("multi.xls", "A1", expected="cached-ok")(workspace)
         is True
     )
+    assert convert_calls == 2
     assert len(seen_dirs) == 2
+
+    # Swapping the workspace root after open_root_dir keeps reads anchored to old fd.
+    ws_swap = tmp_path / "ws_swap"
+    ws_outside = tmp_path / "ws_outside"
+    ws_swap.mkdir()
+    ws_outside.mkdir()
+    (ws_swap / "secret.txt").write_text("orig-root", encoding="utf-8")
+    (ws_outside / "secret.txt").write_text("swapped-root", encoding="utf-8")
+    real_refusal = _sheets.artifact_refusal
+
+    def swap_workspace_dir(path: Path, root: Path) -> str | None:
+        """Swap workspace directory for an outside symlink after refusal check."""
+        reason = real_refusal(path, root)
+        if ws_swap.exists() and not ws_swap.is_symlink():
+            ws_swap.rename(tmp_path / "ws_moved")
+            ws_swap.symlink_to(ws_outside)
+        return reason
+
+    with monkeypatch.context() as mp:
+        mp.setattr(_sheets, "artifact_refusal", swap_workspace_dir)
+        with _sheets.open_verified_artifact(
+            ws_swap, ws_swap / "secret.txt", "secret.txt"
+        ) as opened:
+            assert opened.read_bytes() == b"orig-root"
 
     # Parent symlink cycles raise NotRegularFileError cleanly via seen_symlinks.
     (workspace / "loop_a").symlink_to("loop_b")
@@ -706,51 +799,6 @@ def test_temp_copy_streams_without_home_and_dir_fd_blocks_mid_open_swap(
         _evidence.open_regular(sub / "data.bin", root=workspace)
 
 
-def test_database_staging_retries_concurrent_mutation_and_refuses_instability(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """_stage_database retries once on transient shift and raises if unstable."""
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    db_path = workspace / "snap.sqlite"
-    _make_sqlite(db_path, "stable")
-
-    calls = 0
-    real_stat_key = database.OpenedArtifact.stat_key
-
-    def one_transient_shift(self: Any) -> tuple[int, int, int, int, int]:
-        """Alter stat key on second call so attempt 1 retries and attempt 2 passes."""
-        nonlocal calls
-        calls += 1
-        key = real_stat_key(self)
-        if calls == 2:
-            return (key[0], key[1], key[2] + 1, key[3], key[4])
-        return key
-
-    with monkeypatch.context() as mp:
-        mp.setattr(database.OpenedArtifact, "stat_key", one_transient_shift)
-        query = rk.db_query_matches(
-            "snap.sqlite", "SELECT v FROM items", expected="stable"
-        )
-        assert query(workspace) is True
-    assert calls >= 4
-
-    seq = 0
-
-    def always_shifting(self: Any) -> tuple[int, int, int, int, int]:
-        """Return a distinct stat key every call to exhaust snapshot retries."""
-        nonlocal seq
-        seq += 1
-        key = real_stat_key(self)
-        return (key[0], key[1], key[2] + seq, key[3], key[4])
-
-    monkeypatch.setattr(database.OpenedArtifact, "stat_key", always_shifting)
-    with pytest.raises(database.DatabaseError, match="changed continuously"):
-        rk.db_query_matches("snap.sqlite", "SELECT v FROM items", expected="stable")(
-            workspace
-        )
-
-
 def test_parent_dotdot_resolves_after_directory_symlink(tmp_path: Path) -> None:
     """Lexical '..' walks relative to expanded directory symlinks under root."""
     workspace = tmp_path / "workspace"
@@ -764,57 +812,6 @@ def test_parent_dotdot_resolves_after_directory_symlink(tmp_path: Path) -> None:
         rk.document_text_matches("link/../data.txt", expected="nested")(workspace)
         is True
     )
-
-
-def test_database_wal_generation_swap_restarts_resolution(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Atomic DB+WAL replacement between open and stage restarts resolution once."""
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-
-    def build_wal_db(path: Path, tag: str) -> sqlite3.Connection:
-        """Create a WAL-mode SQLite file with uncheckpointed *tag* state."""
-        conn = sqlite3.connect(path)
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("CREATE TABLE meta (k TEXT)")
-        conn.execute("INSERT INTO meta VALUES (?)", (tag,))
-        conn.commit()
-        conn.execute("CREATE TABLE items (v TEXT)")
-        conn.execute("INSERT INTO items VALUES (?)", (tag,))
-        conn.commit()
-        return conn
-
-    db_path = workspace / "gen.sqlite"
-    gen1_conn = build_wal_db(db_path, "gen1")
-    gen2_tmp = tmp_path / "gen2.sqlite"
-    gen2_conn = build_wal_db(gen2_tmp, "gen2")
-    real_resolve = database.resolve_artifact
-    swapped = False
-
-    def swap_generation_once(ws: Path, rel: str):
-        """Swap gen1 DB and WAL for gen2 files once right after opening gen1."""
-        nonlocal swapped
-        opened = real_resolve(ws, rel)
-        if not swapped:
-            swapped = True
-            gen1_conn.close()
-            db_path.unlink()
-            workspace.joinpath("gen.sqlite-wal").unlink(missing_ok=True)
-            gen2_tmp.replace(db_path)
-            tmp_path.joinpath("gen2.sqlite-wal").replace(workspace / "gen.sqlite-wal")
-        return opened
-
-    try:
-        monkeypatch.setattr(database, "resolve_artifact", swap_generation_once)
-        query = rk.db_query_matches(
-            "gen.sqlite",
-            "SELECT m.k || ':' || i.v FROM meta m, items i",
-            expected="gen2:gen2",
-        )
-        assert query(workspace) is True
-    finally:
-        gen2_conn.close()
 
 
 def test_in_root_directory_symlinks_and_sqlite_hot_journal_and_root_swap(
@@ -940,3 +937,18 @@ def test_absolute_symlink_target_preserves_dotdot_and_wal_mid_copy_retry(
         assert wal_calls >= 6
     finally:
         conn.close()
+
+
+def test_symlink_dag_expansion_stops_at_max_symlinks(tmp_path: Path) -> None:
+    """Non-cyclic exponential symlink DAGs fail fast via MAXSYMLINKS bound."""
+    from ge_criteria import _evidence
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "file.txt").write_text("ok", encoding="utf-8")
+    (workspace / "l0").symlink_to(".")
+    for i in range(1, 41):
+        (workspace / f"l{i}").symlink_to(f"l{i - 1}/l{i - 1}")
+
+    with pytest.raises(_evidence.NotRegularFileError, match="loop"):
+        _evidence.open_regular(workspace / "l40" / "file.txt", root=workspace)

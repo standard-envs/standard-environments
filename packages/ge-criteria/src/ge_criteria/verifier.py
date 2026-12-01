@@ -242,14 +242,18 @@ def _validate_evidence_path(path: Path, allowed_root: Path) -> EvidenceProbe | N
 
 
 def _probe_file(path: Path, allowed_root: Path) -> EvidenceProbe:
-    invalid = _validate_evidence_path(path, allowed_root)
-    if invalid is not None:
-        return invalid
+    """Open regular *path* under *allowed_root* once to report presence."""
     try:
-        with _evidence.open_regular(path, root=allowed_root) as handle:
-            return EvidenceProbe(
-                EvidenceState.PRESENT if handle.read(1) else EvidenceState.EMPTY
-            )
+        with _evidence.open_root_dir(allowed_root) as (_resolved, root_fd):
+            invalid = _validate_evidence_path(path, allowed_root)
+            if invalid is not None:
+                return invalid
+            with _evidence.open_regular(
+                path, root=allowed_root, root_fd=root_fd
+            ) as handle:
+                return EvidenceProbe(
+                    EvidenceState.PRESENT if handle.read(1) else EvidenceState.EMPTY
+                )
     except _evidence.NotRegularFileError as exc:
         return _unreadable_evidence(path, str(exc))
     except OSError as exc:
@@ -504,6 +508,7 @@ async def _run_all_resilient(
     on_progress: Callable[[list[RewardExecution], set[str]], None],
     programmatic_timeout: float = OVERALL_JUDGE_DEADLINE_SECONDS,
 ) -> list[RewardExecution]:
+    """Run programmatic and judged dimensions with per-dimension isolation."""
     # Harbor gives the complete verifier 600 seconds.  Judge retries share one
     # 570-second budget beginning here, so discovery/programmatic work cannot
     # accidentally be followed by another full 570 seconds per dimension.

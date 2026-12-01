@@ -15,6 +15,10 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 
+# Kernel MAXSYMLINKS (40) ELOOP bound (2026-12-01, STA-147): prevents O(2^n)
+# non-cyclic symlink DAG expansions (e.g. l0 -> ., l_n -> l_{n-1}/l_{n-1}).
+_MAX_SYMLINKS = 40
+
 
 class NotRegularFileError(OSError):
     """Raised when an evidence or artifact path is not a regular file."""
@@ -202,17 +206,15 @@ def _open_leaf_from_fd(leaf: str, dir_fd: int, flags: int) -> BinaryIO:
     return handle
 
 
-def _open_anchored(path: Path, root: Path, flags: int) -> BinaryIO:
-    """Walk *path* from *root* via ``dir_fd`` with ``O_NOFOLLOW`` per segment."""
+@contextlib.contextmanager
+def open_root_dir(root: Path) -> Iterator[tuple[Path, int]]:
+    """Pin *root* directory descriptor before validation with ``O_NOFOLLOW``."""
     resolved_root = root.resolve(strict=True)
     if is_reference_path(resolved_root):
         raise NotRegularFileError("benchmark reference paths are not evidence")
-    rel_path = _relative_to_root(path, resolved_root, root)
-    if not rel_path.parts:
-        raise NotRegularFileError("path is not a regular file")
-
-    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-    dir_nofollow = dir_flags | getattr(os, "O_NOFOLLOW", 0)
+    dir_nofollow = (
+        os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    )
     root_fd = os.open(resolved_root, dir_nofollow)
     try:
         root_lstat = os.stat(resolved_root, follow_symlinks=False)
@@ -222,76 +224,100 @@ def _open_anchored(path: Path, root: Path, flags: int) -> BinaryIO:
             root_lstat.st_ino,
         ):
             raise NotRegularFileError("path escapes its allowed artifact root")
-    except BaseException:
-        os.close(root_fd)
-        raise
-    fd_stack: list[tuple[int, str | None]] = [(root_fd, None)]
-    pending: list[str | tuple[str, tuple[int, int]]] = list(rel_path.parts)
-    active_symlinks: set[tuple[int, int]] = set()
-    try:
-        while len(pending) > 1:
-            item = pending.pop(0)
-            if isinstance(item, tuple):
-                active_symlinks.discard(item[1])
-                continue
-            seg = item
-            if seg in ("", "."):
-                continue
-            if seg == "..":
-                if len(fd_stack) <= 1:
-                    raise NotRegularFileError("path escapes its allowed artifact root")
-                popped_fd, _ = fd_stack.pop()
-                os.close(popped_fd)
-                continue
-            cur_fd = fd_stack[-1][0]
-            try:
-                next_fd = os.open(seg, dir_nofollow, dir_fd=cur_fd)
-            except OSError as exc:
-                if exc.errno not in (errno.ELOOP, errno.ENOTDIR, errno.EMLINK):
-                    raise
-                link_stat = os.lstat(seg, dir_fd=cur_fd)
-                if not stat.S_ISLNK(link_stat.st_mode):
-                    raise NotRegularFileError("path is not a regular file") from exc
-                link_id = (link_stat.st_dev, link_stat.st_ino)
-                if link_id in active_symlinks:
-                    raise NotRegularFileError(
-                        "symbolic link loop while opening path"
-                    ) from exc
-                active_symlinks.add(link_id)
-                target = Path(os.readlink(seg, dir_fd=cur_fd))
-                end_marker: tuple[str, tuple[int, int]] = ("_END_SYMLINK", link_id)
-                if target.is_absolute():
-                    rel_target = _relative_to_root(
-                        target, resolved_root, resolved_root
-                    ).parts
-                    while len(fd_stack) > 1:
-                        popped_fd, _ = fd_stack.pop()
-                        os.close(popped_fd)
-                    pending = [*rel_target, end_marker, *pending]
-                else:
-                    pending = [*target.parts, end_marker, *pending]
-                continue
-            fd_stack.append((next_fd, seg))
-            rel_names = [name for _, name in fd_stack[1:] if name is not None]
-            if is_reference_path(resolved_root.joinpath(*rel_names)):
-                raise NotRegularFileError("benchmark reference paths are not evidence")
-
-        leaf = pending[0]
-        if not isinstance(leaf, str) or leaf in ("", ".", ".."):
-            raise NotRegularFileError("path is not a regular file")
-        rel_names = [name for _, name in fd_stack[1:] if name is not None]
-        if is_reference_path(resolved_root.joinpath(*rel_names, leaf)):
-            raise NotRegularFileError("benchmark reference paths are not evidence")
-        return _open_leaf_from_fd(leaf, fd_stack[-1][0], flags)
+        yield resolved_root, root_fd
     finally:
-        for fd, _ in reversed(fd_stack):
-            os.close(fd)
+        os.close(root_fd)
 
 
-def open_regular(path: Path, *, root: Path) -> BinaryIO:
+def _open_anchored(
+    path: Path, root: Path, flags: int, *, root_fd: int | None = None
+) -> BinaryIO:
+    """Walk *path* from pinned *root* via ``dir_fd`` with ``O_NOFOLLOW`` per step."""
+    with contextlib.ExitStack() as stack:
+        if root_fd is None:
+            resolved_root, pinned_fd = stack.enter_context(open_root_dir(root))
+        else:
+            resolved_root = root.resolve(strict=False)
+            pinned_fd = root_fd
+        rel_path = _relative_to_root(path, resolved_root, root)
+        if not rel_path.parts:
+            raise NotRegularFileError("path is not a regular file")
+
+        dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+        dir_nofollow = dir_flags | getattr(os, "O_NOFOLLOW", 0)
+        fd_stack: list[tuple[int, str | None]] = [(os.dup(pinned_fd), None)]
+        pending: list[str | tuple[str, tuple[int, int]]] = list(rel_path.parts)
+        active_symlinks: set[tuple[int, int]] = set()
+        followed = 0
+        try:
+            while len(pending) > 1:
+                item = pending.pop(0)
+                if isinstance(item, tuple):
+                    active_symlinks.discard(item[1])
+                    continue
+                seg = item
+                if seg in ("", "."):
+                    continue
+                if seg == "..":
+                    if len(fd_stack) <= 1:
+                        raise NotRegularFileError(
+                            "path escapes its allowed artifact root"
+                        )
+                    popped_fd, _ = fd_stack.pop()
+                    os.close(popped_fd)
+                    continue
+                cur_fd = fd_stack[-1][0]
+                try:
+                    next_fd = os.open(seg, dir_nofollow, dir_fd=cur_fd)
+                except OSError as exc:
+                    if exc.errno not in (errno.ELOOP, errno.ENOTDIR, errno.EMLINK):
+                        raise
+                    link_stat = os.lstat(seg, dir_fd=cur_fd)
+                    if not stat.S_ISLNK(link_stat.st_mode):
+                        raise NotRegularFileError("path is not a regular file") from exc
+                    link_id = (link_stat.st_dev, link_stat.st_ino)
+                    followed += 1
+                    if link_id in active_symlinks or followed > _MAX_SYMLINKS:
+                        raise NotRegularFileError(
+                            "symbolic link loop while opening path"
+                        ) from exc
+                    active_symlinks.add(link_id)
+                    target = Path(os.readlink(seg, dir_fd=cur_fd))
+                    end_marker: tuple[str, tuple[int, int]] = ("_END_SYMLINK", link_id)
+                    if target.is_absolute():
+                        rel_target = _relative_to_root(
+                            target, resolved_root, resolved_root
+                        ).parts
+                        while len(fd_stack) > 1:
+                            popped_fd, _ = fd_stack.pop()
+                            os.close(popped_fd)
+                        pending = [*rel_target, end_marker, *pending]
+                    else:
+                        pending = [*target.parts, end_marker, *pending]
+                    continue
+                fd_stack.append((next_fd, seg))
+                rel_names = [name for _, name in fd_stack[1:] if name is not None]
+                if is_reference_path(resolved_root.joinpath(*rel_names)):
+                    raise NotRegularFileError(
+                        "benchmark reference paths are not evidence"
+                    )
+
+            leaf = pending[0]
+            if not isinstance(leaf, str) or leaf in ("", ".", ".."):
+                raise NotRegularFileError("path is not a regular file")
+            rel_names = [name for _, name in fd_stack[1:] if name is not None]
+            if is_reference_path(resolved_root.joinpath(*rel_names, leaf)):
+                raise NotRegularFileError("benchmark reference paths are not evidence")
+            return _open_leaf_from_fd(leaf, fd_stack[-1][0], flags)
+        finally:
+            for fd, _ in reversed(fd_stack):
+                os.close(fd)
+
+
+def open_regular(path: Path, *, root: Path, root_fd: int | None = None) -> BinaryIO:
     """Open *path* under *root* with ``O_NOFOLLOW`` and ``fstat`` ``S_ISREG``."""
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    return _open_anchored(path, root, flags)
+    return _open_anchored(path, root, flags, root_fd=root_fd)
 
 
 @contextlib.contextmanager
