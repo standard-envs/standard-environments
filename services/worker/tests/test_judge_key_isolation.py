@@ -113,7 +113,7 @@ def _job(route: JobGatewayRoute) -> SimpleNamespace:
 
 def test_the_agent_key_lists_no_judge_once_the_route_carries_a_judge_key() -> None:
     """A fresh run's agent key reaches only its own model; an older shared-key route
-    keeps the judge on it, and a regrade's judge-only route names nothing twice."""
+    keeps the judge on it, and a regrade route, whose model is the judge, adds none."""
     gateway = KeyMinter()
     job_id = uuid4()
 

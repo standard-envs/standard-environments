@@ -148,7 +148,7 @@ class JobGatewayRoute(Base):
     token_id: Mapped[str | None] = mapped_column(sa.Text, unique=True)
     secret_ref: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
     #: The verifier's judge-only key (STA-101), set when a fresh run names a gateway
-    #: judge; NULL on regrades and on routes from before, whose one key holds both.
+    #: judge; NULL on regrades and on routes from before, whose one key lists both.
     judge_secret_ref: Mapped[str | None] = mapped_column(sa.Text, unique=True)
     judge_token_id: Mapped[str | None] = mapped_column(sa.Text, unique=True)
     funding_route: Mapped[str] = mapped_column(

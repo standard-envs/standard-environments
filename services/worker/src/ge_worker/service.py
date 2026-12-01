@@ -602,8 +602,8 @@ def _route_model_identity(route: JobGatewayRoute | None) -> tuple[str, str] | No
 
 
 def _agent_key_extra_models(row: JobGatewayRoute) -> tuple[str, ...]:
-    """Models the run's key reaches besides its own: the judge only on a route from
-    before STA-101 (no judge key); a regrade's judge-only route names it as both."""
+    """Models the run's key reaches besides its own. Only a route from before STA-101,
+    which has no judge key, adds the judge; a regrade's route names it as its model."""
     if (
         row.judge_model
         and row.judge_model != row.model
@@ -1454,7 +1454,7 @@ class JobService:
     async def _activate_judge_key(
         self, job: JobSubmission, row: JobGatewayRoute, route: GatewayRoute
     ) -> GatewayRuntime:
-        """Mint the judge-only key beside the agent's (STA-101): it reaches only the
+        """Mint the judge-only key beside the agent's (STA-101). It reaches only the
         judge alias, and only the verifier gets it."""
         lifecycle = self._services.gateway_route_lifecycle
         if lifecycle is None or row.judge_model is None or job.submitted_by is None:

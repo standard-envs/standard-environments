@@ -515,7 +515,7 @@ class ActiveJobInvariantError(RuntimeError):
 def judge_key_secret_ref(
     lifecycle: GatewayRouteLifecycle, job_id: UUID, judge_model: str | None
 ) -> str | None:
-    """Where a run's judge-only key is stored (STA-101, TM-26): an agent phase
+    """Where a run's judge-only key is stored (STA-101, TM-26), so an agent phase
     never holds a gateway judge's alias. None when the run names no such judge."""
     if judge_model is None:
         return None

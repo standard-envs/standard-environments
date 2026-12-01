@@ -2859,10 +2859,10 @@ by the name the frozen route asked for, so a retry frozen on a pre-quant alias
 still resolves.
 
 A route that names a gateway judge also records where its judge-only key is stored
-(STA-101, TM-26): `PlatformGatewayIntent.route_row` and both retry paths set
+(STA-101, TM-26). `PlatformGatewayIntent.route_row` and both retry paths set
 `job_gateway_routes.judge_secret_ref` through `judge_key_secret_ref`, named by the job's
-judge role, and the worker mints that key for the verifier while the agent's key lists
-the agent's model alone (`platform-gateway.md`). A regrade's judge-only route and an
+judge role. The worker mints that key for the verifier, and the agent's key lists the
+agent's model alone (`platform-gateway.md`). A regrade's judge-only route and an
 agent-only retry set none. The secret sweep counts `judge_secret_ref` as owned
 (`credentials._SECRET_REFERENCE_COLUMNS`).
 
