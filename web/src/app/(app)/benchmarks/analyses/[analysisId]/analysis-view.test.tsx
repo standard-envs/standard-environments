@@ -769,21 +769,18 @@ describe("AnalysisView", () => {
       "task_name,configuration,attempt_number,outcome,reward,passed,own_score,grader_rating,worst_tier,analysis_path,attempt_path\n" +
       `org/alpha,codex · sol,1,scored,0.2,False,0.2,good,1,${t1Summary},${t1Attempt1}\n` +
       `org/alpha,codex · sol,2,scored,0.8,True,0.8,great,,${t1Summary},${t1Attempt2}\n`;
+    const fixtureContent: Record<string, string> = {
+      "SUMMARY.md": "# Master summary",
+      "results.csv": groupCsv,
+      [t1Summary]: "# org/alpha\n\n## Overview\n\nCombined overview.",
+      [t1Attempt1]: "## Attempt one body\n\nFirst run.",
+      [t1Attempt2]: "## Attempt two body\n\nSecond run.",
+      [t1Attempt10]: "## Attempt ten body\n\nTenth run.",
+    };
     renderView(groupDetail);
     vi.mocked(analysesApi.fetchAnalysisFile).mockImplementation(async (_id, path) => ({
       path,
-      content:
-        path === "SUMMARY.md"
-          ? "# Master summary"
-          : path === "results.csv"
-            ? groupCsv
-            : path === t1Summary
-              ? "# org/alpha\n\n## Overview\n\nCombined overview."
-              : path === t1Attempt1
-                ? "## Attempt one body\n\nFirst run."
-                : path === t1Attempt2
-                  ? "## Attempt two body\n\nSecond run."
-                  : "## Attempt ten body\n\nTenth run.",
+      content: fixtureContent[path] ?? "",
       digest: `sha256:${"a".repeat(64)}`,
       sizeBytes: 100,
       mode: "0644",
@@ -1045,5 +1042,49 @@ describe("AnalysisView", () => {
     await user.click(screen.getByRole("button", { name: "Show 1 more attempt (1 remaining)" }));
     expect(await screen.findByRole("heading", { name: "Body for attempt-6.md" })).toBeInTheDocument();
     expect(scrollSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("scrolls to the top of the combined sheet when clicking Summary on a collapsed single-task report", async () => {
+    const user = userEvent.setup();
+    const base = "sections/coding_software_maintenance/tasks/alpha/codex-sol-11111111";
+    const summaryPath = `${base}/summary.md`;
+    const attemptPath = `${base}/attempt-1.md`;
+    const singleDetail: analysesApi.AnalysisDetail = {
+      ...DETAIL,
+      targetKind: "jobs",
+      roundId: null,
+      roundNumber: null,
+      stale: false,
+      jobIds: ["2a07e380-8e5d-4365-8277-771c07f81f06"],
+      files: [file("SUMMARY.md"), file("results.csv"), file(summaryPath), file(attemptPath)],
+    };
+    const fixtures: Record<string, string> = {
+      "SUMMARY.md": "# Run analysis: org/alpha",
+      "results.csv": `task_name,configuration,attempt_number,outcome,reward,passed,analysis_path,attempt_path\norg/alpha,codex,0,scored,1.0,True,${summaryPath},${attemptPath}\n`,
+      [summaryPath]: "See [attempt one](attempt-1.md).",
+      [attemptPath]: "## Attempt 1 body",
+    };
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = function mockScroll(this: Element) {
+      scrolled.push(this);
+    };
+    renderView(singleDetail);
+    vi.mocked(analysesApi.fetchAnalysisFile).mockImplementation(async (_id, path) => ({
+      path,
+      content: fixtures[path] ?? "",
+      digest: `sha256:${"a".repeat(64)}`,
+      sizeBytes: 100,
+      mode: "0644",
+    }));
+
+    const summaryTable = await screen.findByRole("table", { name: "Run summary" });
+    await user.click(await screen.findByRole("button", { name: "attempt one" }));
+    expect(scrolled).toHaveLength(1);
+    expect(scrolled[0].getAttribute("data-attempt-path")).toBe(attemptPath);
+
+    const nav = screen.getByRole("navigation", { name: "Analysis files" });
+    await user.click(within(nav).getByRole("button", { name: "Summary" }));
+    expect(scrolled).toHaveLength(2);
+    expect(scrolled[1].contains(summaryTable)).toBe(true);
   });
 });
