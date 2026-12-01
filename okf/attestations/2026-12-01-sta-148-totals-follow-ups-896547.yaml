@@ -1,0 +1,20 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/sta-148-totals-follow-ups"
+  at: "2026-12-01T23:39:00.504447Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched campaigns.md for analyze-board: its one link is the round-completion section ('Round completion on a Standard saved group'), which this PR does not change; the changed passages are the stored read's order and held marks, the setup read with no page, and the totals table's skip and delete paths. Did not read campaigns.md."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent1/sta-148-totals-follow-ups"
+  at: "2026-12-01T23:39:01.672294Z"
+  kind: reread
+  status: pass
+  method: "Read the passages this PR changes against the code: the setup read with no page (leaderboard_model_groups.model_group_page), the stored read's order and held marks (stored_leaderboard.stored_leaderboard_page, _build_pending), the held-mark Building paragraph, and the totals paragraph (leaderboard_totals.owner_scope and store_task_totals, score_projection.skip_unscored and _mark_skipped, benchmark_deletion.delete_benchmark); custom-benchmarks.md's stored-page sentence against the same read. Did not re-read the rest of either note."
+  details: "STA-148: a built setup with no page reads live (unstored); a saved group's read checks its default row first and, once that page is built, only an owed mark keeps a missing partition Building; the drain's skip paths and a benchmark's hard delete rewrite or remove totals."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent1/sta-148-totals-follow-ups"
+  at: "2026-12-01T23:39:01.672294Z"
+  kind: reread
+  status: pass
+  method: "Read the passages this PR changes against the code: the setup read with no page (leaderboard_model_groups.model_group_page), the stored read's order and held marks (stored_leaderboard.stored_leaderboard_page, _build_pending), the held-mark Building paragraph, and the totals paragraph (leaderboard_totals.owner_scope and store_task_totals, score_projection.skip_unscored and _mark_skipped, benchmark_deletion.delete_benchmark); custom-benchmarks.md's stored-page sentence against the same read. Did not re-read the rest of either note."
+  details: "STA-148: a built setup with no page reads live (unstored); a saved group's read checks its default row first and, once that page is built, only an owed mark keeps a missing partition Building; the drain's skip paths and a benchmark's hard delete rewrite or remove totals."

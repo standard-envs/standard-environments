@@ -1058,6 +1058,7 @@ async def skip_unscored(
     from ge_api.services.analyze_stats import mark_family_boards
     from ge_api.services.campaign_cells import follow_queued_jobs
     from ge_api.services.completed_rounds import mark_round_registry
+    from ge_api.services.leaderboard_totals import store_task_totals
 
     try:
         async with session.begin_nested():
@@ -1081,6 +1082,9 @@ async def skip_unscored(
             # no trial or job, so no account's run is behind this family-wide mark.
             if owners := await mark_family_boards(session, skipped):
                 request_rebuilds(session, owners, cause="score_data")
+            # A family whose last trial went keeps no totals; a fork's parent refills.
+            for family in sorted(skipped):
+                await store_task_totals(session, family, owners)
             # As the drain does, the skipped task changes follow their carried tiles.
             await follow_queued_jobs(session, (), families=skipped)
     except LockOrderError:
@@ -1512,6 +1516,7 @@ async def _mark_skipped(
     from ge_api.services.analyze_rebuild import request_rebuilds
     from ge_api.services.analyze_stats import mark_family_boards
     from ge_api.services.completed_rounds import mark_round_registry
+    from ge_api.services.leaderboard_totals import store_task_totals
 
     ids = [queue_id for found in skipped.values() for queue_id in found]
 
@@ -1524,6 +1529,9 @@ async def _mark_skipped(
         # or job, so no account's run is behind this family-wide mark.
         if owners := await mark_family_boards(session, set(skipped)):
             request_rebuilds(session, owners, cause="score_data")
+        # A family whose last trial went keeps no totals; a fork's parent refills.
+        for family in sorted(skipped):
+            await store_task_totals(session, family, owners)
 
     error = await _isolated(session, work)
     if error is not None:

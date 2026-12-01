@@ -123,9 +123,9 @@ A REST read serves the stored page when the reader may read everything it covers
 board, or when a read finds no page for a setup that is marked or was never built (its save
 or the score worker's start-up backfill marked it), it answers Building and scores nothing
 (2026-11-07), and since 2026-11-16 it writes and asks nothing: before then it marked a
-never-built setup itself and asked for the rebuild. One whose build stored nothing (no active owner, or a saved task its
-owner cannot see) answers Building too, logged `reason=unstored`, and stays unmarked until a change marks it; until STA-125
-(2026-11-30) it scored live. A benchmark or dataset with no saved setup scores its default groups live, logged
+never-built setup itself and asked for the rebuild. One built with no page (its build stored nothing: no active owner, or a
+saved task its owner cannot see) has no build coming, so it scores live, logged `reason=unstored`, as a saved group does
+(STA-148, 2026-12-01); from STA-125 (2026-11-30) until then it answered Building and waited for a mark no change might write. A benchmark or dataset with no saved setup scores its default groups live, logged
 `leaderboard_live_read reason=default`, until STA-136 folds them from totals. Previews do neither. A reader who cannot see one of the saved tasks gets
 409 before the stored page is consulted.
 
@@ -589,8 +589,15 @@ last build dropped, so since STA-125 it answers its 404 from the store, "unknown
 partition; reload group settings" (`UNKNOWN_PARTITION`). A viewer the stored page is too
 wide for (`viewer_may_read_stored_page`) names partitions by their own family aliases
 (`leaderboard_groups._visible_aliases`, which a separate-versions partition id hashes), so
-their missing partition reads live, logged `viewer`. A build that stores the page and clears
-its mark between the read's two looks is re-read once and served (`stored_leaderboard_page`).
+their missing partition reads live, logged `viewer`. A read that finds no row reads the group's
+default row first, then its marks, then its own row once more (`stored_leaderboard_page`, STA-148):
+a build commits the default page with its partitions, so a build landing between those looks is
+served, and a 404 matches one moment of the store. Once the default page is built, only a mark
+that owes a pass now keeps a missing partition Building (`_build_pending(..., owed=True)`): a
+going run's held score mark is built at its run's end, so it adds no partition a reader can name
+before then, and the partition answers its 404 (STA-148, 2026-12-01; custom Standard pages). A
+held mark on a group whose default page was never built still answers Building. A dataset group
+read checks only its named partition's own board, so a sibling's held mark never holds it.
 The 404 never reaches a viewer whose own owner-only or
 draft run the owner cannot see (`viewer_sees_no_extra_run`): the owner's build cannot store
 a partition or evidence only that run adds, so that viewer reads live, logged `viewer`. A rebuild that finds a custom group's tasks or runs unavailable
@@ -904,10 +911,15 @@ returned fork of it, `analyze_stats.with_returned_parents`) and inserts them aga
 owner's evidence (`group_evidence` over a benchmark's private group scope as its owner reads
 it, or a dataset's community pool), narrowed to that family's slots before rounds are
 numbered (`leaderboard_totals.family_slots`), so a regrade that changes the kept attempt, a
-removal and a fork's round land as a full read counts them. Rows are keyed by the slot's
+removal and a fork's round land as a full read counts them. Each owner's scope is read once per
+drain (`leaderboard_totals.owner_scope`). Rows are keyed by the slot's
 family, as the boards count a fork's round in its parent's slot. The drain line times this
 step as `totals_ms`, which `marks_ms` leaves out. A
-benchmark or owner gone since leaves no rows. Zero does not publish the table, and nothing
+benchmark or owner gone since leaves no rows. Since STA-148 (2026-12-01) the drain's skip paths
+(`score_projection.skip_unscored`, `_mark_skipped`) rewrite the same rows for each family they
+skip, so a family whose last trial went keeps none, and a benchmark's hard delete
+(`benchmark_deletion.delete_benchmark`) removes its rows in the commit that removes the
+benchmark, since the table keeps no foreign key to either owner kind. Zero does not publish the table, and nothing
 reads it yet: STA-136 folds it into the run-end build and the reads still computed live. The
 table starts empty at this deploy and fills only for families scored since, so STA-136 needs
 a backfill of every owner's families before any read relies on it.
@@ -1321,7 +1333,8 @@ once. A pass that runs anyway hands each board its changes (`analyze_parts.SCORE
 since 2026-11-17 its stored leaderboard page too.** No pass runs for the run's scores, so
 the stored page, the row's page columns and the public listing's parts wait for the run's
 end, or its pause once nothing it launched is still going, and a board not yet built shows as building until then (`_build_pending` counts a held
-mark). A pass that an event elsewhere starts during the run (another run's end or a
+mark), except a saved group's partition missing from its built default page, which answers its
+404 (STA-148). A pass that an event elsewhere starts during the run (another run's end or a
 removal on tasks the board does not hold, or a save of another group) still computes a
 held board's leaderboard page and selection and stores the page; `_document` returns no
 document for a built board and `_store_board` leaves its parts, trial ids and

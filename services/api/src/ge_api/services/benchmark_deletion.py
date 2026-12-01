@@ -17,6 +17,7 @@ from ge_api.db.tables import (
     AnalysisSource,
     CustomBenchmark,
     JobSubmission,
+    LeaderboardTaskTotals,
     RunGroup,
     RunGroupAttemptExecution,
     RunGroupJob,
@@ -360,6 +361,13 @@ async def delete_benchmark(
         ]
         await session.execute(
             sa.delete(RunGroup).where(RunGroup.custom_benchmark_id == benchmark_id)
+        )
+        # An owner may be a benchmark or a dataset, so totals keep no foreign key.
+        await session.execute(
+            sa.delete(LeaderboardTaskTotals).where(
+                LeaderboardTaskTotals.owner_kind == "benchmark",
+                LeaderboardTaskTotals.owner_id == benchmark_id,
+            )
         )
         await session.delete(benchmark)
     await session.commit()
