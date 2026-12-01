@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-122-terms-of-service"
+  at: "2026-12-01T04:00:53.387728Z"
+  kind: reread
+  status: pass
+  method: "Read the landing paragraph against landing/src/pages/terms.astro (its mailto is CONTACT_EMAIL from landing/src/lib/brand.ts, which reads wrangler.jsonc CONTACT_TO), grepped href=\"/terms/\" in index, about, contact, benchmarks and BlogFooter.astro, and read worker/index.ts line 16 (CONTACT_EMAIL is supplied to the contact handler). Not read: the rest of the runbook, its deploy steps, the blog and comments passages."
+  details: "Adds /terms/ to the pages the landing Worker serves and says where its contact address comes from."
