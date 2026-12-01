@@ -760,6 +760,8 @@ def test_a_job_that_exports_its_root_at_run_time_applies_that_root(
         ('echo "$(if true;then case a in a) echo "\'";; esac; fi)"', ""),
         # In backticks a comment ends at the closing backtick.
         ("echo `echo a # x`\n          echo \"`echo it`\" 'x'", ""),
+        # An escaped backtick in that comment ends neither it nor the substitution.
+        ('echo "`echo a # x \\` y`"', ""),
     ],
     ids=[
         "in-substitution",
@@ -785,6 +787,7 @@ def test_a_job_that_exports_its_root_at_run_time_applies_that_root(
         "after-case-after-if",
         "after-case-after-glued-then",
         "after-comment-in-backticks",
+        "after-escaped-tick-in-backtick-comment",
     ],
 )
 def test_an_apply_bash_runs_on_its_own_line_applies(

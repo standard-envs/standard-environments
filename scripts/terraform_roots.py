@@ -78,6 +78,8 @@ DONE = re.compile(r"^\s*done\b\s*(?:<\s*(\S+))?")
 SHELL_HEREDOC = re.compile(
     r"(?<!<)<<(-?)(?!<)\s*((?:'[^']*'|\"[^\"]*\"|\\.|[^\s<>|;&()'\"\\])+)"
 )
+#: A backtick that no backslash escapes, after any pairs of backslashes.
+UNESCAPED_TICK = re.compile(r"(?<!\\)(?:\\\\)*`")
 #: One quoted part of a shell word (`$'...'` with its escapes too), or one
 #: backslash-escaped character.
 WORD_QUOTING = re.compile(r"\$'((?:\\.|[^'\\])*)'|'([^']*)'|\"([^\"]*)\"|\\(.)")
@@ -255,9 +257,10 @@ def _commands(run: str) -> list[str]:
         ):
             end = run.find("\n", i)
             end = n if end < 0 else end
-            # Bash finds a backtick substitution's end first, so it ends a comment too.
-            tick = run.find("`", i, end) if frame.closer == "`" else -1
-            i = end if tick < 0 else tick
+            # Bash finds a backtick substitution's end (a backtick no backslash
+            # escapes) first, so it ends a comment too.
+            tick = UNESCAPED_TICK.search(run, i, end) if frame.closer == "`" else None
+            i = end if tick is None else tick.end() - 1
             continue
         # In a pattern `case` is text and `esac` closes; elsewhere each counts only
         # where a command starts, never in arithmetic, where `case` is a variable.
