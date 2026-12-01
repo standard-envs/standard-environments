@@ -728,6 +728,12 @@ it("measures how far run groups differ on each task as By task's table and picke
   expect([cost.ratio, cost.gaps.map((g) => [g.task, g.gap])]).toEqual([true, [[t0, 10]]]);
 });
 
+it("compares cost by difference when a run cost $0, which has no ratio, so its task keeps a gap", () => {
+  const [t0] = modelTasks();
+  const free = taskGaps(patched({ cells: [...stored.cells.filter((c) => c.key !== "cost_usd"), taskCell("cost_usd", "c0", t0, 0), taskCell("cost_usd", "c1", t0, 10)] }), "cost_usd", ["c0", "c1"]);
+  expect([free.ratio, free.gaps.map((g) => [g.task, g.gap])]).toEqual([false, [[t0, 10]]]);
+});
+
 it("lays out the frontier scatter's names on each series, where ECharts reads a label layout", () => {
   const { opt } = frontierScatter(patched({}), "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "x" });
   expect(opt.labelLayout).toBeUndefined();
@@ -1133,11 +1139,11 @@ const withTerm = (cells: { config: string; mean: number; n_tasks: number }[]) =>
   axes: [{ axis: "domain", primaries: true, unlabelled: 0, overall_order: [], marks: [], ranks: [], balanced: [],
     terms: [{ key: "s1", label: "s1", tasks: 6, thin: false, task_keys: [] }],
     cells: cells.map((c) => ({ ...c, term: "s1", key: "reward", sd: null })) }] } });
-/** *v*'s one term drawn as upright bars on a 1440 px row. */
-const termBars = (v: View) => termScores(v, v.m.d.sectors!.axes[0], v.m.d.sectors!.axes[0].terms[0], "reward", "all", (n, chars) => rowFit(n, 1440, { chars }));
-/** A term's bars: each bar's label as drawn and its hover card, by run group. */
-function barsOf(v: View) {
-  const built = termBars(v);
+/** *v*'s one term's *metric* drawn as upright bars on a 1440 px row. */
+const termBars = (v: View, metric = "reward") => termScores(v, v.m.d.sectors!.axes[0], v.m.d.sectors!.axes[0].terms[0], metric, "all", (n, chars) => rowFit(n, 1440, { chars }));
+/** A term's bars of *metric*: each bar's label as drawn and its hover card, by run group. */
+function barsOf(v: View, metric = "reward") {
+  const built = termBars(v, metric);
   const series =(built.opt.series as { data: { cfg: string; value: number }[]; label: { formatter: (p: unknown) => string } }[])[0];
   const tooltip = built.opt.tooltip as { formatter: (p: unknown) => string };
   return Object.fromEntries(series.data.map((d, dataIndex) =>
@@ -1152,6 +1158,15 @@ it("labels a term's bar with its value alone, and gives every bar its scored-tas
   expect(bars[a].label).toBe("0.50");
   expect(bars[b].tip).toMatch(/Scored tasks[\s\S]*1 of 6/);
   expect(bars[a].tip).toMatch(/Scored tasks[\s\S]*6 of 6/);
+});
+
+it("counts a term's bar of any other measure as tasks measured on hover, never as scored tasks", () => {
+  const base = withTerm([]), [a] = base.m.ids;
+  const [axis] = base.m.d.sectors!.axes;
+  const cells = [{ config: a, term: "s1", key: "output_tokens", mean: 900, n_tasks: 4, sd: null }];
+  const { tip } = barsOf(patched({ sectors: { ...base.m.d.sectors!, axes: [{ ...axis, cells }] } }), "output_tokens")[a];
+  expect(tip).toMatch(/Tasks measured[\s\S]*4 of 6/);
+  expect(tip).not.toMatch(/Scored tasks/);
 });
 
 it("draws the All chip's bars as a term's, from each run group's overall mean reward: value alone, scored tasks of the board's on hover", () => {
