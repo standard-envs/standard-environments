@@ -76,6 +76,27 @@ it("keeps found senders gone when a read after the 403 fails another way", async
   expect(screen.queryByRole("list", { name: "Suggested senders" }), "RED-WITNESS a later 502 brings back no refused senders").toBeNull();
 });
 
+it("closes the editor and drops the list once finding senders again is refused with 403", async () => {
+  vi.spyOn(sourcesApi, "fetchSources")
+    .mockResolvedValueOnce({ rows: [{ values: { address: "hello@aikido.dev" }, checks: [] }], needs_sign_in: false, sign_in: false })
+    .mockRejectedValue(new ApiRequestError("forbidden", 403));
+  vi.spyOn(sourcesApi, "fetchSourceSuggestions")
+    .mockResolvedValueOnce([{ values: { address: "sc-noreply@google.com" }, detail: "New reasons prevent pages from being indexed" }])
+    .mockRejectedValue(new ApiRequestError("forbidden", 403));
+  renderSection(createQueryClient());
+  const user = userEvent.setup();
+  await screen.findByText("hello@aikido.dev");
+  await user.click(screen.getByRole("button", { name: "Find senders" }));
+  const offered = await screen.findByRole("list", { name: "Suggested senders" });
+  await user.click(within(offered).getByRole("button", { name: "Add" }));
+  expect(screen.getByRole("form", { name: "New source" })).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Find senders" }));
+
+  await waitFor(() => expect(screen.queryByRole("form", { name: "New source" }), "RED-WITNESS a refused find closes the editor").toBeNull());
+  await waitFor(() => expect(screen.queryByText("hello@aikido.dev"), "RED-WITNESS a refused find drops the saved list").toBeNull());
+});
+
 it("offers no change until the saved list has loaded, so a failed read cannot replace it", async () => {
   vi.spyOn(sourcesApi, "fetchSources").mockRejectedValue(new Error("Gmail did not answer"));
   const save = vi.spyOn(sourcesApi, "saveSources");

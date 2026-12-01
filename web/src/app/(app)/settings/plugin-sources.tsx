@@ -45,20 +45,27 @@ function blank(fields: readonly PluginSourceField[], values: SourceValues = {}):
 export function PluginSourcesSection({ plugin, spec }: { plugin: string; spec: PluginSources }) {
   const queryClient = useQueryClient();
   const key = ["settings", "plugins", plugin, "sources"] as const;
+  const suggestionsKey = [...key, "suggestions"] as const;
+  const [draft, setDraft] = useState<{ index: number | null; values: SourceValues } | null>(null);
+  // Both reads pass the same admin check, so a 403 on either closes the editor and resets the other
+  // read, which came through that access; resetting the list also reads it again.
+  /** Rethrow a failed read, first dropping what the section holds when it was refused with 403. */
+  const dropOnRefusal = (other: readonly unknown[]) => (error: unknown): never => {
+    if (refusedAccess(error)) {
+      setDraft(null);
+      void queryClient.resetQueries({ queryKey: other, exact: true });
+    }
+    throw error;
+  };
   const view = useQuery({
     queryKey: key,
-    queryFn: /** The saved list; a 403 on it also drops the senders found through the same access. */ ({ signal }) =>
-      fetchSources(plugin, signal).catch((error: unknown) => {
-        if (refusedAccess(error)) void queryClient.resetQueries({ queryKey: [...key, "suggestions"], exact: true });
-        throw error;
-      }),
+    queryFn: /** The saved list. */ ({ signal }) => fetchSources(plugin, signal).catch(dropOnRefusal(suggestionsKey)),
   });
   const suggestions = useQuery({
-    queryKey: [...key, "suggestions"],
-    queryFn: ({ signal }) => fetchSourceSuggestions(plugin, signal),
+    queryKey: suggestionsKey,
+    queryFn: /** Senders found in the provider. */ ({ signal }) => fetchSourceSuggestions(plugin, signal).catch(dropOnRefusal(key)),
     enabled: false,
   });
-  const [draft, setDraft] = useState<{ index: number | null; values: SourceValues } | null>(null);
   const save = useMutation({
     mutationFn: (rows: SourceValues[]) => saveSources(plugin, rows),
     onSuccess: (saved: SourcesView) => {
@@ -70,8 +77,6 @@ export function PluginSourcesSection({ plugin, spec }: { plugin: string; spec: P
   // and no new draft starts while a save is in flight (its success clears the draft).
   const loaded = view.data !== undefined;
   const busy = !loaded || save.isPending;
-  // A list read refused with 403 also closes the editor, whose values came from the rows it dropped.
-  if (draft && refusedAccess(view.error)) setDraft(null);
   const rows = view.data?.rows.map((row) => row.values) ?? [];
   const savedKeys = new Set(rows.map((row) => String(row[spec.key])));
   const offered = suggestions.data?.filter((item) => !savedKeys.has(String(item.values[spec.key])));
