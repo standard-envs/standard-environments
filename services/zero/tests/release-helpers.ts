@@ -1,9 +1,7 @@
-import assert from 'node:assert/strict';
 import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {spawn, spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import test from 'node:test';
 
 export const REGISTRY = 'us-east1-docker.pkg.dev/general-envs-poc-20260824/ge';
 export const OLD = `${REGISTRY}/zero@sha256:${'a'.repeat(64)}`;
@@ -64,8 +62,14 @@ containers="$TEST_STATE/containers"
 case "$verb" in
   ps)
     if [ -f "$TEST_STATE/ps-fails-$service" ]; then exit 1; fi
+    ps_file=""
     if [ -f "$containers/$service" ]; then
-      img="$(cat "$containers/$service")"
+      ps_file="$containers/$service"
+    elif [[ " $* " == *" --all "* ]] && [ -f "$containers/$service.stopped" ]; then
+      ps_file="$containers/$service.stopped"
+    fi
+    if [ -n "$ps_file" ]; then
+      img="$(cat "$ps_file")"
       health="healthy"; [ -f "$TEST_STATE/unhealthy-$service" ] && health="unhealthy"
       case " $* " in
         *"Health"*) printf '%s|%s\\n' "$img" "$health" ;;
@@ -78,9 +82,15 @@ case "$verb" in
     exit 0 ;;
   stop|rm)
     echo "$verb:$service" >>"$TEST_STATE/order"
-    if [ -f "$TEST_STATE/stop-fails-$service" ]; then exit 1; fi
+    if [ "$verb" = stop ] && [ -f "$TEST_STATE/stop-fails-$service" ]; then exit 1; fi
+    if [ "$verb" = rm ] && { [ -f "$TEST_STATE/stop-fails-$service" ] || [ -f "$TEST_STATE/rm-fails-$service" ]; }; then exit 1; fi
     if [ "$verb" = stop ] && [ -f "$TEST_STATE/symlink-litestream-on-stop" ]; then rm -rf "$GE_ZERO_DATA_DIR/litestream"; ln -s "$(cat "$TEST_STATE/symlink-litestream-on-stop")" "$GE_ZERO_DATA_DIR/litestream"; fi
-    rm -f "$containers/$service"; exit 0 ;;
+    if [ "$verb" = stop ]; then
+      [ -f "$containers/$service" ] && mv "$containers/$service" "$containers/$service.stopped"
+    else
+      rm -f "$containers/$service" "$containers/$service.stopped"
+    fi
+    exit 0 ;;
   prune)
     echo prune >>"$TEST_STATE/order"
     test ! -f "$TEST_STATE/prune-fails" || exit 1
@@ -104,6 +114,7 @@ case "$verb" in
       read -r _ <"$TEST_STATE/up-gate-$service" || true
       rm -f "$TEST_STATE/up-gate-$service"
     fi
+    rm -f "$containers/$service.stopped"
     printf '%s\\n' "$image" >"$containers/$service"
     if [ "$image" = "$(cat "$TEST_STATE/exits-once" 2>/dev/null)" ]; then rm -f "$TEST_STATE/exits-once"; exit 1; fi
     if [ -f "$TEST_STATE/next-lineage" ]; then mkdir -p "$GE_ZERO_DATA_DIR/litestream/$(cat "$TEST_STATE/next-lineage")"; fi ;;
@@ -136,11 +147,28 @@ if [ "\${1:-}" = list ]; then
   exit 0
 fi
 if [ "\${1:-}" = delete ]; then
+  test -f "$TEST_STATE/nft-rule" || { echo "Error: No such file or directory" >&2; exit 1; }
   rm -f "$TEST_STATE/nft-rule" "$TEST_STATE/nft-port"
   exit 0
 fi
 rule="$(cat)"
 test ! -f "$TEST_STATE/nft-fails" || { echo "nft failed" >&2; exit 1; }
+has_table=0
+[ -f "$TEST_STATE/nft-rule" ] && has_table=1
+while IFS= read -r line; do
+  case "$line" in
+    "add table inet ge_zero_redirect") has_table=1 ;;
+    "create table inet ge_zero_redirect")
+      [ "$has_table" -eq 0 ] || { echo "Error: Could not process rule: File exists" >&2; exit 1; }
+      has_table=1 ;;
+    "delete table inet ge_zero_redirect")
+      [ "$has_table" -eq 1 ] || { echo "Error: No such file or directory" >&2; exit 1; }
+      has_table=0 ;;
+    "table inet ge_zero_redirect {")
+      [ "$has_table" -eq 0 ] || { echo "Error: Could not process rule: File exists" >&2; exit 1; }
+      has_table=1 ;;
+  esac
+done <<<"$rule"
 port="$(sed -n 's/.*redirect to :\\([0-9]*\\).*/\\1/p' <<<"$rule" | head -n 1)"
 if [ -f "$TEST_STATE/nft-fail-on-port-$port" ]; then echo "nft failed for $port" >&2; exit 1; fi
 echo "nft:$port" >>"$TEST_STATE/order"
@@ -242,19 +270,34 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
       const target = join(dataDir, 'litestream', name);
       if (existsSync(target)) chmodSync(target, 0o755);
     },
+    /** Return recorded docker CLI invocations. */
     calls: () => read('docker-calls'),
+    /** Return recorded guest-attribute PUT payloads. */
     reports: () => read('reports'),
+    /** Write a new zero.json release descriptor for the next poll. */
     release: (body: string) => writeFileSync(join(directory, 'zero.json'), body),
+    /** Fail guest-attribute writes from the release poller. */
     breakReports: () => writeFileSync(join(directory, 'reports-broken'), ''),
+    /** Fail all nftables operations in the stub. */
     breakNft: () => writeFileSync(join(directory, 'nft-fails'), ''),
+    /** Return recorded curl CLI invocations. */
     curls: () => read('curl-calls'),
+    /** Remove config/zero.env to simulate a pre-bootstrap VM. */
     withoutBootstrap: () => rmSync(join(config, 'zero.env')),
+    /** Create config/zero.env to simulate completed secret bootstrap. */
     bootstrap: () => writeFileSync(join(config, 'zero.env'), 'ZERO_UPSTREAM_DB=postgres://zero\n', {mode: 0o600}),
+    /** SIGKILL the release poller when docker reaches the named verb. */
     killAt: (verb: string) => writeFileSync(join(directory, 'kill-on'), verb),
     /** Configure the nft stub to SIGKILL the poller immediately after updating rules. */
     killAtNft: () => writeFileSync(join(directory, 'kill-on-nft'), ''),
     /** Configure the docker stub to fail stop/rm on a specific service container. */
     breakTeardown: (service: string) => writeFileSync(join(directory, `stop-fails-${service}`), ''),
+    /** Configure the docker stub to fail only compose rm on a specific service container. */
+    failRm: (service: string) => writeFileSync(join(directory, `rm-fails-${service}`), ''),
+    /** Restore compose rm on a service container after failure testing. */
+    fixRm: (service: string) => rmSync(join(directory, `rm-fails-${service}`), {force: true}),
+    /** Return true when a stopped container record still exists for the service. */
+    hasStoppedContainer: (service: string) => existsSync(join(containers, `${service}.stopped`)),
     /** Fail nft redirect updates targeting a specific port. */
     failNftPort: (port: string) => writeFileSync(join(directory, `nft-fail-on-port-${port}`), ''),
     /** Fail the next mv into config/<name> to exercise partial-commit rollback. */
@@ -263,17 +306,25 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     bin,
     config,
     dataDir,
+    /** Fail docker pull attempts to simulate an unreachable registry. */
     registryDown: () => writeFileSync(join(directory, 'registry-down'), ''),
+    /** Fail docker compose up when starting the given image digest. */
     upErrors: (image: string) => writeFileSync(join(directory, 'up-errors'), `${image}\n`),
+    /** Fail the first docker compose up for the given image, then recover. */
     exitOnce: (image: string) => writeFileSync(join(directory, 'exits-once'), `${image}\n`),
+    /** Seed stale images and configure a disk image count cap for pull tests. */
     fillDisk: (stale: number) => {
       const old = Array.from({length: stale}, (_, i) => `${REGISTRY}/zero@sha256:${String(i + 1).repeat(64)}`);
       writeFileSync(join(directory, 'images'), [OLD, ...old].map(image => `${image}\n`).join(''));
       writeFileSync(join(directory, 'disk-images'), String(stale + 1));
     },
+    /** Return image digests currently held in the stub store. */
     images: () => read('images').split('\n').filter(Boolean),
+    /** Return ordered side-effect steps recorded by the stubs. */
     order: () => read('order').split('\n').filter(Boolean),
+    /** Fail docker image prune attempts in the stub. */
     breakPrune: () => writeFileSync(join(directory, 'prune-fails'), ''),
+    /** Delete this temporary stub VM directory tree. */
     clean: () => rmSync(directory, {recursive: true, force: true}),
   };
 }

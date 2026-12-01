@@ -4,85 +4,15 @@ import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wri
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
+import {parse as parseYaml} from 'yaml';
 import {NEW, OLD, REGISTRY, THIRD, composed, script, trySwapLock, vm, waitStdoutHook} from './release-helpers.ts';
 
-/** Strip inline comments outside single or double quotes in one YAML line. */
-function stripYamlComment(raw: string): string {
-  let quote = '';
-  for (let i = 0; i < raw.length; i += 1) {
-    const ch = raw[i];
-    if (quote) {
-      if (ch === quote && raw[i - 1] !== '\\') quote = '';
-    } else if (ch === '\'' || ch === '"') {
-      quote = ch;
-    } else if (ch === '#' && (i === 0 || /\s/.test(raw[i - 1]))) {
-      return raw.slice(0, i);
-    }
-  }
-  return raw;
-}
-
-/** Parse one scalar or inline array token from YAML. */
-function parseYamlScalar(raw: string): unknown {
-  const s = raw.trim();
-  if (s === 'true') return true;
-  if (s === 'false') return false;
-  if (s.startsWith('[') && s.endsWith(']')) return JSON.parse(s);
-  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith('\'') && s.endsWith('\''))) return s.slice(1, -1);
-  return s;
-}
-
-/** Parse Compose YAML and resolve YAML anchors (&name) and merges (<<: *name). */
-function parseComposeServices(text: string): Record<string, Record<string, unknown>> {
-  const root: Record<string, unknown> = {};
-  const anchors: Record<string, Record<string, unknown>> = {};
-  type Frame = {indent: number; target: Record<string, unknown> | unknown[]; parentObj?: Record<string, unknown>; parentKey?: string};
-  const stack: Frame[] = [{indent: -1, target: root}];
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = stripYamlComment(rawLine).replace(/\s+$/, '');
-    if (!line.trim()) continue;
-    const indent = line.search(/\S/);
-    while (stack.length > 1 && indent <= stack[stack.length - 1].indent) stack.pop();
-    let top = stack[stack.length - 1];
-    const trimmed = line.trim();
-    if (trimmed.startsWith('- ')) {
-      if (!Array.isArray(top.target) && top.parentObj && top.parentKey) {
-        const arr: unknown[] = [];
-        top.parentObj[top.parentKey] = arr;
-        top.target = arr;
-      }
-      assert.ok(Array.isArray(top.target), `unexpected list item: ${rawLine}`);
-      top.target.push(parseYamlScalar(trimmed.slice(2)));
-      continue;
-    }
-    const colon = trimmed.indexOf(':');
-    assert.ok(colon > 0 && !Array.isArray(top.target), `invalid YAML line: ${rawLine}`);
-    const key = trimmed.slice(0, colon).trim();
-    const rest = trimmed.slice(colon + 1).trim();
-    if (key === '<<') {
-      assert.match(rest, /^\*\S+$/, `expected merge alias, got: ${rest}`);
-      const anchor = anchors[rest.slice(1)];
-      assert.ok(anchor, `missing YAML anchor ${rest.slice(1)}`);
-      Object.assign(top.target, structuredClone(anchor));
-      continue;
-    }
-    if (!rest || rest.startsWith('&')) {
-      const child: Record<string, unknown> = {};
-      if (rest.startsWith('&')) anchors[rest.slice(1)] = child;
-      (top.target as Record<string, unknown>)[key] = child;
-      stack.push({indent, target: child, parentObj: top.target as Record<string, unknown>, parentKey: key});
-      continue;
-    }
-    (top.target as Record<string, unknown>)[key] = parseYamlScalar(rest);
-  }
-  return root.services as Record<string, Record<string, unknown>>;
-}
-
 test('compose.yaml resolves both blue and green services cleanly with distinct ports, healthchecks, and shared Litestream',
-  /** Parse compose YAML anchors/merges and assert resolved slot service definitions. */
+  /** Parse compose YAML anchors/merges via yaml and assert resolved slot service definitions. */
   () => {
   const compose = readFileSync(new URL('../../../infra/zero/compose.yaml', import.meta.url), 'utf8');
-  const services = parseComposeServices(compose);
+  const parsed = parseYaml(compose, {merge: true}) as {services: Record<string, Record<string, unknown>>};
+  const services = parsed.services;
   const blue = services['zero-blue'];
   const green = services['zero-green'];
   assert.ok(blue && green, 'both zero-blue and zero-green services must be defined');
@@ -99,10 +29,10 @@ test('compose.yaml resolves both blue and green services cleanly with distinct p
     assert.ok(hc?.test?.some(part => part.includes('process.env.ZERO_PORT')), `${name} healthcheck must target ZERO_PORT`);
     assert.equal(hc?.test?.some(part => part.includes('127.0.0.1:4848')), false, `${name} healthcheck must not hardcode 4848`);
     const env = svc.environment as Record<string, unknown>;
-    assert.equal(env.ZERO_PORT, expected.port);
-    assert.equal(env.ZERO_CHANGE_STREAMER_PORT, expected.cs);
-    assert.equal(env.ZERO_LITESTREAM_PORT, expected.ls);
-    assert.equal(env.GE_ZERO_QUERY_PORT, expected.query);
+    assert.equal(String(env.ZERO_PORT), expected.port);
+    assert.equal(String(env.ZERO_CHANGE_STREAMER_PORT), expected.cs);
+    assert.equal(String(env.ZERO_LITESTREAM_PORT), expected.ls);
+    assert.equal(String(env.GE_ZERO_QUERY_PORT), expected.query);
     assert.equal(env.ZERO_REPLICA_FILE, expected.replica);
     assert.equal(env.ZERO_LITESTREAM_BACKUP_URL, 'file:///data/litestream/');
     assert.equal(env.ZERO_UPSTREAM_PG_RESUME_ORPHANED_SLOT_GRACE_PERIOD_MS, undefined);
@@ -696,4 +626,184 @@ test('interrupted legacy migration with migrated .env and missing active-slot re
     assert.equal(zero.activeSlot(), 'blue');
     assert.equal(zero.nftPort(), '14848');
     assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
+  });
+
+test('nft stub rejects non-idempotent create table on existing table and delete table on missing table',
+  /** Verify test nft stub enforces table existence rules before atomic swaps. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    const missingDel = spawnSync(join(zero.bin, 'nft'), ['-f', '-'], {
+      encoding: 'utf8',
+      env: {...process.env, TEST_STATE: zero.directory},
+      input: 'delete table inet ge_zero_redirect\n',
+    });
+    assert.notEqual(missingDel.status, 0);
+    assert.equal(zero.run().status, 0);
+    const duplicateCreate = spawnSync(join(zero.bin, 'nft'), ['-f', '-'], {
+      encoding: 'utf8',
+      env: {...process.env, TEST_STATE: zero.directory},
+      input: 'create table inet ge_zero_redirect\n',
+    });
+    assert.notEqual(duplicateCreate.status, 0);
+  });
+
+test('teardown_slot returns failure when compose rm fails and pending-retire tries once without looping',
+  /** Verify rm failure preserves pending-retire on swap, then single bounded poll retry clears it. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    zero.failRm('zero-blue');
+    assert.equal(zero.run().status, 0);
+    assert.equal(zero.activeSlot(), 'green');
+    assert.equal(zero.hasStoppedContainer('zero-blue'), true);
+    assert.equal(existsSync(join(zero.config, 'pending-retire')), true);
+    const second = zero.run();
+    assert.equal(second.status, 0);
+    assert.match(second.stderr, /deferred retirement of blue failed; clearing pending-retire/);
+    assert.equal(existsSync(join(zero.config, 'pending-retire')), false);
+    const afterSecond = zero.calls();
+    assert.equal(zero.run().status, 0);
+    assert.equal(zero.calls(), afterSecond);
+  });
+
+test('same-image poll installs missing nft redirect before reporting active slot running',
+  /** Verify same-image reconciliation recreates missing ge_zero_redirect table for active-slot. */
+  t => {
+    const zero = vm(JSON.stringify({image: OLD, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    assert.equal(zero.nftPort(), '');
+    const res = zero.run();
+    assert.equal(res.status, 0);
+    assert.equal(zero.nftPort(), '14848');
+    assert.match(zero.reports(), /running .*zero@sha256:a/);
+  });
+
+test('same-image legacy poll preserves start.sh blue redirect after .env migration before active-slot lands',
+  /** Verify legacy poll recovers active-slot=blue instead of deleting :14848 when GE_ZERO_IMAGE is cleared. */
+  t => {
+    const zero = vm(JSON.stringify({image: OLD, commit: 'c'.repeat(40)}), undefined, 'legacy');
+    t.after(zero.clean);
+    writeFileSync(join(zero.config, '.env'), `GE_ZERO_BLUE_IMAGE=${OLD}\nGE_ZERO_GREEN_IMAGE=${OLD}\n`);
+    writeFileSync(join(zero.directory, 'containers', 'zero-blue'), `${OLD}\n`);
+    rmSync(join(zero.directory, 'containers', 'ge-zero-zero-1'), {force: true});
+    writeFileSync(join(zero.directory, 'nft-port'), '14848\n');
+    writeFileSync(join(zero.directory, 'nft-rule'), 'table inet ge_zero_redirect {\n  chain prerouting { tcp dport 4848 redirect to :14848 }\n}\n');
+    const res = zero.run();
+    assert.equal(res.status, 0);
+    assert.equal(zero.nftPort(), '14848');
+    assert.equal(zero.activeSlot(), 'blue');
+  });
+
+test('start.sh keeps serving blue if --retire-legacy errors after ge-zero-zero-1 already stopped',
+  /** Verify start.sh does not clear redirect or stop zero-blue when ge-zero-zero-1 is no longer running. */
+  t => {
+    const startScript = new URL('../../../infra/zero/start.sh', import.meta.url).pathname;
+    const zero = vm(undefined, undefined, 'legacy');
+    t.after(zero.clean);
+    zero.failPs('ge-zero-zero-1');
+    const res = spawnSync('bash', [startScript], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${zero.bin}:${process.env.PATH}`,
+        GE_ZERO_CONFIG_DIR: zero.config,
+        GE_ZERO_DATA_DIR: zero.dataDir,
+        GE_NFT_BIN: join(zero.bin, 'nft'),
+        GE_ZERO_RELEASE_BIN: script,
+        TEST_STATE: zero.directory,
+      },
+    });
+    assert.notEqual(res.status, 0);
+    assert.equal(zero.nftPort(), '14848');
+    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
+  });
+
+test('start.sh keeps serving blue if --clear-redirect fails while undoing legacy retire failure',
+  /** Verify --clear-redirect failure prevents stopping zero-blue behind an active redirect. */
+  t => {
+    const startScript = new URL('../../../infra/zero/start.sh', import.meta.url).pathname;
+    const zero = vm(undefined, undefined, 'legacy');
+    t.after(zero.clean);
+    zero.breakTeardown('ge-zero-zero-1');
+    writeFileSync(join(zero.bin, 'nft'), `#!/usr/bin/env bash
+if [ "\${1:-}" = delete ]; then exit 1; fi
+rule="$(cat)"
+port="$(sed -n 's/.*redirect to :\\([0-9]*\\).*/\\1/p' <<<"$rule" | head -n 1)"
+printf '%s\\n' "$port" >"$TEST_STATE/nft-port"
+printf '%s\\n' "$rule" >"$TEST_STATE/nft-rule"
+`);
+    chmodSync(join(zero.bin, 'nft'), 0o700);
+    const res = spawnSync('bash', [startScript], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${zero.bin}:${process.env.PATH}`,
+        GE_ZERO_CONFIG_DIR: zero.config,
+        GE_ZERO_DATA_DIR: zero.dataDir,
+        GE_NFT_BIN: join(zero.bin, 'nft'),
+        GE_ZERO_RELEASE_BIN: script,
+        TEST_STATE: zero.directory,
+      },
+    });
+    assert.notEqual(res.status, 0);
+    assert.equal(zero.nftPort(), '14848');
+    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD, 'ge-zero-zero-1': OLD});
+  });
+
+test('start.sh redirects traffic to active slot before stopping standby and fails if stop errors',
+  /** Verify start.sh moves nft 4848 redirect before stopping the other slot and surfaces stop errors. */
+  t => {
+    const startScript = new URL('../../../infra/zero/start.sh', import.meta.url).pathname;
+    const zero = vm(undefined);
+    t.after(zero.clean);
+    writeFileSync(join(zero.directory, 'containers', 'zero-green'), `${OLD}\n`);
+    writeFileSync(join(zero.directory, 'nft-port'), '24848\n');
+    writeFileSync(join(zero.directory, 'nft-rule'), 'table inet ge_zero_redirect {\n  chain prerouting { tcp dport 4848 redirect to :24848 }\n}\n');
+    const env = {
+      ...process.env,
+      PATH: `${zero.bin}:${process.env.PATH}`,
+      GE_ZERO_CONFIG_DIR: zero.config,
+      GE_ZERO_DATA_DIR: zero.dataDir,
+      GE_NFT_BIN: join(zero.bin, 'nft'),
+      GE_ZERO_RELEASE_BIN: script,
+      TEST_STATE: zero.directory,
+    };
+    const ok = spawnSync('bash', [startScript], {encoding: 'utf8', env});
+    assert.equal(ok.status, 0, ok.stderr);
+    const order = zero.order();
+    assert.equal(order.indexOf('nft:14848') < order.indexOf('stop:zero-green'), true, JSON.stringify(order));
+
+    const broken = vm(undefined);
+    t.after(broken.clean);
+    broken.breakTeardown('zero-green');
+    const fail = spawnSync('bash', [startScript], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${broken.bin}:${process.env.PATH}`,
+        GE_ZERO_CONFIG_DIR: broken.config,
+        GE_ZERO_DATA_DIR: broken.dataDir,
+        GE_NFT_BIN: join(broken.bin, 'nft'),
+        GE_ZERO_RELEASE_BIN: script,
+        TEST_STATE: broken.directory,
+      },
+    });
+    assert.notEqual(fail.status, 0);
+  });
+
+test('legacy first-cutover rolls back nft redirect, standby container, and preserves legacy replica when active-slot mv fails',
+  /** Verify state commit rollback from legacy deletes redirect, cleans green, and preserves legacy replica.db. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), undefined, 'legacy');
+    t.after(zero.clean);
+    zero.failMv('active-slot');
+    const res = zero.run();
+    assert.equal(res.status, 0);
+    assert.equal(zero.activeSlot(), 'legacy');
+    assert.equal(zero.nftPort(), '');
+    assert.equal(zero.dataExists('replica.db'), true);
+    assert.equal(zero.dataExists('green'), false);
+    assert.deepEqual(zero.runningContainers(), {'ge-zero-zero-1': OLD});
+    assert.doesNotMatch(zero.reports(), /running /);
   });

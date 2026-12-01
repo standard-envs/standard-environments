@@ -48,8 +48,6 @@ esac
 "$release_bin" --ensure-slot-dirs "$slot"
 other="$( [ "$slot" = green ] && echo blue || echo green )"
 GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
-  docker compose --project-directory "$config_dir" stop "zero-$other" >/dev/null 2>&1 || true
-GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
   docker compose --project-directory "$config_dir" pull "zero-$slot" \
   || docker image inspect "$slot_image" >/dev/null 2>&1
 GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
@@ -58,9 +56,11 @@ GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
 
 if [ -z "$(cat "$config_dir/active-slot" 2>/dev/null || true)" ]; then
   if ! "$release_bin" --retire-legacy; then
-    "$release_bin" --clear-redirect
-    GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
-      docker compose --project-directory "$config_dir" stop "zero-$slot" >/dev/null 2>&1 || true
+    if [ -n "$(docker ps -q --filter name='^/ge-zero-zero-1$' --filter status=running 2>/dev/null || true)" ]; then
+      "$release_bin" --clear-redirect \
+        && { GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
+          docker compose --project-directory "$config_dir" stop "zero-$slot" >/dev/null 2>&1 || true; }
+    fi
     exit 1
   fi
   if [ -n "$legacy" ]; then
@@ -70,3 +70,6 @@ if [ -z "$(cat "$config_dir/active-slot" 2>/dev/null || true)" ]; then
   printf '%s\n' "$slot" >"$config_dir/active-slot.new.$$"
   mv "$config_dir/active-slot.new.$$" "$config_dir/active-slot"
 fi
+
+GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
+  docker compose --project-directory "$config_dir" stop "zero-$other"

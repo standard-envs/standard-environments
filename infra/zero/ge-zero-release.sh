@@ -117,15 +117,17 @@ list_new_lineages() {
 
 # Prune superseded Litestream lineages via dir-fd/O_NOFOLLOW only when active/previous are known.
 prune_lineages() {
-  local verified_new="$1" keep_active="" keep_retired=""
+  # Retain active + previous lineages (max 2): 2026-11-16 20 GiB disk-fill incident (Deploy 43978726847)
+  # and 2026-12-01 compressed backup sizing (~1-2.3 GiB/lineage on /var/lib/ge-zero).
+  local verified_new="$1" keep_active="" keep_retired="" keep_lineages=2
   [ -n "$verified_new" ] || return 0
   keep_active="$(cat "$config_dir/active-lineage" 2>/dev/null || true)"
   keep_retired="$(cat "$config_dir/previous-lineage" 2>/dev/null || true)"
   [ -n "$keep_active" ] && [ "$keep_active" != unknown ] && [ "$keep_retired" != unknown ] || return 0
-  python3 - "$data_dir" "$keep_active" "$keep_retired" <<'PY'
+  python3 - "$data_dir" "$keep_active" "$keep_retired" "$keep_lineages" <<'PY'
 import os, sys
 
-data_dir, keep_active, keep_retired = sys.argv[1], sys.argv[2], sys.argv[3]
+data_dir, keep_active, keep_retired, keep_limit = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
 flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 def rmtree_at(parent_fd: int, name: str) -> None:
@@ -155,7 +157,7 @@ except OSError as exc:
     sys.exit(0)
 os.close(dfd)
 try:
-    keep = {k for k in (keep_active, keep_retired) if k}
+    keep = {k for k in list(dict.fromkeys((keep_active, keep_retired)))[:keep_limit] if k}
     for entry in os.scandir(lfd):
         if entry.name in keep:
             continue
@@ -189,8 +191,7 @@ apply_redirect() {
     echo "ge-zero-release: nft binary missing: $nft_bin" >&2
     return 1
   }
-  # Review note: nftables `add table` is idempotent on Debian 12 nft v1.0.6 (`SECOND_BATCH_RC=0`),
-  # so this batch atomically replaces an existing table rather than failing with EEXIST.
+  # Debian 12 nftables lacks `destroy table`; an idempotent `add table` before `delete` swaps the table atomically.
   "$nft_bin" -f - <<EOF
 add table inet ge_zero_redirect
 delete table inet ge_zero_redirect
@@ -236,6 +237,10 @@ teardown_slot() {
     return 1
   fi
   rm -rf "$data_dir/$slot"
+  if [ "$rm_rc" -ne 0 ]; then
+    echo "ge-zero-release: could not remove stopped zero-$slot" >&2
+    return 1
+  fi
 }
 
 # Restore one optional state file from saved contents during write_slot_state rollback.
@@ -389,10 +394,53 @@ retire_active_slot() {
   fi
 }
 
+# Reconcile traffic redirect and one bounded deferred retirement when active slot runs the target image.
+reconcile_active_slot() {
+  local active_slot="$1" standby="$2" current="$3" running="$4"
+  local live_port="" active_port="" retire_entry="" target_slot="" old_slot="" old_image="" verified_new_lineage=""
+  live_port="$(redirected_port)"
+  if [ "$active_slot" = legacy ]; then
+    if [ "$live_port" = "$(slot_port green)" ]; then
+      rollback_redirect legacy || return 0
+      teardown_slot green "$current" "$current" || true
+    elif [ "$live_port" = "$(slot_port blue)" ] \
+      && [ -z "$(read_env_var GE_ZERO_IMAGE)" ] \
+      && [ -n "$(read_env_var GE_ZERO_BLUE_IMAGE)" ]; then
+      printf '%s\n' blue >"$config_dir/active-slot.new" \
+        && mv "$config_dir/active-slot.new" "$config_dir/active-slot" \
+        || { rm -f "$config_dir/active-slot.new"; return 0; }
+      active_slot="blue"
+    fi
+  else
+    active_port="$(slot_port "$active_slot")"
+    if [ "$live_port" != "$active_port" ]; then
+      apply_redirect "$active_port" || return 0
+      if [ -n "$live_port" ]; then
+        teardown_slot "$standby" "$current" "$current" || true
+      fi
+    fi
+  fi
+  if [ -s "$config_dir/pending-retire" ]; then
+    retire_entry="$(cat "$config_dir/pending-retire" 2>/dev/null || true)"
+    IFS='|' read -r target_slot old_slot old_image verified_new_lineage <<<"$retire_entry"
+    rm -f "$config_dir/pending-retire"
+    if [ "$target_slot" = "$active_slot" ] && [ -n "$old_slot" ] && [ "$old_slot" != "$active_slot" ]; then
+      if retire_active_slot "$old_slot" "$old_image" "$current"; then
+        prune_images
+        prune_lineages "$verified_new_lineage"
+      else
+        echo "ge-zero-release: deferred retirement of $old_slot failed; clearing pending-retire" >&2
+      fi
+    fi
+  fi
+  [ "$(curl -fsS --max-time 30 -H 'Metadata-Flavor: Google' "$md/instance/guest-attributes/ge/zero-release" 2>/dev/null)" = "$running" ] \
+    || report "$running"
+}
+
 # Apply a parsed zero.json release while holding the exclusive swap lock.
 apply_locked() {
   local image="$1" attempt="$2" commit="$3" release="$4" running="$5" token="$6" registry="$7"
-  local active_slot current standby retire_entry="" target_slot="" old_slot="" old_image="" verified_new_lineage="" live_port=""
+  local active_slot current standby verified_new_lineage=""
   active_slot="$(cat "$config_dir/active-slot" 2>/dev/null || true)"
   case "$active_slot" in
     blue) current="$(read_env_var GE_ZERO_BLUE_IMAGE)"; standby="green" ;;
@@ -401,31 +449,7 @@ apply_locked() {
   esac
 
   if [ "$image" = "$current" ]; then
-    live_port="$(redirected_port)"
-    if [ "$active_slot" = legacy ]; then
-      if [ -n "$live_port" ]; then
-        rollback_redirect legacy || return 0
-        teardown_slot green "$current" "$current" || true
-      fi
-    elif [ -n "$live_port" ] && [ "$live_port" != "$(slot_port "$active_slot")" ]; then
-      apply_redirect "$(slot_port "$active_slot")" || return 0
-      teardown_slot "$standby" "$current" "$current" || true
-    fi
-    if [ -s "$config_dir/pending-retire" ]; then
-      retire_entry="$(cat "$config_dir/pending-retire" 2>/dev/null || true)"
-      IFS='|' read -r target_slot old_slot old_image verified_new_lineage <<<"$retire_entry"
-      if [ "$target_slot" = "$active_slot" ] && [ -n "$old_slot" ] && [ "$old_slot" != "$active_slot" ]; then
-        if retire_active_slot "$old_slot" "$old_image" "$current"; then
-          rm -f "$config_dir/pending-retire"
-          prune_images
-          prune_lineages "$verified_new_lineage"
-        fi
-      else
-        rm -f "$config_dir/pending-retire"
-      fi
-    fi
-    [ "$(curl -fsS --max-time 30 -H 'Metadata-Flavor: Google' "$md/instance/guest-attributes/ge/zero-release" 2>/dev/null)" = "$running" ] \
-      || report "$running"
+    reconcile_active_slot "$active_slot" "$standby" "$current" "$running"
     return 0
   fi
   if [ "$release" = "$(cat "$config_dir/failed-image" 2>/dev/null)" ] && [ "$(redirected_port)" != "$(slot_port "$standby")" ]; then
@@ -483,7 +507,7 @@ case "${1:-}" in
   --lock-fd) acquire_lock 9<&9; exit $? ;;
   --ensure-slot-dirs) ensure_slot_dir "$data_dir/litestream" && ensure_slot_dir "$data_dir/${2:?slot required}"; exit $? ;;
   --retire-legacy) retire_active_slot legacy; exit $? ;;
-  --clear-redirect) rollback_redirect legacy || true; exit 0 ;;
+  --clear-redirect) rollback_redirect legacy; exit $? ;;
   --redirect)
     if [ "${GE_ZERO_LOCK_HELD:-0}" = 1 ]; then
       apply_redirect "$(slot_port "${2:?slot required}")"
