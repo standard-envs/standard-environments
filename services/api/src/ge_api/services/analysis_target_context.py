@@ -24,10 +24,6 @@ from ge_core.ports.identity import Principal
 
 __all__ = ["JobsTargetContext", "jobs_target_context"]
 
-# Cap detail-read fan-out so an unbounded target list cannot exhaust DB/API resources.
-_MAX_TARGET_CONTEXT_JOBS = 200
-_MAX_TARGET_CONTEXT_TRIALS = 500
-
 
 @dataclass(frozen=True)
 class JobsTargetContext:
@@ -83,6 +79,29 @@ def _collect_config_agents(
         models.add(_non_empty_str(entry.get("model_name")))
 
 
+def _qualified_model_expr(
+    model_provider: sa.SQLColumnExpression[str | None],
+    model_name: sa.SQLColumnExpression[str | None],
+) -> sa.ColumnElement[str | None]:
+    """Qualify *model_name* with *model_provider* unless already prefixed."""
+    prefix = model_provider + "/"
+    already_prefixed = (
+        sa.func.substr(model_name, 1, sa.func.length(model_provider) + 1) == prefix
+    )
+    return sa.case(
+        (sa.or_(model_name.is_(None), model_name == ""), None),
+        (
+            sa.and_(
+                model_provider.is_not(None),
+                model_provider != "",
+                sa.not_(already_prefixed),
+            ),
+            prefix + model_name,
+        ),
+        else_=model_name,
+    )
+
+
 def _trial_summary_query(
     principal: Principal,
     job_ids: Sequence[UUID],
@@ -92,18 +111,7 @@ def _trial_summary_query(
     task_id_text = sa.cast(Trial.task_id, sa.String)
     task_name_val = sa.func.nullif(Trial.task_name, "")
     agent_val = sa.func.nullif(Trial.agent_name, "")
-    qualified_model_val = sa.case(
-        (sa.or_(Trial.model_name.is_(None), Trial.model_name == ""), None),
-        (
-            sa.and_(
-                Trial.model_provider.is_not(None),
-                Trial.model_provider != "",
-                sa.not_(Trial.model_name.contains("/")),
-            ),
-            Trial.model_provider + "/" + Trial.model_name,
-        ),
-        else_=Trial.model_name,
-    )
+    qualified_model_val = _qualified_model_expr(Trial.model_provider, Trial.model_name)
     hidden_task = sa.and_(
         Trial.task_id.is_not(None),
         ~sa.exists()
@@ -148,11 +156,7 @@ async def jobs_target_context(
     targeted job, trial and task; returns nulls otherwise."""
     unique_job_ids = list(dict.fromkeys(job_ids))
     unique_trial_ids = list(dict.fromkeys(trial_ids))
-    if (
-        not unique_job_ids
-        or len(unique_job_ids) > _MAX_TARGET_CONTEXT_JOBS
-        or len(unique_trial_ids) > _MAX_TARGET_CONTEXT_TRIALS
-    ):
+    if not unique_job_ids:
         return JobsTargetContext()
 
     readable_job = sa.and_(
