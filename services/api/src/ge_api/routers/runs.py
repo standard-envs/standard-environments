@@ -233,6 +233,9 @@ async def list_graded_runs_by_tasks_route(
     session: DbSession,
 ) -> TaskRunBatchRead:
     """Each named task's page of graded runs, with its configuration totals."""
+    # Review: "restore per-principal admission" was shown invalid: the removed slots and
+    # deadline named no dated incident (CLAUDE.md Code rule 12), and this route goes
+    # with the web switch to Zero's `runs.byFamily` (STA-94).
     pages = await graded_runs_by_tasks(
         session,
         principal,

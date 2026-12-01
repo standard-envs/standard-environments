@@ -304,6 +304,35 @@ async def test_a_grade_whose_job_is_gone_is_stored_beside_a_listed_regrade(
     assert str(original.trial_id) in stored_row.row["trial_outcomes"]
 
 
+async def test_a_grade_whose_grading_job_was_deleted_counts_like_rest(session, users):
+    """A regrade whose grading job row was deleted is no grade of the run, as REST's
+    grade count (an inner join on `grading_job_id`) leaves it out."""
+    task, group = await _public_family(session)
+    job, original = await _trial(session, group, task, reward=0.2)
+    now = datetime.now(UTC)
+    gone_job, _gone = await _regrade(
+        session, group, task, original, reward=0.5, status=RunStatus.SUCCEEDED, at=now
+    )
+    await _regrade(
+        session,
+        group,
+        task,
+        original,
+        reward=0.9,
+        status=RunStatus.SUCCEEDED,
+        at=now + timedelta(minutes=1),
+    )
+    await _project(session, task)
+    await session.execute(
+        sa.delete(JobSubmission).where(JobSubmission.job_id == gone_job.job_id)
+    )
+    await session.flush()
+
+    await stored.store_runs(session, [job.job_id])
+
+    await _assert_rest_parity(session, task)
+
+
 async def test_a_runs_outcome_parts_do_not_depend_on_its_batch(session, users):
     """A run's outcome parts are the same whether its regrade on a newer private task
     version, a share answered live, is stored in the same batch or in another."""

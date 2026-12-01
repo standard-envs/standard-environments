@@ -14,7 +14,7 @@ import sqlalchemy as sa
 from pydantic_core import to_jsonable_python
 from sqlalchemy.dialects.postgresql import array, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from sqlalchemy.orm import QueryableAttribute
+from sqlalchemy.orm import QueryableAttribute, aliased
 
 from ge_api.db.base import in_arrays
 from ge_api.db.tables import (
@@ -739,8 +739,8 @@ def assemble_run(row: Mapping[str, Any], bodies: Iterable[Mapping[str, Any]]) ->
 async def _trial_outcomes(
     session: AsyncSession, trial_ids: Iterable[UUID]
 ) -> tuple[dict[UUID, Any], Sequence[Any]]:
-    """Each of *trial_ids*' stored outcome, and each grade of those outcomes' root run
-    trials with the facts `_readers` decides the grade's readers by."""
+    """Each of *trial_ids*' stored outcome, and each grade of their root run trials
+    whose grading job exists, with the facts `_readers` decides its readers by."""
     outcomes = {
         row.trial_id: row
         for row in await session.execute(
@@ -760,11 +760,13 @@ async def _trial_outcomes(
         )
     }
     roots = {outcome.root_trial_id for outcome in outcomes.values()}
+    grading = aliased(JobSubmission)
     grades = (
         await session.execute(
             _trial_facts(TrialGrade.run_trial_id == _bound(roots))
             .add_columns(TrialGrade.run_trial_id)
             .join(TrialGrade, TrialGrade.grade_trial_id == Trial.trial_id)
+            .where(sa.exists().where(grading.job_id == TrialGrade.grading_job_id))
         )
     ).all()
     return outcomes, grades
