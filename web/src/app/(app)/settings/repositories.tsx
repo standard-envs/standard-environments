@@ -254,7 +254,7 @@ export function Repositories() {
       // the owner chose automatic connection knowing that.
       const sequence = nextWriteSequence();
       const results = await Promise.allSettled(
-        picked.map((repository) => addRepoSource(installationId, repository)),
+        picked.map(/** Connect one picked repository. */ (repository) => addRepoSource(installationId, repository)),
       );
       for (const result of results) {
         if (result.status !== "fulfilled") continue;
@@ -262,7 +262,7 @@ export function Repositories() {
         markRepoWrite(userId, source, "add", sequence);
       }
       void queryClient.invalidateQueries({ queryKey: ["repo-sources"] });
-      const failed = results.flatMap((result, index) =>
+      const failed = results.flatMap(/** Name each refused repository. */ (result, index) =>
         result.status === "rejected"
           ? [
               `${picked[index].full_name}: ${

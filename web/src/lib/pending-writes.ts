@@ -92,7 +92,7 @@ export function usePendingWrites<T>(key: string, replica: unknown): readonly Pen
   const list = useSyncExternalStore(
     subscribe,
     /** The current pending list for this key. */ () => (pending.get(key) ?? EMPTY) as readonly PendingWrite<T>[],
-    () => EMPTY as unknown as readonly PendingWrite<T>[],
+    /** No pending writes on the server. */ () => EMPTY as unknown as readonly PendingWrite<T>[],
   );
   useEffect(/** Drop a write once the replica shows its commit. */ () => {
     for (const write of list) if (write.matches(replica)) forget(key, write as PendingWrite<unknown>);
@@ -131,7 +131,7 @@ export function useWriteExpired(key: string, replica: unknown): boolean {
   const list = useSyncExternalStore(
     subscribe,
     /** The expired writes for this key. */ () => (expired.get(key) ?? EMPTY) as readonly PendingWrite<unknown>[],
-    () => EMPTY as unknown as readonly PendingWrite<unknown>[],
+    /** No expired writes on the server. */ () => EMPTY as unknown as readonly PendingWrite<unknown>[],
   );
   useEffect(/** Drop each expired write the replica now confirms. */ () => {
     const left = list.filter(/** An expired write the replica does not confirm yet. */ (write) => !write.matches(replica));

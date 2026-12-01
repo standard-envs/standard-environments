@@ -73,13 +73,13 @@ export function useCreateApiKey(userId: string, current?: readonly ApiKey[]) {
     onSuccess: /** Keep the new key until its commit reaches the replica. */ (created, _vars, context) => {
       /** The new key first, with the rows shown once and this key only once. */
       const apply = (base: ApiKey[] | undefined) => [created.apiKey,
-        ...(base ?? current ?? []).filter((key) => key.prefix !== created.apiKey.prefix)];
+        ...(base ?? current ?? []).filter(/** Drop an earlier copy of this key. */ (key) => key.prefix !== created.apiKey.prefix)];
       const accepted = addPendingWrite<ApiKey[] | undefined>(apiKeysWriteKey(userId), {
         subject: `key:${created.apiKey.prefix}`,
         sequence: context?.sequence,
         apply,
         matches: /** Whether the replica holds this key. */ (replica) => Array.isArray(replica)
-          && replica.some((row) => (row as ZeroApiKey).prefix === created.apiKey.prefix),
+          && replica.some(/** The new key is present. */ (row) => (row as ZeroApiKey).prefix === created.apiKey.prefix),
       });
       if (accepted) queryClient.setQueryData<ApiKey[]>(apiKeyKeys.own(userId), apply);
       void queryClient.invalidateQueries({ queryKey: apiKeyKeys.own(userId) });
@@ -96,13 +96,13 @@ export function useRevokeApiKey(userId: string, current?: readonly ApiKey[]) {
     // The row leaves the cache at once; the refresh is not awaited, as for create.
     onSuccess: /** Keep the key hidden until its revoke reaches the replica. */ (_done, prefix, context) => {
       /** The revoked key gone from the rows shown. */
-      const apply = (base: ApiKey[] | undefined) => (base ?? current ?? []).filter((key) => key.prefix !== prefix);
+      const apply = (base: ApiKey[] | undefined) => (base ?? current ?? []).filter(/** Remove the revoked key. */ (key) => key.prefix !== prefix);
       const accepted = addPendingWrite<ApiKey[] | undefined>(apiKeysWriteKey(userId), {
         subject: `key:${prefix}`,
         sequence: context?.sequence,
         apply,
         matches: /** Whether the replica shows the key revoked; absence can predate its create. */ (replica) =>
-          Array.isArray(replica) && replica.some(
+          Array.isArray(replica) && replica.some(/** The key is shown revoked. */
             (row) => (row as ZeroApiKey).prefix === prefix && (row as ZeroApiKey).revokedAt !== null,
           ),
       });

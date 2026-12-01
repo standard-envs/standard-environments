@@ -94,7 +94,7 @@ it("keeps a repository write until the replica carries its fields", /** A stale 
 
 it("confirms a repository removal after seeing the row", /** Absence after presence ends the override. */ () => {
   markRepoWrite("alice", PAGE_SOURCE, "remove");
-  const { result, rerender } = renderHook(({ rows }) => usePendingWrites<RepoSource[] | undefined>(repoSourcesWriteKey("alice"), rows), {
+  const { result, rerender } = renderHook(/** Render the removal override for a replica snapshot. */ ({ rows }) => usePendingWrites<RepoSource[] | undefined>(repoSourcesWriteKey("alice"), rows), {
     initialProps: { rows: [SOURCE] },
   });
   expect(result.current).toHaveLength(1);
