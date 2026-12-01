@@ -11,7 +11,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.services.identity import can_sign_in
-from ge_api.services.orgs import add_member
+from ge_api.services.orgs import OrgRefused, add_member
 from ge_api.services.round_completion import RoundCompletionRefused, _source_job
 from ge_api.services.visibility import job_evidence_allowed
 from ge_core.ports.identity import Principal, Role
@@ -64,6 +64,25 @@ async def test_add_member_skips_accounts_that_cannot_sign_in(monkeypatch) -> Non
     assert _sql(can_sign_in()) in _sql(_where(captured[0]))
 
 
+async def test_add_member_does_not_call_a_dead_account_unsigned_in(monkeypatch) -> None:
+    """An account that cannot sign in is refused as closed, not as never signed in."""
+
+    async def scalars(statement: sa.Select[tuple[str]]) -> SimpleNamespace:
+        """The sign-in lookup misses; a later lookup still finds the dead account."""
+        clause = _sql(_where(statement))
+        found = [] if "is_active" in clause else ["dead-user"]
+        return SimpleNamespace(all=lambda: found)
+
+    monkeypatch.setattr(
+        "ge_api.services.orgs._owned",
+        _async_return(SimpleNamespace()),
+    )
+    session = cast(AsyncSession, SimpleNamespace(scalars=scalars))
+
+    with pytest.raises(OrgRefused, match="cannot sign in"):
+        await add_member(session, "owner", "acme", "Person@Example.com")
+
+
 async def test_source_job_skips_another_users_owner_only_job() -> None:
     """The source query leaves out a job whose evidence the caller may not see."""
     captured: list[sa.Select[tuple[Any, ...]]] = []
@@ -82,6 +101,23 @@ async def test_source_job_skips_another_users_owner_only_job() -> None:
         await _source_job(session, _CALLER, frozenset({f"sha256:{'ab' * 32}"}))
 
     assert _sql(job_evidence_allowed(_CALLER)) in _sql(_where(captured[0]))
+
+
+async def test_source_job_does_not_call_a_hidden_live_job_retired() -> None:
+    """A live job the caller cannot see is not described as a retired lane."""
+
+    async def execute(statement: sa.Select[tuple[Any, ...]]) -> SimpleNamespace:
+        """The visible source lookup matches nothing."""
+        return SimpleNamespace(all=lambda: [])
+
+    async def scalars(statement: sa.Select[tuple[Any, ...]]) -> list[str]:
+        """Any follow-up lookup still finds a row, as a hidden live job would."""
+        return ["ec2"]
+
+    session = cast(AsyncSession, SimpleNamespace(execute=execute, scalars=scalars))
+
+    with pytest.raises(RoundCompletionRefused, match="no platform run"):
+        await _source_job(session, _CALLER, frozenset({f"sha256:{'ab' * 32}"}))
 
 
 def _async_return(value: object):

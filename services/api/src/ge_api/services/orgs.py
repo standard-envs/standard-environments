@@ -503,6 +503,15 @@ async def add_member(
         )
     ).all()
     if not matches:
+        closed = (
+            await session.scalars(
+                sa.select(User.user_id)
+                .where(sa.func.lower(User.email) == email.lower())
+                .limit(1)
+            )
+        ).all()
+        if closed:
+            raise OrgRefused(f"{email} cannot sign in")
         raise OrgRefused(f"nobody has signed in with {email}")
     if len(matches) > 1:
         raise OrgRefused(f"more than one account uses {email}; ask them for another")
