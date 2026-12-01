@@ -807,3 +807,66 @@ test('legacy first-cutover rolls back nft redirect, standby container, and prese
     assert.deepEqual(zero.runningContainers(), {'ge-zero-zero-1': OLD});
     assert.doesNotMatch(zero.reports(), /running /);
   });
+
+test('first cutover skips Litestream lineage pruning when previous-lineage is empty',
+  /** Verify prune_lineages preserves existing restore history until a non-empty previous-lineage exists. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), undefined, 'legacy');
+    t.after(zero.clean);
+    zero.seedLineage('lin-preexisting');
+    zero.nextLineage('lin-green');
+    const res = zero.run();
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(zero.dataExists('litestream/lin-green'), true);
+    assert.equal(zero.dataExists('litestream/lin-preexisting'), true);
+  });
+
+test('nftables output chain restricts port 4848 redirect to local destinations',
+  /** Verify output nat chain includes fib daddr type local so outbound remote :4848 traffic is unaffected. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    const res = zero.run();
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(zero.nftRule(), /chain output[\s\S]*fib daddr type local tcp dport 4848 redirect to :24848/);
+  });
+
+test('same-image poll cleans up a warmed standby left running by a pre-redirect crash',
+  /** Verify same-image reconciliation tears down an unredirected standby container and data dir. */
+  t => {
+    const zero = vm(JSON.stringify({image: OLD, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    mkdirSync(join(zero.directory, 'data', 'green'), {recursive: true});
+    writeFileSync(join(zero.directory, 'data', 'green', 'replica.db'), 'standby-replica');
+    writeFileSync(join(zero.directory, 'containers', 'zero-green'), `${NEW}\n`);
+    writeFileSync(join(zero.directory, 'nft-port'), '14848\n');
+    writeFileSync(join(zero.directory, 'nft-rule'), 'table inet ge_zero_redirect {\n  chain prerouting { tcp dport 4848 redirect to :14848 }\n}\n');
+    const res = zero.run();
+    assert.equal(res.status, 0, res.stderr);
+    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
+    assert.equal(zero.dataExists('green'), false);
+  });
+
+test('apply_locked takes only the 5 used release arguments without unused attempt/commit params',
+  /** Verify apply_locked drops dead attempt/commit params while preserving failed-release and report attempt tracking. */
+  t => {
+    const source = readFileSync(script, 'utf8');
+    assert.match(source, /apply_locked\(\)\s*\{\s*local image="\$1" release="\$2" running="\$3" token="\$4" registry="\$5"/);
+    assert.match(source, /apply_locked "\$image" "\$release" "\$running" "\$token" "\$registry"/);
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40), attempt: 'a1'}), NEW);
+    t.after(zero.clean);
+    zero.run();
+    zero.release(JSON.stringify({image: NEW, commit: 'd'.repeat(40), attempt: 'a2'}));
+    zero.run();
+    assert.match(zero.calls(), /up --detach --wait zero-green/);
+  });
+
+test('waitStdoutHook rejects on timeout when child stalls without emitting marker',
+  /** Verify FIFO test helper rejects cleanly instead of hanging indefinitely on a stalled child. */
+  async t => {
+    const proc = spawn('bash', ['-c', 'sleep 30']);
+    t.after(/** Ensure stalled child terminates after test completes. */ () => {
+      proc.kill('SIGKILL');
+    });
+    await assert.rejects(() => waitStdoutHook(proc, 'NEVER_EMITTED', 50), /timed out.*NEVER_EMITTED/i);
+  });

@@ -123,7 +123,7 @@ prune_lineages() {
   [ -n "$verified_new" ] || return 0
   keep_active="$(cat "$config_dir/active-lineage" 2>/dev/null || true)"
   keep_retired="$(cat "$config_dir/previous-lineage" 2>/dev/null || true)"
-  [ -n "$keep_active" ] && [ "$keep_active" != unknown ] && [ "$keep_retired" != unknown ] || return 0
+  [ -n "$keep_active" ] && [ "$keep_active" != unknown ] && [ -n "$keep_retired" ] && [ "$keep_retired" != unknown ] || return 0
   python3 - "$data_dir" "$keep_active" "$keep_retired" "$keep_lineages" <<'PY'
 import os, sys
 
@@ -202,7 +202,7 @@ table inet ge_zero_redirect {
   }
   chain output {
     type nat hook output priority -100; policy accept;
-    tcp dport 4848 redirect to :$1
+    fib daddr type local tcp dport 4848 redirect to :$1
   }
 }
 EOF
@@ -418,6 +418,8 @@ reconcile_active_slot() {
       if [ -n "$live_port" ]; then
         teardown_slot "$standby" "$current" "$current" || true
       fi
+    elif [ ! -s "$config_dir/pending-retire" ] && { [ -d "$data_dir/$standby" ] || [ -L "$data_dir/$standby" ]; }; then
+      teardown_slot "$standby" "$current" "$current" || true
     fi
   fi
   if [ -s "$config_dir/pending-retire" ]; then
@@ -439,7 +441,7 @@ reconcile_active_slot() {
 
 # Apply a parsed zero.json release while holding the exclusive swap lock.
 apply_locked() {
-  local image="$1" attempt="$2" commit="$3" release="$4" running="$5" token="$6" registry="$7"
+  local image="$1" release="$2" running="$3" token="$4" registry="$5"
   local active_slot current standby verified_new_lineage=""
   active_slot="$(cat "$config_dir/active-slot" 2>/dev/null || true)"
   case "$active_slot" in
@@ -497,7 +499,7 @@ apply_once() {
 
   exec 9>"$lock_file"
   if acquire_lock; then
-    GE_ZERO_LOCK_HELD=1 apply_locked "$image" "$attempt" "$commit" "$release" "$running" "$token" "$registry"
+    GE_ZERO_LOCK_HELD=1 apply_locked "$image" "$release" "$running" "$token" "$registry"
   fi
   exec 9>&-
   return 0

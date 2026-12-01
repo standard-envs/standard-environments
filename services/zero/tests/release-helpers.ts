@@ -344,17 +344,33 @@ export function trySwapLock(lockFile: string): number | null {
   ]).status;
 }
 
-/** Wait until a child process emits a marker line on stdout, or fail if it exits early. */
-export function waitStdoutHook(proc: ReturnType<typeof spawn>, marker: string): Promise<void> {
+/** Wait until a child process emits a marker line on stdout, or fail on early exit or timeout. */
+export function waitStdoutHook(proc: ReturnType<typeof spawn>, marker: string, timeoutMs = 5000): Promise<void> {
   return new Promise<void>((resolve, reject) => {
+    let settled = false;
     let out = '';
     let err = '';
-    proc.stdout?.on('data', chunk => {
+    const timer = setTimeout(/** Fail with diagnostic output if the marker never arrives before timeoutMs. */ () => {
+      if (settled) return;
+      settled = true;
+      reject(new Error(`timed out after ${timeoutMs}ms waiting for ${marker}: out=${out} err=${err}`));
+    }, timeoutMs);
+    timer.unref();
+    proc.stdout?.on('data', /** Resolve once accumulated stdout includes marker. */ chunk => {
       out += chunk.toString();
-      if (out.includes(marker)) resolve();
+      if (!settled && out.includes(marker)) {
+        settled = true;
+        clearTimeout(timer);
+        resolve();
+      }
     });
-    proc.stderr?.on('data', chunk => { err += chunk.toString(); });
-    proc.on('close', code => reject(new Error(`process exited (${code}) before ${marker}: ${err}`)));
+    proc.stderr?.on('data', /** Capture child stderr for failure diagnostics. */ chunk => { err += chunk.toString(); });
+    proc.on('close', /** Reject if child exits before emitting marker. */ code => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(new Error(`process exited (${code}) before ${marker}: ${err}`));
+    });
   });
 }
 
