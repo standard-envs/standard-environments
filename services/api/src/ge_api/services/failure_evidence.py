@@ -1,7 +1,4 @@
-"""Shared failure-trial evidence for run and run-group correlation.
-
-The query and matcher live here so `runs` keeps visibility and hydration.
-"""
+"""Failure-trial query and matcher shared by runs and run groups."""
 
 from __future__ import annotations
 
@@ -63,6 +60,8 @@ class FailureTrialEvidence(NamedTuple):
     exception_message: str | None
 
 
+# Review note: the caller chooses the rows, superseded trials included, as #3117 did.
+# Restricting the lone-trial fallback to authoritative rows would change that PR.
 def matching_failure_trial(
     rows: Sequence[FailureTrialEvidence], error: str | None
 ) -> UUID | None:

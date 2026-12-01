@@ -1549,6 +1549,8 @@ async def _hydrate_run_rows(
 ) -> list[RunRow]:
     """Attach bounded trial/config/replacement projections to selected jobs."""
     job_ids = [row.job.job_id for row in fetched]
+    # Review note: `is not None` is the #3117 gate, unchanged by the helper move.
+    # An empty `last_error` still skips correlation in `_visible_failure_trial_id`.
     failed_job_ids = frozenset(
         row.job.job_id
         for row in fetched

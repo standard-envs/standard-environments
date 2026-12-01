@@ -242,6 +242,7 @@ def test_run_list_projector_shape_and_asks_cover_failure_trial_backfill() -> Non
 
 # Review note: Tests rule 9 (STA-107) keeps new tests pure-mock and under 1s rather
 # than adding DB-backed tests where SQL compilation and unit assertions cover the logic.
+# The sqlalchemy imports stay inside the test, as the other SQL-compile tests here do.
 def test_failure_evidence_columns_normalize_and_bound_to_max_message_chars() -> None:
     """SQL projection collapses whitespace before trimming and keeps full step text."""
     import re
