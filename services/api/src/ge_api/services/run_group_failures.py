@@ -67,6 +67,22 @@ def matching_failure_trial(
     return rows[0].trial_id if len(rows) == 1 else None
 
 
+def matching_exception_trial(
+    rows: Sequence[FailureTrialEvidence], error: str
+) -> UUID | None:
+    """The first trial whose stored exception detail names *error*; no lone fallback."""
+    for row in rows:
+        if (
+            row.exception_type is not None
+            and exception_detail(
+                row.exception_type, {"exception_message": row.exception_message}
+            )
+            == error
+        ):
+            return row.trial_id
+    return None
+
+
 async def failure_trials(
     session: AsyncSession, failures: Mapping[UUID, str]
 ) -> dict[UUID, UUID]:
@@ -121,7 +137,7 @@ async def failure_trials(
                 FailureTrialEvidence(trial_id, None, exception_type, exception_message)
             )
     for job_id, error in missing.items():
-        found = matching_failure_trial(exceptions.get(job_id, []), error)
+        found = matching_exception_trial(exceptions.get(job_id, []), error)
         if found is not None:
             matched[job_id] = found
     return matched

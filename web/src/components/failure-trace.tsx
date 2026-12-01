@@ -68,36 +68,32 @@ export function FailureTrace({
               try {
                 return await fetchTrialFileDownload(trialId, root);
               } catch (error) {
+                // Serial and stopped at the second match: a step count is task
+                // content, so one click must not fan out an unbounded listing.
                 const steps = await fetchTrialFiles(
                   trialId,
                   `${trial.trial_name}/steps`,
                 );
-                const stepsListed = await Promise.all(
-                  steps.directories.map(async (step) => ({
-                    step,
-                    listing: await fetchTrialFiles(trialId, step),
-                  })),
-                );
-                const verifierDirs = stepsListed.flatMap(({ listing }) =>
-                  listing.directories.filter((dir) => dir.endsWith("/verifier")),
-                );
-                const verifierListed = await Promise.all(
-                  verifierDirs.map(async (dir) => ({
-                    dir,
-                    listing: await fetchTrialFiles(trialId, dir),
-                  })),
-                );
-                const withStdout = verifierListed.filter(({ listing }) =>
-                  listing.files.some((file) =>
-                    file.path.endsWith("/test-stdout.txt"),
-                  ),
-                );
-                // One step's log is evidence; two cannot be attributed to this
-                // failure, so report the failed download rather than the wrong log.
+                const withStdout: string[] = [];
+                for (const step of steps.directories) {
+                  const stepListing = await fetchTrialFiles(trialId, step);
+                  for (const dir of stepListing.directories) {
+                    if (!dir.endsWith("/verifier")) continue;
+                    const verifier = await fetchTrialFiles(trialId, dir);
+                    /** A verifier directory is a candidate only with the stdout file. */
+                    const hasStdout = verifier.files.some((file) =>
+                      file.path.endsWith("/test-stdout.txt"),
+                    );
+                    if (hasStdout) {
+                      withStdout.push(dir);
+                      if (withStdout.length > 1) throw error;
+                    }
+                  }
+                }
                 if (withStdout.length !== 1) throw error;
                 return fetchTrialFileDownload(
                   trialId,
-                  `${withStdout[0].dir}/test-stdout.txt`,
+                  `${withStdout[0]}/test-stdout.txt`,
                 );
               }
             }}

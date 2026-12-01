@@ -83,7 +83,9 @@ export function referenceFailureMeaning(
     /** The grader's text from its marker on. */
     .map((marker) => marker.input.slice(marker.index).toLowerCase());
   return graderLines.some((line) =>
+    /** A line is evidence only if one of its marks is not negated. */
     REFERENCE_FAILURE_MARKS.some((mark) => {
+      /** The mark's own clause decides whether it was negated. */
       const at = line.indexOf(mark);
       const clause =
         line.slice(0, at).split(/[;:]|because|\.(?:\s|$)/).pop() ?? "";
