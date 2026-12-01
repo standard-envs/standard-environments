@@ -293,14 +293,16 @@ async def _studio_deadline(when: float) -> AsyncIterator[None]:
         ) from exc
 
 
-def _sent_secrets(api_key: str | None, options: StudioLoadOptions) -> tuple[str, ...]:
-    """What a load sent that its error must not repeat: the endpoint's key and every
-    argument token, as the worker keeps the error on the run."""
+def _sent_secrets(
+    api_key: str | None, options: StudioLoadOptions | None
+) -> tuple[str, ...]:
+    """What a request sent that its error must not repeat: the endpoint's key and every
+    load argument token (*options*; None for a request that sends none)."""
     # Nothing reads which token is a flag: a key can be shaped like one and sit
     # anywhere, so every token and every part after `=` is a candidate.
     values = [
         part
-        for value in options.settings.values()
+        for value in (options.settings.values() if options is not None else ())
         if not isinstance(value, str)
         for token in value
         for part in (token, token.partition("=")[2])
@@ -409,6 +411,12 @@ def load_options_for(
             for name, value in model.load_settings.items()
         },
     )
+
+
+def _requested_options(model: EndpointModel) -> StudioLoadOptions | None:
+    """The load settings the owner saved for *model*; None when it has none."""
+    raw = model.requested_load_options
+    return saved_load_options(raw) if raw else None
 
 
 def saved_load_options(raw: dict) -> StudioLoadOptions:
@@ -1094,7 +1102,14 @@ async def unload(
     deadline = _load_deadline()
     async with _studio_deadline(deadline):
         target = await _target(store, settings, resolver, endpoint)
-        await unload_model(_load_transport(transport), target, model.model_id)
+        try:
+            await unload_model(_load_transport(transport), target, model.model_id)
+        except StudioControlError as exc:
+            # Studio's text reaches the route, so `begin_load`'s scrub runs on it.
+            secrets = _sent_secrets(target.api_key, None)
+            raise StudioControlError(
+                exc.status_code, _truncate_error(exc.message, secrets)
+            ) from exc
     if observed is not None:
         try:
             bind = session.bind
@@ -1205,11 +1220,13 @@ async def progress(
             live = None
         return StudioProgressView(state="loading", job=job, progress=live)
     default_transport = transport or HttpxEndpointTransport()
+    api_key: str | None = None
     # Review (should one deadline cover all three reads? no): each read gets its own
     # probe bound from `_snapshot_deadline`, which exists to end a read that never ends.
     try:
         async with _studio_deadline(_snapshot_deadline()):
             target = await _target(store, settings, resolver, endpoint)
+        api_key = target.api_key
         async with _studio_deadline(_snapshot_deadline()):
             live = await fetch_load_progress(default_transport, target)
         async with _studio_deadline(_snapshot_deadline()):
@@ -1217,17 +1234,20 @@ async def progress(
     except Exception as exc:
         if job is not None and job.state == "failed":
             return StudioProgressView(state="failed", job=job, progress=None)
-        if isinstance(exc, StudioControlError):
-            raise
-        raise StudioControlError(502, f"Studio unreachable: {exc}") from exc
+        # Studio's text reaches the route, so `begin_load`'s scrub runs on it.
+        failure = (
+            exc
+            if isinstance(exc, StudioControlError)
+            else StudioControlError(502, f"Studio unreachable: {exc}")
+        )
+        secrets = _sent_secrets(api_key, _requested_options(model))
+        raise StudioControlError(
+            failure.status_code, _truncate_error(failure.message, secrets)
+        ) from exc
     if live_status.active_model == model.model_id:
         # Only saved intent is verified: stored facts are an observation, and a
         # reload from Studio's own UI does not make a model nobody configured fail.
-        options = (
-            saved_load_options(model.requested_load_options)
-            if model.requested_load_options
-            else None
-        )
+        options = _requested_options(model)
         if options is not None:
             try:
                 verify_loaded_settings(
@@ -1243,7 +1263,9 @@ async def progress(
                     gateway_alias,
                     datetime.now(UTC),
                     state="failed",
-                    error=exc.message,
+                    error=_truncate_error(
+                        exc.message, _sent_secrets(target.api_key, options)
+                    ),
                 )
                 return StudioProgressView(state="failed", job=failed, progress=live)
             if job is not None and job.state == "failed":

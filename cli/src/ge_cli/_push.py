@@ -136,7 +136,15 @@ def save_login(login: Login) -> Path:
     """Write the login readable by its owner only."""
     path = config_path()
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags, 0o600)
+    except OSError as exc:
+        if path.is_symlink():
+            raise PushRefused(
+                f"{path} is a symlink; remove it and sign in again"
+            ) from exc
+        raise
     # O_CREAT's mode binds only a new file; narrow an existing one before the key lands.
     os.fchmod(fd, 0o600)
     with os.fdopen(fd, "w") as handle:
