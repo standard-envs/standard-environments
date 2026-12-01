@@ -489,6 +489,28 @@ it("starts a builder chat once when it opens", async () => {
   expect(opens()).toHaveLength(1);
 });
 
+/** A successful open replaces the saved failure; the page must not keep showing it. */
+it("drops a failed builder chat's warning after it starts", async () => {
+  row = {
+    ...row,
+    plugin: "benchmark-builder",
+    plugin_title: "Benchmark builder",
+    evidence: false,
+    status: "failed",
+    error: "launch failed",
+  };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body) => {
+    if (path === "/sessions/session/open" && method === "POST") {
+      return { ...row, status: "queued", error: null };
+    }
+    return previous(path, method, body);
+  });
+  mount();
+  await screen.findByRole("textbox", { name: "Message Benchmark builder" });
+  await waitFor(() => expect(screen.queryByText("launch failed")).not.toBeInTheDocument());
+});
+
 /** A refused open is the reason the page shows, which the guide promises. */
 it("shows why a builder chat did not start", async () => {
   row = { ...row, plugin: "benchmark-builder", plugin_title: "Benchmark builder", evidence: false, status: "idle" };

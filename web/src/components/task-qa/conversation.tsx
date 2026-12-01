@@ -224,10 +224,13 @@ export function Conversation({
   useEffect(() => {
     if (openedChat.current || row?.plugin !== BUILDER.name) return;
     openedChat.current = true;
-    void qaRequest(`/sessions/${sessionId}/open`, "POST").catch((cause: unknown) => {
+    void qaRequest<QaSession>(`/sessions/${sessionId}/open`, "POST").then((saved) => {
+      client.setQueryData<QaSession>(["task-qa", identity.userId, sessionId], (current) =>
+        current ? { ...current, status: saved.status, error: saved.error } : current);
+    }).catch((cause: unknown) => {
       setError(cause instanceof Error ? cause.message : String(cause));
     });
-  }, [row?.plugin, sessionId]);
+  }, [client, identity.userId, row?.plugin, sessionId]);
 
   /** Record where revision *id*'s card renders, or forget it when its place unmounts. */
   const registerSlot = useCallback((id: string, element: HTMLElement | null) => {
