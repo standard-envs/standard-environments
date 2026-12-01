@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import importlib.util
 import io
 import json
@@ -14,6 +15,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 SERVICE = "google_cloud_run_v2_service.gateway"
+PROXY = "google_cloud_run_v2_service.runtime_proxy"
 PROJECT = "projects/general-envs-poc-20260824/secrets/"
 
 
@@ -43,8 +45,9 @@ def _service(actions: list[str]) -> dict[str, Any]:
 
 
 def _version(name: str, secret: str, actions: list[str]) -> dict[str, Any]:
-    """A secret version's change, its secret named by full path as the plan does."""
-    values = {"secret": PROJECT + secret}
+    """A secret version's change, its secret named by full path as the plan does,
+    and abandoned rather than destroyed as `main.tf` declares it."""
+    values = {"secret": PROJECT + secret, "deletion_policy": "ABANDON"}
     return {
         "address": f"google_secret_manager_secret_version.{name}",
         "type": "google_secret_manager_secret_version",
@@ -108,6 +111,7 @@ def test_a_plan_that_changes_nothing_applies_nothing(
     [
         _version("openrouter_api_key", "ge-litellm-poc-openrouter-api-key", ["create"]),
         _version("database_url", "ge-litellm-poc-database-url", ["delete", "create"]),
+        _version("database_url", "ge-litellm-poc-database-url", ["update"]),
         _other("google_sql_database_instance.litellm", ["update"]),
         _other("google_storage_bucket.call_records", ["delete"]),
         _service(["delete", "create"]),
@@ -124,6 +128,56 @@ def test_any_other_change_is_refused_with_the_runbook(
     assert "okf/runbooks/platform-gateway-cloud-run.md" in err
 
 
+@pytest.mark.parametrize(
+    ("name", "secret"),
+    [
+        ("config", "ge-litellm-poc-config"),
+        # Review finding 2026-11-30: -target pulls in the service's depends_on, so the
+        # env-var secrets' versions are in the gateway job's plan too.
+        ("database_url", "ge-litellm-poc-database-url"),
+    ],
+)
+def test_abandoning_any_secret_version_is_applied(
+    name: str, secret: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A new `deletion_policy` on any secret version only rewrites the state, so Deploy
+    applies it; any other in-place change to that version still goes by hand."""
+    abandon = _version(name, secret, ["update"])
+    secret = abandon["change"]["before"]
+    abandon["change"]["before"] = {**secret, "deletion_policy": "DELETE"}
+    abandon["change"]["after"] = {**secret, "deletion_policy": "ABANDON"}
+    disabled = copy.deepcopy(abandon)
+    disabled["change"]["after"]["enabled"] = False
+    unchanged = copy.deepcopy(abandon)
+    unchanged["change"]["after"]["deletion_policy"] = "DELETE"
+    # Review finding 2026-11-30: a state-only change back to DELETE is refused too.
+    lowered = copy.deepcopy(abandon)
+    lowered["change"]["before"]["deletion_policy"] = "ABANDON"
+    lowered["change"]["after"]["deletion_policy"] = "DELETE"
+    rest = [c for c in STALE_CALLBACK if c["address"] != abandon["address"]]
+
+    assert _run(rest + [abandon], capsys)[:2] == (0, "apply=true")
+    for refused in (disabled, unchanged, lowered):
+        code, _, err = _run(rest + [refused], capsys)
+        assert code == 1 and abandon["address"] in err
+
+
+def test_a_replace_while_the_state_still_destroys_is_refused(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Terraform destroys a replaced version with the policy in its state, so a replace
+    of a version still on DELETE (the 2026-11-30 apply) goes by hand."""
+    plan = copy.deepcopy(STALE_CALLBACK)
+    plan[1]["change"]["before"] = {
+        **plan[1]["change"]["before"],
+        "deletion_policy": "DELETE",
+    }
+
+    code, _, err = _run(plan, capsys)
+
+    assert code == 1 and plan[1]["address"] in err
+
+
 def test_a_plan_without_the_service_is_refused(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -132,25 +186,39 @@ def test_a_plan_without_the_service_is_refused(
     assert code == 1 and f"{SERVICE} is not in the plan" in err
 
 
-def test_changes_left_outside_the_gateway_are_named_for_a_hand_apply(
+def _proxy(actions: list[str]) -> dict[str, Any]:
+    """The runtime facade's change: a new image and no mounted files."""
+
+    def template(image: str) -> dict[str, Any]:
+        """A service template running *image*."""
+        return {"template": [{"containers": [{"image": image}]}]}
+
+    return {
+        "address": PROXY,
+        "type": "google_cloud_run_v2_service",
+        "change": {
+            "actions": actions,
+            "before": template("gateway-runtime@sha256:67d64307"),
+            "after": template("gateway-runtime@sha256:170994f4"),
+        },
+    }
+
+
+def test_the_runtime_proxys_new_image_is_applied_with_the_gateway(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Review finding 2026-11-30: a merge changing only hand-applied resources planned
-    to nothing and went unmentioned; the untargeted plan now names each one."""
-    left = [
-        _other("google_storage_bucket.call_records", ["update"]),
-        _other("google_cloud_run_v2_service.runtime_proxy", ["update"]),
-    ]
+    """2026-12-01: #2479's runtime_proxy image sat unapplied for ten days, since Deploy
+    only warned of it; an in-place update of either named service is now admitted."""
+    both = ("--service", PROXY)
 
-    code, out, _ = _run(STALE_CALLBACK + left, capsys, "--pending")
-    quiet = _run(STALE_CALLBACK, capsys, "--pending")
-
-    lines = out.splitlines()
-    assert code == 0 and len(lines) == 2
-    for change, line in zip(left, lines, strict=True):
-        assert line.startswith("::warning::") and change["address"] in line
-        assert "okf/runbooks/platform-gateway-cloud-run.md" in line
-    assert quiet[:2] == (0, "")
+    assert _run(STALE_CALLBACK + [_proxy(["update"])], capsys, *both)[:2] == (
+        0,
+        "apply=true",
+    )
+    code, _, err = _run(STALE_CALLBACK + [_proxy(["delete", "create"])], capsys, *both)
+    assert code == 1 and PROXY in err
+    code, _, err = _run(STALE_CALLBACK, capsys, *both)
+    assert code == 1 and f"{PROXY} is not in the plan" in err
 
 
 def test_deploy_reads_from_state_exactly_the_variables_with_no_value() -> None:
@@ -167,7 +235,7 @@ def test_deploy_reads_from_state_exactly_the_variables_with_no_value() -> None:
         for line in path.read_text().splitlines()
         if "=" in line and not line.lstrip().startswith("#")
     }
-    plan_step = (ROOT / ".github" / "workflows" / "deploy.yml").read_text()
-    loop = re.search(r"for name in ([\w ]+); do", plan_step)
+    keys = (ROOT / "scripts" / "gateway_provider_keys.sh").read_text()
+    loop = re.search(r"for name in ([\w ]+); do", keys)
     assert loop is not None
     assert set(loop.group(1).split()) == no_default - given

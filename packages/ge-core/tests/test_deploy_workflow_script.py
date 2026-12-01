@@ -185,7 +185,7 @@ def test_every_deploy_job_runs_on_beast_and_releases_only_in_production() -> Non
     """Each Deploy job runs on beast, and each that releases uses `production`."""
     jobs = _workflow()["jobs"]
 
-    assert set(jobs) == {"pending", "build", "apply", "gateway"}
+    assert set(jobs) == {"pending", "build", "apply", "gateway", "terraform"}
     for name, job in jobs.items():
         assert job["runs-on"] == ["self-hosted", "beast"], name
     assert jobs["build"]["environment"] == "production"

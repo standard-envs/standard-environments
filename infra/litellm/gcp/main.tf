@@ -52,38 +52,52 @@ resource "google_secret_manager_secret" "gateway" {
 resource "google_secret_manager_secret_version" "master_key" {
   secret      = google_secret_manager_secret.gateway["master-key"].id
   secret_data = "sk-${random_password.master_key.result}"
+
+  deletion_policy = "ABANDON"
 }
 
 resource "google_secret_manager_secret_version" "database_url" {
   secret = google_secret_manager_secret.gateway["database-url"].id
   # Prisma's Cloud SQL socket form; Cloud Run mounts the instance under /cloudsql.
   secret_data = "postgresql://litellm:${urlencode(random_password.db_password.result)}@localhost/litellm?host=/cloudsql/${google_sql_database_instance.litellm.connection_name}"
+
+  deletion_policy = "ABANDON"
 }
 
 resource "google_secret_manager_secret_version" "gateway_hook_token" {
   secret      = google_secret_manager_secret.gateway["gateway-hook-token"].id
   secret_data = random_password.gateway_hook_token.result
+
+  deletion_policy = "ABANDON"
 }
 
 resource "google_secret_manager_secret_version" "openrouter_api_key" {
   secret      = google_secret_manager_secret.gateway["openrouter-api-key"].id
   secret_data = var.openrouter_api_key
+
+  deletion_policy = "ABANDON"
 }
 
 resource "google_secret_manager_secret_version" "cheaperinference_api_key" {
   secret      = google_secret_manager_secret.gateway["cheaperinference-api-key"].id
   secret_data = var.cheaperinference_api_key
+
+  deletion_policy = "ABANDON"
 }
 
 resource "google_secret_manager_secret_version" "config" {
   secret      = google_secret_manager_secret.gateway["config"].id
   secret_data = local.config
+
+  deletion_policy = "ABANDON"
 }
 
 # A separate secret: Cloud Run rejects a mount nested under /config.
 resource "google_secret_manager_secret_version" "callbacks" {
   secret      = google_secret_manager_secret.gateway["callbacks"].id
   secret_data = file("${path.module}/../callbacks/ge_callbacks.py")
+
+  deletion_policy = "ABANDON"
 }
 
 # Same secret as ge_callbacks.py so both modules mount in /callbacks, as the header filter does in /config.
@@ -91,6 +105,8 @@ resource "google_secret_manager_secret_version" "call_records" {
   secret      = google_secret_manager_secret.gateway["callbacks"].id
   secret_data = file("${path.module}/../callbacks/ge_call_records.py")
   depends_on  = [google_secret_manager_secret_version.callbacks]
+
+  deletion_policy = "ABANDON"
 }
 
 # The cache rules ge_callbacks.py reads at import, written by scripts/gateway_cache_rules.py.
@@ -98,6 +114,8 @@ resource "google_secret_manager_secret_version" "cache_rules" {
   secret      = google_secret_manager_secret.gateway["callbacks"].id
   secret_data = file("${path.module}/../callbacks/ge_cache_rules.json")
   depends_on  = [google_secret_manager_secret_version.call_records]
+
+  deletion_policy = "ABANDON"
 }
 
 # Same secret as the yaml so both files mount in /config. A second volume would
@@ -106,6 +124,8 @@ resource "google_secret_manager_secret_version" "header_filter" {
   secret      = google_secret_manager_secret.gateway["config"].id
   secret_data = local.header_filter
   depends_on  = [google_secret_manager_secret_version.config]
+
+  deletion_policy = "ABANDON"
 }
 
 # -- database -----------------------------------------------------------------
@@ -222,7 +242,8 @@ resource "google_cloud_run_v2_service" "gateway" {
       max_instance_count = var.max_instances
     }
 
-    # Cloud Run returns these in this order; another order reads as a change on every plan.
+    # Cloud Run returns these in this order (config, callbacks, cloudsql since 2026-12-01);
+    # another order reads as a change on every plan.
     volumes {
       name = "config"
       secret {
@@ -235,12 +256,6 @@ resource "google_cloud_run_v2_service" "gateway" {
           version = google_secret_manager_secret_version.header_filter.version
           path    = "strip_provider_headers.py"
         }
-      }
-    }
-    volumes {
-      name = "cloudsql"
-      cloud_sql_instance {
-        instances = [google_sql_database_instance.litellm.connection_name]
       }
     }
     volumes {
@@ -261,6 +276,12 @@ resource "google_cloud_run_v2_service" "gateway" {
         }
       }
     }
+    volumes {
+      name = "cloudsql"
+      cloud_sql_instance {
+        instances = [google_sql_database_instance.litellm.connection_name]
+      }
+    }
 
     containers {
       image = var.litellm_image
@@ -278,13 +299,14 @@ resource "google_cloud_run_v2_service" "gateway" {
         name       = "config"
         mount_path = "/config"
       }
-      volume_mounts {
-        name       = "cloudsql"
-        mount_path = "/cloudsql"
-      }
+      # In the order Cloud Run returns them, as the volumes above (2026-12-01).
       volume_mounts {
         name       = "callbacks"
         mount_path = "/callbacks"
+      }
+      volume_mounts {
+        name       = "cloudsql"
+        mount_path = "/cloudsql"
       }
       dynamic "env" {
         for_each = {

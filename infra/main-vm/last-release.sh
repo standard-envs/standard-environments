@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
-# The newest successful production release among GitHub Deployments (KTD9), the one for
-# <commit>, the newest attempt's state or commit, the commit whose migrations the database holds,
-# the commit Deploy's gateway job last applied or last failed to apply, or one Deployment's state.
-# Usage: last-release.sh sha | payload [<commit>] | billing-digest <commit> | newest-state | newest-sha | schema-sha | gateway-sha | gateway-failed | state <id>
+# One fact about production releases from GitHub Deployments (KTD9), per mode: a release's
+# commit or payload, the newest attempt, the database's schema, or a gateway or Terraform apply.
+# Usage: last-release.sh sha | payload [<commit>] | billing-digest <commit> | newest-state | newest-sha | schema-sha | gateway-sha | gateway-failed | terraform-sha | state <id>
 set -euo pipefail
 
-mode="${1:?usage: last-release.sh sha | payload [<commit>] | billing-digest <commit> | newest-state | newest-sha | schema-sha | gateway-sha | gateway-failed | state <id>}"
+mode="${1:?usage: last-release.sh sha | payload [<commit>] | billing-digest <commit> | newest-state | newest-sha | schema-sha | gateway-sha | gateway-failed | terraform-sha | state <id>}"
 want="${2:-}"
 repo="${GITHUB_REPOSITORY:?set GITHUB_REPOSITORY (owner/name)}"
 
@@ -133,6 +132,14 @@ if [[ "${mode}" == gateway-failed ]]; then
   [[ -z "${newest}" ]] && exit 0
   state="$(state_of "${newest%%:*}")"
   [[ "${state}" == success ]] || echo "${newest#*:}"
+  exit 0
+fi
+
+if [[ "${mode}" == terraform-sha ]]; then
+  # Deploy's terraform job records each apply as task terraform-release; the newest attempt,
+  # successful or not, since a failed one may have applied part of a newer commit.
+  gh api "repos/${repo}/deployments?environment=production&task=terraform-release&per_page=1" \
+    --jq '.[0].sha // empty'
   exit 0
 fi
 

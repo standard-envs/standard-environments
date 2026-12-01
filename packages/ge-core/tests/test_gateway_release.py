@@ -47,20 +47,16 @@ STATE = {
 
 
 def _read_keys(tmp_path: Path, state: dict) -> subprocess.CompletedProcess[str]:
-    """Run the plan step's state-key lines against *state* with a stub `terraform`,
-    printing each exported key after them."""
-    plan = _workflow()["jobs"]["gateway"]["steps"]
-    run = next(s["run"] for s in plan if s.get("id") == "plan")
-    start = run.index('state="$(terraform')
-    end = run.index("unset state value")
+    """Source the gateway job's provider-key script against *state* with a stub
+    `terraform`, printing each exported key after it."""
     stub = tmp_path / "terraform"
     stub.write_text(f"#!/usr/bin/env bash\ncat <<'JSON'\n{json.dumps(state)}\nJSON\n")
     stub.chmod(0o755)
     script = (
         "set -euo pipefail\n"
-        + run[start:end]
-        + 'printf "%s\\n" "$TF_VAR_openrouter_api_key"'
-        + ' "$TF_VAR_cheaperinference_api_key"'
+        f". {ROOT / 'scripts' / 'gateway_provider_keys.sh'}\n"
+        'printf "%s\\n" "$TF_VAR_openrouter_api_key"'
+        ' "$TF_VAR_cheaperinference_api_key"'
     )
     env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "TF_ROOT": "."}
     return subprocess.run(
@@ -93,6 +89,105 @@ def test_a_state_without_a_provider_key_stops_the_plan(tmp_path: Path) -> None:
 
     assert done.returncode != 0
     assert "ci-key" not in done.stdout
+
+
+def _step(
+    tmp_path: Path, step_id: str, plans: list[int], plan: dict | None = None
+) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    """Run the gateway job's step *step_id* from the repo root with a fake gcloud and a
+    fake terraform that answers plans with *plans*, a saved plan's `show -json` with
+    *plan* and the state's with STATE; returns the run and terraform's calls."""
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "x.auto.tfvars").write_text('project_id = "proj-1"\n')
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    codes = tmp_path / "plans"
+    codes.write_text("".join(f"{code}\n" for code in plans))
+    (tmp_path / "plan.json").write_text(json.dumps(plan or {}))
+    (tmp_path / "state.json").write_text(json.dumps(STATE))
+    (bin_dir / "terraform").write_text(
+        "#!/usr/bin/env bash\n"
+        f'echo "$*" >> "{tmp_path}/calls"\n'
+        'case "$*" in\n'
+        f'  *" show -json "*) cat "{tmp_path}/plan.json" ;;\n'
+        f'  *" show -json") cat "{tmp_path}/state.json" ;;\n'
+        '  *" plan "*)\n'
+        f'    code="$(head -n 1 "{codes}")"; sed -i.bak 1d "{codes}"\n'
+        '    exit "$code" ;;\n'
+        "esac\n"
+    )
+    (bin_dir / "gcloud").write_text("#!/usr/bin/env bash\necho token\n")
+    for tool in bin_dir.iterdir():
+        tool.chmod(0o755)
+    job = _workflow()["jobs"]["gateway"]
+    run = next(s["run"] for s in job["steps"] if s.get("id") == step_id)
+    env = {
+        **os.environ,
+        **{k: str(v) for k, v in job["env"].items()},
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "TF_ROOT": str(root),
+        "RUNNER_TEMP": str(tmp_path / "rt"),
+        "GITHUB_OUTPUT": str(tmp_path / "output"),
+    }
+    done = subprocess.run(
+        ["bash", "-c", run],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    calls = (tmp_path / "calls").read_text().splitlines()
+    return done, calls
+
+
+def test_the_plan_step_targets_and_admits_the_runtime_proxy(tmp_path: Path) -> None:
+    """2026-12-01: Deploy only warned of runtime_proxy's unapplied image (#2479); the
+    plan step now targets both services and the guard admits the facade's new image."""
+    plan = {
+        "resource_changes": [
+            {
+                "address": "google_cloud_run_v2_service.gateway",
+                "type": "google_cloud_run_v2_service",
+                "change": {"actions": ["no-op"], "after": {"template": [{}]}},
+            },
+            {
+                "address": "google_cloud_run_v2_service.runtime_proxy",
+                "type": "google_cloud_run_v2_service",
+                "change": {"actions": ["update"], "before": {}, "after": {}},
+            },
+        ]
+    }
+
+    done, calls = _step(tmp_path, "plan", [0], plan)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (tmp_path / "output").read_text().splitlines() == ["apply=true"]
+    planned = [call for call in calls if " plan " in call]
+    assert len(planned) == 1
+    assert "-target=google_cloud_run_v2_service.gateway" in planned[0]
+    assert "-target=google_cloud_run_v2_service.runtime_proxy" in planned[0]
+
+
+@pytest.mark.parametrize("left", [True, False])
+def test_what_the_apply_leaves_in_the_root_turns_the_job_red(
+    tmp_path: Path, left: bool
+) -> None:
+    """2026-12-01: the whole-root plan only warned, so runtime_proxy's image sat
+    unapplied; a fresh plan that still shows changes now fails as Terraform drift."""
+    steps = _workflow()["jobs"]["gateway"]["steps"]
+    order = [step.get("id") or step.get("name") for step in steps]
+    drift = steps[order.index("drift")]
+
+    done, calls = _step(tmp_path, "drift", [2 if left else 0])
+
+    assert order.index("drift") > order.index("Apply the gateway plan")
+    assert drift["if"] == "steps.decide.outputs.gateway == 'true'"
+    assert done.returncode == (1 if left else 0), done.stdout + done.stderr
+    assert ("::error title=Terraform drift::" in done.stdout) == left
+    assert any("plan -input=false -no-color -detailed-exitcode" in c for c in calls)
+    assert "::add-mask::or-key" in done.stdout
 
 
 def test_a_gateway_change_applies_and_nothing_else_does(repo: Path) -> None:
@@ -187,14 +282,12 @@ def test_the_gateway_job_applies_only_the_plan_its_guard_admitted() -> None:
     assert '--failed "$failed"' in steps["decide"]["run"]
     assert "deploy_decide.py gateway" in steps["decide"]["run"]
     plan = steps["plan"]["run"]
-    assert '-target="$SERVICE"' in plan and "gateway_plan_guard.py" in plan
-    assert '-out="$RUNNER_TEMP/gateway-all.tfplan"' in plan
-    assert 'gateway_plan_guard.py --service "$SERVICE" --pending' in plan
-    # Review finding 2026-11-30: the whole-root plan only warns, never blocking the
-    # apply, and its own failure is named in a warning rather than passed over.
-    assert 'if ! terraform -chdir="$TF_ROOT" plan' in plan
-    assert "::warning::the whole-root plan failed" in plan
-    assert job["env"]["SERVICE"] == "google_cloud_run_v2_service.gateway"
+    assert '"${targets[@]}"' in plan and "gateway_plan_guard.py" in plan
+    assert "--pending" not in plan
+    assert job["env"]["SERVICES"].split() == [
+        "google_cloud_run_v2_service.gateway",
+        "google_cloud_run_v2_service.runtime_proxy",
+    ]
     apply = steps["Apply the gateway plan"]
     assert apply["if"] == "steps.plan.outputs.apply == 'true'"
     # Review finding 2026-11-30: the step must run Terraform's apply on the saved plan.
@@ -208,10 +301,7 @@ def test_the_gateway_job_applies_only_the_plan_its_guard_admitted() -> None:
     )
     assert "-target" not in apply["run"] and "auto-approve" not in apply["run"]
     record = steps["Record the outcome"]
-    assert (
-        'rm -f "$RUNNER_TEMP/gateway.tfplan" "$RUNNER_TEMP/gateway-all.tfplan"'
-        in record["run"]
-    )
+    assert 'rm -f "$RUNNER_TEMP/gateway.tfplan"' in record["run"]
     opened = steps["Open the Deployment"]["run"]
     assert 'task: "gateway-release"' in opened
     assert (
@@ -359,37 +449,6 @@ def test_a_head_git_cannot_place_stops_the_decision(repo: Path) -> None:
 
     with pytest.raises(subprocess.CalledProcessError):
         mod.gateway_decision("", "e" * 40, failed=failed, cwd=repo)
-
-
-def test_the_whole_root_plan_shows_its_own_failure(tmp_path: Path) -> None:
-    """The whole-root plan's own output and error reach the run's log beside its
-    warning, and the step still succeeds: a failed plan shows why, never blocks."""
-    plan = _workflow()["jobs"]["gateway"]["steps"]
-    run = next(s["run"] for s in plan if s.get("id") == "plan")
-    start = run.index("if ! terraform")
-    block = run[start : run.index("\nfi", start) + 3]
-    stub = tmp_path / "terraform"
-    stub.write_text(
-        "#!/bin/sh\necho 'Acquiring state lock.'\n"
-        "echo 'Error acquiring the state lock' >&2\nexit 1\n"
-    )
-    stub.chmod(0o755)
-    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
-    env |= {"TF_ROOT": str(tmp_path), "RUNNER_TEMP": str(tmp_path), "SERVICE": "s"}
-
-    done = subprocess.run(
-        ["bash", "-euo", "pipefail", "-c", block],
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    log = done.stdout + done.stderr
-    assert done.returncode == 0
-    assert "Acquiring state lock." in log
-    assert "Error acquiring the state lock" in log
-    assert "::warning::the whole-root plan failed" in log
 
 
 def test_the_gateway_job_runs_this_revisions_helpers_on_the_commits_inputs() -> None:

@@ -1,0 +1,173 @@
+"""Check that infra/terraform-roots.toml names every Terraform root under infra/, and
+list the roots Deploy's terraform job applies, in order."""
+
+from __future__ import annotations
+
+import argparse
+import re
+import tomllib
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+REGISTRY = "infra/terraform-roots.toml"
+WORKFLOW = ".github/workflows/deploy.yml"
+#: The deploy.yml job this script lists roots for.
+TERRAFORM_JOB = "terraform"
+MODULE_SOURCE = re.compile(r'^\s*source\s*=\s*"(\.\.?/[^"]+)"', re.MULTILINE)
+SECRET_VERSION = re.compile(
+    r'^resource\s+"google_secret_manager_secret_version"\s+"([^"]+)"\s*\{', re.MULTILINE
+)
+#: The one policy that leaves a replaced version mountable: DISABLE strands it too.
+KEPT = re.compile(r'^\s*deletion_policy\s*=\s*"ABANDON"', re.MULTILINE)
+#: A line opening a heredoc (`<<EOT` or `<<-EOT`), whose body is data, not attributes.
+HEREDOC = re.compile(r"<<-?\s*([A-Za-z_]\w*)\s*$")
+#: `TF_ROOT=<anything>/infra/<root>` as a step writes it to $GITHUB_ENV.
+EXPORTED_ROOT = re.compile(r"TF_ROOT=\S*?(infra/[\w./-]*\w)")
+
+
+def _tf_dirs(repo: Path) -> set[str]:
+    """Every directory under infra/ with .tf files, roots and modules alike."""
+    return {
+        tf.parent.relative_to(repo).as_posix() for tf in (repo / "infra").rglob("*.tf")
+    }
+
+
+def find_roots(repo: Path) -> set[str]:
+    """Directories under infra/ with .tf files that no directory uses as a module."""
+    modules = {
+        (tf.parent / source).resolve()
+        for tf in (repo / "infra").rglob("*.tf")
+        for source in MODULE_SOURCE.findall(tf.read_text())
+    }
+    return {d for d in _tf_dirs(repo) if (repo / d).resolve() not in modules}
+
+
+def _applied_roots(repo: Path) -> dict[str, str | None] | None:
+    """Each deploy.yml job and the one root its TF_ROOT applies, or None without one."""
+    workflow = repo / WORKFLOW
+    if not workflow.exists():
+        return None
+    jobs = yaml.safe_load(workflow.read_text())["jobs"]
+    return {name: _job_root(spec or {}) for name, spec in jobs.items()}
+
+
+def _job_root(spec: dict[str, Any]) -> str | None:
+    """A job's TF_ROOT as a repo path: set in its env, or exported to $GITHUB_ENV by a
+    step that plans an archived copy (the gateway job, since PR 3040)."""
+    root = (spec.get("env") or {}).get("TF_ROOT")
+    if root:
+        return str(root)
+    for step in spec.get("steps") or []:
+        exported = EXPORTED_ROOT.search(step.get("run") or "")
+        if exported:
+            return exported.group(1)
+    return None
+
+
+def _entries(repo: Path) -> list[dict[str, str]]:
+    """The registry's [[roots]] entries, in file order."""
+    return list(tomllib.loads((repo / REGISTRY).read_text()).get("roots", []))
+
+
+def _block(text: str, start: int) -> str:
+    """The brace-balanced block whose opening brace ends at *start*."""
+    depth = 1
+    for i in range(start, len(text)):
+        depth += {"{": 1, "}": -1}.get(text[i], 0)
+        if depth == 0:
+            return text[start:i]
+    return text[start:]
+
+
+def _own_lines(body: str) -> str:
+    """The lines of a block body at its own depth, without nested objects, lists or
+    heredocs, so only the resource's own attributes are read."""
+    kept: list[str] = []
+    depth, heredoc = 0, None
+    for line in body.splitlines():
+        if heredoc:
+            heredoc = None if line.strip() == heredoc else heredoc
+            continue
+        if depth == 0:
+            kept.append(line)
+        depth += sum(map(line.count, "{[(")) - sum(map(line.count, "}])"))
+        opened = HEREDOC.search(line)
+        heredoc = opened.group(1) if opened else None
+    return "\n".join(kept)
+
+
+def _destroyed_secret_versions(repo: Path, directory: str) -> list[str]:
+    """Each secret version in *directory* that an apply replacing it would destroy."""
+    found = []
+    for tf in sorted((repo / directory).glob("*.tf")):
+        text = tf.read_text()
+        for match in SECRET_VERSION.finditer(text):
+            if not KEPT.search(_own_lines(_block(text, match.end()))):
+                where = tf.relative_to(repo).as_posix()
+                name = f"google_secret_manager_secret_version.{match.group(1)}"
+                found.append(
+                    f"{where}: {name} strands a revision mounting it when replaced; "
+                    'set deletion_policy = "ABANDON"'
+                )
+    return found
+
+
+def problems(repo: Path = REPO_ROOT) -> list[str]:
+    """Each way the registry and infra/ disagree, or a version strands its revision."""
+    roots = find_roots(repo)
+    entries = _entries(repo)
+    applies = _applied_roots(repo)
+    named = {entry.get("path", "") for entry in entries}
+    found = [
+        f"{root} is a Terraform root that {REGISTRY} does not name"
+        for root in sorted(roots - named)
+    ]
+    for entry in entries:
+        path = entry.get("path", "")
+        job, exempt = entry.get("job"), str(entry.get("exempt", "")).strip()
+        if path not in roots:
+            found.append(f"{path} is in {REGISTRY} but is not a Terraform root")
+        elif job and exempt:
+            found.append(f"{path} names both a job and exempt")
+        elif not job and not exempt:
+            found.append(f"{path} names neither a job nor exempt with its reason")
+        elif job and applies is not None and not _applies(applies, job, path):
+            found.append(f"{path} names job {job}, which does not apply it")
+    for directory in sorted(_tf_dirs(repo)):
+        found += _destroyed_secret_versions(repo, directory)
+    return found
+
+
+def _applies(applies: dict[str, str | None], job: str, path: str) -> bool:
+    """Whether *job* applies *path*: the terraform job applies every root it is named
+    for, and any other job applies only the one root its TF_ROOT names."""
+    return job in applies and (job == TERRAFORM_JOB or applies[job] == path)
+
+
+def deployed(repo: Path = REPO_ROOT) -> list[str]:
+    """The roots Deploy's terraform job applies, in registry order."""
+    return [
+        entry["path"] for entry in _entries(repo) if entry.get("job") == TERRAFORM_JOB
+    ]
+
+
+def main(argv: list[str] | None = None) -> int:
+    """`check` prints an error annotation per problem; `deploy` lists the roots."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=["check", "deploy"])
+    parser.add_argument("--repo", type=Path, default=REPO_ROOT)
+    args = parser.parse_args(argv)
+    if args.command == "deploy":
+        print("\n".join(deployed(args.repo)))
+        return 0
+    found = problems(args.repo)
+    for problem in found:
+        print(f"::error title=Terraform root not deployed::{problem}")
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

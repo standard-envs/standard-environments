@@ -105,7 +105,10 @@ and the platform must refuse, loudly, a lane it cannot serve.
    (`catalog_sync_reads`): the CheaperInference key (2026-09-10, #338), which the
    CheaperInference sync job takes as `CI_API_KEY`, and the master key, which that
    job and, since 2026-11-07 (#1623), the OpenRouter sync job take as
-   `GE_METER__LITELLM_MASTER_KEY`.
+   `GE_METER__LITELLM_MASTER_KEY`. Since 2026-11-30 every secret version sets
+   `deletion_policy = "ABANDON"`, so replacing one leaves the version the serving
+   revision mounts in Secret Manager; `scripts/terraform_roots.py` refuses a
+   version without it.
 5. **Lane-aware addresses remain for development.**
    `GE_METER__LITELLM_RUNTIME_BASE_URLS` maps a lane to its own runtime origin
    (`{"gcpbatch": "https://<tunnel>"}`) so a laptop gateway plus an `ngrok`
