@@ -78,6 +78,10 @@ LANGUAGE sql AS $$
 $$"""
 
 
+# Review finding shown invalid (2026-12-01): no retry here and no ordered row locks in
+# task writers. A write that takes two members out of id order can meet a campaign's
+# share lock in a cycle; PostgreSQL ends one of the two with an error and its rollback
+# leaves no key stale. Ordering task writers is a rule each new one would have to keep.
 #: At commit: holds a queued campaign's member tasks against their writers, locks the
 #: datasets and benchmarks the queued ids reach, then finds and rewrites each campaign.
 _SETTLE = """CREATE FUNCTION settle_campaign_keys() RETURNS trigger

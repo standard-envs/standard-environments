@@ -91,6 +91,10 @@ const viewerArgs = z.strictObject({});
 // Review finding (keep the old limit of 8 distinct pages a request) does not hold: that limit sized the page list posted to the
 // permission endpoint, which a keyed page query no longer reaches, and it carried no dated incident (Code rule 12). A page query is one of
 // the 100 queries a request may name, as a run or task query is, and the handler answers with the query, never with the page's rows.
+// Review finding shown invalid (2026-12-01, keep the endpoint for campaigns because the replica can trail the primary): the replica
+// applies whole commits in order and a campaign's key is rewritten in the commit that changes its rule, so a trailing replica gives a
+// campaign with the key it held at that commit, never later rows under an earlier key. The endpoint's ids filtered rows of this same
+// replica, and an open view was asked again only every 5 s.
 export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'runs.list': runListArgs, 'runs.active': runActiveArgs, 'runs.byIds': runByIdsArgs, 'jobs.viewport': jobViewportArgs,
   'runGroups.reviewEvents': groupArgs, 'runGroups.forSource': groupListArgs, 'runGroups.idsForSource': groupListArgs,
