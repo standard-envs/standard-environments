@@ -177,7 +177,11 @@ def test_factory_grants_only_configured_mirror_credentials_to_source_builds(
 ) -> None:
     """Configured mirror hosts survive trusted source-build credential scoping."""
     runner = build_job_runner(
-        Settings(data_dir=hermetic, runner={"source_image_mirrors": mirrors})
+        Settings(
+            data_dir=hermetic,
+            environment_name="local",
+            runner={"source_image_mirrors": mirrors},
+        )
     )
     assert isinstance(runner, LocalHarborRunner)
     config = runner._render_config(

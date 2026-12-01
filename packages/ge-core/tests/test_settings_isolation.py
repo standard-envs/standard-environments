@@ -100,6 +100,7 @@ def test_collection_ignores_invalid_operator_dotenv(tmp_path):
 
 def test_selected_live_mode_reads_dotenv_during_collection(tmp_path):
     (tmp_path / "fixture.env").write_text(
+        "GE_ENVIRONMENT_NAME=local\n"
         "GE_API_DATABASE_POOL_SIZE=19\n"
         "GE_WORKER_MAX_ATTEMPTS=39\n"
         "GE_DATA_DIR=/fixture-data\n"
@@ -123,6 +124,7 @@ def test_selected_live_mode_reads_dotenv_during_collection(tmp_path):
         "    assert WorkerSettings(_env_file='fixture.env').max_attempts == 39\n"
         "    assert Settings(_env_file='fixture.env').data_dir.as_posix() "
         "== '/fixture-data'\n",
+        "GE_ENVIRONMENT_NAME=local\n"
         "GE_API_DATABASE_POOL_SIZE=17\n"
         "GE_WORKER_MAX_ATTEMPTS=37\n"
         "GE_DATA_DIR=/operator-data\n",
