@@ -72,6 +72,7 @@ it("refreshes an expiring live request through the pinned AuthKit proxy and rout
     const request = new NextRequest("http://localhost:3000/api/ge/live/stream", { headers: { Cookie: `wos-session=${cookieJar.get("wos-session")}` } });
     const { proxy } = await import("@/proxy");
     const proxied = await proxy(request, {} as never);
+    if (!proxied) throw new Error("AuthKit proxy returned no response");
     const session = proxied.headers.get("x-middleware-request-x-workos-session");
     expect(session).toBeTruthy();
     expect(proxied.headers.getSetCookie().some((cookie) => cookie.startsWith("wos-session="))).toBe(true);
