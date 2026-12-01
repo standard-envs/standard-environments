@@ -41,6 +41,9 @@ runtime facade uses an allowlist.
 | `/v1/messages`, `/v1/messages/count_tokens` | POST | Anthropic-compatible harnesses |
 | `/v1/models`, `/v1/models/{id}` | GET | Model discovery for the scoped virtual key |
 
+Raw paths with encoded `?`, `#`, dots or backslashes are refused; encoded slashes
+remain valid for clients looking up a model ID such as `vendor/model`.
+
 Response listing, retrieval, cancellation, and input-item routes are excluded.
 They are not required by the supported harness contract and could create a
 cross-job object-discovery surface when several routes share one upstream
