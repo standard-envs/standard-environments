@@ -1330,11 +1330,14 @@ def list_artifacts(resolved: ResolvedTrialArtifacts) -> list[TrialArtifactRead]:
 
 
 def trajectory_paths(resolved: ResolvedTrialArtifacts) -> list[str]:
-    """The agent trajectory files *resolved*'s trial tree holds. Blocking."""
+    """The agent trajectory files *resolved*'s trial tree holds, from the trace catalog
+    alone so no output archive is scanned. Blocking."""
     return [
-        item.name
-        for item in list_artifacts(resolved)
-        if item.kind == "agent-trajectory"
+        entry.name
+        for entry in _catalog(resolved)
+        if entry.kind == "agent-trajectory"
+        and _unmasked(resolved, entry.name)
+        and _stat_entry(entry) is not None
     ]
 
 

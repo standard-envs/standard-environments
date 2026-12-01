@@ -79,3 +79,83 @@ async def test_no_agent_phase_keeps_the_trial_tree(tmp_path):
     assert tree is own
     assert paths == []
     own.reference.close.assert_not_awaited()
+
+
+def test_trajectory_discovery_never_scans_output_archives(tmp_path, monkeypatch):
+    """Finding the transcript reads the trace catalog, never the output archives."""
+    from ge_api.services import trial_artifacts
+
+    def scanned(_resolved):
+        """Fail the test if any output entry is listed."""
+        raise AssertionError("output catalog listed")
+
+    monkeypatch.setattr(trial_artifacts, "_output_catalog", scanned)
+
+    assert trial_artifacts.trajectory_paths(_tree(tmp_path, transcript=True)) == [
+        "agent/trajectory.json"
+    ]
+
+
+class _Extracted(Exception):
+    """Stops `_project_metrics` once extraction is reached."""
+
+
+def _metrics_session() -> SimpleNamespace:
+    """A session with no saved projection."""
+    return SimpleNamespace(scalar=AsyncMock(return_value=None), close=AsyncMock())
+
+
+@pytest.mark.asyncio
+async def test_metrics_read_the_agent_tree_of_a_refused_regrade(tmp_path, monkeypatch):
+    """Cold reads and saves alike extract from the agent tree and close both trees."""
+    from ge_api.services import trace_metrics
+
+    grader = _tree(tmp_path / "grader", transcript=False)
+    agent = _tree(tmp_path / "agent", transcript=True)
+    trial = SimpleNamespace(harbor_payload={})
+    read = []
+
+    async def extract(resolved, _steps):
+        """Record which tree is extracted."""
+        read.append(resolved)
+        raise _Extracted
+
+    monkeypatch.setattr(trace_metrics, "source_revision", lambda *_: "r")
+    monkeypatch.setattr(trace_metrics, "extract_async", extract)
+    locate_agent = AsyncMock(return_value=agent)
+
+    with pytest.raises(_Extracted):
+        await trace_metrics._project_metrics(
+            _metrics_session(),
+            uuid4(),
+            AsyncMock(return_value=(trial, SimpleNamespace(job_id=uuid4()))),
+            AsyncMock(return_value=grader),
+            locate_agent,
+        )
+
+    assert read == [agent]
+    locate_agent.assert_awaited_once_with(trial)
+    grader.reference.close.assert_awaited_once()
+    agent.reference.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_agent_lookup_closes_the_trial_tree(tmp_path, monkeypatch):
+    """The trial tree's bucket client is released when locating the agent tree fails."""
+    from ge_api.services import trace_metrics
+
+    grader = _tree(tmp_path / "grader", transcript=False)
+    monkeypatch.setattr(trace_metrics, "source_revision", lambda *_: "r")
+
+    with pytest.raises(OSError, match="lane bucket"):
+        await trace_metrics._project_metrics(
+            _metrics_session(),
+            uuid4(),
+            AsyncMock(
+                return_value=(SimpleNamespace(harbor_payload={}), SimpleNamespace())
+            ),
+            AsyncMock(return_value=grader),
+            AsyncMock(side_effect=OSError("lane bucket unavailable")),
+        )
+
+    grader.reference.close.assert_awaited_once()
