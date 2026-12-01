@@ -294,3 +294,46 @@ it("keeps pre-Zero cached REST summary hidden when a post-revocation refresh fai
   expect(fetchSummary).toHaveBeenCalledTimes(2);
   expect(hook.result.current.data).toBeUndefined();
 });
+
+it("hides pre-pending cached REST summary and forces a fresh fetch when ZERO_PENDING settles absent within staleTime", /** Verify ZERO_PENDING settling absent bypasses staleTime instead of restoring pre-pending cached REST state. */ async () => {
+  const benchmarkId = "5d0c1e2f-0000-4000-8000-00000000c0de";
+  let resolveFresh!: (value: boolean) => void;
+  const freshPromise = new Promise<boolean>(/** Capture resolver for post-pending fresh REST read. */ (resolve) => {
+    resolveFresh = resolve;
+  });
+  const fetchSummary = vi
+    .spyOn(customBenchmarksApi, "fetchBehindForksSummary")
+    .mockResolvedValueOnce(true)
+    .mockReturnValueOnce(freshPromise);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: 30_000 } },
+  });
+  /** Provide query cache wrapper with 30s staleTime for pending-settlement test. */
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  }
+
+  zeroBenchmarkMock.value = undefined;
+  const hook = renderHook(
+    /** Render `useBehindForksSummary` across REST -> ZERO_PENDING -> absent settlement. */
+    () => useBehindForksSummary("owner-1", benchmarkId, true),
+    { wrapper: Wrapper },
+  );
+  await waitFor(/** Wait for initial REST cache fill. */ () => expect(hook.result.current.data).toBe(true));
+
+  zeroBenchmarkMock.value = ZERO_PENDING;
+  hook.rerender();
+  expect(hook.result.current.isPending).toBe(true);
+
+  zeroBenchmarkMock.value = undefined;
+  hook.rerender();
+  expect(hook.result.current.data).toBeUndefined();
+  expect(hook.result.current.isPending).toBe(true);
+  await waitFor(/** Wait for fresh REST read bypassing staleTime after empty settlement. */ () => expect(fetchSummary).toHaveBeenCalledTimes(2));
+
+  await act(/** Resolve the fresh REST read to false. */ async () => {
+    resolveFresh(false);
+    await freshPromise;
+  });
+  await waitFor(/** Wait for fresh REST result to render. */ () => expect(hook.result.current.data).toBe(false));
+});

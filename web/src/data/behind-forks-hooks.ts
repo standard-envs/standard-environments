@@ -31,7 +31,7 @@ export function useBehindForksSummary(devUserId: string, benchmarkId: string, en
     ? zeroRow.behindForks.hasUpdates
     : undefined;
   const scopeKey = `${devUserId}:${benchmarkId}`;
-  const hasZero = enabled && zeroBehind !== undefined;
+  const inZero = enabled && (zeroPending || zeroBehind !== undefined);
   const restEnabled = enabled && !zeroPending && zeroBehind === undefined;
   const [fallbackState, setFallbackState] = useState<{
     readonly key: string;
@@ -40,7 +40,7 @@ export function useBehindForksSummary(devUserId: string, benchmarkId: string, en
     readonly boundaryOrder: number;
   }>(/** Initialize fallback boundary from initial Zero and revocation state. */ () => ({
     key: scopeKey,
-    hadZero: hasZero,
+    hadZero: inZero,
     revokedAt: zeroRevokedAt,
     boundaryOrder: zeroRevokedAt > 0 ? ++nextSummaryFallbackOrder : 0,
   }));
@@ -53,12 +53,12 @@ export function useBehindForksSummary(devUserId: string, benchmarkId: string, en
   if (fallbackState.key !== scopeKey) {
     activeFallback = {
       key: scopeKey,
-      hadZero: hasZero,
+      hadZero: inZero,
       revokedAt: zeroRevokedAt,
       boundaryOrder: zeroRevokedAt > 0 ? ++nextSummaryFallbackOrder : 0,
     };
     setFallbackState(activeFallback);
-  } else if (hasZero && !fallbackState.hadZero) {
+  } else if (inZero && !fallbackState.hadZero) {
     activeFallback = { ...fallbackState, hadZero: true, revokedAt: 0 };
     setFallbackState(activeFallback);
   } else if (
