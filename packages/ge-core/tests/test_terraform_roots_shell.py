@@ -340,6 +340,15 @@ from test_terraform_roots import (
                 "-input=false gateway.tfplan)",
             ),
         ),
+        # A compound right after a case pattern is counted, so its `fi` closes it.
+        (
+            "gateway",
+            DEPLOY.replace(
+                'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+                "true || case x in x) if true; then echo x; fi; "
+                'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan;; esac',
+            ),
+        ),
     ],
     ids=[
         "check-only",
@@ -396,6 +405,7 @@ from test_terraform_roots import (
         "apply-in-if-after-or",
         "apply-in-group-after-or-on-next-line",
         "apply-in-subshell-after-or",
+        "apply-in-case-pattern-if-after-or",
     ],
 )
 def test_a_job_whose_apply_steps_were_removed_applies_nothing(
@@ -441,6 +451,9 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
         "true || (echo x); "
         'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # A pattern such as `for)` is text, so it opens no loop.
+        "|\n          true || case x in\n          for) : ;;\n          esac\n"
+        '          terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
         '|\n          if true; then terraform -chdir="$TF_ROOT" apply x.tfplan; fi',
         "|\n          case a in\n"
         '            a|b) terraform -chdir="$TF_ROOT" apply x.tfplan ;;\n'
@@ -458,6 +471,7 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         "after-or-then-and",
         "after-group-after-or",
         "after-subshell-after-or",
+        "after-keyword-pattern-case-after-or",
         "after-then",
         "in-case-pattern",
         "after-closed-test",

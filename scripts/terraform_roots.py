@@ -118,6 +118,10 @@ COMPOUND_DEPTH = {
 }
 #: One word, or an `||`, at the start of a command.
 LEADING_WORD = re.compile(r"\s*(\|\||[^\s;&|()<>]+)")
+#: A case pattern through its `)`, where `esac` would close the case instead.
+CASE_PATTERN = re.compile(r"\s*(?!esac(?![^\s;&|()<>]))\(?[^)]*\)")
+#: The `WORD in` after `case`, before its first pattern.
+CASE_HEAD = re.compile(r"\s*(?:'[^']*'|\"[^\"]*\"|[^\s;&|()<>])+\s+in(?![^\s;&|()<>])")
 #: An HCL heredoc opener inside an expression, its body starting on the next line.
 HCL_HEREDOC = re.compile(r"<<-?([A-Za-z_][\w-]*)[ \t]*(?=\n)")
 #: `TF_ROOT=<anything>/infra/<root>` as a step writes it to $GITHUB_ENV.
@@ -180,6 +184,8 @@ class _Frame:
     held: int = 0
     held_parens: int = -1
     start_parens: int = 0
+    # Whether the current command began where a case pattern goes.
+    start_pattern: bool = False
 
 
 def _close(frames: list[_Frame]) -> _Frame:
@@ -190,17 +196,25 @@ def _close(frames: list[_Frame]) -> _Frame:
     return closed
 
 
-def _depth(code: str) -> int:
+def _depth(code: str, pattern: bool) -> int:
     """How far a command's leading reserved words (`if`, `{`, `fi`, `done` and the like)
-    move the depth of the compound commands open around it."""
+    move the depth of compounds open around it; *pattern* if a case pattern leads."""
     depth, i = 0, 0
-    while word := LEADING_WORD.match(code, i):
+    while True:
+        # A case pattern (`for)`, `(a|b)`) is text, and a compound may follow it.
+        if pattern and (patterned := CASE_PATTERN.match(code, i)):
+            i, pattern = patterned.end(), False
+            continue
+        if not (word := LEADING_WORD.match(code, i)):
+            return depth
+        i = word.end()
         if word[1] in COMPOUND_DEPTH:
             depth += COMPOUND_DEPTH[word[1]]
+            # `case WORD in` comes before the first pattern.
+            if word[1] == "case" and (head := CASE_HEAD.match(code, i)):
+                i, pattern = head.end(), True
         elif word[1] != "||" and word[1] not in COMMAND_KEYWORDS:
-            break
-        i = word.end()
-    return depth
+            return depth
 
 
 def _guard(frame: _Frame, code: str) -> str:
@@ -209,12 +223,12 @@ def _guard(frame: _Frame, code: str) -> str:
     lead = code.lstrip().startswith("||")
     held = frame.held > 0 or 0 <= frame.held_parens < frame.start_parens
     if held or lead:
-        frame.held = max(0, frame.held + _depth(code))
+        frame.held = max(0, frame.held + _depth(code, frame.start_pattern))
         if frame.held_parens < 0 and frame.parens > frame.start_parens:
             frame.held_parens = frame.start_parens
     if frame.parens <= frame.held_parens:
         frame.held_parens = -1
-    frame.start_parens = frame.parens
+    frame.start_parens, frame.start_pattern = frame.parens, frame.pattern
     return "|| " + code if held and not lead else code
 
 
