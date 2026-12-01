@@ -31,23 +31,14 @@ def credential() -> UserCredential:
     )
 
 
-async def test_revoked_judge_key_prepares_ready_transcript_and_reads_grading_and_logs(
-    client, api_app, session, users, tmp_path
-):
-    """STA-115 Ruling 3: revoked judge key keeps transcript, grading, and logs;
-    strangers still receive 404."""
+async def _seed_revoked_judge_trial(session, tmp_path, secrets, *, name: str):
+    """Create a finished trial whose judge key is revoked alongside a live key."""
     import json
-    from contextlib import asynccontextmanager
     from pathlib import Path
 
-    from test_trial_artifacts_api import STRANGER
-
     from ge_api.db.tables import JobCredential, JobSubmission
-    from ge_api.services import display_preparation
-    from ge_api.testing import as_user
     from ge_core.models.credential import CredentialRole
 
-    secrets = api_app.state.services.secrets
     remaining_live = "Qx7vR2mT9pLw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM"
     revoked_shaped = "sk-ant-api03-1234567890abcdef1234567890abcdef1234567890abcdef"
     live_ref = await secrets.put(remaining_live)
@@ -56,7 +47,7 @@ async def test_revoked_judge_key_prepares_ready_transcript_and_reads_grading_and
             user_id=RUNNER,
             provider=CredentialProvider.OPENAI,
             kind=CredentialKind.API_KEY,
-            label="remaining_live_key",
+            label=f"remaining_live_{uuid4().hex[:8]}",
             secret_ref=live_ref,
             fingerprint=str(uuid4()),
             hint="live",
@@ -66,16 +57,14 @@ async def test_revoked_judge_key_prepares_ready_transcript_and_reads_grading_and
         user_id=RUNNER,
         provider=CredentialProvider.ANTHROPIC,
         kind=CredentialKind.API_KEY,
-        label="judge_revoked",
+        label=f"judge_revoked_{uuid4().hex[:8]}",
         secret_ref="deleted-revoked-blob",
         fingerprint=str(uuid4()),
         hint="sk-ant",
         revoked_at=datetime.now(UTC),
     )
     session.add(judge_cred)
-    task = await _task(
-        session, name="revoked-judge-readable", visibility=TaskVisibility.PRIVATE
-    )
+    task = await _task(session, name=name, visibility=TaskVisibility.PRIVATE)
     trial = await _run(session, tmp_path, task=task)
     trial.finished_at = datetime.now(UTC)
     root = Path(trial.trial_uri.removeprefix("file://"))
@@ -131,9 +120,23 @@ async def test_revoked_judge_key_prepares_ready_transcript_and_reads_grading_and
         )
     )
     await session.flush()
-    trial_id = trial.trial_id
-    job_id = job.job_id
-    # Seed the stuck 5/5 failed state production had for f5e13446.
+    return trial.trial_id, job.job_id, remaining_live, revoked_shaped
+
+
+async def test_revoked_judge_key_prepares_ready_transcript_and_reads_grading_and_logs(
+    client, api_app, session, users, tmp_path
+):
+    """STA-115 Ruling 3: revoked judge key keeps transcript, grading, and logs."""
+    from contextlib import asynccontextmanager
+
+    from ge_api.services import display_preparation
+    from ge_api.testing import as_user
+
+    secrets = api_app.state.services.secrets
+    trial_id, job_id, remaining_live, revoked_shaped = await _seed_revoked_judge_trial(
+        session, tmp_path, secrets, name="revoked-judge-readable"
+    )
+    # Seed an exhausted failure so backfill recovery is exercised.
     await display_preparation._record_failure(session, None, trial_id)
     request = await session.scalar(
         sa.select(DisplayProjectionJob).where(DisplayProjectionJob.trial_id == trial_id)
@@ -194,7 +197,25 @@ async def test_revoked_judge_key_prepares_ready_transcript_and_reads_grading_and
     assert revoked_shaped not in logs.text
     assert remaining_live not in logs.text
 
-    # Ruling 5 Guard 1: a stranger still cannot read any route of a private trial.
+
+async def test_stranger_cannot_read_revoked_key_trial_routes(
+    client, api_app, session, users, tmp_path
+):
+    """Ruling 5 Guard 1: a stranger still receives 404 on every private trial route."""
+    from test_trial_artifacts_api import STRANGER
+
+    from ge_api.testing import as_user
+
+    secrets = api_app.state.services.secrets
+    trial_id, job_id, _live, _revoked = await _seed_revoked_judge_trial(
+        session, tmp_path, secrets, name="revoked-judge-stranger-404"
+    )
+    await session.commit()
+    await trial_display.save_trial_display(session, trial_id, secrets)
+    display = await client.get(f"/trials/{trial_id}/display", headers=as_user(RUNNER))
+    assert display.status_code == 200 and display.json()["state"] == "ready"
+    rev = display.json()["revision"]
+
     for path, params in (
         (f"/trials/{trial_id}/display", None),
         (f"/trials/{trial_id}/display/chunks", {"revision": rev}),
