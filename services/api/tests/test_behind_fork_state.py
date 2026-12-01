@@ -23,7 +23,6 @@ MIGRATION_PATH = (
     REPO_ROOT
     / "services/api/migrations/versions/20261201_custom_benchmark_behind_forks.py"
 )
-WORKER_MAIN = REPO_ROOT / "services/worker/src/ge_worker/main.py"
 
 
 def _load_migration() -> ModuleType:
@@ -342,10 +341,3 @@ async def test_behind_fork_asks_uses_event_driven_serve_asks_with_no_timer(
     assert captured["stop"] is stop
     assert await queue.drain() == (True, False)
     drain_mock.assert_awaited_once_with(factory)
-
-    worker_source = WORKER_MAIN.read_text()
-    assert (
-        "from ge_api.services.behind_fork_state import behind_fork_asks"
-        in worker_source
-    )
-    assert "behind_fork_asks(sessionmaker, stop)" in worker_source

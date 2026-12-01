@@ -337,3 +337,53 @@ it("hides pre-pending cached REST summary and forces a fresh fetch when ZERO_PEN
   });
   await waitFor(/** Wait for fresh REST result to render. */ () => expect(hook.result.current.data).toBe(false));
 });
+
+it("does not trigger fallback REST refetch if the hook unmounts while cancelQueries is pending", /** Verify unmount during pending fallback cancelQueries skips the post-cancellation REST refetch. */ async () => {
+  const benchmarkId = "5d0c1e2f-0000-4000-8000-00000000c0de";
+  const fetchSummary = vi
+    .spyOn(customBenchmarksApi, "fetchBehindForksSummary")
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce(false);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: 30_000 } },
+  });
+  /** Provide query cache wrapper with 30s staleTime for unmount cancellation test. */
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  }
+
+  zeroBenchmarkMock.value = undefined;
+  const hook = renderHook(
+    /** Render `useBehindForksSummary` before unmounting during fallback cancellation. */
+    () => useBehindForksSummary("owner-1", benchmarkId, true),
+    { wrapper: Wrapper },
+  );
+  await waitFor(/** Wait for initial REST cache fill. */ () => expect(hook.result.current.data).toBe(true));
+
+  zeroBenchmarkMock.value = zeroCustomBenchmark({
+    benchmarkId,
+    ownerId: "owner-1",
+    behindForks: { ownerId: "owner-1", hasUpdates: false },
+  });
+  hook.rerender();
+  expect(hook.result.current.data).toBe(false);
+
+  let resolveCancel!: () => void;
+  const cancelPromise = new Promise<void>(/** Hold cancelQueries pending until after unmount. */ (resolve) => {
+    resolveCancel = resolve;
+  });
+  const cancelSpy = vi.spyOn(client, "cancelQueries").mockReturnValueOnce(cancelPromise);
+
+  zeroBenchmarkMock.value = { zeroReadRevokedAt: Date.now() };
+  hook.rerender();
+  await waitFor(/** Wait for fallback effect to start cancelQueries. */ () => expect(cancelSpy).toHaveBeenCalledTimes(1));
+
+  hook.unmount();
+  await act(/** Settle cancelQueries after unmount and flush microtasks. */ async () => {
+    resolveCancel();
+    await cancelPromise;
+    await new Promise(/** Yield one macrotask tick. */ (resolve) => setTimeout(resolve, 0));
+  });
+
+  expect(fetchSummary).toHaveBeenCalledTimes(1);
+});

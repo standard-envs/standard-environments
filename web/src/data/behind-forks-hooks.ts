@@ -102,11 +102,33 @@ export function useBehindForksSummary(devUserId: string, benchmarkId: string, en
     /** Force a fresh REST read past staleTime whenever Zero exits or revokes. */
     () => {
       if (!restEnabled || boundaryOrder === 0 || boundaryOrder <= refetchedBoundaryRef.current) return;
+      if (inFlightOrderRef.current > boundaryOrder || settledOrder > boundaryOrder) {
+        refetchedBoundaryRef.current = boundaryOrder;
+        return;
+      }
+      let active = true;
+      let triggered = false;
+      const previousRefetched = refetchedBoundaryRef.current;
       refetchedBoundaryRef.current = boundaryOrder;
-      if (inFlightOrderRef.current > boundaryOrder || settledOrder > boundaryOrder) return;
       void queryClient
         .cancelQueries({ queryKey: behindForksKeys.summary(devUserId, benchmarkId), exact: true })
-        .then(/** Trigger fresh REST summary fetch after canceling any pre-boundary request. */ () => refetch());
+        .then(
+          /** Trigger fresh REST summary fetch if the effect is still active. */
+          () => {
+            if (!active) return;
+            triggered = true;
+            if (inFlightOrderRef.current > boundaryOrder) return;
+            void refetch();
+          },
+        );
+      return (
+        /** Prevent post-unmount refetch and allow re-entry if interrupted before firing. */ () => {
+          active = false;
+          if (!triggered && refetchedBoundaryRef.current === boundaryOrder) {
+            refetchedBoundaryRef.current = previousRefetched;
+          }
+        }
+      );
     },
     [benchmarkId, boundaryOrder, devUserId, queryClient, refetch, restEnabled, settledOrder],
   );
