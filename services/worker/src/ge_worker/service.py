@@ -255,6 +255,7 @@ from ge_core.bundle import (
     task_reference_digest,
 )
 from ge_core.config import GcpBatchSettings, RunnerEnvironment
+from ge_core.gcp_batch.handle import GcpBatchHandle
 from ge_core.gcp_batch.manifest import GRADER_PEAK, BatchPhase
 from ge_core.gcp_batch.placement import (
     EligibleCandidate,
@@ -2735,8 +2736,8 @@ class JobService:
                 return job
             await self._require_launch_owner(session, job, run_id, lock=False)
             runner = await self._prepared_launch_runner(job, session)
-            # Runner preparation awaits an image inspection, so read stop intent again
-            # after it: nothing awaits between this read and the submit.
+            # Policy identity can await, so read stop intent again after it:
+            # nothing awaits between this read and the submit.
             if await self._stopped_before_launch(session, job):
                 return job
             # Batch can still park an unstarted trial on its next status look.
@@ -3287,6 +3288,18 @@ class JobService:
             .execution_options(synchronize_session="fetch")
         )
 
+    def _initial_agent_place(self, job: JobSubmission) -> bool:
+        """The first agent place submits the stored digest and does not probe."""
+        if job.runner_image_started_at is not None or not job.external_ref:
+            return False
+        from pydantic import ValidationError
+
+        try:
+            handle = GcpBatchHandle.model_validate_json(job.external_ref)
+        except ValidationError:
+            return False
+        return handle.phase is BatchPhase.AGENT and handle.live().job_name is None
+
     async def _prepare_runner_image(
         self, session: AsyncSession, job: JobSubmission
     ) -> float | None:
@@ -3335,8 +3348,8 @@ class JobService:
             recovered and job.runner_image_started_at is not None
         ):
             return await self._await_shared_runner_image(session, job, runner, request)
-        # A phase or restored hold rechecks the job's exact digest within its deadline.
-        # That job-local digest can differ from the lane verdict.
+        # A later phase or a restored hold rechecks this digest within its deadline.
+        # The first agent place submits it, so a deleted image fails at Batch pull.
         if recovered and job.runner_image_run_id == "":
             raise RunnerPreparationFailed("stored runner publication has no exact run")
         if recovered:
@@ -3348,6 +3361,9 @@ class JobService:
                 ) from exc
             if repository_of(recovered) != request.repository:
                 raise RunnerPreparationFailed("stored runner digest is foreign")
+            if self._initial_agent_place(job):
+                runner.select_runner_image(recovered)
+                return None
             reasons, verified = await self._runner_image_reasons(
                 runner, reference=recovered
             )

@@ -7902,7 +7902,7 @@ async def test_phase_launch_keeps_its_fresh_digest_during_placement(
 async def test_fifty_simultaneous_launches_keep_exact_pins_and_call_counts(
     tmp_path, monkeypatch
 ):
-    """Keep 50 concurrent launch pins out of shared adapter fields."""
+    """Fifty pins stay off the shared adapter. Submit adds no registry read."""
     from ge_core.runner_images import runner_launch_preparation
 
     repository = "us-east1-docker.pkg.dev/proj/ge/batch-runner"
@@ -7968,8 +7968,6 @@ async def test_fifty_simultaneous_launches_keep_exact_pins_and_call_counts(
         operations = images.calls[f"runner-launch-{index}"]
         assert operations == [
             ("fresh_digest_for", pin),
-            ("confirm", pin),
-            ("metadata_for", pin),
             ("confirm", pin),
             ("metadata_for", pin),
             ("fresh_digest_for", pin),

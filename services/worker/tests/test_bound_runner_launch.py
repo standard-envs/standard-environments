@@ -2,12 +2,17 @@
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 from test_durability import FakeRunner, make_service
 
 from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
+from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
+from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.gcp_batch.testing import FakeImages, MemoryHandleStore, batch_settings
+from ge_core.ports.runner import RunStatus
 from ge_core.runner_images import RunnerImageRequest
+from ge_worker.service import HOLD_RETRY
 from ge_worker.settings import WorkerSettings
 
 
@@ -103,6 +108,103 @@ async def test_a_bound_launch_pins_the_stored_digest_without_a_probe(
     assert pinned._job_runner_image == digest
     assert job.runner_image_digest == digest
     session.execute.assert_not_called()
+
+
+async def test_the_first_agent_place_submits_a_missing_digest(
+    monkeypatch,
+) -> None:
+    """A deleted digest is selected for Batch. The first place does not probe."""
+    repository = "registry.test/ge/runner"
+    digest = repository + "@sha256:" + "a" * 64
+    runner = FakeRunner()
+    inspected = 0
+
+    async def inspect(reference=None):
+        """Count a probe and report the stored digest missing."""
+        nonlocal inspected
+        del reference
+        inspected += 1
+        return [f"runner_image_missing: {digest}"], None
+
+    def request(_provider):
+        """The repository this stored digest belongs to."""
+        return RunnerImageRequest("gcpbatch", repository, "a" * 16, "b" * 40)
+
+    def runner_for(*_args, **_kwargs):
+        """The fake runner standing in for this job."""
+        return runner
+
+    runner.inspect_runner_image = inspect
+    runner.runner_image_request = request
+    service = make_service(SimpleNamespace(), runner, WorkerSettings())
+    identity = "workflow"
+    monkeypatch.setattr(service, "_runner_for", runner_for)
+    monkeypatch.setattr(
+        service, "_runner_policy_identity", AsyncMock(return_value=identity)
+    )
+    job = _bound_job(digest, identity)
+    job.status = RunStatus.RUNNING
+    job.runner_image_run_id = "run"
+    job.external_ref = GcpBatchHandle(
+        job_id=uuid4(),
+        project="proj",
+        region="us-east1",
+        bucket="bucket",
+        agent=PhaseRecord(),
+    ).model_dump_json()
+
+    assert await service._prepare_runner_image(AsyncMock(), job) is None
+
+    assert inspected == 0
+    assert runner.selected_runner_image == digest
+
+
+async def test_a_grader_place_still_probes_the_stored_digest(monkeypatch) -> None:
+    """A later phase still reads the registry before it places."""
+    repository = "registry.test/ge/runner"
+    digest = repository + "@sha256:" + "a" * 64
+    runner = FakeRunner()
+    inspected = 0
+
+    async def inspect(reference=None):
+        """Count a probe and report the stored digest missing."""
+        nonlocal inspected
+        del reference
+        inspected += 1
+        return [f"runner_image_missing: {digest}"], None
+
+    def request(_provider):
+        """The repository this stored digest belongs to."""
+        return RunnerImageRequest("gcpbatch", repository, "a" * 16, "b" * 40)
+
+    def runner_for(*_args, **_kwargs):
+        """The fake runner standing in for this job."""
+        return runner
+
+    runner.inspect_runner_image = inspect
+    runner.runner_image_request = request
+    service = make_service(SimpleNamespace(), runner, WorkerSettings())
+    identity = "workflow"
+    monkeypatch.setattr(service, "_runner_for", runner_for)
+    monkeypatch.setattr(
+        service, "_runner_policy_identity", AsyncMock(return_value=identity)
+    )
+    job = _bound_job(digest, identity)
+    job.status = RunStatus.RUNNING
+    job.runner_image_run_id = "run"
+    job.runner_image_started_at = None
+    job.external_ref = GcpBatchHandle(
+        job_id=uuid4(),
+        project="proj",
+        region="us-east1",
+        bucket="bucket",
+        phase=BatchPhase.GRADER,
+        agent=PhaseRecord(),
+        grader=PhaseRecord(),
+    ).model_dump_json()
+
+    assert await service._prepare_runner_image(AsyncMock(), job) == HOLD_RETRY
+    assert inspected == 1
 
 
 async def test_a_job_pin_skips_the_registry(tmp_path) -> None:
