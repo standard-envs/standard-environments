@@ -48,17 +48,20 @@ async function family(delegate: QueryDelegate, keys: string[], name = 'acme/sort
   return await delegate.run(mustGetQuery(queries, 'runs.byFamily').fn({args: {family: name} as any, ctx: {userId: 'u', keys} as any}) as any) as any[];
 }
 
+/** The public key reads every listed run of the family; a purged run is never listed. */
 test('runs.byFamily returns the family\'s unpurged runs the viewer reads, newest first, in flight included', async () => {
   const rows = await family(replica(), ['audience:public']);
   assert.deepEqual(rows.map(row => row.jobId), [job(6), job(2), job(1)]);
 });
 
+/** A user key opens only the runs that name it, and another family's name returns none. */
 test('runs.byFamily opens a run through any key the viewer holds, and no run of another family', async () => {
   const rows = await family(replica(), ['user:alice']);
   assert.deepEqual(rows.map(row => row.jobId), [job(5)]);
   assert.deepEqual(await family(replica(), ['audience:public'], 'acme/none'), []);
 });
 
+/** Run 1's outcome parts reach a viewer only through the keys that unlock them. */
 test('runs.byFamily attaches only the outcome parts the viewer\'s keys unlock', async () => {
   const outcomes = /** Run 1's attached outcome bodies for a viewer holding *keys*. */ async (keys: string[]) =>
     (await family(replica(), keys)).find(row => row.jobId === job(1)).outcomeParts.map((part: any) => part.outcomes);

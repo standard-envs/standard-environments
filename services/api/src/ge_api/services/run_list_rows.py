@@ -714,12 +714,13 @@ def _shares(job_id: UUID | None, keys: Mapping[UUID, set[str]], live: bool) -> s
 
 def assemble_run(row: Mapping[str, Any], bodies: Iterable[Mapping[str, Any]]) -> dict:
     """A stored *row* with its viewer's part *bodies* over it: rewards added, outcomes
-    (Zero's alone) left out, an outcome-only part skipped, any other field replaced."""
+    (Zero's alone) left out, a nonempty outcome-only part skipped, others replaced."""
     read = {name: value for name, value in row.items() if name != "trial_outcomes"}
     rewards = dict(read["trial_rewards"])
     shared = False
     for body in bodies:
-        if body.keys() <= {"trial_outcomes"}:
+        # An empty body is a share marker (`_shared` above), so it still opens the run.
+        if body and body.keys() <= {"trial_outcomes"}:
             continue
         rewards.update(body.get("trial_rewards", {}))
         read.update(
@@ -736,6 +737,9 @@ def assemble_run(row: Mapping[str, Any], bodies: Iterable[Mapping[str, Any]]) ->
     return {**read, "trial_rewards": rewards}
 
 
+# Review: "move outcome projection to its own module" was shown invalid: its one
+# caller is `calculate_runs`, whose per-run loop builds each key's part from the same
+# readers and grade facts, so a module would only re-export that loop's inputs.
 async def _trial_outcomes(
     session: AsyncSession, trial_ids: Iterable[UUID]
 ) -> tuple[dict[UUID, Any], Sequence[Any]]:

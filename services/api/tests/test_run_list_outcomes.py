@@ -413,7 +413,31 @@ def test_an_outcome_only_part_opens_no_shared_overlay() -> None:
     assert assembled["best_reward"] == 0.2
 
 
-@pytest.mark.parametrize("column", ["solved", "eligible", "display_reward"])
+def test_an_empty_share_marker_still_opens_the_shared_overlay() -> None:
+    """The empty part `calculate_runs` leaves on a share key beside a `_shared` fix
+    marks the run shared, so a later part's `_shared` fields reach the REST read."""
+    row = {"trial_rewards": {}, "best_reward": 0.2}
+    marker: dict[str, Any] = {}
+    own = {"redacted": True, "_shared": {"best_reward": 0.9}}
+
+    assembled = stored.assemble_run(row, [marker, own])
+
+    assert assembled["best_reward"] == 0.9
+
+
+#: A new value for each column the outcome ask tracks, from the stored one.
+_CHANGED: dict[str, Any] = {
+    "display_reward": lambda value: (value or 0.0) / 2 - 0.25,
+    "eligible": lambda value: not value,
+    "evaluation_config_digest": lambda value: f"{value}-changed",
+    "root_trial_id": lambda _value: uuid4(),
+    "score_reward": lambda value: (value or 0.0) / 2 - 0.25,
+    "solved": lambda value: not value,
+    "task_id": lambda _value: uuid4(),
+}
+
+
+@pytest.mark.parametrize("column", sorted(_CHANGED))
 async def test_a_changed_outcome_asks_for_its_run(session, users, column) -> None:
     """A projection that changes a stored outcome asks for the run that lists it."""
     task, group = await _public_family(session)
@@ -427,12 +451,34 @@ async def test_a_changed_outcome_asks_for_its_run(session, users, column) -> Non
             TrialOutcome.trial_id == trial.trial_id
         )
     )
-    changed = not current if isinstance(current, bool) else (current or 0.0) / 2 - 0.25
     await session.execute(
         sa.update(TrialOutcome)
         .where(TrialOutcome.trial_id == trial.trial_id)
-        .values({column: changed})
+        .values({column: _CHANGED[column](current)})
     )
+
+    asked: set[UUID] = set(await session.scalars(sa.select(RunListAsk.job_id)))
+    assert job.job_id in asked
+
+
+@pytest.mark.parametrize("change", ["delete", "insert"])
+async def test_a_removed_or_added_outcome_asks_for_its_run(
+    session, users, change
+) -> None:
+    """Deleting a stored outcome, or projecting it again once gone, asks for its run."""
+    task, group = await _public_family(session)
+    job, trial = await _trial(session, group, task, reward=1.0)
+    await _project(session, task)
+    await stored.store_runs(session, [job.job_id])
+    gone = sa.delete(TrialOutcome).where(TrialOutcome.trial_id == trial.trial_id)
+    if change == "insert":
+        await session.execute(gone)
+    await session.execute(sa.delete(RunListAsk))
+
+    if change == "insert":
+        await _project(session, task)
+    else:
+        await session.execute(gone)
 
     asked: set[UUID] = set(await session.scalars(sa.select(RunListAsk.job_id)))
     assert job.job_id in asked
