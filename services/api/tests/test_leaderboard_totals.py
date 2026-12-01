@@ -1,6 +1,8 @@
 """The score drain keeps leaderboard totals per owner, pool, configuration and task
 (STA-125)."""
 
+import logging
+import re
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
@@ -261,6 +263,20 @@ async def test_the_drain_laps_its_totals_apart_from_its_marks(monkeypatch):
     )
     looped.looped = 10.0
     assert looped.marks() == 6.0
+
+
+def test_the_drain_line_logs_each_steps_lap_in_its_own_field(caplog):
+    """`drain` lists the step laps in `DRAIN_STEPS` order after its three counts; the
+    line names each one, totals included (the deleted drain timing test's case)."""
+    values = tuple(range(1000, 1020))
+    caplog.set_level(logging.INFO, logger=f"{score_projection.__name__}.drain")
+    score_projection._DrainLine(lambda: 0.0, values).log()
+    fields = dict(re.findall(r"(\w+)_ms=(\d+)", caplog.text))
+    steps = score_projection.DRAIN_STEPS
+    assert {step: int(fields[step]) for step in steps} == {
+        step: values[3 + i] for i, step in enumerate(steps)
+    }
+    assert int(fields["totals"]) == values[3 + steps.index("totals")]
 
 
 @pytest.fixture
