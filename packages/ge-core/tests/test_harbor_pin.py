@@ -958,3 +958,50 @@ def test_pinned_harbor_muse_code_accepts_a_task_s_mcp_servers() -> None:
     from harbor.agents.installed.muse_code import MuseCode
 
     assert MuseCode.capabilities.mcp_servers is True
+
+
+def test_pinned_rewardkit_builtins_refuse_symlinks_and_escapes(tmp_path: Path) -> None:
+    """Installed RewardKit built-ins enforce artifact refusals (harbor-patches#113)."""
+    from PIL import Image
+    from rewardkit import criteria
+
+    workspace = tmp_path / "workspace"
+    reference = tmp_path / "tests" / "reference"
+    in_ws_reference = workspace / "tests" / "reference"
+    workspace.mkdir()
+    reference.mkdir(parents=True)
+    in_ws_reference.mkdir(parents=True)
+    (workspace / "ok.txt").write_text("hello")
+    (tmp_path / "outside.txt").write_text("hello")
+    (reference / "secret.txt").write_text("hello")
+    (in_ws_reference / "secret.txt").write_text("hello")
+    Image.new("RGB", (2, 2), color=(1, 2, 3)).save(workspace / "img.png")
+    Image.new("RGB", (2, 2), color=(1, 2, 3)).save(reference / "expected.png")
+    (workspace / "link.txt").symlink_to(reference / "secret.txt")
+    (workspace / "inside_link.txt").symlink_to(workspace / "ok.txt")
+    (workspace / "link.png").symlink_to(reference / "expected.png")
+    (workspace / "dangling.txt").symlink_to(workspace / "missing.txt")
+    (workspace / "adir").mkdir()
+
+    assert criteria.file_exists("ok.txt")(workspace) is True
+    assert criteria.file_exists("link.txt")(workspace) is False
+    assert criteria.file_exists("inside_link.txt")(workspace) is False
+    assert criteria.file_exists("tests/reference/secret.txt")(workspace) is False
+    assert criteria.file_exists("adir")(workspace) is False
+    assert criteria.file_contains("../outside.txt", "hello")(workspace) is False
+    assert (
+        criteria.file_contains("../tests/reference/secret.txt", "hello")(workspace)
+        is False
+    )
+    assert criteria.diff_ratio("link.txt", "hello")(workspace) == 0.0
+    assert (
+        criteria.image_similarity("link.png", str(reference / "expected.png"))(
+            workspace
+        )
+        == 0.0
+    )
+    assert (
+        criteria.image_similarity("img.png", str(reference / "expected.png"))(workspace)
+        == 1.0
+    )
+    assert criteria.file_not_exists("dangling.txt")(workspace) is False

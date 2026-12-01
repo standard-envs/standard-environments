@@ -993,3 +993,25 @@ Review finding shown invalid: #2986's reviews asked GE to refuse a Muse sign-in 
 cleared check refused every MCP task, sign-in or not. Codex and Cursor already run a task's MCP
 servers beside a sign-in file and GE refuses neither; TM-05 accepts that exposure until a model
 proxy keeps sign-ins out of the sandbox (TM-30's open item), so Muse adds none.
+
+## 2026-12-01 pin move for RewardKit built-in path refusals
+
+The pin moved from `766a95a2` to `c21d007a` (`harbor-patches#113`, `STA-142`); upstream's base
+did not move, and `harbor` outside `packages/rewardkit` is unchanged.
+`packages/ge-core/pyproject.toml` (both `harbor[dspy]` and `harbor-rewardkit`),
+`packages/ge-criteria/pyproject.toml`, and `uv.lock` all name `c21d007a`.
+
+- **#113 (`rewardkit.criteria._evidence`).** Built-in file-reading criteria (`file_exists`,
+  `file_contains`, `file_contains_regex`, `file_matches`, `files_equal`, `diff_ratio`,
+  `csv_cell_equals`, `json_key_equals`, `json_path_equals`, `sqlite_query_equals`,
+  `xlsx_cell_equals`, `image_size_equals`, and `image_similarity` `path1`) enforce the four
+  `ge_criteria._evidence` artifact refusals (no symlinks, resolved path inside `workspace`, no
+  `tests/reference` segment anywhere in the resolved path, regular file via `lstat`, catching
+  `(OSError, RuntimeError)` so Python 3.12 parent symlink loops refuse cleanly), returning
+  `False` or `0.0` on refusal. `file_exists` now returns `False` for directories under regular-file
+  enforcement; `file_not_exists` uses `lstat()` (catching `FileNotFoundError` and
+  `NotADirectoryError` so dangling symlinks count as existing while missing or non-directory
+  parent paths pass); `image_similarity` `path2` keeps `resolve_reference` so rubric reference
+  paths remain readable.
+- `test_pinned_rewardkit_builtins_refuse_symlinks_and_escapes` in
+  `packages/ge-core/tests/test_harbor_pin.py` fails on `766a95a2` and passes on `c21d007a`.
