@@ -25,7 +25,7 @@ vi.mock("next/headers", () => ({
   headers: /** Return the current proxy headers. */ async () => requestHeaders.current,
 }));
 
-afterEach(() => {
+afterEach(/** Clear shared mocks and stubs after each test. */ () => {
   cookieJar.clear();
   requestHeaders.current = new Headers();
   vi.unstubAllEnvs();

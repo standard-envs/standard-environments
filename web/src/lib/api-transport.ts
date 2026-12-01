@@ -159,7 +159,8 @@ function liveTokenExpiry(token: string): number | null {
   } catch { return null; }
 }
 
-// AuthKit 4.6.3 refreshes within 30 seconds for short-lived tokens; this leaves time to connect.
+// AuthKit 4.6.3 refreshes within 30 seconds for short-lived tokens; the lead is not a setup deadline.
+// A slower replacement recovers once at ready after the old stream drops.
 const LIVE_EXPIRING_LEAD_MS = 20_000;
 
 /** The end of the first complete SSE frame, treating CRLF as one line ending. */
@@ -193,7 +194,7 @@ function withLiveDeadline(body: ReadableStream<Uint8Array>, clear: () => void, e
         else controller.enqueue(encoder.encode(`event: expiring\ndata: ${expiry}\n\n`));
       });
     },
-    /** Relay the next chunk and clear the deadline at EOF or failure. */
+    /** Read until complete SSE frames arrive or the stream ends. */
     async pull(controller) {
       try {
         for (;;) {

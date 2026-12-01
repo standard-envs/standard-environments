@@ -187,7 +187,7 @@ export class LiveEvents {
       this.handoverExpiry = event.data;
       this.open(true);
     });
-    stream.addEventListener("ready", (event: MessageEvent<string>) => {
+    stream.addEventListener("ready", /** Retire old streams and re-read subjects that need recovery. */ (event: MessageEvent<string>) => {
       if (stream !== this.stream) return;
       const handover = Boolean(this.handoverOwner);
       this.handoverOwner = undefined;
@@ -210,7 +210,7 @@ export class LiveEvents {
       } else if (fresh.size > 0) this.onChange(fresh);
       this.dropped = false;
     });
-    stream.addEventListener("resync", () => {
+    stream.addEventListener("resync", /** Re-read subscriptions after a server-side gap. */ () => {
       if (!this.hears(stream)) return;
       this.recoveryRevision = ++this.revision;
       this.onChange();
@@ -221,7 +221,7 @@ export class LiveEvents {
       if (!this.hears(stream)) return;
       if (!this.hidden) this.retryFailed();
     });
-    stream.onmessage = (event: MessageEvent<string>) => {
+    stream.onmessage = /** Record changed subjects and notify subscribers. */ (event: MessageEvent<string>) => {
       if (!this.hears(stream)) return;
       const changed = new Set<string>(JSON.parse(event.data) as string[]);
       const now = Date.now();
@@ -229,7 +229,7 @@ export class LiveEvents {
       for (const subject of changed) this.frames.set(subject, { at: now, revision });
       this.onChange(changed);
     };
-    stream.onerror = () => {
+    stream.onerror = /** Restore a healthy handover stream or mark this stream dropped. */ () => {
       if (this.handoverOwner && stream === this.stream) {
         if (this.handoverOwner.readyState !== EventSource.CLOSED) {
           stream.close();
