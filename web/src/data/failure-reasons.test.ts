@@ -92,6 +92,13 @@ describe("failure-reasons", () => {
     ).toBeNull();
     expect(
       referenceFailureMeaning(
+        "[grade] NOT SCORED: parser error while reading `the reference solution failed`",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBeNull();
+    expect(
+      referenceFailureMeaning(
         "HARD FAIL: the reference solution failed",
         "verifier",
         "verifier_not_scored",

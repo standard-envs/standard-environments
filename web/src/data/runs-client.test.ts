@@ -133,6 +133,17 @@ describe("runQueryString", () => {
 });
 
 describe("fetchRuns", () => {
+  it("maps a matched failure trial id", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      page([runWire({ failure_trial_id: TRIAL_ID })]),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await fetchRuns({ status: "failed" });
+
+    expect(result?.items[0]?.failureTrialId).toBe(TRIAL_ID);
+  });
+
   it("maps the wire row to camel case", async () => {
     const fetchMock = vi.fn().mockResolvedValue(page([runWire()]));
     vi.stubGlobal("fetch", fetchMock);
@@ -162,6 +173,7 @@ describe("fetchRuns", () => {
       lastError: null,
       failureStage: null,
       failureReason: null,
+      failureTrialId: null,
       failureRetryable: null,
       retryOfJobId: null,
       retryOfTrialId: null,

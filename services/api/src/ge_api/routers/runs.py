@@ -238,7 +238,9 @@ async def list_runs_route(
     failures = {
         item.job_id: item.last_error
         for item in items
-        if item.last_error is not None and len(item.trial_ids) > 1
+        if item.failure_trial_id is None
+        and item.last_error is not None
+        and len(item.trial_ids) > 1
     }
     if failures:
         items = with_failure_trial_ids(items, await failure_trials(session, failures))

@@ -55,7 +55,7 @@ const STEP_PREFIX = /^step .+?:\s+/;
 const EXCEPTION_PREFIX = /^[A-Z][\w.]*(?:Error|Exception):\s+/;
 /** Quoted spans, dropped before the reference phrase is read on that line. */
 const QUOTED_SPAN =
-  /(?<!\w)'[^'\n]*'(?!\w)|"[^"\n]*"|‘[^’\n]*’|“[^”\n]*”/g;
+  /(?<!\w)'[^'\n]*'(?!\w)|"[^"\n]*"|‘[^’\n]*’|“[^”\n]*”|`[^`\n]*`/g;
 
 
 /** The reference-failure meaning when a grading phase reports *message*; null otherwise.

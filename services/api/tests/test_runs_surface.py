@@ -72,7 +72,6 @@ from ge_api.services.runs import (
     config_reasoning_efforts,
 )
 from ge_api.testing import as_user, plan_modes_seen
-from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
