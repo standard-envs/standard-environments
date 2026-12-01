@@ -1742,6 +1742,7 @@ export async function fetchTaskRuns(
   }
   // A corpus run joins by the requested task's id and digest and those of the rows this read returned,
   // so another version with no row here has no corpus runs; they add to the page, which is never trimmed.
+  // Learning the family's other ids from the API would be a second read, which this read does not make.
   const taskIds = new Set([taskId, ...wire.items.map((trial) => trial.task_id)]);
   const digests = new Set([taskDigest, ...wire.items.map((trial) => trial.task_digest)]);
   // Task ids and digests never collide, so one map gives a corpus run its version by either;
