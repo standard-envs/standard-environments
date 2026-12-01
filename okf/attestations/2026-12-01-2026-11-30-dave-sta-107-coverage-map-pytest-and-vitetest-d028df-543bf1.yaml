@@ -1,0 +1,44 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-107-coverage-map"
+  at: "2026-12-01T05:27:18.290006Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-107 deleted services/api/tests/test_docs_foundation.py and test_catalog_search_notices.py; the only edit removed each from its note's sources list. Searched each note for the file names: no prose named them. The rest of each note was not re-read."
+  details: "Dropped a deleted test file from sources."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/sta-107-coverage-map"
+  at: "2026-12-01T05:27:18.290006Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-107 deleted services/api/tests/test_docs_foundation.py and test_catalog_search_notices.py; the only edit removed each from its note's sources list. Searched each note for the file names: no prose named them. The rest of each note was not re-read."
+  details: "Dropped a deleted test file from sources."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-107-coverage-map"
+  at: "2026-12-01T05:27:19.898274Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because test files linked to them changed their imports from cut test modules to the renamed *_support modules (STA-107 five-second cut); no behavior those notes describe changed. Searched each note for the cut file names: none named. The notes were not re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/sta-107-coverage-map"
+  at: "2026-12-01T05:27:19.898274Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because test files linked to them changed their imports from cut test modules to the renamed *_support modules (STA-107 five-second cut); no behavior those notes describe changed. Searched each note for the cut file names: none named. The notes were not re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-107-coverage-map"
+  at: "2026-12-01T05:27:19.898274Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because test files linked to them changed their imports from cut test modules to the renamed *_support modules (STA-107 five-second cut); no behavior those notes describe changed. Searched each note for the cut file names: none named. The notes were not re-read."
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "claude/sta-107-coverage-map"
+  at: "2026-12-01T05:27:19.898274Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because test files linked to them changed their imports from cut test modules to the renamed *_support modules (STA-107 five-second cut); no behavior those notes describe changed. Searched each note for the cut file names: none named. The notes were not re-read."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/sta-107-coverage-map"
+  at: "2026-12-01T05:27:19.898274Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because test files linked to them changed their imports from cut test modules to the renamed *_support modules (STA-107 five-second cut); no behavior those notes describe changed. Searched each note for the cut file names: none named. The notes were not re-read."
