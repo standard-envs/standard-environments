@@ -89,9 +89,8 @@ function SectorRing({ v, axis, defs, lit, size }: { v: View; axis: SectorAxis; d
     board's tasks. */
 export const mixAxes = (v: View) => (v.m.d.sectors?.axes ?? []).filter((a) => a.terms.length > 0);
 
-/** What the benchmark is made of: an axis switch over an All chip and a chip per term of that axis scored on *metric*, then
-    its ring, the picked term's slice lit, beside each run group's *metric* overall or on that term. *scope* is the card's
-    All / Lineup switch. */
+/** What the benchmark is made of: an axis switch over an All chip and a chip per term scored on *metric*, then its ring, the
+    picked term's slice lit, beside each run group's *metric* overall or on that term, in the card's All / Lineup *scope*. */
 export function SectorMix({ v, scope, metric, draw }: { v: View; scope: string; metric: string; draw: (built: Built) => ReactNode }) {
   // The pick is `axis|term`, or none for All; switching axis returns to All.
   const [picked, setPicked] = useState<string>();

@@ -54,8 +54,11 @@ export function TaskBars({ v, metric, draw }: { v: View; metric: string; draw: (
   // The pick stays while listed; a search that lists nothing picks nothing, so no bars stay from a task it hides.
   const task = picked && listed.includes(picked) ? picked : listed[0];
   const build = useCallback((fit: Fit) => taskBars(v, metric, task!, fit), [v, metric, task]);
-  const notice = !v.lineup.length ? "Add a run group to see it task by task." : !order.length ? "No values recorded for this measure."
-    : !task ? "No task matches the search." : null;
+  // The first notice that applies: no run group, then no values for the measure, then a search that lists no task.
+  let notice: string | null = null;
+  if (!v.lineup.length) notice = "Add a run group to see it task by task.";
+  else if (!order.length) notice = "No values recorded for this measure.";
+  else if (!task) notice = "No task matches the search.";
   return <div className="space-y-2">
     <div className="flex flex-wrap items-center gap-2">
       <input type="search" aria-label="Find a task" placeholder="Find a task" value={query} onChange={(e) => setQuery(e.target.value)} className={PICKER} />

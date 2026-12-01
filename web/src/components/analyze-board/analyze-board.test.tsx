@@ -25,7 +25,8 @@ const row = (c: { id: string }) => `row:${c.id}`;
 vi.mock("./echart", () => ({
   /** Charts draw on canvas, which jsdom lacks; the board's own logic is what is tested. */
   EChart: ({ label, built }: { label: string; built: { h: number; opt?: { series?: { data?: unknown[] }[] } } }) =>
-    <div role="img" aria-label={label} data-height={built.h} data-rows={built.opt?.series?.[0]?.data?.length} />,
+    <div role="img" aria-label={label} data-height={built.h} data-rows={built.opt?.series?.[0]?.data?.length}
+      data-values={built.opt?.series?.[0]?.data?.map((d) => (d as { value?: unknown } | null)?.value).join(",")} />,
 }));
 
 beforeEach(() => { localStorage.clear(); HTMLCanvasElement.prototype.getContext = () => null; });
@@ -765,6 +766,26 @@ it("draws the composition card's ring alone when the board stores no sector cell
   mount([]);
   const card = (await screen.findByRole("heading", { name: /^What the benchmark is made of/ })).closest("article")!;
   expect(within(card).getByRole("img", { name: "What the benchmark is made of, by domain" })).toBeTruthy();
+});
+
+it("redraws the composition card's term bars on the measure its Metric chip picks, cost cheapest first", async () => {
+  const [a, b] = stored.configurations.map((c) => c.key);
+  /** A domain sector as the build stores it. */
+  const term = (key: string, tasks: number) => ({ key, label: key.toUpperCase(), tasks, thin: false, task_keys: [] });
+  /** A cell of *measure* on term s1 as the build stores it. */
+  const cell = (config: string, measure: string, mean: number) => ({ config, term: "s1", key: measure, mean, n_tasks: 20, sd: 0.1 });
+  // a scores higher and costs more, so the two measures rank the run groups in opposite orders.
+  const cells = [cell(a, "reward", 0.9), cell(b, "reward", 0.4), cell(a, "cost_usd", 2), cell(b, "cost_usd", 0.5)];
+  const axis = { axis: "domain", primaries: true, unlabelled: 0, overall_order: [a, b], terms: [term("s1", 20), term("s2", 16)], cells, marks: [], ranks: [], balanced: [] };
+  serve({ board: { ...stored, sectors: { gate: { ok: true, tasks: 36, labelled: 36, sectors: 2, min_tasks: 30, min_sectors: 2, thin: 5 }, axes: [axis], cross: [] } } });
+  mount([]);
+  const card = (await screen.findByRole("heading", { name: /^What the benchmark is made of/ })).closest("article")!;
+  fireEvent.click(within(card).getByRole("button", { name: "S1, 20 tasks" }));
+  /** The term bars' values, left to right. */
+  const bars = () => within(card).getByRole("img", { name: "What the benchmark is made of" }).getAttribute("data-values");
+  expect(bars()).toBe("0.9,0.4");
+  fireEvent.click(within(within(card).getByRole("group", { name: "Metric" })).getByRole("button", { name: "Cost" }));
+  expect(bars()).toBe("0.5,2");
 });
 
 /** The Sector section the board drew, for the docs reader's anchor. */
