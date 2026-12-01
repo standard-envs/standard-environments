@@ -477,3 +477,24 @@ it("evicts a previously persisted snapshot when a Building response arrives so r
   expect(screen.queryByText("Rows:1")).not.toBeInTheDocument();
   expect(buildingQuery).toHaveBeenCalledTimes(2);
 });
+
+it("evicts the paired completed snapshot when a dataset progress read answers Building", async () => {
+  const progressKey = ["datasets", "owner", "apex", "leaderboard", "progress", 0, 20, 0, null];
+  const otherKey = ["datasets", "owner", "other", "leaderboard", "snapshot"];
+  fake.entries.set(hashKey(key), { key: hashKey(key), value: { items: ["old"], total: 1, building: false }, epoch: 1, updatedAt: Date.now() });
+  fake.entries.set(hashKey(progressKey), { key: hashKey(progressKey), value: { items: [], total: 0, building: false }, epoch: 1, updatedAt: Date.now() - 31_000 });
+  fake.entries.set(hashKey(otherKey), { key: hashKey(otherKey), value: { items: ["keep"], total: 1, building: false }, epoch: 1, updatedAt: Date.now() });
+  const progressQuery = vi.fn(async () => ({ items: [], total: 0, building: true }));
+  /** Render a dataset progress query whose refresh transitions to Building. */
+  function BuildingProgress() {
+    const result = useBenchmarkQuery({ queryKey: progressKey, queryFn: progressQuery });
+    return <p>{result.data?.building ? "Building" : "Ready"}</p>;
+  }
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><IdentityProvider initialIdentity={{ userId: "owner", role: "contributor", displayName: "Owner", canReview: false }}><BenchmarkCacheProvider><BuildingProgress /></BenchmarkCacheProvider></IdentityProvider></QueryClientProvider>);
+  expect(await screen.findByText("Building")).toBeInTheDocument();
+  await waitFor(() => expect(fake.entries.has(hashKey(key))).toBe(false));
+  expect(fake.entries.has(hashKey(progressKey))).toBe(false);
+  expect(fake.entries.has(hashKey(otherKey))).toBe(true);
+  expect(fake.clear).not.toHaveBeenCalled();
+});

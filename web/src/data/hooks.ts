@@ -616,6 +616,9 @@ function mergeLeaderboardSections(
 ): datasetApi.DatasetLeaderboardPage | null | undefined {
   if (!allCompleted || !completed || completed.building || !progress.data) return completed;
   if (progress.data.building) {
+    // Review finding (concurrent snapshot outraces Building progress) shown invalid: both routes
+    // go through `benchmarkFetch`, where `leaderboardRead` serializes `/leaderboard` and
+    // `/leaderboard/snapshot` on one lock, so the later `dataUpdatedAt` strictly ran after the other.
     if (progress.isError || progress.isPlaceholderData || progress.dataUpdatedAt < completedUpdatedAt) {
       return completed;
     }

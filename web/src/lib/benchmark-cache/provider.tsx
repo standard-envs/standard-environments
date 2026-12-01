@@ -69,6 +69,14 @@ export function accessFailure(error: unknown): boolean {
   return !!error && typeof error === "object" && "status" in error && [401, 403, 404].includes(Number(error.status));
 }
 
+/** Return the paired completed snapshot hash when a dataset progress read answers Building. */
+function pairedSnapshotHash(key: readonly unknown[]): string | undefined {
+  if (key[0] === "datasets" && key[3] === "leaderboard" && key[4] === "progress") {
+    return hashKey([...key.slice(0, 4), "snapshot"]);
+  }
+  return undefined;
+}
+
 /** Persist approved read models and broadcast invalidation after the verified identity is available. */
 export function BenchmarkCacheProvider({ children, shell = false }: { children: ReactNode; shell?: boolean }) {
   const { identity, isDevelopment } = useIdentity();
@@ -257,7 +265,12 @@ export function BenchmarkCacheProvider({ children, shell = false }: { children: 
         const building = typeof query.state.data === "object" && query.state.data !== null && "building" in query.state.data && (query.state.data as { building?: unknown }).building === true;
         if (action.type === "success" && cache && !action.manual && generations.get(query.queryHash) === cache.epoch) {
           if (building) {
-            void cache.delete(query.queryHash, cache.epoch).catch(() => { console.warn("Benchmark browser cache delete failed."); });
+            const targets = [query.queryHash];
+            const paired = pairedSnapshotHash(query.queryKey);
+            if (paired && paired !== query.queryHash) targets.push(paired);
+            for (const target of targets) {
+              void cache.delete(target, cache.epoch).catch(() => { console.warn("Benchmark browser cache delete failed."); });
+            }
           } else {
             void cache.put({ key: query.queryHash, value: query.state.data, updatedAt: query.state.dataUpdatedAt, epoch: cache.epoch }).catch(() => { console.warn("Benchmark browser cache write failed."); });
           }
