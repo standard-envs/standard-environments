@@ -12,3 +12,17 @@
   status: pass
   method: "Read the uptime alert and outage follow-up passages against alerting.tf, web health/api route, API health.py and mocked tests; other passages and live alert delivery were not reverified."
   details: "The existing uptime probe checks Temporal using the shared client; the live outage follow-up remains open."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-104-temporal-alert"
+  at: "2026-12-01T06:32:33.957214Z"
+  kind: reread
+  status: pass
+  method: "Read the uptime and outage passages against the shared-client and in-flight check in health.py, web health/api route, alerting.tf and focused tests; other passages and live delivery were not reverified."
+  details: "Concurrent Temporal probes share one check without retaining the answer; the live outage follow-up remains open."
+- note: "okf/runbooks/temporal-host-outage-2026-10-07.md"
+  by: "codex/sta-104-temporal-alert"
+  at: "2026-12-01T06:32:33.957214Z"
+  kind: reread
+  status: pass
+  method: "Read the uptime and outage passages against the shared-client and in-flight check in health.py, web health/api route, alerting.tf and focused tests; other passages and live delivery were not reverified."
+  details: "Concurrent Temporal probes share one check without retaining the answer; the live outage follow-up remains open."

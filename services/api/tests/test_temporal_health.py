@@ -119,3 +119,40 @@ async def test_two_temporal_probes_reuse_the_shared_connection(monkeypatch) -> N
     assert await health.temporal_health() == {"status": "ok"}
     connect.assert_awaited_once_with(settings, lazy=True)
     assert check.await_count == 3
+
+
+@pytest.mark.asyncio
+async def test_concurrent_probes_share_only_the_inflight_check(monkeypatch) -> None:
+    """Share concurrent work without retaining a completed result."""
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def check_health(**_kwargs):
+        """Hold an RPC open until the test releases it."""
+        started.set()
+        await release.wait()
+        return True
+
+    check = AsyncMock(side_effect=check_health)
+    shared = SimpleNamespace(
+        _client=AsyncMock(
+            return_value=SimpleNamespace(
+                service_client=SimpleNamespace(check_health=check)
+            )
+        )
+    )
+    monkeypatch.setattr(
+        health, "get_settings", lambda: SimpleNamespace(job_temporal=TemporalSettings())
+    )
+    monkeypatch.setattr(health, "dataset_workflow_client", lambda _settings: shared)
+    first = asyncio.create_task(health.temporal_health())
+    second = asyncio.create_task(health.temporal_health())
+    await asyncio.wait_for(started.wait(), timeout=0.2)
+    await asyncio.sleep(0)
+    assert check.await_count == 1
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    release.set()
+    assert await second == {"status": "ok"}
+    assert await health.temporal_health() == {"status": "ok"}
+    assert check.await_count == 2

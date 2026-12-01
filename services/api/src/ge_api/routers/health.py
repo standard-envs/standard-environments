@@ -45,6 +45,7 @@ from ge_api.services.temporal_control import dataset_workflow_client
 from ge_core.config import get_settings
 
 router = APIRouter(tags=["health"])
+_temporal_check: asyncio.Task[bool] | None = None
 
 
 @router.get("/health", response_model=HealthRead)
@@ -85,19 +86,37 @@ async def ready(
     )
 
 
-@router.get("/health/temporal", include_in_schema=False)
-async def temporal_health() -> dict[str, str]:
-    """Report the configured Temporal frontend's health without exposing its details."""
+async def _check_temporal() -> bool:
+    """Check the shared Temporal client once within the existing deadline."""
     try:
         async with asyncio.timeout(3):
             client = await dataset_workflow_client(
                 get_settings().job_temporal
             )._client()
-            healthy = await client.service_client.check_health(
+            return await client.service_client.check_health(
                 timeout=timedelta(seconds=3)
             )
     except Exception:  # noqa: BLE001 -- a failed probe is degraded
-        healthy = False
+        return False
+
+
+def _forget_temporal_check(task: asyncio.Task[bool]) -> None:
+    """Forget a completed probe and observe any otherwise unhandled exception."""
+    global _temporal_check
+    if _temporal_check is task:
+        _temporal_check = None
+    if not task.cancelled():
+        task.exception()
+
+
+@router.get("/health/temporal", include_in_schema=False)
+async def temporal_health() -> dict[str, str]:
+    """Share concurrent checks without retaining a completed health result."""
+    global _temporal_check
+    if _temporal_check is None or _temporal_check.done():
+        _temporal_check = asyncio.create_task(_check_temporal())
+        _temporal_check.add_done_callback(_forget_temporal_check)
+    healthy = await asyncio.shield(_temporal_check)
     return {"status": "ok" if healthy else "degraded"}
 
 
