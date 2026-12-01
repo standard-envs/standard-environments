@@ -2,11 +2,12 @@ import { useEffect, useSyncExternalStore } from "react";
 
 /** One write whose answer stays shown until the replica reflects it. */
 export type PendingWrite<T> = {
-  readonly at: number;
-  /** The written answer applied to the rows currently shown. */
+  /** The answer applied to the rows currently shown. */
   readonly apply: (base: T) => T;
   /** Whether a replica answer already contains this write's commit. */
   readonly matches: (replica: unknown) => boolean;
+  /** The row this write names; a later write for it replaces this one. */
+  readonly subject?: string;
 };
 
 /** Why the override has to end: a write this replica never receives (another deployment, a
@@ -44,9 +45,16 @@ function forget(key: string, write: PendingWrite<unknown>): void {
 
 /** Keep a write's answer shown until the replica matches it or its one shot ends; the one
  * shot starts here, at the write's answer, and is never re-armed. */
-export function addPendingWrite<T>(key: string, write: Omit<PendingWrite<T>, "at">): void {
-  const stored = { ...write, at: Date.now() } as PendingWrite<unknown>;
-  pending.set(key, [...(pending.get(key) ?? []), stored]);
+export function addPendingWrite<T>(key: string, write: PendingWrite<T>): void {
+  const stored = write as PendingWrite<unknown>;
+  const kept = (pending.get(key) ?? []).filter((old) => {
+    if (!write.subject || old.subject !== write.subject) return true;
+    const timer = timers.get(old);
+    if (timer) clearTimeout(timer);
+    timers.delete(old);
+    return false;
+  });
+  pending.set(key, [...kept, stored]);
   timers.set(stored, setTimeout(/** End the write's one shot. */ () => forget(key, stored), PENDING_WRITE_MS));
   emit();
 }

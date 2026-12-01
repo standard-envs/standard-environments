@@ -105,6 +105,7 @@ export function RepoPicker({
     try {
       const source = await addRepoSource(installationId, repository);
       addPendingWrite(repoSourcesWriteKey(identity.userId), {
+        subject: `source:${source.source_id}`,
         apply: /** Add the connected source to the rows shown. */ (base: RepoSource[] | undefined) => [source,
           ...(base ?? []).filter((each) => each.source_id !== source.source_id)],
         matches: /** Whether the replica holds this source. */ (replica) => Array.isArray(replica)

@@ -66,6 +66,7 @@ export function useWriteProfile(userId: string) {
       // The replica's row is the read; the cached answer is the REST fallback. The pending
       // write keeps the saved values visible until the row shows that commit.
       addPendingWrite<Profile | undefined>(profileWriteKey(userId), {
+        subject: "profile",
         apply: /** The saved profile, whatever rows are shown. */ () => profile,
         matches: /** Whether the replica row shows this save. */ (replica) => {
           if (!replica || typeof replica !== "object") return false;

@@ -97,6 +97,7 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
     mutationFn: () => removeRepoSource(source.source_id),
     onSuccess: () => {
       addPendingWrite(repoSourcesWriteKey(identity.userId), {
+        subject: `source:${source.source_id}`,
         apply: /** Drop the removed source from the rows shown. */ (base: RepoSource[] | undefined) => (base ?? []).filter((each) => each.source_id !== source.source_id),
         matches: /** Whether the replica no longer lists the source. */ (replica) => Array.isArray(replica)
           && replica.every((row) => (row as {sourceId?: string}).sourceId !== source.source_id),
@@ -262,9 +263,10 @@ export function Repositories() {
         if (result.status !== "fulfilled") continue;
         const source = result.value;
         addPendingWrite(repoSourcesWriteKey(userId), {
+          subject: `source:${source.source_id}`,
           apply: /** Add the connected source to the rows shown. */ (base: RepoSource[] | undefined) => [source,
             ...(base ?? []).filter((each) => each.source_id !== source.source_id)],
-          matches: /** Whether the replica no longer lists the source. */ (replica) => Array.isArray(replica)
+          matches: /** Whether the replica holds this source. */ (replica) => Array.isArray(replica)
             && replica.some((row) => (row as {sourceId?: string}).sourceId === source.source_id),
         });
       }

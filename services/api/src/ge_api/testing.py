@@ -753,6 +753,16 @@ async def seed_dev_users(session: AsyncSession) -> None:
         ]
     )
     await session.flush()
+    from ge_api.services.account_profile import write_account_profile
+
+    for user_id in (
+        "dev-contributor",
+        "dev-reviewer",
+        "dev-lab",
+        "dev-dev",
+        "dev-admin",
+    ):
+        await write_account_profile(session, user_id, create=True)
     session.add(
         UserCapability(user_id="dev-reviewer", capability=Capability.CAN_REVIEW)
     )

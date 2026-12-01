@@ -20,3 +20,11 @@ it("drops a write once the replica matches it", /** A matching replica ends the 
   expect(result.current).toHaveLength(0);
   expect(pendingWrites("probe")).toHaveLength(0);
 });
+
+it("replaces an earlier write for the same row", /** A revoke supersedes the create it follows. */ () => {
+  addPendingWrite("probe", { subject: "row", apply: (value: number) => value + 1, matches: () => false });
+  addPendingWrite("probe", { subject: "row", apply: (value: number) => value * 10, matches: () => false });
+  const writes = pendingWrites<number>("probe");
+  expect(writes).toHaveLength(1);
+  expect(applyPending(1, writes)).toBe(10);
+});

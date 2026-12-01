@@ -70,10 +70,10 @@ export function useCreateApiKey(userId: string, current?: readonly ApiKey[]) {
     // secret reaches the page even while it hangs, and a failed one still lists the key.
     onSuccess: /** Keep the new key until its commit reaches the replica. */ (created) => {
       /** The new key first, with the rows shown once and this key only once. */
-      /** The new key first, with the rows shown once and this key only once. */
       const apply = (base: ApiKey[] | undefined) => [created.apiKey,
         ...(base ?? current ?? []).filter((key) => key.prefix !== created.apiKey.prefix)];
       addPendingWrite<ApiKey[] | undefined>(apiKeysWriteKey(userId), {
+        subject: `key:${created.apiKey.prefix}`,
         apply,
         matches: /** Whether the replica holds this key. */ (replica) => Array.isArray(replica)
           && replica.some((row) => (row as ZeroApiKey).prefix === created.apiKey.prefix),
@@ -92,11 +92,11 @@ export function useRevokeApiKey(userId: string, current?: readonly ApiKey[]) {
     // The row leaves the cache at once; the refresh is not awaited, as for create.
     onSuccess: /** Keep the key hidden until its revoke reaches the replica. */ (_done, prefix) => {
       /** The revoked key gone from the rows shown. */
-      /** The revoked key gone from the rows shown. */
       const apply = (base: ApiKey[] | undefined) => (base ?? current ?? []).filter((key) => key.prefix !== prefix);
       addPendingWrite<ApiKey[] | undefined>(apiKeysWriteKey(userId), {
+        subject: `key:${prefix}`,
         apply,
-        matches: /** Whether the replica holds this key. */ (replica) => Array.isArray(replica) && replica.every(
+        matches: /** Whether the key is absent or revoked in the replica. */ (replica) => Array.isArray(replica) && replica.every(
           (row) => (row as ZeroApiKey).prefix !== prefix || (row as ZeroApiKey).revokedAt !== null,
         ),
       });
@@ -137,6 +137,7 @@ export function useSaveRecordGatewayCalls(userId: string) {
     // A read still running may predate the save; cancelled, it cannot land over it.
     onSuccess: /** Keep the saved switch until its commit reaches the replica. */ async (record) => {
       addPendingWrite<boolean | undefined>(recordWriteKey(userId), {
+        subject: "record",
         apply: /** The saved switch, whatever row is shown. */ () => record,
         matches: /** Whether the profile row shows this switch. */ (replica) => !!replica && typeof replica === "object"
           && (replica as ZeroViewerProfile).recordGatewayCalls === record,

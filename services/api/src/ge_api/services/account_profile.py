@@ -40,6 +40,33 @@ def account_profile_columns(
     }
 
 
+def account_profile_values(
+    *,
+    first_name: str | None | object = _UNSET,
+    last_name: str | None | object = _UNSET,
+    github_username: str | None | object = _UNSET,
+    linkedin_url: str | None | object = _UNSET,
+    website_url: str | None | object = _UNSET,
+) -> dict[str, object]:
+    """Only the named profile columns, with the API rule when its inputs are named."""
+    values = {
+        key: value
+        for key, value in {
+            "first_name": first_name,
+            "last_name": last_name,
+            "github_username": github_username,
+            "linkedin_url": linkedin_url,
+            "website_url": website_url,
+        }.items()
+        if value is not _UNSET
+    }
+    if "first_name" in values or "last_name" in values or "linkedin_url" in values:
+        values["profile_complete"] = profile_complete(
+            _named(first_name), _named(last_name), _named(linkedin_url)
+        )
+    return values
+
+
 def _named(value: str | None | object) -> str | None:
     """A named profile value, or None when the column is unnamed."""
     return None if value is _UNSET else cast(str | None, value)
@@ -69,17 +96,13 @@ async def write_account_profile(
             .on_conflict_do_nothing(index_elements=[AccountProfileRow.user_id])
         )
         return
-    named = (first_name, last_name, github_username, linkedin_url, website_url)
-    values: dict[str, object] = {}
-    if any(value is not _UNSET for value in named):
-        columns = account_profile_columns(
-            _named(first_name),
-            _named(last_name),
-            _named(github_username),
-            _named(linkedin_url),
-            _named(website_url),
-        )
-        values.update(columns)
+    values = account_profile_values(
+        first_name=first_name,
+        last_name=last_name,
+        github_username=github_username,
+        linkedin_url=linkedin_url,
+        website_url=website_url,
+    )
     if record_gateway_calls is not _UNSET:
         values["record_gateway_calls"] = record_gateway_calls
     if not values:
