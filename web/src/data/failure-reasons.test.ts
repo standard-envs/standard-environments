@@ -109,6 +109,13 @@ it("names a reference failure only when a grading phase's line does", () => {
     ).toBeNull();
     expect(
       referenceFailureMeaning(
+        "[grade] HARD FAIL: the reference solution failed. However, the agent's solution passes.",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBe(REFERENCE_FAILURE_MEANING);
+    expect(
+      referenceFailureMeaning(
         "[grade] HARD FAIL: the reference solution failed previously, but it passes now",
         "verifier",
         "verifier_not_scored",

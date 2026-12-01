@@ -974,7 +974,8 @@ async def calculate_runs(
                     )
         read = run_public_read(row).model_dump(mode="json")
         matched = failure_matches.get(row.job.job_id)
-        read["failure_trial_id"] = str(matched) if matched is not None else None
+        if matched is not None:
+            read["failure_trial_id"] = str(matched)
         # Review finding (outcomes in `row` grow every Runs page sync) shown invalid: a
         # production run held at most 5 trials on 2026-11-30 (p99 3), so a row grows by
         # about a kilobyte at most; the zero-display-sync note records the count.

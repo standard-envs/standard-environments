@@ -88,6 +88,72 @@ it("does not fall back to a step log after a server error", async () => {
   expect(trialStream.fetchTrialFiles).not.toHaveBeenCalled();
 });
 
+/** The traversal stops after two stdout logs, before later task-controlled steps. */
+it("stops listing steps after the second verifier log", async () => {
+  const requested: string[] = [];
+  const steps = ["one", "two", "three", "four", "five"];
+  vi.mocked(client.fetchApiTrial).mockResolvedValue({
+    trial_name: TRIAL_FOLDER,
+  } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
+  vi.mocked(trialStream.fetchTrialFileDownload).mockRejectedValue(
+    new Error("Download failed with HTTP 404"),
+  );
+  vi.mocked(trialStream.fetchTrialFiles).mockImplementation(
+    /** Record every listing and give the first two steps a stdout file. */
+    async (_trialId, directory) => {
+      requested.push(directory);
+      if (directory === `${TRIAL_FOLDER}/steps`) {
+        return {
+          files: [],
+          truncated: false,
+          directories: steps.map((step) => `${TRIAL_FOLDER}/steps/${step}`),
+        };
+      }
+      if (directory.endsWith("/verifier")) {
+        const hasStdout = /\/(one|two)\/verifier$/.test(directory);
+        return {
+          files: hasStdout
+            ? [
+                {
+                  path: `${directory}/test-stdout.txt`,
+                  mediaType: "text/plain",
+                  sizeBytes: 12,
+                  modifiedAt: null,
+                  previewable: true,
+                  downloadable: true,
+                },
+              ]
+            : [],
+          truncated: false,
+          directories: [],
+        };
+      }
+      return {
+        files: [],
+        truncated: false,
+        directories: [`${directory}/verifier`],
+      };
+    },
+  );
+  render(
+    <FailureTrace
+      stage="grader"
+      reason="verifier_not_scored"
+      message="the verifier refused"
+      trialId={TRIAL}
+      devUserId="dev-contributor"
+      canReadRunFolder
+    />,
+  );
+
+  await userEvent.click(
+    screen.getByRole("button", { name: "Download verifier log" }),
+  );
+
+  expect(await screen.findByText("Download failed")).toBeVisible();
+  expect(requested.some((directory) => directory.endsWith("/five"))).toBe(false);
+});
+
 /** Two step logs cannot be attributed to one failure; the download fails instead. */
 it("refuses to pick between two step verifier logs", async () => {
   vi.mocked(client.fetchApiTrial).mockResolvedValue({

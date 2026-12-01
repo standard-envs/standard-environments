@@ -83,20 +83,36 @@ export function FailureTrace({
                   `${trial.trial_name}/steps`,
                 );
                 const withStdout: string[] = [];
-                for (const step of steps.directories) {
-                  const stepListing = await fetchTrialFiles(trialId, step);
-                  for (const dir of stepListing.directories) {
-                    if (!dir.endsWith("/verifier")) continue;
-                    const verifier = await fetchTrialFiles(trialId, dir);
-                    /** A verifier directory is a candidate only with the stdout file. */
-                    const hasStdout = verifier.files.some((file) =>
-                      file.path.endsWith("/test-stdout.txt"),
-                    );
-                    if (hasStdout) {
-                      withStdout.push(dir);
-                      if (withStdout.length > 1) throw error;
-                    }
-                  }
+                // Batches of four bound both request fan-out and latency; stop
+                // after two stdout logs, since neither can be attributed alone.
+                for (let start = 0; start < steps.directories.length; start += 4) {
+                  const stepListings = await Promise.all(
+                    steps.directories
+                      .slice(start, start + 4)
+                      .map(async (step) => ({
+                        listing: await fetchTrialFiles(trialId, step),
+                      })),
+                  );
+                  const verifierDirs = stepListings.flatMap(({ listing }) =>
+                    listing.directories.filter((dir) => dir.endsWith("/verifier")),
+                  );
+                  const verifierListings = await Promise.all(
+                    verifierDirs.map(async (dir) => ({
+                      dir,
+                      listing: await fetchTrialFiles(trialId, dir),
+                    })),
+                  );
+                  withStdout.push(
+                    ...verifierListings
+                      .filter(({ listing }) =>
+                        /** A verifier directory is a candidate only with stdout. */
+                        listing.files.some((file) =>
+                          file.path.endsWith("/test-stdout.txt"),
+                        ),
+                      )
+                      .map(({ dir }) => dir),
+                  );
+                  if (withStdout.length > 1) throw error;
                 }
                 if (withStdout.length !== 1) throw error;
                 return fetchTrialFileDownload(
