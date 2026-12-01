@@ -174,6 +174,7 @@ from ge_core.runner_images import (
 from ge_core.runner_publications import RunnerPublicationConfigurationError
 from ge_core.task_resources import compose_demand
 from ge_core.task_tree import ManifestPath
+from ge_core.thread_work import joined
 
 logger = logging.getLogger(__name__)
 
@@ -2523,11 +2524,25 @@ class GcpBatchRunner:
                 typed.model_dump_json(),
                 preparing=record.runner_preparation_held_at is not None,
             )
-        except Exception:
+        except (Exception, asyncio.CancelledError):
             # On a hop the record can still name the old job. Terminal cleanup
             # releases recorded holds, so release the new, unrecorded one here.
             if hold is not None and hold.name != record.reservation:
-                await self._release_reservation(hold.name, zone=hold.zone)
+                release = asyncio.create_task(
+                    self._release_reservation(hold.name, zone=hold.zone)
+                )
+                with contextlib.suppress(Exception, asyncio.CancelledError):
+                    await joined(release)
+                if release.cancelled():
+                    logger.warning(
+                        "replacement reservation %s release cancelled", hold.name
+                    )
+                elif (error := release.exception()) is not None:
+                    logger.warning(
+                        "replacement reservation %s release failed",
+                        hold.name,
+                        exc_info=error,
+                    )
             raise
         # Durable intent before the external create: a crash in between must
         # adopt this exact job on the next poll, never create a twin elsewhere.

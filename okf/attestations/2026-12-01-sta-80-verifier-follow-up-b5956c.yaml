@@ -103,3 +103,17 @@
   status: pass
   method: "Read the retained launch and Compose admission passages against _approve_job_verifier, strict_tree_digest and the canonical encoder. Verified encoding on the existing worker thread in the restored-archive cases. The other sections were not reread."
   details: "The bounded build, canonical sort, serialization and hash now run in one shielded thread. The restore digest and approval semantics are unchanged."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T20:15:26.950653Z"
+  kind: reread
+  status: pass
+  method: "Read the bounded gate and per-slot passages against bounded_suite.py BUDGETS, CHUNK_FILES and the slot runner. Compared the sole comment wrap with base 914a08590. The rest of the note was not reread."
+  details: "Wrapping the historical 1159 MB measurement leaves the documented 1.5 GB, one-core lane budget and chunking intact."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T20:15:28.481988Z"
+  kind: reread
+  status: pass
+  method: "Read the replacement release and reconciliation passages against _create, the joined helper and reconcile, then ran the mocked provider-timeout and repeated-cancellation cases. The rest of the note was not reread."
+  details: "A pre-intent replacement release drains before task cancellation propagates. A failed delete is logged and the original refusal or cancellation propagates; existing reconcile reclaims the hold once its known owner is inactive."

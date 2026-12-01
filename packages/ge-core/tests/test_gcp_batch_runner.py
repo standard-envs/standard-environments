@@ -7544,6 +7544,21 @@ async def test_a_hop_waiting_on_its_runner_image_joins_the_held_sweep(tmp_path):
     assert handle.placement_held is False
 
 
+async def _cancelled_placement_for_hop(tmp_path):
+    """Leave a cancelled job ready to reserve a replacement in the next region."""
+    h = _two_regions(tmp_path, ALL_TWO_REGION_ZONES)
+    observer = RecordingObserver()
+    handle = await h.launch(h.spec(), observer=observer)
+    first = _typed(handle).agent
+    assert first.job_name is not None and first.reservation is not None
+    h.batch.set_state(first.job_name, SCHEDULED, at=h.now)
+    observer.current_answer = 1
+    handle = await h.runner.status(handle, observer=observer)
+    assert first.job_name in h.batch.cancelled
+    h.batch.set_state(first.job_name, CANCELLED)
+    return h, observer, handle
+
+
 @pytest.mark.parametrize(
     "cancel_during_admission", [False, True], ids=["refused", "cancelled"]
 )
@@ -7556,17 +7571,9 @@ async def test_a_stopped_replacement_releases_its_reservation(
         runner_launch_preparation,
     )
 
-    h = _two_regions(tmp_path, ALL_TWO_REGION_ZONES)
+    h, observer, handle = await _cancelled_placement_for_hop(tmp_path)
     reservations = h.reservations
-    observer = RecordingObserver()
-    handle = await h.launch(h.spec(), observer=observer)
     first = _typed(handle).agent
-    assert first.job_name is not None and first.reservation is not None
-    h.batch.set_state(first.job_name, SCHEDULED, at=h.now)
-    observer.current_answer = 1
-    handle = await h.runner.status(handle, observer=observer)
-    assert first.job_name in h.batch.cancelled
-    h.batch.set_state(first.job_name, CANCELLED)
     admission_entered = asyncio.Event()
     cancellation_committed = asyncio.Event()
 
@@ -7614,6 +7621,92 @@ async def test_a_stopped_replacement_releases_its_reservation(
     ).status is RunStatus.CANCELLED
     assert len(h.batch.requests) == 1
     assert reservations.held == {}
+
+
+async def test_replacement_release_timeout_preserves_the_refusal(tmp_path, caplog):
+    """An unconfirmed release leaves the original refusal for terminal cleanup."""
+    from ge_core.runner_images import (
+        RunnerPreparationFailed,
+        runner_launch_preparation,
+    )
+
+    h, observer, handle = await _cancelled_placement_for_hop(tmp_path)
+    reservations = h.reservations
+
+    async def prepare():
+        """The runner image and VM slot are ready."""
+
+    async def refuse():
+        """Refuse after reserve and fail only the replacement hold's release."""
+        assert list(reservations.held.values()) == [("us-central1-a", "e2-standard-4")]
+        reservations.release_errors.append(TimeoutError("replacement delete timed out"))
+        raise RunnerPreparationFailed("refused replacement inputs")
+
+    with (
+        runner_launch_preparation(prepare, admit=refuse),
+        pytest.raises(RunnerPreparationFailed, match="refused replacement inputs"),
+    ):
+        await h.runner.status(handle, observer=observer)
+
+    assert "replacement delete timed out" in caplog.text
+    [pending] = reservations.held
+    cancelled = await h.runner.cancel(handle, observer=observer)
+    assert cancelled.status is RunStatus.CANCELLED
+    report = await h.runner.reconcile([], [handle.job_id])
+    assert report.released_reservations == [pending]
+    assert reservations.held == {} and len(h.batch.requests) == 1
+
+
+async def test_cancelled_replacement_poll_joins_the_hold_release(tmp_path, monkeypatch):
+    """Cancellation waits for the unrecorded hold release even when repeated."""
+    from ge_core.runner_images import runner_launch_preparation
+
+    h, observer, handle = await _cancelled_placement_for_hop(tmp_path)
+    reservations = h.reservations
+    original_release = reservations.release
+    first = _typed(handle).agent
+    admitting = asyncio.Event()
+    releasing = asyncio.Event()
+    allow_release = asyncio.Event()
+
+    async def prepare():
+        """The runner image and VM slot are ready."""
+
+    async def admit():
+        """Hold admission open with a real replacement reservation in hand."""
+        assert list(reservations.held.values()) == [("us-central1-a", "e2-standard-4")]
+        admitting.set()
+        await asyncio.Future()
+
+    async def release(name, *, zone):
+        """Delay the new hold's deletion until the test repeats cancellation."""
+        if name != first.reservation:
+            releasing.set()
+            await allow_release.wait()
+        await original_release(name, zone=zone)
+
+    monkeypatch.setattr(reservations, "release", release)
+    with runner_launch_preparation(prepare, admit=admit):
+        poll = asyncio.create_task(h.runner.status(handle, observer=observer))
+        await admitting.wait()
+        poll.cancel("poll stopped")
+        release_started = asyncio.create_task(releasing.wait())
+        try:
+            await asyncio.wait(
+                (poll, release_started), return_when=asyncio.FIRST_COMPLETED
+            )
+            assert releasing.is_set()
+            poll.cancel("poll stopped again")
+            await asyncio.sleep(0)
+            assert not poll.done()
+        finally:
+            allow_release.set()
+            release_started.cancel()
+            await asyncio.gather(release_started, return_exceptions=True)
+            with pytest.raises(asyncio.CancelledError, match="^poll stopped$"):
+                await poll
+
+    assert reservations.held == {} and len(h.batch.requests) == 1
 
 
 async def test_preparation_cannot_revive_an_expired_placement_budget(tmp_path):
