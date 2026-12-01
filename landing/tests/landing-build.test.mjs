@@ -47,6 +47,13 @@ test("the Worker fills every slot in the built page and shows the strip", () => 
   assert.match(filled, /fork tasks from <span data-count="benchmarks">271<\/span> open benchmarks/);
 });
 
+test("the built page ships an empty as-of line, which the Worker fills with the stored date", () => {
+  const html = readBuilt(site.out, "index.html");
+  assert.match(html, /<p[^>]*\bdata-as-of\b[^>]*><\/p>/, "the as-of line is missing or not empty");
+  const filled = fillCounts(html, { benchmarks: 271, tasks: 140046, harnesses: 57, asOf: "As of Nov 28, 2026" });
+  assert.match(filled, /<p[^>]*\bdata-as-of\b[^>]*>As of Nov 28, 2026<\/p>/);
+});
+
 test("the early-access form stays folded behind its heading until asked for", () => {
   const html = readBuilt(site.out, "index.html");
   assert.match(html, /<details[^>]*data-access-fold[^>]*>\s*<summary[^>]*>\s*<h2 id="access-title">Get early access\.<\/h2>[\s\S]*?<\/summary>[\s\S]*?data-contact-form/, "the heading does not open the form");

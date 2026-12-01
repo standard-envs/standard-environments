@@ -9,6 +9,7 @@ import worker from "../worker/index.ts";
 const SITE = "https://standardenvs.com";
 const PAGE = '<div class="counts" data-counts hidden><div><strong data-count="benchmarks"></strong></div>'
   + '<div><strong data-count="tasks"></strong></div><div><strong data-count="harnesses"></strong></div></div>'
+  + '<p data-as-of></p>'
   + '<p>fork tasks from <span data-count="benchmarks"></span> open benchmarks</p>';
 /** The `site-counts` value as the API writes it (`SiteCountsOut`). */
 const ROW = { benchmarks: 271, tasks: 140046, harnesses: 57, updated_at: "2026-11-02T14:00:00Z" };
@@ -70,6 +71,27 @@ test("the page is served with the stored counts in every slot and the strip show
   assert.equal(res.headers.get("cache-control"), "no-store");
   assert.equal(res.headers.get("etag"), null, "a kept ETag would let the browser keep old numbers");
 });
+
+test("the as-of slot shows the UTC day the stored counts last moved, from the API's own timestamp format", async () => {
+  const stored = kvWith({ ...ROW, updated_at: "2026-11-28T17:56:56.621720Z" });
+  const res = await landingPage(new Request(`${SITE}/`), envWith(stored).env);
+  assert.match(await res.text(), /<p data-as-of>As of Nov 28, 2026<\/p>/);
+});
+
+for (const [name, updated_at] of [
+  ["is missing", undefined],
+  ["is empty", ""],
+  ["is not a date", "last tuesday"],
+  ["is not text", 1764352616],
+]) {
+  test(`the counts still show and the as-of slot stays empty when the stored date ${name}`, async () => {
+    const res = await landingPage(new Request(`${SITE}/`), envWith(kvWith({ ...ROW, updated_at })).env);
+    const html = await res.text();
+    assert.match(html, /data-count="tasks">140,046</);
+    assert.doesNotMatch(html, /hidden/);
+    assert.match(html, /<p data-as-of><\/p>/);
+  });
+}
 
 test("the asset is asked for without the browser's conditional headers", async () => {
   const { env, requests } = envWith();

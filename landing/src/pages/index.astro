@@ -24,6 +24,8 @@ const counts = [
 const devCounts: Record<string, string> = import.meta.env.DEV
   ? { benchmarks: "306", tasks: "183,375", harnesses: "72" }
   : {};
+/** The as-of line shown only during local astro dev; builds ship it empty for the Worker to fill. */
+const devAsOf = import.meta.env.DEV ? "As of Nov 28, 2026" : "";
 ---
 <Base
   title={`${SITE_NAME} · Evaluate and refine agentic workflows`}
@@ -50,6 +52,7 @@ const devCounts: Record<string, string> = import.meta.env.DEV
         <div role="listitem"><strong data-count={key}>{devCounts[key] ?? ""}</strong><span>{label}</span></div>
       ))}
     </div>
+    <p class="countsAsOf" data-as-of>{devAsOf}</p>
 
     <section id="problem" class="block" aria-labelledby="problem-title">
       <p class="eyebrow">The problem</p>
