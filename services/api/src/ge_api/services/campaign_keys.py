@@ -8,34 +8,31 @@ from ge_api.services.task_keys import SIGNED_IN_KEY
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 
-#: Each table whose write changes a campaign's key: the campaigns a row `r` names, and
-#: the columns an update must change before it names any campaign.
-SOURCES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+#: What a queued id is: a campaign to rewrite, or a row a campaign's rule reads.
+CAMPAIGN, SOURCE = "campaign_keys", "campaign_sources"
+#: Each table whose write changes a campaign's key: what the id it queues is, the id a
+#: row `r` queues, and the columns an update must change before it queues one.
+SOURCES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
     # Review finding shown invalid (2026-11-30): a counter write does not pay for its
     # transition tables. 3,000 single-row writes, three passes on local Postgres: 0.13,
     # 0.19, 0.33 ms a statement with the update trigger, 0.15, 0.21, 0.29 ms without.
     (
+        CAMPAIGN,
         "campaigns",
         "SELECT r.campaign_id",
         ("campaign_id", "status", "dataset_id", "custom_benchmark_id"),
     ),
+    (SOURCE, "tasks", "SELECT r.task_id", ("task_id", "digest", "visibility", "state")),
     (
-        "tasks",
-        "SELECT c.campaign_id FROM canonical_dataset_tasks m\n"
-        "                JOIN campaigns c ON c.dataset_id = m.dataset_id\n"
-        "                WHERE m.task_id = r.task_id",
-        ("task_id", "digest", "visibility", "state"),
-    ),
-    (
+        SOURCE,
         "canonical_dataset_tasks",
-        "SELECT c.campaign_id FROM campaigns c\n"
-        "                WHERE c.dataset_id = r.dataset_id",
+        "SELECT r.dataset_id",
         ("dataset_id", "task_id", "task_digest"),
     ),
     (
+        SOURCE,
         "custom_benchmarks",
-        "SELECT c.campaign_id FROM campaigns c\n"
-        "                WHERE c.custom_benchmark_id = r.benchmark_id",
+        "SELECT r.benchmark_id",
         ("benchmark_id", "visibility", "archived_at", "deletion_started_at"),
     ),
 )
@@ -69,30 +66,54 @@ LANGUAGE sql STABLE AS $$
 $$"""
 
 
-#: Names the campaigns this transaction rewrites at its commit, once each. It takes no
-#: lock, so a write to the rule waits on no other writer of it.
-_REFRESH = """CREATE FUNCTION refresh_campaign_keys(targets uuid[]) RETURNS void
+def _queue_sql(kind: str) -> str:
+    """The function a table's triggers call: it queues the ids for this transaction's
+    commit, once each, and takes no lock, so a write to the rule waits on no other."""
+    return f"""CREATE FUNCTION refresh_{kind}(targets uuid[]) RETURNS void
 LANGUAGE sql AS $$
-    INSERT INTO campaign_key_pending (txid, campaign_id)
-        SELECT DISTINCT txid_current(), named.id FROM unnest(targets) AS named(id)
+    INSERT INTO campaign_key_pending (txid, source, id)
+        SELECT DISTINCT txid_current(), {str(kind == SOURCE).lower()}, named.id
+            FROM unnest(targets) AS named(id)
         ON CONFLICT DO NOTHING
 $$"""
 
-#: At commit, rewrites every campaign the transaction named, under each one's advisory
-#: lock in id order: its last locks, so it asks for no row lock while it holds one.
+
+#: At commit: locks the datasets and benchmarks the queued ids reach, so a campaign
+#: stored since is committed or waits here, then finds, locks and rewrites each one.
 _SETTLE = """CREATE FUNCTION settle_campaign_keys() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
+    named uuid[];
+    moved uuid[];
     targets uuid[];
 BEGIN
-    WITH taken AS (
-        DELETE FROM campaign_key_pending WHERE txid = NEW.txid RETURNING campaign_id)
-    SELECT array_agg(campaign_id) INTO targets FROM taken;
-    IF targets IS NULL THEN
+    IF NOT EXISTS (SELECT 1 FROM campaign_key_pending p
+            WHERE p.txid = NEW.txid AND p.source = NEW.source AND p.id = NEW.id) THEN
         RETURN NULL;
     END IF;
+    WITH taken AS (
+        DELETE FROM campaign_key_pending WHERE txid = NEW.txid RETURNING id, source)
+    SELECT array_agg(id) FILTER (WHERE NOT source), array_agg(id) FILTER (WHERE source)
+        INTO named, moved FROM taken;
+    SELECT array_agg(reached.id) INTO moved FROM (
+        SELECT p.dataset_id AS id FROM canonical_dataset_publications p
+            WHERE p.dataset_id = ANY(moved)
+        UNION SELECT m.dataset_id FROM canonical_dataset_tasks m
+            WHERE m.task_id = ANY(moved)
+        UNION SELECT b.benchmark_id FROM custom_benchmarks b
+            WHERE b.benchmark_id = ANY(moved)) reached;
     PERFORM pg_advisory_xact_lock(hashtextextended('campaign_keys:' || held.id, 0))
-        FROM (SELECT id FROM unnest(targets) AS named(id) ORDER BY id) held;
+        FROM (SELECT unnest(moved) AS id
+            UNION SELECT COALESCE(c.dataset_id, c.custom_benchmark_id) FROM campaigns c
+                WHERE c.campaign_id = ANY(named)
+            ORDER BY id) held;
+    SELECT array_agg(reached.id ORDER BY reached.id) INTO targets FROM (
+        SELECT unnest(named) AS id
+        UNION SELECT c.campaign_id FROM campaigns c
+            WHERE c.dataset_id = ANY(moved) OR c.custom_benchmark_id = ANY(moved)
+        ) reached;
+    PERFORM pg_advisory_xact_lock(hashtextextended('campaign_keys:' || held.id, 0))
+        FROM unnest(targets) AS held(id);
     DELETE FROM campaign_keys k WHERE k.campaign_id = ANY(targets) AND NOT EXISTS (
         SELECT 1 FROM campaign_key_rows(targets) w
         WHERE w.campaign_id = k.campaign_id AND w.key = k.key);
@@ -104,7 +125,7 @@ END;
 $$"""
 
 #: Deferred, so it fires once the transaction's own statements are done; its first row
-#: settles every campaign the transaction named and the rest find none left.
+#: settles every id the transaction queued and the rest find none left.
 _SETTLE_TRIGGER = """CREATE CONSTRAINT TRIGGER campaign_keys_settle
     AFTER INSERT ON campaign_key_pending DEFERRABLE INITIALLY DEFERRED
     FOR EACH ROW EXECUTE FUNCTION settle_campaign_keys()"""
@@ -115,14 +136,13 @@ def campaign_key_sql() -> tuple[str, ...]:
     trigger, then each source table's refresh function and triggers."""
     return (
         _rows_sql(),
-        _REFRESH,
+        _queue_sql(CAMPAIGN),
+        _queue_sql(SOURCE),
         _SETTLE,
         _SETTLE_TRIGGER,
         *(
             statement
-            for table, named, columns in SOURCES
-            for statement in trigger_sql(
-                "campaign_keys", "campaign_id", table, named, columns
-            )
+            for kind, table, named, columns in SOURCES
+            for statement in trigger_sql(kind, "id", table, named, columns)
         ),
     )

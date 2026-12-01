@@ -54,3 +54,10 @@
   status: pass
   method: "Read the sentence added to the Zero pilot replica privilege paragraph, and the clause naming the kinds left on the endpoint, against services/zero/src/kinds.ts (analysis, analysis_evidence, improvement_issue), the three campaigns queries in services/zero/src/queries.ts and settle_campaign_keys in services/api/src/ge_api/services/campaign_keys.py. The rest of the note was not re-read."
   details: "The paragraph now says campaign boards follow the stored list (campaign_keys, rewritten by database triggers as the writer's transaction commits), so an unpublish, archive, delete or a member going private reaches the replica with its commit, and names analysis files and improvement issues as the kinds Zero still asks the endpoint about."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-75a-campaigns-read-a-stored-key"
+  at: "2026-12-01T00:27:48.608923Z"
+  kind: reread
+  status: pass
+  method: "Read the Campaign boards paragraph against services/api/src/ge_api/services/campaign_keys.py (SOURCES, refresh_campaign_keys, refresh_campaign_sources, settle_campaign_keys, the campaign_keys_settle constraint trigger), CampaignKeyPending in db/tables/campaigns.py, migration 20261130_campaign_keys.py and the SET CONSTRAINTS ALL IMMEDIATE call in services/api/src/ge_api/services/harbor_dataset_publish.py; ran tests/test_campaign_keys.py (19 tests, seven on three connections) and removed each advisory lock in turn to see its test fail. The rest of the note was not re-read."
+  details: "Campaign boards now says the triggers queue the changed row's id in campaign_key_pending (txid, source, id), a campaign's own or that of a task, dataset or benchmark its rule reads; that the commit-time rewrite locks each dataset and benchmark those ids reach before it finds their campaigns, then locks each campaign; why campaigns are found at commit; that a transaction setting constraints immediate holds its dataset's lock until it commits; and the one order not held, a publication linking an already stored task to a new dataset."

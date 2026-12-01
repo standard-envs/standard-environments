@@ -179,15 +179,17 @@ class CampaignKey(Base):
 
 
 class CampaignKeyPending(Base):
-    """One campaign a transaction named for a key rewrite at its commit, which deletes
-    the row: none is stored once a transaction ends."""
+    """One id a transaction queued for the key rewrite at its commit, which deletes the
+    row: none is stored once a transaction ends."""
 
     __tablename__ = "campaign_key_pending"
 
     txid: Mapped[int] = mapped_column(
         sa.BigInteger, primary_key=True, autoincrement=False
     )
-    campaign_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    #: False for a campaign; true for a task, dataset or benchmark its rule reads.
+    source: Mapped[bool] = mapped_column(sa.Boolean, primary_key=True)
+    id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
 
 
 class CampaignFollowAsk(Base):

@@ -71,6 +71,12 @@ test('analyze_board_keys replicates the two columns a board is read through', /*
   assert.deepEqual(committed.tables.find(/** The board keys table. */ (entry: {table: string}) => entry.table === 'analyze_board_keys')?.columns, ['board_id', 'key']);
 });
 
+test('campaign_keys replicates the two columns a campaign is read through, and its pending rows stay out', /** Pin the campaign key allowlist. */ () => {
+  const columns = /** One table's published columns. */ (name: string) => committed.tables.find(/** The table of that name. */ (entry: {table: string}) => entry.table === name)?.columns;
+  assert.deepEqual(columns('campaign_keys'), ['campaign_id', 'key']);
+  assert.equal(columns('campaign_key_pending'), undefined);
+});
+
 // Review finding (docstrings sit inline before the callbacks), shown invalid: Code rule 2 asks a docstring of every function, an inline callback included.
 test('accounts replicate their id and two counters, and the permission list stays a server read', /** Pin the accounts allowlist: a browser is sent the counters, never the list. */ () => {
   const columns = committed.tables.find(/** Locate the accounts table. */ (entry: {table: string}) => entry.table === 'users')?.columns;
