@@ -1083,8 +1083,7 @@ async def skip_unscored(
             if owners := await mark_family_boards(session, skipped):
                 request_rebuilds(session, owners, cause="score_data")
             # A family whose last trial went keeps no totals; a fork's parent refills.
-            for family in sorted(skipped):
-                await store_task_totals(session, family, owners)
+            await store_task_totals(session, skipped, owners)
             # As the drain does, the skipped task changes follow their carried tiles.
             await follow_queued_jobs(session, (), families=skipped)
     except LockOrderError:
@@ -1497,7 +1496,7 @@ async def _project_and_mark(
                 )
     # Totals move with every score, held mid-run or not, in the projection's commit.
     with _lap(tally.laps, "totals"):
-        await store_task_totals(session, (org, name), [*held, *owners])
+        await store_task_totals(session, {(org, name)}, [*held, *owners])
     # Review (PR 1381), kept: a start that fails after this commit loses the ask until
     # the next event. Production logged none in the 30 days to 2026-11-01, and holding
     # the row until Temporal answers needs a second commit.
@@ -1530,8 +1529,7 @@ async def _mark_skipped(
         if owners := await mark_family_boards(session, set(skipped)):
             request_rebuilds(session, owners, cause="score_data")
         # A family whose last trial went keeps no totals; a fork's parent refills.
-        for family in sorted(skipped):
-            await store_task_totals(session, family, owners)
+        await store_task_totals(session, set(skipped), owners)
 
     error = await _isolated(session, work)
     if error is not None:

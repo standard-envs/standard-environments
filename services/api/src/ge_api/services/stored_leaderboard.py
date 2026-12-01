@@ -470,15 +470,16 @@ async def stored_leaderboard_page(
             if partition_id
             else None
         )
+        # Review finding (STA-148 pre-push, a placeholder default counts as built) does
+        # not hold: a row with no `task_ids` (a heal placeholder, a blanked row) reads
+        # as None, so a found default is a stored page listing every partition its build
+        # stored, and a held mark's run adds none a reader can name before it ends.
+        built = default is not None
         # Review finding (PR 1597, live for a narrower viewer) does not hold: with no
         # page there is no coverage to judge, Building is for every viewer (U10), and
         # the build's `leaderboard:` wake re-reads into `answer_from_store`, which sends
         # a viewer narrower than the stored page to live.
-        # A built default page lists each partition its build stored, so a held mark,
-        # built at its run's end, brings none a reader can name before then (STA-148).
-        if await _build_pending(
-            session, AnalyzeGroupStats, rows, owed=default is not None
-        ):
+        if await _build_pending(session, AnalyzeGroupStats, rows, owed=built):
             return building("missing")
         # A build that stored the page between the two reads has cleared its mark.
         found = await _flagged_row(session, AnalyzeGroupStats, selection)

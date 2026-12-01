@@ -911,13 +911,14 @@ returned fork of it, `analyze_stats.with_returned_parents`) and inserts them aga
 owner's evidence (`group_evidence` over a benchmark's private group scope as its owner reads
 it, or a dataset's community pool), narrowed to that family's slots before rounds are
 numbered (`leaderboard_totals.family_slots`), so a regrade that changes the kept attempt, a
-removal and a fork's round land as a full read counts them. Each owner's scope is read once per
-drain (`leaderboard_totals.owner_scope`). Rows are keyed by the slot's
+removal and a fork's round land as a full read counts them. Each call reads an owner's scope once
+(`leaderboard_totals.owner_scope`) and clears that owner's rows of every filled family in one
+delete before inserting each family again. Rows are keyed by the slot's
 family, as the boards count a fork's round in its parent's slot. The drain line times this
 step as `totals_ms`, which `marks_ms` leaves out. A
 benchmark or owner gone since leaves no rows. Since STA-148 (2026-12-01) the drain's skip paths
-(`score_projection.skip_unscored`, `_mark_skipped`) rewrite the same rows for each family they
-skip, so a family whose last trial went keeps none, and a benchmark's hard delete
+(`score_projection.skip_unscored`, `_mark_skipped`) rewrite the same rows in one call for all
+the families they skip, so a family whose last trial went keeps none, and a benchmark's hard delete
 (`benchmark_deletion.delete_benchmark`) removes its rows in the commit that removes the
 benchmark, since the table keeps no foreign key to either owner kind. Zero does not publish the table, and nothing
 reads it yet: STA-136 folds it into the run-end build and the reads still computed live. The

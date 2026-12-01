@@ -18,3 +18,10 @@
   status: pass
   method: "Read the passages this PR changes against the code: the setup read with no page (leaderboard_model_groups.model_group_page), the stored read's order and held marks (stored_leaderboard.stored_leaderboard_page, _build_pending), the held-mark Building paragraph, and the totals paragraph (leaderboard_totals.owner_scope and store_task_totals, score_projection.skip_unscored and _mark_skipped, benchmark_deletion.delete_benchmark); custom-benchmarks.md's stored-page sentence against the same read. Did not re-read the rest of either note."
   details: "STA-148: a built setup with no page reads live (unstored); a saved group's read checks its default row first and, once that page is built, only an owed mark keeps a missing partition Building; the drain's skip paths and a benchmark's hard delete rewrite or remove totals."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent1/sta-148-totals-follow-ups"
+  at: "2026-12-01T23:44:13.718166Z"
+  kind: reread
+  status: pass
+  method: "Re-read the totals paragraph against leaderboard_totals.store_task_totals (one owner_scope read and one delete per owner per call, an insert per filled family) and score_projection's two skip paths (one call over every skipped family). Did not re-read the rest of the note."
+  details: "Pre-push review fix: the skip paths rewrite every skipped family's totals in one call; the note no longer says the scope is read once per drain."

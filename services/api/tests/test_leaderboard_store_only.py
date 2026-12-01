@@ -278,9 +278,8 @@ def _marked(monkeypatch, held: bool) -> None:
 async def test_a_held_sibling_keeps_a_dropped_partition_building_only_unbuilt(
     saved, monkeypatch, held, built, building
 ):
-    """Once the group's default page is built it lists every partition stored, so a
-    held sibling's run (built at its end) leaves a dropped partition its 404; an owed
-    mark, or a held one on a group never built, is Building."""
+    """A built default page lists every stored partition, so a held mark leaves a
+    dropped one its 404; an owed mark, or a held one on a group never built, Builds."""
     _marked(monkeypatch, held)
     default = (_covered_row(), (False, False)) if built else None
     monkeypatch.setattr(
