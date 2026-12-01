@@ -9,11 +9,11 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "a7c3f1d9b2e4"
-down_revision: str | Sequence[str] | None = "d2f7a9c4e6b1"
+down_revision: str | Sequence[str] | None = "5d81c3f9a2b7"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-#: `profile_complete` as `profile_schemas.py` applies it: both names, no control characters,
+#: `profile_complete` as `profile_schemas.py` applies it: both names, no control chars,
 #: and a LinkedIn `/in/` link (any host case, optional port, no backslash).
 _COMPLETE = """CREATE FUNCTION account_profile_complete(first_name text, last_name text,
     linkedin_url text) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
