@@ -44,11 +44,13 @@ READ_NAME = re.compile(r"[A-Za-z_]\w*")
 #: `read` options whose next word is their argument rather than a variable.
 READ_ARGUMENT = set("dinNptu")
 DONE = re.compile(r"^\s*done\b\s*(?:<\s*(\S+))?")
-#: A shell heredoc opener (`<<EOF`, `<<-'END-X'`, `<<\EOF`, `<<123`), not a `<<<`
-#: here-string: its whole delimiter word, quoted or bare.
+#: A shell heredoc opener (`<<EOF`, `<<-'END-X'`, `<<E'OF'`, `<<\EOF`, `<<123`), not a
+#: `<<<` here-string: its whole delimiter word of quoted and bare parts.
 SHELL_HEREDOC = re.compile(
-    r"(?<!<)<<(-?)(?!<)\s*(?:'([^']*)'|\"([^\"]*)\"|([^\s<>|;&()'\"]+))"
+    r"(?<!<)<<(-?)(?!<)\s*((?:'[^']*'|\"[^\"]*\"|\\.|[^\s<>|;&()'\"\\])+)"
 )
+#: One quoted part of a shell word, or one backslash-escaped character.
+WORD_QUOTING = re.compile(r"'([^']*)'|\"([^\"]*)\"|\\(.)")
 #: An HCL heredoc opener inside an expression, its body starting on the next line.
 HCL_HEREDOC = re.compile(r"<<-?([A-Za-z_]\w*)[ \t]*(?=\n)")
 #: `TF_ROOT=<anything>/infra/<root>` as a step writes it to $GITHUB_ENV.
@@ -112,7 +114,7 @@ def _commands(run: str) -> list[str]:
             frames.append([None, 0])
             code, i = code + "$(", i + 2
             continue
-        # Review note: an unpaired `'` (`echo it's`) runs to the next `'` in bash too,
+        # An unpaired `'` (`echo it's`) runs to the next `'` in bash too,
         # taking later lines into one string, so keeping quote state across lines
         # matches bash; such a step would hide its apply from bash as well.
         if quote:
@@ -136,11 +138,10 @@ def _commands(run: str) -> list[str]:
             and code.count("((") <= code.count("))")
             and (opened := SHELL_HEREDOC.match(run, i))
         ):
-            # Any quoting, a backslash included, keeps the body as written.
-            single, double, bare = opened.group(2, 3, 4)
-            marker = bare.replace("\\", "") if bare is not None else single or double
-            quoted = bare is None or "\\" in bare
-            heredoc = (marker or "", bool(opened.group(1)), quoted)
+            # Any quoting in the word, a backslash included, keeps the body as written.
+            word = opened.group(2)
+            marker = WORD_QUOTING.sub(lambda m: "".join(filter(None, m.groups())), word)
+            heredoc = (marker, bool(opened.group(1)), marker != word)
         code += ch
         i += 1
     return lines + ([code] if code.strip() else [])

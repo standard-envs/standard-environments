@@ -227,6 +227,17 @@ jobs:
         # `root` is read's prompt, not a variable it sets.
         ("terraform", DEPLOY.replace("read -r root;", "read -p root -r line;")),
         ("terraform", DEPLOY.replace("read -r root;", "read -p 'a root' -r line;")),
+        # `<<E'OF'` closes on `EOF`, so an `E` line is still body.
+        (
+            "gateway",
+            DEPLOY.replace(
+                '      - run: terraform -chdir="$TF_ROOT" apply -input=false '
+                "gateway.tfplan",
+                "      - run: |\n          cat <<E'OF' > later.sh\n          E\n"
+                '          terraform -chdir="$TF_ROOT" apply gateway.tfplan\n'
+                "          EOF",
+            ),
+        ),
         # `<<123` is a heredoc too, so its body is data.
         (
             "gateway",
@@ -280,6 +291,7 @@ jobs:
         "applies-another-variable",
         "applies-read-prompt",
         "applies-quoted-read-prompt",
+        "partly-quoted-heredoc-marker",
         "numeric-heredoc-marker",
         "hyphenated-heredoc-marker",
         "in-multiline-string",
