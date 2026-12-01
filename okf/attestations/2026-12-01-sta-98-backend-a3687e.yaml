@@ -58,3 +58,10 @@
   kind: reread
   status: pass
   method: "Read the changed gateway deletion API and index paths; searched each named note for gateway call-record deletion, gateway_call_records, /settings/gateway-calls and record_gateway_calls. No matching claim in these notes changes; other sections were not reread."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/sta-98-gateway-record-deletion"
+  at: "2026-12-01T09:12:17.459483Z"
+  kind: reread
+  status: pass
+  method: "Read the call-record deletion and retention section against notice insertion, expiry queuing and event acknowledgement in batch_events.py."
+  details: "Corrected the description of first notices older than the retention cutoff."

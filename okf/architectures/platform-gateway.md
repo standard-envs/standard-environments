@@ -1723,8 +1723,9 @@ A one-time worker pass backfills legacy index times from object metadata; failur
 Unindexed objects are not covered by the index-only expiry pass. New notices require a creation
 time, and legacy-worker inserts without one enqueue backfill. A later migration can make the
 column NOT NULL after the backfill completes. The setting is unset
-by default: no retention duration is chosen here. Notices older than a configured cutoff are not
-indexed. Bucket object list/delete permissions are granted only on this bucket to the configured
+by default: no retention duration is chosen here. A first notice older than the configured cutoff
+is indexed and queues expiry in the same transaction, so the object remains discoverable until
+cleanup succeeds. Bucket object list/delete permissions are granted only on this bucket to the configured
 subscriber members by a custom role; the gateway Deploy job does not apply that grant, so it needs
 a manual Terraform apply before cleanup can succeed.
 
