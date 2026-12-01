@@ -5,3 +5,10 @@
   status: pass
   method: "reread against code"
   details: "Reread the terraform_roots scanner rules at line 350 against scripts/terraform_roots.py: _fails unquotes the command word and inverts a known status after !, REDEFINED drops a builtin a step defines as a function from KNOWN_STATUS, _guard holds a then/do body after a failed if/elif/while condition until its elif/else/fi/done, and a newline now records the line's status."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup-6"
+  at: "2026-12-01T10:50:30.181148Z"
+  kind: reread
+  status: pass
+  method: "reread against code"
+  details: "Reread the terraform_roots scanner rules at line 350 against scripts/terraform_roots.py: _fails keeps a closer's status (fi, done, esac, }) and inverts a negated pipeline, _guard clears the status when a skipped if/while body closes, close() ignores <( and >( frames, _line_applies matches APPLY (now past case WORD in and NAME=value) at each pipeline or & stage, _arithmetic reads (( without )) as subshells, _exits and _sets_errexit stop later lines after a top-level failure under set -e, and REDIRECTION/IO_NUMBER take {fd}."

@@ -564,6 +564,16 @@ from test_terraform_roots import (
                 ("if false; then :; elif false; then ", "; fi"),
                 ("if false\n          then ", "\n          fi"),
                 ("{ false\n          } && ", ""),
+                # A `!` before a pipeline inverts its last command's status.
+                ("! false | false || ", ""),
+                # A substitution in a skipped command runs nothing (Gitar's case).
+                ("true || echo $(:; false) || ", ""),
+                # An `if` ends with its body's status.
+                ("if true; then false; fi && ", ""),
+                # GitHub runs bash with -e, which exits on a failed command.
+                ("false; ", ""),
+                ("false\n          ", ""),
+                ("set +e\n          set -e\n          false\n          ", ""),
             )
         ),
     ],
@@ -664,6 +674,12 @@ from test_terraform_roots import (
         "apply-in-elif-false",
         "apply-in-if-false-across-lines",
         "apply-after-and-after-group-ending-false-on-earlier-line",
+        "apply-after-or-after-negated-pipeline-ending-false",
+        "apply-after-or-after-skipped-echo-of-substitution",
+        "apply-after-and-after-if-whose-body-fails",
+        "apply-after-false-under-errexit",
+        "apply-on-line-after-false-under-errexit",
+        "apply-after-false-once-errexit-is-back-on",
     ],
 )
 def test_a_job_whose_apply_steps_were_removed_applies_nothing(
@@ -772,6 +788,38 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         # `until` runs its body while the condition fails.
         "|\n          until false; do "
         'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan; break; done',
+        # A process substitution runs apart, so its status is never the command's.
+        'x=<(false) && terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        "x=foo > >(false) && "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # A group closed on a later line ends with its last command's status.
+        "|\n          false && :; {\n          true\n          } && "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        "|\n          false || {\n          true\n          } && "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # A substitution's commands run before the command holding it.
+        "false $(true && "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan)',
+        "|\n          ! true | true || "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # An `if` or `while` whose body never ran exits 0.
+        "if false; then :; fi && "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        "while false; do :; done && "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        'case a in a|b) terraform -chdir="$TF_ROOT" apply -input=false x.tfplan;; esac',
+        'FOO=1 terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        'echo yes | terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        'sleep 0 & terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # `((` with no `))` to close it is two subshells.
+        '((cd . ; terraform -chdir="$TF_ROOT" apply -input=false x.tfplan) && true)',
+        # -e skips a failure in an `&&` list, under `!`, in a function body or off.
+        'false && :; terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        "|\n          ! true; "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        "|\n          f() {\n            false\n          }\n          "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        'set +e; false; terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
     ],
     ids=[
         "after-and",
@@ -804,6 +852,23 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         "in-else-after-if-in-skipped-branch",
         "in-else-across-lines-after-false-condition",
         "in-until-loop-after-false-condition",
+        "after-and-after-assignment-of-input-process-substitution",
+        "after-and-after-output-process-substitution-redirection",
+        "after-and-after-group-closed-on-later-line-after-semicolon",
+        "after-and-after-group-closed-on-later-line-after-or",
+        "in-substitution-argument-of-false",
+        "after-or-after-negated-pipeline-ending-true",
+        "after-and-after-if-whose-body-never-ran",
+        "after-and-after-while-whose-body-never-ran",
+        "in-one-line-case",
+        "after-assignment",
+        "after-pipe",
+        "after-background",
+        "in-subshell-in-subshell",
+        "after-false-in-and-list-under-errexit",
+        "after-negated-true-under-errexit",
+        "after-false-in-function-body-under-errexit",
+        "after-false-with-errexit-off",
     ],
 )
 def test_an_apply_joined_to_another_command_applies(tmp_path: Path, run: str) -> None:
@@ -816,6 +881,26 @@ def test_an_apply_joined_to_another_command_applies(tmp_path: Path, run: str) ->
     repo = _write(_repo(tmp_path, registry), {".github/workflows/deploy.yml": deploy})
 
     assert _roots().problems(repo) == []
+
+
+@pytest.mark.parametrize(
+    ("shell", "errexit"),
+    [
+        (None, True),
+        ("bash", True),
+        ("sh", True),
+        ("bash --noprofile --norc -eo pipefail {0}", True),
+        ("bash {0}", False),
+        ("bash --noprofile {0}", False),
+    ],
+    ids=["default", "bash", "sh", "custom-with-e", "custom-without-e", "long-option"],
+)
+def test_a_step_shell_starts_with_errexit_as_github_runs_it(
+    shell: str | None, errexit: bool
+) -> None:
+    """GitHub runs the default, `bash` and `sh` shells with -e; a custom command
+    has it only with an `-e` flag."""
+    assert _roots()._errexit(shell) is errexit
 
 
 @pytest.mark.parametrize(
@@ -874,6 +959,8 @@ def test_a_listing_piped_into_the_apply_loop_applies_each_root(
         ("while 2> >(cat >&2) read -r root; do", "$root"),
         # A `$'...'` string ends at a `'` no backslash escapes.
         ("while FOO=$'it\\'s' read -r root; do", "$root"),
+        # `{fd}>` names a new descriptor, leaving the loop's input alone.
+        ("while {fd}>/dev/null read -r root; do", "$root"),
     ],
     ids=[
         "first-read",
@@ -895,6 +982,7 @@ def test_a_listing_piped_into_the_apply_loop_applies_each_root(
         "read-after-paren-in-expansion",
         "read-after-process-substitution-redirection",
         "read-after-ansi-c-assignment-with-escaped-quote",
+        "read-after-named-descriptor-redirection",
     ],
 )
 def test_the_loops_read_sets_its_root(
