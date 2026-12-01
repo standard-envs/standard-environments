@@ -349,8 +349,10 @@ behind the agent mint's job-row lock and run check, with the judge alias as its 
 (`_launch_gateway_runtimes`, `_activate_judge_key`). A failed launch that minted only the
 agent key drops its token (`_forget_agent_token_without_judge_key`), so the relaunch mints
 both again under that lock. It saves the token in `judge_token_id` and passes the key to
-the verifier as `judge_gateway_runtime`. Release revokes both keys and a pause hand-back
-drops both tokens. A route submitted before this change has no `judge_secret_ref`, so its
+the verifier as `judge_gateway_runtime`. Release revokes the agent's key first, then the
+judge key, and tries each even when the other fails, so a judge cleanup that keeps failing
+never leaves the agent's key live; the route stays unreleased for the cleanup pass until both
+succeed. A pause hand-back drops both tokens. A route submitted before this change has no `judge_secret_ref`, so its
 one key still lists the judge through `extra_models`. A route whose agent key a worker from
 before this change minted has a `judge_secret_ref` but no judge token; that key lists the
 judge, so its verifier keeps it until the job ends and no judge key is minted for it.

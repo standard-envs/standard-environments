@@ -217,8 +217,8 @@ async def test_release_revokes_the_judge_key_with_the_agents() -> None:
 
     assert released is True
     assert [(r.key_alias, r.token_id) for r in gateway.released] == [
-        (f"ge-job-{judge_id}", f"token-{judge_id}"),
         (f"ge-job-{job_id}", f"token-{job_id}"),
+        (f"ge-job-{judge_id}", f"token-{judge_id}"),
     ]
     assert route.released_at is not None
 
@@ -233,6 +233,33 @@ async def test_a_failed_judge_revoke_keeps_the_route_unreleased() -> None:
     released = await _service(gateway)._release_gateway_route(_job(route))
 
     assert released is False
+    assert route.released_at is None
+    assert route.release_attempts == 1
+
+
+class JudgeCleanupFails(KeyMinter):
+    """A gateway that revokes the judge key, then fails its cleanup, every time."""
+
+    async def release(self, route: GatewayRoute) -> None:
+        """Record *route*'s revoke; raise for a judge key, never for an agent's."""
+        self.released.append(route)
+        if route.key_alias != f"ge-job-{self.agent_job_id}":
+            raise OSError("secret delete failed")
+
+
+async def test_a_judge_cleanup_that_keeps_failing_still_revokes_the_agent_key() -> None:
+    """A hostile run holds the agent's key, so a judge release that fails on every
+    retry must not leave that key live."""
+    gateway = JudgeCleanupFails()
+    job_id = uuid4()
+    gateway.agent_job_id = job_id
+    route = _route(gateway, job_id, judge_token_id="token-judge")
+    route.release_attempts = 0
+
+    released = await _service(gateway)._release_gateway_route(_job(route))
+
+    assert released is False
+    assert f"ge-job-{job_id}" in [r.key_alias for r in gateway.released]
     assert route.released_at is None
     assert route.release_attempts == 1
 

@@ -1626,15 +1626,21 @@ class JobService:
         # Revoke and secret delete both accept a missing key, so the cleanup pass's
         # retry finishes a partial release; until then the secret migration refuses
         # before copying, as it does for a route whose agent key is not yet minted.
-        try:
-            if (judge_key := self._judge_key_route(row)) is not None:
-                await lifecycle.release(judge_key)
-            await lifecycle.release(self._gateway_route(row))
-        except Exception as exc:  # noqa: BLE001 -- retained for orphan sweep
+        # The agent's key goes first and each key is tried on its own, so a judge
+        # cleanup that keeps failing never leaves the key a hostile run holds live.
+        failure: Exception | None = None
+        for key in (self._gateway_route(row), self._judge_key_route(row)):
+            if key is None:
+                continue
+            try:
+                await lifecycle.release(key)
+            except Exception as exc:  # noqa: BLE001 -- retained for orphan sweep
+                failure = failure or exc
+        if failure is not None:
             self._record_gateway_release_failure(
                 job.job_id,
                 row,
-                shape_scrub(f"{type(exc).__name__}: {exc}")[:1000],
+                shape_scrub(f"{type(failure).__name__}: {failure}")[:1000],
             )
             return False
         row.released_at = datetime.now(UTC)
