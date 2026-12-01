@@ -23,7 +23,7 @@ describe("live stream handover", () => {
   });
   afterEach(/** Restore the event source. */ () => { vi.unstubAllGlobals(); });
 
-  it("rereads verdicts and cards once when an expiring stream hands over", /** Check each subscription recovers once at handover. */ async () => {
+  it("leaves verdicts and cards alone when an unchanged stream drains", /** Quiet handover needs no recovery read. */ async () => {
     const live = new LiveEvents(client, "/live");
     const verdict = vi.fn();
     const card = vi.fn();
@@ -34,14 +34,17 @@ describe("live stream handover", () => {
     original.emit("ready");
     verdict.mockClear();
     card.mockClear();
+    original.emit("stream", "old-stream");
     original.emit("expiring");
     expect(FakeSource.instances).toHaveLength(2);
     const replacement = FakeSource.instances[1];
     expect(original.closed).toBe(false);
     replacement.emit("ready");
+    expect(original.closed).toBe(false);
+    original.emit("end");
     expect(original.closed).toBe(true);
-    expect(verdict).toHaveBeenCalledOnce();
-    expect(card).toHaveBeenCalledOnce();
+    expect(verdict).not.toHaveBeenCalled();
+    expect(card).not.toHaveBeenCalled();
     live.close();
   });
 
@@ -56,9 +59,13 @@ describe("live stream handover", () => {
     original.emit("ready");
     read.mockClear();
     stored = 1;
+    original.emit("stream", "old-stream");
     original.emit("expiring", "1000");
     const replacement = FakeSource.instances[1];
     replacement.emit("ready");
+    expect(original.closed).toBe(false);
+    original.changed(["job:a"]);
+    original.emit("end");
     expect(original.closed).toBe(true);
     expect(read).toHaveBeenCalledOnce();
     expect(observed).toBe(1);
@@ -73,6 +80,7 @@ describe("live stream handover", () => {
     original.emit("ready");
     await settled();
     invalidate.mockClear();
+    original.emit("stream", "old-stream");
     original.emit("expiring");
     const replacement = FakeSource.instances[1];
     original.changed(["job:a"]);
@@ -80,12 +88,13 @@ describe("live stream handover", () => {
     replacement.emit("ready");
     await settled();
     replacement.changed(["job:a"]);
+    original.emit("end");
     await settled();
-    expect(invalidate).toHaveBeenCalledTimes(3);
+    expect(invalidate).toHaveBeenCalledTimes(2);
     live.close();
   });
 
-  it("only hears the old stream before ready and the replacement afterward", /** Check stream ownership on both sides of ready. */ async () => {
+  it("buffers the replacement until the old stream ends", /** Check stream ownership on both sides of ready. */ async () => {
     const live = new LiveEvents(client, "/live");
     live.add(["job:a"], ["job", "a"]);
     await tick();
@@ -93,6 +102,7 @@ describe("live stream handover", () => {
     original.emit("ready");
     await settled();
     invalidate.mockClear();
+    original.emit("stream", "old-stream");
     original.emit("expiring");
     const replacement = FakeSource.instances[1];
     replacement.changed(["job:a"]);
@@ -104,12 +114,15 @@ describe("live stream handover", () => {
     original.changed(["job:a"]);
     expect(invalidate).toHaveBeenCalledTimes(2);
     await settled();
-    replacement.changed(["job:a"]);
+    original.emit("end");
     expect(invalidate).toHaveBeenCalledTimes(3);
+    await settled();
+    replacement.changed(["job:a"]);
+    expect(invalidate).toHaveBeenCalledTimes(4);
     live.close();
   });
 
-  it("keeps the old stream after a refused handover, then recovers once on its drop", /** Check refusal preserves the existing recovery path. */ async () => {
+  it("recovers once after a refused replacement and old stream drop", /** Wait for the replacement retry before recovering. */ async () => {
     const live = new LiveEvents(client, "/live");
     live.add(["job:a"], ["job", "a"]);
     await tick();
@@ -117,19 +130,25 @@ describe("live stream handover", () => {
     original.emit("ready");
     await settled();
     invalidate.mockClear();
+    original.emit("stream", "old-stream");
     original.emit("expiring", "1000");
     const replacement = FakeSource.instances[1];
-    replacement.readyState = FakeSource.CLOSED;
-    replacement.onerror?.();
-    expect(replacement.closed).toBe(true);
-    expect(original.closed).toBe(false);
-    expect(invalidate).not.toHaveBeenCalled();
-    original.readyState = 0;
-    original.onerror?.();
-    original.readyState = 1;
-    original.emit("ready");
-    expect(invalidate).toHaveBeenCalledTimes(1);
-    live.close();
+    vi.useFakeTimers();
+    try {
+      replacement.readyState = FakeSource.CLOSED;
+      replacement.onerror?.();
+      expect(replacement.closed).toBe(true);
+      expect(original.closed).toBe(false);
+      expect(invalidate).not.toHaveBeenCalled();
+      original.readyState = 0;
+      original.onerror?.();
+      await vi.advanceTimersByTimeAsync(2_500);
+      FakeSource.instances.at(-1)!.emit("ready");
+      expect(invalidate).toHaveBeenCalledTimes(1);
+      live.close();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not reopen again for a replacement with the same token expiry", /** Prevent repeated handovers for one token. */ async () => {
@@ -138,6 +157,7 @@ describe("live stream handover", () => {
     await tick();
     const original = FakeSource.instances[0];
     original.emit("ready");
+    original.emit("stream", "old-stream");
     original.emit("expiring", "1000");
     const replacement = FakeSource.instances[1];
     replacement.emit("ready");
@@ -154,16 +174,21 @@ describe("live stream handover", () => {
     const original = FakeSource.instances[0];
     original.emit("ready");
     read.mockClear();
+    original.emit("stream", "old-stream");
     original.emit("expiring", "1000");
     const replacement = FakeSource.instances[1];
     replacement.emit("ready");
+    original.emit("end");
+    replacement.emit("stream", "replacement-stream");
     replacement.emit("expiring", "2000");
     expect(FakeSource.instances).toHaveLength(3);
     const next = FakeSource.instances[2];
     expect(replacement.closed).toBe(false);
     next.emit("ready");
+    expect(replacement.closed).toBe(false);
+    replacement.emit("end");
     expect(replacement.closed).toBe(true);
-    expect(read).toHaveBeenCalledTimes(2);
+    expect(read).not.toHaveBeenCalled();
     live.close();
   });
 
@@ -175,6 +200,7 @@ describe("live stream handover", () => {
     original.emit("ready");
     await settled();
     invalidate.mockClear();
+    original.emit("stream", "old-stream");
     original.emit("expiring", "1000");
     live.add(["job:b"], ["job", "b"]);
     await tick();
@@ -192,13 +218,16 @@ describe("live stream handover", () => {
     await tick();
     const original = FakeSource.instances[0];
     original.emit("ready");
+    original.emit("stream", "old-stream");
     original.emit("expiring", "1000");
     live.add(["job:b"], ["job", "b"]);
     await tick();
     const failed = FakeSource.instances.at(-1)!;
+    vi.useFakeTimers();
     failed.readyState = FakeSource.CLOSED;
     failed.onerror?.();
-    await tick();
+    await vi.advanceTimersByTimeAsync(2_500);
+    vi.useRealTimers();
     const replacement = FakeSource.instances.at(-1)!;
     expect(replacement).not.toBe(failed);
     expect(replacement.url).toContain("job%3Ab");
@@ -216,6 +245,7 @@ describe("live stream handover", () => {
       await vi.advanceTimersByTimeAsync(0);
       const original = FakeSource.instances[0];
       original.emit("ready");
+      original.emit("stream", "old-stream");
       original.emit("expiring", "1000");
       const replacement = FakeSource.instances[1];
       original.readyState = FakeSource.CLOSED;
@@ -240,6 +270,7 @@ describe("live stream handover", () => {
     original.emit("ready");
     read.mockClear();
     live.setHidden(true);
+    original.emit("stream", "old-stream");
     original.emit("expiring", "1000");
     expect(FakeSource.instances).toHaveLength(1);
     original.onerror?.();
@@ -258,6 +289,7 @@ describe("live stream handover", () => {
     const original = FakeSource.instances[0];
     original.emit("ready");
     read.mockClear();
+    original.emit("stream", "old-stream");
     original.emit("expiring", "1000");
     const replacement = FakeSource.instances[1];
     original.onerror?.();

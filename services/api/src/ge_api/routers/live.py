@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator
 from typing import Annotated
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import StreamingResponse
@@ -16,6 +18,7 @@ from ge_api.deps import CurrentUser, get_services
 from ge_api.services.live_changes import (
     BATCH_SECONDS,
     live_wakes,
+    notify_stream_retirement,
     privileged_subjects,
     readable_subjects,
     refresh_privileged_subjects,
@@ -23,6 +26,7 @@ from ge_api.services.live_changes import (
 from ge_core.ports.identity import IdentityUnavailable, Principal
 
 router = APIRouter(prefix="/live", tags=["live"])
+logger = logging.getLogger(__name__)
 _AUTH_RETRY_SECONDS = 30.0
 _AUTH_RETRY_MAX_SECONDS = 120.0
 
@@ -32,6 +36,8 @@ async def stream_changes(
     request: Request,
     principal: CurrentUser,
     s: Annotated[list[str] | None, Query()] = None,
+    retire: UUID | None = None,
+    drain: bool = False,
 ) -> StreamingResponse:
     """Send each batch of changed subjects, and `resync` after notices may be lost."""
     # Review note: no per-user stream cap. A tab keeps its one stream while hidden
@@ -56,7 +62,24 @@ async def stream_changes(
     async def frames() -> AsyncIterator[str]:
         """Deliver public wakes and heartbeats during privileged verification."""
         # polling-allowed: event-batch stream_changes.frames one hold per data frame
-        with live_wakes.subscribe(subjects) as live:
+        stream_id = str(uuid4())
+        with live_wakes.subscribe(
+            subjects, user_id=principal.user_id, stream_id=stream_id
+        ) as live:
+
+            async def request_retirement() -> None:
+                """Publish the marker only after this replacement is listening."""
+                if retire is None or not live.safe_to_end:
+                    return
+                try:
+                    async with factory() as db:
+                        await notify_stream_retirement(db, principal.user_id, retire)
+                        if live.safe_to_end:
+                            await db.commit()
+                except Exception:
+                    logger.warning(
+                        "Could not request live stream retirement", exc_info=True
+                    )
 
             async def reauthenticate() -> frozenset[str] | None:
                 """Retry unavailable identity checks with bounded failure backoff."""
@@ -83,6 +106,7 @@ async def stream_changes(
                     else None
                 )
 
+            retirement = asyncio.create_task(request_retirement()) if retire else None
             auth: asyncio.Task[frozenset[str] | None] | None = asyncio.create_task(
                 reauthenticate()
             )
@@ -101,6 +125,8 @@ async def stream_changes(
             active: set[str] = set()
             pending_resync = active_resync = False
             try:
+                if drain:
+                    yield f"event: stream\ndata: {stream_id}\n\n"
                 while not await request.is_disconnected():
                     wake = asyncio.create_task(live.wake.wait())
                     waits: set[asyncio.Task] = {wake}
@@ -249,9 +275,31 @@ async def stream_changes(
                         yield message
                         if message.startswith("data:") and BATCH_SECONDS > 0:
                             batch = asyncio.create_task(asyncio.sleep(BATCH_SECONDS))
+                    if (
+                        live.retiring
+                        and live.safe_to_end
+                        and not live.changed
+                        and not live.resync
+                        and not pending
+                        and not active
+                        and not public_pending
+                        and not public_active
+                        and not pending_resync
+                        and not active_resync
+                        and not public_pending_resync
+                        and not public_active_resync
+                        and not deferred_public_resync
+                        and auth is None
+                        and account is None
+                        and batch is None
+                    ):
+                        yield "event: end\ndata: {}\n\n"
+                        return
             finally:
                 tasks = [
-                    task for task in (wake, auth, account, batch) if task is not None
+                    task
+                    for task in (wake, auth, account, batch, retirement)
+                    if task is not None
                 ]
                 for task in tasks:
                     task.cancel()

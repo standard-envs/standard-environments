@@ -59,6 +59,7 @@ covers:
   - "services/api/src/ge_api/services/leaderboard_model_groups.py"
   - "services/api/src/ge_api/routers/live.py"
   - "services/api/tests/test_live_changes.py"
+  - "services/api/tests/test_live_drain.py"
   - "packages/ge-core/src/ge_core/ports/identity.py"
   - "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
   - "packages/ge-core/src/ge_core/adapters/api_key_identity.py"
@@ -77,6 +78,7 @@ covers:
   - "web/src/lib/api-transport.ts"
   - "web/src/lib/api-transport.test.ts"
   - "web/src/lib/live-events.test-support.tsx"
+  - "web/src/lib/live-events-drain.test.tsx"
   - "web/eslint.config.mjs"
   - "services/api/src/ge_api/routers/trials.py"
   - "services/zero/src/launcher.ts"
@@ -776,7 +778,8 @@ database (issue 2304).
 
 `main.py` adds `ge_live_changes` to the existing `TaskShareAuthorizationListener`, and the
 listener calls `live_wakes.resync` after a reconnect (notices may have been lost while it was
-down). `GET /live/stream?s=<subject>...` (`routers/live.py`, OpenAPI operation id
+down). A disconnect also disqualifies streams spanning the gap from proving a complete drain.
+`GET /live/stream?s=<subject>...` (`routers/live.py`, OpenAPI operation id
 `streamChanges`, since Task QA's stream is `stream`) checks the asked subjects once
 through `readable_subjects` and the `LIVE_KINDS` registry, sends `event: ready` with the
 subjects it kept, then one `data:` frame per batch of changed subjects. Operator and owner membership
@@ -915,13 +918,17 @@ verified access token's `exp` with one deadline independent of private writes. T
 seconds before expiry it sends one `expiring` frame between complete SSE frames. The lead
 falls inside AuthKit 4.6.3's 30-second proactive refresh window for short-lived tokens;
 live handover time has not been measured. A visible tab opens a replacement through
-AuthKit and closes the old stream when the replacement reports `ready`. It re-reads all
-subjects once at that switch: the old stream can still hold a batched change that the
-replacement did not hear. The old stream owns events until the switch; a change delivered
-on both sides can cause another read. STA-138 will add a server drain so unchanged data
-can hand over without that recovery read. If the replacement fails, the old stream stays
-until its normal drop and reconnect recovery; the same expiry cannot trigger another
-handover. A hidden tab lets its stream drop and holds recovery reads until shown.
+AuthKit. Drain-capable streams receive a private stream capability. After the replacement
+subscribes, it commits a retirement marker on the same PostgreSQL channel as the changes,
+scoped to that authenticated account. The old process receives the marker after earlier
+committed notices, stops accepting later ones, drains its batches and authorization checks,
+and sends `end`. The tab buffers replacement changes until both its `ready` and the old
+`end`, then applies them; an unchanged handover makes no recovery read. A change heard on
+both streams can still cause another read. If a marker or end is lost, the old stream's
+existing expiry or disconnect causes one recovery read, without another timer. A listener
+gap prevents that stream from sending an authoritative end. A refused replacement retries
+with the normal failure backoff. The same expiry cannot trigger another handover. A hidden
+tab lets its stream drop and holds recovery reads until shown.
 The bridge rejects a missing, expired or unrepresentable expiry for this stream. API-key,
 development-identity, other API requests and other streams retain their existing lifetime.
 

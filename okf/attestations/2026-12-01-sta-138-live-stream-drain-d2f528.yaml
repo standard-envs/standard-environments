@@ -1,0 +1,63 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-138"
+  at: "2026-12-01T05:50:53.633847Z"
+  kind: reread
+  status: pass
+  method: "Read the API and browser live-stream sections against live.py, live_changes.py, main.py and live-events.tsx; unrelated polling inventory was not rechecked."
+  details: "Documented ordered retirement, listener-gap handling, buffered handover and expiry recovery."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-138"
+  at: "2026-12-01T05:51:34.251791Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for live stream, notification, handover and retirement references; did not reread the documentation API or persistence implementation."
+  details: "The stream transport changed; documentation publication rules did not."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-138"
+  at: "2026-12-01T05:53:39.605767Z"
+  kind: reread
+  status: pass
+  method: "Read the API and browser live-stream sections against live.py, live_changes.py, main.py and live-events.tsx; unrelated polling inventory was not rechecked."
+  details: "Documented ordered retirement, listener-gap handling, buffered handover and expiry recovery."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-138"
+  at: "2026-12-01T11:53:51.948464Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the live stream route, handover and expiry; compared the OpenAPI change and checked the REST inventory projection. Did not reread the notes or their domain implementations."
+  details: "OpenAPI adds optional live stream drain and retirement parameters; the six notes describe no changed contract."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-138"
+  at: "2026-12-01T11:53:51.948464Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the live stream route, handover and expiry; compared the OpenAPI change and checked the REST inventory projection. Did not reread the notes or their domain implementations."
+  details: "OpenAPI adds optional live stream drain and retirement parameters; the six notes describe no changed contract."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-138"
+  at: "2026-12-01T11:53:51.948464Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the live stream route, handover and expiry; compared the OpenAPI change and checked the REST inventory projection. Did not reread the notes or their domain implementations."
+  details: "OpenAPI adds optional live stream drain and retirement parameters; the six notes describe no changed contract."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-138"
+  at: "2026-12-01T11:53:51.948464Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the live stream route, handover and expiry; compared the OpenAPI change and checked the REST inventory projection. Did not reread the notes or their domain implementations."
+  details: "OpenAPI adds optional live stream drain and retirement parameters; the six notes describe no changed contract."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-138"
+  at: "2026-12-01T11:53:51.948464Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the live stream route, handover and expiry; compared the OpenAPI change and checked the REST inventory projection. Did not reread the notes or their domain implementations."
+  details: "OpenAPI adds optional live stream drain and retirement parameters; the six notes describe no changed contract."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-138"
+  at: "2026-12-01T11:53:51.948464Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the live stream route, handover and expiry; compared the OpenAPI change and checked the REST inventory projection. Did not reread the notes or their domain implementations."
+  details: "OpenAPI adds optional live stream drain and retirement parameters; the six notes describe no changed contract."

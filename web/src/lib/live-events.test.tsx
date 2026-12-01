@@ -53,7 +53,7 @@ describe("LiveEvents", () => {
     live.add(["job:b"], ["job", "b"]);
     await tick();
     expect(FakeSource.instances).toHaveLength(1);
-    expect(FakeSource.instances[0].url).toBe("/live?s=job%3Aa&s=job%3Ab&s=user%3Ame");
+    expect(FakeSource.instances[0].url).toBe("/live?s=job%3Aa&s=job%3Ab&s=user%3Ame&drain=1");
     FakeSource.instances[0].changed(["job:b"]);
     expect(invalidate).toHaveBeenCalledTimes(1);
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["job", "b"] }, reread);
@@ -264,7 +264,7 @@ describe("LiveEvents", () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["job", "b"] }, reread);
     third.emit("ready");
     expect(first.closed && second.closed && !third.closed).toBe(true);
-    expect(third.url).toBe("/live?s=job%3Ab");
+    expect(third.url).toBe("/live?s=job%3Ab&drain=1");
   });
 
   it("re-reads a subscription once when its stream starts hearing a new subject, and not for one already heard", async () => {

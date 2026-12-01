@@ -356,12 +356,19 @@ async def _ports_lifespan(app: FastAPI) -> AsyncIterator[None]:
                 catalog_search.resync,
                 site_counts.resync,
             ),
-            on_disconnect=(command_wakes.resync, worker_wakes.disconnect),
+            on_disconnect=(
+                live_wakes.disconnect,
+                command_wakes.resync,
+                worker_wakes.disconnect,
+            ),
         )
         app.state.trial_stream_authorization_listener = listener
         await listener.start()
         if listener.connected:
+            live_wakes.resync()
             worker_wakes.resync()
+        else:
+            live_wakes.disconnect()
         # A notice sent while LISTEN reconnects is lost (PR 1415); reconnects resync.
         site_counts.start()
         await catalog_search.start()
