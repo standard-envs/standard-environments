@@ -467,6 +467,18 @@ from test_terraform_roots import (
             )
             for failing in ("FOO=bar false", "false >/dev/null", "false x")
         ),
+        # A subshell or group ends with the status of its last command.
+        *(
+            (
+                "gateway",
+                DEPLOY.replace(
+                    'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+                    f"|\n          {failing} && "
+                    'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+                ),
+            )
+            for failing in ("(false)", "{ false; }", "{ true; false; }")
+        ),
     ],
     ids=[
         "check-only",
@@ -543,6 +555,9 @@ from test_terraform_roots import (
         "apply-after-and-after-assigned-false",
         "apply-after-and-after-redirected-false",
         "apply-after-and-after-false-with-argument",
+        "apply-after-and-after-false-subshell-closed",
+        "apply-after-and-after-false-group-closed",
+        "apply-after-and-after-group-ending-false",
     ],
 )
 def test_a_job_whose_apply_steps_were_removed_applies_nothing(
@@ -618,6 +633,9 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         # `! false` succeeds, so the `&&` after it runs.
         "false || { ! false && "
         'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan; }',
+        # A group ending in `false` fails, so the `||` after it runs.
+        "|\n          { false; } || "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
     ],
     ids=[
         "after-and",
@@ -636,6 +654,7 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         "after-loop-after-or",
         "after-case-in-substitution-after-or",
         "after-and-after-negated-false-in-group",
+        "after-or-after-group-ending-false",
     ],
 )
 def test_an_apply_joined_to_another_command_applies(tmp_path: Path, run: str) -> None:

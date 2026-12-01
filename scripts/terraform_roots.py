@@ -486,9 +486,13 @@ def _commands(run: str) -> list[str]:
             kept = _guard(frames, code)
             lines += [kept] if code.strip() else []
             # Bash runs what `&&` joins after a success and `||` after a failure; only
-            # `false` is known to fail, and a skipped command keeps the status it found.
-            failed = failed if kept.lstrip().startswith("||") else _fails(code)
+            # `false` is known to fail, and a skipped command, or the `}` closing a
+            # group, keeps the status it found.
+            kept_status = kept.lstrip().startswith("||") or code.split()[:1] == ["}"]
+            failed = failed if kept_status else _fails(code)
             operator = "" if ch == ";" else run[i : i + 2]
+            # Review note: any other command counts as succeeding, so an apply after
+            # `cmd ||` stays skipped; it runs only when `cmd` fails, never every run.
             skipped = (operator == "||") != failed if operator else False
             code, glued = ("|| " if skipped else ""), -1
             i += 1 if ch == ";" else 2
