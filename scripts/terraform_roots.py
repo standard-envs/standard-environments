@@ -192,6 +192,12 @@ class _Frame:
     start_open: int = 0
     # Whether the current command began where a case pattern goes.
     start_pattern: bool = False
+    # For a substitution: the enclosing command's text and list status where it
+    # opened, where its own text starts in `code`, and whether a command in it ended.
+    outer: str = ""
+    failed: bool = False
+    start: int = 0
+    split: bool = False
 
 
 def _close(frames: list[_Frame]) -> _Frame:
@@ -213,10 +219,14 @@ def _word_end(code: str, i: int) -> int:
             if top == "'" and ch == "'":
                 closers.pop()
             continue
-        if top and ch == top:
+        if top and ch == top[-1]:
             closers.pop()
-        elif top == "`":
+        elif top in ("`", "$'"):
             pass
+        # `$'...'` ends at a `'` no backslash escapes, as in `$'it\'s'`.
+        elif code.startswith("$'", i) and _unquoted(closers):
+            closers.append("$'")
+            i += 1
         elif code.startswith(("$(", "${"), i):
             closers.append(")" if code[i + 1] == "(" else "}")
             i += 1
@@ -264,7 +274,7 @@ def _command_start(code: str, i: int, pattern: bool) -> int:
             return i
 
 
-def _fails(code: str, pattern: bool, failed: bool) -> bool:
+def _fails(code: str, pattern: bool, failed: bool, substituted: bool = False) -> bool:
     """Whether *code* fails: a pipeline's last command decides, `false` fails whatever
     its arguments, a `}` keeps *failed* and an `&` with nothing after succeeds."""
     i = stage = _command_start(code, 0, pattern)
@@ -292,6 +302,10 @@ def _fails(code: str, pattern: bool, failed: bool) -> bool:
         if not redirect and (words or not ASSIGNMENT.match(code, i)):
             words.append(code[i:end])
         i = _skip_space(code, end)
+    # A command of only assignments and redirections exits as its last substitution
+    # did (*substituted*), and an `&` with nothing after it succeeds.
+    if not words:
+        return substituted and bool(code[stage:].strip())
     return failed if words[:1] == ["}"] else words[:1] == ["false"]
 
 
@@ -371,6 +385,35 @@ def _commands(run: str) -> list[str]:
     glued = -1
     # Whether the last command run in the current list failed.
     failed = False
+    # A command ending inside a substitution cuts the enclosing one from `code`: its
+    # text then, where in `code` it resumes, and the last substitution's status.
+    head: tuple[str, int] | None = None
+    substituted = False
+
+    def status_text() -> str:
+        """The current command's text, rejoined across the substitutions in it."""
+        return head[0] + code[head[1] :] if head else code
+
+    def close() -> _Frame:
+        """Close the innermost substitution, back to the enclosing command's status."""
+        nonlocal head, substituted, failed
+        closed = _close(frames)
+        if not closed.arithmetic:
+            inner = code if closed.split else code[closed.start :]
+            skipped = inner.lstrip().startswith("||")
+            substituted = failed if skipped else _fails(inner, False, failed)
+        if closed.split:
+            head = (closed.outer + "x", len(code) + 1)
+        failed = closed.failed
+        return closed
+
+    def ended() -> None:
+        """Mark every open substitution as one a command in it ended."""
+        nonlocal head, substituted
+        for opened in frames[1:]:
+            opened.split = True
+        head, substituted = None, False
+
     while i < n:
         ch, frame = run[i], frames[-1]
         quote = frame.quote
@@ -382,6 +425,7 @@ def _commands(run: str) -> list[str]:
             if not pending:
                 kept = _guard(frames, code)
                 lines += [kept] if code.strip() else []
+                ended()
             code, i, glued = pending, i + 1, -1
             for heredoc in frame.heredocs:
                 i = _heredoc_end(run, i, *heredoc)
@@ -409,7 +453,15 @@ def _commands(run: str) -> list[str]:
             continue
         # `$((` and a bare `((` open arithmetic, closed by its frame's last `)`.
         if ch == "$" and quote in (None, '"') and run.startswith("(", i + 1):
-            frames.append(_Frame(arithmetic=run.startswith("(", i + 2), closer=")"))
+            frames.append(
+                _Frame(
+                    arithmetic=run.startswith("(", i + 2),
+                    closer=")",
+                    outer=status_text(),
+                    failed=failed,
+                    start=len(code) + 2,
+                )
+            )
             code, i = code + "$(", i + 2
             continue
         # `<(...)` and `>(...)` put a path into the word they are part of.
@@ -419,7 +471,11 @@ def _commands(run: str) -> list[str]:
             and not frame.arithmetic
             and run.startswith("(", i + 1)
         ):
-            frames.append(_Frame(closer=")"))
+            frames.append(
+                _Frame(
+                    closer=")", outer=status_text(), failed=failed, start=len(code) + 2
+                )
+            )
             code, i = code + run[i : i + 2], i + 2
             continue
         if (
@@ -435,9 +491,16 @@ def _commands(run: str) -> list[str]:
         if ch == "`" and (frame.closer == "`" or quote in (None, '"')):
             closing = frame.closer == "`"
             if closing:
-                _close(frames)
+                close()
             else:
-                frames.append(_Frame(closer="`"))
+                frames.append(
+                    _Frame(
+                        closer="`",
+                        outer=status_text(),
+                        failed=failed,
+                        start=len(code) + 1,
+                    )
+                )
             code, i = code + ch, i + 1
             glued = len(code) if closing else glued
             continue
@@ -458,7 +521,7 @@ def _commands(run: str) -> list[str]:
             frame.parens -= 1
         # Inside an open `case`, an unpaired `)` ends a pattern, not the substitution.
         elif ch == ")" and frame.closer == ")" and not frame.cases:
-            glued = -1 if _close(frames).command else len(code) + 1
+            glued = -1 if close().command else len(code) + 1
         # `;;`, `;&` and `;;&` end a case clause, so a pattern comes next.
         elif ch == ";" and frame.cases and run.startswith((";;", ";&"), i):
             frame.pattern = True
@@ -525,7 +588,8 @@ def _commands(run: str) -> list[str]:
             # Bash runs what `&&` joins after a success and `||` after a failure; only
             # `false` is known to fail, and a skipped command keeps the status it found.
             if not kept.lstrip().startswith("||"):
-                failed = _fails(code, leads, failed)
+                failed = _fails(status_text(), leads, failed, substituted)
+            ended()
             operator = "" if ch == ";" else run[i : i + 2]
             # Review note: any other command counts as succeeding, so an apply after
             # `cmd ||` stays skipped; it runs only when `cmd` fails, never every run.

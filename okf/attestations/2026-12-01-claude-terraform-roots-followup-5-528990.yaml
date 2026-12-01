@@ -68,3 +68,10 @@
   status: pass
   method: "reread against code"
   details: "Reread the Deploy root-check paragraph against _fails, _command_start, _word_end and _read_prefix in scripts/terraform_roots.py: a pipeline's last command decides, a false after a case pattern fails, an & ends a command, and a <(...) or >(...) redirection operand reads as a /dev/fd path."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup-5"
+  at: "2026-12-01T10:14:08.254429Z"
+  kind: reread
+  status: pass
+  method: "reread against code"
+  details: "Reread the Deploy root-check paragraph against _commands, close and _fails in scripts/terraform_roots.py: a substitution's commands no longer decide the enclosing command's status, a command of only assignments exits as its last substitution did, and _word_end ends a $'...' string at an unescaped quote."
