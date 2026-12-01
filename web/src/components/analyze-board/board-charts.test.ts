@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { createElement, Fragment } from "react";
 import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
-import { buildModel, fmt, gapN, labelFor, meta, pIs, rawP, say, whatWhy } from "./board-model";
+import { buildModel, fmt, gapN, labelFor, pIs, rawP, say, whatWhy } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
 import { curveLine, curves, frontierScatter, outliers, spread, taskDifficulty, stacked, headToHead, judgeCases, judgeDumbbell, linesByTask, metricRows, outcomes, rankChart, ranked, taskQuality, tick, type Option, type View, rowFit } from "./board-charts";
 import { overallScores, sectorPie, termScores, type SectorAxis } from "./board-sector-charts";

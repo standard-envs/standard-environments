@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import { alone, MetricChips } from "./analyze-board";
+import { alone } from "./analyze-board";
 import { buildModel, fmt, signed } from "./board-model";
 import { timeTick, type View } from "./board-charts";
 import { JudgesCompared, TaskTable, ToolTable, WeakTasks } from "./board-tables";
