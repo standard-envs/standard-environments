@@ -19,7 +19,7 @@ from ge_api.db.tables import (
     JobSubmission,
 )
 from ge_core.metering.payer import PAYER_RULE_VERSION, AttemptOutcome, Payer
-from ge_core.metering.usage import AmountKind, UsageSource
+from ge_core.metering.usage import AmountKind, PriceSource, UsageSource
 from ge_core.ports.runner import RunStatus
 from ge_worker.metering import (
     Launch,
@@ -40,12 +40,14 @@ def _price_orm(
     unit: str,
     price: str,
     region: str = "us-east1",
+    source: PriceSource = PriceSource.BILL_EXPORT,
     *,
     effective_from: date = AUG,
 ) -> ComputePrice:
     """One `ComputePrice` ORM row for a mock session."""
     return ComputePrice(
         price_id=uuid4(),
+        source=source,
         sku=sku,
         sku_id="SKU-ID",
         region=region,
@@ -305,11 +307,15 @@ async def test_record_launch_skips_existing_key_and_uses_distinct_on_sku() -> No
     await record_launch(fresh, _batch_launch())  # type: ignore[arg-type]
     price_sqls = [s for s in fresh.selects if "FROM compute_prices" in s]
     assert len(price_sqls) == 1
-    assert "SELECT DISTINCT ON (compute_prices.sku)" in price_sqls[0]
     assert (
-        "ORDER BY compute_prices.sku, compute_prices.effective_from DESC, "
-        "compute_prices.recorded_at DESC, compute_prices.price_id DESC" in price_sqls[0]
+        "SELECT DISTINCT ON (compute_prices.sku, compute_prices.source)"
+        in (price_sqls[0])
     )
+    assert (
+        "ORDER BY compute_prices.sku, compute_prices.source, "
+        "compute_prices.effective_from DESC, compute_prices.recorded_at DESC, "
+        "compute_prices.price_id DESC"
+    ) in price_sqls[0]
 
 
 async def test_record_launch_leaves_rates_null_when_unpriced_or_unknown() -> None:

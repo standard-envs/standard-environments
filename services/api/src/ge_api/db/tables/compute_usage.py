@@ -23,7 +23,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from ge_api.db.base import Base, Timestamp, created_at, pg_enum
 from ge_core.metering.cost_classes import CostClass
 from ge_core.metering.payer import AttemptOutcome, Payer
-from ge_core.metering.usage import AmountKind, UsageSource
+from ge_core.metering.usage import AmountKind, PriceSource, UsageSource
 
 #: Every table here gets `trg_<table>_append_only` from its migration.
 COMPUTE_USAGE_APPEND_ONLY_TABLES = (
@@ -231,15 +231,24 @@ class ComputeBillLine(Base):
 
 
 class ComputePrice(Base):
-    """One SKU's effective unit price, learned from the bill, from a date on."""
+    """One SKU's effective unit price, from the bill export or Catalog API."""
 
     __tablename__ = "compute_prices"
     __table_args__ = (
         sa.CheckConstraint("unit_price >= 0", name="unit_price_non_negative"),
         sa.Index("ix_compute_prices_sku", "sku", "region", "effective_from"),
+        sa.Index(
+            "ix_compute_prices_source_sku", "source", "sku", "region", "effective_from"
+        ),
     )
 
     price_id: Mapped[UUID] = _uuid_pk()
+    source: Mapped[PriceSource] = mapped_column(
+        pg_enum(PriceSource, "compute_price_source"),
+        nullable=False,
+        server_default=PriceSource.BILL_EXPORT.value,
+        default=PriceSource.BILL_EXPORT,
+    )
     sku: Mapped[str] = mapped_column(sa.Text, nullable=False)
     sku_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
     #: The export line's region; one SKU name can cover several (`Americas`).

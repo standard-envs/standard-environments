@@ -1,0 +1,264 @@
+"""Unit tests for Catalog API price sync and source isolation (STA-66 PR 2)."""
+
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy.dialects import postgresql
+
+from ge_api.db.tables import ComputePrice
+from ge_core.adapters.price_catalog import CatalogPrice
+from ge_core.metering.usage import PriceSource
+from ge_worker import billing_job
+from ge_worker.billing_sync import _refresh_prices
+from ge_worker.price_catalog import import_catalog_prices, sync_catalog_prices
+
+PG = postgresql.dialect()
+TODAY = date(2026, 12, 1)
+
+
+class _ExecuteResult:
+    """Minimal stand-in for `sqlalchemy.Result` supporting `.tuples()`."""
+
+    def __init__(self, rows: list[tuple[Any, ...]]) -> None:
+        """Store *rows* returned by a tuple query."""
+        self._rows = rows
+
+    def tuples(self) -> list[tuple[Any, ...]]:
+        """Return stored row tuples."""
+        return list(self._rows)
+
+
+@dataclass
+class _FakeSession:
+    """In-memory mock `AsyncSession` capturing Postgres SQL, inserts and adds."""
+
+    existing_catalog: list[tuple[str, str | None, str, Decimal]] = field(
+        default_factory=list
+    )
+    latest_bill_price: Decimal | None = None
+    selects: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+    bulk_inserts: list[tuple[str, str, list[dict[str, Any]]]] = field(
+        default_factory=list
+    )
+    added: list[Any] = field(default_factory=list)
+    locked: bool = False
+
+    def _compile(self, stmt: Any) -> tuple[str, dict[str, Any]]:
+        """Compile *stmt* under the PostgreSQL dialect and return `(sql, params)`."""
+        compiled = stmt.compile(dialect=PG)
+        return str(compiled), dict(compiled.params)
+
+    async def flush(self) -> None:
+        """No-op flush for `_refresh_prices`."""
+
+    def add(self, obj: Any) -> None:
+        """Record an ORM row added via `session.add`."""
+        self.added.append(obj)
+
+    async def scalar(self, stmt: Any) -> Any:
+        """Serve latest bill-export unit price lookups."""
+        sql, bound = self._compile(stmt)
+        self.selects.append((sql, bound))
+        return self.latest_bill_price
+
+    async def execute(
+        self,
+        stmt: Any,
+        params: Any = None,
+        execution_options: Any = None,
+    ) -> _ExecuteResult:
+        """Capture locks, inserts and catalog distinct-on lookups."""
+        del execution_options
+        sql, bound = self._compile(stmt)
+        if "pg_advisory_xact_lock" in sql:
+            self.locked = True
+            return _ExecuteResult([])
+        if sql.startswith("INSERT INTO "):
+            table = sql.split()[2]
+            rows = list(params) if isinstance(params, list) else [bound]
+            self.bulk_inserts.append((table, sql, rows))
+            return _ExecuteResult([])
+        self.selects.append((sql, bound))
+        return _ExecuteResult(self.existing_catalog)
+
+    @asynccontextmanager
+    async def begin(self):  # noqa: ANN201
+        """No-op async transaction context manager."""
+        yield
+
+
+def _sessions(session: _FakeSession) -> Any:
+    """Session factory yielding *session*."""
+
+    @asynccontextmanager
+    async def _open():  # noqa: ANN202
+        yield session
+
+    return _open
+
+
+async def test_import_catalog_prices_writes_only_new_or_moved_catalog_rows() -> None:
+    """Catalog sync diffs only against `source='catalog'` and writes on price moves."""
+    session = _FakeSession(
+        existing_catalog=[
+            # Held catalog price within PRICE_TOLERANCE (0.03160 vs 0.03161): skipped.
+            (
+                "N2 Instance Core running in Americas",
+                "us-east1",
+                "hour",
+                Decimal("0.03160"),
+            ),
+            # Held catalog price moved by >0.1% (0.50 -> 0.56): writes a new row.
+            ("Nvidia L4 GPU running in Americas", "us-east1", "hour", Decimal("0.50")),
+        ]
+    )
+    items = [
+        CatalogPrice(
+            sku="N2 Instance Core running in Americas",
+            sku_id="BB77",
+            region="us-east1",
+            unit="hour",
+            unit_price=Decimal("0.03161"),
+        ),
+        CatalogPrice(
+            sku="Nvidia L4 GPU running in Americas",
+            sku_id="A88A",
+            region="us-east1",
+            unit="hour",
+            unit_price=Decimal("0.56"),
+        ),
+        CatalogPrice(
+            sku="Jobs CPU in us-east1",
+            sku_id="05C9",
+            region="us-east1",
+            unit="second",
+            unit_price=Decimal("0.000018"),
+        ),
+        CatalogPrice(
+            sku="Network Internet Egress",
+            sku_id="NET1",
+            region="us-east1",
+            unit="gibibyte",
+            unit_price=Decimal("0.12"),
+        ),
+    ]
+
+    written = await import_catalog_prices(session, items, today=TODAY)  # type: ignore[arg-type]
+
+    assert written == 2
+    sql, bound = session.selects[0]
+    assert "SELECT DISTINCT ON" in sql
+    assert bound["source_1"] is PriceSource.CATALOG
+    table, _, rows = session.bulk_inserts[0]
+    assert table == "compute_prices"
+    assert [
+        (r["source"], r["sku"], r["unit_price"], r["effective_from"]) for r in rows
+    ] == [
+        (PriceSource.CATALOG, "Jobs CPU in us-east1", Decimal("0.000018"), TODAY),
+        (
+            PriceSource.CATALOG,
+            "Nvidia L4 GPU running in Americas",
+            Decimal("0.56"),
+            TODAY,
+        ),
+    ]
+
+
+async def test_sync_catalog_prices_fetches_before_locking_books() -> None:
+    """Catalog fetch runs before taking `IMPORT_LOCK` and writing rows."""
+    order: list[str] = []
+    session = _FakeSession()
+
+    class _Catalog:
+        """Fake catalog recording call order."""
+
+        async def prices(self) -> list[CatalogPrice]:
+            """Return one priced SKU after recording fetch timing."""
+            assert not session.locked
+            order.append("fetch")
+            return [
+                CatalogPrice(
+                    sku="Jobs CPU in us-east1",
+                    sku_id="05C9",
+                    region="us-east1",
+                    unit="second",
+                    unit_price=Decimal("0.000018"),
+                )
+            ]
+
+    written = await sync_catalog_prices(_sessions(session), _Catalog(), today=TODAY)
+
+    assert written == 1
+    assert order == ["fetch"]
+    assert session.locked is True
+
+
+async def test_refresh_prices_isolates_bill_export_from_catalog() -> None:
+    """`_refresh_prices` compares only `bill_export` rows and tags `bill_export`."""
+    session = _FakeSession(latest_bill_price=None)
+    await _refresh_prices(
+        session,  # type: ignore[arg-type]
+        [
+            {
+                "sku": "N2 Instance Core running in Americas",
+                "sku_id": "BB77",
+                "region": "us-east1",
+                "usage_unit": "hour",
+                "usage_date": TODAY,
+                "cost_micros": 31_610,
+                "usage_amount": Decimal(1),
+            }
+        ],
+    )
+
+    sql, bound = session.selects[0]
+    assert "compute_prices.source =" in sql
+    assert bound["source_1"] is PriceSource.BILL_EXPORT
+    assert len(session.added) == 1
+    row = session.added[0]
+    assert isinstance(row, ComputePrice)
+    assert row.source is PriceSource.BILL_EXPORT
+
+
+async def test_run_pass_syncs_catalog_before_bill_import_and_allocation(
+    monkeypatch,  # noqa: ANN001
+) -> None:
+    """`run_pass` runs Catalog sync first when given, then bill import and allocate."""
+    order: list[str] = []
+
+    async def _sync_catalog(_sessions, _catalog, *, today: date) -> int:  # noqa: ANN001
+        """Record catalog sync step and date."""
+        order.append(f"catalog:{today.isoformat()}")
+        return 3
+
+    async def _sync_billing(_sessions, _export, *, now: datetime) -> int:  # noqa: ANN001
+        """Record bill import step."""
+        del now
+        order.append("billing")
+        return 2
+
+    async def _allocate(_sessions, *, now: datetime) -> int:  # noqa: ANN001
+        """Record allocation step."""
+        del now
+        order.append("allocate")
+        return 1
+
+    monkeypatch.setattr(billing_job, "sync_catalog_prices", _sync_catalog)
+    monkeypatch.setattr(billing_job, "sync_billing", _sync_billing)
+    monkeypatch.setattr(billing_job, "allocate_usage", _allocate)
+
+    now = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)  # 02:00 America/Los_Angeles -> Dec 1
+    got = await billing_job.run_pass(
+        object(),  # type: ignore[arg-type]
+        object(),  # type: ignore[arg-type]
+        now=now,
+        catalog=object(),  # type: ignore[arg-type]
+    )
+
+    assert got == (2, 1)
+    assert order == ["catalog:2026-12-01", "billing", "allocate"]

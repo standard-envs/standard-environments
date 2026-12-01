@@ -168,7 +168,13 @@ async def write_estimates(session: AsyncSession) -> int:
     prices = (
         [
             PriceRow(
-                p.price_id, p.sku, p.region, p.unit, p.unit_price, p.effective_from
+                p.price_id,
+                p.sku,
+                p.region,
+                p.unit,
+                p.unit_price,
+                p.effective_from,
+                p.source,
             )
             # Oldest recorded first (tie-broken by price_id): `_price_for` picks later.
             for p in await session.scalars(

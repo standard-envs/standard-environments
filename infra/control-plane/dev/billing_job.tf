@@ -74,12 +74,12 @@ resource "google_cloud_run_v2_job_iam_member" "scheduler_runs_billing" {
   member   = "serviceAccount:${google_service_account.billing_scheduler[each.key].email}"
 }
 
-# Half an hour after the worker's `usage-close` sweep, so a pass prices what it closed.
+# Daily at 00:30 UTC, half an hour after the midnight `usage-close` sweep.
 resource "google_cloud_scheduler_job" "billing" {
   for_each  = local.main_vm
   name      = "ge-billing"
   region    = var.region
-  schedule  = "30 */6 * * *"
+  schedule  = "30 0 * * *"
   time_zone = "Etc/UTC"
 
   http_target {

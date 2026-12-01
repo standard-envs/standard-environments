@@ -457,3 +457,70 @@ def test_half_cent_boundaries_survive_repeating_per_second_rates() -> None:
     assert estimate_from_rate(spot_g2.lane, down_rate, Decimal(2249)) == 0
     # Exact non-repeating half-cent (0.5 c -> 1 c; half-even would yield 0 c).
     assert estimate_from_rate("cloudrun", Decimal(5_000), Decimal(1)) == 1
+
+
+def test_price_source_precedence_prefers_bill_export_and_falls_back_to_catalog() -> (
+    None
+):
+    """Bill-learned rows win over newer catalog rows; catalog fills unseen SKUs."""
+    from ge_core.metering.pricing import PRICE_SOURCE_PRECEDENCE, rate_micros
+    from ge_core.metering.usage import PriceSource
+
+    assert PRICE_SOURCE_PRECEDENCE == (PriceSource.BILL_EXPORT, PriceSource.CATALOG)
+    dec = date(2026, 12, 1)
+    rows = [
+        # Core & RAM exist in both sources: bill_export ($0.36/$0.036 -> 560 µ$/s)
+        # must win over newer catalog rows ($0.72/$0.072 -> 1,120 µ$/s).
+        PriceRow(
+            uuid4(),
+            "N2 Instance Core running in Americas",
+            "us-east1",
+            "hour",
+            Decimal("0.36"),
+            AUG,
+            PriceSource.BILL_EXPORT,
+        ),
+        PriceRow(
+            uuid4(),
+            "N2 Instance Ram running in Americas",
+            "us-east1",
+            "gibibyte hour",
+            Decimal("0.036"),
+            AUG,
+            PriceSource.BILL_EXPORT,
+        ),
+        PriceRow(
+            uuid4(),
+            "N2 Instance Core running in Americas",
+            "us-east1",
+            "hour",
+            Decimal("0.72"),
+            dec,
+            PriceSource.CATALOG,
+        ),
+        PriceRow(
+            uuid4(),
+            "N2 Instance Ram running in Americas",
+            "us-east1",
+            "gibibyte hour",
+            Decimal("0.072"),
+            dec,
+            PriceSource.CATALOG,
+        ),
+        # GPU SKU exists only in catalog ($36/h -> 10,000 µ$/s): catalog fills it.
+        PriceRow(
+            uuid4(),
+            "Nvidia L4 GPU running in Americas",
+            "us-east1",
+            "hour",
+            Decimal("36"),
+            dec,
+            PriceSource.CATALOG,
+        ),
+    ]
+    host_only = rate_micros(_batch(boot_disk_gib=None), rows, dec)
+    assert host_only == Decimal("560")
+    with_unseen_gpu = rate_micros(
+        _batch(boot_disk_gib=None, gpu_type="L4", gpu_count=1), rows, dec
+    )
+    assert with_unseen_gpu == Decimal("10560")

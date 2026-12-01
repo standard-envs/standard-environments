@@ -15,8 +15,11 @@ from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_core.adapters.billing_export import BillingExport
+from ge_core.adapters.price_catalog import PriceCatalog
+from ge_core.metering.usage import BILL_DAY
 from ge_worker.billing_sync import Export, sync_billing, watermark
 from ge_worker.cost_jumps import jump_report
+from ge_worker.price_catalog import Catalog, sync_catalog_prices
 from ge_worker.usage_allocate import allocate_usage
 
 logger = logging.getLogger(__name__)
@@ -60,9 +63,18 @@ def _limit_statements(setting: str, dbapi_connection: Any, _record: Any) -> None
 
 
 async def run_pass(
-    sessions: async_sessionmaker[AsyncSession], export: Export, *, now: datetime
+    sessions: async_sessionmaker[AsyncSession],
+    export: Export,
+    *,
+    now: datetime,
+    catalog: Catalog | None = None,
 ) -> tuple[int, int]:
-    """Import new export lines, then price and split the books; the rows each wrote."""
+    """Sync Catalog prices (when configured), import the bill, then price the books."""
+    if catalog is not None:
+        synced = await sync_catalog_prices(
+            sessions, catalog, today=now.astimezone(BILL_DAY).date()
+        )
+        logger.info("catalog price sync wrote=%d", synced)
     imported = await sync_billing(sessions, export, now=now)
     allocated = await allocate_usage(sessions, now=now)
     return imported, allocated
@@ -75,6 +87,7 @@ async def run_and_report(
     now: datetime,
     floor_usd: Decimal,
     multiple: Decimal,
+    catalog: Catalog | None = None,
 ) -> tuple[int, int]:
     """One pass, then the WARNING line naming the bill lines its import made jump."""
     async with sessions() as session:
@@ -87,7 +100,7 @@ async def run_and_report(
         multiple=multiple,
     )
     try:
-        result = await run_pass(sessions, export, now=now)
+        result = await run_pass(sessions, export, now=now, catalog=catalog)
     except BaseException:
         # Report after a failed pass too: its import has moved the watermark, so no
         # later pass would see these jumps as new. The pass's error is the one raised.
@@ -130,13 +143,16 @@ async def _main() -> None:
     sessions = billing_sessions()
     try:
         await assert_database_schema_current(sessions)
-        export = BillingExport(project=table.split(".", 1)[0], table=table)
+        project = table.split(".", 1)[0]
+        export = BillingExport(project=project, table=table)
+        catalog = PriceCatalog(quota_project=project)
         imported, allocated = await run_and_report(
             sessions,
             export,
             now=datetime.now(UTC),
             floor_usd=settings.cost_jump_floor_usd,
             multiple=settings.cost_jump_multiple,
+            catalog=catalog,
         )
     finally:
         await dispose_engine()

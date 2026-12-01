@@ -1,0 +1,243 @@
+"""Unit tests for the Cloud Billing Catalog API adapter (STA-66 PR 2)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Any
+
+import pytest
+
+from ge_core.adapters.price_catalog import (
+    CATALOG_SERVICES,
+    CatalogPrice,
+    PriceCatalog,
+    PriceCatalogError,
+)
+
+
+@dataclass
+class _Response:
+    """Minimal stand-in for `requests.Response`."""
+
+    status_code: int
+    payload: Any
+
+    @property
+    def content(self) -> bytes:
+        """Non-empty bytes whenever a payload is present."""
+        return b"{}" if self.payload is not None else b""
+
+    def json(self) -> Any:
+        """Return the configured JSON payload."""
+        return self.payload
+
+
+class _FakeSession:
+    """Serves canned Catalog API pages and records every request."""
+
+    def __init__(self, pages: dict[tuple[str, str | None], _Response]) -> None:
+        """Map `(url, pageToken)` to responses."""
+        self._pages = pages
+        self.calls: list[tuple[str, str, dict[str, Any], dict[str, Any]]] = []
+
+    def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        params: dict[str, Any] | None = None,
+        headers: dict[str, Any] | None = None,
+        timeout: Any = None,
+    ) -> _Response:
+        """Record the call and return the matching canned response."""
+        del timeout
+        p = dict(params or {})
+        h = dict(headers or {})
+        self.calls.append((method, url, p, h))
+        return self._pages[(url, p.get("pageToken"))]
+
+
+async def test_catalog_expands_multi_region_skus_and_filters_unpriced() -> None:
+    """Multi-region SKUs expand per region, unpriced SKUs drop, pagination continues."""
+    ce_url = (
+        "https://cloudbilling.googleapis.com/v1/services/"
+        f"{CATALOG_SERVICES['Compute Engine']}/skus"
+    )
+    cr_url = (
+        "https://cloudbilling.googleapis.com/v1/services/"
+        f"{CATALOG_SERVICES['Cloud Run']}/skus"
+    )
+    session = _FakeSession(
+        {
+            (ce_url, None): _Response(
+                200,
+                {
+                    "skus": [
+                        {
+                            "skuId": "A88A-5A60-E821",
+                            "description": "Nvidia L4 GPU running in Americas",
+                            "serviceRegions": ["us-central1", "us-east1"],
+                            "pricingInfo": [
+                                {
+                                    "pricingExpression": {
+                                        "usageUnitDescription": "hour",
+                                        "displayQuantity": 1,
+                                        "tieredRates": [
+                                            {
+                                                "startUsageAmount": 0,
+                                                "unitPrice": {
+                                                    "currencyCode": "USD",
+                                                    "units": "0",
+                                                    "nanos": 560040239,
+                                                },
+                                            }
+                                        ],
+                                    }
+                                }
+                            ],
+                        },
+                        {
+                            "skuId": "EGRESS-1",
+                            "description": "Network Internet Egress from Americas",
+                            "serviceRegions": ["us-east1"],
+                            "pricingInfo": [
+                                {
+                                    "pricingExpression": {
+                                        "usageUnitDescription": "gibibyte",
+                                        "displayQuantity": 1,
+                                        "tieredRates": [
+                                            {
+                                                "startUsageAmount": 0,
+                                                "unitPrice": {
+                                                    "currencyCode": "USD",
+                                                    "units": "0",
+                                                    "nanos": 120000000,
+                                                },
+                                            }
+                                        ],
+                                    }
+                                }
+                            ],
+                        },
+                    ],
+                    "nextPageToken": "page-2",
+                },
+            ),
+            (ce_url, "page-2"): _Response(
+                200,
+                {
+                    "skus": [
+                        {
+                            "skuId": "6AE1-525F-8B80",
+                            "description": "Balanced PD Capacity",
+                            "serviceRegions": ["us-east1"],
+                            "pricingInfo": [
+                                {
+                                    "pricingExpression": {
+                                        "usageUnitDescription": "gibibyte month",
+                                        "displayQuantity": 1,
+                                        "tieredRates": [
+                                            {
+                                                "startUsageAmount": 0,
+                                                "unitPrice": {
+                                                    "currencyCode": "USD",
+                                                    "units": "0",
+                                                    "nanos": 100000000,
+                                                },
+                                            }
+                                        ],
+                                    }
+                                }
+                            ],
+                        }
+                    ]
+                },
+            ),
+            (cr_url, None): _Response(
+                200,
+                {
+                    "skus": [
+                        {
+                            "skuId": "05C9-C781-2F53",
+                            "description": "Jobs CPU in us-east1",
+                            "serviceRegions": ["us-east1"],
+                            "pricingInfo": [
+                                {
+                                    "pricingExpression": {
+                                        "usageUnitDescription": "second",
+                                        "displayQuantity": 1,
+                                        "tieredRates": [
+                                            {
+                                                "startUsageAmount": 0,
+                                                "unitPrice": {
+                                                    "currencyCode": "USD",
+                                                    "units": "0",
+                                                    "nanos": 18000,
+                                                },
+                                            }
+                                        ],
+                                    }
+                                }
+                            ],
+                        }
+                    ]
+                },
+            ),
+        }
+    )
+
+    catalog = PriceCatalog(quota_project="ge-proj", session=session)
+    got = await catalog.prices()
+
+    assert CATALOG_SERVICES == {
+        "Compute Engine": "6F81-5844-456A",
+        "Cloud Run": "152E-C115-5142",
+    }
+    assert got == [
+        CatalogPrice(
+            sku="Nvidia L4 GPU running in Americas",
+            sku_id="A88A-5A60-E821",
+            region="us-central1",
+            unit="hour",
+            unit_price=Decimal("0.560040239"),
+        ),
+        CatalogPrice(
+            sku="Nvidia L4 GPU running in Americas",
+            sku_id="A88A-5A60-E821",
+            region="us-east1",
+            unit="hour",
+            unit_price=Decimal("0.560040239"),
+        ),
+        CatalogPrice(
+            sku="Balanced PD Capacity",
+            sku_id="6AE1-525F-8B80",
+            region="us-east1",
+            unit="gibibyte month",
+            unit_price=Decimal("0.1"),
+        ),
+        CatalogPrice(
+            sku="Jobs CPU in us-east1",
+            sku_id="05C9-C781-2F53",
+            region="us-east1",
+            unit="second",
+            unit_price=Decimal("0.000018"),
+        ),
+    ]
+    assert all(h == {"X-Goog-User-Project": "ge-proj"} for _, _, _, h in session.calls)
+
+
+async def test_catalog_raises_on_http_error() -> None:
+    """Non-200 responses raise `PriceCatalogError` with status and message."""
+    url = (
+        "https://cloudbilling.googleapis.com/v1/services/"
+        f"{CATALOG_SERVICES['Cloud Run']}/skus"
+    )
+    session = _FakeSession(
+        {(url, None): _Response(429, {"error": {"message": "rate limited"}})}
+    )
+    catalog = PriceCatalog(
+        services={"Cloud Run": CATALOG_SERVICES["Cloud Run"]}, session=session
+    )
+    with pytest.raises(PriceCatalogError, match="429: rate limited"):
+        await catalog.prices()

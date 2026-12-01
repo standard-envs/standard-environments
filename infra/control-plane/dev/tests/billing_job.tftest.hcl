@@ -82,8 +82,8 @@ run "the_schedule_follows_the_worker_sweep" {
   command = plan
 
   assert {
-    condition     = google_cloud_scheduler_job.billing["ge-dev-main"].schedule == "30 */6 * * *"
-    error_message = "A pass runs half an hour after the worker's usage-close sweep."
+    condition     = google_cloud_scheduler_job.billing["ge-dev-main"].schedule == "30 0 * * *"
+    error_message = "A daily pass runs half an hour after the midnight usage-close sweep."
   }
 }
 
