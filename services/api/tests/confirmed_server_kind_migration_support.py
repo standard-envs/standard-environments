@@ -2,7 +2,6 @@
 
 import sqlalchemy as sa
 
-BEFORE = "f4b8d2e6a371"
 CONFIRMED = "e1b6d3a9c704"
 
 

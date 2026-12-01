@@ -28,12 +28,6 @@ from ge_api.testing import (
 REWARDS = {"model-a": (1.0, 0.6, 0.2), "model-b": (0.4, 0.4, 0.0)}
 #: Three complete run groups, the fewest that give a task correlation matrix.
 THREE = {**REWARDS, "model-c": (0.9, 0.1, 0.5)}
-#: Four tasks of which model-a and model-b skipped the last: one complete run group.
-SAMPLED = {
-    "model-a": (1.0, 0.6, 0.2, None),
-    "model-b": (0.4, 0.4, 0.0, None),
-    "model-c": (0.9, 0.1, 0.5, 1.0),
-}
 
 
 async def _scored(session, rewards=REWARDS):

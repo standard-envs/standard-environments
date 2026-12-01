@@ -6,16 +6,11 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 import sqlalchemy as sa
-from custom_benchmark_rounds_api_support import ADMIN, STRANGER
 from dataset_reads_api_support import (
     two_publications,  # noqa: F401 (fixture)
 )
-from run_groups_api_support import USER
-from test_run_audience_keys import READER
 
 from ge_api.db.tables import JobSubmission, Trial
-
-EVERYONE = (USER, READER, STRANGER, ADMIN)
 
 
 async def _make_private(session, job_id: UUID) -> None:

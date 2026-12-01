@@ -10,7 +10,6 @@ from ge_api.db.tables import (
     Analysis,
 )
 
-ADMIN = "dev-admin"
 TREE = "sha256:" + "d" * 64
 
 

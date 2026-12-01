@@ -1,8 +1,5 @@
 """Helpers for tests of human review cohorts."""
 
-OWNER = "dev-contributor"
-EDITOR = "dev-reviewer"
-VIEWER = "dev-lab"
 DESCRIPTOR = dict(
     version=1,
     method="n_way_preference",

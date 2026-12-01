@@ -4,7 +4,6 @@
 # 2026-11-15, and 148 test modules on `main` are over 1,000 lines.
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -28,46 +27,7 @@ from ge_api.services.runs import (
     viewer_owns,
 )
 
-#: Tables the calculator reads that ask for nothing, each with the reason; none today.
-NO_ASK: dict[str, str] = {}
-#: Evidence tables whose guard refuses every update, and the refusals' SQLSTATEs.
-IMMUTABLE_TABLES = [
-    "human_review_samples",
-    "human_review_presentations",
-    "human_review_candidates",
-    "human_review_decisions",
-]
-#: Tables whose seeds read child rows a delete cascades away and an insert precedes:
-#: their insert names no run, and each child's own insert asks.
-CHILD_SEEDED_TABLES = [
-    "custom_benchmarks",
-    "run_groups",
-    "run_group_tasks",
-    "run_group_attempt_slots",
-]
 IMMUTABLE, POINTED_AT = "23514", ("23503", "23001")
-MIGRATION = (
-    Path(__file__).resolve().parents[3]
-    / "services/api/migrations/versions/20261114_run_list_rows.py"
-)
-MARK_MIGRATION = MIGRATION.with_name("20261123_stamp_generated_origin.py")
-BENCHMARK_MIGRATION = MIGRATION.with_name("20261129_open_benchmark_key.py")
-
-
-#: Rows written per asked table over 18 days in production (sample of 2026-11-15);
-#: every other asked table wrote under 12,000.
-PRODUCTION_WRITES = {
-    "tasks": 594_774,
-    "job_submissions": 479_707,
-    "job_outcomes": 268_620,
-    "trial_grades": 194_387,
-    "dataset_pipeline_definitions": 143_620,
-    "canonical_dataset_tasks": 113_280,
-    "trials": 37_181,
-    "trial_rewards": 25_051,
-    "job_env": 20_484,
-    "jobs": 12_941,
-}
 
 
 async def _stored(session) -> tuple[dict[UUID, Any], dict[UUID, list[RunListPart]]]:

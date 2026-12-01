@@ -4,10 +4,6 @@ import asyncio
 
 import sqlalchemy as sa
 
-from ge_core.ports.identity import Principal, Role
-
-ADMIN = Principal(user_id="operator", role=Role.ADMIN)
-
 
 async def _waits_on_a_lock(
     observer, pending: asyncio.Task, *, backend: int | None = None

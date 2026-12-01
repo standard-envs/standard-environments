@@ -33,7 +33,3 @@ async def _going_run(session, retrying=False):
     await session.flush()
     await drain_score_queue(session)
     return benchmark, tasks, launch, going
-
-
-#: Statements only a statistics build sends: its cell write and its pair query.
-STATISTICS = ("INSERT INTO analyze_board_cells", "FROM cells a JOIN cells b")

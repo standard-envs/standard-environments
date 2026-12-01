@@ -21,9 +21,6 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_core.models.task import TaskVisibility
-from ge_core.ports.identity import Principal, Role
-
-READER = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
 
 
 async def _lineage(session) -> tuple[dict[str, JobSubmission], CustomBenchmark, Task]:
@@ -88,20 +85,6 @@ async def _lineage(session) -> tuple[dict[str, JobSubmission], CustomBenchmark, 
     )
     await session.flush()
     return jobs, benchmark, successor
-
-
-LENT = {
-    "launched",
-    "replacement",
-    "retry",
-    "retry of retry",
-    "regrade",
-    "legacy parent",
-    "legacy exact trial",
-}
-
-
-GRANTS = ["view", "withdrawn", "successor readable", "published", "owner"]
 
 
 def _recursed(node: dict) -> float:

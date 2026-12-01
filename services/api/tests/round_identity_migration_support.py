@@ -14,29 +14,6 @@ from ge_api.db.tables.identity import User
 from ge_api.testing import API_ROOT
 from ge_core.ports.identity import Role
 
-BEFORE = "c4e1d8a2f6b9"
-
-#: The document `evaluation_config()` stores (shape of production trial rows).
-DOCUMENT = {
-    "model_provider": "self-hosted",
-    "model_name": "unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF",
-    "model_quantization": "UD-Q4_K_XL",
-    "model_parameters": {"temperature": 0.65, "top_p": 0.95},
-    "harness": "claude-code",
-    "harness_version": "2.1.292",
-    "reasoning_effort": "provider_default",
-    "agent_options": {},
-    "credential_source": "platform",
-    "environment": {"type": "docker", "source_build": False},
-    "judge": {
-        "backend": "claude-code",
-        "model": "claude-haiku-4-5-20251001",
-        "effort": "provider_default",
-        "credential_source": "byo_oauth",
-    },
-}
-LARGER_JUDGE = {**DOCUMENT, "judge": {**DOCUMENT["judge"], "model": "claude-x-1m"}}
-
 
 def _alembic(url: str):
     """Alembic aimed at `url` through the documented `-x url=` override."""

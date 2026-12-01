@@ -365,15 +365,6 @@ async def _complete_round(
     return trials
 
 
-#: run-analysis's results.csv header, as its 2026-10-07 pinchbench run wrote it.
-_RESULTS_HEADER = (
-    "benchmark_id,capability_key,capability_label,task_id,task_name,harness,model,"
-    "round,run_group_id,attempt_number,job_id,trial_id,started_at,outcome,reward,"
-    "passed,task_status,platform_signal,error_type,failure_mode,strengths,"
-    "weaknesses,what_changed,improvement,analysis_path\n"
-)
-
-
 async def _stored_round(session: AsyncSession, dataset_id: UUID) -> CompletedRound:
     """A complete, registered community round of *dataset_id*, committed."""
     await _complete_round(
@@ -401,27 +392,6 @@ async def _stored_round(session: AsyncSession, dataset_id: UUID) -> CompletedRou
 # --------------------------------------------------------------------------
 # gap 6 -- ?dataset_id= on GET /tasks
 # --------------------------------------------------------------------------
-
-
-COUNTED_EVIDENCE_CASES = frozenset(
-    {
-        "zero",
-        "positive",
-        "invalid",
-        "unproven",
-        "contradicted",
-        "child_exit",
-        "agent_live",
-        "legacy_unverified",
-        "missing_evidence",
-    }
-)
-_STAMPED_REASON = {
-    "unproven": "verifier_isolation_unproven",
-    "contradicted": "artifact_hmac_mismatch",
-    "child_exit": "child_exit_unproven",
-    "agent_live": "agent_session_absence_unproven",
-}
 
 
 async def _register(session):

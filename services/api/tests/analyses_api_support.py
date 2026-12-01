@@ -73,12 +73,3 @@ async def _job(session, owner: str) -> JobSubmission:
     await session.flush()
     await session.commit()
     return job
-
-
-#: The round routes' operation ids as main published them before /analyses.
-ROUND_OPERATIONS = {
-    ("GET", "/rounds/{round_id}/analyses"): "listAnalyses",
-    ("POST", "/rounds/{round_id}/analyses"): "publishRoundAnalysis",
-    ("GET", "/round-analyses/{analysis_id}"): "readRoundAnalysis",
-    ("GET", "/round-analyses/{analysis_id}/files/content"): "readRoundAnalysisFile",
-}

@@ -7,9 +7,6 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from dataset_reads_api_support import (
-    CURATOR,
-    READER,
-    STRANGER,
     _digest,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,31 +14,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import (
     CanonicalDatasetTask,
     Task,
-)
-from ge_api.services.dataset_filters import (
-    PublicationFilters,
-)
-from ge_core.ports.identity import Principal, Role
-
-PRINCIPALS = {
-    "signed-out": None,
-    "stranger": Principal(user_id=STRANGER, role=Role.CONTRIBUTOR),
-    "author": Principal(user_id=READER, role=Role.CONTRIBUTOR),
-    "admin": Principal(user_id=CURATOR, role=Role.ADMIN),
-}
-FILTERS = (
-    PublicationFilters(),
-    PublicationFilters(domains=("finance_accounting",)),
-    PublicationFilters(domains=("Finance & Accounting",)),
-    PublicationFilters(domains=("office",)),
-    PublicationFilters(capabilities=("research_information_retrieval",)),
-    PublicationFilters(capabilities=("coding_software_maintenance",)),
-    PublicationFilters(
-        domains=("health_medicine",), capabilities=("research_information_retrieval",)
-    ),
-    PublicationFilters(domains=("mathematics",)),
-    PublicationFilters(q="alpha"),
-    PublicationFilters(q="beta corpus", domains=("health_medicine",)),
 )
 
 
@@ -75,7 +47,3 @@ def _membership(dataset_id: UUID, ordinal: int, task: Task) -> dict[str, Any]:
         "dimensions": ["correctness"],
         "app_identities": [],
     }
-
-
-#: The taxonomy version a newer release's process builds the pairs for.
-NEWER = "v-newer"

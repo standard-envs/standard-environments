@@ -15,8 +15,6 @@ from ge_api.db.tables import (
 )
 from ge_core.ports.runner import RunStatus
 
-LAB = "dev-lab"
-
 
 async def _own_round(session, dataset, members, user, *, start=50):
     """A round `user` launched on the dataset as an owner-only run group: its trials,
