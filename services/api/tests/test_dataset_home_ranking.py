@@ -233,16 +233,13 @@ class _Session:
                 and job.shape == SHAPE
                 and job.job_id not in self.asked_ids
             )
-            shared_ok = (
-                self.principal is not None
-                and not self.principal.is_admin
-                and job.shared_visible
+            shared_ok = self.principal is not None and job.shared_visible
+            readable = (
+                (self.principal is not None and self.principal.is_admin)
+                or job.stored_visible
+                or shared_ok
             )
-            stored_ok = (
-                not job.purged
-                and job.stored_graded
-                and (job.stored_visible or shared_ok)
-            )
+            stored_ok = not job.purged and job.stored_graded and readable
             if (current_row and stored_ok) or (not current_row and live_ok):
                 eligible.append(job)
         self.ranked_job_ids = {job.job_id for job in eligible}
@@ -304,33 +301,53 @@ async def test_home_ranking_uses_stored_current_rows_and_live_fallbacks(
                 jobs["current_stored"].job_id,
                 jobs["asked_live"].job_id,
                 jobs["missing_live"].job_id,
+                jobs["stale_live"].job_id,
             }
-            | ({jobs["current_shared"].job_id} if principal_kind == "reader" else set())
+            | (
+                {jobs["current_shared"].job_id}
+                if principal_kind in {"reader", "admin"}
+                else set()
+            )
+            | (
+                {jobs["current_admin_only"].job_id}
+                if principal_kind == "admin"
+                else set()
+            )
         )
         if build_shape == SHAPE
         else {
             jobs["current_ungraded"].job_id,
             jobs["current_shared"].job_id,
+            jobs["stale_live"].job_id,
             jobs["asked_live"].job_id,
             jobs["missing_live"].job_id,
         }
     )
     assert case.session.ranked_job_ids == expected_job_ids
     assert jobs["current_purged"].job_id not in case.session.ranked_job_ids
-    if principal_kind == "reader" and build_shape == SHAPE:
+    if principal_kind in {"reader", "admin"} and build_shape == SHAPE:
         assert jobs["current_stored"].job_id in case.session.ranked_job_ids
         assert jobs["current_shared"].job_id in case.session.ranked_job_ids
+    if principal_kind == "admin" and build_shape == SHAPE:
+        assert not jobs["current_admin_only"].stored_visible
+        assert not jobs["current_admin_only"].shared_visible
+        assert jobs["current_admin_only"].job_id in case.session.ranked_job_ids
+    if build_shape == SHAPE:
+        assert jobs["stale_live"].job_id in case.session.ranked_job_ids
     assert [
         (row.publication.dataset_id, row.scored_run_count) for row in case.listing.rows
     ] == (
         [
-            (current_publication, 3 if principal_kind == "reader" else 2),
+            (
+                current_publication,
+                {"anonymous": 3, "reader": 4, "admin": 5}[principal_kind],
+            ),
             (next_publication, 1),
             (empty_publication, 0),
         ]
         if build_shape == SHAPE
         else [
-            (current_publication, 3),
+            (current_publication, 4),
             (next_publication, 1),
             (empty_publication, 0),
         ]
@@ -361,13 +378,19 @@ async def test_taxonomy_filter_uses_live_publication_rank(
     }
     assert case.session.ranked_job_ids == {
         case.jobs[name].job_id
-        for name in ("current_ungraded", "current_shared", "asked_live", "missing_live")
+        for name in (
+            "current_ungraded",
+            "current_shared",
+            "stale_live",
+            "asked_live",
+            "missing_live",
+        )
     }
     assert [
         (row.publication.dataset_id, row.scored_run_count) for row in case.listing.rows
     ] == [
         (next_publication, 3),
-        (current_publication, 1),
+        (current_publication, 2),
         (empty_publication, 0),
     ]
 
@@ -443,7 +466,21 @@ async def _run_home_ranking_case(
         live_visible=True,
         shared_visible=True,
     )
+    current_admin_only = job(
+        current_publication,
+        stored_visible=False,
+        live_graded=False,
+        live_visible=False,
+    )
     current_purged = job(current_publication, purged=True)
+    stale_live = job(
+        current_publication,
+        current=False,
+        stored_graded=False,
+        stored_visible=False,
+        live_graded=True,
+        live_visible=True,
+    )
     asked_live = job(
         current_publication,
         stored_graded=False,
@@ -468,7 +505,9 @@ async def _run_home_ranking_case(
         current_stored,
         current_ungraded,
         current_shared,
+        current_admin_only,
         current_purged,
+        stale_live,
         asked_live,
         missing_live,
         stale_hidden_live,
@@ -553,7 +592,9 @@ async def _run_home_ranking_case(
             "current_stored": current_stored,
             "current_ungraded": current_ungraded,
             "current_shared": current_shared,
+            "current_admin_only": current_admin_only,
             "current_purged": current_purged,
+            "stale_live": stale_live,
             "asked_live": asked_live,
             "missing_live": missing_live,
             "stale_hidden_live": stale_hidden_live,
