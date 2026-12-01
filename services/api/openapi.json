@@ -25204,6 +25204,10 @@
           "failure_stage": {
             "anyOf": [
               {
+                "enum": [
+                  "agent",
+                  "grader"
+                ],
                 "type": "string"
               },
               {

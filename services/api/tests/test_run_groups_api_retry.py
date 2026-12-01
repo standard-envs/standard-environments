@@ -2026,6 +2026,9 @@ async def test_partial_slot_retry_preserves_one_stable_task_child(
         "error": None,
         "outcomes": {"scored": 0, "void": 0, "unscored": 0, "failed": 0},
         "void_trials": [],
+        "failure_stage": None,
+        "failure_reason": None,
+        "failure_trial_id": None,
     }
     assert pending.json()["progress"]["terminal_count"] == 1
 
@@ -2055,6 +2058,9 @@ async def test_partial_slot_retry_preserves_one_stable_task_child(
         "error": None,
         "outcomes": {"scored": 0, "void": 0, "unscored": 0, "failed": 0},
         "void_trials": [],
+        "failure_stage": "agent",
+        "failure_reason": "runner_transport",
+        "failure_trial_id": None,
     }
     assert terminal.json()["progress"]["terminal_count"] == 2
 
