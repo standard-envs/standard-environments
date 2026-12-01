@@ -48,8 +48,11 @@ class FailureTrialEvidence(NamedTuple):
 def matching_failure_trial(
     rows: Sequence[FailureTrialEvidence], error: str
 ) -> UUID | None:
-    """The trial whose stored failure names *error*, or the lone trial; None when
-    several disagree."""
+    """The first trial whose stored failure names *error*, or the lone trial.
+
+    The rows arrive in the writer's `(started_at, trial_id)` order, so repeated
+    identical failure text links the attempt the job's text came from.
+    """
     ids = [
         row.trial_id
         for row in rows
@@ -62,10 +65,8 @@ def matching_failure_trial(
             == error
         )
     ]
-    if len(ids) == 1:
-        return ids[0]
     if ids:
-        return None
+        return ids[0]
     return rows[0].trial_id if len(rows) == 1 else None
 
 

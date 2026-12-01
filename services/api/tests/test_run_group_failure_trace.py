@@ -105,14 +105,14 @@ def test_an_exception_detail_also_names_its_trial() -> None:
     assert matching_failure_trial(rows, "RegradeError: evidence was refused") == failed
 
 
-def test_identical_failure_text_in_two_trials_links_neither() -> None:
-    """The same generic text on two attempts names no single verifier log."""
+def test_identical_failure_text_links_the_first_attempt() -> None:
+    """Repeated text links the attempt the writer took, the first in start order."""
     first, second = uuid4(), uuid4()
     rows = [
         FailureTrialEvidence(first, "grader refused", None, None),
         FailureTrialEvidence(second, "grader refused", None, None),
     ]
-    assert matching_failure_trial(rows, "grader refused") is None
+    assert matching_failure_trial(rows, "grader refused") == first
 
 
 def test_a_single_trial_is_linked_when_no_text_matches() -> None:

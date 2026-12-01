@@ -85,6 +85,13 @@ describe("failure-reasons", () => {
     ).toBe(REFERENCE_FAILURE_MEANING);
     expect(
       referenceFailureMeaning(
+        "ERROR: The grader's reference solution failed because the task's tests are incorrect",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBe(REFERENCE_FAILURE_MEANING);
+    expect(
+      referenceFailureMeaning(
         "ERROR: the reference solution failed",
         "verifier",
         "verifier_not_scored",

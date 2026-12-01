@@ -51,7 +51,8 @@ export const REFERENCE_FAILURE_MEANING =
 const GRADER_FAILURE_LINE =
   /^(?:\[[^\]\n]+\]\s+(?:NOT SCORED|HARD FAIL)\b|HARD FAIL\b|ERROR\b)/i;
 /** Quoted spans, dropped before the reference phrase is read on that line. */
-const QUOTED_SPAN = /'[^']*'|"[^"]*"|‘[^’]*’|“[^”]*”/g;
+const QUOTED_SPAN =
+  /(?<!\w)'[^'\n]*'(?!\w)|"[^"\n]*"|‘[^’\n]*’|“[^”\n]*”/g;
 
 
 /** The reference-failure meaning when a grading phase reports *message*; null otherwise.
