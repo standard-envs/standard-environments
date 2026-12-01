@@ -930,8 +930,7 @@ def test_offline_xls2xlsx_guards_refuse_network_and_escape_directly(
     outside = tmp_path.parent / "outside.htm"
     outside.write_text("bad", encoding="utf-8")
 
-    token = _sheets._ACTIVE_XLS_ROOT.set(temp_root)
-    try:
+    with _sheets._active_xls_conversion(temp_root):
         with pytest.raises(_sheets.RefusedArtifact):
             htmlxls2xlsx_mod.CSSStyle.read("http://127.0.0.1:9/x.css")
         with pytest.raises(_sheets.RefusedArtifact):
@@ -946,10 +945,8 @@ def test_offline_xls2xlsx_guards_refuse_network_and_escape_directly(
             htmlxls2xlsx_mod.cssutils.parseString(
                 '@import url("file:///etc/passwd");', validate=False
             )
-    finally:
-        _sheets._ACTIVE_XLS_ROOT.reset(token)
 
-    # Prove non-.css stylesheets (<link href="styles.txt">) never fetch either.
+    # Prove non-.css stylesheets (<link href="styles.txt">) never fetch and refuse SSRF.
     ws = tmp_path / "ws_txt_css"
     ws.mkdir()
     comp = ws / "report_files"
@@ -971,7 +968,8 @@ def test_offline_xls2xlsx_guards_refuse_network_and_escape_directly(
         "<table><tr><td>safe-cell</td></tr></table>",
         encoding="utf-8",
     )
-    assert _sheets.load_grid(ws, "report.xls", sheet="Details").rows == [["safe-cell"]]
+    with pytest.raises(_sheets.RefusedArtifact):
+        _sheets.load_grid(ws, "report.xls", sheet="Details")
 
     # Local CSS @import staged inside the conversion dir resolves locally cleanly.
     local_comp = ws / "local_css_files"
@@ -985,15 +983,12 @@ def test_offline_xls2xlsx_guards_refuse_network_and_escape_directly(
         encoding="utf-8",
     )
     assert _sheets.load_grid(ws, "local_css.xls").rows == [["bold-cell"]]
-    token = _sheets._ACTIVE_XLS_ROOT.set(ws.resolve())
-    try:
+    with _sheets._active_xls_conversion(ws.resolve()):
         imported_sheet = htmlxls2xlsx_mod.cssutils.parseString(
             '@import "local_css_files/local.css";', validate=False
         )
         nested = imported_sheet.cssRules[0].styleSheet.cssRules
         assert any(getattr(r, "selectorText", None) == ".accent" for r in nested)
-    finally:
-        _sheets._ACTIVE_XLS_ROOT.reset(token)
 
 
 def test_open_verified_artifact_closes_pinned_root_fd_on_exit(tmp_path):
@@ -1016,3 +1011,42 @@ def test_open_verified_artifact_closes_pinned_root_fd_on_exit(tmp_path):
     with pytest.raises(OSError) as exc_info:
         os.fstat(pinned_fd)
     assert exc_info.value.errno == errno.EBADF
+
+
+def test_html_xls_refuses_self_importing_css(tmp_path):
+    """Self-referential staged CSS @import raises RefusedArtifact."""
+    from ge_criteria import _sheets
+
+    ws = tmp_path / "ws_self_cycle"
+    ws.mkdir()
+    comp = ws / "self_cycle_files"
+    comp.mkdir()
+    (comp / "self.css").write_text('@import "self.css";\n', encoding="utf-8")
+    (ws / "self_cycle.xls").write_text(
+        '<style>@import "self_cycle_files/self.css";</style>'
+        "<table><tr><td>ok</td></tr></table>",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(_sheets.RefusedArtifact, match="cyclic CSS @import"):
+        _sheets.load_grid(ws, "self_cycle.xls")
+
+
+def test_html_xls_refuses_mutual_css_import_cycle(tmp_path):
+    """Mutual two-file staged CSS @import cycle raises RefusedArtifact."""
+    from ge_criteria import _sheets
+
+    ws = tmp_path / "ws_mutual_cycle"
+    ws.mkdir()
+    comp = ws / "mutual_cycle_files"
+    comp.mkdir()
+    (comp / "a.css").write_text('@import "b.css";\n', encoding="utf-8")
+    (comp / "b.css").write_text('@import "a.css";\n', encoding="utf-8")
+    (ws / "mutual_cycle.xls").write_text(
+        '<style>@import "mutual_cycle_files/a.css";</style>'
+        "<table><tr><td>ok</td></tr></table>",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(_sheets.RefusedArtifact, match="cyclic CSS @import"):
+        _sheets.load_grid(ws, "mutual_cycle.xls")
