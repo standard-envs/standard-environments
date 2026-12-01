@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { addPendingWrite, applyPending, clearPendingWrites, PENDING_WRITE_MS, pendingWrites, usePendingWrites } from "./pending-writes";
+import { addPendingWrite, applyPending, clearPendingWrites, PENDING_WRITE_MS, pendingWrites, usePendingWrites, useWriteExpired } from "./pending-writes";
 
 beforeEach(/** Start each test with no pending writes. */ () => clearPendingWrites());
 afterEach(/** Restore real timers. */ () => { vi.useRealTimers(); });
@@ -48,4 +48,36 @@ it("shows a write added while a hook is mounted", /** The store wakes the mounte
   expect(result.current).toHaveLength(0);
   act(/** Add the write inside React's batch. */ () => addPendingWrite("probe", { apply: /** Add one to the shown value. */ (value: number) => value + 1, matches: /** Never matches in this test. */ () => false }));
   expect(result.current).toHaveLength(1);
+});
+
+it("asks REST after an unmatched one shot, and stops once the replica changes", /** Expiry falls back, a new row recovers. */ () => {
+  vi.useFakeTimers();
+  const { result, rerender } = renderHook(({ replica }) => useWriteExpired("probe", replica), {
+    initialProps: { replica: 1 },
+  });
+  act(/** Start a write that never matches. */ () => addPendingWrite("probe", {
+    apply: /** Keep the value. */ (value: number) => value,
+    matches: /** Never matches in this test. */ () => false,
+  }));
+  act(/** End its one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
+  expect(result.current).toBe(true);
+  rerender({ replica: 2 });
+  expect(result.current).toBe(false);
+});
+
+it("ignores a late answer from a request that started earlier", /** Request order beats response order. */ () => {
+  addPendingWrite("probe", { subject: "row", sequence: 2, kind: "remove", apply: /** Hide the row. */ () => 0, matches: /** The row is gone. */ (replica) => replica === 0 });
+  addPendingWrite("probe", { subject: "row", sequence: 1, kind: "add", apply: /** Show the row. */ () => 1, matches: /** The row is present. */ (replica) => replica === 1 });
+  expect(pendingWrites<number>("probe")).toHaveLength(1);
+  expect(applyPending(5, pendingWrites<number>("probe"))).toBe(0);
+});
+
+it("holds a remove over a stale absence until its deadline", /** A pre-connect snapshot is not the removal. */ () => {
+  vi.useFakeTimers();
+  addPendingWrite("probe", { subject: "row", sequence: 1, kind: "add", apply: /** Show the row. */ () => 1, matches: /** Away from the removed state. */ () => false });
+  addPendingWrite("probe", { subject: "row", sequence: 2, kind: "remove", apply: /** Hide the row. */ () => 0, matches: /** The row is gone. */ () => true });
+  expect(pendingWrites<number>("probe")).toHaveLength(1);
+  expect(applyPending(5, pendingWrites<number>("probe"))).toBe(0);
+  vi.advanceTimersByTime(PENDING_WRITE_MS);
+  expect(pendingWrites("probe")).toHaveLength(0);
 });

@@ -10,8 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables.identity import AccountProfileRow
 from ge_api.profile_schemas import profile_complete
 
+
 #: A column a write does not name, so the projection keeps its stored value.
-_UNSET: object = object()
+class _Unset:
+    """The type of the unnamed-column sentinel, apart from every profile value."""
+
+
+_UNSET = _Unset()
 #: The profile columns the projection carries; `profile_complete` is derived from three.
 _PROFILE_COLUMNS = (
     "first_name",
@@ -24,14 +29,14 @@ _PROFILE_COLUMNS = (
 
 def account_profile_values(
     *,
-    first_name: str | None | object = _UNSET,
-    last_name: str | None | object = _UNSET,
-    github_username: str | None | object = _UNSET,
-    linkedin_url: str | None | object = _UNSET,
-    website_url: str | None | object = _UNSET,
+    first_name: str | None | _Unset = _UNSET,
+    last_name: str | None | _Unset = _UNSET,
+    github_username: str | None | _Unset = _UNSET,
+    linkedin_url: str | None | _Unset = _UNSET,
+    website_url: str | None | _Unset = _UNSET,
 ) -> dict[str, object]:
     """Only the named profile columns, with the API rule when its inputs are named."""
-    values = {
+    values: dict[str, object] = {
         key: value
         for key, value in {
             "first_name": first_name,
@@ -42,14 +47,14 @@ def account_profile_values(
         }.items()
         if value is not _UNSET
     }
-    if "first_name" in values or "last_name" in values or "linkedin_url" in values:
+    if {"first_name", "last_name", "linkedin_url"} <= values.keys():
         values["profile_complete"] = profile_complete(
             _named(first_name), _named(last_name), _named(linkedin_url)
         )
     return values
 
 
-def _named(value: str | None | object) -> str | None:
+def _named(value: str | None | _Unset) -> str | None:
     """A named profile value, or None when the column is unnamed."""
     return None if value is _UNSET else cast(str | None, value)
 
@@ -58,18 +63,17 @@ async def write_account_profile(
     session: AsyncSession,
     user_id: str,
     *,
-    first_name: str | None | object = _UNSET,
-    last_name: str | None | object = _UNSET,
-    github_username: str | None | object = _UNSET,
-    linkedin_url: str | None | object = _UNSET,
-    website_url: str | None | object = _UNSET,
-    record_gateway_calls: bool | object = _UNSET,
+    first_name: str | None | _Unset = _UNSET,
+    last_name: str | None | _Unset = _UNSET,
+    github_username: str | None | _Unset = _UNSET,
+    linkedin_url: str | None | _Unset = _UNSET,
+    website_url: str | None | _Unset = _UNSET,
+    record_gateway_calls: bool | _Unset = _UNSET,
     create: bool = False,
 ) -> None:
     """Upsert the owner's projection row in the caller's transaction; the one writer.
 
-    `create` inserts an empty row; a later call names only the columns it changes, so
-    the profile fields and their completion always come from the API rule above.
+    `create` inserts an empty row; a later call names only the columns it changes.
     """
     if create:
         await session.execute(

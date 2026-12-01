@@ -127,3 +127,10 @@
   status: pass
   method: "Re-read the profile-row paragraph against the staged writer change; the rest of the note was not re-read."
   details: "STA-145: the application writer is live; the trigger drop is staged for the release after this API deploys."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "pi/agent10-sta-145"
+  at: "2026-12-01T09:18:21.361614Z"
+  kind: reread
+  status: pass
+  method: "Re-read the profile-row paragraph against the staging and pending-write expiry wording; the rest of the note was not re-read."
+  details: "STA-145: the replica may lag and the browser holds a write until its one-shot deadline."

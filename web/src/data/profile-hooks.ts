@@ -10,7 +10,7 @@ import {
 } from "./profile-client";
 
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { addPendingWrite, applyPending, usePendingWrites } from "@/lib/pending-writes";
+import { addPendingWrite, applyPending, nextWriteSequence, usePendingWrites, useWriteExpired } from "@/lib/pending-writes";
 import { zeroQueryStatus } from "@/lib/zero-query";
 import { useZeroViewerProfile, type ZeroViewerProfile } from "@/lib/zero-reads";
 
@@ -44,29 +44,33 @@ function profileFromZero(row: ZeroViewerProfile, owner: ProfileOwner): Profile {
 export function useProfile(userId: string, owner: ProfileOwner) {
   const zero = useZeroViewerProfile(!!userId, "viewer.profile");
   const row = zero && typeof zero === "object" && "userId" in zero ? (zero as ZeroViewerProfile) : undefined;
+  // A write that outlives its one shot asks REST until the replica changes.
+  const expired = useWriteExpired(profileWriteKey(userId), row);
   // A read that withdrew sends the page back to REST, which rechecks the session.
   const rest = useQuery({
     queryKey: profileKeys.own(userId),
     queryFn: /** REST answers when no replica row is held. */ ({ signal }) => fetchProfile(signal),
-    enabled: !!userId && row === undefined && zero !== ZERO_PENDING,
+    enabled: !!userId && (row === undefined || expired) && zero !== ZERO_PENDING,
   });
   const fromZero = row !== undefined;
   const base = row ? profileFromZero(row, owner) : rest.data;
   // A save's answer stays shown until its commit reaches the replica or its one shot ends.
   const writes = usePendingWrites<Profile | undefined>(profileWriteKey(userId), row);
-  const data = applyPending(base, writes);
-  return { ...rest, ...zeroQueryStatus(fromZero, rest), data };
+  const data = expired ? rest.data : applyPending(base, writes);
+  return { ...rest, ...(expired ? rest : zeroQueryStatus(fromZero, rest)), data };
 }
 
 export function useWriteProfile(userId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: /** Save through REST; the replica row follows from its commit. */ (draft: ProfileDraft) => writeProfile(draft),
-    onSuccess: /** Keep the save answer until its commit reaches the replica. */ (profile: Profile) => {
+    onMutate: /** The request's start order, so a late answer cannot win. */ () => ({ sequence: nextWriteSequence() }),
+    onSuccess: /** Keep the save answer until its commit reaches the replica. */ (profile: Profile, _draft, context) => {
       // The replica's row is the read; the cached answer is the REST fallback. The pending
       // write keeps the saved values visible until the row shows that commit.
       addPendingWrite<Profile | undefined>(profileWriteKey(userId), {
         subject: "profile",
+        sequence: context?.sequence,
         apply: /** The saved profile, whatever rows are shown. */ () => profile,
         matches: /** Whether the replica row shows this save. */ (replica) => {
           if (!replica || typeof replica !== "object") return false;

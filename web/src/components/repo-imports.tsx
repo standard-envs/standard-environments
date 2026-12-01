@@ -24,7 +24,7 @@ import {
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { applyPending, usePendingWrites } from "@/lib/pending-writes";
+import { applyPending, usePendingWrites, useWriteExpired } from "@/lib/pending-writes";
 import { zeroQueryStatus } from "@/lib/zero-query";
 import { useZeroRepoSources, type ZeroRepoSource } from "@/lib/zero-reads";
 import { formatRelative } from "@/lib/utils";
@@ -145,17 +145,18 @@ export function useRepoSources(enabled = true) {
   const { identity } = useIdentity();
   const zero = useZeroRepoSources(enabled);
   const rows = Array.isArray(zero) ? zero : undefined;
+  const expired = useWriteExpired(repoSourcesWriteKey(identity.userId), rows);
   const rest = useQuery({
     queryKey: repoImportKeys.sources(identity.userId),
     queryFn: /** REST answers when no replica rows are held. */ ({ signal }) => fetchRepoSources(signal),
-    enabled: enabled && rows === undefined && zero !== ZERO_PENDING,
+    enabled: enabled && (rows === undefined || expired) && zero !== ZERO_PENDING,
   });
   const fromZero = rows !== undefined;
   const base = rows ? rows.map(repoSourceFromZero) : rest.data;
   // A connect or remove answer stays shown until its commit reaches the replica or its one shot ends.
   const writes = usePendingWrites<RepoSource[] | undefined>(repoSourcesWriteKey(identity.userId), rows);
-  const data = applyPending(base, writes);
-  return { ...rest, ...zeroQueryStatus(fromZero, rest), data };
+  const data = expired ? rest.data : applyPending(base, writes);
+  return { ...rest, ...(expired ? rest : zeroQueryStatus(fromZero, rest)), data };
 }
 
 /** One eval set's imports (every set's for a null one), re-read as a running one moves. */

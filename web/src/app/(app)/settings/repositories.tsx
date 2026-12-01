@@ -19,7 +19,7 @@ import {
   type RepoSource,
 } from "@/data/repo-sources-client";
 
-import { addPendingWrite } from "@/lib/pending-writes";
+import { addPendingWrite, nextWriteSequence } from "@/lib/pending-writes";
 import { useIdentity } from "@/lib/identity";
 
 import {
@@ -95,9 +95,12 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
   }, [moved, queryClient]);
   const remove = useMutation({
     mutationFn: () => removeRepoSource(source.source_id),
-    onSuccess: () => {
+    onMutate: /** The request's start order, so a late answer cannot win. */ () => ({ sequence: nextWriteSequence() }),
+    onSuccess: (_done, _vars, context) => {
       addPendingWrite(repoSourcesWriteKey(identity.userId), {
         subject: `source:${source.source_id}`,
+        sequence: context?.sequence,
+        kind: "remove",
         apply: /** Drop the removed source from the rows shown. */ (base: RepoSource[] | undefined) => (base ?? []).filter((each) => each.source_id !== source.source_id),
         matches: /** Whether the replica no longer lists the source. */ (replica) => Array.isArray(replica)
           && replica.every((row) => (row as {sourceId?: string}).sourceId !== source.source_id),
@@ -256,6 +259,7 @@ export function Repositories() {
       if (picked.length === 0) return;
       // An All-repositories pick connects every repository it lists, at once and uncapped;
       // the owner chose automatic connection knowing that.
+      const sequence = nextWriteSequence();
       const results = await Promise.allSettled(
         picked.map((repository) => addRepoSource(installationId, repository)),
       );
@@ -264,6 +268,8 @@ export function Repositories() {
         const source = result.value;
         addPendingWrite(repoSourcesWriteKey(userId), {
           subject: `source:${source.source_id}`,
+          sequence,
+          kind: "add",
           apply: /** Add the connected source to the rows shown. */ (base: RepoSource[] | undefined) => [source,
             ...(base ?? []).filter((each) => each.source_id !== source.source_id)],
           matches: /** Whether the replica holds this write's fields. */ (replica) => Array.isArray(replica)

@@ -11,7 +11,7 @@ import {
   type GithubRepository,
   type RepoSource,
 } from "@/data/repo-sources-client";
-import { addPendingWrite } from "@/lib/pending-writes";
+import { addPendingWrite, nextWriteSequence } from "@/lib/pending-writes";
 import { useIdentity } from "@/lib/identity";
 
 /** The `postMessage` type the callback popup sends its opener. */
@@ -100,12 +100,15 @@ export function RepoPicker({
   /** Connect one listed repository of an installation, once per click. */
   async function add(installationId: number, repository: GithubRepository) {
     const id = repository.github_repo_id;
+    const sequence = nextWriteSequence();
     setError(null);
     setPending((previous) => new Set(previous).add(id));
     try {
       const source = await addRepoSource(installationId, repository);
       addPendingWrite(repoSourcesWriteKey(identity.userId), {
         subject: `source:${source.source_id}`,
+        sequence,
+        kind: "add",
         apply: /** Add the connected source to the rows shown. */ (base: RepoSource[] | undefined) => [source,
           ...(base ?? []).filter((each) => each.source_id !== source.source_id)],
         matches: /** Whether the replica holds this write's fields. */ (replica) => Array.isArray(replica)

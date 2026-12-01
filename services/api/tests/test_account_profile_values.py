@@ -54,3 +54,9 @@ def test_a_partial_write_names_only_its_columns() -> None:
         "profile_complete",
     }
     assert values["profile_complete"] is True
+
+
+def test_a_partial_write_without_linkedin_leaves_completion_to_the_stored_row() -> None:
+    """Completion needs all three inputs; a names-only partial keeps the stored flag."""
+    values = account_profile_values(first_name="Ada", last_name="Lovelace")
+    assert "profile_complete" not in values

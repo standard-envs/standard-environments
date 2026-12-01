@@ -10,7 +10,7 @@ import {
 } from "./api-keys-client";
 
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { addPendingWrite, applyPending, usePendingWrites } from "@/lib/pending-writes";
+import { addPendingWrite, applyPending, nextWriteSequence, usePendingWrites, useWriteExpired } from "@/lib/pending-writes";
 import { zeroQueryStatus } from "@/lib/zero-query";
 import { useZeroApiKeys, useZeroKeyPrefix, useZeroViewerProfile, type ZeroApiKey, type ZeroViewerProfile } from "@/lib/zero-reads";
 
@@ -47,17 +47,18 @@ export function useApiKeys(userId: string) {
   const keyPrefix = useZeroKeyPrefix();
   const zero = useZeroApiKeys(!!userId);
   const rows = Array.isArray(zero) ? zero : undefined;
+  const expired = useWriteExpired(apiKeysWriteKey(userId), rows);
   const rest = useQuery({
     queryKey: apiKeyKeys.own(userId),
     queryFn: /** REST answers when no replica rows are held. */ ({ signal }) => fetchApiKeys(signal),
-    enabled: !!userId && rows === undefined && zero !== ZERO_PENDING,
+    enabled: !!userId && (rows === undefined || expired) && zero !== ZERO_PENDING,
   });
   const fromZero = rows !== undefined;
   const base = rows ? rows.map(/** One key row in the page's shape. */ (row) => apiKeyFromZero(row, keyPrefix)) : rest.data;
   // A create or revoke answer stays shown until its commit reaches the replica or its one shot ends.
   const writes = usePendingWrites<ApiKey[] | undefined>(apiKeysWriteKey(userId), rows);
-  const data = applyPending(base, writes);
-  return { ...rest, ...zeroQueryStatus(fromZero, rest), data };
+  const data = expired ? rest.data : applyPending(base, writes);
+  return { ...rest, ...(expired ? rest : zeroQueryStatus(fromZero, rest)), data };
 }
 
 /** Creates a key and refreshes the list; the caller keeps the one-time secret. */
@@ -66,14 +67,16 @@ export function useCreateApiKey(userId: string, current?: readonly ApiKey[]) {
   return useMutation({
     mutationFn: /** Create through REST; the row follows from its commit. */ ({ label, expiresInDays }: { label: string; expiresInDays: number }) =>
       createApiKey(label, expiresInDays),
+    onMutate: /** The request's start order, so a late answer cannot win. */ () => ({ sequence: nextWriteSequence() }),
     // The new row joins the cache at once; the refresh is not awaited, so the one-time
     // secret reaches the page even while it hangs, and a failed one still lists the key.
-    onSuccess: /** Keep the new key until its commit reaches the replica. */ (created) => {
+    onSuccess: /** Keep the new key until its commit reaches the replica. */ (created, _vars, context) => {
       /** The new key first, with the rows shown once and this key only once. */
       const apply = (base: ApiKey[] | undefined) => [created.apiKey,
         ...(base ?? current ?? []).filter((key) => key.prefix !== created.apiKey.prefix)];
       addPendingWrite<ApiKey[] | undefined>(apiKeysWriteKey(userId), {
         subject: `key:${created.apiKey.prefix}`,
+        sequence: context?.sequence,
         apply,
         matches: /** Whether the replica holds this key. */ (replica) => Array.isArray(replica)
           && replica.some((row) => (row as ZeroApiKey).prefix === created.apiKey.prefix),
@@ -89,12 +92,14 @@ export function useRevokeApiKey(userId: string, current?: readonly ApiKey[]) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: /** Revoke through REST; the row follows from its commit. */ (prefix: string) => revokeApiKey(prefix),
+    onMutate: /** The request's start order, so a late answer cannot win. */ () => ({ sequence: nextWriteSequence() }),
     // The row leaves the cache at once; the refresh is not awaited, as for create.
-    onSuccess: /** Keep the key hidden until its revoke reaches the replica. */ (_done, prefix) => {
+    onSuccess: /** Keep the key hidden until its revoke reaches the replica. */ (_done, prefix, context) => {
       /** The revoked key gone from the rows shown. */
       const apply = (base: ApiKey[] | undefined) => (base ?? current ?? []).filter((key) => key.prefix !== prefix);
       addPendingWrite<ApiKey[] | undefined>(apiKeysWriteKey(userId), {
         subject: `key:${prefix}`,
+        sequence: context?.sequence,
         apply,
         matches: /** Whether the replica shows the key revoked; absence can predate its create. */ (replica) =>
           Array.isArray(replica) && replica.some(
@@ -118,15 +123,16 @@ function recordSwitch(zero: unknown): boolean | undefined {
 export function useRecordGatewayCalls(userId: string) {
   const zero = useZeroViewerProfile(!!userId);
   const held = recordSwitch(zero);
+  const expired = useWriteExpired(recordWriteKey(userId), zero);
   const rest = useQuery({
     queryKey: apiKeyKeys.recordCalls(userId),
     queryFn: /** REST answers when the profile row is absent. */ ({ signal }) => fetchRecordGatewayCalls(signal),
-    enabled: !!userId && held === undefined && zero !== ZERO_PENDING,
+    enabled: !!userId && (held === undefined || expired) && zero !== ZERO_PENDING,
   });
   const fromZero = held !== undefined;
   const writes = usePendingWrites<boolean | undefined>(recordWriteKey(userId), zero);
-  const data = applyPending(held ?? rest.data, writes);
-  return { ...rest, ...zeroQueryStatus(fromZero, rest), data };
+  const data = expired ? rest.data : applyPending(held ?? rest.data, writes);
+  return { ...rest, ...(expired ? rest : zeroQueryStatus(fromZero, rest)), data };
 }
 
 /** Saves the call-record switch; the saved value replaces the cached one, and the
@@ -135,10 +141,12 @@ export function useSaveRecordGatewayCalls(userId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: /** Save through REST; the row follows from its commit. */ (record: boolean) => saveRecordGatewayCalls(record),
+    onMutate: /** The request's start order, so a late answer cannot win. */ () => ({ sequence: nextWriteSequence() }),
     // A read still running may predate the save; cancelled, it cannot land over it.
-    onSuccess: /** Keep the saved switch until its commit reaches the replica. */ async (record) => {
+    onSuccess: /** Keep the saved switch until its commit reaches the replica. */ async (record, _vars, context) => {
       addPendingWrite<boolean | undefined>(recordWriteKey(userId), {
         subject: "record",
+        sequence: context?.sequence,
         apply: /** The saved switch, whatever row is shown. */ () => record,
         matches: /** Whether the profile row shows this switch. */ (replica) => !!replica && typeof replica === "object"
           && (replica as ZeroViewerProfile).recordGatewayCalls === record,

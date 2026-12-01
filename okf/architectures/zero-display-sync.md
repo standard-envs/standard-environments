@@ -67,8 +67,9 @@ the user write (names, links, `profile_complete` from the API's own rule and the
 record switch; no email, hash or token), and the page's email comes from the verified
 WorkOS session. Since 2026-12-01 (STA-145) an application writer owns that row and all
 its callers use it; the database trigger remains through this release and is dropped in
-a follow-up release once the API writer is deployed, so the replica and the API cannot
-disagree. The key
+a follow-up release once the API writer is deployed. A committed write updates both rows
+in one transaction, while the browser holds that write's answer over a replica that has
+not shown the commit until its one-shot deadline. The key
 and repository tables publish named columns only, the key row's salt and hash never
 among them, and the repository link follows its source through `repoBenchmarks`; a link
 whose benchmark is archived is not read, as REST's live-benchmark join drops it, and the
