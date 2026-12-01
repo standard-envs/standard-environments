@@ -417,8 +417,8 @@ def test_plugin_run_corepack_checks_downloaded_pnpm_integrity(
 
 
 def test_the_zero_client_and_zero_cache_are_one_version() -> None:
-    """Web, zero-cache and its image share a pin. Landing can lag during the
-    STA-112 rollout because it deploys independently."""
+    """Web, zero-cache and its image share a pin. The rehearsed 1.11.5 landing
+    client is also allowed during the STA-112 rollout."""
     pins = {
         "web/package.json": _node_manifest_pins(ROOT / "web/package.json", ZERO),
         "services/zero/package.json": _node_manifest_pins(
@@ -443,7 +443,7 @@ def test_the_zero_client_and_zero_cache_are_one_version() -> None:
     assert landing_pins and landing_locks, (landing_pins, landing_locks)
     landing_versions = set(landing_pins + landing_locks)
     assert len(landing_versions) == 1, landing_versions
-    assert Version(next(iter(landing_versions))) <= Version(next(iter(cache_versions)))
+    assert landing_versions <= cache_versions | {"1.11.5"}, landing_versions
 
 
 def _zero_dependabot_updates() -> list[dict]:

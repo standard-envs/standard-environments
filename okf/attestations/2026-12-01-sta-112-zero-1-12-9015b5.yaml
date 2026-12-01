@@ -68,3 +68,10 @@
   status: pass
   method: "Read the tinypool override history against the Zero, oxfmt and tinypool entries in both lockfiles, the upstream 2.2.0 release and the security-floor tests. Confirmed that the only dependency on tinypool in each upgraded lock is oxfmt."
   details: "Both upgraded packages resolve the 2.2.0 release requested by oxfmt. Landing still needs the old override on Zero 1.11.5."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-112-zero-1-12"
+  at: "2026-12-01T03:37:49.569071Z"
+  kind: reread
+  status: pass
+  method: "Read the STA-112 staged-release paragraph against the pin check and landing lock, and reproduced the 1.11.5 case and rejection of 1.11.4 with copies of the manifests and locks."
+  details: "Allows the rehearsed 1.11.5 landing version or the matching cache version during the split."
