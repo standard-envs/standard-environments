@@ -167,8 +167,8 @@ export class LiveEvents {
     });
   }
 
-  /** Open a stream for the current subject set; older ones close once the new one is ready,
-   *  so no change falls in a gap between them. */
+  /** Open a stream for the current subjects. An ordinary reopen retires older streams at
+   *  ready; a token handover switches delivery only after both ready and the old end. */
   private open(force = false): void {
     const subjects = [...new Set([...this.subscriptions].flatMap((s) => [...s.subjects]))].sort();
     const set = subjects.join("\n");

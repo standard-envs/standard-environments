@@ -61,7 +61,7 @@ it("does not retry a denied recovery read on heartbeat", /** A fallback uses the
   installFakeEventSource();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   let denied = false;
-  const read = vi.fn(async () => {
+  const read = vi.fn(/** Return a draft until access is revoked. */ async () => {
     if (denied) throw Object.assign(new Error("forbidden"), { status: 403 });
     return "draft";
   });
