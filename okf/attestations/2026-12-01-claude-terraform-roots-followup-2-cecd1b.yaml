@@ -26,3 +26,10 @@
   status: pass
   method: "reread"
   details: "Reread the registry-check bullet against _commands and _read_names after review round 3: heredoc bodies inside $(...), arithmetic detection on unquoted text only, attached read option arguments."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup-2"
+  at: "2026-12-01T05:47:28.001937Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the registry-check bullet against _commands and _read_names after review round 4: each unquoted line inside $(...) is its own command; read skips redirections and their operands."

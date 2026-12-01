@@ -101,13 +101,11 @@ def _commands(run: str) -> list[str]:
     while i < n:
         ch, frame = run[i], frames[-1]
         quote = frame[0]
-        # A heredoc's body starts after the newline that opened it, at any `$(` depth.
-        if ch == "\n" and quote is None and (heredoc or len(frames) == 1):
-            if len(frames) == 1:
-                lines += [code] if code.strip() else []
-                code, bare = "", ""
-            else:
-                code += ch
+        # An unquoted newline ends a command at any `$(` depth, since bash runs each
+        # line inside one, and a heredoc's body starts after it.
+        if ch == "\n" and quote is None:
+            lines += [code] if code.strip() else []
+            code, bare = "", ""
             i = _heredoc_end(run, i + 1, *heredoc) if heredoc else i + 1
             heredoc = None
             continue
@@ -173,8 +171,8 @@ def _heredoc_end(run: str, i: int, marker: str, tabs: bool, quoted: bool) -> int
 
 
 def _read_names(opener: re.Match[str] | None) -> set[str]:
-    """The variables a `while ... read` opener assigns, read as shell words up to its
-    first operator, without options or their arguments; `REPLY` when it names none."""
+    """The variables a `while ... read` opener assigns, as shell words up to its first
+    operator, skipping options, redirections and their operands; else `REPLY`."""
     if opener is None:
         return set()
     lexer = shlex.shlex(opener.group(1), posix=True, punctuation_chars=True)
@@ -186,6 +184,11 @@ def _read_names(opener: re.Match[str] | None) -> set[str]:
     names: set[str] = set()
     for word in words:
         if word and set(word) <= set(lexer.punctuation_chars):
+            # A redirection (`<&0`, `2>/dev/null`) takes its operand; any other
+            # operator ends the command.
+            if set(word) & set("<>"):
+                next(words, None)
+                continue
             break
         if word.startswith("-"):
             # The first option letter taking an argument takes the rest of the word,

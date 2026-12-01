@@ -367,8 +367,16 @@ def test_a_listing_piped_into_the_apply_loop_applies_each_root(
         ("while read -r; do", "$REPLY"),
         # `-pRoot` carries its prompt, so `root` is the variable.
         ("while read -r -pRoot root; do", "$root"),
+        # A redirection and its operand come before the variable, not after it.
+        ("while read -r <&0 root; do", "$root"),
     ],
-    ids=["first-read", "quoted-name", "implicit-reply", "attached-prompt"],
+    ids=[
+        "first-read",
+        "quoted-name",
+        "implicit-reply",
+        "attached-prompt",
+        "redirect-first",
+    ],
 )
 def test_the_loops_read_sets_its_root(
     tmp_path: Path, opener: str, applied: str
@@ -459,6 +467,20 @@ def test_a_job_that_exports_its_root_at_run_time_applies_that_root(
     _write(repo, {".github/workflows/deploy.yml": EXPORTING.replace("app", root)})
 
     assert _roots().problems(repo) == problems
+
+
+def test_an_apply_on_its_own_line_inside_a_substitution_applies(
+    tmp_path: Path,
+) -> None:
+    """Bash runs each line inside `$(...)` as a command, so an apply there counts."""
+    deploy = EXPORTING.replace(
+        "      - run: terraform",
+        "      - run: |\n          out=$(\n          terraform",
+    ).replace("gateway.tfplan\n", "gateway.tfplan\n          )\n")
+    registry = REGISTRY_TWO.replace('job = "terraform"', 'job = "gateway"')
+    repo = _write(_repo(tmp_path, registry), {".github/workflows/deploy.yml": deploy})
+
+    assert _roots().problems(repo) == []
 
 
 def test_a_secret_version_inside_a_module_is_checked_too(tmp_path: Path) -> None:
