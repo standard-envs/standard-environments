@@ -27,11 +27,21 @@ compose() { docker compose --project-directory "$config_dir" "$@"; }
 # A failed removal is logged and never fails a swap.
 prune_images() { docker image prune -af >/dev/null || echo "ge-zero-release: image prune failed" >&2; }
 
+# Wait for an image's healthcheck; a failed wait logs the container, which the next swap deletes.
+# 200 lines: on 2026-12-01 a Zero start was 33 lines to its failure and 99 to ready.
+wait_healthy() {
+  GE_ZERO_IMAGE="$1" compose up --detach --wait && return 0
+  GE_ZERO_IMAGE="$1" compose logs --no-color --tail 200 zero >&2
+  return 1
+}
+
 # Start an image and wait for its healthcheck, then name it in .env, so a poller killed
 # mid-swap leaves .env on the running image and the next poll applies the release again.
 start_image() {
-  GE_ZERO_IMAGE="$1" compose pull && GE_ZERO_IMAGE="$1" compose up --detach --wait \
-    && printf 'GE_ZERO_IMAGE=%s\n' "$1" >"$config_dir/.env.new" && mv "$config_dir/.env.new" "$config_dir/.env"
+  GE_ZERO_IMAGE="$1" compose pull || return
+  # Twice: on 2026-12-01 one exit, which Docker restarted, rolled back a good image.
+  wait_healthy "$1" || wait_healthy "$1" || return
+  printf 'GE_ZERO_IMAGE=%s\n' "$1" >"$config_dir/.env.new" && mv "$config_dir/.env.new" "$config_dir/.env"
 }
 
 # Apply zero.json once; returns 0 whatever happens so the poller keeps polling.
@@ -78,7 +88,7 @@ apply_once() {
     prune_images
   else
     printf '%s\n' "$release" >"$config_dir/failed-image"
-    if [ -n "$current" ] && start_image "$current" >/dev/null 2>&1; then
+    if [ -n "$current" ] && start_image "$current" >/dev/null; then
       report "could not start $image; restored $current"
     else
       report "could not start $image and could not restore ${current:-any image}; Zero may be down"

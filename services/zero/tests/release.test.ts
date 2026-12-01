@@ -48,11 +48,14 @@ esac
   writeFileSync(join(bin, 'docker'), `#!/usr/bin/env bash
 image="\${GE_ZERO_IMAGE:-$(sed -n 's/^GE_ZERO_IMAGE=//p' "$GE_ZERO_CONFIG_DIR/.env")}"
 printf '%s | %s\\n' "$*" "$image" >>"$TEST_STATE/docker-calls"
-verb=; for arg in "$@"; do case "$arg" in pull|up) verb="$arg" ;; esac; done; [ "$1 $2" = "image prune" ] && verb=prune
+verb=; for arg in "$@"; do case "$arg" in pull|up|logs) verb="$arg" ;; esac; done; [ "$1 $2" = "image prune" ] && verb=prune
 if [ -n "$verb" ] && [ "$verb" = "$(cat "$TEST_STATE/kill-on" 2>/dev/null)" ]; then rm -f "$TEST_STATE/kill-on"; kill -KILL "$PPID"; exit 1; fi
 [ "$verb" = up ] && [ ! -s "$GE_ZERO_CONFIG_DIR/zero.env" ] && exit 1
 images="$TEST_STATE/images"
 case "$verb" in
+  logs)
+    # Compose reads the log of the container that exists now, whichever image the call names.
+    echo "zero log of $(cat "$TEST_STATE/container")"; exit 0 ;;
   prune)
     echo prune >>"$TEST_STATE/order"
     test ! -f "$TEST_STATE/prune-fails" || exit 1
@@ -68,7 +71,9 @@ case "$verb" in
     printf '%s\\n' "$image" >>"$images"; exit 0 ;;
   up)
     grep -qxF -- "$image" "$images" || { echo "No such image: $image" >&2; exit 1; }
-    printf '%s\\n' "$image" >"$TEST_STATE/container" ;;
+    printf '%s\\n' "$image" >"$TEST_STATE/container"
+    # One exit that Docker's restart policy recovers: this up fails, the next one succeeds.
+    if [ "$image" = "$(cat "$TEST_STATE/exits-once" 2>/dev/null)" ]; then rm -f "$TEST_STATE/exits-once"; exit 1; fi ;;
 esac
 test -z "${dockerFailsOn ?? ''}" || { grep -q -- "$image" <<<"${dockerFailsOn ?? ''}" && [ "$verb" = up ] && exit 1; }
 exit 0
@@ -87,6 +92,8 @@ exit 0
     withoutBootstrap: () => rmSync(join(config, 'zero.env')),
     bootstrap: () => writeFileSync(join(config, 'zero.env'), 'ZERO_UPSTREAM_DB=postgres://zero\n', {mode: 0o600}),
     killAt: (verb: string) => writeFileSync(join(directory, 'kill-on'), verb),
+    /** Makes the first up of this image fail, as a container that exits once and comes back does. */
+    exitOnce: (image: string) => writeFileSync(join(directory, 'exits-once'), `${image}\n`),
     /** Adds stale images and leaves the disk with no room for another. */
     fillDisk: (stale: number) => {
       const old = Array.from({length: stale}, (_, i) => `${REGISTRY}/zero@sha256:${String(i + 1).repeat(64)}`);
@@ -100,6 +107,12 @@ exit 0
     /** Makes every prune call fail, as a Docker error would. */
     breakPrune: () => writeFileSync(join(directory, 'prune-fails'), ''),
     clean: () => rmSync(directory, {recursive: true, force: true})};
+}
+
+/** The Compose calls in order, each as its verb and the first letter of its image's digest. */
+function composed(calls: string): string[] {
+  return [...calls.matchAll(/^compose .*? (pull|up|logs)\b.* \| \S+@sha256:(\w)/gm)].map(
+    /** One call as "verb digest". */ call => `${call[1]} ${call[2]}`);
 }
 
 test('a new digest in zero.json moves the VM to it and reports', t => {
@@ -159,6 +172,37 @@ test('a new image that will not start is reported and the previous image comes b
   assert.equal(zero.env(), `GE_ZERO_IMAGE=${OLD}\n`);
   assert.match(zero.reports(), /could not start .*zero@sha256:b/);
   assert.match(zero.calls(), /up --detach --wait \| .*zero@sha256:a/);
+});
+
+/** 2026-12-01: one exit during a swap rolled back a good image. Deploy 46653189588. */
+test('a new image that exits once and comes back is kept', t => {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+  t.after(zero.clean);
+  zero.exitOnce(NEW);
+  const result = zero.run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(zero.env(), `GE_ZERO_IMAGE=${NEW}\n`);
+  assert.match(zero.reports(), /--data running \S+zero@sha256:b/);
+  assert.doesNotMatch(zero.reports(), /could not start/);
+  assert.deepEqual(composed(zero.calls()), ['pull b', 'up b', 'logs b', 'up b']);
+  assert.match(result.stderr, /^zero log of \S+zero@sha256:b/m);
+});
+
+/** The restore replaces the failed container, so its log is read first or never. */
+test('a failed swap puts the failed container log in the journal before restoring', t => {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), NEW);
+  t.after(zero.clean);
+  const result = zero.run();
+  assert.match(result.stderr, /^zero log of \S+zero@sha256:b/m);
+  assert.deepEqual(composed(zero.calls()), ['pull b', 'up b', 'logs b', 'up b', 'logs b', 'pull a', 'up a']);
+  assert.match(zero.calls(), /compose .* logs --no-color --tail 200 zero /);
+  assert.match(zero.reports(), /could not start .*; restored /);
+});
+
+test('a restore that fails puts its container log in the journal too', t => {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), `${NEW} ${OLD}`);
+  t.after(zero.clean);
+  assert.match(zero.run().stderr, /^zero log of \S+zero@sha256:a/m);
 });
 
 test('a status write that fails is logged, and the poll still succeeds', t => {
