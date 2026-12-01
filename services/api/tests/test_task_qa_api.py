@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import shutil
 from uuid import UUID, uuid4
@@ -173,6 +174,135 @@ async def test_a_new_conversation_launches_before_its_first_message(session, qa,
         )
 
         assert (stored.status, turns) == ("queued", 0)
+
+
+async def test_opening_a_builder_chat_queues_it_and_opening_task_qa_does_not(
+    client, session, qa, monkeypatch
+):
+    """An idle or failed builder chat is queued when it opens, with no turn. Task QA
+    stays idle, and a chat that is already queued, starting or running is left."""
+    from ge_api.db import session as db_session
+
+    wakes: list[bool] = []
+
+    async def wake() -> None:
+        """Record each dispatcher pass the commit asks for."""
+        wakes.append(True)
+
+    monkeypatch.setattr(db_session, "_waker", wake)
+    stored = await session.get(TaskQaSession, UUID(qa[0]["session_id"]))
+    saved = await client.put(
+        "/settings/plugins/benchmark-builder",
+        json={
+            "launch": "admins",
+            **CODEX_PICK,
+            "credential_id": str(stored.credential_id),
+        },
+        headers=as_user(ADMIN),
+    )
+    assert saved.status_code == 200, saved.text
+    created = await client.post(
+        "/task-qa/sessions",
+        json={"plugin": "benchmark-builder"},
+        headers=as_user(ADMIN),
+    )
+    assert created.status_code == 201, created.text
+    builder = await session.get(
+        TaskQaSession, UUID(created.json()["session_id"]), populate_existing=True
+    )
+    task_qa = await session.get(
+        TaskQaSession, UUID(qa[0]["session_id"]), populate_existing=True
+    )
+
+    async def settle(row: TaskQaSession, status: str, error: str | None = None) -> None:
+        """Leave the chat in *status* and drop wakes that move produced."""
+        row.status, row.error = status, error
+        await session.commit()
+        await asyncio.sleep(0)
+        wakes.clear()
+
+    async def flushed() -> None:
+        """Commit the route's flush; the wake waits for this outer transaction."""
+        await session.commit()
+        await asyncio.sleep(0)
+
+    async def turns(row: TaskQaSession) -> int:
+        """How many messages this chat holds."""
+        return int(
+            await session.scalar(
+                sa.select(sa.func.count())
+                .select_from(TaskQaTurn)
+                .where(TaskQaTurn.session_id == row.session_id)
+            )
+        )
+
+    await settle(builder, "idle", "old")
+    opened = await client.post(
+        f"/task-qa/sessions/{builder.session_id}/open", headers=as_user(ADMIN)
+    )
+    assert opened.status_code == 200, opened.text
+    await flushed()
+    await session.refresh(builder)
+    assert (builder.status, builder.error, await turns(builder), wakes) == (
+        "queued",
+        None,
+        0,
+        [True],
+    )
+
+    wakes.clear()
+    again = await client.post(
+        f"/task-qa/sessions/{builder.session_id}/open", headers=as_user(ADMIN)
+    )
+    assert again.status_code == 200, again.text
+    await flushed()
+    await session.refresh(builder)
+    assert (builder.status, await turns(builder), wakes) == ("queued", 0, [])
+
+    await settle(builder, "failed", "launch failed")
+    failed = await client.post(
+        f"/task-qa/sessions/{builder.session_id}/open", headers=as_user(ADMIN)
+    )
+    assert failed.status_code == 200, failed.text
+    await flushed()
+    await session.refresh(builder)
+    assert (builder.status, builder.error, wakes) == ("queued", None, [True])
+
+    for status in ("starting", "running"):
+        await settle(builder, status)
+        live = await client.post(
+            f"/task-qa/sessions/{builder.session_id}/open", headers=as_user(ADMIN)
+        )
+        assert live.status_code == 200, live.text
+        await flushed()
+        await session.refresh(builder)
+        assert (builder.status, wakes) == (status, [])
+
+    await settle(task_qa, "idle")
+    refused = await client.post(
+        f"/task-qa/sessions/{task_qa.session_id}/open", headers=as_user(ADMIN)
+    )
+    await flushed()
+    await session.refresh(task_qa)
+    assert refused.status_code == 422, refused.text
+    assert (task_qa.status, wakes) == ("idle", [])
+
+    await settle(builder, "idle")
+    from ge_api.db.tables import PluginSettings
+
+    settings = await session.get(PluginSettings, "benchmark-builder")
+    settings.launch = "off"
+    await session.commit()
+    await asyncio.sleep(0)
+    wakes.clear()
+    closed = await client.post(
+        f"/task-qa/sessions/{builder.session_id}/open", headers=as_user(ADMIN)
+    )
+    await flushed()
+    await session.refresh(builder)
+    assert closed.status_code == 403, closed.text
+    assert "Benchmark builder is disabled" in closed.json()["detail"]
+    assert (builder.status, wakes) == ("idle", [])
 
 
 async def test_a_session_keeps_the_plugin_it_named(session, qa, chat):

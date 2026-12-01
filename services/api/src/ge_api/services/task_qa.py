@@ -737,6 +737,20 @@ async def append_event(
     return event
 
 
+async def open_session(
+    db: AsyncSession, principal: Principal, row: TaskQaSession
+) -> TaskQaSession:
+    """Queue an idle or failed benchmark-builder chat so its runtime starts on open.
+    A queued, starting or running chat is left as it is."""
+    if row.plugin != "benchmark-builder":
+        raise HTTPException(422, "Opening a chat starts the benchmark builder only")
+    if row.status not in ("idle", "failed"):
+        return row
+    await runtime_allowed(db, row, principal)
+    row.status, row.error = "queued", None
+    return row
+
+
 async def create_session(
     db: AsyncSession,
     principal: Principal,

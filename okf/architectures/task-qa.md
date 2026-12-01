@@ -799,7 +799,11 @@ when the conversation is created, not at its first message. The runtime opens th
 waits up to `idle_seconds` (600) for a message. If none comes, it sends `idle` and exits,
 and a later message launches a new generation as before. A launch that fails before any
 message marks the new conversation failed with its error, and its first message requeues
-it (`submit_message`). Opening an existing conversation starts nothing.
+it (`submit_message`). Opening an existing Task QA conversation starts nothing. Opening a
+benchmark-builder conversation (`POST /task-qa/sessions/{id}/open`, once when its chat
+mounts) queues it when it is idle or failed, and leaves a queued, starting or running one
+as it is. The launch switch still refuses. A later idle while that page stays open starts
+nothing; the next message requeues it.
 
 The image installs every pinned row with run instructions and a download into
 `/opt/ge/conversation-clis`:

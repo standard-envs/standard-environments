@@ -465,6 +465,38 @@ it("does not label a plugin conversation as Task QA", /** Distinguish plugin cha
   await waitFor(/** Wait until the saved plugin identity is loaded. */ () => expect(view.container.querySelector("[data-task-qa-layout]")).not.toHaveAttribute("data-docs-target"));
 });
 
+/** Opening a builder chat asks once for its runtime; a later event does not ask again. */
+it("starts a builder chat once when it opens", async () => {
+  row = { ...row, plugin: "benchmark-builder", plugin_title: "Benchmark builder", evidence: false, status: "idle" };
+  let emit!: Parameters<typeof qa.qaStream>[2];
+  vi.mocked(qa.qaStream).mockImplementation((_id, _cursor, onEvent, onConnection) => {
+    emit = onEvent;
+    onConnection?.(true);
+    return vi.fn();
+  });
+  mount();
+  await screen.findByRole("textbox", { name: "Message Benchmark builder" });
+  const opens = () => vi.mocked(qa.qaRequest).mock.calls.filter(
+    ([path, method]) => path === "/sessions/session/open" && method === "POST",
+  );
+  const reads = () => vi.mocked(qa.qaRequest).mock.calls.filter(
+    ([path, method]) => path === "/sessions/session" && method === "GET",
+  ).length;
+  await waitFor(() => expect(opens()).toHaveLength(1));
+  const before = reads();
+  act(() => emit({ sequence: 4, turn_id: null, kind: "checkpoint", payload: {} }));
+  await waitFor(() => expect(reads()).toBeGreaterThan(before));
+  expect(opens()).toHaveLength(1);
+});
+
+/** Task QA keeps its own rule: opening the chat starts nothing. */
+it("does not start a Task QA chat when it opens", async () => {
+  row = { ...row, plugin: "task-qa", plugin_title: "Task QA" };
+  mount();
+  await screen.findByRole("textbox", { name: "Message Task QA" });
+  expect(vi.mocked(qa.qaRequest).mock.calls.some(([path]) => String(path).endsWith("/open"))).toBe(false);
+});
+
 it("keeps Task QA context for the default saved plugin", /** Preserve the target when the API supplies the default plugin title. */ async () => {
   row = { ...row, plugin: "task-qa", plugin_title: "Task QA" };
   const view = mount();

@@ -27,6 +27,7 @@ import { queryView, useMarkContent } from "@/lib/page-reads";
 import { promptWorkspaceKeys } from "@/data/prompt-workspaces-hooks";
 import { API_BASE_URL } from "@/lib/api-base";
 import { BenchmarkPicksCard } from "./benchmark-picks-card";
+import { BUILDER } from "./builder";
 import { EvidencePicker } from "./evidence-picker";
 import { ComparisonVerdicts } from "@/components/measured-verdicts";
 import { Refinement, refinementObjectiveError, type RefinementHandle } from "./refinement";
@@ -219,6 +220,14 @@ export function Conversation({
     ["queued", "running"].includes(turn.status),
   );
   const ready = Boolean(row);
+  const openedChat = useRef(false);
+  useEffect(() => {
+    if (openedChat.current || row?.plugin !== BUILDER.name) return;
+    openedChat.current = true;
+    void qaRequest(`/sessions/${sessionId}/open`, "POST").catch((cause: unknown) => {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    });
+  }, [row?.plugin, sessionId]);
 
   /** Record where revision *id*'s card renders, or forget it when its place unmounts. */
   const registerSlot = useCallback((id: string, element: HTMLElement | null) => {
