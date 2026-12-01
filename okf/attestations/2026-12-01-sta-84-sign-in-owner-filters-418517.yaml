@@ -1,0 +1,91 @@
+- note: "okf/architectures/task-orgs.md"
+  by: "grok/sta-84-sign-in-owner-filters"
+  at: "2026-12-01T04:54:54.293876Z"
+  kind: reread
+  status: pass
+  method: "Read the Settings Organizations members bullet against add_member in services/orgs.py and can_sign_in in services/identity.py. The rest of the note was not re-read."
+  details: "Adding a member matches only an account that can still sign in. A deactivated or tombstoned account that shares the email is not a match and does not count as a duplicate."
+- note: "okf/architectures/run-submission.md"
+  by: "grok/sta-84-sign-in-owner-filters"
+  at: "2026-12-01T04:54:55.862820Z"
+  kind: reread
+  status: pass
+  method: "Read the _source_job sentence against round_completion._source_job and visibility.job_evidence_allowed. The rest of the note was not re-read."
+  details: "_source_job also leaves out another user owner-only job, including an owner-only skill overlay. The limit of 20 is gone from that query."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "grok/sta-84-sign-in-owner-filters"
+  at: "2026-12-01T04:54:57.415658Z"
+  kind: reread
+  status: pass
+  method: "Read the Complete this round replay sentence against _source_job and job_evidence_allowed. The rest of the note was not re-read."
+  details: "The replay also leaves out another user owner-only job, including an owner-only skill overlay."
+- note: "okf/architectures/campaigns.md"
+  by: "grok/sta-84-sign-in-owner-filters"
+  at: "2026-12-01T04:54:58.945437Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/architectures/run-submission.md changed. Searched each body for _source_job, owner_only, limit of 20, and LIVE_LANES. campaigns.md hits are convert ranking and an owner_only job staying private on GET /jobs. task-qa.md hit is analysis privacy. worker-loop.md hits are Zero triggers. human-review-artifacts.md and temporal-orchestration.md had no hits. These notes were not otherwise read."
+  details: "Attestation only: _source_job now skips another user owner-only job. None of these notes describe that query filter."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "grok/sta-84-sign-in-owner-filters"
+  at: "2026-12-01T04:54:58.945437Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/architectures/run-submission.md changed. Searched each body for _source_job, owner_only, limit of 20, and LIVE_LANES. campaigns.md hits are convert ranking and an owner_only job staying private on GET /jobs. task-qa.md hit is analysis privacy. worker-loop.md hits are Zero triggers. human-review-artifacts.md and temporal-orchestration.md had no hits. These notes were not otherwise read."
+  details: "Attestation only: _source_job now skips another user owner-only job. None of these notes describe that query filter."
+- note: "okf/architectures/task-qa.md"
+  by: "grok/sta-84-sign-in-owner-filters"
+  at: "2026-12-01T04:54:58.945437Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/architectures/run-submission.md changed. Searched each body for _source_job, owner_only, limit of 20, and LIVE_LANES. campaigns.md hits are convert ranking and an owner_only job staying private on GET /jobs. task-qa.md hit is analysis privacy. worker-loop.md hits are Zero triggers. human-review-artifacts.md and temporal-orchestration.md had no hits. These notes were not otherwise read."
+  details: "Attestation only: _source_job now skips another user owner-only job. None of these notes describe that query filter."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "grok/sta-84-sign-in-owner-filters"
+  at: "2026-12-01T04:54:58.945437Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/architectures/run-submission.md changed. Searched each body for _source_job, owner_only, limit of 20, and LIVE_LANES. campaigns.md hits are convert ranking and an owner_only job staying private on GET /jobs. task-qa.md hit is analysis privacy. worker-loop.md hits are Zero triggers. human-review-artifacts.md and temporal-orchestration.md had no hits. These notes were not otherwise read."
+  details: "Attestation only: _source_job now skips another user owner-only job. None of these notes describe that query filter."
+- note: "okf/runbooks/worker-loop.md"
+  by: "grok/sta-84-sign-in-owner-filters"
+  at: "2026-12-01T04:54:58.945437Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/architectures/run-submission.md changed. Searched each body for _source_job, owner_only, limit of 20, and LIVE_LANES. campaigns.md hits are convert ranking and an owner_only job staying private on GET /jobs. task-qa.md hit is analysis privacy. worker-loop.md hits are Zero triggers. human-review-artifacts.md and temporal-orchestration.md had no hits. These notes were not otherwise read."
+  details: "Attestation only: _source_job now skips another user owner-only job. None of these notes describe that query filter."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "grok/sta-84-sign-in-owner-filters"
+  at: "2026-12-01T04:55:00.516376Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/services/round_completion.py changed. Searched the body for _source_job, owner_only, job_evidence_allowed, add_member, can_sign_in, and round_completion. The Complete this round paragraph says a source trial with an agent failure is rerun, not which job the query returns. The rest of the note was not read."
+  details: "Attestation only: the source query now applies job_evidence_allowed. The Complete this round paragraph does not describe that filter."
+- note: "okf/architectures/docs-authoring.md"
+  by: "grok/sta-84-sign-in-owner-filters"
+  at: "2026-12-01T04:55:02.106443Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/docs_seed/settings-organizations.json changed. Searched the body for settings-organizations, member by email, Organizations, and sign in. No hit. The note was not otherwise read."
+  details: "Attestation only: the Organizations guide now says the email has to belong to one account that can still sign in. This note does not describe that sentence."
+- note: "okf/architectures/analyze-board.md"
+  by: "grok/sta-84-sign-in-owner-filters"
+  at: "2026-12-01T04:56:38.879840Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/datasets/custom-benchmarks.md changed. Searched each body for job_evidence_allowed, _source_job, owner-only job, skill overlay the caller, and replayable. analyze-board.md and benchmark-builder.md mention owner-only for board reads and audience, not the round source query. The research note had no hits. These notes were not otherwise read."
+  details: "Attestation only: custom-benchmarks.md now says round replay leaves out another user owner-only job. These notes do not describe that sentence."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "grok/sta-84-sign-in-owner-filters"
+  at: "2026-12-01T04:56:38.879840Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/datasets/custom-benchmarks.md changed. Searched each body for job_evidence_allowed, _source_job, owner-only job, skill overlay the caller, and replayable. analyze-board.md and benchmark-builder.md mention owner-only for board reads and audience, not the round source query. The research note had no hits. These notes were not otherwise read."
+  details: "Attestation only: custom-benchmarks.md now says round replay leaves out another user owner-only job. These notes do not describe that sentence."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "grok/sta-84-sign-in-owner-filters"
+  at: "2026-12-01T04:56:38.879840Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/datasets/custom-benchmarks.md changed. Searched each body for job_evidence_allowed, _source_job, owner-only job, skill overlay the caller, and replayable. analyze-board.md and benchmark-builder.md mention owner-only for board reads and audience, not the round source query. The research note had no hits. These notes were not otherwise read."
+  details: "Attestation only: custom-benchmarks.md now says round replay leaves out another user owner-only job. These notes do not describe that sentence."

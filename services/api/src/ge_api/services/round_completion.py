@@ -120,6 +120,7 @@ from ge_api.services.skill_overlays import own_overlay_like
 from ge_api.services.stored_leaderboard import stored_leaderboard_page
 from ge_api.services.task_access import public_benchmark, visible_to
 from ge_api.services.trial_policy import complete_grade
+from ge_api.services.visibility import job_evidence_allowed
 from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY
 from ge_core.config import LIVE_LANES
 from ge_core.harbor.continuation import (
@@ -1415,7 +1416,11 @@ async def _source_job(
             sa.select(JobSubmission, tier, fundable)
             .join(Trial, Trial.job_id == JobSubmission.job_id)
             # A retired lane's jobs are left out here: nothing can launch on one.
-            .where(*produced, JobSubmission.environment.in_(LIVE_LANES))
+            .where(
+                *produced,
+                JobSubmission.environment.in_(LIVE_LANES),
+                job_evidence_allowed(principal),
+            )
             .options(
                 selectinload(JobSubmission.env),
                 selectinload(JobSubmission.credentials),
