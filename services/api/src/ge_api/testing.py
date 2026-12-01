@@ -1416,8 +1416,12 @@ class CredentialGuard:
             executable, argv, env = args[:2] + args[-1:]
             whole = isinstance(argv, str | bytes | os.PathLike)
             program = os.fsdecode(executable or (argv if whole else argv[0]))
-            search = (env or os.environ).get("PATH")
-            found = program if os.sep in program else _which(program, path=search)
+            found: str | None = program
+            if os.sep not in program:
+                # Found as the spawn finds it: Popen on the child's PATH or the default
+                # path, posix_spawnp on this process's own PATH.
+                child = env if event == "subprocess.Popen" else None
+                found = _which(program, path=os.pathsep.join(os.get_exec_path(child)))
             if found is None or os.path.realpath(found) != self.security:
                 return
             reached = self.security

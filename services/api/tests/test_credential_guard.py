@@ -179,6 +179,61 @@ def test_spawning_the_guarded_security_directly_is_refused(
     assert credential_guard.take() == [os.path.realpath(security)]
 
 
+def test_execing_the_guarded_security_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, credential_guard: CredentialGuard
+) -> None:
+    """An `os.exec` of the guarded `security` is refused; the hook is called directly,
+    so pytest's own process is never replaced."""
+    security = _stand_in_security(tmp_path)
+    monkeypatch.setattr(credential_guard, "security", os.path.realpath(security))
+
+    with pytest.raises(RealCredentialRead):
+        credential_guard.audit("os.exec", (str(security), [str(security)], {}))
+
+    assert credential_guard.take() == [os.path.realpath(security)]
+
+
+def _real_and_shadow(folder: Path) -> tuple[Path, Path]:
+    """The guarded stand-in `security`, and a folder holding a different one."""
+    (folder / "real").mkdir()
+    (folder / "shadow").mkdir()
+    _stand_in_security(folder / "shadow")
+    return _stand_in_security(folder / "real"), folder / "shadow"
+
+
+def test_an_empty_child_environment_finds_security_on_the_default_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, credential_guard: CredentialGuard
+) -> None:
+    """`Popen` with `env={}` runs `security` from the default path, as the hook now
+    looks it up, even with a different `security` first on this process's `PATH`."""
+    security, shadow = _real_and_shadow(tmp_path)
+    monkeypatch.setattr(os, "defpath", str(security.parent))
+    monkeypatch.setenv("PATH", f"{shadow}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(credential_guard, "security", os.path.realpath(security))
+
+    with pytest.raises(RealCredentialRead):
+        credential_guard.audit("subprocess.Popen", (None, ["security"], None, {}))
+
+    assert credential_guard.take() == [os.path.realpath(security)]
+
+
+def test_posix_spawnp_finds_security_on_this_process_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, credential_guard: CredentialGuard
+) -> None:
+    """`posix_spawnp` searches the caller's `PATH`, not the child's, so a child `PATH`
+    naming a different `security` does not hide the guarded one."""
+    security, shadow = _real_and_shadow(tmp_path)
+    monkeypatch.setenv("PATH", f"{security.parent}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(credential_guard, "security", os.path.realpath(security))
+
+    with pytest.raises(RealCredentialRead):
+        credential_guard.audit(
+            "os.posix_spawn", ("security", ["security"], {"PATH": str(shadow)})
+        )
+
+    assert credential_guard.take() == [os.path.realpath(security)]
+
+
 def test_a_link_to_the_guarded_security_under_another_name_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, credential_guard: CredentialGuard
 ) -> None:
