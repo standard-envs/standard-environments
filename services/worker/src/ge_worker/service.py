@@ -6429,6 +6429,13 @@ class JobService:
                     if not await self._reacquire_prepared_vm_slot(session, job):
                         raise RunnerPreparationPending()
 
+                async def admit_next_phase() -> None:
+                    """Keep permanent archive failures on the phase cleanup path."""
+                    try:
+                        await self._require_job_compose(session, job)
+                    except ValueError as exc:
+                        raise RunnerPreparationFailed(str(exc)) from exc
+
                 async def checkpoint_phase(external_ref: str, preparing: bool) -> None:
                     """Keep cross-host recovery ahead of local handle writes."""
                     await self._checkpoint_runner_preparation(
@@ -6439,9 +6446,7 @@ class JobService:
                     with runner_launch_preparation(
                         prepare_next_phase,
                         checkpoint=checkpoint_phase,
-                        admit=functools.partial(
-                            self._require_job_compose, session, job
-                        ),
+                        admit=admit_next_phase,
                     ):
                         current = await self._runner_status(
                             job, handle, session=session

@@ -61,3 +61,17 @@
   status: pass
   method: "Read the exact-version owner trust paragraph against privileged_verifier_approved and its mocked SQL predicate test. The remaining sections were not reread."
   details: "The SQL note records the existing exact task, digest and current-owner assertions."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T19:06:19.990747Z"
+  kind: reread
+  status: pass
+  method: "Read the Batch create-time guard and legacy tarball passages against the worker poll callback and the red-then-green fixture. The other sections were not reread."
+  details: "The create-time guard retains the prior permanent preparation classification for invalid archived input. Compose refusals still settle as environment configuration failures."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T19:06:19.990747Z"
+  kind: reread
+  status: pass
+  method: "Read the Batch create-time guard and legacy tarball passages against the worker poll callback and the red-then-green fixture. The other sections were not reread."
+  details: "The create-time guard retains the prior permanent preparation classification for invalid archived input. Compose refusals still settle as environment configuration failures."

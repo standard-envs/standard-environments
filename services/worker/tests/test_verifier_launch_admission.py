@@ -380,6 +380,48 @@ async def test_batch_phase_cancels_a_compose_refusal(
     assert job.failure_reason == "environment_configuration"
 
 
+async def test_batch_phase_settles_a_legacy_archive_refusal(monkeypatch):
+    """A retained tarball that cannot be admitted fails instead of retrying forever."""
+    digest = "sha256:" + "a" * 64
+    job = worker.JobSubmission(
+        job_id=uuid4(),
+        kind=worker.HARBOR_RUN_KIND,
+        environment="gcpbatch",
+        status=worker.RunStatus.RUNNING,
+        external_ref="held",
+        workflow_run_id="owner",
+        harbor_job_config={"tasks": [{"path": task_reference(digest)}]},
+    )
+    service = object.__new__(worker.JobService)
+    storage = SimpleNamespace(get_prefix=AsyncMock(return_value=b"\x1f"))
+    service._services = SimpleNamespace(storage=storage)
+    cancelled = RunHandle(job_id=job.job_id, status=worker.RunStatus.CANCELLED)
+    runner_cancel = AsyncMock(return_value=cancelled)
+    monkeypatch.setattr(service, "_prepare_runner_image", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        service, "_reacquire_prepared_vm_slot", AsyncMock(return_value=True)
+    )
+    monkeypatch.setattr(service, "_relock_owned", AsyncMock(return_value=job))
+    monkeypatch.setattr(service, "_runner_cancel", runner_cancel)
+
+    async def status(*_args, **_kwargs):
+        """Reach the real archive check without creating a Batch VM."""
+        await prepare_before_launch()
+        await admit_before_create()
+        pytest.fail("Batch reached VM creation with a legacy archive")
+
+    monkeypatch.setattr(service, "_runner_status", status)
+
+    await service.poll(AsyncMock(), job, finish=False)
+
+    storage.get_prefix.assert_awaited_once_with(digest, 1)
+    runner_cancel.assert_awaited_once()
+    assert job.terminal_status is worker.RunStatus.FAILED
+    assert "legacy tarball bundle" in job.terminal_error
+    assert job.failure_reason == "runner_image_preparation_failed"
+    assert job.failure_retryable is False
+
+
 @pytest.mark.parametrize("hold", ["image", "worker_capacity", "provider_quota"])
 async def test_a_batch_phase_checks_compose_only_when_creating_a_vm(
     monkeypatch, tmp_path, hold
