@@ -324,6 +324,8 @@ async def record_close(
         .on_conflict_do_nothing(index_elements=["attempt_id"])
         .returning(ComputeUsageClose.attempt_id)
     )
+    # Review note (PR 3162): live close estimate writes are covered by mock unit tests
+    # in test_metering_shadow_charges.py; DB-backed tests are barred by Tests rule 9.
     if closed_id is not None:
         await _record_estimate(session, attempt, payer, running_at, ended_at)
     if usage:
