@@ -543,9 +543,8 @@ def check_impact(
         ):
             continue
         # A note this diff retired was edited by that diff, which meets its old claim.
-        removed_covering = tuple(
-            sorted(dropped - (current_coverage.retired_paths & changed_concepts))
-        )
+        retired_here = dropped & current_coverage.retired_paths & changed_concepts
+        removed_covering = tuple(sorted(dropped - retired_here))
         coverage_rehomed = bool(
             removed_covering
             and added_covering
@@ -555,7 +554,7 @@ def check_impact(
             missing.append(MissingConceptUpdate(source_path, removed_covering))
         elif not covering:
             unmapped.append(source_path)
-        elif changed_concepts.isdisjoint(covering):
+        elif changed_concepts.isdisjoint(covering) and not retired_here:
             missing.append(MissingConceptUpdate(source_path, covering))
 
     required_unmapped = tuple(
