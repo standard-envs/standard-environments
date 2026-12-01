@@ -150,6 +150,8 @@ export function useSaveRecordGatewayCalls(userId: string) {
         apply: /** The saved switch, whatever row is shown. */ () => record,
         matches: /** Whether the profile row shows this switch. */ (replica) => !!replica && typeof replica === "object"
           && (replica as ZeroViewerProfile).recordGatewayCalls === record,
+        supersedes: /** A later profile row, even with the switch unchanged, ends the fallback. */ (previous, replica) =>
+          previous !== replica && !!replica && typeof replica === "object",
       });
       await queryClient.cancelQueries({ queryKey: apiKeyKeys.recordCalls(userId) });
       if (accepted) queryClient.setQueryData(apiKeyKeys.recordCalls(userId), record);

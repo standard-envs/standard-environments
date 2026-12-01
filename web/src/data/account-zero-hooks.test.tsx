@@ -22,7 +22,7 @@ vi.mock("@/lib/zero-reads", async (importOriginal) => ({
 }));
 
 import { apiKeysWriteKey, recordWriteKey, useApiKeys, useCreateApiKey, useRecordGatewayCalls, useRevokeApiKey, useSaveRecordGatewayCalls } from "./api-keys-hooks";
-import { profileSupersedes, profileWriteKey, useProfile, useWriteProfile } from "./profile-hooks";
+import { profileKeys, profileSupersedes, profileWriteKey, useProfile, useWriteProfile } from "./profile-hooks";
 
 /** The query client each test can write a save answer into. */
 let client: QueryClient;
@@ -138,6 +138,42 @@ it("shows a saved call-record switch until the replica row catches up", /** The 
   read.rerender();
   await waitFor(() => expect(pendingWrites(recordWriteKey("alice"))).toHaveLength(0));
   expect(read.result.current.data).toBe(true);
+});
+
+it("asks REST again when a profile save outlives its one shot", /** A cached save answer is not a current read. */ async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  replica.profile = PROFILE;
+  client.setDefaultOptions({ queries: { retry: false, staleTime: Infinity } });
+  client.setQueryData(profileKeys.own("alice"), { firstName: "Saved", lastName: "A", githubUsername: null,
+    linkedinUrl: null, websiteUrl: null, displayName: "Alice A", email: "alice@example.test", role: "contributor", profileComplete: true });
+  const fetchMock = vi.fn(async () => Response.json(profileWire));
+  vi.stubGlobal("fetch", fetchMock);
+  const { result } = renderHook(/** Render the profile. */ () => useProfile("alice", OWNER), { wrapper });
+  act(/** Start a save the replica never shows. */ () => addPendingWrite(profileWriteKey("alice"), {
+    apply: /** Keep the saved profile. */ () => ({ ...result.current.data!, firstName: "Saved" }),
+    matches: /** Never matches in this test. */ () => false,
+  }));
+  await waitFor(() => expect(result.current.data?.firstName).toBe("Saved"));
+  act(/** End its one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+  vi.useRealTimers();
+});
+
+it("ends an expired call-record save on a newer profile row", /** A later row ends the stale switch. */ async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  replica.profile = PROFILE;
+  const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => Response.json({ record: init?.method === "PUT" }));
+  vi.stubGlobal("fetch", fetchMock);
+  const read = renderHook(/** Render the call-record switch. */ () => useRecordGatewayCalls("alice"), { wrapper });
+  const write = renderHook(/** Save the call-record switch. */ () => useSaveRecordGatewayCalls("alice"), { wrapper });
+  await waitFor(() => expect(read.result.current.data).toBe(false));
+  write.result.current.mutate(true);
+  await waitFor(() => expect(read.result.current.data).toBe(true));
+  act(/** End its one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
+  replica.profile = { ...PROFILE, firstName: "Alice B" };
+  read.rerender();
+  await waitFor(() => expect(read.result.current.data).toBe(false));
+  vi.useRealTimers();
 });
 
 it("does not hide the replica's other keys when a create seeds no REST cache", /** A create adds to the rows shown. */ async () => {

@@ -62,7 +62,10 @@ export function markRepoWrite(
       : (rows ?? []).filter(/** Every row but this source. */ (each) => each.source_id !== source.source_id),
     matches: /** Whether the replica lists the add, or no longer lists the remove after a connect. */ (replica) => {
       if (!Array.isArray(replica)) return false;
-      const present = replica.some(/** A row carrying this source's fields. */ (row) => repoSourceMatches(row, source));
+      const present = kind === "add"
+        ? replica.some(/** A row carrying this source's fields. */ (row) => repoSourceMatches(row, source))
+        : replica.some(/** A row with this source's id, even if its fields changed. */ (row) => !!row && typeof row === "object"
+          && (row as { sourceId?: string }).sourceId === source.source_id);
       if (kind === "add") return present;
       if (present) { seen.value = true; return false; }
       return afterAdd ? seen.value : true;

@@ -116,6 +116,25 @@ it("does not supersede on a replica change before the one shot ends", /** Baseli
   expect(result.current).toBe(false);
 });
 
+it("waits for a defined replica before taking the expiry baseline", /** An absent row cannot be a supersession baseline. */ () => {
+  vi.useFakeTimers();
+  addPendingWrite("profile", {
+    apply: /** Keep the saved profile. */ () => ({ firstName: "Saved" }),
+    matches: /** The replica shows the saved profile. */ (replica) => !!replica && typeof replica === "object"
+      && (replica as { firstName?: string }).firstName === "Saved",
+    supersedes: /** Any post-expiry change is newer. */ (previous, replica) => previous !== replica,
+  });
+  const { result, rerender } = renderHook(/** Render the expiry flag for a replica snapshot. */ ({ replica }) => useWriteExpired("profile", replica), {
+    initialProps: { replica: undefined as { firstName: string } | undefined },
+  });
+  act(/** End its one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
+  expect(result.current).toBe(true);
+  rerender({ replica: { firstName: "Other" } });
+  expect(result.current).toBe(true);
+  rerender({ replica: { firstName: "Later" } });
+  expect(result.current).toBe(false);
+});
+
 it("ends an expired write when the replica changes to a newer answer", /** A superseding commit ends the REST fallback. */ () => {
   vi.useFakeTimers();
   addPendingWrite("profile", {

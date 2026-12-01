@@ -117,6 +117,17 @@ it("confirms a removal after a connect the replica already showed", /** Presence
   expect(result.current).toHaveLength(0);
 });
 
+it("keeps a removal over a row whose source id is still present", /** A renamed source is not absent. */ () => {
+  markRepoWrite("alice", PAGE_SOURCE, "remove");
+  const changed = [{ ...SOURCE, fullName: "acme/renamed" }];
+  const { result, rerender } = renderHook(/** Render the removal override for a replica snapshot. */ ({ rows }) => usePendingWrites<RepoSource[] | undefined>(repoSourcesWriteKey("alice"), rows), {
+    initialProps: { rows: changed as ZeroRepoSource[] },
+  });
+  expect(result.current).toHaveLength(1);
+  rerender({ rows: [] });
+  expect(result.current).toHaveLength(0);
+});
+
 it("confirms a removal at once when no connect preceded it", /** A normal removal sees the row absent. */ () => {
   markRepoWrite("alice", PAGE_SOURCE, "remove");
   const { result } = renderHook(/** Render the removal override for a replica snapshot. */ ({ rows }) => usePendingWrites<RepoSource[] | undefined>(repoSourcesWriteKey("alice"), rows), {

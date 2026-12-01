@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { peopleKeys } from "./people-hooks";
@@ -62,6 +64,10 @@ export function useProfile(userId: string, owner: ProfileOwner) {
     queryFn: /** REST answers when no replica row is held. */ ({ signal }) => fetchProfile(signal),
     enabled: !!userId && (row === undefined || expired) && zero !== ZERO_PENDING,
   });
+  const refetchProfile = rest.refetch;
+  useEffect(/** Ask REST once when a save outlives its one shot, even over a cached save answer. */ () => {
+    if (expired) void refetchProfile();
+  }, [expired, refetchProfile]);
   const fromZero = row !== undefined;
   const base = row ? profileFromZero(row, owner) : rest.data;
   // A save's answer stays shown until its commit reaches the replica or its one shot ends.
