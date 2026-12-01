@@ -507,6 +507,8 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
       formatter: (ps: Params[]) => {
         const id = v.m.byLabel[ps[0].axisValue!];
         if (!o.share) return tip(v, id, ps.map((p) => [p.seriesName!, fmt(o.unit, p.value as number)]), o.infoKey);
+        // Review finding (local review, restore the "Sum of medians" label) does not hold: only token measures
+        // aggregate by median, and no stacked card takes a token part since the token split went (STA-110).
         return tip(v, id, [...ps.map((p): [string, string] => [p.seriesName!, bad(p.value as number) ? "not recorded"
           : `${fmt(o.unit, val(parts.find((x) => x.label === p.seriesName)!, id))} · ${pct(p.value as number)}`]), ["Total", fmt(o.unit, total(id))], ...(later(id) ? [[`${o.after!.label} (after the run)`, later(id)] as [string, string]] : [])], o.infoKey);
       } }),

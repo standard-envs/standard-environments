@@ -968,7 +968,7 @@ publication delete cascades to. The parts are:
   no rows still assembles as one.
 - `["tasks"]`, the task list. Until 2026-11-30 (STA-110) a `["stats", "task_corr"]` part held
   the task correlation matrix. A board stored before then keeps that part until its next store
-  or the migration that deletes it; `assemble` (`analyze_parts.py`) and the web's
+  or the stacked STA-110 follow-up's migration deletes it; `assemble` (`analyze_parts.py`) and the web's
   `assembleBoard` skip every `["stats", …]` part, so it never overwrites `stats`.
 - `["board"]`: everything else, configurations, statistics and pairs included.
 

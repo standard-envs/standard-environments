@@ -206,7 +206,7 @@ export function assembleBoard(parts: readonly Omit<BoardPart, "digest">[]): Reco
     const [section, ...keys] = JSON.parse(part) as string[];
     if (section === "board") Object.assign(document, content);
     // A `["stats", "task_corr"]` part, no longer built, stays until the board's next store or the
-    // migration deletes it; it never overwrites `stats`.
+    // STA-110 follow-up migration deletes it; it never overwrites `stats`.
     else if (section === "stats") continue;
     else if (keys.length) runs.set(section, [...(runs.get(section) ?? []), [part, content as unknown[]]]);
     else document[section] = content;

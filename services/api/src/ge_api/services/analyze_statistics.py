@@ -27,8 +27,8 @@ SATURATED_HIGH, SATURATED_LOW, SATURATED_SPREAD = 0.9, 0.1, 0.05
 FLAT = 1e-9
 #: Significance level of each per-task correlation test, after Benjamini-Hochberg.
 ALPHA = 0.05
-#: Most orderings a correlation test counts exactly: all 5,040 of seven groups (24,531
-#: pairs in 0.79 s, 2026-11-03). More groups take the t test, held to the tie floor.
+#: Most orderings a correlation test counts exactly: all 5,040 of seven groups (330
+#: tasks in 0.013 s, 2026-11-30). More groups take the t test, held to the tie floor.
 EXACT_ORDERINGS = 5040
 #: Power the smallest detectable gap is stated at, for a two-sided 5% paired t test.
 POWER = 0.80
