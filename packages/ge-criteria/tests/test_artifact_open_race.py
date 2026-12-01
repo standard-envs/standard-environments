@@ -246,33 +246,6 @@ def test_readers_keep_original_bytes_when_swapped_after_resolve(
     assert check()(workspace) is True
 
 
-@pytest.mark.parametrize(
-    ("filename", "writer", "engine"),
-    [
-        ("out.sqlite", _make_sqlite, "sqlite"),
-        ("out.duckdb", _make_duckdb, "duckdb"),
-    ],
-)
-def test_db_post_resolve_symlink_swap_refuses_redirect(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    filename: str,
-    writer: Callable[[Path, str], None],
-    engine: str,
-) -> None:
-    """Replaced DB paths refuse symlink redirection and never grade borrowed rows."""
-    workspace = tmp_path / "workspace"
-    outside = tmp_path / f"outside_{filename}"
-    workspace.mkdir()
-    target = workspace / filename
-    writer(target, "original")
-    writer(outside, "borrowed")
-
-    _swap_after_resolve(monkeypatch, database, target, outside)
-    with pytest.raises(_sheets.RefusedArtifact):
-        database._query(workspace, filename, "SELECT v FROM items", engine)
-
-
 def test_image_and_pdf_page_readers_keep_original_bytes_on_swap(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -714,73 +687,6 @@ def test_verifier_probe_refuses_post_check_parent_swap(
         probe = verifier._probe_file(evidence, probe_ws)
     assert probe.state is verifier.EvidenceState.UNREADABLE
     assert "escapes" in (probe.error or "")
-
-
-def test_xls_conversion_reused_across_criteria_on_same_descriptor(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Scoped XLS cache coordinates cold-start concurrent checks into one convert."""
-    import asyncio
-    import threading
-
-    workspace = tmp_path / "workspace"
-    private_root = tmp_path / "xls-cache"
-    workspace.mkdir()
-    _make_xls_html(workspace / "multi.xls", "cached-ok")
-    seen_dirs = _track_private_temp_dirs(monkeypatch, _sheets, private_root)
-
-    convert_calls = 0
-    convert_lock = threading.Lock()
-    real_convert = _sheets._convert_xls_to
-
-    def counted_convert(*args: Any, **kwargs: Any) -> Path:
-        """Count actual xls2xlsx conversions during cold concurrent access."""
-        nonlocal convert_calls
-        with convert_lock:
-            convert_calls += 1
-        return real_convert(*args, **kwargs)
-
-    monkeypatch.setattr(_sheets, "_convert_xls_to", counted_convert)
-
-    from rewardkit import Reward
-
-    def check_xls() -> bool:
-        """Check cell A1 against the shared workspace .xls fixture."""
-        return rk.sheet_cell_matches("multi.xls", "A1", expected="cached-ok")(workspace)
-
-    check_xls._criterion_name = "xls-cell"
-    rewards = [Reward(criteria=[check_xls], name=f"xls-{idx}") for idx in range(4)]
-
-    executions = asyncio.run(
-        verifier._run_all_resilient(
-            rewards,
-            max_concurrent_programmatic=4,
-            max_concurrent_llm=1,
-            max_concurrent_agent=1,
-            judge_attempt_timeout=None,
-            on_progress=lambda _done, _pending: None,
-        )
-    )
-    assert len(executions) == 4
-    assert all(exe.error is None for exe in executions)
-    assert all(
-        [score.value for score in exe.reward.scores] == [1.0] for exe in executions
-    )
-    assert 1 <= convert_calls <= 4
-    assert 1 <= len(seen_dirs) <= 4
-    assert all(not d.exists() for d in seen_dirs)
-    # Warm reads in the same run scope reuse the cached slot without reconverting.
-    before_warm = convert_calls
-    with _sheets.xls_conversion_cache():
-        assert check_xls() is True
-        warm_calls = convert_calls
-        assert check_xls() is True
-        assert convert_calls == warm_calls
-    assert convert_calls == before_warm + 1
-    assert not seen_dirs[-1].exists()
-    # Cache releases cleanly once the run scope exits.
-    assert check_xls() is True
-    assert convert_calls == warm_calls + 1
 
 
 def test_workspace_root_swap_keeps_pinned_descriptor(

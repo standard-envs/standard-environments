@@ -103,10 +103,29 @@ class _BorrowedBinaryStream:
 class OpenedArtifact:
     """Already-open regular file or rubric reference handle, never reopened by path."""
 
-    def __init__(self, path: Path, handle: BinaryIO) -> None:
-        """Bind *path* metadata to its verified open binary *handle*."""
+    def __init__(
+        self,
+        path: Path,
+        handle: BinaryIO,
+        *,
+        root_fd: int | None = None,
+        resolved_root: Path | None = None,
+    ) -> None:
+        """Bind *path* metadata to its verified *handle* and optional pinned root."""
         self.path = path
         self._handle: BinaryIO | None = handle
+        self._root_fd = root_fd
+        self._resolved_root = resolved_root
+
+    @property
+    def root_fd(self) -> int | None:
+        """Pinned workspace directory descriptor, if retained from validation."""
+        return self._root_fd
+
+    @property
+    def resolved_root(self) -> Path | None:
+        """Resolved root paired with :attr:`root_fd`, if retained."""
+        return self._resolved_root
 
     def _require_handle(self) -> BinaryIO:
         """Return the open handle or raise if already closed."""
@@ -149,12 +168,19 @@ class OpenedArtifact:
         return destination
 
     def close(self) -> None:
-        """Close the underlying file descriptor."""
-        if self._handle is not None:
-            try:
-                self._handle.close()
-            finally:
-                self._handle = None
+        """Close the underlying artifact and pinned-root file descriptors."""
+        try:
+            if self._handle is not None:
+                try:
+                    self._handle.close()
+                finally:
+                    self._handle = None
+        finally:
+            if self._root_fd is not None:
+                fd = self._root_fd
+                self._root_fd = None
+                self._resolved_root = None
+                os.close(fd)
 
     def __enter__(self) -> OpenedArtifact:
         """Enter the artifact context and return this handle wrapper."""

@@ -25,6 +25,7 @@ import io
 import os
 import re
 import shutil
+import stat
 import tempfile
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -194,12 +195,17 @@ def open_verified_artifact(workspace: Path, target: Path, label: str) -> OpenedA
             reason = artifact_refusal(target, workspace)
             if reason is not None:
                 raise RefusedArtifact(f"agent artifact {label!r} refused: {reason}")
-            # Pin workspace fd before validation so root swaps cannot redirect open.
-            return OpenedArtifact(
-                target,
-                open_regular(
+            # Pin workspace fd across verification and downstream companion staging.
+            pinned_fd = os.dup(root_fd)
+            try:
+                handle = open_regular(
                     target, root=workspace, root_fd=root_fd, resolved_root=resolved_root
-                ),
+                )
+            except BaseException:
+                os.close(pinned_fd)
+                raise
+            return OpenedArtifact(
+                target, handle, root_fd=pinned_fd, resolved_root=resolved_root
             )
     except NotRegularFileError as exc:
         raise RefusedArtifact(f"agent artifact {label!r} refused: {exc}") from exc
@@ -403,12 +409,24 @@ def _translate_companion_refusals(companion_name: str) -> Iterator[None]:
 
 
 def _open_companion_dir(
-    stack: contextlib.ExitStack, workspace: Path, xls_path: Path
-) -> tuple[Path, int, Path] | None:
-    """Open pinned ``<stem>_files`` under *workspace*, or return ``None`` if absent."""
+    stack: contextlib.ExitStack,
+    workspace: Path,
+    xls_path: Path,
+    *,
+    artifact: OpenedArtifact | None = None,
+) -> tuple[Path, int, Path, Path, int] | None:
+    """Open pinned ``<stem>_files`` under the workbook root, or ``None`` if absent."""
     companion_dir = xls_path.with_name(f"{xls_path.stem}_files")
     with _translate_companion_refusals(companion_dir.name):
-        resolved_root, root_fd = stack.enter_context(open_root_dir(workspace))
+        if artifact is not None and artifact.root_fd is not None:
+            root_fd = artifact.root_fd
+            resolved_root = (
+                artifact.resolved_root
+                if artifact.resolved_root is not None
+                else workspace.resolve(strict=False)
+            )
+        else:
+            resolved_root, root_fd = stack.enter_context(open_root_dir(workspace))
         try:
             comp_fd, comp_resolved = stack.enter_context(
                 open_directory(
@@ -420,53 +438,144 @@ def _open_companion_dir(
             )
         except FileNotFoundError:
             return None
-        return companion_dir, comp_fd, comp_resolved
+        return companion_dir, comp_fd, comp_resolved, resolved_root, root_fd
+
+
+def _iter_companion_entries(
+    workspace: Path,
+    root_fd: int,
+    resolved_root: Path,
+    cur_dir: Path,
+    cur_fd: int,
+    cur_resolved: Path,
+    rel_dir: Path = Path(),
+    *,
+    allow_missing: bool = False,
+) -> Iterator[tuple[Path, Path, int, Path, str, os.stat_result | None]]:
+    """Yield verified companion files and subdirectories below *cur_fd*."""
+    for name in sorted(os.listdir(cur_fd)):
+        try:
+            st = os.stat(name, dir_fd=cur_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            if not allow_missing:
+                raise
+            yield (rel_dir, cur_dir, cur_fd, cur_resolved, name, None)
+            continue
+        if stat.S_ISLNK(st.st_mode):
+            raise RefusedArtifact(
+                f"agent artifact {cur_dir.name!r} refused: "
+                "symbolic links are not allowed"
+            )
+        yield (rel_dir, cur_dir, cur_fd, cur_resolved, name, st)
+        if stat.S_ISDIR(st.st_mode):
+            entry_path = cur_dir / name
+            try:
+                with open_directory(
+                    entry_path,
+                    root=workspace,
+                    root_fd=root_fd,
+                    resolved_root=resolved_root,
+                ) as (sub_fd, sub_resolved):
+                    yield from _iter_companion_entries(
+                        workspace,
+                        root_fd,
+                        resolved_root,
+                        entry_path,
+                        sub_fd,
+                        sub_resolved,
+                        rel_dir / name,
+                        allow_missing=allow_missing,
+                    )
+            except FileNotFoundError:
+                if not allow_missing:
+                    raise
 
 
 def _xls_cache_key(artifact: OpenedArtifact, workspace: Path | None) -> tuple[Any, ...]:
-    """Build a cache key covering workbook stats, path, and companion stats."""
+    """Build a cache key covering workbook, pinned root inode, and companion stats."""
+    root_id: tuple[int, int] | None = None
+    if artifact.root_fd is not None:
+        root_st = os.fstat(artifact.root_fd)
+        root_id = (root_st.st_dev, root_st.st_ino)
     companion_stats: tuple[tuple[Any, ...], ...] = ()
     if workspace is not None:
         with contextlib.ExitStack() as stack:
-            opened = _open_companion_dir(stack, workspace, artifact.path)
+            opened = _open_companion_dir(
+                stack, workspace, artifact.path, artifact=artifact
+            )
             if opened is not None:
-                _, comp_fd, _ = opened
+                companion_dir, comp_fd, comp_resolved, resolved_root, root_fd = opened
+                if root_id is None:
+                    root_st = os.fstat(root_fd)
+                    root_id = (root_st.st_dev, root_st.st_ino)
                 entries: list[tuple[Any, ...]] = []
-                for name in sorted(os.listdir(comp_fd)):
-                    try:
-                        st = os.stat(name, dir_fd=comp_fd, follow_symlinks=False)
-                        entries.append(
-                            (
-                                name,
-                                st.st_mode,
-                                st.st_dev,
-                                st.st_ino,
-                                st.st_size,
-                                st.st_mtime_ns,
-                                st.st_ctime_ns,
+                with _translate_companion_refusals(companion_dir.name):
+                    for rel_dir, _, _, _, name, st in _iter_companion_entries(
+                        workspace,
+                        root_fd,
+                        resolved_root,
+                        companion_dir,
+                        comp_fd,
+                        comp_resolved,
+                        allow_missing=True,
+                    ):
+                        rel_key = (rel_dir / name).as_posix()
+                        if st is None:
+                            entries.append((rel_key, None))
+                        else:
+                            entries.append(
+                                (
+                                    rel_key,
+                                    st.st_mode,
+                                    st.st_dev,
+                                    st.st_ino,
+                                    st.st_size,
+                                    st.st_mtime_ns,
+                                    st.st_ctime_ns,
+                                )
                             )
-                        )
-                    except FileNotFoundError:
-                        entries.append((name, None))
                 companion_stats = tuple(entries)
-    return (artifact.stat_key(), str(artifact.path), companion_stats)
+    return (artifact.stat_key(), str(artifact.path), root_id, companion_stats)
 
 
-def _stage_xls_companions(workspace: Path, xls_path: Path, temp_dir: Path) -> None:
-    """Copy one-level verified ``<stem>_files`` regular entries into *temp_dir*."""
+def _stage_xls_companions(
+    workspace: Path,
+    xls_path: Path,
+    temp_dir: Path,
+    *,
+    artifact: OpenedArtifact | None = None,
+) -> None:
+    """Copy verified ``<stem>_files`` regular entries and subdirs into *temp_dir*."""
     with contextlib.ExitStack() as stack:
-        opened = _open_companion_dir(stack, workspace, xls_path)
+        opened = _open_companion_dir(stack, workspace, xls_path, artifact=artifact)
         if opened is None:
             return
-        companion_dir, comp_fd, comp_resolved = opened
+        companion_dir, comp_fd, comp_resolved, resolved_root, root_fd = opened
         staged_dir = temp_dir / companion_dir.name
         staged_dir.mkdir(mode=0o700)
         with _translate_companion_refusals(companion_dir.name):
-            for name in sorted(os.listdir(comp_fd)):
-                with open_regular_at(comp_fd, name, comp_resolved) as handle:
-                    OpenedArtifact(companion_dir / name, handle).temp_copy(
-                        staged_dir, filename=name
-                    )
+            for (
+                rel_dir,
+                cur_dir,
+                cur_fd,
+                cur_resolved,
+                name,
+                st,
+            ) in _iter_companion_entries(
+                workspace,
+                root_fd,
+                resolved_root,
+                companion_dir,
+                comp_fd,
+                comp_resolved,
+            ):
+                if st is not None and stat.S_ISDIR(st.st_mode):
+                    (staged_dir / rel_dir / name).mkdir(mode=0o700)
+                else:
+                    with open_regular_at(cur_fd, name, cur_resolved) as handle:
+                        OpenedArtifact(cur_dir / name, handle).temp_copy(
+                            staged_dir / rel_dir, filename=name
+                        )
 
 
 def _convert_xls_to(
@@ -481,7 +590,7 @@ def _convert_xls_to(
 
     source = artifact.temp_copy(temp_dir, filename="source.xls")
     if workspace is not None:
-        _stage_xls_companions(workspace, artifact.path, temp_dir)
+        _stage_xls_companions(workspace, artifact.path, temp_dir, artifact=artifact)
     XLS2XLSX(str(source), dirname=str(temp_dir)).to_xlsx(str(destination))
     return destination
 

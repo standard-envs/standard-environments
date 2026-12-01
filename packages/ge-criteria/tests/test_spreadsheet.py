@@ -302,9 +302,20 @@ def test_html_xls_refuses_symlinked_and_non_regular_companion_entries(tmp_path):
     (comp / "sheet001.htm").unlink()
 
     (comp / "sheet001.htm").write_text("<table><tr><td>ok</td></tr></table>")
-    (comp / "nested").mkdir()
+    nested = comp / "nested"
+    nested.mkdir()
+    (comp / "tabstrip.htm").write_text(
+        '<table><tr><td><a href="nested/sheet002.htm">Details</a></td></tr></table>',
+        encoding="utf-8",
+    )
+    (nested / "sheet002.htm").write_text("<table><tr><td>deep-ok</td></tr></table>")
+    assert rk.sheet_cell_matches(
+        "report.xls", "A1", expected="deep-ok", sheet="Details"
+    )(ws)
+
+    (nested / "evil.htm").symlink_to(outside / "sheet001.htm")
     with pytest.raises(RefusedArtifact):
-        load_grid(ws, "report.xls")
+        load_grid(ws, "report.xls", sheet="Details")
 
 
 def test_xls_cache_skips_temp_dir_when_no_xls_runs(tmp_path, monkeypatch):
@@ -418,7 +429,9 @@ def test_csv_cp1252_fallback_rewinds_stream_between_decode_attempts(
     assert start_offsets == [0, 0, 0]
 
 
-def test_xlsx_stream_propagates_caller_file_not_found_on_cache_hit(tmp_path):
+def test_xlsx_stream_propagates_caller_file_not_found_on_cache_hit(
+    tmp_path, monkeypatch
+):
     """Caller FileNotFoundError inside cached _xlsx_stream must propagate directly."""
     from ge_criteria import _sheets
     from ge_criteria._evidence import open_regular
@@ -429,6 +442,17 @@ def test_xlsx_stream_propagates_caller_file_not_found_on_cache_hit(tmp_path):
         "<table><tr><td>ok</td></tr></table>", encoding="utf-8"
     )
 
+    convert_calls = 0
+    real_convert = _sheets._convert_xls_to
+
+    def counted_convert(*args, **kwargs):
+        """Count conversions so second _xlsx_stream confirms a cache hit."""
+        nonlocal convert_calls
+        convert_calls += 1
+        return real_convert(*args, **kwargs)
+
+    monkeypatch.setattr(_sheets, "_convert_xls_to", counted_convert)
+
     with (
         _sheets.xls_conversion_cache(),
         open_regular(ws / "book.xls", root=ws) as handle,
@@ -436,11 +460,13 @@ def test_xlsx_stream_propagates_caller_file_not_found_on_cache_hit(tmp_path):
         artifact = _sheets.OpenedArtifact(ws / "book.xls", handle)
         with _sheets._xlsx_stream(artifact, ws) as first_stream:
             assert first_stream.read(2) == b"PK"
+        assert convert_calls == 1
         with (
             pytest.raises(FileNotFoundError, match="caller missing path"),
             _sheets._xlsx_stream(artifact, ws),
         ):
             raise FileNotFoundError("caller missing path")
+        assert convert_calls == 1
 
 
 def test_xls_cache_tracks_companion_changes_and_hardlinked_stems(tmp_path):
@@ -523,3 +549,144 @@ def test_stage_xls_companions_raises_when_companion_vanishes_mid_copy(
     monkeypatch.setattr(_sheets, "open_regular_at", unlink_second_before_open)
     with pytest.raises(FileNotFoundError):
         _sheets._stage_xls_companions(ws, xls, temp_dir)
+
+
+def test_workspace_swap_after_xls_open_uses_pinned_root_for_companions(
+    tmp_path, monkeypatch
+):
+    """Swapping workspace after workbook open cannot redirect companion reads."""
+    from ge_criteria import _sheets
+    from ge_criteria._sheets import load_grid
+
+    ws = tmp_path / "ws_pin"
+    ws_moved = tmp_path / "ws_pin_moved"
+    outside = tmp_path / "outside"
+    ws.mkdir()
+    outside.mkdir()
+
+    html_xls = (
+        '<html><frameset><frame src="report_files/tabstrip.htm" name="frTabs">'
+        "</frameset><table></table></html>"
+    )
+    (ws / "report.xls").write_text(html_xls, encoding="utf-8")
+    ws_comp = ws / "report_files"
+    ws_comp.mkdir()
+    (ws_comp / "tabstrip.htm").write_text(
+        '<table><tr><td><a href="sheet001.htm">Details</a></td></tr></table>',
+        encoding="utf-8",
+    )
+    (ws_comp / "sheet001.htm").write_text(
+        "<table><tr><td>pinned-ok</td></tr></table>", encoding="utf-8"
+    )
+
+    out_comp = outside / "report_files"
+    out_comp.mkdir()
+    (out_comp / "tabstrip.htm").write_text(
+        '<table><tr><td><a href="sheet001.htm">Details</a></td></tr></table>',
+        encoding="utf-8",
+    )
+    (out_comp / "sheet001.htm").write_text(
+        "<table><tr><td>hijacked</td></tr></table>", encoding="utf-8"
+    )
+
+    real_open = _sheets.open_verified_artifact
+
+    def swap_workspace_after_open(workspace, target, label):
+        """Replace workspace with an outside symlink right after opening workbook."""
+        opened = real_open(workspace, target, label)
+        if ws.exists() and not ws.is_symlink():
+            ws.rename(ws_moved)
+            ws.symlink_to(outside)
+        return opened
+
+    monkeypatch.setattr(_sheets, "open_verified_artifact", swap_workspace_after_open)
+    grid = load_grid(ws, "report.xls", sheet="Details")
+    assert grid.rows[0][0] == "pinned-ok"
+
+
+def test_xls_conversion_reused_across_criteria_on_same_descriptor(
+    tmp_path, monkeypatch
+):
+    """Lock-free XLS cache publishes atomically and reuses warm slots cleanly."""
+    import asyncio
+    import contextlib
+    import tempfile
+    import threading
+
+    from rewardkit import Reward
+
+    from ge_criteria import _sheets, verifier
+
+    workspace = tmp_path / "workspace"
+    private_root = tmp_path / "xls-cache"
+    workspace.mkdir()
+    private_root.mkdir()
+    (workspace / "multi.xls").write_text(
+        "<table><tr><td>cached-ok</td></tr></table>", encoding="utf-8"
+    )
+
+    seen_dirs = []
+    real_private_temp_dir = _sheets.private_temp_dir
+    monkeypatch.setenv("TMPDIR", str(private_root))
+    monkeypatch.setattr(tempfile, "tempdir", None)
+
+    @contextlib.contextmanager
+    def tracked_temp():
+        """Record created cache temp directories under private_root."""
+        with real_private_temp_dir() as temp_dir:
+            seen_dirs.append(temp_dir)
+            assert temp_dir.is_dir()
+            yield temp_dir
+
+    monkeypatch.setattr(_sheets, "private_temp_dir", tracked_temp)
+
+    convert_calls = 0
+    convert_lock = threading.Lock()
+    real_convert = _sheets._convert_xls_to
+
+    def counted_convert(*args, **kwargs):
+        """Count xls2xlsx conversions across cold race and warm hits."""
+        nonlocal convert_calls
+        with convert_lock:
+            convert_calls += 1
+        return real_convert(*args, **kwargs)
+
+    monkeypatch.setattr(_sheets, "_convert_xls_to", counted_convert)
+
+    def check_xls() -> bool:
+        """Check cell A1 against the shared workspace .xls fixture."""
+        return rk.sheet_cell_matches("multi.xls", "A1", expected="cached-ok")(workspace)
+
+    check_xls._criterion_name = "xls-cell"
+    rewards = [Reward(criteria=[check_xls], name=f"xls-{idx}") for idx in range(4)]
+
+    executions = asyncio.run(
+        verifier._run_all_resilient(
+            rewards,
+            max_concurrent_programmatic=4,
+            max_concurrent_llm=1,
+            max_concurrent_agent=1,
+            judge_attempt_timeout=None,
+            on_progress=lambda _done, _pending: None,
+        )
+    )
+    assert len(executions) == 4
+    assert all(exe.error is None for exe in executions)
+    assert all(
+        [score.value for score in exe.reward.scores] == [1.0] for exe in executions
+    )
+    assert 1 <= convert_calls <= 4
+    assert 1 <= len(seen_dirs) <= 4
+    assert all(not d.exists() for d in seen_dirs)
+    # Warm reads in the same run scope reuse the cached slot without reconverting.
+    before_warm = convert_calls
+    with _sheets.xls_conversion_cache():
+        assert check_xls() is True
+        warm_calls = convert_calls
+        assert check_xls() is True
+        assert convert_calls == warm_calls
+    assert convert_calls == before_warm + 1
+    assert not seen_dirs[-1].exists()
+    # Cache releases cleanly once the run scope exits.
+    assert check_xls() is True
+    assert convert_calls == warm_calls + 1

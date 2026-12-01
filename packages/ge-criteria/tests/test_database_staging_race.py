@@ -10,7 +10,7 @@ import pytest
 import rewardkit as rk
 
 import ge_criteria  # noqa: F401
-from ge_criteria import database
+from ge_criteria import _sheets, database
 
 
 def _make_sqlite(path: Path, value: str) -> None:
@@ -234,9 +234,9 @@ def test_replaced_checkpointed_sqlite_without_wal_is_detected(
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     db_path = workspace / "ckpt.sqlite"
-    _make_sqlite(db_path, "stale")
+    db_path.write_bytes(b"gen1")
     gen2 = tmp_path / "gen2.sqlite"
-    _make_sqlite(gen2, "fresh")
+    gen2.write_bytes(b"gen2")
 
     real_resolve = database.resolve_artifact
     resolve_calls = 0
@@ -250,8 +250,49 @@ def test_replaced_checkpointed_sqlite_without_wal_is_detected(
         return opened
 
     monkeypatch.setattr(database, "resolve_artifact", replace_after_open)
+    monkeypatch.setattr(
+        database, "_query_sqlite", lambda *a, **kw: pytest.fail("query must not run")
+    )
     with pytest.raises(database.DatabaseError, match="changed while staging"):
         rk.db_query_matches("ckpt.sqlite", "SELECT v FROM items", expected="stale")(
             workspace
         )
     assert resolve_calls == 1
+
+
+@pytest.mark.parametrize(
+    ("filename", "engine"),
+    [("out.sqlite", "sqlite"), ("out.duckdb", "duckdb")],
+)
+def test_db_post_resolve_symlink_swap_refuses_redirect(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    filename: str,
+    engine: str,
+) -> None:
+    """Replaced DB paths refuse symlink redirection before querying."""
+    workspace = tmp_path / "workspace"
+    outside = tmp_path / f"outside_{filename}"
+    workspace.mkdir()
+    target = workspace / filename
+    target.write_bytes(b"original")
+    outside.write_bytes(b"borrowed")
+
+    real_resolve = database.resolve_artifact
+
+    def swap_after_resolve(ws: Path, rel: str):
+        """Replace *target* with a symlink after initial resolve_artifact."""
+        opened = real_resolve(ws, rel)
+        if target.exists() and not target.is_symlink():
+            target.unlink()
+            target.symlink_to(outside)
+        return opened
+
+    monkeypatch.setattr(database, "resolve_artifact", swap_after_resolve)
+    monkeypatch.setattr(
+        database,
+        f"_query_{engine}",
+        lambda *a, **kw: pytest.fail("query must not run"),
+    )
+    with pytest.raises(_sheets.RefusedArtifact):
+        database._query(workspace, filename, "SELECT v FROM items", engine)
