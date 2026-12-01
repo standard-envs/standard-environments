@@ -15,6 +15,16 @@ from ge_core.adapters.studio_control import StudioControlError, StudioLoadOption
 _KEY = "sk-studio-scrub-" + "aB2cD3eF4" * 4
 _TOKEN = "hf_" + "Qw7Er8Ty9Ui0Op1As2Df3Gh4Jk"
 _MODEL = "test/scrub-model"
+#: A model's saved load request, as `StudioLoadRequest.model_dump` stores it.
+_SAVED = {
+    "context_length": 8192,
+    "lanes": 1,
+    "gguf_variant": None,
+    "cache_type_kv": None,
+    "speculative_type": None,
+    "gpu_memory_mode": None,
+    "llama_extra_args": ["--hf-token", _TOKEN],
+}
 
 
 @pytest.fixture
@@ -69,6 +79,37 @@ async def test_a_failed_progress_read_never_shows_the_key(
 
     assert _KEY not in raised.value.message
     assert "Studio" in raised.value.message
+
+
+async def test_a_failed_progress_read_never_shows_a_saved_argument(
+    studio: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Studio's error can repeat what the model was loaded with, so a failed read
+    masks the saved load arguments too."""
+    studio.requested_load_options = dict(_SAVED)
+    failure = StudioControlError(500, f"loaded with --hf-token {_TOKEN}")
+    monkeypatch.setattr(control, "fetch_status", AsyncMock(side_effect=failure))
+
+    with pytest.raises(StudioControlError) as raised:
+        await _progress()
+
+    assert _TOKEN not in raised.value.message
+
+
+async def test_a_saved_request_the_schema_now_refuses_keeps_studios_error(
+    studio: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A saved request that no longer validates must not replace Studio's error with
+    a validation error; the key is still masked."""
+    studio.requested_load_options = {**_SAVED, "retired_setting": "on"}
+    failure = StudioControlError(500, f"bad key {_KEY}")
+    monkeypatch.setattr(control, "fetch_status", AsyncMock(side_effect=failure))
+
+    with pytest.raises(StudioControlError) as raised:
+        await _progress()
+
+    assert raised.value.status_code == 500
+    assert _KEY not in raised.value.message
 
 
 async def test_settings_studio_did_not_apply_never_show_a_sent_argument(

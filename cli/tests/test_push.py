@@ -181,6 +181,25 @@ def test_auth_refuses_a_login_path_that_is_a_symlink(tmp_path, monkeypatch):
     assert _push.config_path().is_symlink()
 
 
+def test_auth_reports_a_login_folder_it_cannot_write(tmp_path, monkeypatch):
+    """A config home that is a file ends `se auth` with an error line naming the
+    problem, not a traceback."""
+    home = tmp_path / "config"
+    home.write_text("")
+    monkeypatch.setenv("SE_CONFIG_HOME", str(home))
+    mock_platform(
+        monkeypatch,
+        lambda request: httpx.Response(200, json={"user_id": "dev-contributor"}),
+        user=None,
+    )
+
+    result = runner.invoke(app, ["auth", "--url", URL, "--key-stdin"], input=KEY)
+
+    assert result.exit_code == 1
+    assert "error:" in result.output and KEY not in result.output
+    assert not isinstance(result.exception, OSError)
+
+
 @pytest.fixture
 def home(tmp_path, monkeypatch) -> Path:
     """A home folder with neither config-home setting, as on a contributor's machine."""

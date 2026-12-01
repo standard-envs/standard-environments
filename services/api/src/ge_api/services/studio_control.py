@@ -1106,6 +1106,9 @@ async def unload(
             await unload_model(_load_transport(transport), target, model.model_id)
         except StudioControlError as exc:
             # Studio's text reaches the route, so `begin_load`'s scrub runs on it.
+            # Review finding shown invalid (scrub other errors too): the route maps only
+            # StudioControlError to a detail; anything else is main.py's bare "Internal
+            # Server Error", and a transport error names the URL, never the key header.
             secrets = _sent_secrets(target.api_key, None)
             raise StudioControlError(
                 exc.status_code, _truncate_error(exc.message, secrets)
@@ -1240,7 +1243,12 @@ async def progress(
             if isinstance(exc, StudioControlError)
             else StudioControlError(502, f"Studio unreachable: {exc}")
         )
-        secrets = _sent_secrets(api_key, _requested_options(model))
+        try:
+            options = _requested_options(model)
+        except ValueError:
+            # A saved request the schema now refuses must not hide Studio's error.
+            options = None
+        secrets = _sent_secrets(api_key, options)
         raise StudioControlError(
             failure.status_code, _truncate_error(failure.message, secrets)
         ) from exc

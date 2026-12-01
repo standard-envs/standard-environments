@@ -135,16 +135,19 @@ def login_path() -> Path:
 def save_login(login: Login) -> Path:
     """Write the login readable by its owner only."""
     path = config_path()
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # Review finding shown invalid (keep following a dotfiles symlink): refusing it is
+    # STA-85's fix, since a linked key lands in a file another tool manages, and the
+    # getattr form is `_harbor.py`'s for the same reason.
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
     try:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         fd = os.open(path, flags, 0o600)
     except OSError as exc:
         if path.is_symlink():
             raise PushRefused(
                 f"{path} is a symlink; remove it and sign in again"
             ) from exc
-        raise
+        raise PushRefused(f"cannot write {path}: {exc.strerror}") from exc
     # O_CREAT's mode binds only a new file; narrow an existing one before the key lands.
     os.fchmod(fd, 0o600)
     with os.fdopen(fd, "w") as handle:
