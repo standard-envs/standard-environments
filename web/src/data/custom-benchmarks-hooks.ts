@@ -998,10 +998,9 @@ export function useCommunityBenchmarks(userId: string, filters: CommunityFilters
         .map(/** Build the viewer's card fields. */ (row) => customBenchmarkFromZero(row, userId, identity.role, names.data?.get(row.ownerId)?.name ?? null))
       : undefined;
   }, [rows, search, query.data, filters.domain, filters.capability, userId, identity.role, names.data]);
-  if (data) {
-    const error = search ? query.error : null;
-    return { ...query, data, isPending: false as const, isLoading: false as const, isError: error !== null, error, status: error ? "error" as const : "success" as const };
-  }
+  // A failed search refresh leaves cached ids unreliable after the live list changes.
+  if (search && query.isError && zero !== ZERO_PENDING) return { ...query, data: undefined };
+  if (data) return { ...query, data, isPending: false as const, isLoading: false as const, isError: false as const, error: null, status: "success" as const };
   if (zero === ZERO_PENDING || (rows && search && query.isPending)) return { ...query, data: undefined, isPending: true as const, isLoading: true as const };
   return query;
 }

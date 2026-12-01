@@ -1,0 +1,14 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-131"
+  at: "2026-12-01T23:33:39.657590Z"
+  kind: reread
+  status: pass
+  method: "Read the Community search passages against the hook and page error handling; did not reread the rest of either note."
+  details: "Search errors withhold cached matches and offer Retry."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-131"
+  at: "2026-12-01T23:33:39.657590Z"
+  kind: reread
+  status: pass
+  method: "Read the Community search passages against the hook and page error handling; did not reread the rest of either note."
+  details: "Search errors withhold cached matches and offer Retry."

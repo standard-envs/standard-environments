@@ -68,7 +68,7 @@ it("uses PostgreSQL search results while facets remain local", /** Search ids ar
 });
 
 
-it("keeps cached search results while exposing a failed refresh", /** A stale search answer must not hide its refresh error. */ async () => {
+it("exposes a failed search refresh instead of cached results", /** A stale search answer must not hide its refresh error. */ async () => {
   replica.rows = [zeroCustomBenchmark({ name: "Visible", visibility: "public", publishedAt: 10 })];
   const fetch = vi.spyOn(api, "fetchCommunityBenchmarks").mockResolvedValueOnce([customBenchmark({ name: "Visible" })]).mockRejectedValue(new Error("search failed"));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -77,8 +77,8 @@ it("keeps cached search results while exposing a failed refresh", /** A stale se
   const hook = renderHook(/** Open a search. */ () => useCommunityBenchmarks("dev-contributor", { q: "Visible" }), { wrapper: Wrapper });
   await waitFor(/** Wait for its first answer. */ () => expect(hook.result.current.data?.[0]?.name).toBe("Visible"));
   await hook.result.current.refetch();
-  await waitFor(/** Report the failed refresh without dropping the result. */ () => expect(hook.result.current.error?.message).toBe("search failed"));
-  expect(hook.result.current.data?.[0]?.name).toBe("Visible");
+  await waitFor(/** Report the failed refresh. */ () => expect(hook.result.current.error?.message).toBe("search failed"));
+  expect(hook.result.current.data).toBeUndefined();
   expect(hook.result.current.isError).toBe(true);
   fetch.mockRestore();
 });
@@ -97,5 +97,24 @@ it("refreshes a cached REST list when the replica disconnects", /** An earlier f
   hook.rerender();
   await waitFor(/** Wait for the new fallback answer. */ () => expect(hook.result.current.data).toEqual([]));
   expect(fetch).toHaveBeenCalledTimes(1);
+  fetch.mockRestore();
+});
+
+it("does not show stale search matches after a failed refresh", /** A renamed row must not remain under its old search. */ async () => {
+  replica.rows = [zeroCustomBenchmark({ name: "Old name", visibility: "public", publishedAt: 10 })];
+  const fetch = vi.spyOn(api, "fetchCommunityBenchmarks").mockResolvedValueOnce([customBenchmark({ name: "Old name" })]).mockRejectedValue(new Error("search failed"));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Provide an isolated query client. */
+  function Wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }
+  const hook = renderHook(/** Search for the old name. */ () => useCommunityBenchmarks("dev-contributor", { q: "Old" }), { wrapper: Wrapper });
+  await waitFor(/** Wait for the first match. */ () => expect(hook.result.current.data?.[0]?.name).toBe("Old name"));
+  replica.rows = [zeroCustomBenchmark({ name: "New name", visibility: "public", publishedAt: 10 })];
+  hook.rerender();
+  await hook.result.current.refetch();
+  await waitFor(/** A failed refresh must expose the error rather than an outdated match. */ () => expect(hook.result.current.error?.message).toBe("search failed"));
+  expect(hook.result.current.data).toBeUndefined();
+  fetch.mockResolvedValueOnce([]);
+  await hook.result.current.refetch();
+  await waitFor(/** A successful retry returns the current matches. */ () => expect(hook.result.current.data).toEqual([]));
   fetch.mockRestore();
 });
