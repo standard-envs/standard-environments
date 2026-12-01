@@ -12,3 +12,31 @@
   status: pass
   method: "Reread the campaign publication and fallback sections against the campaign query, the board and the key withdrawal test."
   details: "Document comparison revocation joining the existing read authorization path; confirm the Zero key test still checks withdrawal."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-175-campaign-comparison-followup"
+  at: "2026-12-01T21:20:26.731984Z"
+  kind: reread
+  status: pass
+  method: "Read the Refresh condition against the board's error handling, its browser retry, and the matching in-app guide text."
+  details: "Record that a completed campaign can refresh after a REST comparison error."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-175-campaign-comparison-followup"
+  at: "2026-12-01T21:22:31.507273Z"
+  kind: reread
+  status: pass
+  method: "Read Initial guides and the seed update flow against the Campaigns seed and the guide import and target binding check results."
+  details: "Record the completed campaign Refresh instructions in Reading the board."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-175-campaign-comparison-followup"
+  at: "2026-12-01T21:27:39.072019Z"
+  kind: reread
+  status: pass
+  method: "Checked the completed-board display and retry behavior against the guide and the browser and mocked regressions."
+  details: "Document where Refresh appears and the completed states that display only the button."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-175-campaign-comparison-followup"
+  at: "2026-12-01T21:27:39.072019Z"
+  kind: reread
+  status: pass
+  method: "Checked the completed-board display and retry behavior against the guide and the browser and mocked regressions."
+  details: "Document where Refresh appears and the completed states that display only the button."

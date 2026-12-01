@@ -210,8 +210,9 @@ replicates. When Zero disconnects during Building, REST reads the stored snapsho
 A revoked campaign, tile, or comparison read hides the board until a fresh REST read
 authorizes the campaign. Standings then come from a fresh comparison read while the
 revocation marker remains. A refusal leaves the previous standings hidden.
-Refresh is available while REST shows Building and when a completed campaign shows a
-saved REST snapshot.
+Refresh is available while REST shows Building and when a completed campaign's REST
+comparison shows a saved snapshot or an error. Those two completed states show the
+button by itself.
 Neither read runs the aggregate or asks the worker to build.
 
 ## Joining

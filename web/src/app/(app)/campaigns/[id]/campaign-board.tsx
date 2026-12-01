@@ -205,8 +205,9 @@ export function CampaignBoard({
   const { status, taskTotal, viewerCanEnd, viewerRef } = campaign;
   const filling = status === "filling";
   const isLive = filling || status === "open";
-  const comparisonCanRefresh = comparisonUsesRest &&
-    (comparisonData === null || (status === "complete" && comparisonData !== undefined));
+  const showPauseNotice = (paused && isLive) || (comparisonUsesRest && comparisonData === null);
+  const finishedComparisonCanRefresh = status === "complete" && comparisonUsesRest &&
+    (comparisonData !== undefined || comparison.isError);
   // A join's own claims move the automatic range, so a running join keeps the one it started on.
   // Review finding shown invalid: a rerun alone launches nothing that captured a selection, so the
   // automatic range may follow its claims; a join clicked during it holds the range from its start.
@@ -235,8 +236,9 @@ export function CampaignBoard({
         <section aria-label="Setup" className="rounded-lg border border-border-soft bg-panel px-4 py-3">
           <CampaignSetupFields campaign={campaign} />
         </section>
-        {(paused && isLive) || comparisonCanRefresh ? (
+        {showPauseNotice || finishedComparisonCanRefresh ? (
           <LivePaused
+            showNotice={showPauseNotice}
             onRefresh={() => void refresh()}
             refreshing={stored.isFetching || storedTiles.isFetching || comparison.isFetching}
           />

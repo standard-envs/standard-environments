@@ -8,6 +8,7 @@ import { CampaignTaskGrid, sameTile } from "@/components/campaign-board/task-gri
 import * as campaignsApi from "@/data/campaigns-client";
 import type { Campaign, CampaignComparisonRow, CampaignTask } from "@/data/campaigns-client";
 import { campaignKeys } from "@/data/campaigns-hooks";
+import { ApiRequestError } from "@/data/client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import * as identityStore from "@/lib/identity-store";
 import { loads, visitFresh } from "@/test/beacons";
@@ -724,7 +725,8 @@ describe("the finish", () => {
 
     await waitFor(() => expect(screen.getByRole("region", { name: "Scoreboard" })).toHaveTextContent("0.50"));
     expect(screen.getByRole("region", { name: "Scoreboard" })).not.toHaveTextContent("running now");
-    expect(await screen.findByText(/Live updates are paused/)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Refresh" })).toBeInTheDocument();
+    expect(screen.queryByText(/Live updates are paused/)).not.toBeInTheDocument();
     expect(screen.queryByText("Drag across open tasks to pick a range.")).not.toBeInTheDocument();
   });
 
@@ -764,6 +766,39 @@ describe("the finish", () => {
 
     expect(await screen.findByText("openai/new model")).toBeInTheDocument();
     expect(screen.queryByText("openai/old model")).toBeNull();
+  });
+
+  /** A failed standings read after reauthorization can be retried from the board. */
+  it("retries failed standings recovery on a completed campaign", async () => {
+    zero.comparison = { zeroReadRevokedAt: Date.now() };
+    renderBoard(campaign({ status: "complete", publishedAt: 5 }), [finished(0, 1)], [], {
+      comparisonError: new Error("comparison unavailable"),
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("comparison unavailable");
+
+    vi.mocked(campaignsApi.fetchCampaignComparison).mockResolvedValueOnce({
+      rows: [run("recovered", 1, 0.7)], outsideTrials: 0,
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Refresh" }, { timeout: 300 }));
+
+    expect(await screen.findByText("openai/recovered")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  /** A refusal hides standings previously read under the same revocation marker. */
+  it("drops previously authorized standings when their refresh is refused", async () => {
+    zero.comparison = { zeroReadRevokedAt: Date.now() };
+    renderBoard(campaign({ status: "complete", publishedAt: 5 }), [finished(0, 1)], [run("previous", 1, 0.5)]);
+    expect(await screen.findByText("openai/previous")).toBeInTheDocument();
+    vi.mocked(campaignsApi.fetchCampaignComparison).mockRejectedValueOnce(
+      new ApiRequestError("Comparison refused", 403),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Comparison refused");
+    expect(screen.queryByText("openai/previous")).toBeNull();
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled();
   });
 
   it("marks the score provisional only while the campaign runs", async () => {

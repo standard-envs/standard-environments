@@ -63,6 +63,8 @@ and when that task returns to the board. Its Start or join section also gives th
 15-minute recovery window for interrupted starts and claims without a run.
 Its rules table has a Tasks added later row: a task added to a Community benchmark joins its live
 campaigns at the end of the board, and a removed or reordered one stays where it was (2026-11-25).
+Reading the board explains where Refresh appears and how it updates saved standings
+or retries a failed read on a completed campaign.
 The Run setup guide's who-pays row
 for a saved key says a gateway launch includes the token bound plus a request
 fee once for each trial when that key's catalog price has one, and that model
