@@ -1415,6 +1415,20 @@ async def test_run_group_retains_originating_failure_on_child_and_group(
     assert detail["root_error_trial_id"] is None
     assert detail["children"][0]["failure_trial_id"] is None
 
+    # A classified failure with no Harbor text keeps its stage and reason on the
+    # child at the SQL/API boundary, and the group's error stays empty (STA-67).
+    failed.last_error = None
+    failed.failure_reason = "run_result_missing"
+    await session.commit()
+    response = await client.get(
+        f"/run-groups/{created.json()['group_id']}", headers=as_user(USER)
+    )
+    detail = response.json()
+    assert detail["root_error"] is None
+    assert detail["children"][0]["error"] is None
+    assert detail["children"][0]["failure_stage"] == "agent"
+    assert detail["children"][0]["failure_reason"] == "run_result_missing"
+
 
 async def test_run_group_names_the_trial_its_root_error_came_from(
     client, session, users

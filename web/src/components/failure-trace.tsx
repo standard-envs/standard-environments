@@ -55,7 +55,10 @@ export function FailureTrace({
           {message}
         </pre>
       ) : null}
-      {stage === "grader" && trialId && canReadRunFolder ? (
+      {stage === "grader" &&
+      reason === "verifier_not_scored" &&
+      trialId &&
+      canReadRunFolder ? (
         <div>
           <Download
             label="Download verifier log"

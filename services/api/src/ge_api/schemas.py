@@ -1739,7 +1739,8 @@ class RunGroupChildRead(BaseModel):
     #: `error`, so a trace never prints a bare third-party line.
     failure_stage: SandboxPhase | None = None
     failure_reason: str | None = None
-    #: The trial whose stored evidence carries `error`, if one is indexed.
+    #: The trial whose stored attempt text or exception detail carries `error`;
+    #: the only trial when a job has one, None when several attempts disagree.
     failure_trial_id: UUID | None = None
     #: The task's trials by outcome, net of reruns; its void trials not yet rerun.
     outcomes: TrialOutcomeCountsRead | None = Field(

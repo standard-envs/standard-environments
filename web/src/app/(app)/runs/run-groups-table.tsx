@@ -1127,9 +1127,9 @@ function GroupRow({
                   <div className="basis-full">
                     <VoidTrialLinks trials={child.voidTrials ?? []} />
                   </div>
-                  {child.error == null &&
-                  child.failureStage == null &&
-                  child.failureReason == null ? null : (
+                  {isNil(child.error) &&
+                  isNil(child.failureStage) &&
+                  isNil(child.failureReason) ? null : (
                     <div role="alert" aria-label="Child run failure" className="basis-full">
                       <FailureTrace
                         stage={child.failureStage}
@@ -1443,4 +1443,9 @@ function quotaPacedLabel(quotaPaced: NonNullable<RunGroup["quotaPaced"]>): strin
     `quota-paced by ${quotaPaced.metric} (last snapshot: ${inUse}/${quotaPaced.limit} in use, ` +
     `${waiting} VM${waiting === 1 ? "" : "s"} waiting); raise the quota`
   );
+}
+
+/** True for null or undefined, as an optional wire field may be either. */
+function isNil(value: unknown): value is null | undefined {
+  return value === null || value === undefined;
 }

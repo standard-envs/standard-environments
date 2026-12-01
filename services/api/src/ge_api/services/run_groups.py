@@ -369,15 +369,6 @@ def _failed_execution(
             ),
             None,
         )
-    if index is None:
-        index = next(
-            (
-                index
-                for index, state in enumerate(states)
-                if state.last_error is not None
-            ),
-            None,
-        )
     return (states[index], jobs[index]) if index is not None else None
 
 

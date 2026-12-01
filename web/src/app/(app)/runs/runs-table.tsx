@@ -417,7 +417,11 @@ function RunRow({
   const { capabilities } = useIdentity();
   const active = run.status === "pending" || run.status === "running";
   const hasRowError = Boolean(
-    cancelError || retryError || run.lastError || run.failureReason,
+    cancelError ||
+      retryError ||
+      run.lastError ||
+      run.failureReason ||
+      run.failureStage,
   );
 
   return (

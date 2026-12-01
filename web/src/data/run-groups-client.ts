@@ -384,7 +384,7 @@ export interface RunGroupChild {
   /** STA-67: the failed execution's own stage and reason (e.g. grader, verifier_not_scored). */
   readonly failureStage?: "agent" | "grader" | null;
   readonly failureReason?: string | null;
-  /** STA-67: the trial whose stored evidence carries *error*, if one is indexed. */
+  /** STA-67: the trial whose stored text carries *error*; the only trial when one. */
   readonly failureTrialId?: string | null;
   /** The task's trials by outcome, net of reruns. */
   readonly outcomes?: TrialOutcomeCounts | null;

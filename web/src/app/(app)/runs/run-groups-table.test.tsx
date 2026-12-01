@@ -878,6 +878,13 @@ it("traces a failed group to its task, stage, reason and verifier log (STA-67)",
           root_error_task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
           children: [
             {
+              task_id: "238920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+              task_name: "acme/passes",
+              job_id: "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+              status: "succeeded",
+              error: null,
+            },
+            {
               task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
               task_name: "acme/fix-login",
               job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
