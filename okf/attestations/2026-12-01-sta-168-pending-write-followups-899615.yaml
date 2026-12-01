@@ -1,0 +1,13 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "pi/agent10-sta-168"
+  at: "2026-12-01T18:48:44.727530Z"
+  kind: reread
+  status: pass
+  method: "Re-read the pending-write paragraph against PendingWrite.onMatched, clearPendingWrites and markRepoWrite; the rest of the note was not re-read."
+  details: "STA-168: the store's generic matched callback and the repository add/remove policy moved into repo-imports; the described read and fallback behavior is unchanged."
+- note: "okf/architectures/repo-imports.md"
+  by: "pi/agent10-sta-168"
+  at: "2026-12-01T18:48:45.964165Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for the repository-list pending-write behavior this diff moves and found none; the import pipeline it describes was not re-read."

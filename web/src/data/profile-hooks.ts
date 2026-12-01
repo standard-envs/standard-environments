@@ -6,6 +6,7 @@ import { peopleKeys } from "./people-hooks";
 import { personNamesKeys } from "./person-names-hooks";
 import {
   fetchProfile,
+  PROFILE_FIELDS,
   writeProfile,
   type Profile,
   type ProfileDraft,
@@ -42,14 +43,21 @@ function profileFromZero(row: ZeroViewerProfile, owner: ProfileOwner): Profile {
   };
 }
 
+/** The profile fields a save writes: the form's five and the completion flag the API derives. */
+const PROFILE_WRITE_FIELDS = [...PROFILE_FIELDS.map((field) => field.key), "profileComplete"] as const;
+
+/** Whether two profile-shaped values agree on every field a save writes. */
+function sameProfileFields(
+  left: Pick<Profile, (typeof PROFILE_WRITE_FIELDS)[number]>,
+  right: Pick<Profile, (typeof PROFILE_WRITE_FIELDS)[number]>,
+): boolean {
+  return PROFILE_WRITE_FIELDS.every((field) => left[field] === right[field]);
+}
+
 /** Whether a changed replica row differs in a profile field, not only in an attached switch. */
 export function profileSupersedes(previous: unknown, replica: unknown): boolean {
   if (!previous || typeof previous !== "object" || !replica || typeof replica !== "object") return false;
-  const before = previous as ZeroViewerProfile;
-  const after = replica as ZeroViewerProfile;
-  return before.firstName !== after.firstName || before.lastName !== after.lastName
-    || before.githubUsername !== after.githubUsername || before.linkedinUrl !== after.linkedinUrl
-    || before.websiteUrl !== after.websiteUrl || before.profileComplete !== after.profileComplete;
+  return !sameProfileFields(previous as ZeroViewerProfile, replica as ZeroViewerProfile);
 }
 
 /** The signed-in account's own profile: the replica answers it, REST only when it cannot. */
@@ -90,13 +98,8 @@ export function useWriteProfile(userId: string) {
         subject: "profile",
         sequence: context?.sequence,
         apply: /** The saved profile, whatever rows are shown. */ () => profile,
-        matches: /** Whether the replica row shows this save. */ (replica) => {
-          if (!replica || typeof replica !== "object") return false;
-          const row = replica as ZeroViewerProfile;
-          return row.firstName === profile.firstName && row.lastName === profile.lastName
-            && row.githubUsername === profile.githubUsername && row.linkedinUrl === profile.linkedinUrl
-            && row.websiteUrl === profile.websiteUrl && row.profileComplete === profile.profileComplete;
-        },
+        matches: /** Whether the replica row shows this save. */ (replica) => !!replica && typeof replica === "object"
+          && sameProfileFields(replica as ZeroViewerProfile, profile),
         supersedes: /** A replica profile whose fields changed after this answer, even to another tab's values. */ profileSupersedes,
       });
       if (accepted) queryClient.setQueryData(profileKeys.own(userId), profile);
