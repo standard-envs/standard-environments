@@ -80,8 +80,9 @@ SHELL_HEREDOC = re.compile(
 #: One quoted part of a shell word (`$'...'` with its escapes too), or one
 #: backslash-escaped character.
 WORD_QUOTING = re.compile(r"\$'((?:\\.|[^'\\])*)'|'([^']*)'|\"([^\"]*)\"|\\(.)")
-#: The words that open and close a `case`, whose patterns end in an unpaired `)`.
-CASE_WORD = re.compile(r"(?<![\w-])(case|esac)\b")
+#: The words that open and close a `case`, whose patterns end in an unpaired `)`, each
+#: a whole word, so `case=1`, `case-helper` and a pattern `esac*` are none.
+CASE_WORD = re.compile(r"(?<![\w-])(case|esac)(?![^\s;&|()<>])")
 #: What a word follows to start a command: an operator or one of these keywords.
 COMMAND_KEYWORDS = {"then", "do", "else", "{", "!"}
 #: An HCL heredoc opener inside an expression, its body starting on the next line.
@@ -247,9 +248,11 @@ def _commands(run: str) -> list[str]:
             i = n if end < 0 else end
             continue
         # In a pattern `case` is text and `esac` closes; elsewhere each counts only
-        # where a command starts.
-        elif (cased := CASE_WORD.match(run, i)) and (
-            cased[1] == "esac" if frame.pattern else _starts_command(code)
+        # where a command starts, never in arithmetic, where `case` is a variable.
+        elif (
+            not frame.arithmetic
+            and (cased := CASE_WORD.match(run, i))
+            and (cased[1] == "esac" if frame.pattern else _starts_command(code))
         ):
             opening = cased[1] == "case"
             frame.cases = max(0, frame.cases + (1 if opening else -1))
@@ -278,20 +281,30 @@ def _unquote(part: re.Match[str]) -> str:
 def _ansi_c(text: str) -> str:
     """The text of a `$'...'` string with its escapes (`\\x4f`, `\\n`) decoded and
     every other character, non-ASCII included, kept as written."""
-    return ANSI_ESCAPE.sub(_ansi_escape, text)
+    # Bash builds the string as bytes, so `\\xc3\\xa9` is the UTF-8 `é`.
+    decoded, end = b"", 0
+    for match in ANSI_ESCAPE.finditer(text):
+        decoded += text[end : match.start()].encode() + _ansi_escape(match)
+        end = match.end()
+    return (decoded + text[end:].encode()).decode("utf-8", "surrogateescape")
 
 
-def _ansi_escape(match: re.Match[str]) -> str:
-    """One `$'...'` escape as bash decodes it; an unknown one keeps its backslash."""
-    hexadecimal = match["hex"] or match["hex4"] or match["hex8"]
+def _ansi_escape(match: re.Match[str]) -> bytes:
+    """One `$'...'` escape as the bytes bash gives it: `\\x` and octal one byte each,
+    `\\u` and `\\U` a character in UTF-8; an unknown one keeps its backslash."""
+    wide = match["hex4"] or match["hex8"]
     octal, control, other = match["oct"], match["ctl"], match[0]
-    if hexadecimal or octal:
-        code = int(hexadecimal, 16) if hexadecimal else int(octal, 8)
-        return chr(code) if code <= 0x10FFFF else other
+    if match["hex"] or octal:
+        return bytes([int(match["hex"], 16) if match["hex"] else int(octal, 8) & 0xFF])
+    if wide:
+        code = int(wide, 16)
+        return (chr(code) if code <= 0x10FFFF else other).encode(
+            "utf-8", "surrogatepass"
+        )
     if control:
-        return chr(ord(control) & 0x1F)
+        return bytes([ord(control) & 0x1F])
     letter = other[1]
-    return ANSI_SIMPLE.get(letter, letter if letter in "\\'\"?" else other)
+    return ANSI_SIMPLE.get(letter, letter if letter in "\\'\"?" else other).encode()
 
 
 def _starts_command(code: str) -> bool:

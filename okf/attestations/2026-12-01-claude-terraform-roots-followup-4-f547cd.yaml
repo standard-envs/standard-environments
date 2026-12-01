@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup-4"
+  at: "2026-12-01T07:20:31.418797Z"
+  kind: reread
+  status: pass
+  method: "reread against code"
+  details: "Reread the registry-check clause against _commands, CASE_WORD and _ansi_c after the follow-up-4 fixes: case and esac count only as whole words outside arithmetic, and $'...' byte escapes decode as UTF-8 bytes."

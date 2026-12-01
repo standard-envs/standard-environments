@@ -632,6 +632,14 @@ def test_a_job_that_exports_its_root_at_run_time_applies_that_root(
         # A pattern named `case` opens no nested `case`.
         ('echo "$(case case in\n          case) printf ok;;\n          esac)"', ""),
         ("cat <<$'é' > notes\n          body\n          é", ""),
+        # `\x` and octal escapes are bytes, so `$'\xc3\xa9'` is the UTF-8 `é`.
+        ("cat <<$'\\xc3\\xa9' > notes\n          body\n          é", ""),
+        ("cat <<$'\\303\\251' > notes\n          body\n          é", ""),
+        # `case` and `esac` count only as whole words, never in arithmetic.
+        ('echo "$(case x in esac*) echo "\'";; esac)"', ""),
+        ('echo "$(case=foo; printf ok)"', ""),
+        ('echo "$(case-helper; printf ok)"', ""),
+        ('case=1; echo "$((case + 1))"', ""),
     ],
     ids=[
         "in-substitution",
@@ -648,6 +656,12 @@ def test_a_job_that_exports_its_root_at_run_time_applies_that_root(
         "after-comment-closing-arithmetic",
         "after-case-word-as-pattern",
         "after-non-ascii-marker",
+        "after-hex-byte-marker",
+        "after-octal-byte-marker",
+        "after-esac-prefixed-pattern",
+        "after-case-assignment",
+        "after-case-prefixed-command",
+        "after-case-in-arithmetic",
     ],
 )
 def test_an_apply_bash_runs_on_its_own_line_applies(
