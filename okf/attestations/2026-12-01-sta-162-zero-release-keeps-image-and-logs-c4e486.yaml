@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent2/sta-162-zero-release"
+  at: "2026-12-01T13:35:20.546864Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes with rg -i 'ge-zero-release|release poller|zero\\.json|compose up|previous (zero )?image|Zero VM' and 'roll ?back|journal|healthcheck|startup script' (0 matches); neither note was otherwise re-read."
+  details: "STA-162 changes how the Zero VM's release poller handles a failed health wait, stated in zero-display-sync.md."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent2/sta-162-zero-release"
+  at: "2026-12-01T13:35:20.546864Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes with rg -i 'ge-zero-release|release poller|zero\\.json|compose up|previous (zero )?image|Zero VM' and 'roll ?back|journal|healthcheck|startup script' (0 matches); neither note was otherwise re-read."
+  details: "STA-162 changes how the Zero VM's release poller handles a failed health wait, stated in zero-display-sync.md."

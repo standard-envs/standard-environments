@@ -27,11 +27,26 @@ compose() { docker compose --project-directory "$config_dir" "$@"; }
 # A failed removal is logged and never fails a swap.
 prune_images() { docker image prune -af >/dev/null || echo "ge-zero-release: image prune failed" >&2; }
 
+# Wait for an image's healthcheck; a failed wait logs the container, which the next swap deletes.
+# The header names the container's own image: an up that errors early leaves the old one.
+wait_healthy() {
+  GE_ZERO_IMAGE="$1" compose up --detach --wait && return 0
+  echo "ge-zero-release: $1 is not healthy; log of the container, which runs $(compose ps --all --format '{{.Image}}' zero):" >&2
+  GE_ZERO_IMAGE="$1" compose logs --no-color zero >&2
+  return 1
+}
+
 # Start an image and wait for its healthcheck, then name it in .env, so a poller killed
 # mid-swap leaves .env on the running image and the next poll applies the release again.
 start_image() {
-  GE_ZERO_IMAGE="$1" compose pull && GE_ZERO_IMAGE="$1" compose up --detach --wait \
-    && printf 'GE_ZERO_IMAGE=%s\n' "$1" >"$config_dir/.env.new" && mv "$config_dir/.env.new" "$config_dir/.env"
+  # A failed pull stops the swap unless the image is here, as a restore's is in a registry outage.
+  GE_ZERO_IMAGE="$1" compose pull || docker image inspect "$1" >/dev/null 2>&1 || return
+  # Twice: on 2026-12-01 one exit, which Docker restarted, rolled back a good image.
+  # Review (PR 3123), shown invalid: Code rule 12 keeps that date here. A swap ending after Deploy's
+  # 600 s is no new state: one wait could already (10m start period), and every forward release
+  # runs the new Zero beside the old worker until the main VM moves.
+  wait_healthy "$1" || wait_healthy "$1" || return
+  printf 'GE_ZERO_IMAGE=%s\n' "$1" >"$config_dir/.env.new" && mv "$config_dir/.env.new" "$config_dir/.env"
 }
 
 # Apply zero.json once; returns 0 whatever happens so the poller keeps polling.
@@ -78,7 +93,7 @@ apply_once() {
     prune_images
   else
     printf '%s\n' "$release" >"$config_dir/failed-image"
-    if [ -n "$current" ] && start_image "$current" >/dev/null 2>&1; then
+    if [ -n "$current" ] && start_image "$current" >/dev/null; then
       report "could not start $image; restored $current"
     else
       report "could not start $image and could not restore ${current:-any image}; Zero may be down"
