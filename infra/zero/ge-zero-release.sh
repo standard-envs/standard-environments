@@ -43,29 +43,67 @@ slot_port() { [ "$1" = green ] && echo 24848 || echo 14848; }
 # Read a single key's value from .env in config_dir.
 read_env_var() { sed -n "s/^$1=//p" "$config_dir/.env" 2>/dev/null | head -n 1; }
 
-# Create a directory inside data_dir safely, rejecting symlinks and escapes before chmod/chown.
+# Create a directory inside data_dir via dir-fd/O_NOFOLLOW so symlinks cannot hijack chmod/chown.
 ensure_slot_dir() {
-  local target="$1" real_data="" real_target=""
-  [ -L "$data_dir" ] && { echo "ge-zero-release: refusing symlink data_dir: $data_dir" >&2; return 1; }
-  mkdir -p "$data_dir" || return 1
-  real_data="$(cd -P "$data_dir" 2>/dev/null && pwd -P)" || return 1
-  [ -L "$target" ] && { echo "ge-zero-release: refusing symlink slot dir: $target" >&2; return 1; }
-  mkdir -p "$target" || return 1
-  [ ! -L "$target" ] || { echo "ge-zero-release: refusing symlink slot dir: $target" >&2; return 1; }
-  real_target="$(cd -P "$target" 2>/dev/null && pwd -P)" || return 1
-  case "$real_target" in
-    "$real_data"|"$real_data"/*) ;;
-    *) echo "ge-zero-release: slot dir outside data_dir: $target" >&2; return 1 ;;
-  esac
-  chmod 0755 "$real_target" || return 1
-  [ "$(id -u)" -eq 0 ] && chown 1000:1000 "$real_target" || true
+  python3 - "$data_dir" "$1" <<'PY'
+import errno, os, sys
+
+data_dir, target = os.path.normpath(sys.argv[1]), os.path.normpath(sys.argv[2])
+rel = os.path.relpath(target, data_dir)
+if rel == ".." or rel.startswith(".." + os.sep):
+    sys.stderr.write(f"ge-zero-release: slot dir outside data_dir: {target}\n")
+    sys.exit(1)
+
+flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+parent = os.open(os.path.dirname(data_dir) or ".", os.O_RDONLY | os.O_DIRECTORY)
+fd = None
+try:
+    base = os.path.basename(data_dir)
+    try:
+        os.mkdir(base, 0o755, dir_fd=parent)
+    except FileExistsError:
+        pass
+    try:
+        fd = os.open(base, flags, dir_fd=parent)
+    except OSError as exc:
+        if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+            sys.stderr.write(f"ge-zero-release: refusing symlink data_dir: {data_dir}\n")
+            sys.exit(1)
+        raise
+finally:
+    os.close(parent)
+
+try:
+    if rel != ".":
+        for part in rel.split(os.sep):
+            try:
+                os.mkdir(part, 0o755, dir_fd=fd)
+            except FileExistsError:
+                pass
+            try:
+                nxt = os.open(part, flags, dir_fd=fd)
+            except OSError as exc:
+                if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                    sys.stderr.write(f"ge-zero-release: refusing symlink slot dir: {target}\n")
+                    sys.exit(1)
+                raise
+            os.close(fd)
+            fd = nxt
+    os.fchmod(fd, 0o755)
+    if os.geteuid() == 0:
+        os.fchown(fd, 1000, 1000)
+finally:
+    if fd is not None:
+        os.close(fd)
+PY
 }
 
 # Print existing Litestream lineage directory basenames, one per line.
 list_lineages() {
   local dir
+  [ ! -L "$data_dir" ] && [ ! -L "$data_dir/litestream" ] || return 0
   for dir in "$data_dir/litestream"/*; do
-    [ -d "$dir" ] && basename "$dir"
+    [ -d "$dir" ] && [ ! -L "$dir" ] && basename "$dir"
   done
 }
 
@@ -78,20 +116,57 @@ list_new_lineages() {
   done < <(list_lineages)
 }
 
-# Prune superseded Litestream lineages only when active and previous lineages are known.
+# Prune superseded Litestream lineages via dir-fd/O_NOFOLLOW only when active/previous are known.
 prune_lineages() {
-  local verified_new="$1" keep_active="" keep_retired="" dir base
+  local verified_new="$1" keep_active="" keep_retired=""
   [ -n "$verified_new" ] || return 0
   keep_active="$(cat "$config_dir/active-lineage" 2>/dev/null || true)"
   keep_retired="$(cat "$config_dir/previous-lineage" 2>/dev/null || true)"
   [ -n "$keep_active" ] && [ "$keep_active" != unknown ] && [ "$keep_retired" != unknown ] || return 0
-  for dir in "$data_dir/litestream"/*; do
-    [ -e "$dir" ] || continue
-    base="$(basename "$dir")"
-    [ "$base" = "$keep_active" ] && continue
-    [ "$base" = "$keep_retired" ] && continue
-    rm -rf "$dir" 2>/dev/null || echo "ge-zero-release: litestream lineage prune failed for $base" >&2
-  done
+  python3 - "$data_dir" "$keep_active" "$keep_retired" <<'PY'
+import os, sys
+
+data_dir, keep_active, keep_retired = sys.argv[1], sys.argv[2], sys.argv[3]
+flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+def rmtree_at(parent_fd: int, name: str) -> None:
+    """Recursively delete entry under parent_fd without following symlinks."""
+    try:
+        sub_fd = os.open(name, flags, dir_fd=parent_fd)
+    except OSError:
+        os.unlink(name, dir_fd=parent_fd)
+        return
+    try:
+        for entry in list(os.scandir(sub_fd)):
+            rmtree_at(sub_fd, entry.name)
+    finally:
+        os.close(sub_fd)
+    os.rmdir(name, dir_fd=parent_fd)
+
+try:
+    dfd = os.open(data_dir, flags)
+except OSError as exc:
+    sys.stderr.write(f"ge-zero-release: skipping litestream prune on unsafe data_dir: {exc}\n")
+    sys.exit(0)
+try:
+    lfd = os.open("litestream", flags, dir_fd=dfd)
+except OSError as exc:
+    os.close(dfd)
+    sys.stderr.write(f"ge-zero-release: skipping litestream prune on unsafe litestream dir: {exc}\n")
+    sys.exit(0)
+os.close(dfd)
+try:
+    keep = {k for k in (keep_active, keep_retired) if k}
+    for entry in os.scandir(lfd):
+        if entry.name in keep:
+            continue
+        try:
+            rmtree_at(lfd, entry.name)
+        except OSError:
+            sys.stderr.write(f"ge-zero-release: litestream lineage prune failed for {entry.name}\n")
+finally:
+    os.close(lfd)
+PY
 }
 
 # Print the slot port currently targeted by nftables table ge_zero_redirect, if present.
@@ -232,8 +307,18 @@ swap_to_standby() {
   live_port="$(redirected_port)"
   prev_lineage="$(cat "$config_dir/active-lineage" 2>/dev/null || true)"
   if [ "$live_port" = "$standby_port" ]; then
-    running_standby="$(compose_with_images "$standby" "$new_image" "$keep_image" ps --status running --format '{{.Image}}' "zero-$standby" 2>/dev/null || true)"
-    if [ "$running_standby" = "$new_image" ]; then
+    running_standby="$(compose_with_images "$standby" "$new_image" "$keep_image" ps --status running --format '{{.Image}}|{{.Health}}' "zero-$standby" 2>/dev/null || true)"
+    if [ "${running_standby%%|*}" = "$new_image" ]; then
+      if [ "${running_standby#*|}" != healthy ]; then
+        if ! wait_healthy "$standby" "$new_image" "$keep_image"; then
+          if rollback_redirect "$active"; then
+            teardown_slot "$standby" "$new_image" "$keep_image" || true
+          else
+            echo "ge-zero-release: redirect rollback failed; keeping serving zero-$standby" >&2
+          fi
+          return 1
+        fi
+      fi
       if ! write_slot_state "$active" "$standby" "$new_image" "$keep_image" "unknown" "$prev_lineage"; then
         if rollback_redirect "$active"; then
           teardown_slot "$standby" "$new_image" "$keep_image" || true

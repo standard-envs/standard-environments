@@ -13,34 +13,8 @@ const script = new URL('../../../infra/zero/ge-zero-release.sh', import.meta.url
 
 type Slot = 'blue' | 'green' | 'legacy';
 
-/** A VM directory with stub curl, docker, and nft; models blue/green slots and nftables redirect. */
-function vm(zeroJson: string | undefined, dockerFailsOn?: string, initialSlot: Slot = 'blue') {
-  const directory = mkdtempSync(join(tmpdir(), 'ge-zero-release-'));
-  const bin = join(directory, 'bin');
-  const config = join(directory, 'config');
-  const dataDir = join(directory, 'data');
-  const containers = join(directory, 'containers');
-  mkdirSync(bin);
-  mkdirSync(config);
-  mkdirSync(dataDir);
-  mkdirSync(containers);
-  if (initialSlot === 'legacy') {
-    writeFileSync(join(config, '.env'), `GE_ZERO_IMAGE=${OLD}\n`);
-    writeFileSync(join(dataDir, 'replica.db'), 'legacy-replica');
-    writeFileSync(join(dataDir, 'replica.db-wal'), 'legacy-wal');
-    writeFileSync(join(dataDir, 'published.fingerprint'), 'legacy-fp');
-    writeFileSync(join(containers, 'ge-zero-zero-1'), OLD);
-  } else {
-    writeFileSync(join(config, '.env'), `GE_ZERO_BLUE_IMAGE=${OLD}\nGE_ZERO_GREEN_IMAGE=${OLD}\n`);
-    writeFileSync(join(config, 'active-slot'), `${initialSlot}\n`);
-    mkdirSync(join(dataDir, initialSlot));
-    writeFileSync(join(dataDir, initialSlot, 'replica.db'), 'active-replica');
-    writeFileSync(join(containers, `zero-${initialSlot}`), OLD);
-  }
-  mkdirSync(join(dataDir, 'litestream'));
-  writeFileSync(join(config, 'zero.env'), 'ZERO_UPSTREAM_DB=postgres://zero\n', {mode: 0o600});
-  if (zeroJson !== undefined) writeFileSync(join(directory, 'zero.json'), zeroJson);
-
+/** Write the curl stub script used to emulate GCE metadata and GCS responses. */
+function writeCurlStub(bin: string): void {
   writeFileSync(join(bin, 'curl'), `#!/usr/bin/env bash
 printf '%s\\n' "$*" >>"$TEST_STATE/curl-calls"
 for url in "$@"; do :; done
@@ -64,8 +38,10 @@ case "$url" in
   *) exit 99 ;;
 esac
 `);
+}
 
-  writeFileSync(join(directory, 'images'), `${OLD}\n`);
+/** Write the docker stub script modeling compose slot containers, images, and failures. */
+function writeDockerStub(bin: string, dockerFailsOn?: string): void {
   writeFileSync(join(bin, 'docker'), `#!/usr/bin/env bash
 service=""
 for arg in "$@"; do case "$arg" in zero-blue|zero-green|ge-zero-zero-1) service="$arg" ;; "name=^/ge-zero-zero-1$") service="ge-zero-zero-1" ;; esac; done
@@ -86,13 +62,23 @@ if [ -n "$verb" ] && [ "$verb" = "$(cat "$TEST_STATE/kill-on" 2>/dev/null)" ]; t
 images="$TEST_STATE/images"
 containers="$TEST_STATE/containers"
 case "$verb" in
-  ps) [ -f "$containers/$service" ] && cat "$containers/$service"; exit 0 ;;
+  ps)
+    if [ -f "$containers/$service" ]; then
+      img="$(cat "$containers/$service")"
+      health="healthy"; [ -f "$TEST_STATE/unhealthy-$service" ] && health="unhealthy"
+      case " $* " in
+        *"Health"*) printf '%s|%s\\n' "$img" "$health" ;;
+        *) printf '%s\\n' "$img" ;;
+      esac
+    fi
+    exit 0 ;;
   logs)
     [ -f "$containers/$service" ] && echo "zero log of $(cat "$containers/$service")" || echo "zero log of $service (not started)"
     exit 0 ;;
   stop|rm)
     echo "$verb:$service" >>"$TEST_STATE/order"
     if [ -f "$TEST_STATE/stop-fails-$service" ]; then exit 1; fi
+    if [ "$verb" = stop ] && [ -f "$TEST_STATE/symlink-litestream-on-stop" ]; then rm -rf "$GE_ZERO_DATA_DIR/litestream"; ln -s "$(cat "$TEST_STATE/symlink-litestream-on-stop")" "$GE_ZERO_DATA_DIR/litestream"; fi
     rm -f "$containers/$service"; exit 0 ;;
   prune)
     echo prune >>"$TEST_STATE/order"
@@ -124,7 +110,10 @@ esac
 test -z "${dockerFailsOn ?? ''}" || { grep -q -- "$image" <<<"${dockerFailsOn ?? ''}" && [ "$verb" = up ] && exit 1; }
 exit 0
 `);
+}
 
+/** Write the nft stub script modeling atomic table updates, listing, and deletion. */
+function writeNftStub(bin: string): void {
   writeFileSync(join(bin, 'nft'), `#!/usr/bin/env bash
 if [ "\${1:-}" = list ]; then
   test -f "$TEST_STATE/nft-rule" || exit 1
@@ -144,6 +133,39 @@ printf '%s\\n' "$port" >"$TEST_STATE/nft-port"
 printf '%s\\n' "$rule" >"$TEST_STATE/nft-rule"
 if [ -f "$TEST_STATE/kill-on-nft" ]; then rm -f "$TEST_STATE/kill-on-nft"; kill -KILL "$PPID"; exit 1; fi
 `);
+}
+
+/** A VM directory with stub curl, docker, and nft; models blue/green slots and nftables redirect. */
+function vm(zeroJson: string | undefined, dockerFailsOn?: string, initialSlot: Slot = 'blue') {
+  const directory = mkdtempSync(join(tmpdir(), 'ge-zero-release-'));
+  const bin = join(directory, 'bin');
+  const config = join(directory, 'config');
+  const dataDir = join(directory, 'data');
+  const containers = join(directory, 'containers');
+  mkdirSync(bin);
+  mkdirSync(config);
+  mkdirSync(dataDir);
+  mkdirSync(containers);
+  if (initialSlot === 'legacy') {
+    writeFileSync(join(config, '.env'), `GE_ZERO_IMAGE=${OLD}\n`);
+    writeFileSync(join(dataDir, 'replica.db'), 'legacy-replica');
+    writeFileSync(join(dataDir, 'replica.db-wal'), 'legacy-wal');
+    writeFileSync(join(dataDir, 'published.fingerprint'), 'legacy-fp');
+    writeFileSync(join(containers, 'ge-zero-zero-1'), OLD);
+  } else {
+    writeFileSync(join(config, '.env'), `GE_ZERO_BLUE_IMAGE=${OLD}\nGE_ZERO_GREEN_IMAGE=${OLD}\n`);
+    writeFileSync(join(config, 'active-slot'), `${initialSlot}\n`);
+    mkdirSync(join(dataDir, initialSlot));
+    writeFileSync(join(dataDir, initialSlot, 'replica.db'), 'active-replica');
+    writeFileSync(join(containers, `zero-${initialSlot}`), OLD);
+  }
+  mkdirSync(join(dataDir, 'litestream'));
+  writeFileSync(join(config, 'zero.env'), 'ZERO_UPSTREAM_DB=postgres://zero\n', {mode: 0o600});
+  if (zeroJson !== undefined) writeFileSync(join(directory, 'zero.json'), zeroJson);
+  writeFileSync(join(directory, 'images'), `${OLD}\n`);
+  writeCurlStub(bin);
+  writeDockerStub(bin, dockerFailsOn);
+  writeNftStub(bin);
 
   for (const name of ['curl', 'docker', 'nft']) chmodSync(join(bin, name), 0o700);
 
@@ -565,7 +587,9 @@ test('compose.yaml binds distinct blue and green ports, shared local Litestream,
   assert.doesNotMatch(compose, /ZERO_UPSTREAM_PG_RESUME_ORPHANED_SLOT_GRACE_PERIOD_MS/);
 });
 
-test('a healthy swap prunes old Litestream lineages, keeping active and just-retired ones', t => {
+test('a healthy swap prunes old Litestream lineages, keeping active and just-retired ones',
+  /** Verify prune_lineages removes superseded backups while retaining active and previous ones. */
+  t => {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
   t.after(zero.clean);
   zero.seedLineage('lin-oldest');
@@ -580,7 +604,9 @@ test('a healthy swap prunes old Litestream lineages, keeping active and just-ret
   assert.equal(zero.dataExists('litestream/lin-oldest'), false);
 });
 
-test('a failed Litestream lineage prune is logged and never fails the swap', t => {
+test('a failed Litestream lineage prune is logged and never fails the swap',
+  /** Verify lineage prune permission errors log cleanly without failing handover. */
+  t => {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
   t.after(() => {
     zero.unlockLineage('lin-locked');
@@ -597,7 +623,9 @@ test('a failed Litestream lineage prune is logged and never fails the swap', t =
   assert.match(result.stderr, /litestream lineage prune failed/);
 });
 
-test('a release with commit and no attempt does not shift commit into attempt', t => {
+test('a release with commit and no attempt does not shift commit into attempt',
+  /** Verify omitted attempt stays empty rather than inheriting the commit SHA. */
+  t => {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
   t.after(zero.clean);
   assert.equal(zero.run().status, 0);
@@ -605,7 +633,9 @@ test('a release with commit and no attempt does not shift commit into attempt', 
   assert.doesNotMatch(zero.reports(), /attempt/);
 });
 
-test('a state commit failure after nft redirect restores the old redirect and tears down standby', t => {
+test('a state commit failure after nft redirect restores the old redirect and tears down standby',
+  /** Verify read-only config state failure rolls redirect back and removes standby. */
+  t => {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
   t.after(() => {
     zero.unlockConfig();
@@ -619,7 +649,9 @@ test('a state commit failure after nft redirect restores the old redirect and te
   assert.doesNotMatch(zero.reports(), /running /);
 });
 
-test('a failed standby does not delete a new lineage created by the running slot', t => {
+test('a failed standby does not delete a new lineage created by the running slot',
+  /** Verify failed standby startup leaves concurrent active lineage backups intact. */
+  t => {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), NEW);
   t.after(zero.clean);
   zero.seedLineage('lin-active-blue', true);
@@ -628,7 +660,9 @@ test('a failed standby does not delete a new lineage created by the running slot
   assert.equal(zero.dataExists('litestream/lin-rotated-by-active'), true);
 });
 
-test('a swap creating zero new lineages skips pruning rather than guessing', t => {
+test('a swap creating zero new lineages skips pruning rather than guessing',
+  /** Verify ambiguous zero-lineage swaps skip lineage pruning safely. */
+  t => {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
   t.after(zero.clean);
   zero.seedLineage('lin-prev');
@@ -854,12 +888,11 @@ test('stale pending-retire from an uncommitted handover does not retire active s
     assert.equal(existsSync(join(zero.config, 'pending-retire')), false);
   });
 
-test('crash recovery preserves unknown lineage marker so subsequent swap keeps rollback backups',
-  /** Verify recovery without pre-lineages marks active-lineage unknown and prevents wrong pruning. */
+test('crash recovery marks active-lineage unknown when prior backup lineage is indeterminate',
+  /** Verify recovery after nft redirect marks active-lineage unknown rather than keeping stale pointer. */
   t => {
     const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
     t.after(zero.clean);
-    zero.seedLineage('lin-oldest');
     zero.seedLineage('lin-active-blue', true);
     zero.seedLineage('lin-new-green');
     mkdirSync(join(zero.directory, 'data', 'green'), {recursive: true});
@@ -869,11 +902,57 @@ test('crash recovery preserves unknown lineage marker so subsequent swap keeps r
     writeFileSync(join(zero.directory, 'nft-rule'), 'table inet ge_zero_redirect {\n  chain prerouting { tcp dport 4848 redirect to :24848 }\n}\n');
     assert.equal(zero.run().status, 0);
     assert.equal(readFileSync(join(zero.config, 'active-lineage'), 'utf8').trim(), 'unknown');
-    zero.release(JSON.stringify({image: THIRD, commit: 'd'.repeat(40)}));
+  });
+
+test('unknown active-lineage prevents pruning of prior slot backups on the next swap',
+  /** Verify unknown active-lineage propagates to previous-lineage and skips pruning safely. */
+  t => {
+    const zero = vm(JSON.stringify({image: THIRD, commit: 'd'.repeat(40)}), undefined, 'green');
+    t.after(zero.clean);
+    writeFileSync(join(zero.config, '.env'), `GE_ZERO_BLUE_IMAGE=${OLD}\nGE_ZERO_GREEN_IMAGE=${NEW}\n`);
+    writeFileSync(join(zero.config, 'active-lineage'), 'unknown\n');
+    zero.seedLineage('lin-new-green');
     zero.nextLineage('lin-new-blue');
     assert.equal(zero.run().status, 0);
     assert.equal(zero.dataExists('litestream/lin-new-green'), true);
     assert.equal(zero.dataExists('litestream/lin-new-blue'), true);
+  });
+
+test('crash recovery rejects an unhealthy standby, restores redirect, and keeps active serving',
+  /** Verify running-but-unhealthy standby is not committed as active during crash recovery. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), NEW);
+    t.after(zero.clean);
+    mkdirSync(join(zero.directory, 'data', 'green'), {recursive: true});
+    writeFileSync(join(zero.directory, 'containers', 'zero-green'), `${NEW}\n`);
+    writeFileSync(join(zero.directory, 'unhealthy-zero-green'), '');
+    writeFileSync(join(zero.directory, 'images'), `${OLD}\n${NEW}\n`);
+    writeFileSync(join(zero.directory, 'nft-port'), '24848\n');
+    writeFileSync(join(zero.directory, 'nft-rule'), 'table inet ge_zero_redirect {\n  chain prerouting { tcp dport 4848 redirect to :24848 }\n}\n');
+    const res = zero.run();
+    assert.equal(res.status, 0);
+    assert.equal(zero.activeSlot(), 'blue');
+    assert.equal(zero.nftPort(), '14848');
+    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
+    assert.doesNotMatch(zero.reports(), /running .*zero@sha256:b/);
+  });
+
+test('prune_lineages skips directory-fd pruning if litestream becomes a symlink',
+  /** Verify prune_lineages refuses to traverse a container-created symlink at data/litestream. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    const outside = join(zero.directory, 'outside-target');
+    mkdirSync(outside);
+    writeFileSync(join(outside, 'keep.txt'), 'safe');
+    zero.seedLineage('lin-oldest');
+    zero.seedLineage('lin-active-blue', true);
+    zero.nextLineage('lin-new-green');
+    writeFileSync(join(zero.directory, 'symlink-litestream-on-stop'), outside);
+    const res = zero.run();
+    assert.equal(res.status, 0);
+    assert.equal(existsSync(join(outside, 'keep.txt')), true);
+    assert.match(res.stderr, /skipping litestream prune on unsafe litestream dir/);
   });
 
 test('redirect rollback failure keeps the serving standby alive instead of causing an outage',
