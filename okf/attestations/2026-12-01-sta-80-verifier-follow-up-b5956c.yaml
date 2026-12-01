@@ -131,3 +131,10 @@
   status: pass
   method: "Reread the launch input and related admission paragraphs against the worker failed-submit branch, the joined helper and both forced-cancellation cases. The rest of the notes was not reread."
   details: "Cancellation drains the runtime proof and detached attempt cleanup after a settled submit failure. Active or uncertain inputs remain under terminal cleanup, and resolver docstrings retain all task and skill root rules."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T21:27:19.986205Z"
+  kind: reread
+  status: pass
+  method: "Read the placement budget and replacement release passages against _create, _gate_before_create, and _expire_budget. Compared the fake replacement hop before and after the fix. The rest of the note was not reread."
+  details: "Rechecking the existing placement deadline after the owner checkpoint prevents an expired replacement from recording intent. The shared expiry path releases the unrecorded hold and retains the existing retryable capacity outcome."

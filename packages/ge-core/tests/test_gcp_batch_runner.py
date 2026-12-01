@@ -7709,6 +7709,31 @@ async def test_cancelled_replacement_poll_joins_the_hold_release(tmp_path, monke
     assert reservations.held == {} and len(h.batch.requests) == 1
 
 
+async def test_replacement_admission_cannot_outlast_its_placement_deadline(tmp_path):
+    """A deadline that expires during admission prevents a replacement create."""
+    from ge_core.runner_images import runner_launch_preparation
+
+    h, observer, handle = await _cancelled_placement_for_hop(tmp_path)
+    reservations = h.reservations
+
+    async def prepare():
+        """The runner image and VM slot are ready."""
+
+    async def admit():
+        """Spend the remaining placement time after acquiring the new hold."""
+        assert list(reservations.held.values()) == [("us-central1-a", "e2-standard-4")]
+        h.now += timedelta(seconds=h.settings.placement_total_seconds + 1)
+
+    with runner_launch_preparation(prepare, admit=admit):
+        expired = await h.runner.status(handle, observer=observer)
+
+    assert len(h.batch.requests) == 1
+    assert expired.status is RunStatus.FAILED
+    assert expired.failure_reason == "capacity_unavailable"
+    assert expired.failure_retryable is True
+    assert reservations.held == {}
+
+
 async def test_preparation_cannot_revive_an_expired_placement_budget(tmp_path):
     """Capacity already spent before the image hold remains a terminal refusal."""
     from ge_core.runner_images import runner_launch_preparation

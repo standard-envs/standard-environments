@@ -2396,9 +2396,7 @@ class GcpBatchRunner:
                 RunStatus.RUNNING,
             )
         if self._budget_expired(typed):
-            if hold is not None:
-                await self._release_reservation(hold.name, zone=hold.zone)
-            return await self._expire_budget(typed, observer)
+            return await self._expire_budget(typed, observer, hold=hold)
         return None
 
     @staticmethod
@@ -2544,6 +2542,8 @@ class GcpBatchRunner:
                         exc_info=error,
                     )
             raise
+        if self._budget_expired(typed):
+            return await self._expire_budget(typed, observer, hold=hold)
         # Durable intent before the external create: a crash in between must
         # adopt this exact job on the next poll, never create a twin elsewhere.
         previous = typed.advance_pending
@@ -3713,10 +3713,19 @@ class GcpBatchRunner:
         return await self._place(typed, observer)
 
     async def _expire_budget(
-        self, typed: GcpBatchHandle, observer: PlacementObserver | None
+        self,
+        typed: GcpBatchHandle,
+        observer: PlacementObserver | None,
+        *,
+        hold: ReservationHold | None = None,
     ) -> RunHandle:
-        """R21: cancel any live job, release, delete the secret, fail retryably."""
+        """R21: release holds and settle expiry after any live job stops."""
         record = typed.live()
+        if hold is not None and (hold.name, hold.zone) != (
+            record.reservation,
+            record.zone,
+        ):
+            await self._release_reservation(hold.name, zone=hold.zone)
         if record.job_name is not None and record.state in LIVE_STATES:
             # A live job is cancelled first and terminalized only once Batch
             # reports it stopped; releasing under a running VM would strand it.
