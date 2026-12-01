@@ -369,14 +369,15 @@ counted those rows too. When no Codex sign-in comes
 back, because the platform file is missing, unreadable or holds none, the import prints a
 line naming that file and, unless a sign-in is already saved, pointing to the platform login
 CONTRIBUTING.md shows. A run that finds nothing names all three files it read.
-Since 2026-12-01 no API or worker test can read those files on the machine running it
-(STA-141). The autouse `credential_guard` fixture in `ge_api.testing` arms one audit hook
+Since 2026-12-01 an API or worker test cannot read those files from its own process on
+the machine running it (STA-141). The autouse `credential_guard` fixture in `ge_api.testing` arms one audit hook
 per process. While a test runs, the hook refuses to open anything in the folders holding
 the three files, by the path a test names or the one it resolves to, so a symlink kept
 anywhere else is refused too, and refuses to start the
 `security` binary that the test process's starting `PATH` resolves to, under any name
 or link it is run by, before anything is read. The test then fails even if the
-code under test swallowed the refusal.
+code under test swallowed the refusal. The hook sees only the test's own Python process:
+a child process the test starts, such as `cat` or a shell, opens files it never sees.
 Before, a test that patched the keychain but not the file read the real
 `~/.claude/.credentials.json`, and its failure printed the token. An expired access token on a refreshable sign-in reports
 `expiring_soon` until use refreshes it; other expired credentials remain expired. Since 2026-10-23 a sign-in saved without an expiry records its access

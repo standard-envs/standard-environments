@@ -199,6 +199,22 @@ def test_a_link_to_the_guarded_security_under_another_name_is_refused(
     assert credential_guard.take() == [os.path.realpath(security)] * 2
 
 
+def test_the_guard_built_at_import_finds_security_on_the_starting_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A guard built as at import, with `security` first on `PATH`, refuses running it
+    by name, with nothing pointing the guard at it by hand."""
+    security = _stand_in_security(tmp_path)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    guard = testing._credential_guard()
+    guard.armed = True
+
+    with pytest.raises(RealCredentialRead):
+        guard.audit("subprocess.Popen", (None, ["security"], None, None))
+
+    assert guard.take() == [os.path.realpath(security)]
+
+
 def test_a_test_stubbing_shutil_which_does_not_break_the_guard(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, credential_guard: CredentialGuard
 ) -> None:
