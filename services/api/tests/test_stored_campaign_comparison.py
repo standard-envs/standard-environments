@@ -130,7 +130,7 @@ async def test_failed_follow_leaves_pool_discovery_to_its_durable_ask(monkeypatc
     session.begin_nested = Mock(return_value=AsyncMock())
     monkeypatch.setattr(
         campaign_cells,
-        "_read_follow_candidates",
+        "read_follow_candidates",
         AsyncMock(side_effect=RuntimeError("follow discovery failed")),
     )
     assert not await campaign_cells.follow_queued_jobs(
@@ -169,21 +169,20 @@ async def test_known_comparison_is_cleared_when_a_later_follow_fails(monkeypatch
     """A failed tile follow keeps its ask and still withdraws known comparisons."""
     campaign = SimpleNamespace(campaign_id=CAMPAIGN_ID)
     scored = MagicMock(kind="comparison")
-    tile = MagicMock(kind="ordinary", tile_id=UUID(int=3))
-    scored.__getitem__.return_value = tile.__getitem__.return_value = campaign
+    scored.__getitem__.return_value = campaign
     candidates = Mock()
-    candidates.all.return_value = [scored, tile]
+    candidates.all.return_value = [scored]
     session = AsyncMock()
     session.begin_nested = Mock(return_value=AsyncMock())
     session.execute.side_effect = [candidates, None, None]
-    monkeypatch.setattr(
-        campaign_cells, "hold_campaigns", AsyncMock(side_effect=RuntimeError("lock"))
-    )
+    apply = AsyncMock(side_effect=RuntimeError("lock"))
+    monkeypatch.setattr(campaign_cells, "follow_jobs", apply)
 
     assert not await campaign_cells.follow_queued_jobs(
         session, {UUID(int=2)}, families={("org", "task")}, withdrawing=True
     )
 
+    apply.assert_awaited_once()
     assert session.execute.await_count == 3
     assert "INSERT INTO campaign_follow_asks" in str(
         session.execute.await_args_list[1].args[0]

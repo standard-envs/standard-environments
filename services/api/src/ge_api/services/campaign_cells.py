@@ -811,38 +811,7 @@ async def _lock_follow_tiles(
     return moved, remaining
 
 
-@dataclass(frozen=True, slots=True)
-class FollowedCampaigns:
-    """Campaigns to recount and comparison targets discovered while following."""
-
-    campaigns: set[UUID]
-    comparison_campaigns: set[UUID]
-
-
-async def follow_jobs(
-    session: AsyncSession,
-    job_ids: Collection[UUID],
-    extra: Collection[UUID] = (),
-    families: Collection[tuple[str, str]] = (),
-    *,
-    withdrawing: bool = False,
-    unfenced_return: sa.ColumnElement[bool] | None = None,
-) -> FollowedCampaigns:
-    """Recompute the cells these jobs or task families touch, locking campaigns before
-    tiles; *extra* campaigns take FOR UPDATE, others FOR KEY SHARE until recount."""
-    found = await _read_follow_candidates(
-        session,
-        job_ids,
-        families,
-        withdrawing=withdrawing,
-        unfenced_return=unfenced_return,
-    )
-    return await _apply_follow_candidates(
-        session, found, uuid_array(job_ids), extra, withdrawing=withdrawing
-    )
-
-
-async def _read_follow_candidates(
+async def read_follow_candidates(
     session: AsyncSession,
     job_ids: Collection[UUID],
     families: Collection[tuple[str, str]] = (),
@@ -963,28 +932,45 @@ async def _read_follow_candidates(
     )
 
 
-async def _apply_follow_candidates(
+async def follow_jobs(
     session: AsyncSession,
-    found: FollowScoreCandidates,
-    jobs: Any,
-    extra: Collection[UUID],
+    job_ids: Collection[UUID],
+    extra: Collection[UUID] = (),
+    families: Collection[tuple[str, str]] = (),
     *,
-    withdrawing: bool,
-) -> FollowedCampaigns:
-    """Apply discovered follow work under campaign-before-tile lock order."""
+    withdrawing: bool = False,
+    unfenced_return: sa.ColumnElement[bool] | None = None,
+    candidates: FollowScoreCandidates | None = None,
+) -> set[UUID]:
+    """Recompute the affected cells, reusing candidates already read in this session.
+
+    Lock campaigns before tiles. Extra campaigns take FOR UPDATE, and the others
+    take FOR KEY SHARE until recount.
+    """
     from ge_api.services.campaigns import adopt_follow_tiles
 
-    ordinary, candidates = found.ordinary, found.outside
-    setup_campaigns = found.setup_campaigns
-    if not (ordinary or candidates):
+    if candidates is None:
+        candidates = await read_follow_candidates(
+            session,
+            job_ids,
+            families,
+            withdrawing=withdrawing,
+            unfenced_return=unfenced_return,
+        )
+    jobs = uuid_array(job_ids)
+    ordinary, outside_candidates = candidates.ordinary, candidates.outside
+    setup_campaigns = candidates.setup_campaigns
+    if not (ordinary or outside_candidates):
         if extra:
             await lock_campaigns(
                 session,
                 (setup_campaigns if withdrawing else set()) | set(extra),
                 ending=True,
             )
-        return FollowedCampaigns(setup_campaigns, found.comparison_campaigns)
-    touched_campaigns = {campaign_id for campaign_id, _ in ordinary | candidates.keys()}
+        return setup_campaigns
+    touched_campaigns = {
+        campaign_id for campaign_id, _ in ordinary | outside_candidates.keys()
+    }
     if withdrawing:
         touched_campaigns |= setup_campaigns
     if extra:
@@ -996,11 +982,11 @@ async def _apply_follow_candidates(
         # score follows (stronger pre-tile locks deadlock joins), and recount keeps
         # a complete campaign complete by design; failed follows already commit asks.
         await hold_campaigns(session, touched_campaigns, any_status=True)
-    moved, outside = await _lock_follow_tiles(session, ordinary, candidates)
+    moved, outside = await _lock_follow_tiles(session, ordinary, outside_candidates)
     moved |= setup_campaigns
     if not ordinary:
         moved |= await adopt_follow_tiles(session, outside) if outside else set()
-        return FollowedCampaigns(moved, found.comparison_campaigns)
+        return moved
     tiles = _tile_keys(ordinary)
     in_order = (CampaignTask.campaign_id, CampaignTask.ordinal)
     held, graded = aliased(TrialOutcome), aliased(TrialOutcome)
@@ -1080,7 +1066,7 @@ async def _apply_follow_candidates(
         moved |= await adopt_follow_tiles(
             session, outside, refused_grades=refused_grades
         )
-    return FollowedCampaigns(moved, found.comparison_campaigns)
+    return moved
 
 
 def carried_grade_counts(row: Any) -> bool:
@@ -1380,14 +1366,18 @@ async def follow_queued_jobs(
     try:
         if job_ids or families:
             async with session.begin_nested():
-                found = await _read_follow_candidates(
+                found = await read_follow_candidates(
                     session, job_ids, families, withdrawing=withdrawing
                 )
                 comparison_campaigns = found.comparison_campaigns
-                followed = await _apply_follow_candidates(
-                    session, found, uuid_array(job_ids), extra, withdrawing=withdrawing
+                campaigns = await follow_jobs(
+                    session,
+                    job_ids,
+                    extra,
+                    families,
+                    withdrawing=withdrawing,
+                    candidates=found,
                 )
-                campaigns = followed.campaigns
         if campaigns or extra:
             async with session.begin_nested():
                 # An *extra* campaign upgraded from a weaker lock later would deadlock
