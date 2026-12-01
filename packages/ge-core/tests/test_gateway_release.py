@@ -287,8 +287,8 @@ GATEWAY_TF = ROOT / "infra" / "litellm" / "gcp" / "main.tf"
 
 
 def test_the_socket_database_url_starts_on_the_v1_migration_resolver() -> None:
-    """LiteLLM's v2 migration resolver drops `?host=` from the database URL and dials
-    localhost:5432, so the gateway's socket URL needs the v1 resolver (2026-11-30)."""
+    """A drift check that main.tf keeps the v1 resolver beside its socket URL; the
+    proof the flag works is a start against a socket-only Postgres (runbook)."""
     terraform = GATEWAY_TF.read_text()
 
     assert "@localhost/litellm?host=/cloudsql/" in terraform
