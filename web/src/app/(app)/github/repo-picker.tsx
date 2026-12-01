@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { repoSourcesWriteKey } from "@/components/repo-imports";
+import { repoSourcesWriteKey, repoSourceMatches } from "@/components/repo-imports";
 import { Button } from "@/components/ui/button";
 import {
   addRepoSource,
@@ -108,8 +108,8 @@ export function RepoPicker({
         subject: `source:${source.source_id}`,
         apply: /** Add the connected source to the rows shown. */ (base: RepoSource[] | undefined) => [source,
           ...(base ?? []).filter((each) => each.source_id !== source.source_id)],
-        matches: /** Whether the replica holds this source. */ (replica) => Array.isArray(replica)
-          && replica.some((row) => (row as {sourceId?: string}).sourceId === source.source_id),
+        matches: /** Whether the replica holds this write's fields. */ (replica) => Array.isArray(replica)
+          && replica.some((row) => repoSourceMatches(row, source)),
       });
       setAdded((previous) =>
         new Set(previous).add(sourceKey(installationId, id)),

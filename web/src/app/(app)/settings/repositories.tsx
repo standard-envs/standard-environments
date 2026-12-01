@@ -4,7 +4,7 @@ import { queryView, useMarkContent } from "@/lib/page-reads";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
-import { RepoImportCell, repoManifestQuery, repoSourcesWriteKey, useRepoSources } from "@/components/repo-imports";
+import { RepoImportCell, repoManifestQuery, repoSourcesWriteKey, repoSourceMatches, useRepoSources } from "@/components/repo-imports";
 import { Button } from "@/components/ui/button";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import { orgKeys } from "@/data/orgs-hooks";
@@ -266,8 +266,8 @@ export function Repositories() {
           subject: `source:${source.source_id}`,
           apply: /** Add the connected source to the rows shown. */ (base: RepoSource[] | undefined) => [source,
             ...(base ?? []).filter((each) => each.source_id !== source.source_id)],
-          matches: /** Whether the replica holds this source. */ (replica) => Array.isArray(replica)
-            && replica.some((row) => (row as {sourceId?: string}).sourceId === source.source_id),
+          matches: /** Whether the replica holds this write's fields. */ (replica) => Array.isArray(replica)
+            && replica.some((row) => repoSourceMatches(row, source)),
         });
       }
       void queryClient.invalidateQueries({ queryKey: ["repo-sources"] });

@@ -96,9 +96,10 @@ export function useRevokeApiKey(userId: string, current?: readonly ApiKey[]) {
       addPendingWrite<ApiKey[] | undefined>(apiKeysWriteKey(userId), {
         subject: `key:${prefix}`,
         apply,
-        matches: /** Whether the key is absent or revoked in the replica. */ (replica) => Array.isArray(replica) && replica.every(
-          (row) => (row as ZeroApiKey).prefix !== prefix || (row as ZeroApiKey).revokedAt !== null,
-        ),
+        matches: /** Whether the replica shows the key revoked; absence can predate its create. */ (replica) =>
+          Array.isArray(replica) && replica.some(
+            (row) => (row as ZeroApiKey).prefix === prefix && (row as ZeroApiKey).revokedAt !== null,
+          ),
       });
       queryClient.setQueryData<ApiKey[]>(apiKeyKeys.own(userId), apply);
       void queryClient.invalidateQueries({ queryKey: apiKeyKeys.own(userId) });

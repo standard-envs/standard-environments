@@ -3,7 +3,7 @@ import { renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 
-import { clearPendingWrites } from "@/lib/pending-writes";
+import { clearPendingWrites, pendingWrites } from "@/lib/pending-writes";
 import type { ZeroApiKey, ZeroViewerProfile } from "@/lib/zero-reads";
 
 /** The replica's answers the three hooks read, set per test. */
@@ -20,7 +20,7 @@ vi.mock("@/lib/zero-reads", async (importOriginal) => ({
   useZeroKeyPrefix: /** The prefix the token mint answered with. */ () => replica.prefix,
 }));
 
-import { useApiKeys, useCreateApiKey, useRecordGatewayCalls, useSaveRecordGatewayCalls } from "./api-keys-hooks";
+import { apiKeysWriteKey, useApiKeys, useCreateApiKey, useRecordGatewayCalls, useRevokeApiKey, useSaveRecordGatewayCalls } from "./api-keys-hooks";
 import { useProfile, useWriteProfile } from "./profile-hooks";
 
 /** The query client each test can write a save answer into. */
@@ -142,4 +142,36 @@ it("does not hide the replica's other keys when a create seeds no REST cache", /
   create.result.current.mutate({ label: "new", expiresInDays: 90 });
   await waitFor(() => expect(create.result.current.isSuccess).toBe(true));
   expect(keys.result.current.data?.map(/** The listed prefix. */ (key) => key.prefix)).toEqual(["newkey", "abc123"]);
+});
+
+it("keeps a key hidden when its create reaches the replica after its revoke", /** The later revoke wins over the create. */ async () => {
+  replica.keys = [KEY];
+  const created = { prefix: "newkey", userId: "alice", label: "new", createdAt: 1_700_000_000_000,
+    lastUsedAt: null, expiresAt: null, revokedAt: null };
+  const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => init?.method === "DELETE"
+    ? new Response(null, { status: 204 })
+    : Response.json({
+        key: "ge-sk-new.secret",
+        api_key: { prefix: "newkey", starts_with: "ge-sk-newkey", label: "new", created_at: "2026-12-01T00:00:00Z", last_used_at: null, expires_at: null, revoked_at: null, reaches_models: false },
+        reaches_models: false,
+        gateway_base_url: null,
+      }));
+  vi.stubGlobal("fetch", fetchMock);
+  const list = renderHook(() => useApiKeys("alice"), { wrapper });
+  const create = renderHook(() => useCreateApiKey("alice"), { wrapper });
+  const revoke = renderHook(() => useRevokeApiKey("alice"), { wrapper });
+  await waitFor(() => expect(list.result.current.data).toHaveLength(1));
+  create.result.current.mutate({ label: "new", expiresInDays: 90 });
+  await waitFor(() => expect(create.result.current.isSuccess).toBe(true));
+  revoke.result.current.mutate("newkey");
+  await waitFor(() => expect(revoke.result.current.isSuccess).toBe(true));
+  const remaining = pendingWrites<ApiKey[] | undefined>(apiKeysWriteKey("alice"));
+  expect(remaining).toHaveLength(1);
+  expect(remaining[0].apply([{ prefix: "abc123" } as ApiKey, { prefix: "newkey" } as ApiKey])).toEqual([{ prefix: "abc123" }]);
+  replica.keys = [KEY, created];
+  list.rerender();
+  await waitFor(() => expect(list.result.current.data?.map(/** The listed prefix. */ (key) => key.prefix)).toEqual(["abc123"]));
+  replica.keys = [KEY, { ...created, revokedAt: 1_700_000_100_000 }];
+  list.rerender();
+  await waitFor(() => expect(list.result.current.data?.find(/** The revoked row. */ (key) => key.prefix === "newkey")?.revokedAt).toBe(new Date(1_700_000_100_000).toISOString()));
 });

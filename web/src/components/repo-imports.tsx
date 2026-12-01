@@ -41,6 +41,19 @@ export const repoImportKeys = {
 /** The pending-write key for one account's repository list. */
 export const repoSourcesWriteKey = (userId: string) => `repo-sources:${userId}`;
 
+/** Whether a replica row carries the fields this repository write returned; a reinstall
+ * keeps the source id but changes the installation, so the id alone is not the write. */
+export function repoSourceMatches(row: unknown, source: RepoSource): boolean {
+  if (!row || typeof row !== "object") return false;
+  const replica = row as { sourceId?: string; installationId?: number; fullName?: string;
+    defaultBranch?: string; manifestPath?: string };
+  return replica.sourceId === source.source_id
+    && replica.installationId === source.installation_id
+    && replica.fullName === source.full_name
+    && replica.defaultBranch === source.default_branch
+    && replica.manifestPath === source.manifest_path;
+}
+
 /** "12 of 16 read", then the import's own reason when it gives one: why it failed, or
  *  that a finished import could not move its benchmark. */
 export function importSummary(item: RepoImport): string {
