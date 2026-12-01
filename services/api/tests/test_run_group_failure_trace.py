@@ -185,3 +185,22 @@ def test_a_page_attaches_only_the_matched_failure_trial() -> None:
     assert attached[0].failure_trial_id == matched
     assert attached[1].failure_trial_id is None
     assert attached[1] is page[1]
+
+
+def test_only_unresolved_multi_trial_failures_need_a_lookup() -> None:
+    """A stored id, a single trial or no error text never triggers the query."""
+    from ge_api.routers.runs import failure_candidates
+    from ge_api.schemas import RunRead
+
+    job = uuid4()
+    unresolved = RunRead(
+        job_id=job,
+        kind="harbor_run",
+        status="failed",
+        last_error="boom",
+        trial_ids=[uuid4(), uuid4()],
+    )
+    resolved = unresolved.model_copy(update={"failure_trial_id": uuid4()})
+    single = unresolved.model_copy(update={"trial_ids": [uuid4()]})
+    silent = unresolved.model_copy(update={"last_error": None})
+    assert failure_candidates([unresolved, resolved, single, silent]) == {job: "boom"}

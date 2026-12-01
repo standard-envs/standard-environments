@@ -173,6 +173,17 @@ def run_filters(
 RunFilterQuery = Annotated[RunFilters, Depends(run_filters)]
 
 
+def failure_candidates(items: Sequence[RunRead]) -> dict[UUID, str]:
+    """Rows whose failure trial the stored projection did not already resolve."""
+    return {
+        item.job_id: item.last_error
+        for item in items
+        if item.failure_trial_id is None
+        and item.last_error is not None
+        and len(item.trial_ids) > 1
+    }
+
+
 def with_failure_trial_ids(
     items: Sequence[RunRead], matched: Mapping[UUID, UUID]
 ) -> list[RunRead]:
@@ -235,13 +246,7 @@ async def list_runs_route(
     items, total = await read_runs(
         session, principal, filters, sort=sort, order=order, limit=limit, offset=offset
     )
-    failures = {
-        item.job_id: item.last_error
-        for item in items
-        if item.failure_trial_id is None
-        and item.last_error is not None
-        and len(item.trial_ids) > 1
-    }
+    failures = failure_candidates(items)
     if failures:
         items = with_failure_trial_ids(items, await failure_trials(session, failures))
     return Page(items=items, total=total, limit=limit, offset=offset)

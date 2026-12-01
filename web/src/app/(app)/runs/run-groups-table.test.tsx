@@ -865,6 +865,7 @@ it("renders a retained originating failure for the group and failed child", asyn
   expect(screen.queryByRole("button", { name: "Build log" })).toBeNull();
 });
 
+/** A failed child with only a stage and reason still shows its trace. */
 it("shows a child's stage and reason when no error text was stored (STA-67)", async () => {
   vi.stubGlobal(
     "fetch",

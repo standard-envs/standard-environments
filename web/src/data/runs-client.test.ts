@@ -133,6 +133,7 @@ describe("runQueryString", () => {
 });
 
 describe("fetchRuns", () => {
+  /** A matched failure trial id survives the wire-to-camel mapping. */
   it("maps a matched failure trial id", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       page([runWire({ failure_trial_id: TRIAL_ID })]),
