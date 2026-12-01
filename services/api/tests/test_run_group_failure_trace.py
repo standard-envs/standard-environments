@@ -7,11 +7,11 @@ from uuid import uuid4
 
 from run_group_summary_support import _migration
 
-from ge_api.services.run_groups import (
+from ge_api.services.run_group_failures import (
     ChildJobState,
     FailureTrialEvidence,
-    _failed_execution,
-    _matching_failure_trial,
+    failed_execution,
+    matching_failure_trial,
 )
 from ge_core.ports.runner import RunStatus
 
@@ -27,8 +27,8 @@ def test_the_failed_state_and_its_job_come_from_one_execution() -> None:
         "verifier_not_scored",
     )
     jobs = [uuid4(), uuid4()]
-    assert _failed_execution([first, failed], jobs) == (failed, jobs[1])
-    assert _failed_execution([first], jobs[:1]) is None
+    assert failed_execution([first, failed], jobs) == (failed, jobs[1])
+    assert failed_execution([first], jobs[:1]) is None
 
 
 def test_error_text_outranks_a_stage_only_execution() -> None:
@@ -48,7 +48,7 @@ def test_error_text_outranks_a_stage_only_execution() -> None:
         "verifier_not_scored",
     )
     jobs = [uuid4(), uuid4()]
-    assert _failed_execution([stage_only, with_text], jobs) == (with_text, jobs[1])
+    assert failed_execution([stage_only, with_text], jobs) == (with_text, jobs[1])
 
 
 def test_a_failed_execution_without_error_text_keeps_its_reason() -> None:
@@ -61,10 +61,10 @@ def test_a_failed_execution_without_error_text_keeps_its_reason() -> None:
         "run_result_missing",
     )
     job = uuid4()
-    assert _failed_execution([failed], [job]) == (failed, job)
+    assert failed_execution([failed], [job]) == (failed, job)
 
 
-def test_a_cancelled_sibling_never_outranks_the_failed_execution() -> None:
+def test_a_cancelled_sibling_never_outranks_thefailed_execution() -> None:
     """Fail-fast writes the same text on a cancelled sibling; the failed row wins."""
     cancelled = ChildJobState(
         RunStatus.CANCELLED,
@@ -81,7 +81,7 @@ def test_a_cancelled_sibling_never_outranks_the_failed_execution() -> None:
         "agent_execution",
     )
     jobs = [uuid4(), uuid4()]
-    assert _failed_execution([cancelled, failed], jobs) == (failed, jobs[1])
+    assert failed_execution([cancelled, failed], jobs) == (failed, jobs[1])
 
 
 def test_only_the_attempt_that_named_the_error_is_linked() -> None:
@@ -91,8 +91,8 @@ def test_only_the_attempt_that_named_the_error_is_linked() -> None:
         FailureTrialEvidence(other, "agent crashed", None, None),
         FailureTrialEvidence(named, "grader refused to score", None, None),
     ]
-    assert _matching_failure_trial(rows, "grader refused to score") == named
-    assert _matching_failure_trial(rows, "a code no attempt stored") is None
+    assert matching_failure_trial(rows, "grader refused to score") == named
+    assert matching_failure_trial(rows, "a code no attempt stored") is None
 
 
 def test_an_exception_detail_also_names_its_trial() -> None:
@@ -102,7 +102,7 @@ def test_an_exception_detail_also_names_its_trial() -> None:
         FailureTrialEvidence(passed, None, None, None),
         FailureTrialEvidence(failed, None, "RegradeError", "evidence was refused"),
     ]
-    assert _matching_failure_trial(rows, "RegradeError: evidence was refused") == failed
+    assert matching_failure_trial(rows, "RegradeError: evidence was refused") == failed
 
 
 def test_identical_failure_text_in_two_trials_links_neither() -> None:
@@ -112,14 +112,14 @@ def test_identical_failure_text_in_two_trials_links_neither() -> None:
         FailureTrialEvidence(first, "grader refused", None, None),
         FailureTrialEvidence(second, "grader refused", None, None),
     ]
-    assert _matching_failure_trial(rows, "grader refused") is None
+    assert matching_failure_trial(rows, "grader refused") is None
 
 
 def test_a_single_trial_is_linked_when_no_text_matches() -> None:
     """One attempt is the only evidence there is, whatever the stored text says."""
     only = uuid4()
     assert (
-        _matching_failure_trial(
+        matching_failure_trial(
             [FailureTrialEvidence(only, None, None, None)], "agent_execution"
         )
         == only

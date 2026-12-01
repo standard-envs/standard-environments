@@ -47,6 +47,9 @@ const REFERENCE_FAILURE_MARKS: readonly string[] = [
 export const REFERENCE_FAILURE_MEANING =
   "The task's own reference solution fails this check in this environment, so the grader cannot score any attempt: this is a task defect, not the agent's result. Fix the task's tests or environment, then grade the attempt again.";
 
+/** A grader's own refusal or error line; prose quoting the phrase is not one. */
+const GRADER_FAILURE_LINE = /\[[^\]\n]+\]\s+(?:NOT SCORED|HARD FAIL)|\bERROR\b/;
+
 
 /** The reference-failure meaning when a grading phase reports *message*; null otherwise.
  * Review (2026-12-01), shown out of scope: the server stores no reference-failure
@@ -62,6 +65,7 @@ export function referenceFailureMeaning(
   // does the grader's own text say the task's reference failed.
   if (phase !== "grader" && phase !== "verifier") return null;
   if (reason !== "verifier_not_scored" || !message) return null;
+  if (!GRADER_FAILURE_LINE.test(message)) return null;
   const lowered = message.toLowerCase();
   return REFERENCE_FAILURE_MARKS.some((mark) => lowered.includes(mark))
     ? REFERENCE_FAILURE_MEANING

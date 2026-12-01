@@ -56,6 +56,20 @@ describe("failure-reasons", () => {
       ),
     ).toBeNull();
     expect(
+      referenceFailureMeaning(
+        "The report says 'the reference failed', but it actually passes",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBeNull();
+    expect(
+      referenceFailureMeaning(
+        "ERROR: the reference solution failed",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBe(REFERENCE_FAILURE_MEANING);
+    expect(
       referenceFailureMeaning(null, "verifier", "verifier_not_scored"),
     ).toBeNull();
   });
