@@ -44,7 +44,9 @@ VARIABLE_ROOT = re.compile(
 )
 #: A `while ... read` loop's opener with the rest of its line after the first `read`,
 #: and its `done` with the file it reads, if any.
-READ_LOOP = re.compile(r"\bwhile\b.*?\bread\b(.*)")
+READ_LOOP = re.compile(r"\bwhile\b(?P<prefix>.*?)\bread\b(?P<args>.*)")
+#: The `IFS=...` assignment ending that opener's text before `read`, one shell word.
+READ_IFS = re.compile(r"\bIFS=((?:'[^']*'|\"[^\"]*\"|\\.|[^\s'\"\\])*)\s+$")
 #: A variable or array element `read` assigns.
 READ_NAME = re.compile(r"[A-Za-z_]\w*(?:\[[^]]*\])?")
 #: `read` options whose next word is their argument rather than a variable.
@@ -78,6 +80,8 @@ DONE = re.compile(r"^\s*done\b\s*(?:<\s*(\S+))?")
 SHELL_HEREDOC = re.compile(
     r"(?<!<)<<(-?)(?!<)\s*((?:'[^']*'|\"[^\"]*\"|\\.|[^\s<>|;&()'\"\\])+)"
 )
+#: `[[` or `]]` as a whole word, which opens or closes a `[[ ... ]]` test.
+TEST_BRACKET = re.compile(r"(\[\[|\]\])(?=[\s;&|)]|$)")
 #: A backtick that no backslash escapes, after any pairs of backslashes.
 UNESCAPED_TICK = re.compile(r"(?<!\\)(?:\\\\)*`")
 #: One quoted part of a shell word (`$'...'` with its escapes too), or one
@@ -143,6 +147,8 @@ class _Frame:
     pattern: bool = False
     # Open `${...}` expansions, whose `;` ends no command.
     braces: int = 0
+    # Inside `[[ ... ]]`, whose `&&` and `||` join tests, not commands.
+    conditional: bool = False
 
 
 def _close(frames: list[_Frame]) -> _Frame:
@@ -262,6 +268,15 @@ def _commands(run: str) -> list[str]:
             tick = UNESCAPED_TICK.search(run, i, end) if frame.closer == "`" else None
             i = end if tick is None else tick.end() - 1
             continue
+        # `[[` opens a test where a command starts, and a `]]` word closes it.
+        elif (
+            quote is None
+            and not frame.arithmetic
+            and (bracket := TEST_BRACKET.match(run, i))
+            and (_starts_command(code) if bracket[1] == "[[" else frame.conditional)
+            and (bracket[1] == "[[" or not code or code[-1].isspace())
+        ):
+            frame.conditional = bracket[1] == "[["
         # In a pattern `case` is text and `esac` closes; elsewhere each counts only
         # where a command starts, never in arithmetic, where `case` is a variable.
         elif (
@@ -292,6 +307,7 @@ def _commands(run: str) -> list[str]:
             and not frame.arithmetic
             and not frame.braces
             and (ch == ";" or run.startswith(("&&", "||"), i))
+            and not (frame.conditional and ch != ";")
         ):
             lines += [code] if code.strip() else []
             code, glued = "", -1
@@ -372,7 +388,7 @@ def _read_names(opener: re.Match[str] | None, roots: list[str]) -> set[str]:
         return set()
     # A descriptor number touching its `<` or `>` becomes `@N`, set apart from a
     # numeric word, which shlex would otherwise read the same.
-    text = IO_NUMBER.sub(r"@\1", opener.group(1))
+    text = IO_NUMBER.sub(r"@\1", opener["args"])
     # shlex reads `$'\n'` as `$\n`, so decode it into a plain quoted string first.
     text = ANSI_C.sub(lambda m: shlex.quote(_ansi_c(m[1])), text)
     lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
@@ -423,9 +439,11 @@ def _read_names(opener: re.Match[str] | None, roots: list[str]) -> set[str]:
         elif READ_NAME.fullmatch(word):
             names.append(word)
         previous = word
-    # Bash splits a line at spaces: `-a` gives each word its own element, and with
-    # several names the first takes one word, so a spaced root is whole in neither.
-    spaced = any(re.search(r"\s", root) for root in roots)
+    # Bash splits a line at IFS characters: `-a` gives each word its own element,
+    # and the first of several names takes one word, so a root split there fits neither.
+    ifs = READ_IFS.search(opener["prefix"])
+    split = " \t\n" if ifs is None else WORD_QUOTING.sub(_unquote, ifs[1])
+    spaced = any(set(root) & set(split) for root in roots)
     if array:
         return set() if spaced else {array, f"{array}[0]"}
     if spaced and len(names) > 1:

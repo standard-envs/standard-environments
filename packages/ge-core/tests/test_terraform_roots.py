@@ -392,6 +392,23 @@ jobs:
         ),
         # `-N` reads its count past the newline, so a root runs into the next.
         ("terraform", DEPLOY.replace("read -r root;", "read -r -N 4096 root;")),
+        # `IFS=/` splits `infra/app`, so `${roots[0]}` holds only `infra`.
+        (
+            "terraform",
+            DEPLOY.replace("read -r root;", "IFS=/ read -ra roots;").replace(
+                '"$root" <', '"${roots[0]}" <'
+            ),
+        ),
+        # Inside `[[ ... ]]`, `&&` joins tests, so the apply there is a string.
+        (
+            "gateway",
+            DEPLOY.replace(
+                '      - run: terraform -chdir="$TF_ROOT" apply -input=false '
+                "gateway.tfplan",
+                "      - run: |\n          [[ -x scripts/terraform_apply_root.sh && "
+                "scripts/terraform_apply_root.sh ]]",
+            ),
+        ),
     ],
     ids=[
         "check-only",
@@ -438,6 +455,8 @@ jobs:
         "apply-in-expansion",
         "comment-glued-to-process-substitution",
         "read-whole-count",
+        "array-read-split-at-slash",
+        "apply-inside-test",
     ],
 )
 def test_a_job_whose_apply_steps_were_removed_applies_nothing(
@@ -480,8 +499,18 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         "|\n          case a in\n"
         '            a|b) terraform -chdir="$TF_ROOT" apply x.tfplan ;;\n'
         "          esac",
+        # `]]` ends the test, so the `&&` after it joins a command.
+        "|\n          [[ -n x ]] && "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
     ],
-    ids=["after-and", "after-semicolon", "after-or", "after-then", "in-case-pattern"],
+    ids=[
+        "after-and",
+        "after-semicolon",
+        "after-or",
+        "after-then",
+        "in-case-pattern",
+        "after-closed-test",
+    ],
 )
 def test_an_apply_joined_to_another_command_applies(tmp_path: Path, run: str) -> None:
     """Bash runs each command a `;`, `&&`, `||`, `then` or case pattern starts, so an
@@ -599,13 +628,23 @@ def test_an_unquoted_marker_with_a_bash_quote_byte_closes_on_its_line() -> None:
         ("while read -r root; do", "$root", True),
         ("while read -ra roots; do", "${roots[0]}", False),
         ("while read -r root rest; do", "$root", False),
+        # An empty IFS splits nothing, so the array and the first name hold it whole.
+        ("while IFS= read -ra roots; do", "${roots[0]}", True),
+        ("while IFS= read -r root rest; do", "$root", True),
     ],
-    ids=["lone-name", "array-read", "first-of-two-names"],
+    ids=[
+        "lone-name",
+        "array-read",
+        "first-of-two-names",
+        "array-read-empty-ifs",
+        "first-of-two-names-empty-ifs",
+    ],
 )
-def test_a_root_with_a_space_is_whole_only_in_a_lone_name(
+def test_a_root_split_by_ifs_is_whole_only_in_a_lone_name(
     tmp_path: Path, opener: str, applied: str, applies: bool
 ) -> None:
-    """Bash splits a line at spaces, so only a lone name reads a spaced root whole."""
+    """Bash splits a line at IFS characters, so only a lone name reads a root
+    holding one whole."""
     registry = (
         REGISTRY_TWO + '\n[[roots]]\npath = "infra/app config"\njob = "terraform"\n'
     )
