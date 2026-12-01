@@ -54,6 +54,10 @@ def _dropped(column: str) -> str:
     )
 
 
+# Review finding (bound this pass in key order) does not hold: Code rule 12 needs an
+# incident behind a cap; run read-only on production (2026-12-01), its read half
+# expands 467,097 rows of 13,279 split parts in 6.9 s, sorting 166,736 kB on disk,
+# to rewrite 3,169 parts.
 #: Split parts with a dropped key lose those rows unless a rebuild rewrote them since;
 #: an emptied one is deleted, the rest md5-digested (`20261028_analyze_board_parts`).
 SPLIT_ROWS = f"""
