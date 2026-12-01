@@ -310,6 +310,63 @@ def test_failure_evidence_columns_normalize_and_bound_to_max_message_chars() -> 
     )
 
 
+def _project_bounded_exception(raw: str, pattern: str, limit: int) -> str:
+    """Apply the compiled SQL whitespace pattern, then the same head/tail clip."""
+    if pattern == r"\s+":
+        space = set(" \t\n\r\v\f")
+    elif pattern.startswith("[") and pattern.endswith("]+"):
+        space = set(pattern[1:-2])
+    else:
+        raise AssertionError(f"unexpected regexp pattern {pattern!r}")
+    parts: list[str] = []
+    token: list[str] = []
+    for ch in raw:
+        if ch in space:
+            if token:
+                parts.append("".join(token))
+                token = []
+        else:
+            token.append(ch)
+    if token:
+        parts.append("".join(token))
+    norm = " ".join(parts)
+    if len(norm) > limit:
+        return norm[:limit] + " " + norm[-limit:]
+    return norm
+
+
+def test_bounded_exception_sql_collapses_python_split_whitespace_before_clip() -> None:
+    """A no-break-space run Python collapses still correlates after the SQL bound."""
+    import sqlalchemy as sa
+    from sqlalchemy.dialects import postgresql
+
+    from ge_core.harbor.attempt_outcome import MAX_MESSAGE_CHARS
+
+    pad = "\u00a0" * (MAX_MESSAGE_CHARS + 1)
+    raw = f"head{pad}MIDDLE{pad}tail"
+    detail = exception_detail("VerifierError", {"exception_message": raw})
+    assert "MIDDLE" in detail
+    compiled = sa.select(*runs.failure_evidence_columns()).compile(
+        dialect=postgresql.dialect()
+    )
+    pattern = compiled.params["regexp_replace_1"]
+    projected = _project_bounded_exception(raw, pattern, MAX_MESSAGE_CHARS)
+    other_trial, failed_trial = uuid4(), uuid4()
+    assert (
+        matching_failure_trial(
+            [
+                FailureTrialEvidence(other_trial, None, None, None),
+                FailureTrialEvidence(failed_trial, None, "VerifierError", projected),
+            ],
+            detail,
+        )
+        == failed_trial
+    )
+    split_ws = {chr(cp) for cp in range(0x10000) if chr(cp).isspace()}
+    assert pattern.startswith("[") and pattern.endswith("]+")
+    assert set(pattern[1:-2]) == split_ws
+
+
 async def test_trial_evidence_by_job_skips_failure_columns_for_non_failed_runs(
     monkeypatch,
 ) -> None:

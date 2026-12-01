@@ -84,6 +84,11 @@ from ge_api.services.evaluation_config import (
     public_evaluation_configuration_digest,
     public_reasoning_effort,
 )
+from ge_api.services.failure_evidence import (
+    FailureTrialEvidence,
+    failure_evidence_columns,
+    matching_failure_trial,
+)
 from ge_api.services.human_review_results import run_preferences
 from ge_api.services.retained_metrics import (
     combine_trial_summaries,
@@ -117,11 +122,6 @@ from ge_api.services.visibility import (
     visible_to,
 )
 from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY
-from ge_core.harbor.attempt_outcome import (
-    ATTEMPT_FAILURE_KEY,
-    MAX_MESSAGE_CHARS,
-    exception_detail,
-)
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.job_env import (
     refused_job_env_selector_names,
@@ -216,73 +216,6 @@ class RunRow:
     solved: bool | None = None
     human_preference: HumanPreferenceRead | None = None
     failure_trial_id: UUID | None = None
-
-
-# Review note: raw truncation before whitespace collapse breaks correlation on
-# whitespace-heavy messages and adds an unsubstantiated cap; /runs reads stored
-# rows and live hydration gates this expression to failed jobs only.
-def _bounded_exception_message_sql(
-    expr: sa.ColumnElement[str | None],
-) -> sa.ColumnElement[str | None]:
-    """Collapse whitespace, trim, and keep head/tail `MAX_MESSAGE_CHARS` slices in
-    SQL so `exception_detail` matches without pulling raw oversized payloads."""
-    normalized = sa.func.btrim(sa.func.regexp_replace(expr, r"\s+", " ", "g"))
-    return sa.case(
-        (
-            sa.func.char_length(normalized) > MAX_MESSAGE_CHARS,
-            sa.func.left(normalized, MAX_MESSAGE_CHARS)
-            + " "
-            + sa.func.right(normalized, MAX_MESSAGE_CHARS),
-        ),
-        else_=normalized,
-    )
-
-
-def failure_evidence_columns() -> tuple[Any, Any, Any]:
-    """SQL expressions for platform attempt text and bounded Harbor exception text."""
-    return (
-        Trial.harbor_payload[ATTEMPT_FAILURE_KEY]["message"].astext.label(
-            "attempt_failure_message"
-        ),
-        Trial.exception_type,
-        _bounded_exception_message_sql(
-            Trial.harbor_payload["exception_info"]["exception_message"].astext
-        ).label("exception_message"),
-    )
-
-
-class FailureTrialEvidence(NamedTuple):
-    """One trial's stored failure text for correlating a run's `last_error`."""
-
-    trial_id: UUID
-    attempt_message: str | None
-    exception_type: str | None
-    exception_message: str | None
-
-
-def matching_failure_trial(
-    rows: Sequence[FailureTrialEvidence], error: str | None
-) -> UUID | None:
-    """The trial whose stored failure names *error*, or the lone trial;
-    None when several trials match or disagree."""
-    if error is not None:
-        ids = [
-            row.trial_id
-            for row in rows
-            if row.attempt_message == error
-            or (
-                row.exception_type is not None
-                and exception_detail(
-                    row.exception_type, {"exception_message": row.exception_message}
-                )
-                == error
-            )
-        ]
-        if len(ids) == 1:
-            return ids[0]
-        if ids:
-            return None
-    return rows[0].trial_id if len(rows) == 1 else None
 
 
 @dataclass(frozen=True, slots=True)
