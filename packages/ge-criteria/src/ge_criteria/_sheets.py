@@ -50,7 +50,10 @@ class MissingArtifact(SheetError):
 
 
 class RefusedArtifact(MissingArtifact):
-    """The agent's file is a link, escapes the workspace or is not a file."""
+    """The agent's file is a link, escapes the workspace or is not a file.
+
+    It is a ``MissingArtifact``, so the criterion scores 0.0 instead of erroring.
+    """
 
 
 @dataclass(frozen=True)
@@ -151,12 +154,9 @@ def parse_range(ref: str) -> list[Cell]:
 
 
 def resolve_reference(workspace: Path, path: str) -> Path:
-    """Find *path* in *workspace*, accepting a glob; rubric references use it as is.
+    """Find *path* in *workspace*; a glob takes its lexicographically first match.
 
-    Agent output filenames are often only known by shape (``report_*.xlsx``),
-    which is the "artifact selection" the legacy suite handled with a
-    ``file_pattern`` field. A glob that matches several files resolves to the
-    lexicographically first, so grading stays deterministic.
+    Rubric references use it as is; agent output goes through ``resolve_artifact``.
     """
     candidate = workspace / path
     if candidate.exists():

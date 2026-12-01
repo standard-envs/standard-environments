@@ -1,8 +1,6 @@
 """An agent's output may not borrow the verifier's files (STA-82).
 
-Programmatic criteria find the agent artifact on disk. A link to
-``tests/reference``, a path out of the workspace, or a directory standing in for
-a file must score 0.0, while rubric reference paths keep resolving.
+A link, an escape or a directory scores 0.0; rubric reference paths still resolve.
 """
 
 from __future__ import annotations

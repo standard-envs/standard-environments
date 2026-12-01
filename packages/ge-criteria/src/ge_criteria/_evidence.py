@@ -30,6 +30,8 @@ def allowed_root(path: Path, workspace: Path) -> Path:
 def refusal(path: Path, root: Path) -> str | None:
     """Why *path* is not agent evidence under *root*, or ``None``."""
     try:
+        # Only the leaf is tested: a linked folder that stays in the root is harmless,
+        # and one that leaves it or reaches tests/reference fails below (STA-82 review).
         if path.is_symlink():
             return "symbolic links are not allowed"
         resolved = path.resolve(strict=False)
