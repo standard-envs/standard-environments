@@ -835,3 +835,12 @@ test("every link in the terms page body is a button, as the UI rule asks", () =>
 test("the body button-link rule lives once, in the shared stylesheet", () => {
   assert.match(readAssets(site.out, ".css"), /\.prose a\.button\{color:var\(--button-fg\);text-decoration:none\}/, "the shared stylesheet has no body button-link rule");
 });
+
+test("every internal link on the terms page points at a page that was built", () => {
+  const { document } = parseHTML(readBuilt(site.out, "terms/index.html"));
+  for (const link of document.querySelectorAll('a[href^="/"]')) {
+    const path = link.getAttribute("href").split(/[?#]/)[0];
+    const built = path.endsWith("/") ? `${path.slice(1)}index.html` : path.slice(1);
+    assert.ok(readBuilt(site.out, built), `${path} is linked from the terms page but was not built`);
+  }
+});
