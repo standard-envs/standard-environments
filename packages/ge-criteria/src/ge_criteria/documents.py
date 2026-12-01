@@ -24,7 +24,7 @@ from rewardkit import criterion
 
 from ._compare import compare
 from ._missing import missing_artifact_fails
-from ._sheets import resolve
+from ._sheets import resolve_artifact, resolve_reference
 
 
 class DocumentError(ValueError):
@@ -97,8 +97,11 @@ def _extract_pdf(target: Path) -> list[str]:
     return [(page.extract_text() or "") for page in PdfReader(str(target)).pages]
 
 
-def _text_of(workspace: Path, path: str, part: int | None) -> str:
-    parts = _extract_parts(resolve(workspace, path))
+def _text_of(
+    workspace: Path, path: str, part: int | None, resolver=resolve_artifact
+) -> str:
+    """Text of *path*, found by *resolver* (the agent's output by default)."""
+    parts = _extract_parts(resolver(workspace, path))
     if part is None:
         return "\n".join(parts)
     if not 0 <= part < len(parts):
@@ -160,7 +163,7 @@ def document_part_count(
         op: ``equals_number``, ``greater_than``, or ``less_than``. The bound
             for the inequalities is taken from *expected*.
     """
-    count = len(_extract_parts(resolve(workspace, path)))
+    count = len(_extract_parts(resolve_artifact(workspace, path)))
     return compare(
         count,
         op,
@@ -195,7 +198,7 @@ def docx_table_cell_matches(
     """
     from docx import Document
 
-    target = resolve(workspace, path)
+    target = resolve_artifact(workspace, path)
     document = Document(str(target))
 
     if not 0 <= table < len(document.tables):
@@ -247,7 +250,7 @@ def document_text_similarity(
     from difflib import SequenceMatcher
 
     actual = _text_of(workspace, path, None)
-    expected = _text_of(workspace, expected_path, None)
+    expected = _text_of(workspace, expected_path, None, resolve_reference)
 
     ratio = SequenceMatcher(None, actual.split(), expected.split()).ratio()
     return ratio if ratio >= threshold else 0.0

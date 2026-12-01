@@ -46,6 +46,7 @@ from rewardkit.runner import (
     _RewardNode,
 )
 
+from ge_criteria import _evidence
 from ge_criteria._scrub import load_redaction_values, scrub_value
 
 MAX_JUDGE_ATTEMPTS = 3
@@ -233,28 +234,10 @@ def _unreadable_evidence(path: Path, reason: str) -> EvidenceProbe:
     )
 
 
-def _is_reference_path(path: Path) -> bool:
-    """Whether a resolved path is inside the verifier's benchmark reference."""
-    parts = path.parts
-    return any(
-        parts[index : index + 2] == ("tests", "reference")
-        for index in range(len(parts) - 1)
-    )
-
-
 def _validate_evidence_path(path: Path, allowed_root: Path) -> EvidenceProbe | None:
     """Refuse links, root escapes, and verifier-owned benchmark context."""
-    try:
-        if path.is_symlink():
-            return _unreadable_evidence(path, "symbolic links are not allowed")
-        resolved = path.resolve(strict=False)
-    except OSError as exc:
-        return _unreadable_evidence(path, type(exc).__name__)
-    if not resolved.is_relative_to(allowed_root):
-        return _unreadable_evidence(path, "path escapes its allowed artifact root")
-    if _is_reference_path(resolved):
-        return _unreadable_evidence(path, "benchmark reference paths are not evidence")
-    return None
+    reason = _evidence.refusal(path, allowed_root)
+    return None if reason is None else _unreadable_evidence(path, reason)
 
 
 def _probe_file(path: Path, allowed_root: Path) -> EvidenceProbe:
@@ -340,15 +323,8 @@ def _probe_evidence(reward: Reward) -> EvidenceProbe:
         if reward.workspace is not None
         else Path.cwd().absolute()
     )
-    resolved_workspace = workspace.resolve(strict=False)
     for path in paths:
-        lexical = path.absolute()
-        allowed_root = (
-            resolved_workspace
-            if lexical.is_relative_to(workspace)
-            else lexical.parent.resolve(strict=False)
-        )
-        probe = _probe_path(path, allowed_root)
+        probe = _probe_path(path, _evidence.allowed_root(path, workspace))
         if probe.state is EvidenceState.UNREADABLE:
             return probe
         present = present or probe.state is EvidenceState.PRESENT

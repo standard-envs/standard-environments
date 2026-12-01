@@ -1,0 +1,55 @@
+"""Path rules that keep an agent's output from borrowing the verifier's files.
+
+Judge evidence and programmatic criteria share them, so a rule changes once.
+"""
+
+from __future__ import annotations
+
+import stat
+from pathlib import Path
+
+
+def is_reference_path(path: Path) -> bool:
+    """Whether a resolved path is inside the verifier's benchmark reference."""
+    parts = path.parts
+    return any(
+        parts[index : index + 2] == ("tests", "reference")
+        for index in range(len(parts) - 1)
+    )
+
+
+def allowed_root(path: Path, workspace: Path) -> Path:
+    """The folder *path* must stay inside: the workspace, else the path's own folder."""
+    workspace = workspace.absolute()
+    lexical = path.absolute()
+    if lexical.is_relative_to(workspace):
+        return workspace.resolve(strict=False)
+    return lexical.parent.resolve(strict=False)
+
+
+def refusal(path: Path, root: Path) -> str | None:
+    """Why *path* is not agent evidence under *root*, or ``None``."""
+    try:
+        if path.is_symlink():
+            return "symbolic links are not allowed"
+        resolved = path.resolve(strict=False)
+    except OSError as exc:
+        return type(exc).__name__
+    if not resolved.is_relative_to(root):
+        return "path escapes its allowed artifact root"
+    if is_reference_path(resolved):
+        return "benchmark reference paths are not evidence"
+    return None
+
+
+def artifact_refusal(path: Path, workspace: Path) -> str | None:
+    """Why *path* is not a usable agent artifact in *workspace*, or ``None``."""
+    reason = refusal(path, allowed_root(path, workspace))
+    if reason is not None:
+        return reason
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            return "path is not a regular file"
+    except OSError as exc:
+        return type(exc).__name__
+    return None

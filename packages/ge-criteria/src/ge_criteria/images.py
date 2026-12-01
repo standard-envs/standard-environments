@@ -21,17 +21,18 @@ from pathlib import Path
 from rewardkit import criterion
 
 from ._missing import missing_artifact_fails
-from ._sheets import resolve
+from ._sheets import resolve_artifact, resolve_reference
 
 
 class ImageError(ValueError):
     """Raised when an image or page cannot be read."""
 
 
-def _open(workspace: Path, path: str):
+def _open(workspace: Path, path: str, resolver=resolve_artifact):
+    """Open *path* as RGB, found by *resolver* (the agent's output by default)."""
     from PIL import Image
 
-    return Image.open(resolve(workspace, path)).convert("RGB")
+    return Image.open(resolver(workspace, path)).convert("RGB")
 
 
 def _similarity(first, second) -> float:
@@ -96,7 +97,7 @@ def image_region_similarity(
     Returns the similarity ratio directly, as partial credit.
     """
     actual = _open(workspace, path)
-    expected = _open(workspace, expected_path)
+    expected = _open(workspace, expected_path, resolve_reference)
 
     if box is not None:
         region = tuple(box)
@@ -132,14 +133,16 @@ def pdf_page_similarity(
     """
     from pdf2image import convert_from_path
 
-    target = resolve(workspace, path)
+    target = resolve_artifact(workspace, path)
     pages = convert_from_path(
         str(target), dpi=dpi, first_page=page + 1, last_page=page + 1
     )
     if not pages:
         raise ImageError(f"{path} has no page at index {page}")
 
-    return _similarity(pages[0].convert("RGB"), _open(workspace, expected_path))
+    return _similarity(
+        pages[0].convert("RGB"), _open(workspace, expected_path, resolve_reference)
+    )
 
 
 __all__ = [

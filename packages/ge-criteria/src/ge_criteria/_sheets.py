@@ -23,6 +23,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from ._evidence import artifact_refusal
+
 EXCEL_SUFFIXES = frozenset({".xlsx", ".xlsm", ".xls"})
 SUPPORTED_SUFFIXES = frozenset({".csv", ".tsv", *EXCEL_SUFFIXES})
 
@@ -40,6 +42,13 @@ class MissingArtifact(SheetError):
     the agent simply did not produce the file. See
     :func:`ge_criteria._missing.missing_artifact_fails` for why that
     distinction is load-bearing.
+    """
+
+
+class RefusedArtifact(MissingArtifact):
+    """Raised when the agent's file is a link, escapes the workspace, or is not a file.
+
+    It scores like a missing file: the agent did not produce a usable artifact.
     """
 
 
@@ -140,8 +149,8 @@ def parse_range(ref: str) -> list[Cell]:
     ]
 
 
-def resolve(workspace: Path, path: str) -> Path:
-    """Resolve *path* inside *workspace*, accepting a glob for the last segment.
+def resolve_reference(workspace: Path, path: str) -> Path:
+    """Resolve a rubric's own reference or schema *path*, accepting a glob.
 
     Agent output filenames are often only known by shape (``report_*.xlsx``),
     which is the "artifact selection" the legacy suite handled with a
@@ -158,6 +167,15 @@ def resolve(workspace: Path, path: str) -> Path:
     return matches[0]
 
 
+def resolve_artifact(workspace: Path, path: str) -> Path:
+    """Resolve the agent's output *path*, refusing links, escapes and non-files."""
+    target = resolve_reference(workspace, path)
+    reason = artifact_refusal(target, workspace)
+    if reason is not None:
+        raise RefusedArtifact(f"agent artifact {path!r} refused: {reason}")
+    return target
+
+
 def load_grid(workspace: Path, path: str, sheet: str | None = None) -> Grid:
     """Load a CSV/TSV/Excel file as a :class:`Grid` of computed values.
 
@@ -165,7 +183,7 @@ def load_grid(workspace: Path, path: str, sheet: str | None = None) -> Grid:
     cached result. Checking the formula text itself is what
     :func:`load_workbook` and the formatting criteria are for.
     """
-    target = resolve(workspace, path)
+    target = resolve_artifact(workspace, path)
     suffix = target.suffix.lower()
 
     if suffix not in SUPPORTED_SUFFIXES:
@@ -231,7 +249,7 @@ def load_workbook_styled(workspace: Path, path: str, sheet: str | None = None):
     """
     from openpyxl import load_workbook
 
-    target = resolve(workspace, path)
+    target = resolve_artifact(workspace, path)
     if target.suffix.lower() not in EXCEL_SUFFIXES:
         raise SheetError(
             f"formatting checks require an Excel file, got {target.suffix!r}"
