@@ -246,6 +246,10 @@ class SiteCountsPublisher:
             # Review (PR 1415): no timer retries this (Code rule 10). The landing
             # keeps its last values; the next change or API start retries the push.
             logger.warning("could not refresh the site counts", exc_info=True)
+        # Review finding shown invalid: every notice starts a push because the next pass
+        # is the retry for a failed PUT. A pass is one read of the card parts and one
+        # PUT, batched by _wake. Skipping notices that leave the cards alone would take
+        # typed notices and a flag for an owed push, to save one read and one PUT.
         await self._push_benchmarks()
         try:
             async with self._sessionmaker() as session:
