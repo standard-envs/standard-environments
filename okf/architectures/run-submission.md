@@ -2787,10 +2787,12 @@ shares: a failed source on a retired lane is recorded `replacement_refused` with
 message, because its replacement would copy the lane and wait on a queue nobody serves.
 `round_completion._source_job` reads only sources on a live lane (`config.LIVE_LANES`) when it
 picks the launch to replay, and only a job the caller may see (`visibility.job_evidence_allowed`:
-not another user's owner-only run, including an owner-only skill overlay). When none of
-those can be replayed it says no run is one the caller may replay, whether or not a job
-they cannot see also exists. A retired lane is named only from a retired job the caller
-may see, and the message does not say that lane was the only run.
+not another user's owner-only run, including an owner-only skill overlay) and only a trial
+the caller may see (`visibility.trial_evidence_allowed`: a trial stays owner-only when its
+source agent run is private even if this job is not). When none of those can be replayed it
+says no run is one the caller may replay, whether or not a job they cannot see also exists.
+A retired lane is named only from a retired job and a trial the caller may see, and the
+message does not say that lane was the only run.
 
 ## Studio settings before submission (2026-10-07)
 

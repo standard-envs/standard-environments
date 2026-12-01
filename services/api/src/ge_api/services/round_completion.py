@@ -120,7 +120,7 @@ from ge_api.services.skill_overlays import own_overlay_like
 from ge_api.services.stored_leaderboard import stored_leaderboard_page
 from ge_api.services.task_access import public_benchmark, visible_to
 from ge_api.services.trial_policy import complete_grade
-from ge_api.services.visibility import job_evidence_allowed
+from ge_api.services.visibility import job_evidence_allowed, trial_evidence_allowed
 from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY
 from ge_core.config import LIVE_LANES
 from ge_core.harbor.continuation import (
@@ -1420,6 +1420,7 @@ async def _source_job(
                 *produced,
                 JobSubmission.environment.in_(LIVE_LANES),
                 job_evidence_allowed(principal),
+                trial_evidence_allowed(principal),
             )
             .options(
                 selectinload(JobSubmission.env),
@@ -1464,7 +1465,11 @@ async def _source_job(
         document, digest = (
             await session.execute(
                 sa.select(Trial.evaluation_config, Trial.evaluation_config_digest)
-                .where(Trial.job_id == job.job_id, *produced[:1])
+                .where(
+                    Trial.job_id == job.job_id,
+                    *produced[:1],
+                    trial_evidence_allowed(principal),
+                )
                 .order_by(Trial.finished_at.desc().nulls_last())
                 .limit(1)
             )
@@ -1503,6 +1508,7 @@ async def _source_job(
                     *produced,
                     JobSubmission.environment.not_in(LIVE_LANES),
                     job_evidence_allowed(principal),
+                    trial_evidence_allowed(principal),
                 )
                 .distinct()
             )

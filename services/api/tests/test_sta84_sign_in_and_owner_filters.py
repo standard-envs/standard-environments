@@ -126,6 +126,8 @@ class _Job:
     environment: str
     submitted_by: str
     harbor_job_config: dict[str, Any]
+    trial_owner_only: bool = False
+    trial_submitted_by: str = ""
 
 
 def _private(job: _Job) -> bool:
@@ -146,9 +148,16 @@ def _kept(job: _Job, sql: str) -> bool:
         on_lane = True
     if not on_lane:
         return False
-    if _private(job) and ("owner_only" in sql or "skill_overlay" in sql):
-        return job.submitted_by == _CALLER.user_id
-    return True
+    # The caller id has to be the one compiled into the predicate, not a stand-in.
+    if job.trial_owner_only and "trials.owner_only" in sql:
+        owner = job.trial_submitted_by or job.submitted_by
+        if owner != _CALLER.user_id or _CALLER.user_id not in sql:
+            return False
+    return not (
+        _private(job)
+        and "harbor_job_config" in sql
+        and (job.submitted_by != _CALLER.user_id or _CALLER.user_id not in sql)
+    )
 
 
 def _session_for_jobs(rows: list[_Job]) -> AsyncSession:
@@ -186,6 +195,70 @@ async def test_source_job_replays_the_job_the_caller_may_see(monkeypatch) -> Non
                 "docker",
                 "other",
                 {"skill_overlay": {"owner_only": True}},
+            ),
+            _Job("visible", "docker", "other", {}),
+        ]
+    )
+
+    job, _document, _digest = await _source_job(session, _CALLER, _DIGESTS)
+
+    assert job.job_id == "visible"
+
+
+async def test_source_job_replays_the_callers_own_private_run(monkeypatch) -> None:
+    """The caller still replays their own owner-only run."""
+    monkeypatch.setattr(
+        "ge_api.services.round_completion.execution_snapshot",
+        lambda _job: None,
+    )
+    session = _session_for_jobs(
+        [_Job("mine", "docker", _CALLER.user_id, {"owner_only": True})]
+    )
+
+    job, _document, _digest = await _source_job(session, _CALLER, _DIGESTS)
+
+    assert job.job_id == "mine"
+
+
+async def test_source_job_replays_the_callers_own_hidden_trial(monkeypatch) -> None:
+    """A trial marked owner-only still replays when it belongs to the caller."""
+    monkeypatch.setattr(
+        "ge_api.services.round_completion.execution_snapshot",
+        lambda _job: None,
+    )
+    session = _session_for_jobs(
+        [
+            _Job(
+                "my-trial",
+                "docker",
+                "other",
+                {},
+                trial_owner_only=True,
+                trial_submitted_by=_CALLER.user_id,
+            )
+        ]
+    )
+
+    job, _document, _digest = await _source_job(session, _CALLER, _DIGESTS)
+
+    assert job.job_id == "my-trial"
+
+
+async def test_source_job_skips_a_public_job_whose_trial_is_hidden(monkeypatch) -> None:
+    """Someone else's owner-only trial does not make its public job the replay."""
+    monkeypatch.setattr(
+        "ge_api.services.round_completion.execution_snapshot",
+        lambda _job: None,
+    )
+    session = _session_for_jobs(
+        [
+            _Job(
+                "hidden-trial",
+                "docker",
+                "other",
+                {},
+                trial_owner_only=True,
+                trial_submitted_by="other",
             ),
             _Job("visible", "docker", "other", {}),
         ]
@@ -242,6 +315,27 @@ async def test_source_job_does_not_name_a_hidden_retired_lane() -> None:
         await _source_job(session, _CALLER, _DIGESTS)
 
     assert "awsbatch" not in str(caught.value)
+
+
+async def test_source_job_does_not_name_a_hidden_trials_retired_lane() -> None:
+    """A retired lane comes from a trial the caller may see, not a hidden one."""
+    session = _session_for_jobs(
+        [
+            _Job(
+                "secret",
+                "ec2",
+                "other",
+                {},
+                trial_owner_only=True,
+                trial_submitted_by="other",
+            )
+        ]
+    )
+
+    with pytest.raises(RoundCompletionRefused, match=_REPLAY) as caught:
+        await _source_job(session, _CALLER, _DIGESTS)
+
+    assert "ec2" not in str(caught.value)
 
 
 def _async_return(value: object):

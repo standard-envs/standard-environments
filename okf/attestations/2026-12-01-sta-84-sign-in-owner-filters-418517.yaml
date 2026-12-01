@@ -96,3 +96,10 @@
   status: pass
   method: "Read the _source_job paragraph against the refusal at the end of _source_job. The rest of the note was not re-read."
   details: "When no visible live source can be replayed, the refusal says no run is one the caller may replay. A retired lane is named only from a job they may see, and the message does not say that lane was the only run."
+- note: "okf/architectures/run-submission.md"
+  by: "grok/sta-84-sign-in-owner-filters"
+  at: "2026-12-01T06:53:12.803989Z"
+  kind: reread
+  status: pass
+  method: "Read the _source_job paragraph against the source, document, and retired lookups in _source_job, and against trial_evidence_allowed. The rest of the note was not re-read."
+  details: "A replay also skips a trial the caller may not see. A trial stays owner-only when its source agent run is private even if this job is not. A retired lane is named only from a trial the caller may see."
