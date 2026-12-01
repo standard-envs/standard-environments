@@ -755,8 +755,8 @@ export function catalogUnavailableText(
 /** Build the disabled option reason for an unrouted catalog harness. */
 function catalogEntryReason(item: AgentCatalogEntry): string {
   if (item.blockers.length > 0) return item.blockers.join("; ");
-  if (item.status === "validated") {
-    return "Catalog status: validated; not in the runnable roster.";
+  if (item.status === "validated" || item.origin === "harbor_native") {
+    return `Catalog status: ${item.status}; not in the runnable roster.`;
   }
   return `Catalog status: ${item.status}; no Harbor runtime integration yet.`;
 }
