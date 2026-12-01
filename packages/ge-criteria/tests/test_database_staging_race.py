@@ -33,7 +33,7 @@ def test_database_staging_raises_on_concurrent_mutation(
     real_stat_key = database.OpenedArtifact.stat_key
 
     def one_transient_shift(self: Any) -> tuple[int, int, int, int, int]:
-        """Alter db_before stat_key once so mismatch raises DatabaseError immediately."""
+        """Alter db_before stat_key once to force immediate DatabaseError."""
         nonlocal calls
         calls += 1
         key = real_stat_key(self)
