@@ -137,6 +137,7 @@ async def test_retry_during_final_failure_lease_keeps_failure_visible(
     request = await session.scalar(
         sa.select(DisplayProjectionJob).where(DisplayProjectionJob.trial_id == trial_id)
     )
+    before_generation = request.generation
     request.attempts = display_preparation.MAX_ATTEMPTS
     request.lease_id = uuid4()
     request.available_at = datetime.now(UTC) + timedelta(seconds=300)
@@ -168,7 +169,7 @@ async def test_retry_during_final_failure_lease_keeps_failure_visible(
     assert response.json()["state"] == "pending"
     await session.refresh(request)
     assert request.attempts == 0 and request.error is None
-    assert request.generation == 2
+    assert request.generation == before_generation + 1
 
 
 async def test_missing_scope_stays_pending_until_preparation_finishes(

@@ -78,8 +78,7 @@ BEGIN
     WHERE j.job_id=NEW.job_id
      AND j.purged_at IS NULL
      AND (NEW.finished_at IS NOT NULL
-      OR j.status IN ('failed', 'cancelled')
-      OR (TG_OP = 'UPDATE' AND j.status = 'succeeded'))
+      OR j.status IN ('succeeded', 'failed', 'cancelled'))
   ) THEN
    INSERT INTO display_projection_jobs(trial_id) VALUES (NEW.trial_id)
    ON CONFLICT (trial_id) WHERE trial_id IS NOT NULL DO UPDATE SET

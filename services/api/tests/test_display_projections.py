@@ -287,8 +287,10 @@ async def test_database_enqueue_is_idempotent_and_tracks_terminal_source(
     session, users, tmp_path
 ):
     """Terminal ingestion enqueues durable work without duplicate requests."""
+    from ge_core.ports.runner import RunStatus
+
     task = await _task(session, name="queue-trial", visibility=TaskVisibility.PRIVATE)
-    trial = await _run(session, tmp_path, task=task)
+    trial = await _run(session, tmp_path, task=task, status=RunStatus.RUNNING)
     assert (
         await session.scalar(
             sa.select(DisplayProjectionJob).where(
@@ -398,6 +400,13 @@ async def test_source_change_during_preparation_keeps_new_generation_queued(
     trial = await _run(session, tmp_path, task=task)
     trial.finished_at = datetime.now(UTC)
     await session.flush()
+    before_request = await session.scalar(
+        sa.select(DisplayProjectionJob).where(
+            DisplayProjectionJob.trial_id == trial.trial_id
+        )
+    )
+    assert before_request is not None
+    before_generation = before_request.generation
 
     @asynccontextmanager
     async def factory():
@@ -416,7 +425,7 @@ async def test_source_change_during_preparation_keeps_new_generation_queued(
             DisplayProjectionJob.trial_id == trial.trial_id
         )
     )
-    assert request is not None and request.generation == 2
+    assert request is not None and request.generation == before_generation + 1
     assert request.attempts == 0 and request.lease_id is None
 
 
@@ -518,6 +527,11 @@ async def test_scrub_context_change_keeps_inflight_revision(
     trial.finished_at = datetime.now(UTC)
     trial_id, job_id = trial.trial_id, trial.job_id
     await session.flush()
+    before_request = await session.scalar(
+        sa.select(DisplayProjectionJob).where(DisplayProjectionJob.trial_id == trial_id)
+    )
+    assert before_request is not None
+    before_generation = before_request.generation
     monkeypatch.setattr(session, "close", AsyncMock())
 
     async def changed_scrubber(*args, **kwargs):
@@ -542,7 +556,7 @@ async def test_scrub_context_change_keeps_inflight_revision(
     request = await session.scalar(
         sa.select(DisplayProjectionJob).where(DisplayProjectionJob.trial_id == trial_id)
     )
-    assert request is not None and request.generation == 1
+    assert request is not None and request.generation == before_generation
 
 
 async def test_explicit_retry_restarts_exhausted_request_but_get_does_not(

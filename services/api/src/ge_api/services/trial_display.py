@@ -253,6 +253,8 @@ def current_display(
 
 def preserved_ready_display(row: TrialDisplayProjection | None) -> bool:
     """Whether *row* is a ready saved transcript on current projector/scrub rules."""
+    # Review note (STA-115 Ruling 4): intentionally omits source_revision so a saved
+    # ready transcript restored after an absent replacement stays readable in Zero+REST.
     return bool(
         row
         and row.state == "ready"
