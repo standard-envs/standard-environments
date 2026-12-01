@@ -10,7 +10,10 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql import operators
+from sqlalchemy.sql.selectable import Exists, ScalarSelect, Select
 
+from ge_api.db.tables import JobSubmission, Trial
 from ge_api.services.identity import can_sign_in
 from ge_api.services.orgs import OrgRefused, add_member
 from ge_api.services.round_completion import RoundCompletionRefused, _source_job
@@ -46,12 +49,69 @@ class _Account:
     can_sign_in: bool
 
 
+def _subquery(clause: object) -> bool:
+    """Whether *clause* is a nested query with its own boolean polarity."""
+    return isinstance(clause, (Select, Exists, ScalarSelect))
+
+
+def _starts_subquery(clause: object) -> bool:
+    """Whether *clause* is, or immediately wraps, an EXISTS or SELECT."""
+    if _subquery(clause):
+        return True
+    return type(clause).__name__ == "Grouping" and any(
+        _subquery(child) for child in clause.get_children()
+    )
+
+
+def _negation(clause: object) -> bool:
+    """Whether *clause* is NOT of a boolean, rather than NOT of a subquery."""
+    if getattr(clause, "operator", None) is not operators.inv:
+        return False
+    children = list(clause.get_children())
+    return len(children) == 1 and not _starts_subquery(children[0])
+
+
+def _collect(
+    clause: object,
+    expected: sa.ClauseElement[Any],
+    negated: bool,
+    found: list[bool],
+) -> None:
+    """Record each *expected* match and whether a NOT wraps that match.
+
+    NOT EXISTS starts a new query, so its NOT does not flip the inner predicate.
+    """
+    if not isinstance(clause, sa.ClauseElement):
+        return
+    if clause.compare(expected):
+        found.append(negated)
+        return
+    if _subquery(clause):
+        negated = False
+    elif _negation(clause):
+        negated = not negated
+    for child in clause.get_children():
+        _collect(child, expected, negated, found)
+
+
+def _sense(clause: object, expected: sa.ClauseElement[Any]) -> int:
+    """1 when *expected* is required, -1 when negated, and 0 when absent."""
+    found: list[bool] = []
+    _collect(clause, expected, False, found)
+    if any(not negated for negated in found):
+        return 1
+    return -1 if found else 0
+
+
 def _matching_accounts(statement: sa.Select[Any], rows: list[_Account]) -> list[str]:
     """The account ids *statement* would return from *rows*."""
     sql = _sql(statement, where=True)
     found = [row for row in rows if row.email.lower() in sql.lower()]
-    if _sql(can_sign_in()) in sql:
+    sense = _sense(statement.whereclause, can_sign_in())
+    if sense > 0:
         found = [row for row in found if row.can_sign_in]
+    elif sense < 0:
+        found = [row for row in found if not row.can_sign_in]
     return [row.user_id for row in found]
 
 
@@ -147,12 +207,40 @@ def _overlay_owner_only(job: _Job) -> bool:
     return isinstance(overlay, dict) and overlay.get("owner_only") is True
 
 
-def _privacy_hides(job: _Job, sql: str) -> bool:
-    """Whether the compiled owner-only clauses, not a shared column name, hide *job*."""
-    if job.submitted_by == _CALLER.user_id and _CALLER.user_id in sql:
+def _run_arm() -> sa.ColumnElement[bool]:
+    """The job-config owner-only arm a positive filter has to include."""
+    return sa.func.coalesce(
+        JobSubmission.harbor_job_config["owner_only"].as_boolean(), False
+    )
+
+
+def _overlay_arm() -> sa.ColumnElement[bool]:
+    """The skill-overlay owner-only arm a positive filter has to include."""
+    return sa.func.coalesce(
+        JobSubmission.harbor_job_config["skill_overlay"]["owner_only"].as_boolean(),
+        False,
+    )
+
+
+def _caller_arm() -> sa.ColumnElement[bool]:
+    """The submitter exception the positive job filter binds to the caller."""
+    return sa.func.coalesce(JobSubmission.submitted_by == _CALLER.user_id, False)
+
+
+def _trial_arm() -> sa.ColumnElement[bool]:
+    """The trial visibility arm a positive filter has to include."""
+    return sa.or_(
+        Trial.owner_only.is_(False),
+        Trial.submitted_by == _CALLER.user_id,
+    )
+
+
+def _privacy_hides(job: _Job, clause: sa.ClauseElement[Any]) -> bool:
+    """Whether the positive owner-only arms, not a negated copy, hide *job*."""
+    if job.submitted_by == _CALLER.user_id and _sense(clause, _caller_arm()) > 0:
         return False
-    run = "harbor_job_config ->> 'owner_only'" in sql
-    overlay = "harbor_job_config['skill_overlay']" in sql
+    run = _sense(clause, _run_arm()) > 0
+    overlay = _sense(clause, _overlay_arm()) > 0
     return (job.harbor_job_config.get("owner_only") is True and run) or (
         _overlay_owner_only(job) and overlay
     )
@@ -171,25 +259,32 @@ def _trials(job: _Job) -> tuple[_Trial, ...]:
     )
 
 
-def _trial_kept(trial: _Trial, sql: str) -> bool:
-    """Whether this compiled trial predicate would return *trial*."""
-    if not trial.owner_only or "trials.owner_only" not in sql:
+def _trial_kept(trial: _Trial, clause: sa.ClauseElement[Any]) -> bool:
+    """Whether this trial predicate, including a NOT around it, would return *trial*."""
+    sense = _sense(clause, _trial_arm())
+    if sense == 0:
         return True
-    # The caller id has to be the one compiled into the predicate, not a stand-in.
-    return trial.submitted_by == _CALLER.user_id and _CALLER.user_id in sql
+    allowed = not trial.owner_only or trial.submitted_by == _CALLER.user_id
+    return allowed if sense > 0 else not allowed
 
 
-def _kept(job: _Job, sql: str) -> bool:
-    """Whether this compiled lookup would return *job*."""
+def _where(statement: sa.Select[Any]) -> sa.ClauseElement[Any]:
+    """The statement's WHERE clause, or the statement when it has none."""
+    target = getattr(statement, "whereclause", None)
+    return statement if target is None else target
+
+
+def _kept(job: _Job, clause: sa.ClauseElement[Any], sql: str) -> bool:
+    """Whether this lookup's lane and privacy structure would return *job*."""
     if "NOT IN" in sql:
         on_lane = job.environment not in LIVE_LANES
     elif "environment IN" in sql:
         on_lane = job.environment in LIVE_LANES
     else:
         on_lane = True
-    if not on_lane or not any(_trial_kept(trial, sql) for trial in _trials(job)):
+    if not on_lane or not any(_trial_kept(trial, clause) for trial in _trials(job)):
         return False
-    return not _privacy_hides(job, sql)
+    return not _privacy_hides(job, clause)
 
 
 def _job_named(sql: str, rows: list[_Job]) -> _Job:
@@ -211,22 +306,26 @@ def _session_for_jobs(rows: list[_Job]) -> AsyncSession:
 
     async def execute(statement: sa.Select[Any]) -> SimpleNamespace:
         """Return kept source jobs, or the newest trial document that SQL keeps."""
+        clause = _where(statement)
         if "GROUP BY" not in _sql(statement):
-            where = _sql(statement, where=True)
-            job = _job_named(where, rows)
+            job = _job_named(_sql(statement, where=True), rows)
             newest = max(
-                (trial for trial in _trials(job) if _trial_kept(trial, where)),
+                (trial for trial in _trials(job) if _trial_kept(trial, clause)),
                 key=lambda trial: trial.finished,
             )
             picked = (dict(newest.document), "digest-1")
             return SimpleNamespace(one=lambda: picked)
-        kept = [job for job in rows if _kept(job, _sql(statement, where=True))]
+        sql = _sql(statement, where=True)
+        kept = [job for job in rows if _kept(job, clause, sql)]
         return SimpleNamespace(all=lambda: [(job, 0, True) for job in kept])
 
     async def scalars(statement: sa.Select[Any]) -> list[str]:
         """Return the environments of the jobs this follow-up lookup keeps."""
-        sql = _sql(statement, where=True)
-        return [job.environment for job in rows if _kept(job, sql)]
+        return [
+            job.environment
+            for job in rows
+            if _kept(job, _where(statement), _sql(statement, where=True))
+        ]
 
     return cast(AsyncSession, SimpleNamespace(execute=execute, scalars=scalars))
 
