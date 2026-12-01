@@ -112,7 +112,11 @@ def assemble(parts: Iterable[tuple[str, Any]]) -> dict[str, Any]:
             document.update(content)
         elif section in SPLIT:
             split_rows.setdefault(section, []).append((name, content))
-        else:
+        elif section != "stats":
+            # A pre-STA-110 `["stats", "task_corr"]` part stays until the board's next
+            # store or the STA-110 follow-up migration; it never overwrites `stats`.
+            # Review finding (local review, no migration deletes it) does not hold: the
+            # stacked follow-up PR carries that delete and merges once this one deploys.
             document[section] = content
     for section, named in split_rows.items():
         document[section] = [row for _, rows in sorted(named) for row in rows]

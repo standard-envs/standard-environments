@@ -47,6 +47,14 @@ it("assembles the parts the API splits a board into back into that board", () =>
   expect(sorted(assembleBoard(parts))).toEqual(sorted(stored));
 });
 
+it("leaves a task correlation matrix stored before STA-110 out of the board, until its rebuild deletes it", () => {
+  const board = assembleBoard([
+    { part: '["board"]', content: { stats: { tiers: {} } } },
+    { part: '["stats", "task_corr"]', content: { tasks: ["t1", "t2"], r: [1, 0.5, 0.5, null] } },
+  ]);
+  expect(board).toEqual({ stats: { tiers: {} } });
+});
+
 it("keeps a split section with no rows as an empty list", () => {
   expect(assembleBoard([{ part: '["board"]', content: { cells: [], task_field: [] } }])).toEqual({ cells: [], task_field: [] });
 });
