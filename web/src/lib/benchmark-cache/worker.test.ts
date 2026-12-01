@@ -193,6 +193,7 @@ class TestDatabase {
           get: (key: string) => request(store.get(key)),
           getAll: () => request([...store.values()]),
           put: (value: { key: string }) => store.set(value.key, structuredClone(value)),
+          /** Track deletes and leave the store unchanged when simulating an aborted transaction. */
           delete: (key: string) => {
             deleted = true;
             if (!this.failDeleteTx) store.delete(key);

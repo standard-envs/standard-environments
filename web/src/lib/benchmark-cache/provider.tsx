@@ -268,6 +268,9 @@ export function BenchmarkCacheProvider({ children, shell = false }: { children: 
             const targets = [query.queryHash];
             const paired = pairedSnapshotHash(query.queryKey);
             if (paired && paired !== query.queryHash) targets.push(paired);
+            // Review finding (failed delete survives reload) shown invalid: calling `disableCache`
+            // matches `invalidate`/`purge` (`provider.tsx:156,222`); IndexedDB is the only store, so
+            // no second persistence layer exists when an IndexedDB write aborts, and `clear()` is avoided.
             for (const target of targets) {
               void cache.delete(target, cache.epoch).catch(disableCache);
             }
