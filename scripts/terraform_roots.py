@@ -229,6 +229,8 @@ class _Frame:
     # Open `${...}` expansions, whose `;` ends no command, and those in `"..."`.
     braces: int = 0
     quoted: int = 0
+    # The `quoted` count at each `"` opened inside one, as in `"${x:+"$(cmd)"}"`.
+    nested: list[int] = field(default_factory=list)
     # A substitution in a `${x:+...}` operand, which may never expand: its commands
     # are text of the enclosing one.
     optional: bool = False
@@ -270,7 +272,7 @@ class _Scope:
     pipefail: bool
     known: frozenset[str]
     own: dict[str, frozenset[str]]
-    calls: dict[str, frozenset[str]]
+    calls: dict[str, tuple[tuple[str, ...], ...]]
     defining: str | None
     # Its `(` in the current command's text, None once a command in it ended.
     start: int | None
@@ -300,7 +302,13 @@ def _word_end(code: str, i: int, opened: list[list[int]] | None = None) -> int:
                 closers.pop()
                 spans.pop()
             continue
-        if top and ch == top[-1]:
+        # In a `case`, a pattern's `)` closes nothing until `esac` ends it.
+        if top == "case" and _case_word(code, i) == "esac":
+            closers.pop()
+            spans.pop()
+            i += len("esac")
+            continue
+        if top and top != "case" and ch == top[-1]:
             closers.pop()
             if span := spans.pop():
                 span[1] = i
@@ -328,7 +336,9 @@ def _word_end(code: str, i: int, opened: list[list[int]] | None = None) -> int:
         # A `'` opens a quote except where a `"` holds it, as in `"${x:-'}"`.
         elif ch in '"`' or (ch == "'" and _unquoted(closers)):
             closer, start = ch, i + 1 if ch == "`" else None
-        elif top == ")" and ch == "(":
+        elif top in (")", "case") and _case_word(code, i) == "case":
+            closer, i = "case", i + len("case") - 1
+        elif top in (")", "case") and ch == "(":
             closer = ")"
         elif not top and (ch.isspace() or ch in ";&|()<>"):
             return i
@@ -342,6 +352,12 @@ def _word_end(code: str, i: int, opened: list[list[int]] | None = None) -> int:
         opened += [span] if span else []
         i += 1
     return i
+
+
+def _case_word(code: str, i: int) -> str:
+    """The `case` or `esac` at *i* where a command starts in a substitution, else ""."""
+    word = CASE_WORD.match(code, i)
+    return word[1] if word and _starts_command(code[:i]) else ""
 
 
 def _unquoted(closers: list[str]) -> bool:
@@ -500,13 +516,13 @@ def _own_words(code: str, pattern: bool) -> list[str]:
     ]
 
 
-def _call_name(code: str, pattern: bool) -> str:
-    """The name the last command in *code* calls in this shell, past the function heads
-    and `{` leading it, as `f` in `g() { f`; else ""."""
+def _call_words(code: str, pattern: bool) -> list[str]:
+    """The words of the last command in *code* when it runs in this shell, past the
+    function heads and `{` leading it, as `f x` in `g() { f x`; else none."""
     i = 0
     while head := FUNCTION_HEAD.match(code, i) or OPENER.match(code, i):
         i, pattern = head.end(), False
-    return (_own_words(code[i:], pattern) or [""])[0]
+    return _own_words(code[i:], pattern)
 
 
 def _redefined(heads: list[str]) -> frozenset[str]:
@@ -751,18 +767,19 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
     # A builtin the step defines as a function has no known status from there on, and
     # one a function defines, from when it is called; the function being defined.
     known = KNOWN_STATUS
-    # Each function's own builtin definitions and the names it calls, looked up when
-    # it runs, since bash finds a called function by its definition at that time.
+    # Each function's own builtin definitions and the commands it runs in order, a
+    # call looked up when it runs, since bash finds a function as defined then.
     own: dict[str, frozenset[str]] = {}
-    calls: dict[str, frozenset[str]] = {}
+    calls: dict[str, tuple[tuple[str, ...], ...]] = {}
     defining: str | None = None
     # Whether the last command run in the current list is known to succeed, and
     # whether it failed where -e is ignored: before `&&` or `||`, or under `!`.
     succeeded = False
     exempt = False
-    # Each open subshell's scope, and each closed one's span and its own pipefail.
+    # Each open subshell's scope, and each closed one's span, own pipefail and the
+    # builtins known in it, as in `(false() { :; }; false) || apply`.
     scopes: list[_Scope] = []
-    spans: list[tuple[int, int, bool]] = []
+    spans: list[tuple[int, int, bool, frozenset[str]]] = []
     # The line a `set -e` shell exits before, after a failed command.
     exited: int | None = None
     # A failure -e met inside a compound, judged when it closes: the line after it,
@@ -793,17 +810,30 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
             if (function := todo.pop()) in own and function not in seen:
                 seen.add(function)
                 found |= own[function]
-                todo.extend(calls[function])
+                todo.extend(words[0] for words in calls[function])
         return found
+
+    def options(
+        name: str, errexit: bool, pipefail: bool, seen: frozenset[str] = frozenset()
+    ) -> tuple[bool, bool]:
+        """-e and pipefail after calling *name*: each `set` its body runs, in order,
+        through the functions it calls as they are defined now."""
+        for words in () if name in seen else calls.get(name, ()):
+            if words[0] == "set":
+                errexit, pipefail = _flags(list(words[1:]), errexit, pipefail)
+            else:
+                errexit, pipefail = options(words[0], errexit, pipefail, seen | {name})
+        return errexit, pipefail
 
     def masked(closer: bool | None, leads: bool) -> str:
         """`code` with each closed subshell read under its own options and replaced,
         at the same length, by a word with that status."""
         shown = code
-        for start, end, inner_pipefail in spans:
+        for start, end, inner_pipefail, inner_known in spans:
             inner = shown[start : end - 1]
+            first = leads and not start
             status = _outcome(
-                inner, leads and not start, closer, substituted, known, inner_pipefail
+                inner, first, closer, substituted, inner_known, inner_pipefail
             )
             word = next(w for w, s in SUBSHELL_STATUS.items() if s is status)
             shown = shown[:start] + word.ljust(end - start) + shown[end:]
@@ -876,17 +906,19 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
             if outside and heads:
                 known -= _redefined(heads[:1])
                 defining = heads[0][2:].split("(")[0].split()[-1]
-                own[defining], calls[defining] = frozenset(), frozenset()
+                own[defining], calls[defining] = frozenset(), ()
             # A call in a subshell, a pipeline or a substitution redefines nothing here.
-            name = "" if nested else _call_name(text, leads)
+            runs = [] if nested else _call_words(text, leads)
+            name = (runs or [""])[0]
             if outside and not heads:
                 known -= called(name)
             elif defining:
                 own[defining] |= _redefined(heads[outside:])
-                calls[defining] |= {name} - {""}
+                calls[defining] += (tuple(runs),) if runs else ()
             # A `set` in a function body runs only when it is called.
             if len(frames) == 1 and all(k != "()" for k, *_ in frames[0].bodies):
                 errexit, pipefail = _set_options(text, leads, errexit, pipefail)
+                errexit, pipefail = options(name, errexit, pipefail)
             if operator in ("", "\n") and errexit and failed and exited is None:
                 exited = len(lines) if _exits(frames, kept, exempt) else None
                 # In a compound, -e stops the step only as its close shows: bash ignores
@@ -1035,12 +1067,19 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
             code, i = code + ch, i + 1
             glued = len(code) if closing else glued
             continue
+        # In a `${...}` inside `"`, a `"` opens a quote of its own and `}` closes it.
+        if quote == '"' and ch in '"}' and frame.quoted > (frame.nested or [0])[-1]:
+            if ch == '"':
+                frame.nested.append(frame.quoted)
+            else:
+                frame.quoted -= 1
+        elif quote == '"' and ch == '"' and frame.nested:
+            frame.nested.pop()
         # An unpaired `'` (`echo it's`) takes later lines into one string in bash too,
         # so quote state carries across lines and such a step hides its apply from both.
-        if quote:
+        elif quote:
             frame.quote = None if ch == quote[-1] else quote
-            brace = ch == "}" and frame.quoted > 0 and quote == '"'
-            frame.quoted = 0 if frame.quote is None else frame.quoted - brace
+            frame.quoted = 0 if frame.quote is None else frame.quoted
         elif ch in "'\"":
             frame.quote = ch
         elif ch == "}" and frame.braces:
@@ -1068,7 +1107,7 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
                 scope = scopes.pop()
                 # A function head's empty `()` is no subshell.
                 if scope.start is None or code[scope.start + 1 :].strip():
-                    spans.append((scope.start or 0, len(code) + 1, pipefail))
+                    spans.append((scope.start or 0, len(code) + 1, pipefail, known))
                 errexit, pipefail, known = scope.errexit, scope.pipefail, scope.known
                 own, calls, defining = scope.own, scope.calls, scope.defining
         # Inside an open `case`, an unpaired `)` ends a pattern, not the substitution.

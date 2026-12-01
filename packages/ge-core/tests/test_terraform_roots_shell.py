@@ -640,6 +640,12 @@ from test_terraform_roots import (
                 ("{ false; ", "; } &"),
                 ("for a in b; do false; ", "; done"),
                 ("true | { false; :; }; ", ""),
+                # A `"` inside a quoted `${...}` opens a quote of its own.
+                ('unset x; echo "${x:+"$(true; ', ')"}"'),
+                # A subshell's status reads the builtins it defined itself.
+                ("(false() { :; }; false) || ", ""),
+                # A function's `set` takes effect when it is called.
+                ("f() { set -o pipefail; }; f; false | true && ", ""),
             )
         ),
         # The root is the apply's own argument, not another command's in its pipeline.
@@ -792,6 +798,9 @@ from test_terraform_roots import (
         "apply-in-background-group-after-false-under-errexit",
         "apply-in-loop-after-false-under-errexit",
         "apply-after-piped-group-failing-before-its-end-under-errexit",
+        "apply-after-command-in-substitution-in-nested-quote-of-alternate-expansion",
+        "apply-after-or-after-subshell-ending-false-it-redefined",
+        "apply-after-and-after-pipeline-under-pipefail-set-by-called-function",
         "root-only-in-another-command-of-the-apply-pipeline",
     ],
 )
@@ -1042,6 +1051,12 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan; }',
         "|\n          { { false; :; } || :; "
         'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan; }',
+        "echo $(case x in x) "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan;; esac)',
+        "(false() { :; }; false) && "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        "f() { set +e; }; f; false; "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
     ],
     ids=[
         "after-and",
@@ -1136,6 +1151,9 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         "in-group-after-false-joined-to-or-under-errexit",
         "in-negated-group-after-false-under-errexit",
         "after-inner-group-joined-to-or-under-errexit",
+        "in-case-in-substitution",
+        "after-and-after-subshell-ending-false-it-redefined",
+        "after-false-once-called-function-turned-errexit-off",
     ],
 )
 def test_an_apply_joined_to_another_command_applies(tmp_path: Path, run: str) -> None:
