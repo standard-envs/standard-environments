@@ -2063,7 +2063,8 @@ async def backfill_dataset_headers(sessions: async_sessionmaker[AsyncSession]) -
 
 
 async def _backfill_dataset_headers(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Create missing headers, mark unbuilt unmarked ones, and ask their builds."""
+    """Create missing headers, mark unbuilt unmarked ones (preserving held score
+    marks), and ask their builds."""
     async with sessions() as session, session.begin():
         created = await create_dataset_headers(session)
         unbuilt = (
@@ -2075,7 +2076,6 @@ async def _backfill_dataset_headers(sessions: async_sessionmaker[AsyncSession]) 
                     ~sa.exists().where(
                         AnalyzeBoardPart.board_id == StoredDatasetRounds.board_id,
                         AnalyzeBoardPart.part == MARK,
-                        OWED,
                     ),
                 )
             )

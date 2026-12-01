@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -22,18 +22,21 @@ from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     CompletedRound,
+    JobSubmission,
     StoredDatasetRoundRow,
     StoredDatasetRounds,
     Task,
+    Trial,
     User,
 )
-from ge_api.schemas import DatasetRoundKey
+from ge_api.schemas import DatasetLeaderboardProgressRead, DatasetRoundKey
 from ge_api.services.analyze_parts import marks_of, serves_stored_page
 from ge_api.services.dataset_leaderboard import (
     ROUND_KEYS,
     DatasetLeaderboard,
     community_scope,
     dataset_rounds,
+    incomplete_round_order,
     numbered_stored_trials,
     pinned_task,
     progress_configuration,
@@ -44,7 +47,7 @@ from ge_api.services.dataset_leaderboard import (
 )
 from ge_api.services.effective_effort import observed_efforts
 from ge_api.services.score_state import scores_state
-from ge_api.services.visibility import public_task_clause
+from ge_api.services.visibility import public_task_clause, trial_readable_to
 
 logger = logging.getLogger(__name__)
 
@@ -365,18 +368,6 @@ async def with_names(
     ]
 
 
-def _nearest_stored_order() -> tuple[Any, ...]:
-    """Incomplete-round order matching `ix_stored_dataset_round_rows_nearest`."""
-    table = StoredDatasetRoundRow
-    return (
-        table.covered_tasks.desc(),
-        table.round_number,
-        table.completed_at.desc(),
-        table.config_digest,
-        table.round_pool,
-    )
-
-
 def _unpack_stored_row(row: Mapping[Any, Any], *, prefix: str = "") -> dict[str, Any]:
     """Unpack one stored round's columns and JSON payload from a query mapping."""
     return {
@@ -390,6 +381,58 @@ def _unpack_stored_row(row: Mapping[Any, Any], *, prefix: str = "") -> dict[str,
     }
 
 
+def _has_public_missing_task(dataset_id: UUID) -> sa.ColumnElement[bool]:
+    """Whether a stored incomplete row still has at least one public missing task."""
+    return sa.exists(
+        sa.select(sa.literal(1))
+        .select_from(CanonicalDatasetTask)
+        .join(Task, pinned_task())
+        .where(
+            CanonicalDatasetTask.dataset_id == dataset_id,
+            CanonicalDatasetTask.ordinal
+            == sa.any_(StoredDatasetRoundRow.missing_ordinals),
+            public_task_clause(),
+        )
+    )
+
+
+def _dependencies_revoked_expr(dataset_id: UUID) -> sa.ColumnElement[bool]:
+    """Whether any stored task or trial dependency lost public visibility or purged."""
+    public_tasks = (
+        sa.select(sa.func.count(sa.distinct(CanonicalDatasetTask.task_id)))
+        .select_from(CanonicalDatasetTask)
+        .join(Task, pinned_task())
+        .where(
+            CanonicalDatasetTask.dataset_id == dataset_id,
+            CanonicalDatasetTask.task_id == sa.any_(StoredDatasetRounds.task_ids),
+            public_task_clause(),
+        )
+        .correlate(StoredDatasetRounds)
+        .scalar_subquery()
+    )
+    unpurged = ~sa.exists().where(
+        JobSubmission.job_id == Trial.job_id,
+        JobSubmission.purged_at.is_not(None),
+    ).correlate(Trial)
+    public_trials = (
+        sa.select(sa.func.count())
+        .select_from(Trial)
+        .where(
+            Trial.trial_id == sa.any_(StoredDatasetRounds.trial_ids),
+            trial_readable_to(None),
+            unpurged,
+        )
+        .correlate(StoredDatasetRounds)
+        .scalar_subquery()
+    )
+    return sa.or_(
+        public_tasks
+        < sa.func.coalesce(sa.func.cardinality(StoredDatasetRounds.task_ids), 0),
+        public_trials
+        < sa.func.coalesce(sa.func.cardinality(StoredDatasetRounds.trial_ids), 0),
+    )
+
+
 async def _held_stored_digests(
     session: AsyncSession, dataset_id: UUID, held_round: DatasetRoundKey
 ) -> list[str]:
@@ -401,6 +444,7 @@ async def _held_stored_digests(
                 sa.select(table.config_digest, table.payload["config"]).where(
                     table.dataset_id == dataset_id,
                     ~table.complete,
+                    _has_public_missing_task(dataset_id),
                     table.round_pool == held_round.round_pool,
                     table.round_number == held_round.round_number,
                 )
@@ -427,7 +471,11 @@ def _nearest_stored_cte(
 ) -> sa.CTE:
     """One-row CTE picking the held or offset stored incomplete round and its offset."""
     table = StoredDatasetRoundRow
-    mine = table.dataset_id == dataset_id
+    selectable_incomplete = (
+        table.dataset_id == dataset_id,
+        ~table.complete,
+        _has_public_missing_task(dataset_id),
+    )
     columns = (
         table.config_digest,
         table.round_pool,
@@ -438,15 +486,14 @@ def _nearest_stored_cte(
         table.payload,
         table.missing_ordinals,
     )
+    order = incomplete_round_order(table)
     if held_round is not None and digests and section != "completed":
         ranked_inc = (
             sa.select(
                 *columns,
-                (sa.func.row_number().over(order_by=_nearest_stored_order()) - 1).label(
-                    "position"
-                ),
+                (sa.func.row_number().over(order_by=order) - 1).label("position"),
             )
-            .where(mine, ~table.complete)
+            .where(*selectable_incomplete)
             .subquery("ranked_stored_incomplete")
         )
         is_held = sa.and_(
@@ -464,19 +511,17 @@ def _nearest_stored_cte(
     return (
         sa.select(*columns, sa.literal(incomplete_offset).label("position"))
         .where(
-            mine,
-            ~table.complete,
+            *selectable_incomplete,
             sa.true() if section != "completed" else sa.false(),
         )
-        .order_by(*_nearest_stored_order())
+        .order_by(*order)
         .limit(1)
         .offset(incomplete_offset)
         .cte("nearest_stored_incomplete")
     )
 
 
-async def stored_dataset_leaderboard(
-    session: AsyncSession,
+def _stored_snapshot_query(
     dataset_id: UUID,
     *,
     limit: int,
@@ -484,55 +529,12 @@ async def stored_dataset_leaderboard(
     incomplete_offset: int,
     missing_limit: int,
     missing_offset: int,
-    section: Literal["all", "completed", "progress"] = "all",
-    held_round: DatasetRoundKey | None = None,
-) -> DatasetLeaderboard:
-    """Read a public dataset's Standard leaderboard from stored rows only, or answer
-    Building when unbuilt or definition-marked; every reader sees the same board."""
-    header = await session.get(StoredDatasetRounds, dataset_id)
-    if header is None or header.stored_at is None or header.task_count is None:
-        logger.info(
-            "leaderboard_building kind=dataset owner=%s reason=missing", dataset_id
-        )
-        return DatasetLeaderboard([], 0, 0, None, building=True)
-    marks = await marks_of(session, [header.board_id])
-    if marks and not serves_stored_page(marks[header.board_id][1]):
-        logger.info(
-            "leaderboard_building kind=dataset owner=%s reason=definition", dataset_id
-        )
-        return DatasetLeaderboard([], 0, 0, None, building=True)
-    has_mark = bool(marks)
-    if header.task_count == 0:
-        return DatasetLeaderboard(
-            [],
-            0,
-            0,
-            None,
-            scores_updating=has_mark,
-            scores_stale=False,
-            building=False,
-            stored_at=header.stored_at,
-        )
-    public_task_ids = (
-        list(
-            await session.scalars(
-                sa.select(Task.task_id).where(
-                    Task.task_id == sa.any_(uuid_array(header.task_ids)),
-                    public_task_clause(),
-                )
-            )
-        )
-        if header.task_ids
-        else []
-    )
-    updating, stale = await scores_state(session, public_task_ids)
-    scores_updating = updating or has_mark
-
-    held_digests = (
-        await _held_stored_digests(session, dataset_id, held_round)
-        if held_round is not None and section != "completed"
-        else []
-    )
+    section: Literal["all", "completed", "progress"],
+    held_round: DatasetRoundKey | None,
+    held_digests: list[str],
+) -> sa.Select[Any]:
+    """One SQL statement reading header, dependency validity, counts, completed page,
+    nearest incomplete round and SQL-paged public missing tasks in one snapshot."""
     table = StoredDatasetRoundRow
     mine = table.dataset_id == dataset_id
     complete_total = (
@@ -546,7 +548,7 @@ async def stored_dataset_leaderboard(
     incomplete_total_sq = (
         sa.select(sa.func.count())
         .select_from(table)
-        .where(mine, ~table.complete)
+        .where(mine, ~table.complete, _has_public_missing_task(dataset_id))
         .scalar_subquery()
         if section != "completed"
         else sa.literal(0)
@@ -648,12 +650,11 @@ async def stored_dataset_leaderboard(
         .where(*public_missing_where)
         .scalar_subquery()
     )
-    # Read header, counts, completed page, nearest incomplete round and SQL-paged
-    # public missing tasks in one statement so concurrent rebuilds cannot tear them.
-    result = await session.execute(
+    return (
         sa.select(
             StoredDatasetRounds.stored_at,
             StoredDatasetRounds.task_count,
+            _dependencies_revoked_expr(dataset_id).label("dependencies_revoked"),
             complete_total.label("total"),
             incomplete_total_sq.label("progress_total"),
             ranked_page.c.config_digest,
@@ -701,6 +702,105 @@ async def stored_dataset_leaderboard(
             ranked_page.c.round_number,
         )
     )
+
+
+def _project_stored_progress(
+    first: Mapping[Any, Any],
+    named_round: Mapping[str, Any],
+    *,
+    task_count: int,
+    observed: Mapping[str, Iterable[str]],
+    missing_limit: int,
+    missing_offset: int,
+) -> DatasetLeaderboardProgressRead:
+    """Project the selected stored incomplete round with its SQL-filtered gap count."""
+    progress = progress_read(
+        {
+            **named_round,
+            "missing_tasks": list(first["progress_missing_tasks"] or []),
+        },
+        task_count=task_count,
+        observed=observed,
+        missing_limit=missing_limit,
+        missing_offset=missing_offset,
+    )
+    public_missing_total = int(first["progress_missing_total"])
+    if public_missing_total != progress.missing_task_total:
+        return progress.model_copy(update={"missing_task_total": public_missing_total})
+    return progress
+
+
+async def stored_dataset_leaderboard(
+    session: AsyncSession,
+    dataset_id: UUID,
+    *,
+    limit: int,
+    offset: int,
+    incomplete_offset: int,
+    missing_limit: int,
+    missing_offset: int,
+    section: Literal["all", "completed", "progress"] = "all",
+    held_round: DatasetRoundKey | None = None,
+) -> DatasetLeaderboard:
+    """Read a public dataset's Standard leaderboard from stored rows only, or answer
+    Building when unbuilt, definition-marked or revoked; every reader gets one board."""
+    header = await session.get(StoredDatasetRounds, dataset_id)
+    if header is None or header.stored_at is None or header.task_count is None:
+        logger.info(
+            "leaderboard_building kind=dataset owner=%s reason=missing", dataset_id
+        )
+        return DatasetLeaderboard([], 0, 0, None, building=True)
+    marks = await marks_of(session, [header.board_id])
+    if marks and not serves_stored_page(marks[header.board_id][1]):
+        logger.info(
+            "leaderboard_building kind=dataset owner=%s reason=definition", dataset_id
+        )
+        return DatasetLeaderboard([], 0, 0, None, building=True)
+    has_mark = bool(marks)
+    if header.task_count == 0:
+        return DatasetLeaderboard(
+            [],
+            0,
+            0,
+            None,
+            scores_updating=has_mark,
+            scores_stale=False,
+            building=False,
+            stored_at=header.stored_at,
+        )
+    public_task_ids = (
+        list(
+            await session.scalars(
+                sa.select(Task.task_id).where(
+                    Task.task_id == sa.any_(uuid_array(header.task_ids)),
+                    public_task_clause(),
+                )
+            )
+        )
+        if header.task_ids
+        else []
+    )
+    updating, stale = await scores_state(session, public_task_ids)
+    scores_updating = updating or has_mark
+
+    held_digests = (
+        await _held_stored_digests(session, dataset_id, held_round)
+        if held_round is not None and section != "completed"
+        else []
+    )
+    result = await session.execute(
+        _stored_snapshot_query(
+            dataset_id,
+            limit=limit,
+            offset=offset,
+            incomplete_offset=incomplete_offset,
+            missing_limit=missing_limit,
+            missing_offset=missing_offset,
+            section=section,
+            held_round=held_round,
+            held_digests=held_digests,
+        )
+    )
     fetched = list(result.mappings().all())
     if (
         not fetched
@@ -712,6 +812,11 @@ async def stored_dataset_leaderboard(
         )
         return DatasetLeaderboard([], 0, 0, None, building=True)
     first = fetched[0]
+    if first["dependencies_revoked"]:
+        logger.info(
+            "leaderboard_building kind=dataset owner=%s reason=revoked", dataset_id
+        )
+        return DatasetLeaderboard([], 0, 0, None, building=True)
     snapshot_stored_at: datetime = first["stored_at"]
     snapshot_task_count = int(first["task_count"])
     total = int(first["total"] or 0)
@@ -729,10 +834,7 @@ async def stored_dataset_leaderboard(
         )
 
     ranked_rows = [row for row in fetched if row["config_digest"] is not None]
-    has_progress = (
-        first["progress_config_digest"] is not None
-        and int(first["progress_missing_total"] or 0) > 0
-    )
+    has_progress = first["progress_config_digest"] is not None
     resolved_offset = (
         int(first["nearest_position"])
         if first["nearest_position"] is not None
@@ -761,23 +863,18 @@ async def stored_dataset_leaderboard(
         )
         for index, row in enumerate(ranked_rows)
     ]
-    progress = None
-    if has_progress:
-        progress = progress_read(
-            {
-                **named_rounds[-1],
-                "missing_tasks": list(first["progress_missing_tasks"] or []),
-            },
+    progress = (
+        _project_stored_progress(
+            first,
+            named_rounds[-1],
             task_count=snapshot_task_count,
             observed=observed,
             missing_limit=missing_limit,
             missing_offset=missing_offset,
         )
-        public_missing_total = int(first["progress_missing_total"])
-        if public_missing_total != progress.missing_task_total:
-            progress = progress.model_copy(
-                update={"missing_task_total": public_missing_total}
-            )
+        if has_progress
+        else None
+    )
     return DatasetLeaderboard(
         rows,
         total,

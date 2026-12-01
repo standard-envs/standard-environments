@@ -5857,11 +5857,11 @@ async def test_dataset_leaderboard_status_ignores_hidden_member_tasks(
     assert response.json()["scores_updating"] is False
 
 
-async def test_a_purged_member_updates_then_leaves_stored_leaderboard_after_rebuild(
+async def test_a_purged_member_leaves_the_stored_leaderboard_at_once(
     client, session, two_publications
 ) -> None:
-    """A purge queues its family so the stored board reports updating immediately, and
-    the purge's rebuild removes the purged round from `stored_dataset_round_rows`."""
+    """A purge takes the run off the stored board as Building when it commits, not
+    only after the rebuild lands, so a failed projection cannot keep a deleted score."""
     dataset = two_publications["alpha"]
     trials = await _complete_round(
         session,
@@ -5883,9 +5883,10 @@ async def test_a_purged_member_updates_then_leaves_stored_leaderboard_after_rebu
     await session.commit()
     after_purge = await client.get(url, headers=as_user(READER))
     assert after_purge.status_code == 200, after_purge.text
-    assert after_purge.json()["scores_updating"] is True
-    assert len(after_purge.json()["items"]) == 1
+    assert after_purge.json()["building"] is True
+    assert after_purge.json()["items"] == []
     await drain_score_queue(session)
     after = await client.get(url, headers=as_user(READER))
     assert after.status_code == 200, after.text
+    assert after.json()["building"] is False
     assert after.json()["items"] == []

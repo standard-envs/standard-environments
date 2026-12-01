@@ -131,6 +131,7 @@ def _snapshot_rows(
     *,
     stored_at: datetime | None = BUILT_AT,
     task_count: int | None = 4,
+    revoked: bool = False,
     total: int | None = None,
     progress_total: int | None = None,
     ranked: list[tuple[StoredDatasetRoundRow, UUID | None, UUID | None]] | None = None,
@@ -149,6 +150,7 @@ def _snapshot_rows(
     base: dict[str, Any] = {
         "stored_at": stored_at,
         "task_count": task_count,
+        "dependencies_revoked": revoked,
         "total": total if total is not None else len(entries),
         "progress_total": (
             progress_total if progress_total is not None else (1 if nearest else 0)
@@ -498,6 +500,7 @@ async def test_backfill_dataset_headers_marks_unbuilt_and_retries_on_error(
     and retries beside on failure without marking already-marked headers twice."""
     ds_one, board_one, ds_two, board_two = uuid4(), uuid4(), uuid4(), uuid4()
     batches = [[(ds_one, board_one), (ds_two, board_two)], []]
+    seen_sql: list[str] = []
 
     @asynccontextmanager
     async def session_factory() -> Any:
@@ -506,7 +509,13 @@ async def test_backfill_dataset_headers_marks_unbuilt_and_retries_on_error(
         session = MagicMock()
         session.begin.return_value.__aenter__ = AsyncMock(return_value=None)
         session.begin.return_value.__aexit__ = AsyncMock(return_value=None)
-        session.execute = AsyncMock(return_value=_result(rows))
+
+        async def _exec(stmt: Any) -> Any:
+            """Record compiled backfill SQL and return the scripted header batch."""
+            seen_sql.append(str(stmt.compile(dialect=postgresql.dialect())))
+            return _result(rows)
+
+        session.execute = AsyncMock(side_effect=_exec)
         yield session
 
     marked, requested, retried = AsyncMock(), MagicMock(), MagicMock()
@@ -518,6 +527,8 @@ async def test_backfill_dataset_headers_marks_unbuilt_and_retries_on_error(
     monkeypatch.setattr(analyze_stats, "retry_beside", retried)
 
     assert await analyze_stats.backfill_dataset_headers(session_factory) == 2  # type: ignore[arg-type]
+    assert "analyze_board_parts.part" in seen_sql[0]
+    assert "held" not in seen_sql[0]
     assert marked.await_args is not None and requested.call_args is not None
     assert set(marked.await_args.args[1]) == {board_one, board_two}
     assert set(requested.call_args.args[1]) == {
@@ -647,26 +658,42 @@ async def test_missing_header_data_mark_single_snapshot_and_public_gap_paging(
         torn_session.executed_statements[-1].compile(dialect=postgresql.dialect())
     )
     assert "tasks.visibility" in snapshot_sql and "tasks.state" in snapshot_sql
+    assert "stored_dataset_rounds.trial_ids" in snapshot_sql
+    assert "purged_at" in snapshot_sql and "owner_only" in snapshot_sql
+    # Both incomplete count and nearest CTE filter out rounds with no public gaps.
+    nearest_cte = snapshot_sql[
+        snapshot_sql.index("nearest_stored_incomplete") : snapshot_sql.index(
+            "stored_round_page"
+        )
+    ]
+    assert "EXISTS" in nearest_cte and "missing_ordinals" in nearest_cte
+    progress_total_sql = snapshot_sql[
+        snapshot_sql.index("AS total") : snapshot_sql.index("AS progress_total")
+    ]
+    assert "EXISTS" in progress_total_sql and "missing_ordinals" in progress_total_sql
     window_end = snapshot_sql.index("AS stored_missing_task_window")
-    window_clause = snapshot_sql[snapshot_sql.index("tasks.visibility") : window_end]
+    window_clause = snapshot_sql[
+        snapshot_sql.rindex("tasks.visibility", 0, window_end) : window_end
+    ]
     assert "LIMIT" in window_clause and "OFFSET" in window_clause
 
-    hidden_gaps_board = await _read(
+    revoked_board = await _read(
         _ScriptedSession(
             header=header,
             scalars=[header.task_ids],
             executed=[
                 _snapshot_rows(
+                    revoked=True,
                     task_count=6,
-                    total=0,
-                    progress_total=1,
-                    nearest=fallback_row,
-                    missing_tasks=[],
-                    missing_total=0,
+                    total=1,
+                    ranked=[(_stored_row(dataset_id, score=0.9), None, None)],
                 )
             ],
         ),
         dataset_id,
-        section="progress",
     )
-    assert hidden_gaps_board.nearest_incomplete_round is None
+    assert (revoked_board.building, revoked_board.rows, revoked_board.total) == (
+        True,
+        [],
+        0,
+    )

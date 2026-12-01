@@ -1472,14 +1472,15 @@ def round_row(
     )
 
 
-def _incomplete_order(rounds: Any) -> tuple[Any, ...]:
+def incomplete_round_order(rounds: Any) -> tuple[Any, ...]:
     """The panel's order of incomplete rounds: most covered first, then earliest."""
+    cols = getattr(rounds, "c", rounds)
     return (
-        rounds.c.covered_tasks.desc(),
-        rounds.c.round_number,
-        rounds.c.completed_at.desc(),
-        rounds.c.config_digest,
-        rounds.c.round_pool,
+        cols.covered_tasks.desc(),
+        cols.round_number,
+        cols.completed_at.desc(),
+        cols.config_digest,
+        cols.round_pool,
     )
 
 
@@ -1527,13 +1528,13 @@ def _nearest_incomplete(
     if held is None or not digests:
         return (
             sa.select(rounds, sa.literal(offset).label("position"))
-            .order_by(*_incomplete_order(rounds))
+            .order_by(*incomplete_round_order(rounds))
             .limit(1)
             .offset(offset)
         )
     ranked = sa.select(
         rounds,
-        (sa.func.row_number().over(order_by=_incomplete_order(rounds)) - 1).label(
+        (sa.func.row_number().over(order_by=incomplete_round_order(rounds)) - 1).label(
             "position"
         ),
     ).subquery("ranked_incomplete_round")

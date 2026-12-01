@@ -15,6 +15,9 @@ import { fetchTrialSetObservability, loadRunTraces } from "@/data/run-observabil
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
 import { labelFor } from "@/components/analyze-board/board-model";
+import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
+import { liveSubject } from "@/lib/live-events";
+import { emitChange, installFakeEventSource, markReady } from "@/lib/live-events.test-support";
 import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
 
@@ -119,6 +122,48 @@ it("labels, filters and picks public rounds by their recorded configuration", as
   expect(new URLSearchParams(window.location.search).getAll("compare")).toContain(roundId);
   // SE Analyze reads reports, never a live snapshot.
   expect(fetchTrialSetObservability).not.toHaveBeenCalled();
+});
+
+/** Public dataset Analyze renders Building until the dataset leaderboard wake fires. */
+it("shows Building for a public dataset board and refreshes on its leaderboard wake", async () => {
+  installFakeEventSource();
+  const roundId = "44444444-4444-4444-8444-444444444444";
+  const originalGroups = vi.mocked(fetchRunGroups).getMockImplementation()!;
+  const originalLeaderboard = vi.mocked(fetchAllDatasetLeaderboard).getMockImplementation()!;
+  let building = true;
+  vi.mocked(fetchRunGroups).mockResolvedValue({ items: [], total: 0, limit: 200, offset: 0 });
+  vi.mocked(fetchAllDatasetLeaderboard).mockImplementation(async () => building
+    ? {
+        items: [], total: 0, limit: 200, offset: 0, taskCount: 0,
+        nearestIncompleteRound: null, incompleteRoundTotal: 0, incompleteRoundOffset: 0,
+        building: true,
+      }
+    : {
+        items: [{
+          configuration: { digest: "sha256:ready", modelProvider: "openai", modelName: "ready-model", modelQuantization: null,
+            harness: "ready-harness", harnessVersion: "1.0.0", reasoningEffort: "high", agentOptions: {}, judges: [] },
+          contributors: [], roundNumber: 1, score: .9, completedAt: "2026-10-13T12:00:00Z", taskCount: 6,
+          costUsd: null, costCoveredTasks: 0, runtimeSeconds: null, runtimeCoveredTasks: 0, attemptCount: 6,
+          importedTaskCount: 0, olderVersionTaskCount: 0, roundId, latestAnalysisId: null,
+        }],
+        total: 1, limit: 200, offset: 0, taskCount: 6,
+        nearestIncompleteRound: null, incompleteRoundTotal: 0, incompleteRoundOffset: 0,
+        building: false,
+      });
+  onTestFinished(() => {
+    vi.mocked(fetchRunGroups).mockImplementation(originalGroups);
+    vi.mocked(fetchAllDatasetLeaderboard).mockImplementation(originalLeaderboard);
+  });
+  mount("dataset", undefined, undefined, true);
+  await openAnalyze();
+  expect(await screen.findByText(BUILDING_PAGE)).toBeInTheDocument();
+  act(() => { markReady(); });
+  building = false;
+  const subject = liveSubject.leaderboard(FIRST);
+  expect(subject).not.toBeNull();
+  act(() => { if (subject) emitChange([subject]); });
+  expect(await screen.findByRole("checkbox", { name: /ready-model · ready-harness@1\.0\.0 · high · Round 1/ })).toBeInTheDocument();
+  expect(screen.queryByText(BUILDING_PAGE)).not.toBeInTheDocument();
 });
 
 it("launches one analysis per selected public run, from SE Analyze", async () => {
