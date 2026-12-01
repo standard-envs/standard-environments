@@ -462,9 +462,12 @@ async def test_non_purge_source_update_and_retry_preserve_saved_transcript(
 async def test_record_failure_publishes_failed_when_only_stale_version_row_exists(
     monkeypatch,
 ):
-    """A stale-version saved row must not suppress writing a bounded failed state."""
+    """Stale projector/scrub rows do not suppress publishing a bounded failed state."""
+    import sqlite3
     from types import SimpleNamespace
     from unittest.mock import AsyncMock, MagicMock
+
+    from sqlalchemy.dialects import sqlite
 
     from ge_api.services import display_preparation
 
@@ -484,23 +487,109 @@ async def test_record_failure_publishes_failed_when_only_stale_version_row_exist
     monkeypatch.setattr(
         display_preparation, "source_revision", lambda *_args: "src-rev"
     )
+
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        """
+        CREATE TABLE trial_display_projections (
+            trial_id TEXT,
+            artifact_path TEXT,
+            revision TEXT,
+            source_revision TEXT,
+            projector_version INTEGER,
+            scrub_version INTEGER,
+            scrub_fingerprint TEXT,
+            scrub_owner_id TEXT,
+            scrub_generation INTEGER,
+            state TEXT,
+            metadata TEXT,
+            chunk_count INTEGER,
+            total_bytes INTEGER,
+            reason TEXT,
+            updated_at TEXT
+        )
+        """
+    )
+    # Seed stale projector_version and stale scrub_version saved rows.
+    for artifact, proj_v, scrub_v in (
+        (
+            trial_display.DEFAULT_ARTIFACT,
+            trial_display.PROJECTOR_VERSION - 1,
+            trial_display.SCRUB_VERSION,
+        ),
+        (
+            "steps/step-1/agent/trajectory.json",
+            trial_display.PROJECTOR_VERSION,
+            trial_display.SCRUB_VERSION - 1,
+        ),
+    ):
+        conn.execute(
+            """
+            INSERT INTO trial_display_projections
+                (trial_id, artifact_path, projector_version, scrub_version,
+                 state, metadata)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (trial_id.hex, artifact, proj_v, scrub_v, "ready", '{"steps": []}'),
+        )
+
+    async def exec_scalars(stmt):
+        """Evaluate _record_failure's real SELECT against the in-memory rows."""
+        compiled = stmt.compile(dialect=sqlite.dialect())
+        ordered = tuple(
+            v.hex if hasattr(v, "hex") else v
+            for k in compiled.positiontup
+            for v in (compiled.params[k],)
+        )
+        rows = conn.execute(str(compiled), ordered).fetchall()
+        return [
+            SimpleNamespace(
+                state=r["state"],
+                metadata_document=r["metadata"],
+                reason=r["reason"],
+            )
+            for r in rows
+        ]
+
     added: list[object] = []
     session = SimpleNamespace(
-        scalars=AsyncMock(return_value=[]),
+        scalars=AsyncMock(side_effect=exec_scalars),
         execute=AsyncMock(),
         add=MagicMock(side_effect=added.append),
     )
 
     await display_preparation._record_failure(session, None, trial_id)
-    select_stmt = session.scalars.await_args.args[0]
-    compiled = str(select_stmt.compile(compile_kwargs={"literal_binds": True}))
-    assert "projector_version" in compiled and "scrub_version" in compiled
     assert session.execute.await_count == 1
     assert len(added) == 1
     assert isinstance(added[0], TrialDisplayProjection)
     assert added[0].state == "failed" and added[0].reason == "preparation_failed"
     assert added[0].projector_version == trial_display.PROJECTOR_VERSION
     assert added[0].scrub_version == trial_display.SCRUB_VERSION
+
+    # Adding a current-version pending saved row must instead be preserved & restored.
+    conn.execute(
+        """
+        INSERT INTO trial_display_projections
+            (trial_id, artifact_path, projector_version, scrub_version,
+             state, metadata)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (
+            trial_id.hex,
+            "agent/root-trajectory.json",
+            trial_display.PROJECTOR_VERSION,
+            trial_display.SCRUB_VERSION,
+            "pending",
+            '{"steps": []}',
+        ),
+    )
+    added.clear()
+    session.execute.reset_mock()
+    await display_preparation._record_failure(session, None, trial_id)
+    assert session.execute.await_count == 0
+    assert not added
+    conn.close()
 
 
 async def test_every_finished_outcome_and_retry_attempt_keeps_a_saved_transcript(

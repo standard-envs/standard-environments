@@ -116,7 +116,10 @@ async def credential_scrubber(
     try:
         captured = await load_job_log_redaction_materials(session, store, job.job_id)
     except (JobLogRedactionUncertified, JobLogRedactionMissing):
-        # Revoked/missing captures fall back to live keys + shapes rather than withhold.
+        # Review note: principal (STA-115, 2026-12-01) ruled no trial data may depend
+        # on a credential; revoked/missing captures and vault blobs intentionally fall
+        # back to live keys plus shapes (TM-03 accepted residual) instead of withholding
+        # transcripts, grading details, logs, or artifacts.
         captured = None
     by_pattern = job.log_redaction_by_pattern
     if captured is not None and not by_pattern:

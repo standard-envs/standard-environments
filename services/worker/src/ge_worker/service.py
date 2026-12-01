@@ -4625,13 +4625,11 @@ class JobService:
         None there turned the shape pass off on precisely the path that has no
         other defence.
 
-        **Revoked credentials are included, deliberately.** Revoking is what a
-        contributor does when they think a token leaked; doing it while a job
-        is running would otherwise build the ingest scrubber without that
-        secret and land it in `harbor_payload` -- the one moment the scrubber
-        exists for. The material is destroyed on revocation, so a revoked
-        credential is skipped by `live_secrets` and the run's own resolved
-        secret is what covers it; see the ticket Review for the residual race.
+        **Revoked credentials and fallback residual.** Bound and submitter vault keys
+        that still exist are included via `_run_redaction_secrets`, and shape patterns
+        always run. Once revocation deletes a credential's vault blob and invalidates
+        any launch capture, this path falls back to remaining live keys plus shapes, so
+        an opaque revoked key with no recognized shape is not masked by exact value.
         """
         # **Any role, not just the agent.** The gate's oracle rung binds only a
         # judge -- all of its spend *is* the judge's -- and keying on AGENT
