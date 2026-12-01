@@ -1,0 +1,26 @@
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "claude/dave/sta-90-run-times-follow-up"
+  at: "2026-12-01T01:44:26.062064Z"
+  kind: reread
+  status: pass
+  method: "Reread the world paragraph against world/catalog.py task_times and test_run_times_read_the_same's subjects; other sections not re-read."
+  details: "The parity test now holds every refused task_times argument to the app's 422."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/dave/sta-90-run-times-follow-up"
+  at: "2026-12-01T01:44:27.559065Z"
+  kind: reread
+  status: pass
+  method: "Reread the Run times paragraph against task_run_times.task_run_times (root-job purge, counted dedupe, no_answer rule) and the new tests; the rest of the note was not re-read."
+  details: "Names the root job's purge check, one count per root_trial_id and the no-answer rule."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/dave/sta-90-run-times-follow-up"
+  at: "2026-12-01T01:44:28.854389Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because benchmark-builder.md changed; searched both for task_times, run_times and run-time wording (no hits); neither note was re-read."
+- note: "okf/research/catalog-search-bakeoff-2026-11-09.md"
+  by: "claude/dave/sta-90-run-times-follow-up"
+  at: "2026-12-01T01:44:28.854389Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because benchmark-builder.md changed; searched both for task_times, run_times and run-time wording (no hits); neither note was re-read."
