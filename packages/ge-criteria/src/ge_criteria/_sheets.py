@@ -950,6 +950,9 @@ def _xlsx_stream(
                 yield cached_handle
             return
 
+    # Review (xls_conversion_cache), shown invalid: Dave's no-locks rule forbids any new
+    # lock or single-flight (STA-166 item 13); concurrent cold misses convert in private
+    # work dirs and publish via atomic os.replace (duplicate converts are accepted).
     cache_dir = _lazy_cache_dir(state)
     work_dir = Path(tempfile.mkdtemp(dir=cache_dir, prefix="work-"))
     try:
