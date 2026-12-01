@@ -5,10 +5,13 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
 
+from ge_api import testing
 from ge_api.services import credential_import
 from ge_api.testing import CredentialGuard, RealCredentialRead
 
@@ -74,3 +77,66 @@ def test_a_file_outside_the_guarded_folders_still_opens(
 
     assert sibling.read_text() == "{}"
     assert credential_guard.take() == []
+
+
+def _stand_in_security(folder: Path) -> Path:
+    """A `security` in *folder* that exits without reading anything."""
+    security = folder / "security"
+    security.write_text("#!/bin/sh\nexit 0\n")
+    security.chmod(0o755)
+    return security
+
+
+def test_a_resolved_or_relative_path_into_a_symlinked_folder_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, credential_guard: CredentialGuard
+) -> None:
+    """With `~/.claude` a symlink, opening the file through its target, or by a relative
+    path from inside it, is refused like opening it by its named path."""
+    real = tmp_path / "dotfiles" / "claude"
+    real.mkdir(parents=True)
+    (real / ".credentials.json").write_text(SIGN_IN)
+    link = tmp_path / "home" / ".claude"
+    link.parent.mkdir()
+    link.symlink_to(real)
+    monkeypatch.setattr(
+        credential_import, "CLAUDE_CREDENTIALS_FILE", link / ".credentials.json"
+    )
+    monkeypatch.setattr(credential_guard, "dirs", testing._credential_guard().dirs)
+
+    with pytest.raises(RealCredentialRead):
+        (real / ".credentials.json").read_text()
+    monkeypatch.chdir(link)
+    with pytest.raises(RealCredentialRead):
+        Path(".credentials.json").read_text()
+
+    resolved = os.path.join(os.path.realpath(real), ".credentials.json")
+    assert credential_guard.take() == [str(real / ".credentials.json"), resolved]
+
+
+def test_spawning_the_guarded_security_directly_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, credential_guard: CredentialGuard
+) -> None:
+    """`os.posix_spawn` of the guarded `security` is refused as `subprocess` is."""
+    security = _stand_in_security(tmp_path)
+    monkeypatch.setattr(credential_guard, "security", os.path.realpath(security))
+
+    with pytest.raises(RealCredentialRead):
+        os.posix_spawn(security, [str(security)], {})
+
+    assert credential_guard.take() == [os.path.realpath(security)]
+
+
+def test_a_test_stubbing_shutil_which_does_not_break_the_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, credential_guard: CredentialGuard
+) -> None:
+    """With `shutil.which` stubbed to take one argument, running `security` by name is
+    still refused, where before the guard's own lookup raised `TypeError`."""
+    security = _stand_in_security(tmp_path)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(credential_guard, "security", os.path.realpath(security))
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+
+    with pytest.raises(RealCredentialRead):
+        subprocess.run(["security"], check=False)
+
+    assert credential_guard.take() == [os.path.realpath(security)]

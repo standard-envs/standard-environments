@@ -1370,6 +1370,12 @@ def _reset_settings_cache() -> Iterator[None]:
     get_settings.cache_clear()
 
 
+#: `shutil.which` as first imported, so a test that stubs it cannot break the guard.
+_which = shutil.which
+#: The audit events that start a program, each carrying its path, argv and env.
+_SPAWNS = frozenset({"subprocess.Popen", "os.posix_spawn", "os.exec"})
+
+
 class RealCredentialRead(AssertionError):
     """Raised when a test reaches a real credentials file or the real `security`, before
     the file opens or the process starts, so nothing is read (STA-141)."""
@@ -1397,17 +1403,20 @@ class CredentialGuard:
         if not self.armed:
             return
         if event == "open" and not isinstance(args[0], int):
-            reached = os.fsdecode(args[0])
+            reached = os.path.abspath(os.fsdecode(args[0]))
             if not (reached + os.sep).startswith(self.dirs):
                 return
-        elif event == "subprocess.Popen" and self.security is not None:
-            executable, argv, _, env = args
+        elif event in _SPAWNS and self.security is not None:
+            # Review (STA-141): a shell or `os.system` runs `security` in a child
+            # process this hook never sees, and refusing every command naming it would
+            # also refuse `grep security`; the import runs it from an argv list.
+            executable, argv, env = args[:2] + args[-1:]
             whole = isinstance(argv, str | bytes | os.PathLike)
             program = os.fsdecode(executable or (argv if whole else argv[0]))
             if os.path.basename(program) != "security":
                 return
             search = (env or os.environ).get("PATH")
-            found = program if os.sep in program else shutil.which(program, path=search)
+            found = program if os.sep in program else _which(program, path=search)
             if found is None or os.path.realpath(found) != self.security:
                 return
             reached = self.security
@@ -1418,14 +1427,19 @@ class CredentialGuard:
 
 
 def _credential_guard() -> CredentialGuard:
-    """The guard over the folders and keychain the credentials import reads, built at
-    import, before any test patches the import's paths."""
+    """The guard over the folders (as named and resolved) and keychain the credentials
+    import reads, built at import, before any test patches the import's paths."""
     from ge_api.services import credential_import as reads
 
+    # Review (STA-141): whole folders are guarded on purpose, as no test should read a
+    # real home's Claude or Codex files; they come from the `Path.home()` the import
+    # used, so a run under another HOME points the import and the guard at that HOME.
     files = (reads.CLAUDE_CREDENTIALS_FILE, reads.CODEX_AUTH_FILE, reads.CODEX_KEY_FILE)
-    security = shutil.which("security")
+    named = [str(path.parent) for path in files]
+    folders = dict.fromkeys(named + [os.path.realpath(folder) for folder in named])
+    security = _which("security")
     return CredentialGuard(
-        dirs=tuple(f"{path.parent}{os.sep}" for path in files),
+        dirs=tuple(f"{folder}{os.sep}" for folder in folders),
         security=None if security is None else os.path.realpath(security),
     )
 
