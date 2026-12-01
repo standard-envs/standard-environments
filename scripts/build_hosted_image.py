@@ -250,6 +250,7 @@ _ZERO_LIFECYCLE_SCRIPTS = (
     "preinstall",
     "install",
     "postinstall",
+    "prepublish",
     "preprepare",
     "prepare",
     "postprepare",
@@ -323,19 +324,25 @@ def zero_package_runtime_manifest(raw: bytes) -> bytes:
         return raw
     if not isinstance(manifest, dict):
         return raw
-    kept: dict[str, object] = {
-        field: manifest[field]
-        for field in _ZERO_PACKAGE_RUNTIME_FIELDS
-        if field in manifest
-    }
+    # Preserve `imports` key order: Node resolves conditional targets in written order.
+    parts: list[str] = []
+    for field in _ZERO_PACKAGE_RUNTIME_FIELDS:
+        if field in manifest:
+            encoded = json.dumps(
+                manifest[field],
+                sort_keys=field != "imports",
+                separators=(",", ":"),
+            )
+            parts.append(f"{json.dumps(field)}:{encoded}")
     scripts = manifest.get("scripts")
     if isinstance(scripts, dict):
         lifecycle = {
             name: scripts[name] for name in _ZERO_LIFECYCLE_SCRIPTS if name in scripts
         }
         if lifecycle:
-            kept["scripts"] = lifecycle
-    return json.dumps(kept, sort_keys=True, separators=(",", ":")).encode()
+            encoded = json.dumps(lifecycle, sort_keys=True, separators=(",", ":"))
+            parts.append(f'"scripts":{encoded}')
+    return ("{" + ",".join(parts) + "}").encode()
 
 
 def _can_precede_regex(prev: tuple[str, str] | None) -> bool:
@@ -570,7 +577,13 @@ def strip_js_comments(raw: bytes) -> tuple[bytes, bool]:
                     j += 1
                 ident = text[i:j]
                 is_member = prev is not None and prev[1] in (".", "?.")
-                flush_token(ident, ("div_target" if is_member else "ident", ident))
+                if is_member:
+                    next_kind = "div_target"
+                elif ident == "of":
+                    next_kind = "ambiguous"
+                else:
+                    next_kind = "ident"
+                flush_token(ident, (next_kind, ident))
                 i = j
                 continue
             if ch == "{":

@@ -1284,6 +1284,7 @@ def test_zero_added_or_renamed_src_file_names_a_new_image(
         (lambda d: d["scripts"].__setitem__("preinstall", "echo hi"), True),
         (lambda d: d["scripts"].__setitem__("install", "echo hi"), True),
         (lambda d: d["scripts"].__setitem__("postinstall", "echo hi"), True),
+        (lambda d: d["scripts"].__setitem__("prepublish", "echo hi"), True),
         (lambda d: d["scripts"].__setitem__("preprepare", "echo hi"), True),
         (lambda d: d["scripts"].__setitem__("prepare", "echo hi"), True),
         (lambda d: d["scripts"].__setitem__("postprepare", "echo hi"), True),
@@ -1302,6 +1303,22 @@ def test_zero_package_json_hashes_only_runtime_and_lifecycle_fields(
     _commit(repo, "services/zero/package.json", json.dumps(data, indent=4) + "\n")
 
     assert (_printed_tag(mod, capsys) != first) is should_change
+
+
+def test_zero_package_json_preserves_conditional_imports_order() -> None:
+    """Reordering conditional targets inside `imports` changes the manifest hash."""
+    mod = _load()
+    first = mod.zero_package_runtime_manifest(
+        json.dumps(
+            {"imports": {"#t": {"node": "./a.ts", "default": "./b.ts"}}}
+        ).encode()
+    )
+    swapped = mod.zero_package_runtime_manifest(
+        json.dumps(
+            {"imports": {"#t": {"default": "./b.ts", "node": "./a.ts"}}}
+        ).encode()
+    )
+    assert first != swapped
 
 
 @pytest.mark.parametrize(
@@ -1325,6 +1342,11 @@ def test_zero_package_json_hashes_only_runtime_and_lifecycle_fields(
             "const x = a.return / 1 + /[//]/.test(s); // c",
             "const x = a.return / 1 + /[//]/.test(s);",
             False,
+        ),
+        (
+            "for (const x of /[//]/.source) { console.log(1); }",
+            "for (const x of /[//]/.source) { console.log(1); }",
+            True,
         ),
         (
             "const x = (a + b) / c; // ambiguous",
