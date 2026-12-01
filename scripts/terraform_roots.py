@@ -261,10 +261,11 @@ def _close(frames: list[_Frame]) -> _Frame:
     return closed
 
 
-def _word_end(code: str, i: int) -> int:
+def _word_end(code: str, i: int, opened: list[int] | None = None) -> int:
     """Where the shell word at *i* ends: each quote, `$(...)`, `${...}` and backtick
-    waits for its own closer, so what is text inside one never closes another."""
+    waits for its own closer; each command substitution's start goes to *opened*."""
     closers: list[str] = []
+    opened = [] if opened is None else opened
     while i < len(code):
         ch, top = code[i], closers[-1] if closers else ""
         if top == "'" or (ch == "\\" and top != "'"):
@@ -284,14 +285,21 @@ def _word_end(code: str, i: int) -> int:
             i += 1
         elif code.startswith(("$(", "${"), i):
             closers.append(")" if code[i + 1] == "(" else "}")
+            opened += (
+                [i + 2]
+                if code.startswith("$(", i) and code[i + 2 : i + 3] != "("
+                else []
+            )
             i += 1
         # `<(...)` and `>(...)` put a path into the word, but are text inside `"`.
         elif ch in "<>" and code.startswith("(", i + 1) and _unquoted(closers):
             closers.append(")")
+            opened.append(i + 2)
             i += 1
         # A `'` opens a quote except where a `"` holds it, as in `"${x:-'}"`.
         elif ch in '"`' or (ch == "'" and _unquoted(closers)):
             closers.append(ch)
+            opened += [i + 1] if ch == "`" else []
         elif top == ")" and ch == "(":
             closers.append(")")
         elif not top and (ch.isspace() or ch in ";&|()<>"):
@@ -519,16 +527,15 @@ def _closes(code: str, i: int) -> bool:
     return False
 
 
-def _exits(frames: list[_Frame], kept: str, code: str, pattern: bool) -> bool:
+def _exits(frames: list[_Frame], kept: str, exempt: bool) -> bool:
     """Whether a failed command that `;` or a newline ends stops a `set -e` shell: one
-    that ran at the top level, unnegated, or a top-level compound it closes."""
+    that ran at the top level, or a top-level compound it closes, unless *exempt*."""
     # Bash ignores -e in a compound a later line makes a condition or joins to `&&` or
     # `||`, so only the top level is judged here.
     frame = frames[0]
     if len(frames) > 1 or frame.parens or frame.depth or kept.lstrip().startswith("||"):
         return False
-    _, start = _last_pipeline(code, pattern)
-    return not NEGATED.match(code, start)
+    return not exempt
 
 
 def _arithmetic(run: str, i: int) -> bool:
@@ -704,8 +711,10 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
     known = KNOWN_STATUS
     deferred: dict[str, frozenset[str]] = {}
     defining: str | None = None
-    # Whether the last command run in the current list is known to succeed.
+    # Whether the last command run in the current list is known to succeed, and
+    # whether it failed where -e is ignored: before `&&` or `||`, or under `!`.
     succeeded = False
+    exempt = False
     # The options each open subshell started with, back in force when it closes, and
     # those of the last one closed, restored once its last command's status is read.
     scopes: list[tuple[bool, bool]] = []
@@ -757,6 +766,7 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
         """End the current command at *operator* (`;` is "", a newline "\\n"): keep it,
         then take its status, its `set -e` change and whether -e exits on it."""
         nonlocal failed, succeeded, known, errexit, pipefail, exited, restore, defining
+        nonlocal exempt
         words = _leading(code, frames[0].start_pattern)
         nested = len(frames) > 1
         # A definition runs only outside a function body, and a head after the first
@@ -775,6 +785,11 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
             text = command_text()
             status = _outcome(text, leads, closer, substituted, known, pipefail)
             failed, succeeded = status is True, status is False
+            # A compound that ends on such a failure ends exempt too, as in
+            # `{ false && :; }`, while a subshell exits on any failure.
+            negated = NEGATED.match(text, _last_pipeline(text, leads)[1])
+            closes = bool(set(words) & CLOSERS)
+            exempt = bool(exempt if closes else negated) or operator in ("&&", "||")
             heads = [word for word in words if word.startswith("()")]
             if outside and heads:
                 known -= _redefined(heads[:1])
@@ -793,7 +808,7 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
             if len(frames) == 1 and all(k != "()" for k, _ in frames[0].bodies):
                 errexit, pipefail = _set_options(text, leads, errexit, pipefail)
             if operator in ("", "\n") and errexit and failed and exited is None:
-                exited = len(lines) if _exits(frames, kept, text, leads) else None
+                exited = len(lines) if _exits(frames, kept, exempt) else None
         failed, succeeded = failed and not cleared, succeeded or cleared
         errexit, pipefail = restore or (errexit, pipefail)
         restore = None
@@ -1206,7 +1221,18 @@ def _line_applies(line: str) -> bool:
     a skipped line (`|| ...`) runs none."""
     if line.lstrip().startswith("||"):
         return False
-    return any(_apply_at(line, start) for start, _ in _stages(line, 0))
+    return any(_apply_at(line, start) for start in _starts(line))
+
+
+def _starts(line: str) -> list[int]:
+    """Where each command on *line* starts: each in its pipeline, and each first in a
+    `$(...)`, backtick or `<(...)`, which bash runs, as in `X=$(terraform apply)`."""
+    opened: list[int] = []
+    i = 0
+    while i < len(line):
+        end = _word_end(line, i, opened)
+        i = max(end, i + 1)
+    return [start for at in [0, *opened] for start, _ in _stages(line, at)]
 
 
 def _apply_root_names(line: str) -> set[str]:
@@ -1214,7 +1240,7 @@ def _apply_root_names(line: str) -> set[str]:
     `terraform_apply_root.sh "$root"`, never from another command in its pipeline."""
     if line.lstrip().startswith("||"):
         return set()
-    applies = [_apply_at(line, start) for start, _ in _stages(line, 0)]
+    applies = [_apply_at(line, start) for start in _starts(line)]
     roots = [
         VARIABLE_ROOT.match(line, apply.end() - len(APPLY_SCRIPT))
         for apply in applies

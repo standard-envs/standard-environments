@@ -606,6 +606,10 @@ from test_terraform_roots import (
                 ("(set -o pipefail; false | true)\n          ", ""),
                 # A function redefines `false` when called, here through another one.
                 ("f() { false() { :; }; }; g() { f; }; g; false || ", ""),
+                # A group whose last command fails where -e holds stops the step.
+                ("{ false || false; }; ", ""),
+                # A substitution in single quotes is text.
+                ("echo '$(", ")'"),
             )
         ),
         # The root is the apply's own argument, not another command's in its pipeline.
@@ -737,6 +741,8 @@ from test_terraform_roots import (
         "apply-after-and-after-subshell-ending-false-under-its-pipefail",
         "apply-on-line-after-subshell-ending-false-under-its-pipefail",
         "apply-after-or-after-false-redefined-by-function-called-through-another",
+        "apply-after-group-ending-on-final-false-under-errexit",
+        "apply-in-single-quoted-substitution-text",
         "root-only-in-another-command-of-the-apply-pipeline",
     ],
 )
@@ -937,6 +943,16 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         # A function's own definitions run only when it is called.
         "|\n          f() { false() { :; }; }\n          false || "
         'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # A compound that fails only where -e is ignored does not stop the step.
+        "|\n          { false && :; }; "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        "if true; then ! true; fi; "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        "|\n          ! { true; }; "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # Bash runs the first command of a substitution too.
+        'X=$( terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan) true',
+        'echo "$(terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan)"',
     ],
     ids=[
         "after-and",
@@ -1008,6 +1024,11 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         "after-pipeline-after-function-whose-if-holds-a-substitution",
         "after-and-after-subshell-whose-pipefail-is-off",
         "after-or-after-false-defined-only-in-uncalled-function",
+        "after-group-failing-only-before-and-under-errexit",
+        "after-if-ending-on-negated-true-under-errexit",
+        "after-negated-group-under-errexit",
+        "in-substitution-of-assignment",
+        "in-double-quoted-substitution",
     ],
 )
 def test_an_apply_joined_to_another_command_applies(tmp_path: Path, run: str) -> None:
