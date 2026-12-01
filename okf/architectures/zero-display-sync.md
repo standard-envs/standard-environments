@@ -70,7 +70,9 @@ WorkOS session. Since 2026-12-01 (STA-145) an application writer owns that row a
 its callers use it; the database trigger remains through this release and is dropped in
 a follow-up release once the API writer is deployed. A committed write updates both rows
 in one transaction, while the browser holds that write's answer over a replica that has
-not shown the commit until its one-shot deadline. The key
+not shown the commit until its one-shot deadline. An unmatched write then reads REST until
+the replica shows that commit or a later answer for the same row supersedes it; a matched
+write clears its override. The key
 and repository tables publish named columns only, the key row's salt and hash never
 among them, and the repository link follows its source through `repoBenchmarks`; a link
 whose benchmark is archived is not read, as REST's live-benchmark join drops it, and the

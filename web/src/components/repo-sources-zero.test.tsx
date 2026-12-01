@@ -12,9 +12,10 @@ const replica = vi.hoisted(() => ({ sources: undefined as ZeroRepoSource[] | und
 vi.mock("@/lib/zero-reads", () => ({ useZeroRepoSources: /** The rows this test holds. */ () => replica.sources }));
 
 import { IdentityProvider } from "@/lib/identity";
-import { addPendingWrite, usePendingWrites } from "@/lib/pending-writes";
+import { act } from "@testing-library/react";
+import { addPendingWrite, clearPendingWrites, PENDING_WRITE_MS, usePendingWrites, useWriteExpired } from "@/lib/pending-writes";
 
-import { repoSourceMatches, repoSourcesWriteKey, useRepoSources } from "./repo-imports";
+import { markRepoWrite, repoSourceMatches, repoSourcesWriteKey, useRepoSources } from "./repo-imports";
 
 const IDENTITY = { userId: "alice", displayName: "Alice", role: "contributor" as const, canReview: false };
 const SOURCE: ZeroRepoSource = { sourceId: "11111111-1111-4111-8111-111111111111", ownerId: "alice", installationId: 7,
@@ -42,8 +43,29 @@ function wrapper({ children }: { children: ReactNode }) {
   );
 }
 
-beforeEach(/** Start each test with no replica rows. */ () => {
+it("ends an expired add when the source's fields changed after expiry", /** A stale same-id row is not the commit; a changed one is. */ () => {
+  vi.useFakeTimers();
+  markRepoWrite("alice", PAGE_SOURCE, "add");
+  act(/** End its one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
+  const stale = [{ ...SOURCE, installationId: 8 }];
+  const changed = [{ ...SOURCE, fullName: "acme/renamed" }];
+  const { result, rerender } = renderHook(/** Render the expiry flag for a replica snapshot. */ ({ rows }) => useWriteExpired(repoSourcesWriteKey("alice"), rows), {
+    initialProps: { rows: stale as ZeroRepoSource[] },
+  });
+  expect(result.current).toBe(true);
+  rerender({ rows: changed });
+  expect(result.current).toBe(false);
+  markRepoWrite("alice", PAGE_SOURCE, "remove");
+  const removal = renderHook(/** Render the removal override after the confirmed add. */ ({ rows }) => usePendingWrites<RepoSource[] | undefined>(repoSourcesWriteKey("alice"), rows), {
+    initialProps: { rows: [] as ZeroRepoSource[] },
+  });
+  expect(removal.result.current).toHaveLength(0);
+  vi.useRealTimers();
+});
+
+beforeEach(/** Start each test with no replica rows or pending writes. */ () => {
   replica.sources = undefined;
+  clearPendingWrites();
   vi.unstubAllGlobals();
 });
 
@@ -89,5 +111,72 @@ it("keeps a repository write until the replica carries its fields", /** A stale 
   });
   expect(result.current).toHaveLength(1);
   rerender({ rows: [{ ...stale[0], installationId: 8, fullName: "acme/renamed" }] });
+  expect(result.current).toHaveLength(0);
+});
+
+it("keeps a removal over a replica that has not shown the connect", /** A pre-connect snapshot is not evidence of the removal. */ () => {
+  markRepoWrite("alice", PAGE_SOURCE, "add");
+  markRepoWrite("alice", PAGE_SOURCE, "remove");
+  const { result, rerender } = renderHook(/** Render the removal override for a replica snapshot. */ ({ rows }) => usePendingWrites<RepoSource[] | undefined>(repoSourcesWriteKey("alice"), rows), {
+    initialProps: { rows: [] as ZeroRepoSource[] },
+  });
+  expect(result.current).toHaveLength(1);
+  rerender({ rows: [SOURCE] });
+  expect(result.current).toHaveLength(1);
+  rerender({ rows: [] });
+  expect(result.current).toHaveLength(0);
+});
+
+it("confirms a removal after a connect the replica already showed", /** Presence already seen is not needed again after the delete. */ () => {
+  markRepoWrite("alice", PAGE_SOURCE, "add");
+  const { result, rerender } = renderHook(/** Render the add override for a replica snapshot. */ ({ rows }) => usePendingWrites<RepoSource[] | undefined>(repoSourcesWriteKey("alice"), rows), {
+    initialProps: { rows: [SOURCE] as ZeroRepoSource[] },
+  });
+  expect(result.current).toHaveLength(0);
+  markRepoWrite("alice", PAGE_SOURCE, "remove");
+  rerender({ rows: [] });
+  expect(result.current).toHaveLength(0);
+});
+
+it("ends an expired add whose source was absent at expiry", /** The first row after an empty snapshot is the add. */ () => {
+  vi.useFakeTimers();
+  markRepoWrite("alice", PAGE_SOURCE, "add");
+  act(/** End its one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
+  const changed = [{ ...SOURCE, fullName: "acme/renamed" }];
+  const { result, rerender } = renderHook(/** Render the expiry flag for a replica snapshot. */ ({ rows }) => useWriteExpired(repoSourcesWriteKey("alice"), rows), {
+    initialProps: { rows: [] as ZeroRepoSource[] },
+  });
+  expect(result.current).toBe(true);
+  rerender({ rows: changed });
+  expect(result.current).toBe(false);
+  vi.useRealTimers();
+});
+
+it("keeps a removal over a row whose source id is still present", /** A renamed source is not absent. */ () => {
+  markRepoWrite("alice", PAGE_SOURCE, "remove");
+  const changed = [{ ...SOURCE, fullName: "acme/renamed" }];
+  const { result, rerender } = renderHook(/** Render the removal override for a replica snapshot. */ ({ rows }) => usePendingWrites<RepoSource[] | undefined>(repoSourcesWriteKey("alice"), rows), {
+    initialProps: { rows: changed as ZeroRepoSource[] },
+  });
+  expect(result.current).toHaveLength(1);
+  rerender({ rows: [] });
+  expect(result.current).toHaveLength(0);
+});
+
+it("confirms a removal at once when no connect preceded it", /** A normal removal sees the row absent. */ () => {
+  markRepoWrite("alice", PAGE_SOURCE, "remove");
+  const { result } = renderHook(/** Render the removal override for a replica snapshot. */ ({ rows }) => usePendingWrites<RepoSource[] | undefined>(repoSourcesWriteKey("alice"), rows), {
+    initialProps: { rows: [] as ZeroRepoSource[] },
+  });
+  expect(result.current).toHaveLength(0);
+});
+
+it("confirms a repository removal after seeing the row", /** Absence after presence ends the override. */ () => {
+  markRepoWrite("alice", PAGE_SOURCE, "remove");
+  const { result, rerender } = renderHook(/** Render the removal override for a replica snapshot. */ ({ rows }) => usePendingWrites<RepoSource[] | undefined>(repoSourcesWriteKey("alice"), rows), {
+    initialProps: { rows: [SOURCE] },
+  });
+  expect(result.current).toHaveLength(1);
+  rerender({ rows: [] });
   expect(result.current).toHaveLength(0);
 });

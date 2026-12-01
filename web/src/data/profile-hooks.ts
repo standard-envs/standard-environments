@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { peopleKeys } from "./people-hooks";
@@ -40,11 +42,21 @@ function profileFromZero(row: ZeroViewerProfile, owner: ProfileOwner): Profile {
   };
 }
 
+/** Whether a changed replica row differs in a profile field, not only in an attached switch. */
+export function profileSupersedes(previous: unknown, replica: unknown): boolean {
+  if (!previous || typeof previous !== "object" || !replica || typeof replica !== "object") return false;
+  const before = previous as ZeroViewerProfile;
+  const after = replica as ZeroViewerProfile;
+  return before.firstName !== after.firstName || before.lastName !== after.lastName
+    || before.githubUsername !== after.githubUsername || before.linkedinUrl !== after.linkedinUrl
+    || before.websiteUrl !== after.websiteUrl || before.profileComplete !== after.profileComplete;
+}
+
 /** The signed-in account's own profile: the replica answers it, REST only when it cannot. */
 export function useProfile(userId: string, owner: ProfileOwner) {
   const zero = useZeroViewerProfile(!!userId, "viewer.profile");
   const row = zero && typeof zero === "object" && "userId" in zero ? (zero as ZeroViewerProfile) : undefined;
-  // A write that outlives its one shot asks REST until the replica changes.
+  // A write that outlives its one shot asks REST until the replica shows its commit.
   const expired = useWriteExpired(profileWriteKey(userId), row);
   // A read that withdrew sends the page back to REST, which rechecks the session.
   const rest = useQuery({
@@ -52,12 +64,16 @@ export function useProfile(userId: string, owner: ProfileOwner) {
     queryFn: /** REST answers when no replica row is held. */ ({ signal }) => fetchProfile(signal),
     enabled: !!userId && (row === undefined || expired) && zero !== ZERO_PENDING,
   });
+  const refetchProfile = rest.refetch;
+  useEffect(/** Ask REST once when a save outlives its one shot, even over a cached save answer. */ () => {
+    if (expired) void refetchProfile();
+  }, [expired, refetchProfile]);
   const fromZero = row !== undefined;
   const base = row ? profileFromZero(row, owner) : rest.data;
   // A save's answer stays shown until its commit reaches the replica or its one shot ends.
   const writes = usePendingWrites<Profile | undefined>(profileWriteKey(userId), row);
   const data = expired ? applyPending(rest.data ?? base, writes) : applyPending(base, writes);
-  return { ...rest, ...(expired ? rest : zeroQueryStatus(fromZero, rest)), data };
+  return { ...rest, ...(expired ? rest : zeroQueryStatus(fromZero, rest, zero === ZERO_PENDING)), data };
 }
 
 export function useWriteProfile(userId: string) {
@@ -70,7 +86,7 @@ export function useWriteProfile(userId: string) {
       await queryClient.cancelQueries({ queryKey: profileKeys.own(userId) });
       // The replica's row is the read; the cached answer is the REST fallback. The pending
       // write keeps the saved values visible until the row shows that commit.
-      addPendingWrite<Profile | undefined>(profileWriteKey(userId), {
+      const accepted = addPendingWrite<Profile | undefined>(profileWriteKey(userId), {
         subject: "profile",
         sequence: context?.sequence,
         apply: /** The saved profile, whatever rows are shown. */ () => profile,
@@ -81,8 +97,9 @@ export function useWriteProfile(userId: string) {
             && row.githubUsername === profile.githubUsername && row.linkedinUrl === profile.linkedinUrl
             && row.websiteUrl === profile.websiteUrl && row.profileComplete === profile.profileComplete;
         },
+        supersedes: /** A replica profile whose fields changed after this answer, even to another tab's values. */ profileSupersedes,
       });
-      queryClient.setQueryData(profileKeys.own(userId), profile);
+      if (accepted) queryClient.setQueryData(profileKeys.own(userId), profile);
       // Names shown elsewhere (Owner column, People, leaderboard credits) are now stale.
       void queryClient.invalidateQueries({ queryKey: personNamesKeys.all });
       void queryClient.invalidateQueries({ queryKey: peopleKeys.all });

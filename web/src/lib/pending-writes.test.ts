@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { addPendingWrite, applyPending, clearPendingWrites, PENDING_WRITE_MS, pendingWrites, usePendingWrites, useWriteExpired } from "./pending-writes";
+import { addPendingWrite, applyPending, clearPendingWrites, expiredWrites, PENDING_WRITE_MS, pendingWrites, usePendingWrites, useWriteExpired, writeConfirmed } from "./pending-writes";
 
 beforeEach(/** Start each test with no pending writes. */ () => clearPendingWrites());
 afterEach(/** Restore real timers. */ () => { vi.useRealTimers(); });
@@ -50,16 +50,17 @@ it("shows a write added while a hook is mounted", /** The store wakes the mounte
   expect(result.current).toHaveLength(1);
 });
 
-it("asks REST after an unmatched one shot, and stops once the replica changes", /** Expiry falls back, a new row recovers. */ () => {
+it("asks REST after an unmatched one shot until the replica confirms it", /** Expiry falls back; a matching value recovers. */ () => {
   vi.useFakeTimers();
   const { result, rerender } = renderHook(/** Render the expiry view for a replica value. */ ({ replica }) => useWriteExpired("probe", replica), {
     initialProps: { replica: 1 },
   });
-  act(/** Start a write that never matches. */ () => addPendingWrite("probe", {
+  act(/** Start a write the replica does not show yet. */ () => addPendingWrite("probe", {
     apply: /** Keep the value. */ (value: number) => value,
-    matches: /** Never matches in this test. */ () => false,
+    matches: /** The replica holds two. */ (replica) => replica === 2,
   }));
   act(/** End its one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
+  expect(expiredWrites("probe")).toHaveLength(1);
   expect(result.current).toBe(true);
   rerender({ replica: 2 });
   expect(result.current).toBe(false);
@@ -80,4 +81,86 @@ it("holds a remove over a stale absence until its deadline", /** A pre-connect s
   expect(applyPending(5, pendingWrites<number>("probe"))).toBe(0);
   vi.advanceTimersByTime(PENDING_WRITE_MS);
   expect(pendingWrites("probe")).toHaveLength(0);
+});
+
+it("keeps a write over a replica row it did not write", /** Another tab's row is not this write's commit. */ () => {
+  addPendingWrite("profile", {
+    apply: /** Keep the saved profile. */ () => ({ firstName: "Saved" }),
+    matches: /** The replica shows the saved profile. */ (replica) =>
+      !!replica && typeof replica === "object"
+      && (replica as { firstName?: string }).firstName === "Saved",
+  });
+  const { result, rerender } = renderHook(/** Render pending writes for a replica snapshot. */ ({ replica }) => usePendingWrites<{ firstName: string }>("profile", replica), {
+    initialProps: { replica: { firstName: "Other" } },
+  });
+  expect(result.current).toHaveLength(1);
+  rerender({ replica: { firstName: "Saved" } });
+  expect(result.current).toHaveLength(0);
+});
+
+it("does not supersede on a replica change before the one shot ends", /** Baseline is the expiry snapshot, not the write time. */ () => {
+  vi.useFakeTimers();
+  addPendingWrite("profile", {
+    apply: /** Keep the saved profile. */ () => ({ firstName: "Saved" }),
+    matches: /** The replica shows the saved profile. */ (replica) => !!replica && typeof replica === "object"
+      && (replica as { firstName?: string }).firstName === "Saved",
+    supersedes: /** A defined previous row that changed is newer. */ (previous, replica) => previous !== undefined && previous !== replica,
+  });
+  const { result, rerender } = renderHook(/** Render the expiry flag for a replica snapshot. */ ({ replica }) => useWriteExpired("profile", replica), {
+    initialProps: { replica: { firstName: "Stale" } },
+  });
+  rerender({ replica: { firstName: "Earlier" } });
+  act(/** End its one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
+  expect(result.current).toBe(true);
+  rerender({ replica: { firstName: "Later" } });
+  expect(result.current).toBe(false);
+});
+
+it("records confirmed presence when an expired add matches", /** A later remove can trust an expired add's seen row. */ () => {
+  vi.useFakeTimers();
+  addPendingWrite("repos", {
+    subject: "source:x",
+    kind: "add",
+    apply: /** Keep the shown rows. */ (rows) => rows,
+    matches: /** The replica shows the added source. */ (replica) => replica === "seen",
+  });
+  act(/** End its one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
+  renderHook(/** Render the expiry flag for the added source. */ () => useWriteExpired("repos", "seen"));
+  expect(writeConfirmed("repos", "source:x")).toBe(true);
+});
+
+it("waits for a defined replica before taking the expiry baseline", /** An absent row cannot be a supersession baseline. */ () => {
+  vi.useFakeTimers();
+  addPendingWrite("profile", {
+    apply: /** Keep the saved profile. */ () => ({ firstName: "Saved" }),
+    matches: /** The replica shows the saved profile. */ (replica) => !!replica && typeof replica === "object"
+      && (replica as { firstName?: string }).firstName === "Saved",
+    supersedes: /** A defined previous row that changed is newer. */ (previous, replica) => previous !== undefined && previous !== replica,
+  });
+  const { result, rerender } = renderHook(/** Render the expiry flag for a replica snapshot. */ ({ replica }) => useWriteExpired("profile", replica), {
+    initialProps: { replica: undefined as { firstName: string } | undefined },
+  });
+  act(/** End its one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
+  expect(result.current).toBe(true);
+  rerender({ replica: { firstName: "Other" } });
+  expect(result.current).toBe(true);
+  rerender({ replica: { firstName: "Later" } });
+  expect(result.current).toBe(false);
+});
+
+it("ends an expired write when the replica changes to a newer answer", /** A superseding commit ends the REST fallback. */ () => {
+  vi.useFakeTimers();
+  addPendingWrite("profile", {
+    apply: /** Keep the saved profile. */ () => ({ firstName: "Saved" }),
+    matches: /** The replica shows the saved profile. */ (replica) => !!replica && typeof replica === "object"
+      && (replica as { firstName?: string }).firstName === "Saved",
+    supersedes: /** A defined previous row that changed is newer than the expired answer. */ (previous, replica) => previous !== undefined && previous !== replica,
+  });
+  const { result, rerender } = renderHook(/** Render the expiry flag for a replica snapshot. */ ({ replica }) => useWriteExpired("profile", replica), {
+    initialProps: { replica: { firstName: "Stale" } },
+  });
+  act(/** End its one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
+  expect(result.current).toBe(true);
+  rerender({ replica: { firstName: "Other" } });
+  expect(result.current).toBe(false);
 });

@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 
-import { clearPendingWrites, pendingWrites } from "@/lib/pending-writes";
+import { addPendingWrite, clearPendingWrites, pendingWrites, PENDING_WRITE_MS } from "@/lib/pending-writes";
 import type { ApiKey } from "./api-keys-client";
 import type { ZeroApiKey, ZeroViewerProfile } from "@/lib/zero-reads";
 
@@ -21,8 +21,8 @@ vi.mock("@/lib/zero-reads", async (importOriginal) => ({
   useZeroKeyPrefix: /** The prefix the token mint answered with. */ () => replica.prefix,
 }));
 
-import { apiKeysWriteKey, useApiKeys, useCreateApiKey, useRecordGatewayCalls, useRevokeApiKey, useSaveRecordGatewayCalls } from "./api-keys-hooks";
-import { profileWriteKey, useProfile, useWriteProfile } from "./profile-hooks";
+import { apiKeyKeys, apiKeysWriteKey, recordSupersedes, recordWriteKey, useApiKeys, useCreateApiKey, useRecordGatewayCalls, useRevokeApiKey, useSaveRecordGatewayCalls } from "./api-keys-hooks";
+import { profileKeys, profileSupersedes, profileWriteKey, useProfile, useWriteProfile } from "./profile-hooks";
 
 /** The query client each test can write a save answer into. */
 let client: QueryClient;
@@ -59,6 +59,14 @@ it("answers the profile from the replica row with no REST read", /** The replica
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
+it("ignores a replica change that leaves the profile fields alone", /** A toggled switch is not a newer profile. */ () => {
+  const row: ZeroViewerProfile = { userId: "alice", firstName: "Ada", lastName: "Lovelace", githubUsername: "ada",
+    linkedinUrl: null, websiteUrl: null, profileComplete: true, recordGatewayCalls: false };
+  expect(profileSupersedes(row, { ...row, recordGatewayCalls: true })).toBe(false);
+  expect(profileSupersedes(row, { ...row, firstName: "Grace" })).toBe(true);
+  expect(profileSupersedes(undefined, row)).toBe(false);
+});
+
 it("reads the profile over REST when the replica holds no row", /** No replica row falls back to REST. */ async () => {
   const fetchMock = vi.fn(async () => Response.json(profileWire));
   vi.stubGlobal("fetch", fetchMock);
@@ -71,7 +79,7 @@ it("shows the deployment prefix on a replica key row and reads no REST list", /*
   replica.keys = [KEY];
   const fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);
-  const { result } = renderHook(() => useApiKeys("alice"), { wrapper });
+  const { result } = renderHook(/** Render the key list. */ () => useApiKeys("alice"), { wrapper });
   await waitFor(() => expect(result.current.data).toHaveLength(1));
   expect(result.current.data?.[0]).toMatchObject({ prefix: "abc123", startsWith: "ge-sk-abc123", label: "laptop" });
   expect(fetchMock).not.toHaveBeenCalled();
@@ -126,6 +134,69 @@ it("shows a saved call-record switch until the replica row catches up", /** The 
   await waitFor(() => expect(read.result.current.data).toBe(false));
   write.result.current.mutate(true);
   await waitFor(() => expect(read.result.current.data).toBe(true));
+  replica.profile = { ...PROFILE, recordGatewayCalls: true };
+  read.rerender();
+  await waitFor(() => expect(pendingWrites(recordWriteKey("alice"))).toHaveLength(0));
+  expect(read.result.current.data).toBe(true);
+});
+
+it("asks REST again when a profile save outlives its one shot", /** A cached save answer is not a current read. */ async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  replica.profile = PROFILE;
+  client.setDefaultOptions({ queries: { retry: false, staleTime: Infinity } });
+  client.setQueryData(profileKeys.own("alice"), { firstName: "Saved", lastName: "A", githubUsername: null,
+    linkedinUrl: null, websiteUrl: null, displayName: "Alice A", email: "alice@example.test", role: "contributor", profileComplete: true });
+  const fetchMock = vi.fn(async () => Response.json(profileWire));
+  vi.stubGlobal("fetch", fetchMock);
+  const { result } = renderHook(/** Render the profile. */ () => useProfile("alice", OWNER), { wrapper });
+  act(/** Start a save the replica never shows. */ () => addPendingWrite(profileWriteKey("alice"), {
+    apply: /** Keep the saved profile. */ () => ({ ...result.current.data!, firstName: "Saved" }),
+    matches: /** Never matches in this test. */ () => false,
+  }));
+  await waitFor(() => expect(result.current.data?.firstName).toBe("Saved"));
+  act(/** End its one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+  vi.useRealTimers();
+});
+
+it("asks REST again when a call-record save outlives its one shot", /** A cached switch answer is not a current read. */ async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  replica.profile = PROFILE;
+  client.setDefaultOptions({ queries: { retry: false, staleTime: Infinity } });
+  client.setQueryData(apiKeyKeys.recordCalls("alice"), true);
+  const fetchMock = vi.fn(async () => Response.json({ record: false }));
+  vi.stubGlobal("fetch", fetchMock);
+  const { result } = renderHook(/** Render the call-record switch. */ () => useRecordGatewayCalls("alice"), { wrapper });
+  act(/** Start a save the replica never shows. */ () => addPendingWrite(recordWriteKey("alice"), {
+    apply: /** Keep the saved switch. */ () => true,
+    matches: /** Never matches in this test. */ () => false,
+  }));
+  await waitFor(() => expect(result.current.data).toBe(true));
+  act(/** End its one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+  vi.useRealTimers();
+});
+
+it("ignores a profile change that leaves the call-record switch alone", /** A name change is not a newer switch. */ () => {
+  expect(recordSupersedes(PROFILE, { ...PROFILE, firstName: "Alice B" })).toBe(false);
+  expect(recordSupersedes(PROFILE, { ...PROFILE, recordGatewayCalls: true })).toBe(true);
+});
+
+it("keeps the saved call-record switch over an unrelated profile change", /** Only a switch change ends the fallback. */ async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  replica.profile = PROFILE;
+  const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => Response.json({ record: init?.method === "PUT" }));
+  vi.stubGlobal("fetch", fetchMock);
+  const read = renderHook(/** Render the call-record switch. */ () => useRecordGatewayCalls("alice"), { wrapper });
+  const write = renderHook(/** Save the call-record switch. */ () => useSaveRecordGatewayCalls("alice"), { wrapper });
+  await waitFor(() => expect(read.result.current.data).toBe(false));
+  write.result.current.mutate(true);
+  await waitFor(() => expect(read.result.current.data).toBe(true));
+  act(/** End its one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
+  replica.profile = { ...PROFILE, firstName: "Alice B" };
+  read.rerender();
+  expect(read.result.current.data).toBe(true);
+  vi.useRealTimers();
 });
 
 it("does not hide the replica's other keys when a create seeds no REST cache", /** A create adds to the rows shown. */ async () => {
@@ -179,4 +250,20 @@ it("keeps a key hidden when its create reaches the replica after its revoke", /*
   replica.keys = [KEY, { ...created, revokedAt: 1_700_000_100_000 }];
   list.rerender();
   await waitFor(() => expect(list.result.current.data?.find(/** The revoked row. */ (key) => key.prefix === "newkey")?.revokedAt).toBe(new Date(1_700_000_100_000).toISOString()));
+});
+
+it("asks REST after a key write outlives its one shot", /** Expiry falls back to a fresh read. */ async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  replica.keys = [KEY];
+  const fetchMock = vi.fn(async () => Response.json([]));
+  vi.stubGlobal("fetch", fetchMock);
+  const { result } = renderHook(/** Render the key list. */ () => useApiKeys("alice"), { wrapper });
+  await waitFor(() => expect(result.current.data).toHaveLength(1));
+  act(/** Start a write the replica never shows. */ () => addPendingWrite(apiKeysWriteKey("alice"), {
+    apply: /** Keep the rows. */ (rows) => rows,
+    matches: /** Never matches in this test. */ () => false,
+  }));
+  act(/** End its one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+  vi.useRealTimers();
 });

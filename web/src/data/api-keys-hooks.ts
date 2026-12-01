@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
@@ -58,7 +60,7 @@ export function useApiKeys(userId: string) {
   // A create or revoke answer stays shown until its commit reaches the replica or its one shot ends.
   const writes = usePendingWrites<ApiKey[] | undefined>(apiKeysWriteKey(userId), rows);
   const data = expired ? applyPending(rest.data ?? base, writes) : applyPending(base, writes);
-  return { ...rest, ...(expired ? rest : zeroQueryStatus(fromZero, rest)), data };
+  return { ...rest, ...(expired ? rest : zeroQueryStatus(fromZero, rest, zero === ZERO_PENDING)), data };
 }
 
 /** Creates a key and refreshes the list; the caller keeps the one-time secret. */
@@ -73,15 +75,15 @@ export function useCreateApiKey(userId: string, current?: readonly ApiKey[]) {
     onSuccess: /** Keep the new key until its commit reaches the replica. */ (created, _vars, context) => {
       /** The new key first, with the rows shown once and this key only once. */
       const apply = (base: ApiKey[] | undefined) => [created.apiKey,
-        ...(base ?? current ?? []).filter((key) => key.prefix !== created.apiKey.prefix)];
-      addPendingWrite<ApiKey[] | undefined>(apiKeysWriteKey(userId), {
+        ...(base ?? current ?? []).filter(/** Drop an earlier copy of this key. */ (key) => key.prefix !== created.apiKey.prefix)];
+      const accepted = addPendingWrite<ApiKey[] | undefined>(apiKeysWriteKey(userId), {
         subject: `key:${created.apiKey.prefix}`,
         sequence: context?.sequence,
         apply,
         matches: /** Whether the replica holds this key. */ (replica) => Array.isArray(replica)
-          && replica.some((row) => (row as ZeroApiKey).prefix === created.apiKey.prefix),
+          && replica.some(/** The new key is present. */ (row) => (row as ZeroApiKey).prefix === created.apiKey.prefix),
       });
-      queryClient.setQueryData<ApiKey[]>(apiKeyKeys.own(userId), apply);
+      if (accepted) queryClient.setQueryData<ApiKey[]>(apiKeyKeys.own(userId), apply);
       void queryClient.invalidateQueries({ queryKey: apiKeyKeys.own(userId) });
     },
   });
@@ -96,43 +98,47 @@ export function useRevokeApiKey(userId: string, current?: readonly ApiKey[]) {
     // The row leaves the cache at once; the refresh is not awaited, as for create.
     onSuccess: /** Keep the key hidden until its revoke reaches the replica. */ (_done, prefix, context) => {
       /** The revoked key gone from the rows shown. */
-      const apply = (base: ApiKey[] | undefined) => (base ?? current ?? []).filter((key) => key.prefix !== prefix);
-      addPendingWrite<ApiKey[] | undefined>(apiKeysWriteKey(userId), {
+      const apply = (base: ApiKey[] | undefined) => (base ?? current ?? []).filter(/** Remove the revoked key. */ (key) => key.prefix !== prefix);
+      const accepted = addPendingWrite<ApiKey[] | undefined>(apiKeysWriteKey(userId), {
         subject: `key:${prefix}`,
         sequence: context?.sequence,
         apply,
         matches: /** Whether the replica shows the key revoked; absence can predate its create. */ (replica) =>
-          Array.isArray(replica) && replica.some(
+          Array.isArray(replica) && replica.some(/** The key is shown revoked. */
             (row) => (row as ZeroApiKey).prefix === prefix && (row as ZeroApiKey).revokedAt !== null,
           ),
       });
-      queryClient.setQueryData<ApiKey[]>(apiKeyKeys.own(userId), apply);
+      if (accepted) queryClient.setQueryData<ApiKey[]>(apiKeyKeys.own(userId), apply);
       void queryClient.invalidateQueries({ queryKey: apiKeyKeys.own(userId) });
     },
   });
 }
 
-/** One replica profile row's call-record switch, or undefined when no row is held. */
-function recordSwitch(zero: unknown): boolean | undefined {
-  return zero && typeof zero === "object" && "userId" in zero
-    ? (zero as ZeroViewerProfile).recordGatewayCalls
-    : undefined;
+/** Whether a real replica profile row's call-record switch differs from the one shown before. */
+export function recordSupersedes(previous: unknown, replica: unknown): boolean {
+  if (!previous || typeof previous !== "object" || !replica || typeof replica !== "object") return false;
+  return (previous as ZeroViewerProfile).recordGatewayCalls !== (replica as ZeroViewerProfile).recordGatewayCalls;
 }
 
 /** Whether the signed-in user's gateway calls are kept as call records. */
 export function useRecordGatewayCalls(userId: string) {
   const zero = useZeroViewerProfile(!!userId);
-  const held = recordSwitch(zero);
-  const expired = useWriteExpired(recordWriteKey(userId), zero);
+  const row = zero && typeof zero === "object" && "userId" in zero ? (zero as ZeroViewerProfile) : undefined;
+  const held = row?.recordGatewayCalls;
+  const expired = useWriteExpired(recordWriteKey(userId), row);
   const rest = useQuery({
     queryKey: apiKeyKeys.recordCalls(userId),
     queryFn: /** REST answers when the profile row is absent. */ ({ signal }) => fetchRecordGatewayCalls(signal),
     enabled: !!userId && (held === undefined || expired) && zero !== ZERO_PENDING,
   });
+  const refetchRecord = rest.refetch;
+  useEffect(/** Ask REST once when a save outlives its one shot, even over a cached save answer. */ () => {
+    if (expired) void refetchRecord();
+  }, [expired, refetchRecord]);
   const fromZero = held !== undefined;
-  const writes = usePendingWrites<boolean | undefined>(recordWriteKey(userId), zero);
+  const writes = usePendingWrites<boolean | undefined>(recordWriteKey(userId), row);
   const data = expired ? applyPending(rest.data ?? held, writes) : applyPending(held ?? rest.data, writes);
-  return { ...rest, ...(expired ? rest : zeroQueryStatus(fromZero, rest)), data };
+  return { ...rest, ...(expired ? rest : zeroQueryStatus(fromZero, rest, zero === ZERO_PENDING)), data };
 }
 
 /** Saves the call-record switch; the saved value replaces the cached one, and the
@@ -144,15 +150,16 @@ export function useSaveRecordGatewayCalls(userId: string) {
     onMutate: /** The request's start order, so a late answer cannot win. */ () => ({ sequence: nextWriteSequence() }),
     // A read still running may predate the save; cancelled, it cannot land over it.
     onSuccess: /** Keep the saved switch until its commit reaches the replica. */ async (record, _vars, context) => {
-      addPendingWrite<boolean | undefined>(recordWriteKey(userId), {
+      const accepted = addPendingWrite<boolean | undefined>(recordWriteKey(userId), {
         subject: "record",
         sequence: context?.sequence,
         apply: /** The saved switch, whatever row is shown. */ () => record,
         matches: /** Whether the profile row shows this switch. */ (replica) => !!replica && typeof replica === "object"
           && (replica as ZeroViewerProfile).recordGatewayCalls === record,
+        supersedes: /** A later row whose switch changed, not an unrelated profile change. */ recordSupersedes,
       });
       await queryClient.cancelQueries({ queryKey: apiKeyKeys.recordCalls(userId) });
-      queryClient.setQueryData(apiKeyKeys.recordCalls(userId), record);
+      if (accepted) queryClient.setQueryData(apiKeyKeys.recordCalls(userId), record);
     },
   });
 }
