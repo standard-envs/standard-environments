@@ -2082,12 +2082,12 @@ async def fail_fast_queued_run_group_siblings(
     )
 
 
-async def group_skill_overlay(
-    session: AsyncSession, group_id: UUID
-) -> RunSkillOverlayRead | None:
-    """The frozen skill overlay of one group's lowest-ordinal target, if any."""
-    initial_job = (
+def _target_representative_job_subquery(group_ids: tuple[UUID, ...]) -> sa.Subquery:
+    """One initial job id per `(group_id, target_ordinal)` so retry children never
+    mask another target's launch configuration."""
+    return (
         sa.select(
+            RunGroupAttemptSlot.group_id,
             RunGroupAttemptSlot.target_ordinal,
             sa.func.min(sa.cast(RunGroupAttemptInitialJob.job_id, sa.Text))
             .cast(sa.Uuid)
@@ -2097,14 +2097,27 @@ async def group_skill_overlay(
             RunGroupAttemptInitialJob,
             RunGroupAttemptInitialJob.slot_id == RunGroupAttemptSlot.slot_id,
         )
-        .where(RunGroupAttemptSlot.group_id == group_id)
-        .group_by(RunGroupAttemptSlot.target_ordinal)
+        .where(RunGroupAttemptSlot.group_id.in_(group_ids))
+        .group_by(RunGroupAttemptSlot.group_id, RunGroupAttemptSlot.target_ordinal)
         .subquery()
     )
+
+
+async def group_skill_overlay(
+    session: AsyncSession, group_id: UUID
+) -> RunSkillOverlayRead | None:
+    """The frozen skill overlay of one group's lowest-ordinal target, if any."""
+    initial_job = _target_representative_job_subquery((group_id,))
     config = await session.scalar(
         sa.select(JobSubmission.harbor_job_config)
         .select_from(RunGroupTarget)
-        .outerjoin(initial_job, initial_job.c.target_ordinal == RunGroupTarget.ordinal)
+        .outerjoin(
+            initial_job,
+            sa.and_(
+                initial_job.c.group_id == RunGroupTarget.group_id,
+                initial_job.c.target_ordinal == RunGroupTarget.ordinal,
+            ),
+        )
         .outerjoin(JobSubmission, JobSubmission.job_id == initial_job.c.job_id)
         .where(RunGroupTarget.group_id == group_id)
         .order_by(RunGroupTarget.ordinal)
@@ -2245,22 +2258,7 @@ async def _calculated_reads(
     )
     # 430: each target reads an initial child job of its own slots -- a retry
     # child carries one target, so a group-wide pick misreads the rest.
-    target_representative_job = (
-        sa.select(
-            RunGroupAttemptSlot.group_id,
-            RunGroupAttemptSlot.target_ordinal,
-            sa.func.min(sa.cast(RunGroupAttemptInitialJob.job_id, sa.Text))
-            .cast(sa.Uuid)
-            .label("job_id"),
-        )
-        .join(
-            RunGroupAttemptInitialJob,
-            RunGroupAttemptInitialJob.slot_id == RunGroupAttemptSlot.slot_id,
-        )
-        .where(RunGroupAttemptSlot.group_id.in_(group_ids))
-        .group_by(RunGroupAttemptSlot.group_id, RunGroupAttemptSlot.target_ordinal)
-        .subquery()
-    )
+    target_representative_job = _target_representative_job_subquery(group_ids)
     target_rows = (
         await session.execute(
             sa.select(

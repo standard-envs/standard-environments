@@ -62,3 +62,17 @@
   status: pass
   method: "Re-read Stored run group rows, Skill overlays, and Run group lists sections against run_groups.py (group_viewer_owns, group_skill_overlay, _run_group_reads, _calculated_reads), run_group_summaries.py (DETAIL_FIELDS, CALCULATION_VERSION, refresh_group, _reads, _viewer_read), and run-groups-table.tsx after review fixes; test_run_group_skill_overlay_visibility.py (13 passed) and run-groups-table.test.tsx (99 passed) pass. The remaining sections were not re-read."
   details: "Clarifies expansion-only prompts label on Zero-listed rows and the CALCULATION_VERSION 7 refill window for pre-v7 Zero summary rows."
+- note: "okf/architectures/run-submission.md"
+  by: "gemini/sta-78-hide-run-group-skill-overlay"
+  at: "2026-12-01T06:01:01.869799Z"
+  kind: reread
+  status: pass
+  method: "Re-read Run group lists and Skill overlays sections against run_groups.py (_target_representative_job_subquery, group_skill_overlay, _calculated_reads), run_group_summaries.py (_reads, refresh_group), and run-groups-client.ts (fromStoredSummary) after Round 2 PR #3073 fixes; test_run_group_skill_overlay_visibility.py (13 passed), test_skill_overlay_launch.py (17 passed), run-groups-client.test.ts (37 passed), and run-groups-table.test.tsx (99 passed) pass. Remaining sections were not re-read."
+  details: "Shares _target_representative_job_subquery between live reads and group_skill_overlay, keeps shared_projection missing-summary trial visibility on the shared audience for non-owner admins, strips skill_overlay fail-closed in fromStoredSummary for pre-v7 Zero rows, and adds a Postgres refresh_group test."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "gemini/sta-78-hide-run-group-skill-overlay"
+  at: "2026-12-01T06:01:01.869799Z"
+  kind: reread
+  status: pass
+  method: "Re-read Run group lists and Skill overlays sections against run_groups.py (_target_representative_job_subquery, group_skill_overlay, _calculated_reads), run_group_summaries.py (_reads, refresh_group), and run-groups-client.ts (fromStoredSummary) after Round 2 PR #3073 fixes; test_run_group_skill_overlay_visibility.py (13 passed), test_skill_overlay_launch.py (17 passed), run-groups-client.test.ts (37 passed), and run-groups-table.test.tsx (99 passed) pass. Remaining sections were not re-read."
+  details: "Shares _target_representative_job_subquery between live reads and group_skill_overlay, keeps shared_projection missing-summary trial visibility on the shared audience for non-owner admins, strips skill_overlay fail-closed in fromStoredSummary for pre-v7 Zero rows, and adds a Postgres refresh_group test."

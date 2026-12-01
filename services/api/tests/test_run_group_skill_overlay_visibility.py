@@ -319,11 +319,21 @@ async def test_list_run_groups_missing_summary_fallback_gates_skill_overlay(
     assert share_items[0].skill_overlay is None
 
     admin_session = _calc_session(group.group_id, OVERLAY_RECORD)
+    admin_session.scalar = AsyncMock(return_value={"skill_overlay": OVERLAY_RECORD})
     admin_session.execute = AsyncMock(
         side_effect=[
-            _Result([(group, None, NOW, False, 1)]),
+            _Result([(group, None, NOW, True, 1)]),
             *admin_session.execute.side_effect,
         ]
+    )
+    monkeypatch.setattr(
+        run_groups,
+        "_trial_data_visibility",
+        AsyncMock(
+            side_effect=lambda _s, gs, *, principal=None, **_kw: {
+                g.group_id: principal is not None for g in gs
+            }
+        ),
     )
     admin_items, _ = await summaries.list_run_groups(
         admin_session,

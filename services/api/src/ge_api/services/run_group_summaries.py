@@ -435,10 +435,9 @@ async def _reads(
         group, stored, now = row[0], row[1], row[2]
         read = _stored_read(group.group_id, stored, now)
         owner = principal is not None and group.submitted_by == principal.user_id
-        owns_overlay = group_viewer_owns(group, principal)
         can_read_trials = principal is not None and row[3]
         if read is None or (owner and not read.trial_data_visible):
-            (owner_missing if owns_overlay else missing).append(group)
+            (owner_missing if owner else missing).append(group)
         # Review finding (partial per-reader sums leak) shown invalid: this recomputes
         # the whole group, and `_run_group_reads` masks every field if one contributor
         # is unreadable; per-viewer Zero projections remain a T83 follow-up.
@@ -451,12 +450,22 @@ async def _reads(
     ):
         reads[read.group_id] = read
     missing_principal = None if shared_projection else principal
+    missing_by_id = {group.group_id: group for group in missing}
     for read in await _run_group_reads(
         session, tuple(missing), principal=missing_principal
     ):
-        reads[read.group_id] = (
+        adjusted = (
             read if read.trial_data_visible else withhold_trial_derived_data(read)
         )
+        if (
+            shared_projection
+            and adjusted.skill_overlay is None
+            and group_viewer_owns(missing_by_id[read.group_id], principal)
+        ):
+            overlay = await group_skill_overlay(session, read.group_id)
+            if overlay is not None:
+                adjusted = adjusted.model_copy(update={"skill_overlay": overlay})
+        reads[read.group_id] = adjusted
     # Stored and recalculated non-owner reads get one mask: either may answer for the
     # shared audience, which can open trials this reader cannot (`row[3]`).
     return [
