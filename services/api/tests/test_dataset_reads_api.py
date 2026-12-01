@@ -1172,7 +1172,7 @@ async def test_incomplete_round_excludes_owner_visible_nonpublic_tasks(
     assert response.json()["nearest_incomplete_round"] is None
 
 
-async def test_incomplete_round_is_not_offered_to_a_visitor_who_cannot_open_its_gap(
+async def test_incomplete_round_is_shared_between_visitor_and_member(
     client, session, two_publications, visitors
 ) -> None:
     """Every reader gets the same shared stored board over public tasks (STA-135)."""
@@ -5857,11 +5857,11 @@ async def test_dataset_leaderboard_status_ignores_hidden_member_tasks(
     assert response.json()["scores_updating"] is False
 
 
-async def test_a_purged_member_leaves_the_stored_leaderboard_at_once(
+async def test_a_purged_member_updates_then_leaves_stored_leaderboard_after_rebuild(
     client, session, two_publications
 ) -> None:
-    """A purge takes the run off the page when it commits, not when its family next
-    projects, so a failed projection cannot keep a deleted score on show."""
+    """A purge queues its family so the stored board reports updating immediately, and
+    the purge's rebuild removes the purged round from `stored_dataset_round_rows`."""
     dataset = two_publications["alpha"]
     trials = await _complete_round(
         session,
@@ -5884,6 +5884,7 @@ async def test_a_purged_member_leaves_the_stored_leaderboard_at_once(
     after_purge = await client.get(url, headers=as_user(READER))
     assert after_purge.status_code == 200, after_purge.text
     assert after_purge.json()["scores_updating"] is True
+    assert len(after_purge.json()["items"]) == 1
     await drain_score_queue(session)
     after = await client.get(url, headers=as_user(READER))
     assert after.status_code == 200, after.text

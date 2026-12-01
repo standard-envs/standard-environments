@@ -639,7 +639,7 @@ export function useDatasetLeaderboard(
       JSON.stringify(previousQuery?.queryKey.slice(0, -1)) === JSON.stringify(progressPage) ? previous : undefined,
     queryFn: async ({ signal }) => {
       const page = await datasetApi.fetchDatasetLeaderboard(datasetId, signal, { ...query, section: "progress" });
-      if (page && !page.nearestIncompleteRound && (query.incompleteOffset ?? 0) > 0) {
+      if (page && !page.building && !page.nearestIncompleteRound && (query.incompleteOffset ?? 0) > 0) {
         const offset = Math.max(0, page.incompleteRoundTotal - 1);
         if (offset !== query.incompleteOffset) return (await datasetApi.fetchDatasetLeaderboard(datasetId, signal,
           { ...query, section: "progress", incompleteOffset: offset, missingOffset: 0 })) ?? null;
@@ -656,7 +656,7 @@ export function useDatasetLeaderboard(
   /** Refresh both sections, retaining the completed query result and caller refetch options. */
   const refetch: typeof completed.refetch = async (options) => {
     const result = await completed.refetch(options);
-    if (allCompleted && result.data) await progress.refetch(options);
+    if (allCompleted && result.data && !result.data.building) await progress.refetch(options);
     return result;
   };
   return {

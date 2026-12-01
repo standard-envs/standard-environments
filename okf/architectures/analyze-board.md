@@ -529,15 +529,18 @@ Since 2026-12-01 (STA-135, 34a PR 3/3), `GET /datasets/{id}/leaderboard` and
 `GET /datasets/{id}/leaderboard/snapshot` read exclusively from `stored_dataset_rounds`
 and `stored_dataset_round_rows` (`stored_dataset_rounds.stored_dataset_leaderboard`) and
 never score trials or write marks on read. Every viewer (visitor or signed-in) receives the
-same stored board, including missing tasks built over `public_task_clause()`, and
-`held_round` resolves against `stored_dataset_round_rows`. A dataset with no built header
-(`stored_at` null) or a `definition` mark answers `building: true` (logged
-`leaderboard_building`) with empty items on every lane serving the public dataset Standard
-leaderboard (both REST routes and the Benchmarks Library page, which renders
-`BUILDING_PAGE`, skips the secondary progress read and does not persist the Building
-response in the browser cache, waking on `leaderboard:<dataset id>`). A `data` or held
-`score` mark (mid-run task score) keeps serving the stored rows with `scores_updating: true`
-until the run-end rebuild updates them. A built header with neither a mark nor a queue row
+same stored board, including missing tasks filtered by `public_task_clause()`, and
+`held_round` resolves against `stored_dataset_round_rows` (joining `stored_dataset_rounds.task_count`
+in the same statement so concurrent publish rebuilds cannot tear `missing_task_total`). A
+dataset with no built header (`stored_at` null) or a `definition` mark answers
+`building: true` (logged `leaderboard_building`) with empty items on every lane serving the
+public dataset Standard leaderboard (both REST routes, the Benchmarks Library page, which
+renders `BUILDING_PAGE`, skips the secondary progress read and does not persist the Building
+response in the browser cache, and the SE Analyze tab's public dataset candidate list, all
+waking on `leaderboard:<dataset id>`). A `data` or held `score` mark (mid-run task score,
+or a purge whose rebuild has not committed yet) keeps serving the stored rows with
+`scores_updating: true` until the rebuild updates them (a purge projects in its commit and
+asks for the rebuild right after). A built header with neither a mark nor a queue row
 is current: each change class the tests drive (a task made private, a review state, a purge,
 an owner-only trial, a re-score, a fork return and its undo, a Skill2Env approval, a
 publish) queues its family or marks in the writing transaction, and a drain that fails keeps

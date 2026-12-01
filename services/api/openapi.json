@@ -43047,7 +43047,7 @@
     },
     "/datasets/{dataset_id}/leaderboard": {
       "get": {
-        "description": "Public complete rounds plus the nearest communal round this viewer can open;\na sent round key reads that round at its current place while still incomplete.",
+        "description": "Public complete rounds plus the nearest communal incomplete round; a sent round\nkey reads that round at its current place while still incomplete.",
         "operationId": "getDatasetLeaderboard",
         "parameters": [
           {

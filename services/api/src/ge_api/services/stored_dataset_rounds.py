@@ -382,8 +382,8 @@ async def _read_nearest_incomplete(
     dataset_id: UUID,
     incomplete_offset: int,
     held_round: DatasetRoundKey | None,
-) -> tuple[StoredDatasetRoundRow | None, int]:
-    """Read the nearest stored incomplete round and its offset for *held_round*."""
+) -> tuple[StoredDatasetRoundRow | None, int, int | None]:
+    """Read the nearest stored incomplete round, offset, and snapshot task count."""
     table = StoredDatasetRoundRow
     mine = table.dataset_id == dataset_id
     if held_round is not None:
@@ -411,9 +411,14 @@ async def _read_nearest_incomplete(
             ranked_inc = (
                 sa.select(
                     table,
+                    StoredDatasetRounds.task_count.label("snapshot_task_count"),
                     (
                         sa.func.row_number().over(order_by=_nearest_stored_order()) - 1
                     ).label("position"),
+                )
+                .join(
+                    StoredDatasetRounds,
+                    StoredDatasetRounds.dataset_id == table.dataset_id,
                 )
                 .where(mine, ~table.complete)
                 .subquery("ranked_stored_incomplete")
@@ -426,25 +431,35 @@ async def _read_nearest_incomplete(
             )
             picked = (
                 await session.execute(
-                    sa.select(row_alias, ranked_inc.c.position)
+                    sa.select(
+                        row_alias,
+                        ranked_inc.c.position,
+                        ranked_inc.c.snapshot_task_count,
+                    )
                     .where(sa.or_(is_held, ranked_inc.c.position == incomplete_offset))
                     .order_by(sa.case((is_held, 0), else_=1), ranked_inc.c.position)
                     .limit(1)
                 )
             ).first()
             if picked is None:
-                return None, incomplete_offset
-            return picked[0], int(picked[1])
-    found = list(
-        await session.scalars(
-            sa.select(table)
+                return None, incomplete_offset, None
+            return picked[0], int(picked[1]), picked[2]
+    found = (
+        await session.execute(
+            sa.select(table, StoredDatasetRounds.task_count)
+            .join(
+                StoredDatasetRounds,
+                StoredDatasetRounds.dataset_id == table.dataset_id,
+            )
             .where(mine, ~table.complete)
             .order_by(*_nearest_stored_order())
             .limit(1)
             .offset(incomplete_offset)
         )
-    )
-    return (found[0] if found else None), incomplete_offset
+    ).first()
+    if found is None:
+        return None, incomplete_offset, None
+    return found[0], incomplete_offset, found[1]
 
 
 async def stored_dataset_leaderboard(
@@ -560,6 +575,7 @@ async def stored_dataset_leaderboard(
     incomplete_total = 0
     resolved_offset = incomplete_offset
     nearest_row: StoredDatasetRoundRow | None = None
+    nearest_task_count: int | None = None
     gaps: list[Mapping[Any, Any]] = []
     if section != "completed":
         incomplete_total = int(
@@ -569,7 +585,11 @@ async def stored_dataset_leaderboard(
             or 0
         )
         if incomplete_total > 0:
-            nearest_row, resolved_offset = await _read_nearest_incomplete(
+            (
+                nearest_row,
+                resolved_offset,
+                nearest_task_count,
+            ) = await _read_nearest_incomplete(
                 session, dataset_id, incomplete_offset, held_round
             )
             if nearest_row is not None:
@@ -592,6 +612,7 @@ async def stored_dataset_leaderboard(
                                     == sa.any_(
                                         sa.literal(list(ordinals), sa.ARRAY(sa.Integer))
                                     ),
+                                    public_task_clause(),
                                 )
                                 .order_by(CanonicalDatasetTask.ordinal)
                             )
@@ -623,10 +644,13 @@ async def stored_dataset_leaderboard(
         )
         for index, (_, round_id, analysis_id) in enumerate(ranked_entries)
     ]
+    progress_task_count = (
+        nearest_task_count if nearest_task_count is not None else header.task_count
+    )
     progress = (
         progress_read(
             {**named_rounds[-1], "missing_tasks": [dict(gap) for gap in gaps]},
-            task_count=header.task_count,
+            task_count=progress_task_count,
             observed=observed,
             missing_limit=missing_limit,
             missing_offset=missing_offset,

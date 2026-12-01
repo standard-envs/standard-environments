@@ -289,8 +289,8 @@ async def get_dataset_leaderboard(
     round_pool: Annotated[str | None, Query(min_length=1)] = None,
     round_number: Annotated[int | None, Query(ge=1)] = None,
 ) -> DatasetLeaderboardPage:
-    """Public complete rounds plus the nearest communal round this viewer can open;
-    a sent round key reads that round at its current place while still incomplete."""
+    """Public complete rounds plus the nearest communal incomplete round; a sent round
+    key reads that round at its current place while still incomplete."""
     held_round = _round_key(config_digest, round_pool, round_number)
     return await _read_dataset_leaderboard(
         principal,

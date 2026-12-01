@@ -274,6 +274,30 @@ describe("useDatasetLeaderboard", () => {
     }
   });
 
+  it("skips secondary progress reads while building, including on manual refetch", async () => {
+    const building: datasetApi.DatasetLeaderboardPage = {
+      items: [], total: 0, limit: 1000, offset: 0, taskCount: 0,
+      incompleteRoundTotal: 0, incompleteRoundOffset: 0, nearestIncompleteRound: null,
+      building: true,
+    };
+    const snapshot = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue(building);
+    const progress = vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue(building);
+    const { client, Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(
+      () => useDatasetLeaderboard("dataset-1", "dev-contributor", true, { incompleteOffset: 2 }, true),
+      { wrapper: Wrapper },
+    );
+    try {
+      await waitFor(() => expect(mounted.result.current.data?.building).toBe(true));
+      expect(progress).not.toHaveBeenCalled();
+      await act(async () => { await mounted.result.current.refetch(); });
+      expect(snapshot).toHaveBeenCalledTimes(2);
+      expect(progress).not.toHaveBeenCalled();
+    } finally {
+      mounted.unmount(); client.clear();
+    }
+  });
+
 });
 
 const COMPARISON_DRAFT_ID = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";

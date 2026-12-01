@@ -51,3 +51,31 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because analyze-board.md, live-events.md and run-outcome-classification.md changed. Searched all three notes with rg for stored_dataset_rounds, backfill_dataset_headers, stored_dataset_leaderboard, dataset_leaderboard, benchmarks.json and Building this leaderboard: no match. Rest of notes not read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent9/sta-135-public-standard-board-stored"
+  at: "2026-12-01T08:02:59.199744Z"
+  kind: reread
+  status: pass
+  method: "Searched both notes with rg for benchmark-analyze, fetchAllDatasetLeaderboard, candidates, rowsBuilding, Building and stored_dataset_rounds: only frontmatter links matched; verified the benchmark-analyze.tsx diff adds public-dataset Building display and leaderboard:<id> live wake only. Rest of notes not read."
+  details: "No note prose changed; verified benchmark-analyze.tsx Building parity does not alter Zero sync or GE Analyze analysis contracts."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "agent9/sta-135-public-standard-board-stored"
+  at: "2026-12-01T08:02:59.199744Z"
+  kind: reread
+  status: pass
+  method: "Searched both notes with rg for benchmark-analyze, fetchAllDatasetLeaderboard, candidates, rowsBuilding, Building and stored_dataset_rounds: only frontmatter links matched; verified the benchmark-analyze.tsx diff adds public-dataset Building display and leaderboard:<id> live wake only. Rest of notes not read."
+  details: "No note prose changed; verified benchmark-analyze.tsx Building parity does not alter Zero sync or GE Analyze analysis contracts."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent9/sta-135-public-standard-board-stored"
+  at: "2026-12-01T08:03:00.821531Z"
+  kind: reread
+  status: pass
+  method: "Reread updated passages after local review fixes against stored_dataset_rounds.py (public_task_clause on gaps, joined snapshot task_count) and benchmark-analyze.tsx. Rest of notes not re-read."
+  details: "Updated analyze-board.md and run-outcome-classification.md to reflect public_task_clause on missing_tasks, joined snapshot task_count, GE Analyze Building parity and purge rebuild timing."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent9/sta-135-public-standard-board-stored"
+  at: "2026-12-01T08:03:00.821531Z"
+  kind: reread
+  status: pass
+  method: "Reread updated passages after local review fixes against stored_dataset_rounds.py (public_task_clause on gaps, joined snapshot task_count) and benchmark-analyze.tsx. Rest of notes not re-read."
+  details: "Updated analyze-board.md and run-outcome-classification.md to reflect public_task_clause on missing_tasks, joined snapshot task_count, GE Analyze Building parity and purge rebuild timing."

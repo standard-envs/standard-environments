@@ -1896,8 +1896,10 @@ Benchmarks Library view on every lane), and `dataset_leaderboard` stays for the 
 panel action and parity tests; a live `dataset_leaderboard` call still sends four
 statements (one when a dataset has no members).
 
-Incomplete progress is separate and actionable: every viewer gets the communal
-rounds, and a round is offered only when every missing task is visible to that viewer.
+Incomplete progress is separate and actionable: every viewer receives the same shared
+communal rounds built over public tasks (`public_task_clause()`), with `missing_tasks`
+also filtered by `public_task_clause()` on read so a newly private or rejected task never
+leaks before the rebuild lands.
 An ineligible attempt leaves its task missing instead of hiding the entire
 configuration, so a later eligible score can fill that scored-round position. The
 response gives the exact number and selected offset of reachable incomplete rounds;

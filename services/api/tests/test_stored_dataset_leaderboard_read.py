@@ -130,10 +130,12 @@ class _ScriptedSession:
         scalar: list[Any] | None = None,
         executed: list[Any] | None = None,
     ) -> None:
+        """Initialize scripted query results and statement recorder."""
         self._header = header
         self._scalars = list(scalars or [])
         self._scalar = list(scalar or [])
         self._executed = list(executed or [])
+        self.executed_statements: list[Any] = []
         self.writes = 0
 
     async def get(self, model: Any, key: Any, **kwargs: Any) -> Any:
@@ -151,7 +153,8 @@ class _ScriptedSession:
         return self._scalars.pop(0)
 
     async def execute(self, statement: Any) -> Any:
-        """Return the next scripted execute result and count writes."""
+        """Return the next scripted execute result and record writes and SQL."""
+        self.executed_statements.append(statement)
         if (
             getattr(statement, "is_insert", False)
             or getattr(statement, "is_update", False)
@@ -227,10 +230,11 @@ async def test_routes_never_call_live_dataset_leaderboard_for_built_or_unbuilt(
 
     page_session = _ScriptedSession(
         header=header,
-        scalars=[header.task_ids, [incomplete_row]],
+        scalars=[header.task_ids],
         scalar=[1, 1],
         executed=[
             _result([(complete_row, round_id, analysis_id)]),
+            _result([(incomplete_row, 4)]),
             _result([task_gap], mappings=True),
         ],
     )
@@ -416,10 +420,11 @@ async def test_every_reader_gets_identical_stored_board(
     for viewer in viewers:
         s = _ScriptedSession(
             header=header,
-            scalars=[header.task_ids, [incomplete_row]],
+            scalars=[header.task_ids],
             scalar=[1, 1],
             executed=[
                 _result([(complete_row, None, None)]),
+                _result([(incomplete_row, 4)]),
                 _result(gaps, mappings=True),
             ],
         )
@@ -485,7 +490,7 @@ async def test_held_round_resolves_against_stored_rows_without_scoring(
         scalar=[2],
         executed=[
             _result([(DIGEST_RAW, cfg)]),
-            _result([(held_row, 1)]),
+            _result([(held_row, 1, 4)]),
             _result(
                 [{"task_id": uuid4(), "name": "t1", "task_version": 1}], mappings=True
             ),
@@ -520,20 +525,29 @@ async def test_backfill_dataset_headers_marks_unbuilt_and_retries_on_error(
     ds_two, board_two = uuid4(), uuid4()
 
     class _FakeBegin:
+        """No-op async transaction context manager for mocked backfill tests."""
+
         async def __aenter__(self) -> None:
+            """Enter the no-op transaction."""
             return None
 
         async def __aexit__(self, *exc: Any) -> None:
+            """Exit the no-op transaction."""
             return None
 
     class _FakeSession:
+        """Minimal session double yielding scripted unbuilt header rows."""
+
         def __init__(self, rows: list[tuple[UUID, UUID]]) -> None:
+            """Store the rows returned by `execute`."""
             self._rows = rows
 
         def begin(self) -> _FakeBegin:
+            """Return a no-op transaction context manager."""
             return _FakeBegin()
 
         async def execute(self, statement: Any) -> Any:
+            """Return the scripted unbuilt headers result."""
             return _result(self._rows)
 
     runs = [
@@ -543,6 +557,7 @@ async def test_backfill_dataset_headers_marks_unbuilt_and_retries_on_error(
 
     @asynccontextmanager
     async def session_factory() -> Any:
+        """Yield the next fake session in sequence."""
         yield runs.pop(0)
 
     created = AsyncMock(side_effect=[2, 0])
@@ -575,6 +590,7 @@ async def test_backfill_dataset_headers_marks_unbuilt_and_retries_on_error(
     # Failure schedules retry_beside and returns 0.
     @asynccontextmanager
     async def broken_factory() -> Any:
+        """Raise a simulated database error before yielding."""
         raise RuntimeError("db down")
         yield  # pragma: no cover
 
@@ -617,3 +633,117 @@ async def test_empty_built_dataset_and_unpublished_dataset(
             dataset_id=dataset_id,
         )
     assert exc.value.status_code == 404
+
+
+async def test_missing_header_data_mark_public_gaps_held_fallback_and_torn_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cover absent header, DATA mark, public gap filter, held fallback, and torn
+    header task_count during a concurrent publish rebuild."""
+    from sqlalchemy.dialects import postgresql
+
+    dataset_id = uuid4()
+    # 1. Absent header -> Building, read-only.
+    absent_session = _ScriptedSession(header=None)
+    absent = await stored_dataset_rounds.stored_dataset_leaderboard(
+        absent_session,  # type: ignore[arg-type]
+        dataset_id,
+        limit=20,
+        offset=0,
+        incomplete_offset=0,
+        missing_limit=20,
+        missing_offset=0,
+    )
+    assert absent.building is True and absent_session.writes == 0
+
+    # 2. DATA mark serves stored rows with scores_updating=True.
+    header = _header(dataset_id, task_count=4)
+    complete_row = _stored_row(dataset_id, complete=True, score=0.7, covered_tasks=4)
+    monkeypatch.setattr(
+        stored_dataset_rounds,
+        "marks_of",
+        AsyncMock(return_value={header.board_id: ("m1", "data")}),
+    )
+    monkeypatch.setattr(
+        stored_dataset_rounds, "scores_state", AsyncMock(return_value=(False, False))
+    )
+    monkeypatch.setattr(
+        stored_dataset_rounds,
+        "with_names",
+        AsyncMock(
+            side_effect=lambda _s, rounds: [
+                {
+                    **r,
+                    "contributors": [
+                        {**c, "display_name": "Alice"} for c in r["contributors"]
+                    ],
+                }
+                for r in rounds
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        stored_dataset_rounds, "observed_efforts", AsyncMock(return_value={})
+    )
+    data_session = _ScriptedSession(
+        header=header,
+        scalars=[header.task_ids],
+        scalar=[1],
+        executed=[_result([(complete_row, None, None)])],
+    )
+    data_board = await stored_dataset_rounds.stored_dataset_leaderboard(
+        data_session,  # type: ignore[arg-type]
+        dataset_id,
+        limit=20,
+        offset=0,
+        incomplete_offset=0,
+        missing_limit=20,
+        missing_offset=0,
+        section="completed",
+    )
+    assert data_board.building is False and data_board.scores_updating is True
+
+    # 3. Held round miss falls back to offset; torn header task_count (4) vs newer
+    # snapshot task_count (6) with covered_tasks=4 still builds valid progress (>= 1),
+    # and the gaps SQL enforces public_task_clause().
+    monkeypatch.setattr(stored_dataset_rounds, "marks_of", AsyncMock(return_value={}))
+    fallback_row = _stored_row(
+        dataset_id,
+        digest=DIGEST_B,
+        complete=False,
+        score=0.5,
+        covered_tasks=4,
+        missing_ordinals=[4, 5],
+    )
+    torn_session = _ScriptedSession(
+        header=header,
+        scalars=[header.task_ids],
+        scalar=[1],
+        executed=[
+            _result([]),  # held_round candidate lookup misses -> falls back to offset
+            _result([(fallback_row, 6)]),  # snapshot task_count grew 4 -> 6
+            _result(
+                [{"task_id": uuid4(), "name": "t4", "task_version": 1}], mappings=True
+            ),
+        ],
+    )
+    torn_board = await stored_dataset_rounds.stored_dataset_leaderboard(
+        torn_session,  # type: ignore[arg-type]
+        dataset_id,
+        limit=20,
+        offset=0,
+        incomplete_offset=0,
+        missing_limit=20,
+        missing_offset=0,
+        section="progress",
+        held_round=DatasetRoundKey(
+            config_digest=DIGEST_A, round_pool="community", round_number=1
+        ),
+    )
+    assert torn_board.nearest_incomplete_round is not None
+    assert torn_board.nearest_incomplete_round.missing_task_total == 2
+    assert torn_board.nearest_incomplete_round.task_count == 6
+    gaps_sql = str(
+        torn_session.executed_statements[-1].compile(dialect=postgresql.dialect())
+    )
+    assert "tasks.visibility" in gaps_sql and "tasks.state" in gaps_sql
