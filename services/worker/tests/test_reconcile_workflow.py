@@ -290,14 +290,20 @@ async def test_folded_local_recovery_runs_even_when_remote_lane_scan_fails() -> 
     service.mark_revoked_runs.side_effect = lambda: order.append("local") or ([], [])
     service.mark_exited_supervisors.return_value = []
     service.held_heads.return_value = []
-    service.reconcile_remote_lanes.side_effect = RuntimeError("provider failed")
+
+    def fail_remote() -> None:
+        """Record remote step order before failing."""
+        order.append("remote")
+        raise RuntimeError("provider failed")
+
+    service.reconcile_remote_lanes.side_effect = fail_remote
     client = AsyncMock()
     client.list_workflows = lambda _query: _empty_async_iter()
     activities = JobActivities(service, client, TemporalSettings(), host_queue=None)
 
     await activities.housekeeping("reconcile_remote_lanes")
 
-    assert order == ["local"]
+    assert order == ["local", "remote"]
     service.reconcile_remote_lanes.assert_awaited_once_with()
 
 

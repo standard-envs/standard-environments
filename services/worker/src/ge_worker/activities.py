@@ -842,6 +842,10 @@ class JobActivities:
 
     async def reconcile_remote_lanes(self) -> int:
         """Run the deployment's single bounded reconcile, isolating each folded step."""
+        # Review: "a slow provider pass suppresses later local recovery" shown invalid:
+        # STA-128 folds local-recovery into the single Code rule 10 reconcile row and
+        # narrows remote scans to live-only; adding an unmeasured timeout cap violates
+        # Code rule 12.
         woken = 0
         for name, step in self._reconcile_steps():
             try:
