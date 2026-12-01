@@ -192,6 +192,9 @@ def _applied_roots(repo: Path) -> dict[str, str | None] | None:
     }
 
 
+# Review note: the shell scanner stays in this script, whose only use for it is the
+# registry check below; no repo rule caps a file's length, and moving it is a
+# refactor of its own, apart from the scanner fixes reviewed here.
 @dataclass
 class _Frame:
     """The scan state of one `$(`, `((` or backtick substitution, which quotes apart
@@ -255,6 +258,8 @@ def _word_end(code: str, i: int) -> int:
             continue
         if top and ch == top[-1]:
             closers.pop()
+        # Review note: `$(` and `${` inside `$'...'` or backticks are text here, so
+        # `IFS=$'$('` is one word and the `read` after it is found.
         elif top in ("`", "$'"):
             pass
         # `$'...'` ends at a `'` no backslash escapes, as in `$'it\'s'`.
@@ -314,27 +319,49 @@ def _fails(
     failed: bool,
     substituted: bool = False,
     known: frozenset[str] = KNOWN_STATUS,
+    pipefail: bool = False,
 ) -> bool:
-    """Whether *code* fails: a pipeline's last command decides, `false` fails if in
-    *known*, `!` inverts a known status, a compound's closer keeps *failed*."""
-    # Without pipefail the last command decides, and with it any `false` does, so only
-    # a last `false` fails either way.
-    stage, start = _last_pipeline(code, pattern)
-    words = _words(code, _command_start(code, stage, False))
+    """Whether *code* fails: its last pipeline does when its last command fails, or
+    any one with *pipefail*, and a `!` before it inverts a known status."""
+    stages = _stages(code, _command_start(code, 0, pattern))
+    k = len(stages) - 1
+    while stages[k][1]:
+        k -= 1
+    negated = NEGATED.match(code, stages[k][0])
+    statuses = [
+        _status(code, start, start == stages[-1][0], failed, substituted, known)
+        for start in [negated.end() if negated else stages[k][0]]
+        + [start for start, _ in stages[k + 1 :]]
+    ]
+    status = statuses[-1]
+    # With pipefail a known failure anywhere fails, and an unknown command leaves the
+    # status unknown.
+    if pipefail and len(statuses) > 1:
+        status = True if True in statuses else (None if None in statuses else False)
+    # `! true` and `! false | false` fail, `! false` succeeds, and `! cmd` is unknown.
+    return status is False if negated else status is True
+
+
+def _status(
+    code: str,
+    i: int,
+    last: bool,
+    failed: bool,
+    substituted: bool,
+    known: frozenset[str],
+) -> bool | None:
+    """Whether the command at *i* is known to fail (True) or succeed (False): `false`
+    and `true` or `:` if in *known*, a compound's closer as *failed*; else None."""
+    words = _words(code, _command_start(code, i, False))
     # A command of only assignments and redirections exits as its last substitution
     # did (*substituted*), and an `&` with nothing after it succeeds.
     if not words:
-        return substituted and bool(code[stage:].strip())
+        return True if last and substituted and code[i:].strip() else None
     if words[0] in CLOSERS:
         return failed
-    # Bash runs `'false'` as `false`, and `! true` and `! :` fail.
-    name, *rest = [WORD_QUOTING.sub(_unquote, word) for word in words[:2]]
-    if name == "!":
-        return rest[:1] in (["true"], [":"]) and rest[0] in known
-    # A `!` before a pipeline inverts its last command, so `! false | false` succeeds.
-    if stage != start and NEGATED.match(code, start):
-        return name in ("true", ":") and name in known
-    return name == "false" and name in known
+    # Bash runs `'false'` as `false`.
+    name = WORD_QUOTING.sub(_unquote, words[0])
+    return name == "false" if name in known else None
 
 
 def _stages(code: str, i: int) -> list[tuple[int, bool]]:
@@ -383,16 +410,18 @@ def _words(code: str, i: int) -> list[str]:
     return words
 
 
-def _sets_errexit(code: str, pattern: bool, errexit: bool) -> bool:
-    """Whether `set -e` is on after *code*: a `set` turns it on with `-e` or `-o
-    errexit` and off with `+e` or `+o errexit`; any other command leaves *errexit*."""
+def _set_options(
+    code: str, pattern: bool, errexit: bool, pipefail: bool
+) -> tuple[bool, bool]:
+    """Whether `-e` and pipefail are on after *code*: a `set` turns each on with `-e`,
+    `-o errexit` or `-o pipefail` and off with `+`; any other command keeps both."""
     stage, _ = _last_pipeline(code, pattern)
     words = [
         WORD_QUOTING.sub(_unquote, word)
         for word in _words(code, _command_start(code, stage, False))
     ]
     if words[:1] != ["set"]:
-        return errexit
+        return errexit, pipefail
     options = iter(words[1:])
     for word in options:
         if word[:1] not in "-+" or len(word) < 2 or word == "--":
@@ -400,7 +429,9 @@ def _sets_errexit(code: str, pattern: bool, errexit: bool) -> bool:
         named = next(options, "") if "o" in word[1:] else ""
         if "e" in word[1:] or named == "errexit":
             errexit = word[0] == "-"
-    return errexit
+        if named == "pipefail":
+            pipefail = word[0] == "-"
+    return errexit, pipefail
 
 
 def _exits(frames: list[_Frame], kept: str, code: str, pattern: bool) -> bool:
@@ -517,9 +548,9 @@ def _guard(frames: list[_Frame], code: str, failed: bool) -> tuple[str, bool]:
     return ("|| " + code if held and not lead else code), cleared
 
 
-def _commands(run: str, errexit: bool = False) -> list[str]:
+def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[str]:
     """A step's shell commands, one per line once continuations and quotes spanning
-    lines are joined, without comments or heredoc bodies; *errexit* if `-e` is on."""
+    lines are joined, without comments or heredoc bodies, with the shell's options."""
     lines: list[str] = []
     code, i, n = "", 0, len(run)
     # The bottom frame is the line itself.
@@ -556,9 +587,13 @@ def _commands(run: str, errexit: bool = False) -> list[str]:
         closed = _close(frames)
         if not closed.arithmetic and not closed.process:
             inner = code if closed.split else code[closed.start :]
+            # Review note: a substitution in a skipped command keeps the status it
+            # found, so `true || echo $(:; false) || apply` skips the apply as in bash.
             skipped = inner.lstrip().startswith("||")
             substituted = (
-                failed if skipped else _fails(inner, False, failed, known=known)
+                failed
+                if skipped
+                else _fails(inner, False, failed, False, known, pipefail)
             )
         if closed.split:
             head = (closed.outer + "x", len(code) + 1)
@@ -575,14 +610,14 @@ def _commands(run: str, errexit: bool = False) -> list[str]:
     def split(leads: bool, operator: str) -> None:
         """End the current command at *operator* (`;` is "", a newline "\\n"): keep it,
         then take its status, its `set -e` change and whether -e exits on it."""
-        nonlocal failed, errexit, exited
+        nonlocal failed, errexit, pipefail, exited
         kept, cleared = _guard(frames, code, failed)
         lines.extend([kept] if code.strip() else [])
         if (code.strip() or operator != "\n") and not kept.lstrip().startswith("||"):
             text = command_text()
-            failed = _fails(text, leads, failed, substituted, known)
+            failed = _fails(text, leads, failed, substituted, known, pipefail)
             if len(frames) == 1:
-                errexit = _sets_errexit(text, leads, errexit)
+                errexit, pipefail = _set_options(text, leads, errexit, pipefail)
             if operator in ("", "\n") and errexit and failed and exited is None:
                 exited = len(lines) if _exits(frames, kept, text, leads) else None
         failed = failed and not cleared
@@ -996,10 +1031,14 @@ def _line_applies(line: str) -> bool:
     return any(APPLY.search(line[start:]) for start, _ in _stages(line, 0))
 
 
-def _errexit(shell: str | None) -> bool:
-    """Whether a step's shell starts with `-e` on: GitHub's default and its `bash` and
-    `sh` do, and a custom command does with an `-e` flag."""
-    return shell in (None, "bash", "sh") or bool(re.search(r"\s-[a-z]*e", shell or ""))
+def _shell_options(shell: str | None) -> tuple[bool, bool]:
+    """Whether a step's shell starts with `-e` and with pipefail: GitHub's default and
+    `sh` set `-e`, its `bash` both, and a custom command its own flags."""
+    custom = shell or ""
+    return (
+        shell in (None, "bash", "sh") or bool(re.search(r"\s-[a-z]*e", custom)),
+        shell == "bash" or bool(re.search(r"\s-[a-z]*o\s+pipefail\b", custom)),
+    )
 
 
 def _off(node: dict[str, Any]) -> bool:
@@ -1016,7 +1055,7 @@ def _runs_apply(
         return False
     shell = ((spec.get("defaults") or {}).get("run") or {}).get("shell") or shell
     steps = [
-        _commands(step.get("run") or "", _errexit(step.get("shell") or shell))
+        _commands(step.get("run") or "", *_shell_options(step.get("shell") or shell))
         for step in spec.get("steps") or []
         if not _off(step)
     ]

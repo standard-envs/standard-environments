@@ -574,6 +574,9 @@ from test_terraform_roots import (
                 ("false; ", ""),
                 ("false\n          ", ""),
                 ("set +e\n          set -e\n          false\n          ", ""),
+                # With pipefail a failure anywhere in a pipeline fails it.
+                ("set -o pipefail; false | tee /dev/null && ", ""),
+                ("set -o pipefail; ! false | true || ", ""),
             )
         ),
     ],
@@ -680,6 +683,8 @@ from test_terraform_roots import (
         "apply-after-false-under-errexit",
         "apply-on-line-after-false-under-errexit",
         "apply-after-false-once-errexit-is-back-on",
+        "apply-after-and-after-pipeline-with-false-under-pipefail",
+        "apply-after-or-after-negated-pipeline-with-false-under-pipefail",
     ],
 )
 def test_a_job_whose_apply_steps_were_removed_applies_nothing(
@@ -820,6 +825,11 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         "|\n          f() {\n            false\n          }\n          "
         'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
         'set +e; false; terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # With pipefail an earlier `false` fails the pipeline, until `set +o` ends it.
+        "set -o pipefail; false | true || "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        "|\n          set -o pipefail\n          set +o pipefail\n          "
+        'false | true && terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
     ],
     ids=[
         "after-and",
@@ -869,6 +879,8 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         "after-negated-true-under-errexit",
         "after-false-in-function-body-under-errexit",
         "after-false-with-errexit-off",
+        "after-or-after-pipeline-with-false-under-pipefail",
+        "after-and-after-pipeline-once-pipefail-is-off",
     ],
 )
 def test_an_apply_joined_to_another_command_applies(tmp_path: Path, run: str) -> None:
@@ -884,23 +896,23 @@ def test_an_apply_joined_to_another_command_applies(tmp_path: Path, run: str) ->
 
 
 @pytest.mark.parametrize(
-    ("shell", "errexit"),
+    ("shell", "options"),
     [
-        (None, True),
-        ("bash", True),
-        ("sh", True),
-        ("bash --noprofile --norc -eo pipefail {0}", True),
-        ("bash {0}", False),
-        ("bash --noprofile {0}", False),
+        (None, (True, False)),
+        ("bash", (True, True)),
+        ("sh", (True, False)),
+        ("bash --noprofile --norc -eo pipefail {0}", (True, True)),
+        ("bash {0}", (False, False)),
+        ("bash --noprofile {0}", (False, False)),
     ],
     ids=["default", "bash", "sh", "custom-with-e", "custom-without-e", "long-option"],
 )
 def test_a_step_shell_starts_with_errexit_as_github_runs_it(
-    shell: str | None, errexit: bool
+    shell: str | None, options: tuple[bool, bool]
 ) -> None:
-    """GitHub runs the default, `bash` and `sh` shells with -e; a custom command
-    has it only with an `-e` flag."""
-    assert _roots()._errexit(shell) is errexit
+    """GitHub runs the default and `sh` shells with -e and `bash` with pipefail too;
+    a custom command has each only with its own flag."""
+    assert _roots()._shell_options(shell) == options
 
 
 @pytest.mark.parametrize(
@@ -961,6 +973,8 @@ def test_a_listing_piped_into_the_apply_loop_applies_each_root(
         ("while FOO=$'it\\'s' read -r root; do", "$root"),
         # `{fd}>` names a new descriptor, leaving the loop's input alone.
         ("while {fd}>/dev/null read -r root; do", "$root"),
+        # A `$(` inside `$'...'` is text, so the assignment is one word.
+        ("while IFS=$'$(' read -r root; do", "$root"),
     ],
     ids=[
         "first-read",
@@ -983,6 +997,7 @@ def test_a_listing_piped_into_the_apply_loop_applies_each_root(
         "read-after-process-substitution-redirection",
         "read-after-ansi-c-assignment-with-escaped-quote",
         "read-after-named-descriptor-redirection",
+        "read-after-ansi-c-assignment-with-substitution-text",
     ],
 )
 def test_the_loops_read_sets_its_root(
