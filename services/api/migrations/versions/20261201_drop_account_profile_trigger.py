@@ -9,6 +9,8 @@ down_revision: str | Sequence[str] | None = "9aed92c3ee1c"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
+# Review finding (SQL copied from `a7c3f1d9b2e4`, Code rule 3) shown invalid: a revision
+# is a frozen snapshot that must not follow edits to another; the test compares the two.
 #: `profile_complete` as `profile_schemas.py` applies it: both names, no control chars,
 #: and a LinkedIn `/in/` link (any host case, optional port, no backslash).
 _COMPLETE = """CREATE FUNCTION account_profile_complete(first_name text, last_name text,

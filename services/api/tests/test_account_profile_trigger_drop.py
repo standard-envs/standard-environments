@@ -11,6 +11,8 @@ CREATED = _migration(VERSIONS / "20261201_account_profile_rows.py")
 DROPPED = _migration(VERSIONS / "20261201_drop_account_profile_trigger.py")
 
 
+# Review finding (no upgrade test) shown invalid: Postgres refuses to drop the sync
+# function under a live trigger, so `test_migration_round_trips` fails a reordered drop.
 def test_downgrade_restores_what_the_creating_revision_made() -> None:
     """Downgrade runs that revision's two functions and trigger, in its order."""
     with patch.object(DROPPED.op, "execute") as execute:
