@@ -192,7 +192,7 @@ def test_only_unresolved_multi_trial_failures_need_a_lookup() -> None:
     from ge_api.routers.runs import failure_candidates
     from ge_api.schemas import RunRead
 
-    job = uuid4()
+    job, stored_id, single_id, silent_id = uuid4(), uuid4(), uuid4(), uuid4()
     unresolved = RunRead(
         job_id=job,
         kind="harbor_run",
@@ -200,7 +200,9 @@ def test_only_unresolved_multi_trial_failures_need_a_lookup() -> None:
         last_error="boom",
         trial_ids=[uuid4(), uuid4()],
     )
-    resolved = unresolved.model_copy(update={"failure_trial_id": uuid4()})
-    single = unresolved.model_copy(update={"trial_ids": [uuid4()]})
-    silent = unresolved.model_copy(update={"last_error": None})
+    resolved = unresolved.model_copy(
+        update={"job_id": stored_id, "failure_trial_id": uuid4()}
+    )
+    single = unresolved.model_copy(update={"job_id": single_id, "trial_ids": [uuid4()]})
+    silent = unresolved.model_copy(update={"job_id": silent_id, "last_error": None})
     assert failure_candidates([unresolved, resolved, single, silent]) == {job: "boom"}

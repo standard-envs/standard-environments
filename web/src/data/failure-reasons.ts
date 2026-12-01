@@ -87,10 +87,15 @@ export function referenceFailureMeaning(
       }
     })
     .filter((line) => GRADER_FAILURE_LINE.test(line))
-    .map((line) => line.replace(QUOTED_SPAN, " ").toLowerCase())
-    .filter((line) => !NEGATED_REFERENCE.test(line));
+    .map((line) => line.replace(QUOTED_SPAN, " ").toLowerCase());
   return graderLines.some((line) =>
-    REFERENCE_FAILURE_MARKS.some((mark) => line.includes(mark)),
+    REFERENCE_FAILURE_MARKS.some((mark) => {
+      const at = line.indexOf(mark);
+      return (
+        at >= 0 &&
+        !NEGATED_REFERENCE.test(line.slice(Math.max(0, at - 40), at))
+      );
+    }),
   )
     ? REFERENCE_FAILURE_MEANING
     : null;

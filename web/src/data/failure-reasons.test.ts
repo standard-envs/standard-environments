@@ -78,6 +78,13 @@ describe("failure-reasons", () => {
     ).toBeNull();
     expect(
       referenceFailureMeaning(
+        "[grade] HARD FAIL: the reference solution failed, so the grader cannot verify any attempt",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBe(REFERENCE_FAILURE_MEANING);
+    expect(
+      referenceFailureMeaning(
         "[grade] NOT SCORED: could not confirm that the reference fails",
         "verifier",
         "verifier_not_scored",
