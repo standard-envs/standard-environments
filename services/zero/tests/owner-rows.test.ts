@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {mustGetQuery} from '@rocicorp/zero';
+import {Database, QueryDelegate} from '@rocicorp/zero/zqlite';
+import {queries} from '../src/queries.ts';
+import {schema} from '../src/schema.ts';
+
+/** A log context that drops SQLite query logs. */
+const silent: any = new Proxy(/** The callable the proxy stands in for. */ function () {}, {
+  get: /** `withContext` gives this context again; every other log method drops its line. */ (_target, name) =>
+    (name === 'withContext' ? /** This same context. */ () => silent : /** Drop the line. */ () => undefined),
+  apply: /** A direct call logs nothing. */ () => undefined,
+});
+
+/** An in-memory replica of the three owner tables and a repository's links. */
+function replica(): {db: Database; delegate: QueryDelegate} {
+  const db = new Database(silent, ':memory:');
+  db.exec('CREATE TABLE "accountProfile" ("userId" TEXT PRIMARY KEY, "firstName" TEXT, "lastName" TEXT, "githubUsername" TEXT, "linkedinUrl" TEXT, "websiteUrl" TEXT, "profileComplete" INTEGER, "recordGatewayCalls" INTEGER)');
+  db.exec('CREATE TABLE "apiKeys" ("prefix" TEXT PRIMARY KEY, "userId" TEXT, "label" TEXT, "createdAt" REAL, "lastUsedAt" REAL, "expiresAt" REAL, "revokedAt" REAL)');
+  db.exec('CREATE TABLE "repoSources" ("sourceId" TEXT PRIMARY KEY, "ownerId" TEXT, "installationId" REAL, "githubRepoId" REAL, "fullName" TEXT, "defaultBranch" TEXT, "manifestPath" TEXT, "createdAt" REAL)');
+  db.exec('CREATE TABLE "repoBenchmarks" ("benchmarkId" TEXT PRIMARY KEY, "sourceId" TEXT, "manifestPath" TEXT, "importId" TEXT)');
+  db.exec('CREATE TABLE "customBenchmarks" ("benchmarkId" TEXT PRIMARY KEY, "archivedAt" REAL)');
+  db.exec(`INSERT INTO "accountProfile" VALUES ('alice', 'Alice', 'A', NULL, NULL, NULL, 1, 1), ('bob', 'Bob', 'B', NULL, NULL, NULL, 1, 1)`);
+  db.exec(`INSERT INTO "apiKeys" VALUES ('alice1', 'alice', 'laptop', 1, NULL, NULL, NULL), ('bob1', 'bob', 'desktop', 2, NULL, NULL, NULL)`);
+  db.exec(`INSERT INTO "repoSources" VALUES ('s1', 'alice', 7, 9, 'acme/evals', 'main', 'se.toml', 1), ('s2', 'bob', 7, 8, 'acme/other', 'main', 'se.toml', 2)`);
+  db.exec(`INSERT INTO "repoBenchmarks" VALUES ('b1', 's1', 'se.toml', NULL), ('b2', 's2', 'se.toml', NULL), ('b3', 's1', 'old/se.toml', NULL)`);
+  db.exec(`INSERT INTO "customBenchmarks" VALUES ('b1', NULL), ('b2', NULL), ('b3', 1)`);
+  return {db, delegate: new QueryDelegate(silent, db, schema)};
+}
+
+/** The answer to one owner query for the viewer *userId*. */
+async function answer(delegate: QueryDelegate, name: string, userId: string): Promise<any> {
+  return delegate.run(mustGetQuery(queries, name).fn({args: {} as any, ctx: {userId} as any}) as any);
+}
+
+test('the profile, keys and repositories answer for their own account and no other', async () => {
+  const {delegate} = replica();
+  assert.equal((await answer(delegate, 'viewer.profile', 'alice')).userId, 'alice');
+  assert.equal((await answer(delegate, 'viewer.profile', 'bob')).userId, 'bob');
+  assert.deepEqual((await answer(delegate, 'apiKeys.own', 'alice')).map(/** The key's owner. */ (row: any) => row.prefix), ['alice1']);
+  assert.deepEqual((await answer(delegate, 'apiKeys.own', 'bob')).map(/** The key's owner. */ (row: any) => row.prefix), ['bob1']);
+  const sources = await answer(delegate, 'repoSources.own', 'alice');
+  assert.deepEqual(sources.map(/** The repository's owner. */ (row: any) => row.sourceId), ['s1']);
+  assert.deepEqual(sources[0].benchmarks.map(/** The live link's benchmark. */ (row: any) => row.benchmarkId), ['b1']);
+});

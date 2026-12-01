@@ -24,7 +24,8 @@ export function Profile() {
 
 /** The form for one account; its typed fields belong to that account. */
 function ProfileForm({ userId }: { userId: string }) {
-  const profile = useProfile(userId);
+  const { identity } = useIdentity();
+  const profile = useProfile(userId, identity);
   const write = useWriteProfile(userId);
   // Only the fields the user has typed in; the rest show the saved profile.
   const [edited, setEdited] = useState<Partial<ProfileDraft>>({});
@@ -114,9 +115,9 @@ function ProfileForm({ userId }: { userId: string }) {
       <section className="surface-card space-y-1 p-4 text-[12px]">
         <h2 className="text-[12.5px] font-medium">Sign-in email</h2>
         <p className={saved?.email ? "font-mono text-[11.5px]" : "text-[11.5px] text-faint"}>
-          {saved === undefined
+          {profile.isPending
             ? "Loading…"
-            : (saved.email ?? "No email is available for this account.")}
+            : (saved?.email ?? "No email is available for this account.")}
         </p>
       </section>
 

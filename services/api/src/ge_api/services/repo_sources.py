@@ -243,11 +243,10 @@ async def list_repo_sources(
     session: AsyncSession,
     principal: Principal,
     *,
-    limit: int,
     full_name: str | None = None,
 ) -> list[RepoSource]:
-    """The caller's newest *limit* sources, only those named *full_name* (GitHub names
-    ignore case) when it is given."""
+    """All the caller's sources, newest first, only those named *full_name* (GitHub
+    names ignore case) when it is given; no cap, since none had a recorded incident."""
     query = sa.select(RepoSource).where(RepoSource.owner_id == principal.user_id)
     # Review note (#1690 review): `ix_repo_sources_owner_created` serves the owner
     # filter, and the `full_name_shape` CHECK keeps stored names ASCII, where `lower`
@@ -258,9 +257,7 @@ async def list_repo_sources(
         )
     return list(
         await session.scalars(
-            query.order_by(
-                RepoSource.created_at.desc(), RepoSource.source_id.desc()
-            ).limit(limit)
+            query.order_by(RepoSource.created_at.desc(), RepoSource.source_id.desc())
         )
     )
 

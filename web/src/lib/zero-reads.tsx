@@ -27,13 +27,15 @@ const revokedReason = (resource: string | undefined): FallbackReason | undefined
 const ZeroReadContext = createContext<Zero<Schema> | undefined>(undefined);
 const ZeroReadRevocationContext = createContext<number | undefined>(undefined);
 const ZeroReadInvalidationContext = createContext<(client: Zero<Schema>) => void>(() => {});
+/** The deployment's API-key prefix, answerable only through the token mint the replica already made. */
+const ZeroReadKeyPrefixContext = createContext<string | undefined>(undefined);
 
 /** Mount an optional, memory-only metadata replica bound to the current verified identity. */
 export function ZeroReadProvider({ children }: { children: ReactNode }) {
   const { identity } = useIdentity();
   const userId = identity.userId;
   const cacheURL = process.env.NEXT_PUBLIC_GE_ZERO_URL;
-  const [connection, setConnection] = useState<{ generation: number; userId?: string; zero?: Zero<Schema>; revokedAt?: number; failed?: boolean; cause?: FallbackReason }>({ generation: 0 });
+  const [connection, setConnection] = useState<{ generation: number; userId?: string; zero?: Zero<Schema>; revokedAt?: number; failed?: boolean; cause?: FallbackReason; keyPrefix?: string }>({ generation: 0 });
   const generation = connection.generation;
   const revokedAt = connection.userId === userId ? connection.revokedAt : undefined;
   /** Reject only the currently mounted client, then reauthorize a newly constructed replica. */
@@ -69,8 +71,8 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
       skews += 1;
       refresh = setTimeout(() => void connect(), Math.min(30_000 * 2 ** (skews - 1), MAX_TIMEOUT_MS));
     };
-    /** A sync credential from the server-owned bridge and the list generation it was minted under; a mint still pending at the deadline fails like a refused one. */
-    const mint = async (): Promise<{ token: string; listGeneration?: number }> => {
+    /** A sync credential from the server-owned bridge, the list generation it was minted under and the deployment's key prefix; a mint still pending at the deadline fails like a refused one. */
+    const mint = async (): Promise<{ token: string; listGeneration?: number; keyPrefix?: string }> => {
       const deadline = new AbortController();
       const abandon = () => deadline.abort();
       const timer = setTimeout(abandon, TOKEN_DEADLINE_MS);
@@ -81,7 +83,8 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
         const payload: unknown = await response.json();
         if (!payload || typeof payload !== "object" || !("token" in payload) || typeof payload.token !== "string") throw new Error("Invalid metadata sync credential.");
         markToken();
-        return { token: payload.token, listGeneration: "permissions_generation" in payload && typeof payload.permissions_generation === "number" ? payload.permissions_generation : undefined };
+        return { token: payload.token, listGeneration: "permissions_generation" in payload && typeof payload.permissions_generation === "number" ? payload.permissions_generation : undefined,
+          keyPrefix: "api_key_prefix" in payload && typeof payload.api_key_prefix === "string" ? payload.api_key_prefix : undefined };
       } finally {
         clearTimeout(timer);
         controller.signal.removeEventListener("abort", abandon);
@@ -110,11 +113,18 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
       const current = () => active && mine === attempt;
       // The step a failure belongs to: the token mint, or every step after it (import, connect, refresh).
       let failure: FallbackReason = "mint-failed";
+      // The prefix a mint answered with, kept for the failure and creation paths below.
+      let keyPrefix: string | undefined;
       try {
-        const { token, listGeneration } = await mint();
+        const answer = await mint();
+        const token = answer.token;
+        const listGeneration = answer.listGeneration;
+        keyPrefix = answer.keyPrefix;
         failure = "connect-failed";
         if (!current()) return;
         minted = listGeneration;
+        // The prefix outlives one refresh: a connected client's next mint keeps it shown.
+        if (keyPrefix !== undefined) setConnection((current) => current.userId === userId ? { ...current, keyPrefix } : current);
         if (zero) await zero.connection.connect({ auth: token });
         else {
           const { Zero } = await import("@rocicorp/zero");
@@ -122,7 +132,7 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
           const created: Zero<Schema> = new Zero({ schema, userID: userId, context: { userId }, auth: token, cacheURL, kvStore: "mem",
             hiddenTabDisconnectDelay: HIDDEN_TAB_DISCONNECT_MS, onUpdateNeeded: () => skewed(created) });
           zero = created;
-          setConnection({ generation, userId, zero, revokedAt });
+          setConnection({ generation, userId, zero, revokedAt, keyPrefix });
         }
         if (!current()) return;
         if (zero && minted !== undefined && !unwatch) watch(zero);
@@ -130,7 +140,7 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
         refresh = setTimeout(() => { skews = 0; void connect(); }, 4 * 60_000);
       } catch {
         if (!current()) return;
-        setConnection({ generation, userId, revokedAt, failed: true, cause: failure });
+        setConnection({ generation, userId, revokedAt, failed: true, cause: failure, keyPrefix });
         unwatch?.();
         if (zero) await zero.close();
         zero = undefined;
@@ -153,9 +163,27 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
   const noClient: FallbackReason | undefined = !cacheURL ? "no-url" : userId && revokedAt !== undefined ? "revoked" : mine && connection.failed ? connection.cause : undefined;
   return <ZeroReadInvalidationContext.Provider value={invalidate}><ZeroReadRevocationContext.Provider value={revokedAt}>
     <ZeroReadStartingContext.Provider value={starting}><ZeroNoClientContext.Provider value={noClient}>
-      <ZeroReadContext.Provider value={mine ? connection.zero : undefined}>{children}</ZeroReadContext.Provider>
+      <ZeroReadKeyPrefixContext.Provider value={mine ? connection.keyPrefix : undefined}>
+        <ZeroReadContext.Provider value={mine ? connection.zero : undefined}>{children}</ZeroReadContext.Provider>
+      </ZeroReadKeyPrefixContext.Provider>
     </ZeroNoClientContext.Provider></ZeroReadStartingContext.Provider>
   </ZeroReadRevocationContext.Provider></ZeroReadInvalidationContext.Provider>;
+}
+
+/** The deployment's API-key prefix, learned from the replica's own token mint; absent while no client answers. */
+export function useZeroKeyPrefix(): string | undefined {
+  return useContext(ZeroReadKeyPrefixContext);
+}
+
+/** The first time this replica row object was seen; a fresh object marks a delivered update. */
+const replicaSeenAt = new WeakMap<object, number>();
+/** Whether a REST answer written after the replica last showed a row should show instead: a write's
+ * answer stays visible until the same commit reaches the replica. */
+export function useRestAheadOfZero(fromZero: boolean, restUpdatedAt: number, row: unknown): boolean {
+  if (!fromZero || !row || typeof row !== "object") return false;
+  const at = replicaSeenAt.get(row) ?? Date.now();
+  replicaSeenAt.set(row, at);
+  return restUpdatedAt > at;
 }
 
 type DisplayView = { addListener(listener: (row: unknown, resultType?: string) => void): () => void; destroy(): void };
@@ -225,6 +253,42 @@ export function useZeroTrialDisplay(trialId: string | undefined, artifactPath: s
 export function useZeroTaskDisplay(taskId: string | undefined, enabled: boolean) {
   const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.tasks.display({ taskId: taskId as string }), { ttl: 60 }), [taskId]);
   return settled(useZeroDisplay(taskId, materialize, enabled));
+}
+
+/** One account's own profile row and call-record switch, as the replica holds it. */
+export type ZeroViewerProfile = { userId: string; firstName: string | null; lastName: string | null;
+  githubUsername: string | null; linkedinUrl: string | null; websiteUrl: string | null;
+  profileComplete: boolean; recordGatewayCalls: boolean };
+/** The viewer's own profile row; nothing names another account, so the read takes no id. */
+export function useZeroViewerProfile(enabled: boolean, read?: string): ZeroViewerProfile | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.viewer.profile({}), { ttl: 60 }), []);
+  return useZeroDisplay("viewer-profile", materialize, enabled, read) as ZeroViewerProfile | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
+}
+
+/** One of the viewer's own API keys: the public half, its name and dates, never its salt or hash. */
+export type ZeroApiKey = { prefix: string; userId: string; label: string | null; createdAt: number;
+  lastUsedAt: number | null; expiresAt: number | null; revokedAt: number | null };
+/** The viewer's own key rows, live. */
+const openApiKeys = (zero: Zero<Schema>) => zero.materialize(queries.apiKeys.own({}), { ttl: 60 }) as FileView;
+/** A key row unchanged; the page decides at each date which rows stay listed. */
+const pickApiKey = (row: ZeroApiKey): ZeroApiKey => row;
+/** The viewer's own API keys, newest first; an empty list is an answer, not a withdrawal. */
+export function useZeroApiKeys(enabled: boolean): ZeroApiKey[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  return useZeroRows<ZeroApiKey>("apiKeys", openApiKeys, pickApiKey, enabled, { emptyIsAnswer: true, read: "apiKeys.own" });
+}
+
+/** One eval set a connected repository keeps as a benchmark. */
+export type ZeroRepoBenchmark = { benchmarkId: string; sourceId: string; manifestPath: string | null; importId: string | null };
+/** One repository the viewer connected, with its eval-set links. */
+export type ZeroRepoSource = { sourceId: string; ownerId: string; installationId: number; githubRepoId: number;
+  fullName: string; defaultBranch: string; manifestPath: string; createdAt: number; benchmarks?: ZeroRepoBenchmark[] };
+/** The viewer's connected repositories with their links, live. */
+const openRepoSources = (zero: Zero<Schema>) => zero.materialize(queries.repoSources.own({}), { ttl: 60 }) as FileView;
+/** A repository row with its links unchanged; the page lists both. */
+const pickRepoSource = (row: ZeroRepoSource): ZeroRepoSource => row;
+/** The viewer's connected repositories, newest first with no cap; an empty list is an answer. */
+export function useZeroRepoSources(enabled: boolean): ZeroRepoSource[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  return useZeroRows<ZeroRepoSource>("repoSources", openRepoSources, pickRepoSource, enabled, { emptyIsAnswer: true, read: "repoSources.own" });
 }
 
 /** One replicated file row of an analysis. */

@@ -38,7 +38,7 @@ it("renders a signed-in user with their own identity on any page", async () => {
   }))));
   const layout = await layoutFor("/benchmarks");
   expect(layout.type).toBe(IdentityProvider);
-  expect(layout.props.initialIdentity).toEqual({ userId: "ge-alice", role: "contributor", displayName: "Alice", canReview: false });
+  expect(layout.props.initialIdentity).toEqual({ userId: "ge-alice", role: "contributor", displayName: "Alice", canReview: false, email: null });
 });
 
 it("hands a session GE rejects to the unverified route instead of signing out during render", async () => {

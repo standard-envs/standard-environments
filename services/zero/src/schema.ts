@@ -8,6 +8,37 @@ const scrubOwners = table('scrubOwners').from('users').columns({
   userId: string().from('user_id'), displayScrubGeneration: number().from('display_scrub_generation'),
   permissionsGeneration: number().from('permissions_generation'),
 }).primaryKey('userId');
+// One account's owner-only profile row and call-record switch, written by the database with
+// `users`; no email, hash or token is copied here.
+const accountProfile = table('accountProfile').from('account_profile_rows').columns({
+  userId: string().from('user_id'), firstName: string().from('first_name').optional(),
+  lastName: string().from('last_name').optional(), githubUsername: string().from('github_username').optional(),
+  linkedinUrl: string().from('linkedin_url').optional(), websiteUrl: string().from('website_url').optional(),
+  profileComplete: boolean().from('profile_complete'), recordGatewayCalls: boolean().from('record_gateway_calls'),
+}).primaryKey('userId');
+// Named columns only: the salt, hash and secret stay behind REST.
+const apiKeys = table('apiKeys').from('api_keys').columns({
+  prefix: string(), userId: string().from('user_id'), label: string().optional(),
+  createdAt: number().from('created_at'), lastUsedAt: number().from('last_used_at').optional(),
+  expiresAt: number().from('expires_at').optional(), revokedAt: number().from('revoked_at').optional(),
+}).primaryKey('prefix');
+// One repository its owner connected through the GitHub App; its eval-set links follow it.
+const repoSources = table('repoSources').from('repo_sources').columns({
+  sourceId: string().from('source_id'), ownerId: string().from('owner_id'),
+  installationId: number().from('installation_id'), githubRepoId: number().from('github_repo_id'),
+  fullName: string().from('full_name'), defaultBranch: string().from('default_branch'),
+  manifestPath: string().from('manifest_path'), createdAt: number().from('created_at'),
+}).primaryKey('sourceId');
+// The benchmark each eval set of a connected repository keeps.
+const repoBenchmarks = table('repoBenchmarks').from('repo_benchmarks').columns({
+  benchmarkId: string().from('benchmark_id'), sourceId: string().from('source_id'),
+  manifestPath: string().from('manifest_path').optional(), importId: string().from('import_id').optional(),
+}).primaryKey('benchmarkId');
+// A linked benchmark's archive state only: an archived benchmark frees its eval set, as the
+// REST list's live-benchmark join does; no title, owner or definition is published.
+const customBenchmarks = table('customBenchmarks').from('custom_benchmarks').columns({
+  benchmarkId: string().from('benchmark_id'), archivedAt: number().from('archived_at').optional(),
+}).primaryKey('benchmarkId');
 const taskDisplay = table('taskDisplay').from('task_display_projections').columns({
   taskId: string().from('task_id'), sourceDigest: string().from('source_digest'),
   archiveDigest: string().from('archive_digest'), sourceRevision: string().from('source_revision'),
@@ -185,9 +216,15 @@ const runGroupSummaryRelations = relationships(runGroupSummaries, /** A summary 
 const runGroupReviewEventRelations = relationships(runGroupReviewEvents, /** A review counter is read through its group's keys. */ ({many}) => ({
   keys: many({sourceField: ['groupId'], destField: ['groupId'], destSchema: runGroupKeys}),
 }));
+const repoSourcesRelations = relationships(repoSources, /** A repository's links follow the source row its owner read. */ ({many}) => ({
+  benchmarks: many({sourceField: ['sourceId'], destField: ['sourceId'], destSchema: repoBenchmarks}),
+}));
+const repoBenchmarkRelations = relationships(repoBenchmarks, /** A link names the benchmark whose archive state frees or keeps its set. */ ({one}) => ({
+  benchmark: one({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: customBenchmarks}),
+}));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, taskDisplay, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analysisFiles, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignKeys, improvementIssues, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
-  relationships: [taskDisplayRelations, trialDisplayRelations, analyzeBoardPartRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, campaignRelations, campaignTaskRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations]});
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, accountProfile, apiKeys, repoSources, repoBenchmarks, customBenchmarks, taskDisplay, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analysisFiles, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignKeys, improvementIssues, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
+  relationships: [taskDisplayRelations, trialDisplayRelations, analyzeBoardPartRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, campaignRelations, campaignTaskRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, repoSourcesRelations, repoBenchmarkRelations]});
 export type Schema = typeof schema;
 /** `keys` is the viewer's stored permission list (`users.permissions`); the `allowed` lists are the permission endpoint's answer. */
 export type SyncContext = {userId: string; keys?: string[]; allowedIssues?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]};

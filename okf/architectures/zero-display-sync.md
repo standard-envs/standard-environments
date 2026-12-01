@@ -38,6 +38,11 @@ covers:
   - "web/src/app/api/zero/authorize/route.ts"
   - "web/src/app/(app)/benchmarks/custom/[id]/custom-benchmark-detail.tsx"
   - "web/src/data/custom-benchmarks-hooks.ts"
+  - "services/api/migrations/versions/20261201_account_profile_rows.py"
+  - "services/api/src/ge_api/db/tables/identity.py"
+  - "web/src/data/profile-hooks.ts"
+  - "web/src/data/api-keys-hooks.ts"
+  - "web/src/components/repo-imports.tsx"
   - "services/zero/**"
   - "infra/zero/**"
   - "infra/control-plane/dev/zero.tf"
@@ -53,6 +58,21 @@ stale_after: "2026-12-02T00:00:00Z"
 ---
 
 # Zero Display Sync Pilot
+
+Since 2026-12-01 (STA-130) the owner's own Settings rows read over Zero too, through
+three keyed queries that take no argument and filter on the token's account:
+`viewer.profile`, `apiKeys.own` and `repoSources.own`. The profile row is
+`account_profile_rows`, written by a database trigger from `users` in the writing
+transaction (names, links, `profile_complete` and `record_gateway_calls`; no email,
+hash or token), and the page's email comes from the verified WorkOS session. The key
+and repository tables publish named columns only, the key row's salt and hash never
+among them, and the repository link follows its source through `repoBenchmarks`; a link
+whose benchmark is archived is not read, as REST's live-benchmark join drops it, and the
+two columns that decides are `custom_benchmarks.benchmark_id` and `archived_at`. The
+repository list has no cap: the 200 came with #797, which named no incident. A page
+trades one `read_fallback` line per read and reason when it answers from REST instead;
+the Repositories page's per-source manifest and import reads are GitHub-backed and
+stay REST (`okf/architectures/repo-sources.md`).
 
 Model-group leaderboards read their setup's stored page as Standard's group pages are
 read (2026-11-02): `leaderboards.modelPage({settingsId})` over `modelLeaderboardPages`

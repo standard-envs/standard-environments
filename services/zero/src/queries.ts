@@ -102,6 +102,7 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'jobs.viewport': jobViewportArgs,
   'runGroups.reviewEvents': groupArgs, 'runGroups.forSource': groupListArgs, 'runGroups.idsForSource': groupListArgs,
   'runGroups.ownForSource': groupListArgs, 'tasks.display': taskId, 'trials.display': trialDisplayArgs, 'viewer.generation': viewerArgs,
+  'viewer.profile': viewerArgs, 'apiKeys.own': viewerArgs, 'repoSources.own': viewerArgs,
   'analyzeBoards.parts': boardArgs, 'leaderboards.page': leaderboardPageArgs, 'leaderboards.datasetPage': datasetPageArgs,
   'leaderboards.modelPage': modelPageArgs, 'leaderboards.datasetModelPage': modelPageArgs, 'leaderboards.evidence': evidenceArgs,
   'campaigns.get': campaignArgs, 'campaigns.viewport': campaignViewportArgs, 'campaigns.tasks': campaignArgs,
@@ -352,5 +353,22 @@ export const queries = defineQueries({
   viewer: {
     // The viewer's own counter row: `permissionsGeneration` moves when their stored list does, and the tab then asks for a fresh token.
     generation: defineQuery(viewerArgs, ({ctx}) => zql.scrubOwners.where('userId', ctx.userId).one()),
+    // The viewer's own profile row and call-record switch; the account is the token's, never one a client names.
+    profile: defineQuery(viewerArgs, ({ctx}) => zql.accountProfile.where('userId', ctx.userId).one()),
+  },
+  apiKeys: {
+    // The viewer's own keys, newest first as REST lists them; the hash and salt are in no published column.
+    own: defineQuery(viewerArgs, ({ctx}) => zql.apiKeys.where('userId', ctx.userId)
+      .orderBy('createdAt', 'desc').orderBy('prefix', 'asc')),
+  },
+  repoSources: {
+    // The viewer's connected repositories, newest first, each with its eval-set links; no limit, since the
+    // REST list's 200 had no recorded incident (Code rule 12).
+    own: defineQuery(viewerArgs, ({ctx}) => zql.repoSources.where('ownerId', ctx.userId)
+      .orderBy('createdAt', 'desc').orderBy('sourceId', 'desc')
+      .related('benchmarks', /** A repository's live eval-set links by manifest path. */ links => links
+        .whereExists('benchmark', /** The linked benchmark is not archived; an archived one frees its set. */
+          benchmark => benchmark.where('archivedAt', 'IS', null))
+        .orderBy('manifestPath', 'asc'))),
   },
 });

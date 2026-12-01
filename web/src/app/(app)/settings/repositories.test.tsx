@@ -30,7 +30,7 @@ describe("Repositories", () => {
   it("imports a repository's evals and shows each read and trusted folder", async () => {
     let imported = false;
     const fetchMock = routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([sourceWire]),
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([sourceWire]),
       [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
         response({
           status: "missing",
@@ -75,7 +75,7 @@ describe("Repositories", () => {
   it("gives each eval set its own row and imports the set whose button was pressed", async () => {
     const plugins = ["packages/plugins/code-review/se.toml", "packages/plugins/run-analysis/se.toml"];
     const fetchMock = routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([sourceWire]),
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([sourceWire]),
       [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
         response({
           status: "found",
@@ -113,7 +113,7 @@ describe("Repositories", () => {
 
   it("names where a se.toml found away from the root was read", async () => {
     routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([sourceWire]),
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([sourceWire]),
       [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
         response({
           status: "found",
@@ -139,7 +139,7 @@ describe("Repositories", () => {
     identityStore.setIdentity(identityStore.PRESETS.lab);
     try {
       routes({
-        [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([sourceWire]),
+        [`GET ${apiUrl("/repo-sources")}`]: () => response([sourceWire]),
         [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
           response({
             status: "found",
@@ -165,7 +165,7 @@ describe("Repositories", () => {
 
   it("names each folder a one-off import could not read or trust, with its reason", async () => {
     routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([sourceWire]),
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([sourceWire]),
       [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
         response({
           status: "missing",
@@ -190,7 +190,7 @@ describe("Repositories", () => {
   it("says when a repository's import history could not be read, with a Retry", async () => {
     let failed = false;
     routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([sourceWire]),
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([sourceWire]),
       [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
         response({
           status: "missing",
@@ -219,7 +219,7 @@ describe("Repositories", () => {
 
   it("says when GitHub no longer lets the owner read the repository", async () => {
     routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () =>
+      [`GET ${apiUrl("/repo-sources")}`]: () =>
         response([sourceWire]),
       [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
         response({
@@ -244,7 +244,7 @@ describe("Repositories", () => {
 
   it("lists connected repositories with what their se.toml says", async () => {
     routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () =>
+      [`GET ${apiUrl("/repo-sources")}`]: () =>
         response([sourceWire]),
       [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
         response({
@@ -286,7 +286,7 @@ describe("Repositories", () => {
     vi.stubGlobal("open", open);
     vi.stubGlobal("location", { ...window.location, assign });
     const fetchMock = routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([]),
       [`GET ${apiUrl(`/repo-sources/github/start?${githubCallbackQuery()}`)}`]: () => {
         order.push("start");
         return response(startWire);
@@ -341,7 +341,7 @@ describe("Repositories", () => {
 
   it("signs its own popup in again on an install hand-back, and ignores other windows", async () => {
     const fetchMock = routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([]),
       [`GET ${apiUrl(`/repo-sources/github/start?${githubCallbackQuery()}`)}`]: () =>
         response(startWire),
     });
@@ -381,7 +381,7 @@ describe("Repositories", () => {
 
   it("connects nothing on a fresh Connect GitHub after an abandoned hand-back sign-in", async () => {
     const fetchMock = routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([]),
       [`GET ${apiUrl(`/repo-sources/github/start?${githubCallbackQuery()}`)}`]: () =>
         response(startWire),
     });
@@ -427,7 +427,7 @@ describe("Repositories", () => {
   it("closes its popup and says why when the API cannot start the hand-back's sign-in", async () => {
     let starts = 0;
     routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([]),
       [`GET ${apiUrl(`/repo-sources/github/start?${githubCallbackQuery()}`)}`]: () =>
         (starts += 1) === 1
           ? response(startWire)
@@ -453,7 +453,7 @@ describe("Repositories", () => {
 
   it("connects the repositories picked on GitHub once the hand-back's sign-in arrives", async () => {
     const fetchMock = routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([]),
       [`GET ${apiUrl(`/repo-sources/github/start?${githubCallbackQuery()}`)}`]: () =>
         response(startWire),
       [`POST ${apiUrl("/repo-sources")}`]: () =>
@@ -525,7 +525,7 @@ describe("Repositories", () => {
   it("drops an earlier auto-connect failure once the next hand-back starts", async () => {
     let adds = 0;
     routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([]),
       [`GET ${apiUrl(`/repo-sources/github/start?${githubCallbackQuery()}`)}`]: () =>
         response(startWire),
       [`POST ${apiUrl("/repo-sources")}`]: () =>
@@ -592,7 +592,7 @@ describe("Repositories", () => {
     );
     vi.stubGlobal("location", { ...window.location, assign });
     routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([]),
       [`GET ${apiUrl(`/repo-sources/github/start?${githubCallbackQuery()}`)}`]: () =>
         response(startWire),
     });
@@ -615,7 +615,7 @@ describe("Repositories", () => {
       vi.fn(() => popup),
     );
     routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([]),
       [`GET ${apiUrl(`/repo-sources/github/start?${githubCallbackQuery()}`)}`]: () =>
         response({ detail: "GitHub App is not configured" }, 503),
     });
@@ -634,7 +634,7 @@ describe("Repositories", () => {
 
   it("shows the picker for a connection its own popup posts, and ignores other origins", async () => {
     routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([]),
     });
     mount();
     await screen.findByText("No repositories connected yet.");
@@ -678,7 +678,7 @@ describe("Repositories", () => {
   it("answers its popup so it can close, and connects a repository once per click", async () => {
     let resolveAdd!: (value: Response) => void;
     const fetchMock = routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([]),
       [`POST ${apiUrl("/repo-sources")}`]: () => {
         throw new Error("replaced below");
       },
@@ -736,7 +736,7 @@ describe("Repositories", () => {
 
   it("marks repositories that are already connected", async () => {
     routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () =>
+      [`GET ${apiUrl("/repo-sources")}`]: () =>
         response([sourceWire]),
       [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
         response({
@@ -786,7 +786,7 @@ describe("Repositories", () => {
   it("removes a repository and refreshes the list and the benchmarks it kept", async () => {
     let listed = [sourceWire];
     const fetchMock = routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response(listed),
+      [`GET ${apiUrl("/repo-sources")}`]: () => response(listed),
       [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
         response({
           status: "missing",
@@ -819,7 +819,7 @@ describe("Repositories", () => {
 
   it("offers GitHub's install page beside the list, to add repositories or accounts", async () => {
     routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([]),
     });
     mount();
     await screen.findByText("No repositories connected yet.");
@@ -851,7 +851,7 @@ describe("Repositories", () => {
   it("drops another account's connection when the identity switches", async () => {
     identityStore.setIdentity(identityStore.PRESETS.contributor);
     routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([]),
     });
     mount();
     await screen.findByText("No repositories connected yet.");
@@ -893,7 +893,7 @@ describe("Repositories", () => {
     const before = identityStore.getSnapshot();
     identityStore.setIdentity(identityStore.PRESETS.contributor);
     const fetchMock = routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([]),
       [`GET ${apiUrl(`/repo-sources/github/start?${githubCallbackQuery()}`)}`]: () =>
         response(startWire),
     });
@@ -937,41 +937,9 @@ describe("Repositories", () => {
     act(() => identityStore.setIdentity(before));
   });
 
-  it("asks for the most sources the API allows and says when it hit the cap", async () => {
-    const many = Array.from({ length: 200 }, (_, index) => ({
-      ...sourceWire,
-      source_id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
-      github_repo_id: index + 1,
-      full_name: `davidbzyk/repo-${index}`,
-    }));
-    const fetchMock = vi.fn(async (url: string) =>
-      url.includes("/manifest")
-        ? response({
-            status: "missing",
-            commit: null,
-            reason: "no se.toml",
-            sets: [{ path: "se.toml", status: "missing", reason: "no se.toml" }],
-            full_name: "davidbzyk/Ollama",
-            default_branch: "main",
-          })
-        : response(many),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-    mount();
-
-    expect(
-      await screen.findByText(
-        "Showing the newest 200 repositories; remove some to see older ones.",
-      ),
-    ).toBeInTheDocument();
-    expect(fetchMock.mock.calls[0][0]).toBe(
-      `${apiUrl("/repo-sources")}?limit=200`,
-    );
-  });
-
   it("says why a removal failed instead of doing nothing", async () => {
     routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () =>
+      [`GET ${apiUrl("/repo-sources")}`]: () =>
         response([sourceWire]),
       [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
         response({
@@ -999,7 +967,7 @@ describe("Repositories", () => {
 
   it("offers Connect again for a repository whose App was reinstalled", async () => {
     routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () =>
+      [`GET ${apiUrl("/repo-sources")}`]: () =>
         response([{ ...sourceWire, installation_id: 1 }]),
       [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
         response({
@@ -1049,7 +1017,7 @@ describe("Repositories", () => {
 
   it("refreshes the list when a manifest read finds the repository renamed", async () => {
     const fetchMock = routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () =>
+      [`GET ${apiUrl("/repo-sources")}`]: () =>
         response([sourceWire]),
       [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
         response({
@@ -1068,7 +1036,7 @@ describe("Repositories", () => {
     await vi.waitFor(() =>
       expect(
         fetchMock.mock.calls.filter(
-          ([url]) => url === `${apiUrl("/repo-sources")}?limit=200`,
+          ([url]) => url === `${apiUrl("/repo-sources")}`,
         ),
       ).toHaveLength(2),
     );
@@ -1106,7 +1074,7 @@ function serveRead(mode: ReadMode) {
   }
   let answered = false;
   routes({
-    [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => {
+    [`GET ${apiUrl("/repo-sources")}`]: () => {
       const fail = mode === "failed" || (mode === "answered-then-failed" && answered);
       answered = true;
       return fail ? response({ detail: "Server error" }, 500) : response([sourceWire]);
