@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, expect, it, vi } from "vitest";
 import { buildModel } from "./board-model";
 import { metricRows, rowFit, type Built, type View } from "./board-charts";
-import { SectorBalanced, SectorGate, SectorGrid, SectorMarks, SectorMix, SectorRanks } from "./board-sectors";
+import { SectorBalanced, SectorGate, SectorMarks, SectorMix, SectorRanks } from "./board-sectors";
 import { CARDS } from "./board-cards";
 import stored from "./fixtures/stored-board.json";
 import type { Board } from "@/data/analyze-board";
@@ -68,18 +68,12 @@ const draw = (built: Built) => { handed.push(built); return <div role="img" aria
 const isRing = (b: unknown) => ((b as Built).opt.series as { type: string }[] | undefined)?.[0]?.type === "pie";
 
 it("no longer offers the capability-inside-each-domain table, which the term bars replaced", () => {
-  render(<SectorMix v={view()} scope="all" draw={draw} />);
+  render(<SectorMix v={view()} metric="reward" scope="all" draw={draw} />);
   expect(screen.queryByRole("button", { name: "Capability inside each domain" })).toBeNull();
 });
 
-it("marks a weak sector in the run group grid and bolds each row's best", () => {
-  const v = view();
-  render(<SectorGrid v={v} metric="reward" />);
-  const [first, second] = rows();
-  expect(first.slice(1)).toEqual(["0.80", "0.60"]);
-  expect(second[1]).toBe("▼ 0.30");
-  fireEvent.click(screen.getByRole("button", { name: "Capability" }));
-  expect(rows()[0][0]).toContain("First sector");
+it("no longer registers the run group grid, whose figures the composition card's bars now draw", () => {
+  expect(CARDS.map((c) => c.id)).not.toContain("sec-grid");
 });
 
 it("lists each run group's strong and weak sectors with the count tested", () => {
@@ -112,8 +106,20 @@ it("offers every measure the stored sector cells carry, in the order the build w
   const v = view();
   const [axis] = v.m.d.sectors!.axes;
   axis.cells.push({ config: v.m.order[0], term: "s1", key: "input_tokens", mean: 1200, n_tasks: 20, sd: null });
-  const card = CARDS.find((c) => c.id === "sec-grid")!;
+  const card = CARDS.find((c) => c.id === "sec-mix")!;
   expect(card.list!(v, null)).toEqual(["reward", "input_tokens"]);
+});
+
+it("draws the measure the card's switch picks: a chip per term with a cell of it, and that term's cells as bars", () => {
+  const v = view();
+  const [a, b] = v.m.order;
+  const [axis] = v.m.d.sectors!.axes;
+  axis.cells.push({ config: a, term: "s1", key: "cost_usd", mean: 0.9, n_tasks: 20, sd: null }, { config: b, term: "s1", key: "cost_usd", mean: 0.3, n_tasks: 19, sd: null });
+  render(<SectorMix v={v} metric="cost_usd" scope="all" draw={draw} />);
+  // Only the first sector has a cost cell, so only it gets a chip; the cheaper run group's bar comes first.
+  expect(pressed()).toEqual([["All33", "true"], ["First sector20", "false"]]);
+  fireEvent.click(chips()[1]);
+  expect(bars()).toEqual([[b, 0.3], [a, 0.9]]);
 });
 
 it("heads its run group columns plainly and says model group on a model board", () => {
@@ -145,7 +151,7 @@ function rowWidth(width: number) {
 
 it("draws one card: the axis switch, then tight term chips, then a row of the ring beside the bars at the right edge", () => {
   rowWidth(1376);
-  const { container } = render(<SectorMix v={view()} scope="all" draw={draw} />);
+  const { container } = render(<SectorMix v={view()} metric="reward" scope="all" draw={draw} />);
   fireEvent.click(chips()[1]);
   const axisSwitch = screen.getByRole("group", { name: "Axis" });
   const chipRow = screen.getByRole("group", { name: "Domain" });
@@ -181,7 +187,7 @@ it("draws one card: the axis switch, then tight term chips, then a row of the ri
 
 it("stacks the ring over the bars on a phone, each sized by the same rule against the phone's width", () => {
   rowWidth(324);
-  render(<SectorMix v={view()} scope="all" draw={draw} />);
+  render(<SectorMix v={view()} metric="reward" scope="all" draw={draw} />);
   fireEvent.click(chips()[1]);
   const row = screen.getByRole("img", { name: "Bars" }).closest<HTMLElement>("[data-sector-row]")!;
   expect(row.className.split(" ")).toEqual(expect.arrayContaining(["flex", "flex-col", "items-center"]));
@@ -203,7 +209,7 @@ it("lays the row out again when its width changes: beside at a desktop width, st
     disconnect() {}
   });
   try {
-    render(<SectorMix v={view()} scope="all" draw={draw} />);
+    render(<SectorMix v={view()} metric="reward" scope="all" draw={draw} />);
     fireEvent.click(chips()[1]);
     /** The ring's box as drawn now. */
     const ringBox = () => screen.getByRole("img", { name: "What the benchmark is made of, by domain" }).parentElement!;
@@ -225,7 +231,7 @@ it("keeps the ring's column at least as wide as the ring beside a chip with no b
   rowWidth(800);
   const v = view();
   // An empty chart carries its reason and no series, as `ranked` returns it.
-  render(<SectorMix v={{ ...v, lineup: [] }} scope="lineup" draw={(built) => <p>{built.empty}</p>} />);
+  render(<SectorMix v={{ ...v, lineup: [] }} metric="reward" scope="lineup" draw={(built) => <p>{built.empty}</p>} />);
   const fit = rowFit(0, 800, { notice: true });
   expect(fit.beside).toBe(true);
   const ringBox = screen.getByRole("group", { name: "Sectors by domain" });
@@ -234,7 +240,7 @@ it("keeps the ring's column at least as wide as the ring beside a chip with no b
 
 it("stands the ring alone at its largest when no term has a score to draw beside it, as the public page does", /** Fails if a board with no scores draws the ring at 28% of the row, or beside bars, instead of alone at 472 px. */ () => {
   rowWidth(1376);
-  render(<SectorMix v={view({ scores: false })} scope="all" draw={draw} />);
+  render(<SectorMix v={view({ scores: false })} metric="reward" scope="all" draw={draw} />);
   const ringChart = screen.getByRole("img", { name: "What the benchmark is made of, by domain" });
   // With no bars and no notice the row stacks, and the ring draws at its 472 px most, not at 28% of the row (385 px).
   expect(ringChart.closest<HTMLElement>("[data-sector-row]")!.className.split(" ")).toContain("flex-col");
@@ -245,7 +251,7 @@ it("stands the ring alone at its largest when no term has a score to draw beside
 it("gives a chip with no bars the row's width when the row is stacked, so its notice draws on a phone", () => {
   /** Checks an empty chart's wrapper fills a stacked row instead of flexing to 0 px. */
   rowWidth(324);
-  render(<SectorMix v={{ ...view(), lineup: [] }} scope="lineup" draw={/** Draws only the empty chart's notice. */ (built) => <p>{built.empty}</p>} />);
+  render(<SectorMix v={{ ...view(), lineup: [] }} metric="reward" scope="lineup" draw={/** Draws only the empty chart's notice. */ (built) => <p>{built.empty}</p>} />);
   expect(rowFit(0, 324, { notice: true }).beside).toBe(false);
   // The empty chart has no width of its own, so a wrapper that only flexes shrank to 0 px in the stacked column.
   // Review finding (this checks a class, not a width) does not hold as a gap: jsdom lays nothing out, as for the ring's
@@ -254,7 +260,7 @@ it("gives a chip with no bars the row's width when the row is stacked, so its no
 });
 
 it("lets a keyboard read every slice: the ring takes focus, describes each sector, and the arrow keys walk its hover card", () => {
-  render(<SectorMix v={view()} scope="all" draw={draw} />);
+  render(<SectorMix v={view()} metric="reward" scope="all" draw={draw} />);
   const group = screen.getByRole("group", { name: "Sectors by domain" });
   expect(group.tabIndex).toBe(0);
   // Every slice, the No label one too, with its tasks, share and definition, for a screen reader.
@@ -275,7 +281,7 @@ it("lets a keyboard read every slice: the ring takes focus, describes each secto
 
 it("announces the slice each arrow key reaches through a hidden polite live region, and nothing once the ring loses focus", () => {
   /** Checks the polite live region reads the slice the arrow keys reach and empties on blur. */
-  render(<SectorMix v={view()} scope="all" draw={draw} />);
+  render(<SectorMix v={view()} metric="reward" scope="all" draw={draw} />);
   const group = screen.getByRole("group", { name: "Sectors by domain" });
   const live = group.querySelector<HTMLElement>("[aria-live='polite']")!;
   expect([live.className, live.textContent]).toEqual(["sr-only", ""]);
@@ -292,7 +298,7 @@ it("says a one-task slice has 1 task, in the live region and the hidden list ali
   const v = view();
   // A sector under five tasks is still a slice, so a single task can be one; here the unlabelled one.
   for (const a of v.m.d.sectors!.axes) a.unlabelled = 1;
-  render(<SectorMix v={v} scope="all" draw={draw} />);
+  render(<SectorMix v={v} metric="reward" scope="all" draw={draw} />);
   const group = screen.getByRole("group", { name: "Sectors by domain" });
   fireEvent.keyDown(group, { key: "ArrowLeft" });
   expect(group.querySelector("[aria-live='polite']")!.textContent).toBe("No label: 1 task, 3.1%.");
@@ -301,7 +307,7 @@ it("says a one-task slice has 1 task, in the live region and the hidden list ali
 });
 
 it("lights the picked term's slice on its axis, and none on All", () => {
-  render(<SectorMix v={view()} scope="all" draw={draw} />);
+  render(<SectorMix v={view()} metric="reward" scope="all" draw={draw} />);
   expect(ring().highlight).toBeNull();
   fireEvent.click(chips()[1]);
   expect(ring().highlight).toBe(0);
@@ -315,7 +321,7 @@ it("lights the picked term's slice on its axis, and none on All", () => {
 });
 
 it("lets a slice name its sector only on hover: a click on the ring picks nothing", () => {
-  render(<SectorMix v={view()} scope="all" draw={draw} />);
+  render(<SectorMix v={view()} metric="reward" scope="all" draw={draw} />);
   expect(ring().configOf(undefined, undefined, "s2")).toBeNull();
   act(() => ring().onPick("s2"));
   expect(chips().map((c) => c.getAttribute("aria-pressed"))).toEqual(["true", "false", "false"]);
@@ -328,24 +334,24 @@ it("lets a slice name its sector only on hover: a click on the ring picks nothin
 
 it("keeps the built ring when the board re-renders with the same data, so a hovered slice stays lit", () => {
   const v = view();
-  const { rerender } = render(<SectorMix v={v} scope="all" draw={draw} />);
+  const { rerender } = render(<SectorMix v={v} metric="reward" scope="all" draw={draw} />);
   const first = ringBuilt();
   expect(first).toMatchObject({ h: expect.any(Number) });
-  rerender(<SectorMix v={v} scope="all" draw={draw} />);
+  rerender(<SectorMix v={v} metric="reward" scope="all" draw={draw} />);
   expect(ringBuilt()).toBe(first);
 });
 
 it("keeps the built ring when only the lineup, pass line or picked term changes, which the ring does not read", () => {
   const v = view();
-  const { rerender } = render(<SectorMix v={v} scope="all" draw={draw} />);
+  const { rerender } = render(<SectorMix v={v} metric="reward" scope="all" draw={draw} />);
   const first = ringBuilt();
   fireEvent.click(chips()[2]);
-  rerender(<SectorMix v={{ ...v, lineup: v.lineup.slice(0, 1), tau: "0.8" }} scope="all" draw={draw} />);
+  rerender(<SectorMix v={{ ...v, lineup: v.lineup.slice(0, 1), tau: "0.8" }} metric="reward" scope="all" draw={draw} />);
   expect(ringBuilt()).toBe(first);
 });
 
 it("carries no sentence about its figures: the No label slice's hover card gives the unlabelled count", () => {
-  render(<SectorMix v={view()} scope="all" draw={draw} />);
+  render(<SectorMix v={view()} metric="reward" scope="all" draw={draw} />);
   expect(screen.queryByText(/Each task counts once/)).toBeNull();
   expect(screen.queryByText(/carry no label/)).toBeNull();
   expect(screen.queryByText(/No pair/)).toBeNull();
@@ -354,22 +360,26 @@ it("carries no sentence about its figures: the No label slice's hover card gives
   expect(tip.formatter({ data: series.data.at(-1) })).toMatch(/No label.*Tasks.*2/);
 });
 
-it("offers only the axes whose tasks have a primary, and shows the card only when one of them has terms", () => {
+it("offers every axis with terms, a ring only on one whose tasks have a primary, and shows the card when any axis has terms", () => {
   rowWidth(1376);
   const v = view();
   v.m.d.sectors!.axes[1].primaries = false;
-  render(<SectorMix v={v} scope="all" draw={draw} />);
-  expect(screen.queryByRole("group", { name: "Axis" })).toBeNull();
-  expect(screen.getByRole("img", { name: "What the benchmark is made of, by domain" })).toBeTruthy();
+  render(<SectorMix v={v} metric="reward" scope="all" draw={draw} />);
+  fireEvent.click(screen.getByRole("button", { name: "Capability" }));
+  // An axis stored with no primary (environment) gets its chips and bars, and no ring, whose slices would not sum to the tasks.
+  expect(pressed("Capability")).toEqual([["All33", "true"], ["First sector20", "false"], ["Second sector8", "false"]]);
+  expect(screen.getByRole("img", { name: "Bars" })).toBeTruthy();
+  expect(screen.queryByRole("img", { name: /What the benchmark is made of, by/ })).toBeNull();
   const card = CARDS.find((c) => c.id === "sec-mix")!;
-  expect(card.show!(v, null)).toBe(true);
   v.m.d.sectors!.axes[0].primaries = false;
+  expect(card.show!(v, null)).toBe(true);
+  for (const axis of v.m.d.sectors!.axes) axis.terms = [];
   expect(card.show!(v, null)).toBe(false);
   expect(card.show!(view({ axes: false }), null)).toBe(false);
 });
 
 it("switches Domain first and pressed on open, and a switch of axis returns the chips to All, also on the way back", () => {
-  render(<SectorMix v={view()} scope="all" draw={draw} />);
+  render(<SectorMix v={view()} metric="reward" scope="all" draw={draw} />);
   const axis = within(screen.getByRole("group", { name: "Axis" })).getAllByRole("button");
   expect(axis.map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual([["Domain", "true"], ["Capability", "false"]]);
   fireEvent.click(chips()[2]);
@@ -386,7 +396,7 @@ it("switches Domain first and pressed on open, and a switch of axis returns the 
 });
 
 it("offers All first with the board's tasks, then a chip per term with a reward cell, biggest first, and starts on All", () => {
-  render(<SectorMix v={view()} scope="all" draw={draw} />);
+  render(<SectorMix v={view()} metric="reward" scope="all" draw={draw} />);
   // The third sector has no cell, so no chip.
   expect(pressed()).toEqual([["All33", "true"], ["First sector20", "false"], ["Second sector8", "false"]]);
   // The count is a word apart in the chip's name, so a screen reader never runs it into the term.
@@ -394,10 +404,10 @@ it("offers All first with the board's tasks, then a chip per term with a reward 
   expect(screen.getByRole("button", { name: "Second sector, 8 tasks" })).toBe(chips()[2]);
 });
 
-it("greys a thin term's chip even when it is pressed, as its row is greyed in the grid", () => {
+it("greys a thin term's chip even when it is pressed, as its bar values print muted", () => {
   const v = view();
   v.m.d.sectors!.axes[0].terms[1].thin = true;
-  render(<SectorMix v={v} scope="all" draw={draw} />);
+  render(<SectorMix v={v} metric="reward" scope="all" draw={draw} />);
   fireEvent.click(chips()[2]);
   expect(chips()[2].className.split(" ")).toContain("text-muted");
   fireEvent.click(chips()[1]);
@@ -406,14 +416,14 @@ it("greys a thin term's chip even when it is pressed, as its row is greyed in th
 
 it("draws on All each run group's mean reward over the board, the figure the Outcome card ranks, best first", () => {
   const v = view();
-  render(<SectorMix v={v} scope="all" draw={draw} />);
+  render(<SectorMix v={v} metric="reward" scope="all" draw={draw} />);
   const outcome = metricRows(v, "reward", "all").map((r) => [r.config, r.value] as [string, number]).sort((x, y) => y[1] - x[1]);
   expect(outcome.length).toBe(2);
   expect(bars()).toEqual(outcome);
 });
 
 it("describes each term chip by its definition, which a title nested in a button never exposes", () => {
-  render(<SectorMix v={view()} scope="lineup" draw={() => null} />);
+  render(<SectorMix v={view()} metric="reward" scope="lineup" draw={() => null} />);
   expect(screen.getByRole("button", { name: "Second sector, 8 tasks", description: "What the second sector covers." })).toBeTruthy();
 });
 
@@ -422,7 +432,7 @@ it("redraws the bars for the term clicked from its reward cells, best first, and
   const [a, b] = v.m.order;
   const [axis] = v.m.d.sectors!.axes;
   axis.cells = axis.cells.filter((c) => !(c.config === b && c.term === "s1"));
-  render(<SectorMix v={v} scope="all" draw={draw} />);
+  render(<SectorMix v={v} metric="reward" scope="all" draw={draw} />);
   fireEvent.click(chips()[1]);
   expect(bars()).toEqual([[a, 0.8]]);
   fireEvent.click(chips()[2]);
@@ -433,9 +443,9 @@ it("redraws the bars for the term clicked from its reward cells, best first, and
 it("keeps the chosen term when only the lineup or the pass line changes", () => {
   const v = view();
   const [a, b] = v.m.order;
-  const { rerender } = render(<SectorMix v={v} scope="all" draw={draw} />);
+  const { rerender } = render(<SectorMix v={v} metric="reward" scope="all" draw={draw} />);
   fireEvent.click(chips()[2]);
-  rerender(<SectorMix v={{ ...v, lineup: [a], tau: "0.8" }} scope="all" draw={draw} />);
+  rerender(<SectorMix v={{ ...v, lineup: [a], tau: "0.8" }} metric="reward" scope="all" draw={draw} />);
   expect(chips()[2].getAttribute("aria-pressed")).toBe("true");
   expect(bars()).toEqual([[b, 0.7], [a, 0.3]]);
 });
@@ -444,26 +454,26 @@ it("follows the lineup as every ranked chart does: only its run groups under Lin
   const v = view();
   const [a, b] = v.m.order;
   const only = { ...v, lineup: [b] };
-  const { rerender } = render(<SectorMix v={v} scope="all" draw={draw} />);
+  const { rerender } = render(<SectorMix v={v} metric="reward" scope="all" draw={draw} />);
   fireEvent.click(chips()[2]);
-  rerender(<SectorMix v={only} scope="lineup" draw={draw} />);
+  rerender(<SectorMix v={only} metric="reward" scope="lineup" draw={draw} />);
   expect(bars()).toEqual([[b, 0.7]]);
-  rerender(<SectorMix v={only} scope="all" draw={draw} />);
+  rerender(<SectorMix v={only} metric="reward" scope="all" draw={draw} />);
   expect(bars()).toEqual([[b, 0.7], [a, 0.3]]);
 });
 
 it("falls back to All when the chosen term loses its cells after a rebuild", () => {
   const v = view();
-  const { rerender } = render(<SectorMix v={v} scope="all" draw={draw} />);
+  const { rerender } = render(<SectorMix v={v} metric="reward" scope="all" draw={draw} />);
   fireEvent.click(chips()[2]);
   const axes = v.m.d.sectors!.axes.map((x) => ({ ...x, cells: x.cells.filter((c) => c.term !== "s2") }));
-  rerender(<SectorMix v={{ ...v, m: buildModel({ ...v.m.d, sectors: { ...v.m.d.sectors!, axes } } as Board) }} scope="all" draw={draw} />);
+  rerender(<SectorMix v={{ ...v, m: buildModel({ ...v.m.d, sectors: { ...v.m.d.sectors!, axes } } as Board) }} metric="reward" scope="all" draw={draw} />);
   expect(pressed()).toEqual([["All33", "true"], ["First sector20", "false"]]);
   expect(bars().length).toBe(2);
 });
 
 it("says what a term means on hover of its name", () => {
-  render(<SectorMix v={view()} scope="all" draw={draw} />);
+  render(<SectorMix v={view()} metric="reward" scope="all" draw={draw} />);
   const [, first] = chips();
   expect(within(first).getByTitle("What the first sector covers.").textContent).toBe("First sector");
 });
@@ -471,7 +481,7 @@ it("says what a term means on hover of its name", () => {
 it("draws the ring alone, with no chip, bar or line, on an axis no term of which has a reward cell", () => {
   const v = view();
   const axes = v.m.d.sectors!.axes.map((x) => ({ ...x, cells: [] }));
-  render(<SectorMix v={{ ...v, m: buildModel({ ...v.m.d, sectors: { ...v.m.d.sectors!, axes } } as Board) }} scope="all" draw={draw} />);
+  render(<SectorMix v={{ ...v, m: buildModel({ ...v.m.d, sectors: { ...v.m.d.sectors!, axes } } as Board) }} metric="reward" scope="all" draw={draw} />);
   expect(screen.queryByRole("group", { name: "Domain" })).toBeNull();
   expect(screen.queryByRole("img", { name: "Bars" })).toBeNull();
   expect(screen.getByRole("img", { name: "What the benchmark is made of, by domain" })).toBeTruthy();
@@ -486,22 +496,20 @@ it("registers one sector card for the composition and the term bars, shown only 
   const card = CARDS.find((c) => c.id === "sec-mix")!;
   expect(card.title).toBe("What the benchmark is made of");
   expect(card.scope).toBe(true);
-  expect(card.info).toBe("reward");
+  // Its measure switch opens on reward, the first measure the build stores sector cells for.
+  expect(card.list!(v, null)[0]).toBe("reward");
   // Its title is the only text it carries about its figures: no sub line and no why line.
   expect([card.sub, card.why]).toEqual([undefined, undefined]);
   expect(card.show!(v, null)).toBe(true);
   const closed = buildModel({ ...v.m.d, sectors: { ...v.m.d.sectors!, gate: { ...v.m.d.sectors!.gate, ok: false } } } as Board);
   expect(card.show!({ ...v, m: closed }, null)).toBe(false);
-  render(<>{card.table!(v, { scope: "all", metric: "", tau: "0.5" }, null, draw)}</>);
+  render(<>{card.table!(v, { scope: "all", metric: "reward", tau: "0.5" }, null, draw)}</>);
   expect(chips()).toHaveLength(3);
   expect(screen.getByRole("img", { name: "Bars" }).getAttribute("data-rows")).toBe("2");
 });
 
 it("says what a sector means on hover of its name in every card that names sectors", () => {
   const v = view();
-  render(<SectorGrid v={v} metric="reward" />);
-  expect(screen.getByTitle("What the first sector covers.").textContent).toBe("First sector");
-  cleanup();
   render(<SectorMarks v={v} />);
   expect(screen.getByTitle("What the second sector covers.").textContent).toBe("Second sector");
   cleanup();

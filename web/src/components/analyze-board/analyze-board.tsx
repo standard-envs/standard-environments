@@ -122,7 +122,7 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = fa
       {card.taus ? <div role="group" aria-label="Pass line" className="flex items-center gap-1"><span className="text-xs text-muted">Line</span>{v.m.d.stats.pass_taus.map((t) =>
         <button key={t} type="button" aria-pressed={String(t) === tau} className={chip(String(t) === tau)} onClick={() => setTau(String(t))}>{t}</button>)}</div> : null}
     </div> : null}
-    {tabled ? card.table!(v, state, judge, draw) : built ? draw(built) : null}
+    {tabled ? card.table!(v, state, judge, draw) : card.chart ? card.chart(v, state, judge, draw) : built ? draw(built) : null}
     {flatNote}
     {card.why ? <p className="text-xs text-muted"><b className="text-text">{card.why[0]}</b> {say(v.m, card.why[1])}</p> : null}
   </article>;

@@ -1,0 +1,105 @@
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { coverBars, passBars, rowFit, taskBars, taskGaps, type Built, type Fit, type View } from "./board-charts";
+import { say } from "./board-model";
+import { chip } from "./board-ui";
+
+/** A select's classes, as the board's search box draws its frame. */
+const PICKER = "rounded border border-border-soft bg-panel px-2 py-1 text-sm";
+
+/** A row's width in pixels, measured before paint so the row is laid out once, and again whenever the card resizes it. */
+export function useRowWidth(): [RefObject<HTMLDivElement | null>, number] {
+  const row = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = row.current;
+    if (!el) return;
+    /** Take the row's width, which the card sets. */
+    const measure = () => setWidth(el.clientWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return [row, width];
+}
+
+/** The bars wrapper's class: fitted bars keep their width; a chart with no bars takes the free share beside a ring, or the
+    row's whole width. */
+export function barsWrapper(built: Built, beside: boolean): string {
+  if (built.fit) return "max-w-full shrink-0";
+  return beside ? "min-w-0 flex-1" : "w-full";
+}
+
+/** Upright bars that *build* fits to the row's measured width, centred in the row, drawn with the card's key and notes. */
+export function BarsRow({ build, draw }: { build: (fit: Fit) => Built; draw: (built: Built) => ReactNode }) {
+  const [row, width] = useRowWidth();
+  const built = useMemo(() => build((n, chars) => rowFit(n, width, { ringed: false, chars })), [build, width]);
+  return <div ref={row} data-bars-row className="flex flex-col items-center">
+    <div className={barsWrapper(built, false)} style={built.fit ? { width: built.fit.bars } : undefined}>{draw(built)}</div>
+  </div>;
+}
+
+/** By task's chart, as on the public page: a search box over a task select, the tasks where the run groups drawn differ most
+    first, and each run group's mean on the task picked as upright bars. */
+export function TaskBars({ v, metric, draw }: { v: View; metric: string; draw: (built: Built) => ReactNode }) {
+  const [query, setQuery] = useState("");
+  const [picked, setPicked] = useState<string>();
+  // The table's "Where they differ most" order, so both views open on the same task.
+  const order = useMemo(() => [...taskGaps(v, metric, v.lineup).gaps].sort((a, b) => (b.gap ?? -1) - (a.gap ?? -1)).map((g) => g.task), [v, metric]);
+  const needle = query.trim().toLowerCase();
+  const listed = needle ? order.filter((t) => v.m.taskName(t).toLowerCase().includes(needle)) : order;
+  // The pick stays while listed; a search that lists nothing picks nothing, so no bars stay from a task it hides.
+  const task = picked && listed.includes(picked) ? picked : listed[0];
+  const build = useCallback((fit: Fit) => taskBars(v, metric, task!, fit), [v, metric, task]);
+  const notice = !v.lineup.length ? "Add a run group to see it task by task." : !order.length ? "No values recorded for this measure."
+    : !task ? "No task matches the search." : null;
+  return <div className="space-y-2">
+    <div className="flex flex-wrap items-center gap-2">
+      <input type="search" aria-label="Find a task" placeholder="Find a task" value={query} onChange={(e) => setQuery(e.target.value)} className={PICKER} />
+      <select aria-label="Task" value={task ?? ""} disabled={!listed.length} onChange={(e) => setPicked(e.target.value)} className={`${PICKER} min-w-0 max-w-full`}>
+        {listed.map((t) => <option key={t} value={t}>{v.m.taskShort(t)}</option>)}
+      </select>
+    </div>
+    {notice ? <p className="text-sm text-muted">{say(v.m, notice)}</p> : <BarsRow build={build} draw={draw} />}
+  </div>;
+}
+
+/** Coverage's chart: a select of the stored lines τ, opening at 0.5, over each run group's share of tasks reaching it. */
+export function CoverBars({ v, draw }: { v: View; draw: (built: Built) => ReactNode }) {
+  const taus = useMemo(() => [...new Set(v.m.ids.flatMap((id) => Object.keys(v.m.d.stats.config[id]?.cover ?? {})))]
+    .sort((a, b) => Number(a) - Number(b)), [v.m]);
+  const [picked, setPicked] = useState<string>();
+  const tau = picked && taus.includes(picked) ? picked : taus.find((t) => Number(t) === 0.5) ?? taus[0] ?? "0.5";
+  const build = useCallback((fit: Fit) => coverBars(v, tau, fit), [v, tau]);
+  return <div className="space-y-2">
+    {taus.length ? <label className="flex items-center gap-2 text-xs text-muted">Line τ
+      <select aria-label="Line τ" value={tau} onChange={(e) => setPicked(e.target.value)} className={PICKER}>
+        {taus.map((t) => <option key={t} value={t}>{Number(t).toFixed(2)}</option>)}
+      </select></label> : null}
+    <BarsRow build={build} draw={draw} />
+  </div>;
+}
+
+/** pass@k's chart: a pass@k / pass^k switch and a chip per stored k over each run group's rate at the board's line *tau*,
+    opening on the largest k every run group drawn that reran stores. */
+export function PassBars({ v, tau, draw }: { v: View; tau: string; draw: (built: Built) => ReactNode }) {
+  /** The k values run group *id* stores at the line. */
+  const ks = (id: string) => Object.keys(v.m.d.stats.config[id]?.pass[tau]?.pass_at_k ?? {});
+  const all = [...new Set(v.lineup.flatMap(ks))].sort((a, b) => Number(a) - Number(b));
+  const reran = v.lineup.filter((id) => ks(id).length);
+  const shared = reran.length ? String(Math.min(...reran.map((id) => Math.max(...ks(id).map(Number))))) : undefined;
+  const [picked, setPicked] = useState<string>();
+  const [hat, setHat] = useState(false);
+  const k = picked && all.includes(picked) ? picked : shared ?? "1";
+  const build = useCallback((fit: Fit) => passBars(v, tau, k, hat, fit), [v, tau, k, hat]);
+  return <div className="space-y-2">
+    {all.length ? <div className="flex flex-wrap items-center gap-1.5">
+      <div role="group" aria-label="Rate" className="flex gap-1">{[false, true].map((h) =>
+        <button key={String(h)} type="button" aria-pressed={hat === h} className={chip(hat === h)} onClick={() => setHat(h)}>{h ? "pass^k" : "pass@k"}</button>)}</div>
+      <div role="group" aria-label="Attempts k" className="flex items-center gap-1"><span className="text-xs text-muted">k</span>{all.map((x) =>
+        <button key={x} type="button" aria-pressed={x === k} className={chip(x === k)} onClick={() => setPicked(x)}>{x}</button>)}</div>
+    </div> : null}
+    <BarsRow build={build} draw={draw} />
+  </div>;
+}

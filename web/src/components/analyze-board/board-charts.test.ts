@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel, fmt, gapN, labelFor, pIs, rawP, say, whatWhy } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
-import { curveLine, curves, frontierScatter, outliers, spread, taskDifficulty, stacked, headToHead, judgeCases, judgeDumbbell, linesByTask, metricRows, outcomes, rankChart, ranked, taskQuality, tick, type Option, type View, rowFit } from "./board-charts";
+import { coverBars, frontierScatter, outliers, passBars, spread, taskBars, taskDifficulty, taskGaps, stacked, headToHead, judgeCases, judgeDumbbell, metricRows, outcomes, rankChart, ranked, taskQuality, tick, type Option, type View, rowFit } from "./board-charts";
 import { overallScores, sectorPie, termScores, type SectorAxis } from "./board-sector-charts";
 import { contrast, PALETTE, SECTOR_HUES, SECTOR_SECOND_STEPS } from "./board-theme";
 import stored from "./fixtures/stored-board.json";
@@ -78,17 +78,39 @@ it("ranks a median-aggregated metric by its stored value, with no interval", () 
   expect([row.value, row.low, row.high]).toEqual([1000, null, null]);
 });
 
-it("draws a group of incomplete run groups task by task, without the field's bands", () => {
+/** Upright bars fitted to a 1440 px row with no ring, as a bar card lays them out on a desktop. */
+const wide = (n: number, chars: number[]) => rowFit(n, 1440, { ringed: false, chars });
+/** A built bar chart's bars, as run group and value, left to right. */
+const drawnBars = (built: { opt: Option }) => (built.opt.series as { type: string; data: { cfg: string; value: number }[] }[])[0].data.map((d) => [d.cfg, d.value]);
+
+it("draws By task as one upright bar per lineup run group on the task picked, its stored mean there, best first", () => {
   const v = patched({ task_field: [] });
-  const axis = linesByTask(v, "reward").opt.xAxis as { data: string[] };
-  expect(axis.data).toHaveLength(stored.tasks.length);
+  for (const { task } of stored.tasks) {
+    const means = stored.cells.filter((c) => c.key === "reward" && c.task === task).map((c) => [c.config, c.mean] as [string, number]).sort((a, b) => b[1] - a[1]);
+    const built = taskBars(v, "reward", task, wide);
+    expect(built.fit).toBeDefined();
+    expect((built.opt.series as { type: string }[]).map((s) => s.type)).toEqual(["bar"]);
+    expect(drawnBars(built)).toEqual(means);
+  }
 });
 
-it("names a by-task log chart's recorded zeros instead of dropping them", () => {
+it("draws a recorded zero on By task as a bar from 0, since the bars are linear", () => {
   const [first] = stored.configurations;
   const [task] = stored.tasks;
   const v = patched({ cells: stored.cells.map((c) => (c.config === first.key && c.key === "cost_usd" && c.task === task.task ? { ...c, mean: 0 } : c)) });
-  expect(linesByTask(v, "cost_usd").skipped).toEqual([{ config: first.key, value: 0, why: "$0 on 1 task" }]);
+  const built = taskBars(v, "cost_usd", task.task, wide);
+  expect(built.skipped ?? []).toEqual([]);
+  expect(drawnBars(built)).toContainEqual([first.key, 0]);
+  expect((built.opt.yAxis as { type: string }).type).toBe("value");
+});
+
+it("gives each By task bar its trials on the task and the field's median and range there on hover", () => {
+  const [task] = stored.tasks;
+  const field = { key: "reward", task: task.task, n: 3, mean: 0.5, sd: null, lo: 0.1, q1: 0.2, median: 0.4, q3: 0.7, hi: 0.9 };
+  const v = patched({ task_field: [...stored.task_field.filter((r) => !(r.key === "reward" && r.task === task.task)), field] });
+  const html = tooltipHtml(taskBars(v, "reward", task.task, wide).opt);
+  expect(html).toMatch(/Field median · range[\s\S]*0\.40 · 0\.10–0\.90/);
+  expect(html).toMatch(/Trials/);
 });
 
 it("leaves room on a bar chart for the longest value and note it prints at a bar's end", () => {
@@ -221,10 +243,15 @@ it("captions the frontier without a shared-task caveat, since it ranks the means
   expect(CARDS.find((c) => c.id === "t-frontier")!.sub!(v, "", "0.5")).toContain("where no faster complete run group scores higher");
 });
 
-it("leaves the coverage curve's thresholds their fractional ticks", () => {
-  const card = CARDS.find((c) => c.id === "q-cover")!;
-  const axis = card.build!(patched({}), { scope: "all", metric: "", tau: "0.5" }, null).opt.xAxis as { minInterval?: number };
-  expect(axis.minInterval).toBeUndefined();
+it("draws Coverage at the line picked as each lineup run group's stored share of tasks reaching it, on a 0 to 1 axis", () => {
+  const v = patched({});
+  const cover = stored.stats.config as Record<string, { cover: Record<string, number> }>;
+  for (const tau of ["0.2", "0.85"]) {
+    const shares = v.lineup.map((id) => [id, cover[id].cover[tau]] as [string, number]).sort((a, b) => b[1] - a[1]);
+    expect(drawnBars(coverBars(v, tau, wide))).toEqual(shares);
+  }
+  const axis = coverBars(v, "0.5", wide).opt.yAxis as { min?: number; max?: number };
+  expect([axis.min, axis.max]).toEqual([0, 1]);
 });
 
 it("names the saturated tasks no discrimination is defined for, opened from a count instead of listed in the card", () => {
@@ -243,13 +270,30 @@ it("draws the weakest discriminating task at the top", () => {
   expect(axis.inverse).toBe(true);
 });
 
-it("names its run group on every point of a curve, the dashed pass^k line included", () => {
-  const v = patched({});
-  const [id] = v.m.ids;
-  for (const dashed of [false, true]) {
-    const { data } = curveLine(v, id, "label", [[1, 0.5], [2, 0.75]], dashed) as { data: { cfg?: string }[] };
-    expect(data.map((point) => point.cfg)).toEqual([id, id]);
-  }
+/** The stored board with c0 rerunning every task three times and c1 twice, each with its pass@k and pass^k at line 0.5. */
+const rerun = () => {
+  const config = stored.stats.config as Record<string, { pass: Record<string, object> }>;
+  /** Run group *id*'s stats with *at* and *hat* (k to rate) stored at line 0.5. */
+  const withRates = (id: string, at: Record<string, number>, hat: Record<string, number>) =>
+    ({ ...config[id], k_min: Object.keys(at).length, pass: { ...config[id].pass, "0.5": { ...config[id].pass["0.5"], k: Object.keys(at).length, pass_at_k: at, pass_hat_k: hat } } });
+  return patched({ stats: { ...stored.stats, config: { c0: withRates("c0", { 1: 0.5, 2: 0.7, 3: 0.8 }, { 1: 0.5, 2: 0.3, 3: 0.2 }), c1: withRates("c1", { 1: 0.4, 2: 0.6 }, { 1: 0.4, 2: 0.25 }) } } });
+};
+
+it("draws pass@k or pass^k at the k picked as each lineup run group's stored rate, naming one that stores none at that k", () => {
+  const v = rerun();
+  expect(drawnBars(passBars(v, "0.5", "2", false, wide))).toEqual([["c0", 0.7], ["c1", 0.6]]);
+  expect(drawnBars(passBars(v, "0.5", "2", true, wide))).toEqual([["c0", 0.3], ["c1", 0.25]]);
+  const three = passBars(v, "0.5", "3", true, wide);
+  expect(drawnBars(three)).toEqual([["c0", 0.2]]);
+  expect(three.missing).toEqual(["c1"]);
+});
+
+it("says no lineup run group reran every task instead of drawing empty pass@k bars, naming those that did", () => {
+  const v = rerun();
+  const built = passBars({ ...v, lineup: [] }, "0.5", "1", false, wide);
+  expect(built.empty).toContain("None of these run groups reran every task");
+  expect(built.empty).toContain(v.m.label.c0);
+  expect(passBars(patched({}), "0.5", "1", false, wide).missing).toEqual(["c0", "c1"]);
 });
 
 it("says why a lineup of several run groups has no head-to-head gaps", () => {
@@ -277,7 +321,7 @@ it("says a ranking of a measure with no better direction orders by size alone", 
 
 it("leaves the rerun rule to pass@k's own subtitle, not the consistency sector's blurb", () => {
   expect(SECTORS.find((s) => s.id === "reliability")!.blurb).not.toMatch(/reran/);
-  expect(CARDS.find((c) => c.id === "r-passk")!.sub!(patched({}), "", "0.5")).toContain("Only run groups that reran every task are drawn");
+  expect(CARDS.find((c) => c.id === "r-passk")!.sub!(patched({}), "", "0.5")).toContain("Only run groups that reran every task have them");
 });
 
 /** A scored refusal fills its own outcome segment and leaves the generic Scored one alone. */
@@ -346,23 +390,21 @@ it("plots a pair's own cases, one grader on each axis", () => {
   expect((opt.series as { data: unknown[] }[])[0].data).toEqual([[0.2, 0.3], [0.8, 0.7]]);
 });
 
-it("puts each line's median by its name, and a measured count only where it falls short", () => {
-  const base = patched({});
-  const [x, y] = base.m.ids;
-  const configs = stored.configs.map((r) => (r.key !== "wall_seconds" ? r : r.config === x ? { ...r, median: 60, n: base.m.cfg[x].tasks }
-    : r.config === y ? { ...r, median: 600, n: base.m.cfg[y].tasks - 1 } : r));
-  const legend = linesByTask(patched({ configs }), "wall_seconds").opt.legend as { formatter: (name: string) => string };
-  /** The legend entry of run group *id*'s line. */
-  const label = (id: string) => legend.formatter(base.m.label[id]);
-  expect(label(x)).toContain("median 60 s");
-  expect(label(x)).not.toContain("measured");
-  expect(label(y)).toContain(`median 10.0 min · ${base.m.cfg[y].tasks - 1}/${base.m.cfg[y].tasks} measured`);
+it("draws no line chart: a line is drawn only as the frontier's step or the grader diagonal over a scatter", () => {
+  const v = rerun();
+  const lined = CARDS.filter((c) => c.build && (c.show?.(v, null) ?? true)).flatMap((c) => {
+    const metric = c.list?.(v, null)[0] ?? c.info ?? "";
+    const series = (c.build!(v, { scope: "all", metric, tau: "0.5" }, null).opt.series ?? []) as { type: string }[];
+    return series.some((s) => s.type === "line") ? [c.id] : [];
+  });
+  expect(lined.filter((id) => !["c-frontier", "t-frontier"].includes(id))).toEqual([]);
+  for (const id of ["t-task", "b-task", "q-cover", "r-passk"]) expect(CARDS.find((c) => c.id === id)!.chart).toBeDefined();
 });
 
-it("names the field's range and order on a by-task card only where the board stores them", () => {
-  const card = CARDS.find((c) => c.id === "b-task")!;
-  expect(card.sub!(patched({}), "reward", "0.5")).toMatch(/field/);
-  expect(card.sub!(patched({ task_field: [] }), "reward", "0.5")).not.toMatch(/field/);
+it("names the field's median and range on a By task bar's hover only where the board stores them", () => {
+  const [task] = stored.tasks;
+  expect(tooltipHtml(taskBars(patched({}), "reward", task.task, wide).opt)).toMatch(/Field median/);
+  expect(tooltipHtml(taskBars(patched({ task_field: [] }), "reward", task.task, wide).opt)).not.toMatch(/Field median/);
 });
 
 it("describes the agent failure rate as the per-task average the board stores", () => {
@@ -488,15 +530,7 @@ it("caps a run group's axis name so a long label leaves the plot its room, and k
   expect(tooltipHtml(opt)).toContain(`(${cfg.tasks}/${cfg.task_count} tasks)`);
 });
 
-it("keeps the by-task plot its height: task names lie flat and are cut, never rotated", () => {
-  const v = patched({});
-  const axis = (linesByTask(v, "reward").opt.xAxis as { axisLabel: Option }).axisLabel;
-  expect(axis.rotate).toBe(0);
-  expect(axis.overflow).toBe("truncate");
-  expect(axis.hideOverlap).toBe(true);
-});
-
-it("names a lineup run group the spread, stacked, frontier and curve cards have no value for", () => {
+it("names a lineup run group the spread, stacked, frontier and coverage cards have no value for", () => {
   const [, absent] = patched({}).m.ids;
   /** The stored board with *absent*'s stored rows for *keys* removed. */
   const without = (keys: string[]) => patched({ configs: stored.configs.filter((c) => !(c.config === absent && keys.includes(c.key))) });
@@ -505,21 +539,18 @@ it("names a lineup run group the spread, stacked, frontier and curve cards have 
   expect(stacked(without(["uncached_input_tokens", "cached_tokens"]), parts, { scope: "all", unit: "tokens" }).missing).toEqual([absent]);
   const front = patched({ frontier: stored.frontier.filter((r) => r.config !== absent) });
   expect(frontierScatter(front, "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Cost" }).missing).toEqual([absent]);
-  /** One-point curve series for run group *id*, and none for *absent*. */
-  const line = (id: string) => (id === absent ? null : [{ type: "line", id, data: [[1, 0.5]] }]);
-  const curve = curves(patched({}), line, { xName: "k", yName: "pass@k", xFmt: String, infoKey: "reward", emptyText: "none" });
-  expect(curve.missing).toEqual([absent]);
+  const config = Object.fromEntries(Object.entries(stored.stats.config).filter(([id]) => id !== absent));
+  expect(coverBars(patched({ stats: { ...stored.stats, config } }), "0.5", wide).missing).toEqual([absent]);
 });
 
-it("names the lineup run groups a ranking, frontier or curve card draws nothing for", () => {
+it("names the lineup run groups a ranking, frontier or pass@k card draws nothing for", () => {
   const v = patched({}), [zero, ...rest] = v.lineup;
   const built = ranked(v, [{ config: zero, value: 0 }], "cost_usd", { log: true });
   expect(built.skipped?.map((s) => s.config)).toEqual([zero]);
   expect(built.missing).toEqual(rest);
   const front = patched({ frontier: stored.frontier.filter((r) => r.config === zero).map((r) => ({ ...r, cost: 0 })) });
   expect(frontierScatter(front, "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Cost" }).missing).toEqual(rest);
-  const curve = curves(v, () => null, { xName: "k", yName: "pass@k", xFmt: String, infoKey: "reward", emptyText: "none" });
-  expect(curve.missing).toEqual(v.lineup);
+  expect(passBars(v, "0.5", "1", false, wide).missing).toEqual(v.lineup);
 });
 
 it("names the lineup run groups a spread, stacked or by-task card draws nothing for", () => {
@@ -529,7 +560,7 @@ it("names the lineup run groups a spread, stacked or by-task card draws nothing 
   expect(spread(v, "reward", "all").missing).toEqual(v.lineup);
   const parts = [{ key: "uncached_input_tokens", label: "Uncached input", color: "#3fa7d6" }, { key: "cached_tokens", label: "Cached input", color: "#a9d8ee" }];
   expect(stacked(v, parts, { scope: "all", unit: "tokens" }).missing).toEqual(v.lineup);
-  expect(linesByTask(v, "cost_usd").missing).toEqual(v.lineup);
+  expect(taskBars(v, "cost_usd", stored.tasks[0].task, wide).missing).toEqual(v.lineup);
 });
 
 it("cuts a run group's name on the grader dumbbell's axis, and names it in full on hover", () => {
@@ -548,13 +579,14 @@ it("names a lineup run group the ranking has no value for, and draws the rest", 
   expect((built.opt.series as { data: unknown[] }[])[0].data).toHaveLength(1);
 });
 
-it("names a lineup run group with no values by task, and says so instead of an empty plot when it is the only one", () => {
-  const base = patched({}), [absent, drawn] = base.m.ids;
-  const v = patched({ cells: stored.cells.filter((c) => !(c.config === absent && c.key === "cost_usd")) });
-  expect(linesByTask(v, "cost_usd").missing).toEqual([absent]);
-  const alone = linesByTask({ ...v, lineup: [absent] }, "cost_usd");
-  expect(alone.empty).toContain(v.m.label[absent]);
-  expect(linesByTask({ ...v, lineup: [drawn] }, "cost_usd").missing ?? []).toEqual([]);
+it("names a lineup run group with no value on the task picked, and says so instead of an empty plot when it is the only one", () => {
+  const base = patched({}), [absent, drawn] = base.m.ids, task = stored.tasks[0].task;
+  const v = patched({ cells: stored.cells.filter((c) => !(c.config === absent && c.key === "cost_usd" && c.task === task)) });
+  expect(taskBars(v, "cost_usd", task, wide).missing).toEqual([absent]);
+  const alone = taskBars({ ...v, lineup: [absent] }, "cost_usd", task, wide);
+  expect(alone.empty).toBeTruthy();
+  expect(alone.missing).toEqual([absent]);
+  expect(taskBars({ ...v, lineup: [drawn] }, "cost_usd", task, wide).missing ?? []).toEqual([]);
 });
 
 /** A stored usage section: c0 and c1's one-round totals, with c0's retried spend beside its total. */
@@ -637,14 +669,11 @@ it("draws a count spanning ten times or more on a log axis, and one that does no
   expect(axis("mcp_calls", 0, 66)).toBe("value");
 });
 
-it("draws By task on a log axis where the field's bands span ten times or more, though the lineup's lines do not", () => {
-  // 48 stored run group lines of a count (turns, on fd5d16ae) span under 10x against a field of 10x or more (production, 2026-11-02).
-  const [t0, t1, t2] = modelTasks();
-  /** A turns field row on *task* from *lo* to *hi*. */
-  const row = (task: string, lo: number, hi: number) => ({ key: "turns", task, n: 3, mean: lo, sd: null, lo, q1: lo, median: lo, q3: hi, hi });
-  const v = patched({ cells: [...stored.cells, ...[[t0, 4], [t1, 8], [t2, 12]].map(([t, x]) => taskCell("turns", "c0", t as string, x as number))],
-    task_field: [row(t0, 2, 5), row(t1, 6, 20), row(t2, 9, 40)] });
-  expect((linesByTask({ ...v, lineup: ["c0"] }, "turns").opt.yAxis as { type: string }).type).toBe("log");
+it("draws By task's bars from 0 on a linear axis, even for a count spanning ten times or more, as the public page does", () => {
+  const [t0] = modelTasks();
+  const v = patched({ cells: [...stored.cells, taskCell("turns", "c0", t0, 4), taskCell("turns", "c1", t0, 400)] });
+  const axis = taskBars(v, "turns", t0, wide).opt.yAxis as { type: string; min?: number; scale?: boolean };
+  expect([axis.type, axis.min ?? 0, axis.scale ?? false]).toEqual(["value", 0, false]);
 });
 
 it("draws a failure count spanning ten times or more on a log axis, as the other rankings do", () => {
@@ -683,10 +712,14 @@ it("keeps a share bar whose run group did not record every part, and names the p
   expect(hover).toMatch(/Environment setup[\s\S]*not recorded/);
 });
 
-it("orders tasks by the lineup's own median when no run group is complete to give a field median", () => {
-  // Medians 0.6, 0.5, 0.2: by mean (0.4, 0.5, 0.2) or by lowest value (0, 0.5, 0.1) the order would differ.
-  const v = split();
-  expect((linesByTask(v, "reward").opt.xAxis as { data: string[] }).data).toEqual([2, 1, 0].map((i) => v.m.taskShort(modelTasks()[i])));
+it("measures how far run groups differ on each task as By task's table and picker order it: by difference, or by ratio past ten times", () => {
+  const v = split(), [t0, t1, t2] = modelTasks();
+  const { ratio, gaps } = taskGaps(v, "reward", ["c0", "c1", "c2"]);
+  expect(ratio).toBe(false);
+  expect(gaps.map((g) => g.task)).toEqual([t0, t1, t2]);
+  [0.6, 0, 0.2].forEach((gap, i) => expect(gaps[i].gap).toBeCloseTo(gap));
+  const cost = taskGaps(patched({ cells: [...stored.cells.filter((c) => c.key !== "cost_usd"), taskCell("cost_usd", "c0", t0, 1), taskCell("cost_usd", "c1", t0, 10)] }), "cost_usd", ["c0", "c1"]);
+  expect([cost.ratio, cost.gaps.map((g) => [g.task, g.gap])]).toEqual([true, [[t0, 10]]]);
 });
 
 it("lays out the frontier scatter's names on each series, where ECharts reads a label layout", () => {
@@ -745,11 +778,6 @@ it("counts the run groups that record a failure signal over every run group, com
   expect(CARDS.find((c) => c.id === "r-fail")!.sub!(v, "agent_failure", "0.5")).toContain("Recorded for 2 of 2 run groups");
 });
 
-it("says pass@k needs every task rerun when none of the lineup did", () => {
-  const built = CARDS.find((c) => c.id === "r-passk")!.build!(patched({}), { scope: "all", metric: "", tau: "0.5" }, null);
-  expect(built.empty).toContain("None of these run groups reran every task");
-});
-
 it("prints a partial run group's ranked value with no coverage caveat beside it", /** The bar label is the formatted value alone. */ () => {
   // `tasks` is the leaderboard's covered_tasks: tasks with a scored attempt, so a task the run group only failed is not in it.
   const v = patched({ configurations: stored.configurations.map((c, i) => (i ? c : { ...c, complete: false, tasks: 3, task_count: 5 })) });
@@ -783,20 +811,6 @@ it("explains cost per 0.1 reward in its own (i), not as the cost of a trial", ()
   expect(whatWhy(patched({}).m, "cost_per_tenth").what).toMatch(/divided by its mean reward/);
 });
 
-/** The `split` board with a field stored on the model's first two tasks only, as a compared set that shares them stores it. */
-const partlyFielded = () => {
-  const v = split(), [t0, t1] = modelTasks();
-  /** A reward field row on *task* with every quantile at *mean*. */
-  const row = (task: string, mean: number) => ({ key: "reward", task, n: 3, mean, sd: null, lo: mean, q1: mean, median: mean, q3: mean, hi: mean });
-  return patched({ ...v.m.d, task_field: [row(t0, 0.1), row(t1, 0.9)] });
-};
-
-it("orders By task by the field where the compared set shares a task, and by the lineup's own median elsewhere", () => {
-  // Field medians 0.1 and 0.9 on tasks 0 and 1; task 2 has only the lineup's median, 0.2.
-  const v = partlyFielded();
-  expect((linesByTask(v, "reward").opt.xAxis as { data: string[] }).data).toEqual([0, 2, 1].map((i) => v.m.taskShort(modelTasks()[i])));
-});
-
 it("names a share part measured on fewer tasks than the run group's other parts", () => {
   // Production (2026-11-01): seven run groups time environment setup on 2 to 7 tasks and the rest on 23 to 256.
   const phases = ["setup_seconds", "agent_setup_seconds", "agent_execution_seconds", "verifier_seconds"];
@@ -807,10 +821,10 @@ it("names a share part measured on fewer tasks than the run group's other parts"
   expect(built.note).not.toContain(label.c1);
 });
 
-it("leaves a task off a one-run-group By task when neither the field nor that run group measured it", () => {
-  const v = partlyFielded(), [t0, t1, t2] = modelTasks();
+it("leaves a task off By task's list when none of the run groups drawn measured it, and gives one value no gap", () => {
+  const v = split(), [t0, t1, t2] = modelTasks();
   const one = patched({ ...v.m.d, cells: v.m.d.cells.filter((c) => !(c.config === "c0" && c.key === "reward" && c.task === t2)) });
-  expect((linesByTask({ ...one, lineup: ["c0"] }, "reward").opt.xAxis as { data: string[] }).data).toEqual([t0, t1].map(one.m.taskShort));
+  expect(taskGaps(one, "reward", ["c0"]).gaps.map((g) => [g.task, g.gap])).toEqual([[t0, null], [t1, null]]);
 });
 
 it("says a complete run group's measure was recorded on fewer tasks than it ran", () => {
@@ -843,15 +857,6 @@ it("names a rank in its hover as taken on the shared tasks", () => {
   const ranks = { c0: { point: 1, low: 1, high: 2, p_first: 0.6 }, c1: { point: 2, low: 1, high: 2, p_first: 0.4 } };
   const { opt } = rankChart(patched({ stats: { ...stored.stats, ranks, tiers: { c0: 1, c1: 1 } } }));
   expect((opt.tooltip as { formatter: (p: unknown) => string }).formatter({ dataIndex: 0 })).toMatch(/Rank on the shared tasks/);
-});
-
-it("says By task orders the tasks with no field median by the lineup, only where the lineup drew one", () => {
-  // RandomBench (2026-11-02): read_edit_ratio has a lineup value but no field row on 6 shared tasks; grader criteria have no value off their tasks.
-  /** The behaviour sector's By task subtitle for *v*, read on reward. */
-  const rest = (v: View) => CARDS.find((c) => c.id === "b-task")!.sub!(v, "reward", "0.5");
-  const v = partlyFielded(), [, , t2] = modelTasks();
-  expect(rest(v)).toMatch(/then the tasks with no field median by the lineup's own median/);
-  expect(rest(patched({ ...v.m.d, cells: v.m.d.cells.filter((c) => !(c.key === "reward" && c.task === t2)) }))).not.toMatch(/then the tasks/);
 });
 
 it("names a model board's compared set as its groups with attempts in the help, and keeps Standard's rule", () => {
@@ -1123,7 +1128,7 @@ const withTerm = (cells: { config: string; mean: number; n_tasks: number }[]) =>
     terms: [{ key: "s1", label: "s1", tasks: 6, thin: false, task_keys: [] }],
     cells: cells.map((c) => ({ ...c, term: "s1", key: "reward", sd: null })) }] } });
 /** *v*'s one term drawn as upright bars on a 1440 px row. */
-const termBars = (v: View) => termScores(v, v.m.d.sectors!.axes[0], v.m.d.sectors!.axes[0].terms[0], "all", (n, chars) => rowFit(n, 1440, { chars }));
+const termBars = (v: View) => termScores(v, v.m.d.sectors!.axes[0], v.m.d.sectors!.axes[0].terms[0], "reward", "all", (n, chars) => rowFit(n, 1440, { chars }));
 /** A term's bars: each bar's label as drawn and its hover card, by run group. */
 function barsOf(v: View) {
   const built = termBars(v);
@@ -1145,7 +1150,7 @@ it("labels a term's bar with its value alone, and gives every bar its scored-tas
 
 it("draws the All chip's bars as a term's, from each run group's overall mean reward: value alone, scored tasks of the board's on hover", () => {
   const v = withTerm([]);
-  const built = overallScores(v, "all", (n, chars) => rowFit(n, 1440, { chars }));
+  const built = overallScores(v, "reward", "all", (n, chars) => rowFit(n, 1440, { chars }));
   const series = (built.opt.series as { type: string; data: { cfg: string; value: number }[]; label: { formatter: (p: unknown) => string } }[])[0];
   const tooltip = built.opt.tooltip as { formatter: (p: unknown) => string };
   const outcome = metricRows(v, "reward", "all").sort((x, y) => y.value! - x.value!);
@@ -1155,6 +1160,26 @@ it("draws the All chip's bars as a term's, from each run group's overall mean re
     expect(series.label.formatter({ dataIndex, value: d.value })).toBe(d.value.toFixed(2));
     expect(tooltip.formatter({ dataIndex, data: d })).toMatch(new RegExp(`Scored tasks[\\s\\S]*${v.m.row("reward", d.cfg)!.n} of 30`));
   });
+});
+
+it("draws any stored sector measure: a term's cells and, on All, the mean of each run group's task means, best first by direction", () => {
+  // A sector cell averages task means (`analyze_sectors`), so All takes a config row's `mean`, not a median-aggregated `value`.
+  const base = withTerm([]), [a, b] = base.m.ids;
+  const [axis] = base.m.d.sectors!.axes;
+  const cells = [{ config: a, term: "s1", key: "output_tokens", mean: 900, n_tasks: 6, sd: null }, { config: b, term: "s1", key: "output_tokens", mean: 300, n_tasks: 5, sd: null }];
+  const configs = [...stored.configs.filter((r) => r.key !== "output_tokens"), { ...configRow("output_tokens", a, 100), mean: 800 }, { ...configRow("output_tokens", b, 900), mean: 200 }];
+  const v = patched({ configs, sectors: { ...base.m.d.sectors!, axes: [{ ...axis, cells }] } });
+  const fit = (n: number, chars: number[]) => rowFit(n, 1440, { chars });
+  expect(drawnBars(termScores(v, v.m.d.sectors!.axes[0], v.m.d.sectors!.axes[0].terms[0], "output_tokens", "all", fit))).toEqual([[b, 300], [a, 900]]);
+  expect(drawnBars(overallScores(v, "output_tokens", "all", fit))).toEqual([[b, 200], [a, 800]]);
+});
+
+it("gives a term's reward bar its stored interval on hover, which the bars do not draw", () => {
+  const [a] = stored.configurations.map((c) => c.key);
+  const base = withTerm([{ config: a, mean: 0.5, n_tasks: 6 }]);
+  const [axis] = base.m.d.sectors!.axes;
+  const v = patched({ sectors: { ...base.m.d.sectors!, axes: [{ ...axis, cells: axis.cells.map((c) => ({ ...c, lo: 0.42, hi: 0.61 })) }] } });
+  expect(barsOf(v)[a].tip).toMatch(/95% interval[\s\S]*0\.42 to 0\.61/);
 });
 
 it("draws a term's bars upright as the public page does: best first from the left, in each run group's colour, value above", () => {

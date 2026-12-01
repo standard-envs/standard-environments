@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { displayModelName } from "@/lib/self-hosted";
-import { logScale, type View } from "./board-charts";
+import { taskGaps, type View } from "./board-charts";
 import { bad, fmt, meta, say, setName, signed } from "./board-model";
 import { chip, Swatch, Table, TD, TH } from "./board-ui";
 
@@ -50,16 +50,11 @@ function PagedTable({ v, noun, headers, rows, sorts, empty }: {
     differ there, opening on the tasks where they differ most. */
 export function TaskTable({ v, metric, ids }: { v: View; metric: string; ids: readonly string[] }) {
   const { unit, direction } = meta(v.m, metric);
-  const tasks = v.m.tasks.filter((t) => ids.some((id) => !bad(v.m.cell(metric, id, t)?.mean)));
-  // A measure spanning ten times or more compares by ratio, so a 14-hour trial does not hide a 2-minute gap;
-  // a zero (a $0 run) has no ratio, so a table holding one compares by difference.
-  const shown = tasks.flatMap((t) => ids.map((id) => v.m.cell(metric, id, t)?.mean));
-  const ratio = logScale(v, metric, shown) && shown.every((x) => bad(x) || x! > 0);
-  const rows = tasks.map((t): TaskRow => {
-    const values = ids.map((id) => v.m.cell(metric, id, t)?.mean);
+  // `taskGaps` is By task's chart order too, so the table and the chart's task picker open on the same task.
+  const { ratio, gaps } = taskGaps(v, metric, ids);
+  const rows = gaps.map(({ task: t, values, gap }): TaskRow => {
     const got = values.filter((x): x is number => !bad(x));
     const hi = Math.max(...got), lo = Math.min(...got);
-    const gap = got.length < 2 ? null : ratio ? (lo > 0 ? hi / lo : null) : hi - lo;
     const best = direction === "higher" ? hi : direction === "lower" ? lo : null;
     const median = v.m.taskField(metric, t)?.median;
     return { key: t, search: v.m.taskName(t), sort: { gap, median: bad(median) ? null : median, worst: direction === "higher" ? -lo : direction === "lower" ? hi : null },

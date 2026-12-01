@@ -1,9 +1,10 @@
-import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useId, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTaxonomyRegistry } from "@/data/custom-benchmarks-hooks";
 import { ROW_GAP, rowFit, type Built, type View } from "./board-charts";
+import { barsWrapper, useRowWidth } from "./board-bars";
 import { overallScores, sectorPie, sectorSlices, termScores, type SectorAxis } from "./board-sector-charts";
-import { bad, fmt, meta, say, signed } from "./board-model";
-import { chip, Swatch, Table } from "./board-ui";
+import { bad, fmt, say, signed } from "./board-model";
+import { chip, Table } from "./board-ui";
 import { type ChartHub, EChart } from "./echart";
 
 type Axis = NonNullable<View["m"]["d"]["sectors"]>["axes"][number];
@@ -84,53 +85,35 @@ function SectorRing({ v, axis, defs, lit, size }: { v: View; axis: SectorAxis; d
   </div>;
 }
 
-/** The bars wrapper's class: fitted bars keep their width; a chart with no bars takes the free share beside the ring, or the
-    stacked row's whole width. */
-function barsWrapper(built: Built, beside: boolean): string {
-  if (built.fit) return "max-w-full shrink-0";
-  return beside ? "min-w-0 flex-1" : "w-full";
-}
+/** The axes the composition card offers: each with terms, a ring drawn only on one with primaries, whose slices sum to the
+    board's tasks. */
+export const mixAxes = (v: View) => (v.m.d.sectors?.axes ?? []).filter((a) => a.terms.length > 0);
 
-/** The axes the composition card draws a ring for: only on an axis with primaries do the slices sum to the board's tasks. */
-export const ringAxes = (v: View) => (v.m.d.sectors?.axes ?? []).filter((a) => a.primaries && a.terms.length > 0);
-
-/** What the benchmark is made of: a Domain / Capability switch over an All chip and a chip per scored term of that axis, then
-    its ring, the picked term's slice lit, beside each run group's mean reward overall or on that term. *scope* is the card's
+/** What the benchmark is made of: an axis switch over an All chip and a chip per term of that axis scored on *metric*, then
+    its ring, the picked term's slice lit, beside each run group's *metric* overall or on that term. *scope* is the card's
     All / Lineup switch. */
-export function SectorMix({ v, scope, draw }: { v: View; scope: string; draw: (built: Built) => ReactNode }) {
+export function SectorMix({ v, scope, metric, draw }: { v: View; scope: string; metric: string; draw: (built: Built) => ReactNode }) {
   // The pick is `axis|term`, or none for All; switching axis returns to All.
   const [picked, setPicked] = useState<string>();
-  const [axis, control] = useAxis(v, ringAxes(v), () => setPicked(undefined));
+  const [axis, control] = useAxis(v, mixAxes(v), () => setPicked(undefined));
   const defs = useDefinitions();
   const described = useId();
-  // A term earns a chip once some run group has a reward cell on it, most tasks first as `analyze_sectors` writes them.
-  const scored = axis ? axis.terms.filter((t) => axis.cells.some((c) => c.term === t.key && c.key === "reward")) : [];
+  // A term earns a chip once some run group has a cell of the measure on it, most tasks first as `analyze_sectors` writes them.
+  const scored = axis ? axis.terms.filter((t) => axis.cells.some((c) => c.term === t.key && c.key === metric)) : [];
   // No pick, or one a rebuild dropped, is All, its chip pressed; a pick carries to a board whose read is cached, since
   // that switch keeps every card mounted, as every card's metric and All / Lineup pick do.
   const term = scored.find((t) => `${axis!.axis}|${t.key}` === picked);
   const tasks = v.m.d.sectors?.gate.tasks;
-  const row = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(0);
-  // Measured before paint, so the row is laid out once at its real width.
-  useLayoutEffect(() => {
-    const el = row.current;
-    if (!el) return;
-    /** Take the row's width, which the card sets. */
-    const measure = () => setWidth(el.clientWidth);
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-  const ringed = axis !== undefined;
-  // Keyed on the view, whose lineup and colours the bars read, the axis, term and scope, and the row they are sized to.
+  const [row, width] = useRowWidth();
+  const ringed = !!axis?.primaries;
+  // Keyed on the view, whose lineup and colours the bars read, the axis, measure, term and scope, and the row they are sized to.
   const built = useMemo(() => {
-    if (!axis || !scored.length) return null;
+    // With no term scored, a ring stands alone; an axis with no ring still draws All.
+    if (!axis || (ringed && !scored.length)) return null;
     /** The bars' row fit at the measured width. */
     const fit = (n: number, chars: number[]) => rowFit(n, width, { ringed, chars });
-    return term ? termScores(v, axis, term, scope, fit) : overallScores(v, scope, fit);
-  }, [v, axis, scored.length, term, scope, width, ringed]);
+    return term ? termScores(v, axis, term, metric, scope, fit) : overallScores(v, metric, scope, fit);
+  }, [v, axis, scored.length, term, metric, scope, width, ringed]);
   // A built chart with no fit is `ranked`'s notice in the bars' place; with nothing built the ring stands alone.
   const fit = built?.fit ?? rowFit(0, width, { ringed, notice: built !== null });
   return <div className="space-y-3">
@@ -152,36 +135,10 @@ export function SectorMix({ v, scope, draw }: { v: View; scope: string; draw: (b
     {/* `rowFit` sizes the row: the bars last and as wide as they need, the ring centred in the space left of them. */}
     <div ref={row} data-sector-row className={`flex items-center ${fit.beside ? "flex-row" : "flex-col gap-4"}`} style={fit.beside ? { columnGap: ROW_GAP } : undefined}>
       {/* Beside a chart with no bars, which shares the row evenly, the ring's column still holds the whole ring. */}
-      {axis ? <div className={`flex justify-center ${fit.beside ? "min-w-0 flex-1" : "w-full"}`} style={fit.beside ? { minWidth: fit.ring } : undefined}>
+      {axis && ringed ? <div className={`flex justify-center ${fit.beside ? "min-w-0 flex-1" : "w-full"}`} style={fit.beside ? { minWidth: fit.ring } : undefined}>
         <SectorRing v={v} axis={axis} defs={defs} lit={term ? axis.terms.indexOf(term) : null} size={fit.ring} /></div> : null}
       {built ? <div className={barsWrapper(built, fit.beside)} style={built.fit ? { width: fit.bars } : undefined}>{draw(built)}</div> : null}
     </div>
-  </div>;
-}
-
-/** Each run group in each sector of one axis on one measure, with its task count, interval and strong or weak mark. */
-export function SectorGrid({ v, metric }: { v: View; metric: string }) {
-  const [axis, control] = useAxis(v);
-  const defs = useDefinitions();
-  if (!axis) return <SectorGate v={v} />;
-  const { unit, direction } = meta(v.m, metric);
-  const at = (id: string, term: string) => axis.cells.find((c) => c.config === id && c.term === term && c.key === metric);
-  const mark = (id: string, term: string) => (metric === "reward" ? axis.marks.find((m) => m.config === id && m.term === term && m.mark) : undefined);
-  const ids = v.m.order.filter((id) => axis.cells.some((c) => c.config === id && c.key === metric));
-  return <div className="space-y-2">
-    {control}
-    <Table head={["Sector", ...ids.map((id) => <Swatch key={id} v={v} id={id} />)]}
-      rows={axis.terms.map((t) => {
-        const values = ids.map((id) => at(id, t.key)?.mean).filter((x): x is number => !bad(x));
-        const best = direction === "higher" ? Math.max(...values) : direction === "lower" ? Math.min(...values) : null;
-        return { key: t.key, muted: t.thin, cells: [<span key="t"><SectorName defs={defs} axis={axis.axis} term={t.key} label={t.label} /><span className="ml-1 text-xs text-muted">{t.tasks}{t.thin ? " · thin" : ""}</span></span>,
-          ...ids.map((id) => { const c = at(id, t.key), m = mark(id, t.key);
-            if (!c) return <span key={id}>–</span>;
-            const title = `${c.n_tasks} task${c.n_tasks === 1 ? "" : "s"}${!bad(c.lo) ? `, 95% interval ${fmt(unit, c.lo)} to ${fmt(unit, c.hi)}` : ""}${m ? `; ${m.mark} against its other tasks, ${signed(m.diff)}, q = ${m.q.toFixed(3)}` : ""}`;
-            return <span key={id} title={title} className={`${c.mean === best && values.length > 1 && !t.thin ? "font-semibold text-text" : ""}`}>
-              {m ? <span className={m.mark === "strong" ? "text-ok" : "text-err"} aria-label={m.mark ?? undefined}>{m.mark === "strong" ? "▲ " : "▼ "}</span> : null}{fmt(unit, c.mean)}</span>; })] };
-      })} />
-    <p className="text-xs text-muted">{say(v.m, `Each value is the mean of a run group's task means over the sector's tasks it ran. ▲ and ▼ mark a sector where its reward differs from its own other tasks after a Benjamini-Hochberg correction (q < 0.10) over its sectors; thin sectors (under ${v.m.d.sectors!.gate.thin} tasks) are shown but never marked. Hover a value for its tasks and interval.`)}</p>
   </div>;
 }
 

@@ -1,0 +1,27 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-109-bar-charts"
+  at: "2026-12-01T09:05:21.677230Z"
+  kind: reread
+  status: pass
+  method: "Searched the whole note for By task, linesByTask, interaction, legend, Coverage curve, Cover@, pass@k, sec-grid, sec-mix, SectorGrid, SectorMix, ringAxes, grid, field median and log axis, and read each passage found against board-bars.tsx, board-charts.ts (taskBars, taskGaps, coverBars, passBars, ranked, logScale), board-sectors.tsx, board-sector-charts.ts, board-cards.tsx and analyze-board.tsx. Passages naming none of them were not re-read."
+  details: "STA-109: By task, Coverage and pass@k draw bars through their own pickers (task select with search, Line \u03c4 select, pass@k/pass^k and k chips); the composition card gains the sector measure switch and ringless bars on an axis with no primaries (mixAxes); the run group by sector table (sec-grid) is gone."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-109-bar-charts"
+  at: "2026-12-01T09:05:22.797223Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze guide passage (the headings and named paragraphs it lists) against docs_seed/analyze.json after this PR's edits. The rest of the note was not re-read."
+  details: "STA-109: the Analyze guide's Time and speed, Outcome, Consistency, Behaviour and Sectors paragraphs describe the bar pickers and the composition card's measure switch."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-109-bar-charts"
+  at: "2026-12-01T09:05:23.854391Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, one of its sources, changed. Searched the body for By task, coverage, Cover@, pass@k, pass^k, sec-grid, sec-mix, sector, ringAxes, line chart, bar chart, interaction plot, board-bars and board-sectors; no hit. The note was not otherwise read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-109-bar-charts"
+  at: "2026-12-01T09:06:15.592092Z"
+  kind: reread
+  status: pass
+  method: "After the first stamp, searched the whole note again for grid, legend, field median, log axis and interaction, and read each hit against board-sectors.tsx and board-charts.ts; the Sector tab's hover-definition passage named the removed run group grid and now does not. Passages naming none of them were not re-read."
+  details: "STA-109: the sector-name hover passage no longer lists the run group grid."
