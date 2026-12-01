@@ -347,6 +347,28 @@ jobs:
                 "          é",
             ),
         ),
+        # `-a` puts every word in its array, so `root` stays empty.
+        ("terraform", DEPLOY.replace("read -r root;", "read -ra roots root;")),
+        # Bash fills only the last `-a` array.
+        (
+            "terraform",
+            DEPLOY.replace("read -r root;", "read -r -a first -a second;").replace(
+                '"$root" <', '"${first[0]}" <'
+            ),
+        ),
+        # `-n 9` stops at the ninth character of `infra/app`, before its newline.
+        ("terraform", DEPLOY.replace("read -r root;", "read -r -n 9 root;")),
+        # A `#` glued to `<(...)` is part of its word, so the `'` opens a string.
+        (
+            "gateway",
+            DEPLOY.replace(
+                '      - run: terraform -chdir="$TF_ROOT" apply -input=false '
+                "gateway.tfplan",
+                "      - run: |\n          printf '%s' <(true)#'\n"
+                '          terraform -chdir="$TF_ROOT" apply gateway.tfplan\n'
+                "          '",
+            ),
+        ),
     ],
     ids=[
         "check-only",
@@ -384,6 +406,10 @@ jobs:
         "comment-glued-to-escape",
         "read-word-before-redirect",
         "non-ascii-marker",
+        "array-read-with-other-name",
+        "earlier-array-read",
+        "read-count-equal-to-root",
+        "comment-glued-to-process-substitution",
     ],
 )
 def test_a_job_whose_apply_steps_were_removed_applies_nothing(
@@ -454,6 +480,10 @@ def test_a_listing_piped_into_the_apply_loop_applies_each_root(
         ("while read -r -d $'\\n' root; do", "$root"),
         # `-a` fills an array from index 0, so its first element is the root.
         ("while read -ra roots; do", "${roots[0]}"),
+        # `-n` stops at the newline first when every listed root is shorter.
+        ("while read -r -n 4096 root; do", "$root"),
+        ("while read -r -n 10 root; do", "$root"),
+        ("while read -r -a first -a second; do", "${second[0]}"),
     ],
     ids=[
         "first-read",
@@ -465,6 +495,9 @@ def test_a_listing_piped_into_the_apply_loop_applies_each_root(
         "descriptor-redirect",
         "explicit-newline-delimiter",
         "array-read",
+        "read-count-longer-than-roots",
+        "read-count-just-longer-than-roots",
+        "last-array-read",
     ],
 )
 def test_the_loops_read_sets_its_root(

@@ -114,10 +114,11 @@ def _applied_roots(repo: Path) -> dict[str, str | None] | None:
     if not workflow.exists():
         return None
     jobs = yaml.safe_load(workflow.read_text())["jobs"]
+    longest = max(map(len, deployed(repo)), default=0)
     return {
         name: _job_root(spec or {})
         for name, spec in jobs.items()
-        if _runs_apply(name, spec or {})
+        if _runs_apply(name, spec or {}, longest)
     }
 
 
@@ -188,6 +189,16 @@ def _commands(run: str) -> list[str]:
         if ch == "$" and quote in (None, '"') and run.startswith("(", i + 1):
             frames.append(_Frame(arithmetic=run.startswith("(", i + 2), closer=")"))
             code, i = code + "$(", i + 2
+            continue
+        # `<(...)` and `>(...)` put a path into the word they are part of.
+        if (
+            ch in "<>"
+            and quote is None
+            and not frame.arithmetic
+            and run.startswith("(", i + 1)
+        ):
+            frames.append(_Frame(closer=")"))
+            code, i = code + run[i : i + 2], i + 2
             continue
         if (
             ch == "("
@@ -310,7 +321,7 @@ def _heredoc_end(run: str, i: int, marker: str, tabs: bool, quoted: bool) -> int
     return len(run)
 
 
-def _read_names(opener: re.Match[str] | None) -> set[str]:
+def _read_names(opener: re.Match[str] | None, longest: int) -> set[str]:
     """The variables a `while ... read` opener assigns (else `REPLY`), skipping options
     and redirections; none when it reads another file or descriptor than the loop's."""
     if opener is None:
@@ -327,7 +338,7 @@ def _read_names(opener: re.Match[str] | None) -> set[str]:
     except ValueError:
         return set()
     names: set[str] = set()
-    previous = ""
+    previous, array = "", ""
     for word in words:
         if word and set(word) <= set(lexer.punctuation_chars):
             # A redirection (`<&0`, `2>/dev/null`) takes its operand; any other
@@ -351,22 +362,30 @@ def _read_names(opener: re.Match[str] | None) -> set[str]:
                 letter = word[taking]
                 # `-n`, `-N` and a `-d` other than newline read part of a line, and `-u`
                 # other than 0 another descriptor, so none reads a whole listed root.
+                # `-n` stops at a newline first when each root is shorter than it.
                 if (
-                    letter in "nN"
+                    letter == "N"
+                    or (
+                        letter == "n"
+                        and not (argument.isdigit() and int(argument) > longest)
+                    )
                     or (letter == "d" and not argument.startswith("\n"))
                     or (letter == "u" and argument != "0")
                 ):
                     return set()
-                # `-a` fills an array from index 0, which `$roots` also names.
+                # Only the last `-a` array is filled, which `$roots` names too.
                 if letter == "a" and READ_NAME.fullmatch(argument):
-                    names |= {argument, f"{argument}[0]"}
+                    array = argument
         elif READ_NAME.fullmatch(word):
             names.add(word)
         previous = word
+    # With `-a` every word goes into the array, and bash leaves other names unset.
+    if array:
+        return {array, f"{array}[0]"}
     return names or {"REPLY"}
 
 
-def _applies_listing(lines: list[str]) -> bool:
+def _applies_listing(lines: list[str], longest: int) -> bool:
     """Whether a step applies each listed root: a `while read` loop fed the listing,
     piped or by its `done <` from the file it wrote, applies the root it reads."""
     for k, line in enumerate(lines):
@@ -381,11 +400,11 @@ def _applies_listing(lines: list[str]) -> bool:
         opener = READ_LOOP.search(piped) if out is None else None
         if out is None and not opener:
             continue
-        inside, applies, names = out is None, False, _read_names(opener)
+        inside, applies, names = out is None, False, _read_names(opener, longest)
         for later in lines[body:]:
             if not inside:
                 opener = READ_LOOP.search(later) if out is not None else None
-                inside, names = opener is not None, _read_names(opener)
+                inside, names = opener is not None, _read_names(opener, longest)
                 continue
             done = DONE.match(later)
             if done is None:
@@ -404,7 +423,7 @@ def _off(node: dict[str, Any]) -> bool:
     return re.sub(r"\s", "", str(node.get("if", ""))).lower() in OFF
 
 
-def _runs_apply(name: str, spec: dict[str, Any]) -> bool:
+def _runs_apply(name: str, spec: dict[str, Any], longest: int) -> bool:
     """Whether a job that is on runs an apply command in a step that is on; the
     terraform job's must apply the roots the registry lists, since it applies those."""
     if _off(spec):
@@ -415,7 +434,7 @@ def _runs_apply(name: str, spec: dict[str, Any]) -> bool:
         if not _off(step)
     ]
     if name == TERRAFORM_JOB:
-        return any(_applies_listing(lines) for lines in steps)
+        return any(_applies_listing(lines, longest) for lines in steps)
     return any(APPLY.search(line) for lines in steps for line in lines)
 
 

@@ -47,3 +47,10 @@
   status: pass
   method: "read against code"
   details: "Read the registry-check bullet against _commands and _ansi_c after round 3 on #3082: backslash pairs inside backticks, # after a bare ((...)) command, case patterns tracked so a pattern named case opens nothing, and $'...' markers decoded escape by escape with non-ASCII text kept."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup-3"
+  at: "2026-12-01T07:06:15.807539Z"
+  kind: reread
+  status: pass
+  method: "reread against code"
+  details: "Reread the registry-check clause against _commands and _read_names after the round-4 fixes: <(...) keeps a glued # in its word, -n passes when longer than every terraform-job root, -a keeps only its last array and drops other names."
