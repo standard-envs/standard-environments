@@ -29,6 +29,17 @@ test("the security policy is built at /security-policy/ with its sections and re
   }
   assert.ok(hasReportLink, "policy body has no reporting email link");
   assert.ok(hasContactLink, "policy body has no general contact link");
+  const footer = html.match(/<footer\b[^>]*>[\s\S]*?<\/footer>/)?.[0] ?? "";
+  assert.ok(footer, "security policy footer was not built");
+  let hasAboutLink = false;
+  let hasFooterContactLink = false;
+  for (const [anchor] of footer.matchAll(/<a\b[^>]*>/g)) {
+    assert.ok(/class="button"/.test(anchor), "policy footer links are not visibly styled as buttons");
+    hasAboutLink ||= /href="\/about\/"/.test(anchor);
+    hasFooterContactLink ||= /href="\/contact\/"/.test(anchor);
+  }
+  assert.ok(hasAboutLink, "policy footer has no About link");
+  assert.ok(hasFooterContactLink, "policy footer has no Contact link");
   for (const [id, heading] of [
     ["introduction", "Introduction"],
     ["reporting", "Reporting a security issue"],
