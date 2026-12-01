@@ -43,13 +43,23 @@ function wrapper({ children }: { children: ReactNode }) {
   );
 }
 
-it("ends an expired add when the source's fields changed", /** A same-id row is the add's committed source. */ () => {
+it("ends an expired add when the source's fields changed after expiry", /** A stale same-id row is not the commit; a changed one is. */ () => {
   vi.useFakeTimers();
   markRepoWrite("alice", PAGE_SOURCE, "add");
   act(/** End its one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
+  const stale = [{ ...SOURCE, installationId: 8 }];
   const changed = [{ ...SOURCE, fullName: "acme/renamed" }];
-  const { result } = renderHook(/** Render the expiry flag for the changed row. */ () => useWriteExpired(repoSourcesWriteKey("alice"), changed));
+  const { result, rerender } = renderHook(/** Render the expiry flag for a replica snapshot. */ ({ rows }) => useWriteExpired(repoSourcesWriteKey("alice"), rows), {
+    initialProps: { rows: stale as ZeroRepoSource[] },
+  });
+  expect(result.current).toBe(true);
+  rerender({ rows: changed });
   expect(result.current).toBe(false);
+  markRepoWrite("alice", PAGE_SOURCE, "remove");
+  const removal = renderHook(/** Render the removal override after the confirmed add. */ ({ rows }) => usePendingWrites<RepoSource[] | undefined>(repoSourcesWriteKey("alice"), rows), {
+    initialProps: { rows: [] as ZeroRepoSource[] },
+  });
+  expect(removal.result.current).toHaveLength(0);
   vi.useRealTimers();
 });
 

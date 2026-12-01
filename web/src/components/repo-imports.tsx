@@ -41,6 +41,13 @@ export const repoImportKeys = {
 /** The pending-write key for one account's repository list. */
 export const repoSourcesWriteKey = (userId: string) => `repo-sources:${userId}`;
 
+/** The fields of a replica repository row, for telling two versions of one source apart. */
+function repoSourceFields(row: unknown): string {
+  if (!row || typeof row !== "object") return "";
+  const held = row as Partial<Pick<ZeroRepoSource, "installationId" | "fullName" | "defaultBranch" | "manifestPath">>;
+  return JSON.stringify([held.installationId, held.fullName, held.defaultBranch, held.manifestPath]);
+}
+
 /** Register a repository write: an add matches the returned fields, a remove confirms
  * after a connect's row was seen, or at once when no connect preceded it. */
 export function markRepoWrite(
@@ -70,9 +77,15 @@ export function markRepoWrite(
       if (present) { seen.value = true; return false; }
       return afterAdd ? seen.value : true;
     },
-    supersedes: /** An add whose source id arrived with changed fields; a remove has its own matcher. */ kind === "add"
-      ? (_previous, replica) => Array.isArray(replica) && replica.some(/** The same source, at any fields. */ (row) => !!row && typeof row === "object"
-        && (row as { sourceId?: string }).sourceId === source.source_id)
+    supersedes: /** An add whose same source row changed after the expiry snapshot; a remove has its own matcher. */ kind === "add"
+      ? (previous, replica) => {
+        if (!Array.isArray(previous) || !Array.isArray(replica)) return false;
+        const same = /** The row with this source id, if any. */ (rows: unknown[]) => rows.find(/** This source's row. */ (row) => !!row && typeof row === "object"
+          && (row as { sourceId?: string }).sourceId === source.source_id);
+        const before = same(previous);
+        const after = same(replica);
+        return !!before && !!after && repoSourceFields(before) !== repoSourceFields(after);
+      }
       : undefined,
   });
 }
