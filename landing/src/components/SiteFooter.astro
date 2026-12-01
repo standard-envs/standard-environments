@@ -12,10 +12,10 @@ const LINKS = [
   { label: "Built on Harbor", href: "https://github.com/laude-institute/harbor" },
 ];
 const hasBlog = await hasPublicBlog();
-const links = LINKS.filter(({ blog }) => !blog || hasBlog);
+const links = LINKS.filter(/** Keeps a row unless it is the blog link and no post is public. */ ({ blog }) => !blog || hasBlog);
 ---
 <footer class="footer">
   <span>© 2026 {SITE_NAME}</span>
   {/* `.footer a` styles these too; the class stays because security-policy.test.mjs requires it on every footer link. */}
-  <nav aria-label="Footer">{links.map(({ label, href }) => <a class="button" href={href}>{label}</a>)}</nav>
+  <nav aria-label="Footer">{links.map(/** Renders one footer row as a button link. */ ({ label, href }) => <a class="button" href={href}>{label}</a>)}</nav>
 </footer>

@@ -813,21 +813,21 @@ test("the terms page has no placeholder left, and names the Worker's contact add
 /** Checks no page, layout or component but SiteFooter renders a footer element, so a new page cannot ship its own. */
 test("SiteFooter is the only source that renders a footer element", () => {
   const src = fileURLToPath(new URL("../src/", import.meta.url));
-  const own = readdirSync(src, { recursive: true }).filter((file) => /\.(astro|[cm]?[jt]sx?|mdx?|html)$/.test(file) && /<footer\b/i.test(readFileSync(join(src, file), "utf8")));
+  const own = readdirSync(src, { recursive: true }).filter(/** Keeps each source file whose text contains a footer element. */ (file) => /\.(astro|[cm]?[jt]sx?|mdx?|html)$/.test(file) && /<footer\b/i.test(readFileSync(join(src, file), "utf8")));
   assert.deepEqual(own, ["components/SiteFooter.astro"], "a source other than SiteFooter renders its own footer");
 });
 
 /** Checks every built page renders exactly one footer, the same on every page, of button links, and Blog shows only when the blog was built. */
 test("every built page renders one identical footer of button links", () => {
-  const pages = readdirSync(site.out, { recursive: true }).filter((file) => file.endsWith(".html"));
-  const parsed = pages.map((file) => ({ file, found: [...parseHTML(readBuilt(site.out, file)).document.querySelectorAll("footer")] }));
-  assert.deepEqual(parsed.filter(({ found }) => found.length !== 1).map(({ file }) => file), [], "these built pages do not render exactly one footer");
-  const footers = parsed.map(({ file, found }) => ({ file, html: found[0].outerHTML }));
+  const pages = readdirSync(site.out, { recursive: true }).filter(/** Keeps the built HTML files. */ (file) => file.endsWith(".html"));
+  const parsed = pages.map(/** Lists every footer element one built page renders. */ (file) => ({ file, found: [...parseHTML(readBuilt(site.out, file)).document.querySelectorAll("footer")] }));
+  assert.deepEqual(parsed.filter(/** Keeps pages that do not render exactly one footer. */ ({ found }) => found.length !== 1).map(/** Names the page. */ ({ file }) => file), [], "these built pages do not render exactly one footer");
+  const footers = parsed.map(/** Takes each page's single footer as HTML. */ ({ file, found }) => ({ file, html: found[0].outerHTML }));
   assert.ok(footers.length >= 4, `only ${footers.length} built pages have a footer`);
-  const odd = footers.filter(({ html }) => html !== footers[0].html).map(({ file }) => file);
+  const odd = footers.filter(/** Keeps footers that differ from the first page's. */ ({ html }) => html !== footers[0].html).map(/** Names the page. */ ({ file }) => file);
   assert.deepEqual(odd, [], `these pages render a footer that differs from ${footers[0].file}`);
   const anchors = [...parseHTML(`<body>${footers[0].html}</body>`).document.querySelectorAll("a")];
-  const hrefs = anchors.map((anchor) => anchor.getAttribute("href"));
+  const hrefs = anchors.map(/** Reads one footer link's address. */ (anchor) => anchor.getAttribute("href"));
   for (const href of ["/about/", "/contact/", "/security-policy/", "/terms/", "https://github.com/laude-institute/harbor"]) {
     assert.ok(hrefs.includes(href), `the footer has no link to ${href}`);
   }
