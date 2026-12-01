@@ -46,7 +46,7 @@ async def test_formatted_digest_absence_uses_original_deadline(preparation, age)
 
 
 @pytest.mark.parametrize("attempt", [1, 3])
-async def test_permanent_launch_image_refusal_restores_charged_attempt(
+async def test_a_permanent_image_refusal_submits_the_stored_digest(
     session, monkeypatch, attempt
 ):
     """A fresh refusal is not applied: the stored digest is submitted."""
@@ -168,10 +168,10 @@ async def test_build_run_persisted_and_owner_fenced_before_result_io(
 
 @pytest.mark.parametrize("attempt", [1, 3])
 @pytest.mark.parametrize("mixed", [False, True])
-async def test_missing_final_launch_digest_preserves_owned_preparation_hold(
+async def test_a_missing_registry_image_still_submits_the_stored_digest(
     session, monkeypatch, attempt, mixed
 ):
-    """A fresh missing-image read does not drop the stored digest or its verdict."""
+    """Launch submits the stored digest and leaves the ready verdict."""
     request = RunnerImageRequest(
         "gcpbatch", "registry.test/ge/runner", "a" * 16, "b" * 40
     )

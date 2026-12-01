@@ -33,3 +33,10 @@
   status: unknown
   method: "Dependency-only: Searched capacity-model.md for registry, digest, launch, preparation and runner image. The only hit is the 2026-10-30 beast replacement retry, which this launch change does not touch. The rest of the note was not read."
   details: "Named because temporal-orchestration.md changed. The capacity note does not describe a prepared launch's registry read."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "grok/sta-127-runner-digest-from-binding"
+  at: "2026-12-01T08:27:34.629065Z"
+  kind: reread
+  status: pass
+  method: "Reread the readiness paragraph against _prepared_launch_runner: a prepared launch uses the stored digest and does not call the registry. Probe, build, a missing binding, and a phase boundary still do. The rest of the note was not re-read."
+  details: "The readiness paragraph now says a prepared launch uses the stored digest."

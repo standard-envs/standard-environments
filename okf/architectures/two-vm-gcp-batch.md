@@ -1031,8 +1031,9 @@ the shared build row is missing. Startup probes before opening the build transac
 retries transient faults, and stops on control-lease loss. When startup cannot
 establish publication trust, the live control lease records a refusal for the
 matching selected reference. After an out-of-band `make build-batch-runner` push,
-restart the control worker to record the new check. Launch and preparation keep their fresh
-registry and signature checks, so the stored verdict affects lane readiness only.
+restart the control worker to record the new check. A prepared launch uses the stored
+digest and does not read the registry. Probe, build, a missing binding, and a phase
+boundary still check it.
 
 Each adapter inspection returns its own verdict and immutable digest. The launch
 keeps that digest in the job or phase that selected it.
