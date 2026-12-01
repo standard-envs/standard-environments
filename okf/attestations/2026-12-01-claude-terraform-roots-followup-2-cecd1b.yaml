@@ -12,3 +12,10 @@
   status: pass
   method: "Re-read the registry-check bullet's heredoc and read-loop clauses against terraform_roots.py SHELL_HEREDOC, _commands' marker handling, READ_LOOP and _read_names; did not reread unrelated sections."
   details: "A backslash or empty quoted heredoc marker now closes like bash, an arithmetic << opens no heredoc, and the loop's first read sets its root, skipping option arguments such as -p prompt."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup-2"
+  at: "2026-12-01T05:05:24.033866Z"
+  kind: reread
+  status: pass
+  method: "Re-read the registry-check bullet's shell clauses against terraform_roots.py _commands (frames, arithmetic test), SHELL_HEREDOC and _read_names; did not reread unrelated sections."
+  details: "Numeric heredoc markers count again, << inside (( or $(( is a shift, each $(...) has its own quoting, and read's words are shell words with REPLY when none is named."

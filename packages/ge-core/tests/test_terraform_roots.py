@@ -226,6 +226,18 @@ jobs:
         ("terraform", DEPLOY.replace('root.sh "$root"', 'root.sh "$other"')),
         # `root` is read's prompt, not a variable it sets.
         ("terraform", DEPLOY.replace("read -r root;", "read -p root -r line;")),
+        ("terraform", DEPLOY.replace("read -r root;", "read -p 'a root' -r line;")),
+        # `<<123` is a heredoc too, so its body is data.
+        (
+            "gateway",
+            DEPLOY.replace(
+                '      - run: terraform -chdir="$TF_ROOT" apply -input=false '
+                "gateway.tfplan",
+                "      - run: |\n          cat <<123 > later.sh\n"
+                '          terraform -chdir="$TF_ROOT" apply gateway.tfplan\n'
+                "          123",
+            ),
+        ),
         # `<<END-MARKER` closes only on `END-MARKER`, so an `END` line is still body.
         (
             "gateway",
@@ -267,6 +279,8 @@ jobs:
         "in-heredoc-indented-marker",
         "applies-another-variable",
         "applies-read-prompt",
+        "applies-quoted-read-prompt",
+        "numeric-heredoc-marker",
         "hyphenated-heredoc-marker",
         "in-multiline-string",
     ],
@@ -321,11 +335,22 @@ def test_a_listing_piped_into_the_apply_loop_applies_each_root(
     assert _roots().problems(repo) == []
 
 
-def test_the_loops_first_read_sets_its_root(tmp_path: Path) -> None:
-    """A second `read` on the opener's line took the loop's name, so its `$root`
-    apply did not count."""
-    deploy = DEPLOY.replace(
-        "while read -r root; do", "while read -r root; do read -r skip < /dev/null"
+@pytest.mark.parametrize(
+    ("opener", "applied"),
+    [
+        ("while read -r root; do read -r skip < /dev/null", "$root"),
+        ('while read -r "root"; do', "$root"),
+        ("while read -r; do", "$REPLY"),
+    ],
+    ids=["first-read", "quoted-name", "implicit-reply"],
+)
+def test_the_loops_read_sets_its_root(
+    tmp_path: Path, opener: str, applied: str
+) -> None:
+    """The loop's own `read` names the root as bash reads its words: the first `read`
+    on the line, quotes removed, and `REPLY` when it names none."""
+    deploy = DEPLOY.replace("while read -r root; do", opener).replace(
+        '"$root" <', f'"{applied}" <'
     )
     repo = _write(_repo(tmp_path), {".github/workflows/deploy.yml": deploy})
 
@@ -347,8 +372,11 @@ def test_the_loops_first_read_sets_its_root(tmp_path: Path) -> None:
         # `<<\EOF` quotes `EOF`, and `<<''` closes on an empty line.
         "cat <<\\EOF > notes\n          note \\\n          EOF",
         "cat <<'' > notes\n          note\n",
-        # An arithmetic shift opens no heredoc.
+        # An arithmetic shift opens no heredoc, whatever its operand.
         "echo $((1<<2))",
+        "echo $((x << y)); (( n << bits ))",
+        # A command substitution quotes on its own, so its `'"'` closes no string.
+        'echo "$(printf %s \'"\')"',
     ],
     ids=[
         "double-quoted",
@@ -361,6 +389,8 @@ def test_the_loops_first_read_sets_its_root(tmp_path: Path) -> None:
         "backslash-marker",
         "empty-quoted-marker",
         "arithmetic-shift",
+        "arithmetic-variable-shift",
+        "quote-in-substitution",
     ],
 )
 def test_a_heredoc_marker_inside_quotes_or_a_comment_hides_no_apply(

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import re
+import shlex
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -36,17 +37,17 @@ OFF = {"false", "${{false}}"}
 LISTED = re.compile(r"terraform_roots\.py deploy\s*(?:>\s*(\S+)|\|)")
 #: The apply script given a shell variable as its root, as a loop over a listing does.
 VARIABLE_ROOT = re.compile(r'terraform_apply_root\.sh\s+"?\$\{?([A-Za-z_]\w*)')
-#: A `while ... read` loop's opener with the words after `read`, and its `done` with
-#: the file it reads, if any.
-READ_LOOP = re.compile(r"\bwhile\b.*?\bread\b([^;|&<>]*)")
+#: A `while ... read` loop's opener with the rest of its line after the first `read`,
+#: and its `done` with the file it reads, if any.
+READ_LOOP = re.compile(r"\bwhile\b.*?\bread\b(.*)")
 READ_NAME = re.compile(r"[A-Za-z_]\w*")
 #: `read` options whose next word is their argument rather than a variable.
 READ_ARGUMENT = set("dinNptu")
 DONE = re.compile(r"^\s*done\b\s*(?:<\s*(\S+))?")
-#: A shell heredoc opener (`<<EOF`, `<<-'END-X'`, `<<\EOF`), not a `<<<` here-string
-#: or an arithmetic `1<<2`: its whole delimiter word, quoted or bare.
+#: A shell heredoc opener (`<<EOF`, `<<-'END-X'`, `<<\EOF`, `<<123`), not a `<<<`
+#: here-string: its whole delimiter word, quoted or bare.
 SHELL_HEREDOC = re.compile(
-    r"(?<!<)<<(-?)(?!<)\s*(?:'([^']*)'|\"([^\"]*)\"|([A-Za-z_\\][^\s<>|;&()'\"]*))"
+    r"(?<!<)<<(-?)(?!<)\s*(?:'([^']*)'|\"([^\"]*)\"|([^\s<>|;&()'\"]+))"
 )
 #: An HCL heredoc opener inside an expression, its body starting on the next line.
 HCL_HEREDOC = re.compile(r"<<-?([A-Za-z_]\w*)[ \t]*(?=\n)")
@@ -89,11 +90,15 @@ def _commands(run: str) -> list[str]:
     """A step's shell commands, one per line once continuations and quotes spanning
     lines are joined, without comments or heredoc bodies, which are data."""
     lines: list[str] = []
-    code, quote, i, n = "", None, 0, len(run)
+    code, i, n = "", 0, len(run)
+    # One [quote, open parens] frame per `$(`, which quotes apart from its enclosing
+    # string; the bottom frame is the command line itself.
+    frames: list[list[Any]] = [[None, 0]]
     heredoc: tuple[str, bool, bool] | None = None
     while i < n:
-        ch = run[i]
-        if ch == "\n" and quote is None:
+        ch, frame = run[i], frames[-1]
+        quote = frame[0]
+        if ch == "\n" and quote is None and len(frames) == 1:
             lines += [code] if code.strip() else []
             code, i = "", _heredoc_end(run, i + 1, *heredoc) if heredoc else i + 1
             heredoc = None
@@ -103,18 +108,34 @@ def _commands(run: str) -> list[str]:
             code += " " if run.startswith("\n", i + 1) else run[i : i + 2]
             i += 2
             continue
+        if ch == "$" and quote != "'" and run.startswith("(", i + 1):
+            frames.append([None, 0])
+            code, i = code + "$(", i + 2
+            continue
         # Review note: an unpaired `'` (`echo it's`) runs to the next `'` in bash too,
         # taking later lines into one string, so keeping quote state across lines
         # matches bash; such a step would hide its apply from bash as well.
         if quote:
-            quote = None if ch == quote else quote
+            frame[0] = None if ch == quote else quote
         elif ch in "'\"":
-            quote = ch
+            frame[0] = ch
+        elif ch == "(":
+            frame[1] += 1
+        elif ch == ")" and frame[1]:
+            frame[1] -= 1
+        elif ch == ")" and len(frames) > 1:
+            frames.pop()
         elif ch == "#" and (not code or code[-1].isspace()):
             end = run.find("\n", i)
             i = n if end < 0 else end
             continue
-        elif ch == "<" and heredoc is None and (opened := SHELL_HEREDOC.match(run, i)):
+        elif (
+            ch == "<"
+            and heredoc is None
+            # Inside `((` or `$((`, `<<` is a shift, never a heredoc.
+            and code.count("((") <= code.count("))")
+            and (opened := SHELL_HEREDOC.match(run, i))
+        ):
             # Any quoting, a backslash included, keeps the body as written.
             single, double, bare = opened.group(2, 3, 4)
             marker = bare.replace("\\", "") if bare is not None else single or double
@@ -143,17 +164,26 @@ def _heredoc_end(run: str, i: int, marker: str, tabs: bool, quoted: bool) -> int
 
 
 def _read_names(opener: re.Match[str] | None) -> set[str]:
-    """The variables a `while ... read` opener assigns, without its options or the
-    words those options take (`-p prompt`)."""
+    """The variables a `while ... read` opener assigns, read as shell words up to its
+    first operator, without options or their arguments; `REPLY` when it names none."""
+    if opener is None:
+        return set()
+    lexer = shlex.shlex(opener.group(1), posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    try:
+        words = iter(list(lexer))
+    except ValueError:
+        return set()
     names: set[str] = set()
-    words = iter(opener.group(1).split() if opener else [])
     for word in words:
+        if word and set(word) <= set(lexer.punctuation_chars):
+            break
         if word.startswith("-"):
             if word[-1] in READ_ARGUMENT:
                 next(words, None)
         elif READ_NAME.fullmatch(word):
             names.add(word)
-    return names
+    return names or {"REPLY"}
 
 
 def _applies_listing(lines: list[str]) -> bool:
