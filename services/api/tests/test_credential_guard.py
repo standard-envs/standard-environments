@@ -234,6 +234,49 @@ def test_posix_spawnp_finds_security_on_this_process_path(
     assert credential_guard.take() == [os.path.realpath(security)]
 
 
+def _security_away_from_cwd(
+    folder: Path, monkeypatch: pytest.MonkeyPatch, guard: CredentialGuard
+) -> Path:
+    """A guarded stand-in `security` in its own folder, with the test run elsewhere."""
+    (folder / "bin").mkdir()
+    (folder / "elsewhere").mkdir()
+    monkeypatch.chdir(folder / "elsewhere")
+    security = _stand_in_security(folder / "bin")
+    monkeypatch.setattr(guard, "security", os.path.realpath(security))
+    return security
+
+
+def test_a_relative_path_under_popens_cwd_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, credential_guard: CredentialGuard
+) -> None:
+    """The guard looks for `./security` in Popen's `cwd`, where the child runs it,
+    and not in the test's own folder."""
+    security = _security_away_from_cwd(tmp_path, monkeypatch, credential_guard)
+
+    with pytest.raises(RealCredentialRead):
+        credential_guard.audit(
+            "subprocess.Popen", (None, ["./security"], str(security.parent), None)
+        )
+
+    assert credential_guard.take() == [os.path.realpath(security)]
+
+
+def test_a_relative_path_entry_under_popens_cwd_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, credential_guard: CredentialGuard
+) -> None:
+    """The guard resolves a relative `PATH` entry such as `.` against Popen's `cwd`, as
+    the child does, so a bare `security` found there is refused."""
+    security = _security_away_from_cwd(tmp_path, monkeypatch, credential_guard)
+
+    with pytest.raises(RealCredentialRead):
+        credential_guard.audit(
+            "subprocess.Popen",
+            (None, ["security"], str(security.parent), {"PATH": "."}),
+        )
+
+    assert credential_guard.take() == [os.path.realpath(security)]
+
+
 def test_a_link_to_the_guarded_security_under_another_name_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, credential_guard: CredentialGuard
 ) -> None:
