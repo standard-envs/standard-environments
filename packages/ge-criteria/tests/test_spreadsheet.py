@@ -749,6 +749,8 @@ def test_nested_companion_open_does_not_rewalk_swapped_parent(tmp_path, monkeypa
 
 def test_html_xls_refuses_mht_companion_traversal_and_ssrf_urls(tmp_path, monkeypatch):
     """Companion validation refuses MHT uploads/escapes and external SSRF URLs."""
+    import urllib.request
+
     import requests
 
     from ge_criteria._sheets import RefusedArtifact, load_grid
@@ -758,6 +760,7 @@ def test_html_xls_refuses_mht_companion_traversal_and_ssrf_urls(tmp_path, monkey
         raise AssertionError(f"unexpected HTTP fetch: {args} {kwargs}")
 
     monkeypatch.setattr(requests, "get", forbid_requests)
+    monkeypatch.setattr(urllib.request, "urlopen", forbid_requests)
 
     ws = tmp_path / "workspace"
     ws.mkdir()
@@ -780,6 +783,25 @@ def test_html_xls_refuses_mht_companion_traversal_and_ssrf_urls(tmp_path, monkey
         load_grid(ws, "report.xls", sheet="Details")
 
     (comp / "sheet001.htm").write_text(
+        '<style>@import url("http://127.0.0.1:9/x.css");</style>'
+        "<table><tr><td>hi</td></tr></table>",
+        encoding="utf-8",
+    )
+    with pytest.raises(RefusedArtifact):
+        load_grid(ws, "report.xls", sheet="Details")
+
+    (comp / "styles.css").write_text(
+        '@import "http://127.0.0.1:9/evil.css";', encoding="utf-8"
+    )
+    (comp / "sheet001.htm").write_text(
+        '<link rel="stylesheet" href="styles.css"><table><tr><td>hi</td></tr></table>',
+        encoding="utf-8",
+    )
+    with pytest.raises(RefusedArtifact):
+        load_grid(ws, "report.xls", sheet="Details")
+    (comp / "styles.css").unlink()
+
+    (comp / "sheet001.htm").write_text(
         "MIME-Version: 1.0\r\n"
         'Content-Type: multipart/related; boundary="B"\r\n\r\n'
         "--B\r\n"
@@ -789,3 +811,14 @@ def test_html_xls_refuses_mht_companion_traversal_and_ssrf_urls(tmp_path, monkey
     )
     with pytest.raises(RefusedArtifact):
         load_grid(ws, "report.xls", sheet="Details")
+
+    (ws / "abs_mht.xls").write_text(
+        "MIME-Version: 1.0\r\n"
+        'Content-Type: multipart/related; boundary="B"\r\n\r\n'
+        "--B\r\n"
+        "Content-Location: file:///etc/passwd\r\n\r\n"
+        "pwn\r\n--B--\r\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(RefusedArtifact):
+        load_grid(ws, "abs_mht.xls")

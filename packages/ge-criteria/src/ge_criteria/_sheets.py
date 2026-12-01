@@ -563,6 +563,19 @@ def _stage_xls_companions(
 
 
 _OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+_CSS_REF_RE = re.compile(
+    r"@import\s+(?:url\(\s*['\"]?([^'\")\s;]+)|['\"]([^'\";]+)['\"])"
+    r"|url\(\s*['\"]?([^'\")\s]+)",
+    re.IGNORECASE,
+)
+
+
+def _check_css_refs(css_text: str, base_dir: Path, temp_root: Path, label: str) -> None:
+    """Validate CSS ``@import`` and ``url(...)`` targets stay inside *temp_root*."""
+    for match in _CSS_REF_RE.finditer(css_text):
+        ref = match.group(1) or match.group(2) or match.group(3)
+        if ref:
+            _check_staged_ref(ref, base_dir, temp_root, label)
 
 
 def _check_staged_ref(
@@ -593,7 +606,7 @@ def _check_staged_ref(
 def _validate_html_resources(
     html_text: str, base_dir: Path, temp_root: Path, label: str
 ) -> list[Path]:
-    """Validate embedded HTML fetch targets and return resolved frame targets."""
+    """Validate HTML tags, ``<style>`` blocks, and ``style`` attributes."""
     from bs4 import BeautifulSoup
 
     soup = BeautifulSoup(html_text, "html.parser")
@@ -606,13 +619,19 @@ def _validate_html_resources(
         target = _check_staged_ref(value, base_dir, temp_root, label)
         if tag.name == "frame" and target is not None:
             frame_targets.append(target)
+    for style_tag in soup.find_all("style"):
+        _check_css_refs(style_tag.get_text(), base_dir, temp_root, label)
+    for styled_tag in soup.find_all(style=True):
+        inline_css = styled_tag.get("style")
+        if isinstance(inline_css, str):
+            _check_css_refs(inline_css, base_dir, temp_root, label)
     return frame_targets
 
 
 def _validate_mht_payload(
     raw: bytes, base_dir: Path, temp_root: Path, label: str
 ) -> None:
-    """Validate MHT MIME part destinations and HTML payloads stay inside *temp_root*."""
+    """Validate MHT MIME part destinations and payloads stay inside *temp_root*."""
     from bs4 import UnicodeDammit
 
     msg = email.message_from_bytes(raw)
@@ -625,14 +644,14 @@ def _validate_mht_payload(
                 f"agent artifact {label!r} refused: "
                 "external MHT Content-Location is not allowed"
             )
-        cleaned = re.sub(
-            r"^[\\/]*[A-Za-z]:[\\/]",
-            "./",
-            location.replace("file://", "").replace("\\", "/"),
-        ).replace(":", "")
-        cleaned = cleaned.lstrip("/")
+        # Mirror xls2xlsx.htmlxls2xlsx path rewriting without stripping leading slashes.
+        cleaned = re.sub(r"/[C-Z]:/", "./", location.replace("file://", "")).replace(
+            ":", ""
+        )
         if cleaned and (
-            ".." in Path(cleaned).parts
+            os.path.isabs(cleaned)
+            or "\\" in cleaned
+            or ".." in Path(cleaned).parts
             or not (base_dir / cleaned).resolve(strict=False).is_relative_to(temp_root)
         ):
             raise RefusedArtifact(
@@ -646,8 +665,14 @@ def _validate_mht_payload(
                 if cleaned
                 else base_dir
             )
-            html_part = UnicodeDammit(payload, is_html=True).unicode_markup or ""
-            _validate_html_resources(html_part, part_dir, temp_root, label)
+            if part.get_content_type() == "text/css" or cleaned.lower().endswith(
+                ".css"
+            ):
+                css_text = UnicodeDammit(payload, is_html=False).unicode_markup or ""
+                _check_css_refs(css_text, part_dir, temp_root, label)
+            else:
+                html_part = UnicodeDammit(payload, is_html=True).unicode_markup or ""
+                _validate_html_resources(html_part, part_dir, temp_root, label)
 
 
 def _validate_staged_xls_tree(
@@ -665,9 +690,11 @@ def _validate_staged_xls_tree(
         raw = file_path.read_bytes()
         if file_path == source and raw.startswith(_OLE2_MAGIC):
             continue
+        is_css = file_path.suffix.lower() == ".css"
         decoded = (
             UnicodeDammit(
-                raw, is_html=not raw.lstrip().startswith(b"MIME-Version:")
+                raw,
+                is_html=not is_css and not raw.lstrip().startswith(b"MIME-Version:"),
             ).unicode_markup
             or ""
         )
@@ -684,6 +711,9 @@ def _validate_staged_xls_tree(
             _validate_mht_payload(raw, file_path.parent.resolve(), temp_root, label)
             continue
         base_dir = file_path.parent.resolve()
+        if is_css:
+            _check_css_refs(decoded, base_dir, temp_root, label)
+            continue
         parsed_html[file_path.resolve()] = decoded
         frame_targets.update(
             _validate_html_resources(decoded, base_dir, temp_root, label)
