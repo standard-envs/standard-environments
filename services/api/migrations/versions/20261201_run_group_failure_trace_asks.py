@@ -1,5 +1,5 @@
 """Ask for a stored row when a failed job's stage or reason changes (revision
-d9c2e7a41b58, revises b7d4e2a9c1f0)."""
+d9c2e7a41b58, revises e7b3c1d9a4f2)."""
 
 from __future__ import annotations
 
