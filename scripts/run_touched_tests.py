@@ -1282,20 +1282,22 @@ def _importers_of_deleted(tree: str, path: str, *, stray: bool = False) -> set[s
 
 
 def _gone_unread(tree: str, path: str) -> bool:
-    """Whether Python module *path* left *tree* with nothing left to break: no tracked
-    Python file imports its old name, and no tracked file but Markdown names it."""
+    """Whether Python module *path* left *tree* with nothing to break: no tracked Python
+    file imports its old name, and none but Markdown or an attestation names it."""
     if not path.endswith(".py") or Path(tree, path).exists():
         return False
     if _importers_of_deleted(tree, path, stray=True):
         return False
-    # A bare script stem is too short to search for; its path and imports cover it.
-    needles = [path, *(name for name in _dotted_names(path, tree) if "." in name)]
+    # The file name finds every path form, `cd pkg && python name.py` included.
+    names = (name for name in _dotted_names(path, tree) if "." in name)
+    needles = [Path(path).name, *names]
     named = subprocess.run(
         [
             # Whole words only, so `pkg.foo` is not found inside `pkg.foo_bar`.
             *("git", "-C", tree, "grep", "-l", "-I", "-F", "-w"),
             *(part for needle in needles for part in ("-e", needle)),
-            *("--", ".", ":(exclude)*.md"),
+            # Notes and attestations record what a module was; neither runs it.
+            *("--", ".", ":(exclude)*.md", ":(exclude)okf/attestations"),
         ],
         check=False,
         capture_output=True,

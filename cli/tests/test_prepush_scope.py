@@ -452,6 +452,7 @@ def test_a_module_deleted_with_its_readers_is_admitted(
         kept={
             "docs/history.md": "`ge_api.legacy_ü` wrote the floors.\n",
             "infra/sibling.sh": "python -m ge_api.legacy_ü_two\n",
+            "okf/attestations/old.yaml": 'details: "Read legacy_ü.py."\n',
         },
     )
     selected = _capture_rename_gate(monkeypatch)
@@ -464,6 +465,30 @@ def test_a_module_deleted_with_its_readers_is_admitted(
         gate.execute_gate(paths, base=groups[0].base)
 
 
+def test_a_deleted_module_stays_refused_when_the_name_search_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A name search that errors proves nothing, so the deletion is still refused."""
+    manifest, old, _new, _reader = _rename_manifest(
+        tmp_path, monkeypatch, operation="delete", linked=False
+    )
+    selected = _capture_rename_gate(monkeypatch)
+    run = subprocess.run
+
+    def failing_grep(argv: list[str], **kwargs: object) -> object:
+        """Fail `git grep` as a broken repository would; run every other command."""
+        if "grep" in argv:
+            return subprocess.CompletedProcess(argv, 128, b"", b"fatal: bad index")
+        return run(argv, **kwargs)
+
+    monkeypatch.setattr(gate.subprocess, "run", failing_grep)
+    paths, groups = gate.read_manifest(manifest)
+    with pytest.raises(ValueError, match="unmapped code") as failure:
+        gate.execute_groups(paths, groups, gate=True)
+    assert old in str(failure.value)
+    assert selected == []
+
+
 @pytest.mark.parametrize(
     "survivor,text",
     [
@@ -472,6 +497,8 @@ def test_a_module_deleted_with_its_readers_is_admitted(
         ("infra/tool.py", "from ge_api import legacy_ü\n"),
         ("infra/start.sh", "python -m ge_api.legacy_ü\n"),
         ("infra/run.sh", "python services/api/src/ge_api/legacy_ü.py\n"),
+        ("infra/cd.sh", "cd services/api && python src/ge_api/legacy_ü.py\n"),
+        ("infra/here.sh", "cd services/api/src/ge_api && python legacy_ü.py\n"),
     ],
 )
 def test_a_deleted_module_something_still_names_blocks(

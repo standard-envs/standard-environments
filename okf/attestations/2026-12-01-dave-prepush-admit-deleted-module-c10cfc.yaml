@@ -33,3 +33,10 @@
   status: unknown
   method: "Dependency-only: Read the two-file diff (git diff, 2 insertions and 3 deletions, whitespace and line wrapping only). The note itself was not read: nothing it describes changed."
   details: "ruff format only: one blank line added before a comment in services/api/src/ge_api/services/live_changes.py and one with-statement rejoined on a line in services/api/tests/test_live_drain.py; no name, value or behaviour changed."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "Claude (Fable 5.2)"
+  at: "2026-12-01T18:08:18.917888Z"
+  kind: reread
+  status: pass
+  method: "Reread the deleted-module paragraph against _gone_unread in scripts/run_touched_tests.py after the review-round change: needles are the file name and dotted names, the pathspec excludes *.md and okf/attestations, and only exit 1 admits."
+  details: "PR 3132 review round 1: the name search uses the file name instead of the full path, leaves out okf/attestations, and the paragraph says a failed search admits nothing."
