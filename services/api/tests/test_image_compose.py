@@ -797,6 +797,31 @@ async def test_fetching_a_git_source_with_an_escaping_subdir_is_refused(
         await fetch_git_component(source, tmp_path / "checkout")
 
 
+async def test_fetching_a_git_subdir_symlink_that_escapes_is_refused(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A relative subdir can still be a symlink out of the clone."""
+    target = tmp_path / "checkout"
+    target.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (target / "component").symlink_to(outside, target_is_directory=True)
+
+    async def no_git(*_args, **_kwargs):
+        """The clone steps need no git to exercise the containment check."""
+        return 0, "", ""
+
+    monkeypatch.setattr(image_compose_module, "_run", no_git)
+    source = McpSource(
+        kind=McpSourceKind.GIT,
+        repo="https://github.com/someone/mcp",
+        commit="a" * 40,
+        subdir="component",
+    )
+    with pytest.raises(ComposeError, match="outside the checkout"):
+        await fetch_git_component(source, target)
+
+
 def test_a_system_package_that_is_not_a_package_name_is_refused(
     tmp_path: Path,
 ) -> None:

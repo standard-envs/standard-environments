@@ -495,7 +495,13 @@ async def fetch_git_component(
         raise ComposeError(
             f"{source.repo} at {source.commit} has no directory {source.subdir!r}"
         )
-    return checkout
+    resolved = checkout.resolve()
+    if not resolved.is_relative_to(target.resolve()):
+        raise ComposeError(
+            f"{source.repo} at {source.commit} has a subdir {source.subdir!r} "
+            "that resolves outside the checkout"
+        )
+    return resolved
 
 
 # ---------------------------------------------------------------------------
