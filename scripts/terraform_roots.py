@@ -26,10 +26,11 @@ SECRET_VERSION = re.compile(
 KEPT = re.compile(r'^\s*deletion_policy\s*=\s*"ABANDON"', re.MULTILINE)
 #: A line opening a heredoc (`<<EOT` or `<<-EOT`), whose body is data, not attributes.
 HEREDOC = re.compile(r"<<-?\s*([A-Za-z_][\w-]*)\s*$")
-#: A step line whose command applies Terraform: `terraform [-chdir=...] apply`, or the
-#: apply script without its read-only `--check`.
+#: A step command that applies Terraform: `terraform [-chdir=...] apply`, or the apply
+#: script without its read-only `--check`, after any keyword or case pattern (`a)`).
 APPLY = re.compile(
-    r"^\s*(?:terraform(?:\s+-chdir=\S+)?\s+apply\b"
+    r"^\s*(?:(?:then|do|else|elif|if|while|until|!|\{)\s+|\(?[^\s()]+\)\s*)*"
+    r"(?:terraform(?:\s+-chdir=\S+)?\s+apply\b"
     r"|\S*terraform_apply_root\.sh\b(?!.*--check))"
 )
 #: A job's or step's `if:`, whitespace removed, that turns it off.
@@ -37,9 +38,9 @@ OFF = {"false", "${{false}}"}
 #: The terraform job's registry listing and its output: a file, or (no group) a pipe.
 LISTED = re.compile(r"terraform_roots\.py deploy\s*(?:>\s*(\S+)|\|)")
 #: The apply script given a shell variable as its root, as a loop over a listing does;
-#: a braced one may name an array element (`${roots[0]}`).
+#: a braced one may name an array element (`${roots[0]}`), but no `${root%/*}`.
 VARIABLE_ROOT = re.compile(
-    r'terraform_apply_root\.sh\s+"?\$(?:\{([A-Za-z_]\w*(?:\[[^]}]*\])?)|([A-Za-z_]\w*))'
+    r'terraform_apply_root\.sh\s+"?\$(?:\{([A-Za-z_]\w*(?:\[[^]}]*\])?)\}|([A-Za-z_]\w*))'
 )
 #: A `while ... read` loop's opener with the rest of its line after the first `read`,
 #: and its `done` with the file it reads, if any.
@@ -84,7 +85,7 @@ WORD_QUOTING = re.compile(r"\$'((?:\\.|[^'\\])*)'|'([^']*)'|\"([^\"]*)\"|\\(.)")
 #: a whole word, so `case=1`, `case-helper` and a pattern `esac*` are none.
 CASE_WORD = re.compile(r"(?<![\w-])(case|esac)(?![^\s;&|()<>])")
 #: What a word follows to start a command: an operator or one of these keywords.
-COMMAND_KEYWORDS = {"then", "do", "else", "{", "!"}
+COMMAND_KEYWORDS = {"then", "do", "else", "elif", "if", "while", "until", "{", "!"}
 #: An HCL heredoc opener inside an expression, its body starting on the next line.
 HCL_HEREDOC = re.compile(r"<<-?([A-Za-z_][\w-]*)[ \t]*(?=\n)")
 #: `TF_ROOT=<anything>/infra/<root>` as a step writes it to $GITHUB_ENV.
@@ -138,6 +139,8 @@ class _Frame:
     command: bool = False
     # Inside a `case`, between `in` or `;;` and the pattern's `)`.
     pattern: bool = False
+    # Open `${...}` expansions, whose `;` ends no command.
+    braces: int = 0
 
 
 def _close(frames: list[_Frame]) -> _Frame:
@@ -181,6 +184,10 @@ def _commands(run: str) -> list[str]:
             code += " " if joined else run[i : i + 2]
             glued = -1 if joined else len(code)
             i += 2
+            continue
+        if ch == "$" and quote is None and run.startswith("{", i + 1):
+            frame.braces += 1
+            code, i = code + "${", i + 2
             continue
         if ch == "$" and quote is None and run.startswith("'", i + 1):
             frame.quote = "$'"
@@ -226,6 +233,8 @@ def _commands(run: str) -> list[str]:
             frame.quote = None if ch == quote[-1] else quote
         elif ch in "'\"":
             frame.quote = ch
+        elif ch == "}" and frame.braces:
+            frame.braces -= 1
         # A pattern's `)` ends the pattern, and its optional leading `(` pairs nothing.
         elif ch == ")" and frame.pattern:
             frame.pattern = False
@@ -245,7 +254,10 @@ def _commands(run: str) -> list[str]:
             and (not code or code[-1].isspace() or code[-1] in ";|&()<>")
         ):
             end = run.find("\n", i)
-            i = n if end < 0 else end
+            end = n if end < 0 else end
+            # Bash finds a backtick substitution's end first, so it ends a comment too.
+            tick = run.find("`", i, end) if frame.closer == "`" else -1
+            i = end if tick < 0 else tick
             continue
         # In a pattern `case` is text and `esac` closes; elsewhere each counts only
         # where a command starts, never in arithmetic, where `case` is a variable.
@@ -267,6 +279,17 @@ def _commands(run: str) -> list[str]:
             word = opened.group(2)
             marker = WORD_QUOTING.sub(_unquote, word)
             frame.heredocs.append((marker, bool(opened.group(1)), marker != word))
+        # Bash runs the commands `;`, `&&` and `||` join in turn, so each is a line.
+        if (
+            quote is None
+            and not frame.arithmetic
+            and not frame.braces
+            and (ch == ";" or run.startswith(("&&", "||"), i))
+        ):
+            lines += [code] if code.strip() else []
+            code, glued = "", -1
+            i += 1 if ch == ";" else 2
+            continue
         code += ch
         i += 1
     return lines + ([code] if code.strip() else [])
@@ -313,7 +336,8 @@ def _starts_command(code: str) -> bool:
     before = code.rstrip()
     if not before or before[-1] in ";|&()`":
         return True
-    last = before.split()[-1]
+    # A keyword glued to an operator (`true;then`) is a word of its own.
+    last = re.split(r"[\s;|&()`]", before)[-1]
     return last in COMMAND_KEYWORDS and _starts_command(before[: -len(last)])
 
 
@@ -373,9 +397,8 @@ def _read_names(opener: re.Match[str] | None, longest: int) -> set[str]:
             if taking is not None:
                 argument = word[taking + 1 :] or next(words, "")
                 letter = word[taking]
-                # `-n`, `-N` and a `-d` other than newline read part of a line, and `-u`
-                # other than 0 another descriptor, so none reads a whole listed root.
-                # `-n` stops at a newline first when each root is shorter than it.
+                # `-N`, a short `-n`, a `-d` other than newline and a `-u` other than 0
+                # (another descriptor) read no whole listed root.
                 if (
                     letter == "N"
                     or (
@@ -389,7 +412,8 @@ def _read_names(opener: re.Match[str] | None, longest: int) -> set[str]:
                 # Only the last `-a` array is filled, which `$roots` names too.
                 if letter == "a" and READ_NAME.fullmatch(argument):
                     array = argument
-        elif READ_NAME.fullmatch(word):
+        # A root is one word, which bash gives to the first name alone.
+        elif READ_NAME.fullmatch(word) and not names:
             names.add(word)
         previous = word
     # With `-a` every word goes into the array, and bash leaves other names unset.

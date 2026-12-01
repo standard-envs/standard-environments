@@ -358,6 +358,27 @@ jobs:
         ),
         # `-n 9` stops at the ninth character of `infra/app`, before its newline.
         ("terraform", DEPLOY.replace("read -r root;", "read -r -n 9 root;")),
+        # Bash gives a one-word root to the first name, so `root` stays empty.
+        ("terraform", DEPLOY.replace("read -r root;", "read -r a root;")),
+        # `${root%/*}` passes a different root.
+        ("terraform", DEPLOY.replace('"$root" <', '"${root%/*}" <')),
+        # A `;` in quotes or in `${...}` ends no command.
+        (
+            "gateway",
+            DEPLOY.replace(
+                '      - run: terraform -chdir="$TF_ROOT" apply -input=false '
+                "gateway.tfplan",
+                '      - run: echo "true; terraform -chdir=x apply gateway.tfplan"',
+            ),
+        ),
+        (
+            "gateway",
+            DEPLOY.replace(
+                '      - run: terraform -chdir="$TF_ROOT" apply -input=false '
+                "gateway.tfplan",
+                "      - run: echo ${x:-; terraform -chdir=x apply gateway.tfplan}",
+            ),
+        ),
         # A `#` glued to `<(...)` is part of its word, so the `'` opens a string.
         (
             "gateway",
@@ -409,6 +430,10 @@ jobs:
         "array-read-with-other-name",
         "earlier-array-read",
         "read-count-equal-to-root",
+        "applies-second-read-name",
+        "applies-modified-root",
+        "apply-after-quoted-semicolon",
+        "apply-in-expansion",
         "comment-glued-to-process-substitution",
     ],
 )
@@ -438,6 +463,31 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
     registry = REGISTRY_TWO.replace('job = "terraform"', 'job = "gateway"')
     repo = _repo(tmp_path, registry)
     _write(repo, {".github/workflows/deploy.yml": DEPLOY.replace("other", "app")})
+
+    assert _roots().problems(repo) == []
+
+
+@pytest.mark.parametrize(
+    "run",
+    [
+        'cd . && terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        'true; terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        'false || terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        '|\n          if true; then terraform -chdir="$TF_ROOT" apply x.tfplan; fi',
+        "|\n          case a in\n"
+        '            a|b) terraform -chdir="$TF_ROOT" apply x.tfplan ;;\n'
+        "          esac",
+    ],
+    ids=["after-and", "after-semicolon", "after-or", "after-then", "in-case-pattern"],
+)
+def test_an_apply_joined_to_another_command_applies(tmp_path: Path, run: str) -> None:
+    """Bash runs each command a `;`, `&&`, `||`, `then` or case pattern starts, so an
+    apply there is the job's."""
+    deploy = DEPLOY.replace("other", "app").replace(
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan', run
+    )
+    registry = REGISTRY_TWO.replace('job = "terraform"', 'job = "gateway"')
+    repo = _write(_repo(tmp_path, registry), {".github/workflows/deploy.yml": deploy})
 
     assert _roots().problems(repo) == []
 
@@ -640,6 +690,11 @@ def test_a_job_that_exports_its_root_at_run_time_applies_that_root(
         ('echo "$(case=foo; printf ok)"', ""),
         ('echo "$(case-helper; printf ok)"', ""),
         ('case=1; echo "$((case + 1))"', ""),
+        # `case` after `if`, or after a `then` glued to `;`, still opens a `case`.
+        ('echo "$(if case a in a) echo "\'";; esac; then echo y; fi)"', ""),
+        ('echo "$(if true;then case a in a) echo "\'";; esac; fi)"', ""),
+        # In backticks a comment ends at the closing backtick.
+        ("echo `echo a # x`\n          echo \"`echo it`\" 'x'", ""),
     ],
     ids=[
         "in-substitution",
@@ -662,6 +717,9 @@ def test_a_job_that_exports_its_root_at_run_time_applies_that_root(
         "after-case-assignment",
         "after-case-prefixed-command",
         "after-case-in-arithmetic",
+        "after-case-after-if",
+        "after-case-after-glued-then",
+        "after-comment-in-backticks",
     ],
 )
 def test_an_apply_bash_runs_on_its_own_line_applies(
