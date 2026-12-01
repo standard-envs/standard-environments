@@ -27,7 +27,7 @@ from rewardkit import criterion
 
 from ._compare import compare, is_empty
 from ._missing import missing_artifact_fails
-from ._sheets import resolve
+from ._sheets import resolve_artifact, resolve_reference
 
 Row = tuple[Any, ...]
 
@@ -69,7 +69,7 @@ def _query(workspace: Path, target: str, sql: str, engine: str) -> list[Row]:
     if engine == "postgres":
         return _query_postgres(target, sql)
 
-    path = resolve(workspace, target)
+    path = resolve_artifact(workspace, target)
 
     if engine == "sqlite":
         return _query_sqlite(path, sql)
@@ -255,7 +255,8 @@ def db_query_matches_csv(
     """
     actual = _as_rows(_query(workspace, target, query, engine), ordered)
 
-    with resolve(workspace, expected_csv).open(newline="", encoding="utf-8-sig") as fh:
+    expected_file = resolve_reference(workspace, expected_csv)
+    with expected_file.open(newline="", encoding="utf-8-sig") as fh:
         reader = list(csv.reader(fh))
     if has_header and reader:
         reader = reader[1:]

@@ -1,0 +1,21 @@
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/sta-82-criteria-refuse-symlinks"
+  at: "2026-12-01T04:53:50.342271Z"
+  kind: reread
+  status: pass
+  method: "Read the Invariants for Judges section, including the new bullet, against _evidence.py, resolve_artifact in _sheets.py and _validate_evidence_path in verifier.py; ran test_artifact_paths.py and test_judge_hardening.py. The rest of the note was not re-read."
+  details: "Adds the invariant that judge evidence and programmatic artifacts may not be links, escapes or tests/reference paths, and names the rewardkit built-ins as not covered."
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "claude/sta-82-criteria-refuse-symlinks"
+  at: "2026-12-01T04:53:51.994654Z"
+  kind: reread
+  status: pass
+  method: "Read the reward-details.json section where the sentence was added against resolve_artifact in _sheets.py and missing_artifact_fails (a False result is value 0, raw false); ran test_artifact_paths.py. The rest of the note was not re-read."
+  details: "Says how a refused programmatic artifact is written in reward-details.json."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-82-criteria-refuse-symlinks"
+  at: "2026-12-01T04:55:32.050341Z"
+  kind: reread
+  status: pass
+  method: "Read the new sentence and the Grading guide passage around it against grading.json (the added paragraph, its source_refs) and the code it cites in _evidence.py and _sheets.py. The rest of the note was not re-read."
+  details: "Names the Programmatic criteria paragraph added to the Grading guide."
