@@ -1,0 +1,140 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T05:01:22.231277Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against compose_networks, task_compose, bundle parsing, the exact archive and owner-trust query, sandbox admission, worker claim and the next Batch phase callback. Did not re-read unrelated sections or launch a live verifier."
+  details: "STA-80 documents the approval prerequisite and staged uploads for a privileged separate verifier."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T05:01:22.231277Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against compose_networks, task_compose, bundle parsing, the exact archive and owner-trust query, sandbox admission, worker claim and the next Batch phase callback. Did not re-read unrelated sections or launch a live verifier."
+  details: "STA-80 documents the approval prerequisite and staged uploads for a privileged separate verifier."
+- note: "okf/architectures/source-image-approval.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T05:01:22.231277Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against compose_networks, task_compose, bundle parsing, the exact archive and owner-trust query, sandbox admission, worker claim and the next Batch phase callback. Did not re-read unrelated sections or launch a live verifier."
+  details: "STA-80 documents the approval prerequisite and staged uploads for a privileged separate verifier."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T05:01:22.231277Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against compose_networks, task_compose, bundle parsing, the exact archive and owner-trust query, sandbox admission, worker claim and the next Batch phase callback. Did not re-read unrelated sections or launch a live verifier."
+  details: "STA-80 documents the approval prerequisite and staged uploads for a privileged separate verifier."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T05:01:22.231277Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against compose_networks, task_compose, bundle parsing, the exact archive and owner-trust query, sandbox admission, worker claim and the next Batch phase callback. Did not re-read unrelated sections or launch a live verifier."
+  details: "STA-80 documents the approval prerequisite and staged uploads for a privileged separate verifier."
+- note: "okf/schemas/task-toml.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T05:01:22.231277Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against compose_networks, task_compose, bundle parsing, the exact archive and owner-trust query, sandbox admission, worker claim and the next Batch phase callback. Did not re-read unrelated sections or launch a live verifier."
+  details: "STA-80 documents the approval prerequisite and staged uploads for a privileged separate verifier."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T05:01:23.915260Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed guide blocks and source references with the nearby docs-authoring catalogue, task-toml and the launch policy. Did not re-read unrelated sections."
+  details: "STA-80 adds Separate verifier approval to the Task format guide."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T05:01:25.584168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for separate verifier, privileged, host authority and owner trust. No matching body passages were found. The notes were not otherwise read."
+  details: "Named by the new verifier approval sentence in task-qa.md."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T05:01:25.584168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for separate verifier, privileged, host authority and owner trust. No matching body passages were found. The notes were not otherwise read."
+  details: "Named by the new verifier approval sentence in task-qa.md."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T05:08:15.226188Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed launch and guide passages with the exact-revision check in review._open_draft_submission, ValidityGateRun and the worker approval lookup. Did not re-read unrelated sections."
+  details: "Clarify the web draft pre-review gate and the committed-version path."
+- note: "okf/schemas/task-toml.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T05:08:15.226188Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed launch and guide passages with the exact-revision check in review._open_draft_submission, ValidityGateRun and the worker approval lookup. Did not re-read unrelated sections."
+  details: "Clarify the web draft pre-review gate and the committed-version path."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T05:08:15.226188Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed launch and guide passages with the exact-revision check in review._open_draft_submission, ValidityGateRun and the worker approval lookup. Did not re-read unrelated sections."
+  details: "Clarify the web draft pre-review gate and the committed-version path."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T05:54:11.310725Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited guide text with RunnerEnvironment and the shared worker-local launch guard. Did not re-read unrelated sections."
+  details: "The Task format guide explicitly names GKE workers under Docker."
+- note: "okf/schemas/task-toml.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T05:54:11.310725Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited guide text with RunnerEnvironment and the shared worker-local launch guard. Did not re-read unrelated sections."
+  details: "The Task format guide explicitly names GKE workers under Docker."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T07:34:17.280899Z"
+  kind: reread
+  status: pass
+  method: "Compared the bundle-cache and launch section with JobService claim, gate preparation, CAS materialisation, JobSpec path resolution and LocalHarborRunner terminal cleanup. Did not reread other sections."
+  details: "Round four stages managed local task archives per launch, checks that tree and hands it to Harbor."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T09:55:07.452947Z"
+  kind: reread
+  status: pass
+  method: "Read the wrapper retry paragraph against prepare_trial_analysis, the worker claim and JobSpec resolution, and test_analysis_retry_materialises_its_saved_archive_for_launch. Did not re-read the rest of the note or launch a live runner."
+  details: "Describe the private per-attempt materialization of saved CAS analysis wrappers in Docker and GKE and the retained GCP Batch CAS reference."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T10:00:42.899531Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the survey for analysis, wrapper, saved CAS, materialization, launch paths, source artifacts and run-outcome-classification. Read the linked reward-contract paragraph. The remainder was not reread."
+  details: "The linked paragraph describes reward scoring and evidence; the wrapper retry storage change does not alter those claims."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T11:11:33.552853Z"
+  kind: reread
+  status: pass
+  method: "Read the Compose refusal paragraphs against TaskComposeRunRefused, the claim handler, JobService.poll and the four mocked terminal-proof cases. Did not re-read the rest of the notes or launch a live runner."
+  details: "A permanent Compose refusal retains its nonretryable environment_configuration classification after immediate or delayed Batch cancellation."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T11:11:33.552853Z"
+  kind: reread
+  status: pass
+  method: "Read the Compose refusal paragraphs against TaskComposeRunRefused, the claim handler, JobService.poll and the four mocked terminal-proof cases. Did not re-read the rest of the notes or launch a live runner."
+  details: "A permanent Compose refusal retains its nonretryable environment_configuration classification after immediate or delayed Batch cancellation."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T11:43:22.276159Z"
+  kind: reread
+  status: pass
+  method: "Read the private attempt cleanup paragraph against JobService.claim_and_launch, _nack, _runtime_state, LocalHarborRunner.submit and the two mocked failed setup cases. Did not re-read the rest of the note or start a live runner."
+  details: "A failed submit releases only this attempt before requeue once the runner proves inactivity. Uncertain runtime liveness keeps the inputs for terminal cleanup."

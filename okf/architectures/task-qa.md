@@ -484,6 +484,8 @@ file-count limit, retaining per-file caps; an over-budget view is refused whole.
 This source-read bound applies on every lane when an expanded view is used.
 Docker and GCP run admission also apply ingestion's existing task-wide Compose
 safety policy to older stored bundles before image mapping or publication.
+Launches that request host authority for a separate verifier also require
+[approval of the exact task version](run-submission.md#immutable-source-dependencies-ge-265b).
 Recipe discovery uses the shared bounded YAML parser before traversing builds.
 Compose validation runs off the API event loop, and cancellation drains it before
 the admission view closes. Single/group Docker and GCP submissions refuse a selected

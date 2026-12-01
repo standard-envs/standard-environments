@@ -2,7 +2,7 @@
 
 A private, shared or collaborative version that passed the server's schema check builds
 through the same isolated build as Skill2Env, its image sources checked at each launch.
-A trust receipt only records the author's local nop and oracle scores for that version.
+A trust receipt records the author's local nop and oracle scores for that version.
 """
 
 from __future__ import annotations
@@ -72,8 +72,7 @@ async def trust_task(
     principal: Principal,
     evidence: Mapping[str, Any],
 ) -> TaskOwnerTrust:
-    """Record the author's local gate scores for *task*'s exact version, or raise
-    `TrustRefused`; running the version does not depend on it."""
+    """Record the owner's local gate scores for the exact version."""
     if task.contributor_id != principal.user_id:
         raise TrustRefused("only the task's author may trust its version")
     if task.visibility not in TRUSTABLE_VISIBILITY:
@@ -152,4 +151,28 @@ async def author_scoped_tasks(
                 ValidityGateResult.schema_valid.is_(True),
             )
         )
+    )
+
+
+async def privileged_verifier_approved(
+    session: AsyncSession | None, task_id: UUID | None, archive_digest: str | None
+) -> bool:
+    """Check review or explicit owner trust for the exact stored task bytes.
+    On-demand versions can use existing trust receipts. Prebuilt versions use review."""
+    if session is None or task_id is None or archive_digest is None:
+        return False
+    owner_trusted = sa.exists().where(
+        TaskOwnerTrust.task_id == Task.task_id,
+        TaskOwnerTrust.digest == Task.digest,
+        TaskOwnerTrust.trusted_by == Task.contributor_id,
+    )
+    return (
+        await session.scalar(
+            sa.select(Task.task_id).where(
+                Task.task_id == task_id,
+                Task.archive_digest == archive_digest,
+                sa.or_(Task.state == ReviewState.ACCEPTED, owner_trusted),
+            )
+        )
+        is not None
     )

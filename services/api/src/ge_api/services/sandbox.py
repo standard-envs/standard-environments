@@ -15,6 +15,7 @@ import time
 import tomllib
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
+from functools import partial
 from itertools import chain
 from typing import Any, Protocol
 from uuid import UUID
@@ -35,6 +36,7 @@ from ge_api.services.jobs import (
     JobSubmissionRefused,
     image_publish_hold,
 )
+from ge_api.services.owner_trust import privileged_verifier_approved
 from ge_api.services.regrade import config_regrade_reasons, regrade_reasons
 from ge_api.services.run_admission import source_build_admitted
 from ge_api.services.sandbox_image_admission import (
@@ -68,6 +70,7 @@ from ge_core.gcp_batch.shape import (
     parse_host_kernel_min,
     raw_host_kernel_min,
 )
+from ge_core.harbor.compose_networks import VerifierApprovalRequired
 from ge_core.harbor.image_sources import (
     EXECUTED_COMPOSE_FILE,
     MAX_IMAGE_REFS,
@@ -135,9 +138,22 @@ class _GroupImageBudget(GroupImageBudget):
         )
 
 
-async def _require_task_compose(root: TaskPath, lane: str) -> None:
-    """Refuse task-wide Compose violations before looking up or publishing images."""
-    worker = asyncio.create_task(asyncio.to_thread(validate_task_compose, root))
+class TaskComposeRunRefused(JobSubmissionRefused):
+    """A readable task's Compose configuration cannot run on the lane."""
+
+    failure_reason = "environment_configuration"
+
+
+async def _validate_task_compose_off_loop(
+    root: TaskPath, *, allow_privileged_verifier: bool = False
+) -> None:
+    """Keep the admission view open until the validator leaves its worker thread."""
+    validate = (
+        partial(validate_task_compose, allow_privileged_verifier=True)
+        if allow_privileged_verifier
+        else validate_task_compose
+    )
+    worker = asyncio.create_task(asyncio.to_thread(validate, root))
     try:
         await asyncio.shield(worker)
     except asyncio.CancelledError:
@@ -151,8 +167,21 @@ async def _require_task_compose(root: TaskPath, lane: str) -> None:
         if not worker.cancelled():
             worker.exception()
         raise
+
+
+async def require_task_compose(
+    root: TaskPath, lane: str, *, approve_verifier: Callable[[], Awaitable[bool]] | None
+) -> None:
+    """Apply Compose policy and consult the catalog only for a restricted verifier."""
+    try:
+        try:
+            await _validate_task_compose_off_loop(root)
+        except VerifierApprovalRequired as exc:
+            if approve_verifier is None or not await approve_verifier():
+                raise TaskComposeRunRefused(f"{lane} refused task: {exc}") from exc
+            await _validate_task_compose_off_loop(root, allow_privileged_verifier=True)
     except ValueError as exc:
-        raise JobSubmissionRefused(f"{lane} refused at submit: {exc}") from exc
+        raise TaskComposeRunRefused(f"{lane} refused task: {exc}") from exc
 
 
 async def _enter_view(
@@ -270,6 +299,15 @@ class StoredRunSubject(Protocol):
 
     @property
     def state(self) -> ReviewState: ...
+
+
+async def _approve_subject_verifier(
+    session: AsyncSession | None, task: StoredRunSubject
+) -> bool:
+    """A draft runs its own bytes and cannot borrow the slot's approval."""
+    return getattr(task, "draft_revision_id", None) is None and (
+        await privileged_verifier_approved(session, task.task_id, task.archive_digest)
+    )
 
 
 def local_image_references(root: TaskPath) -> list[str]:
@@ -513,18 +551,28 @@ async def _resolve_sandbox(
         # A request that names no sandbox runs on the configured runner; when
         # that runner is Docker it freezes exactly like an explicit selection.
         environment = settings.runner.environment.value
-        if environment == GCPBATCH and task.archive_digest:
-            # Main never read storage here; map storage/legacy/oversize errors back to
-            # `(environment, {})` and refuse only readable tasks with an invalid or
-            # unmet `[metadata.ge] host_kernel_min`.
+        if environment != RunnerEnvironment.DOCKER.value and task.archive_digest:
+            # Preserve the configured runner's fallback for unavailable bundles.
+            # Propagate a readable bundle's Compose or Batch kernel refusals.
             kernel_min: str | None = None
             readable = True
             try:
-                async with _admission(storage, task.archive_digest, GCPBATCH) as root:
+                async with _admission(
+                    storage, task.archive_digest, environment
+                ) as root:
+                    await require_task_compose(
+                        root,
+                        environment,
+                        approve_verifier=partial(
+                            _approve_subject_verifier, session, task
+                        ),
+                    )
                     default_toml = root / "task.toml"
-                    if default_toml.is_file():
+                    if environment == GCPBATCH and default_toml.is_file():
                         text = await asyncio.to_thread(default_toml.read_text)
                         kernel_min = parse_host_kernel_min(raw_host_kernel_min(text))
+            except TaskComposeRunRefused:
+                raise
             except (
                 JobSubmissionRefused,
                 TaskStorageUnreachable,
@@ -589,7 +637,11 @@ async def _resolve_sandbox(
         reasons.append("task has no stored bundle to run")
     else:
         async with _admission(storage, task.archive_digest, GCPBATCH) as root:
-            await _require_task_compose(root, GCPBATCH)
+            await require_task_compose(
+                root,
+                GCPBATCH,
+                approve_verifier=partial(_approve_subject_verifier, session, task),
+            )
             toml_path = root / "task.toml"
             if not toml_path.is_file():
                 reasons.append("task bundle has no task.toml")
@@ -857,7 +909,11 @@ async def _docker_admission_view(
                 "docker refused at submit: task bundle unreadable while freezing "
                 f"images ({type(exc).__name__}); retry the submission"
             ) from exc
-        await _require_task_compose(root, "docker")
+        await require_task_compose(
+            root,
+            "docker",
+            approve_verifier=partial(_approve_subject_verifier, session, task),
+        )
         yield root
 
 
@@ -1194,13 +1250,22 @@ async def resolve_run_group_sandboxes(
     # never a stale row, decides source approval (297), and nothing else is read.
     stored = [task for task in tasks if storage is not None and task.archive_digest]
     reads = asyncio.Semaphore(_ADMISSION_READS)
+    approval_lookup = asyncio.Lock()
+
+    async def approve_verifier(task: StoredRunSubject) -> bool:
+        """Serialize rare approval queries on the group's shared session."""
+        async with approval_lookup:
+            return await _approve_subject_verifier(session, task)
 
     async def inspect(task: StoredRunSubject) -> _GroupFacts:
         """Read immutable bundle facts with the preloaded exact-version receipt."""
         assert storage is not None and task.archive_digest is not None
         async with reads:
             return await _group_facts(
-                task, storage, trusted_runtime=_trusted_runtime(task, trusted_ids)
+                task,
+                storage,
+                trusted_runtime=_trusted_runtime(task, trusted_ids),
+                approve_verifier=partial(approve_verifier, task),
             )
 
     budget = _GroupImageBudget()
@@ -1360,12 +1425,18 @@ _ADMISSION_READS = 16
 
 
 async def _group_facts(
-    task: StoredRunSubject, storage: ObjectStorage, *, trusted_runtime: bool = False
+    task: StoredRunSubject,
+    storage: ObjectStorage,
+    *,
+    trusted_runtime: bool = False,
+    approve_verifier: Callable[[], Awaitable[bool]] | None = None,
 ) -> _GroupFacts:
     """Read immutable admission facts for one exact task version."""
     assert task.archive_digest is not None
     with image_work_budget() as budget:
-        return await _group_facts_with_budget(task, storage, trusted_runtime, budget)
+        return await _group_facts_with_budget(
+            task, storage, trusted_runtime, budget, approve_verifier
+        )
 
 
 async def _group_facts_with_budget(
@@ -1373,11 +1444,12 @@ async def _group_facts_with_budget(
     storage: ObjectStorage,
     trusted_runtime: bool,
     budget: ImageWorkBudget,
+    approve_verifier: Callable[[], Awaitable[bool]] | None,
 ) -> _GroupFacts:
     """Read one task's immutable facts under its shared image budget."""
     assert task.archive_digest is not None
     async with _admission(storage, task.archive_digest, GCPBATCH) as root:
-        await _require_task_compose(root, GCPBATCH)
+        await require_task_compose(root, GCPBATCH, approve_verifier=approve_verifier)
         sources, refs = await asyncio.to_thread(
             _admission_images, root, GCPBATCH, trusted_runtime
         )

@@ -322,8 +322,6 @@ def _check_service_shape(
 
 def _check_verifier_settings(name: str, service: dict[str, Any]) -> None:
     """Admit typed verifier sandbox flags and stack limits used by judge runtimes."""
-    # TM-27 accepts dedicated-verifier host authority in the existing VM model;
-    # Host/cloud identity remain exposed; restricted egress refuses privileged: true.
     if "cgroup" in service and service["cgroup"] != "host":
         raise _refuse(f"cgroup on service {name!r} must be host")
     if "ulimits" not in service:
@@ -685,12 +683,32 @@ def resolved_bounded_compose(text: str, *, name: str) -> dict[str, Any]:
     return resolved
 
 
+class VerifierApprovalRequired(ValueError):
+    """A dedicated verifier requests host authority before version approval."""
+
+
+def _require_verifier_approval(services: dict[str, dict[str, Any]]) -> None:
+    """Name the first separate verifier setting that requires version approval."""
+    for name, service in services.items():
+        host_settings = (
+            ("privileged: true", service.get("privileged") is True),
+            ("cgroup: host", service.get("cgroup") == "host"),
+        )
+        for setting, enabled in host_settings:
+            if enabled:
+                raise VerifierApprovalRequired(
+                    f"{setting} on separate verifier service {name!r} "
+                    "requires reviewer approval or owner trust for this task version"
+                )
+
+
 def validate_compose_networks(
     path: TaskPath,
     *,
     egress_controlled: bool = False,
     dedicated_verifier: bool = False,
     privileged_environment: bool = False,
+    allow_privileged_verifier: bool = True,
 ) -> dict[str, Any] | None:
     """The Compose file at *path* parsed, after refusing any way off its own bridges."""
     if not path.is_file():
@@ -739,6 +757,8 @@ def validate_compose_networks(
     _check_namespace_chains(services)
     if egress_controlled:
         _check_egress_sidecar(services)
+    if dedicated_verifier and not allow_privileged_verifier:
+        _require_verifier_approval(services)
 
     resolved = _plain(tagged, apply_resets=True)
     if not isinstance(resolved, dict):

@@ -605,9 +605,9 @@ async def prepare_gate_run(
     *,
     storage: ObjectStorage,
     bundle_root: Path,
+    task_bundle_root: Path | None = None,
 ) -> Path:
-    """Put the bundle under this host's *bundle_root* before Harbor launches and
-    return its root; called at claim, idempotent by content address."""
+    """Prepare the gate's pinned task for the runner and check draft identity."""
     remote = job.environment in REMOTE_PHASE_LANES
     quality = await session.get(DraftQualityCheckRun, job.job_id)
     if quality is not None:
@@ -645,7 +645,9 @@ async def prepare_gate_run(
             )
         storage_digest = revision.manifest_digest
 
-    target = resolve_task_path(reference, bundle_root)
+    target = resolve_task_path(
+        reference, bundle_root, task_bundle_root=task_bundle_root
+    )
     if remote:
         # The Batch runner materialises its own copy from the digest; the
         # control plane checks identity from the manifest and writes nothing.

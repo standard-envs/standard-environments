@@ -136,6 +136,7 @@ _LOG_FILE = "harbor.log"
 _FAILURE_LOG_START_FILE = ".failure-log-start"
 _JOBS_SUBDIR = LOCAL_JOBS_SUBDIR
 _SECRETS_SUBDIR = "secrets"
+LOCAL_TASK_INPUTS_SUBDIR = ".task-inputs"
 #: The Docker lane's Harbor environment when a job froze image aliases.
 _PINNED_ENVIRONMENT = "ge_core.harbor.pinned_environment:PinnedDockerEnvironment"
 
@@ -1362,6 +1363,9 @@ class LocalHarborRunner:
         cleanup = self._discard_inert_evidence(job_id)
         if cleanup.complete:
             (self.job_dir(job_id) / _EVIDENCE_HANDOFF_FILE).unlink(missing_ok=True)
+            inputs = self._work_dir / LOCAL_TASK_INPUTS_SUBDIR / str(job_id)
+            if inputs.exists():
+                shutil.rmtree(inputs)
         return cleanup
 
     def _discard_inert_evidence(self, job_id: UUID) -> EvidenceCleanupResult:

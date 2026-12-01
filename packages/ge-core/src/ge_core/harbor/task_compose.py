@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ge_core.harbor.compose_networks import (
+    VerifierApprovalRequired,
     dedicated_verifier_phases,
     egress_controlled_phases,
     privileged_environment_unlocked,
@@ -18,7 +19,9 @@ from ge_core.task_layout import (
 from ge_core.task_tree import TaskPath
 
 
-def validate_task_compose(root: TaskPath) -> None:
+def validate_task_compose(
+    root: TaskPath, *, allow_privileged_verifier: bool = False
+) -> None:
     """Apply Harbor's Compose safety policy to root and declared-step files."""
     task_toml = root / "task.toml"
     egress = egress_controlled_phases(root)
@@ -53,6 +56,9 @@ def validate_task_compose(root: TaskPath) -> None:
                 egress_controlled=sidecar,
                 dedicated_verifier=phase in verifiers,
                 privileged_environment=privileged,
+                allow_privileged_verifier=allow_privileged_verifier,
             )
+        except VerifierApprovalRequired as exc:
+            raise VerifierApprovalRequired(f"{compose}: {exc}") from exc
         except ValueError as exc:
             raise ValueError(f"{compose}: {exc}") from exc

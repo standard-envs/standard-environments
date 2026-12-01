@@ -43,7 +43,10 @@ import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from stat import S_IMODE
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -74,6 +77,8 @@ from ge_api.services.gate import (
     materialise_bundle,
 )
 from ge_api.testing import SuiteSession, write_bundle
+from ge_core.adapters.local_runner import LOCAL_TASK_INPUTS_SUBDIR, LocalHarborRunner
+from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import task_reference
 from ge_core.config import Settings
 from ge_core.models.market import CredentialSource
@@ -84,7 +89,7 @@ from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_worker import store
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
-from ge_worker.testing import claim, drive, launch_next
+from ge_worker.testing import claim, drive
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 
@@ -1554,68 +1559,82 @@ async def test_recording_a_non_gate_job_is_a_no_op(
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("row", ["cas_reference", "legacy_path"])
-async def test_the_bundle_is_materialised_before_harbor_is_launched(
-    session, gated_task, bundle_storage, worker_settings, tmp_path, row
+@pytest.mark.parametrize("row", ["cas_reference", "legacy_path", "updated_version"])
+async def test_a_gate_launch_uses_its_pinned_bundle_then_discards_it(
+    tmp_path, monkeypatch, row
 ) -> None:
-    """`harbor run` needs a directory and the store holds blobs: a layered
-    manifest (006) and an uploaded tarball both materialise."""
-    runner = ladder()
-    service = make_service(session, runner, worker_settings, storage=bundle_storage)
-    job = await enqueue_gate_run(
-        session,
-        gated_task,
-        meter=service._services.meter,
-        submitted_by="dev-contributor",
-        estimated_usd=0.25,
+    """A gate opens its pinned archive for Harbor and discards it after exit."""
+    settings = Settings(data_dir=tmp_path / "data", _env_file=None)
+    storage = LocalFileStorage(tmp_path / "storage")
+    source = write_bundle(tmp_path / "bundle")
+    script = source / "tests" / "test.sh"
+    pinned_mode = S_IMODE(script.stat().st_mode)
+    pinned = await storage.put_dir_layered(source)
+    shared = bundle_path(settings.bundle_root, pinned.digest)
+    task = Task(task_id=uuid4(), archive_digest=pinned.digest)
+    reference = str(shared) if row == "legacy_path" else task_reference(pinned.digest)
+
+    if row == "updated_version":
+        # A fork update can repoint the task to another manifest while the gate waits.
+        script.chmod(0o644 if pinned_mode & 0o111 else 0o755)
+        moved = await storage.put_dir_layered(source)
+        assert moved.digest != pinned.digest
+        task.archive_digest = moved.digest
+
+    job = JobSubmission(
+        job_id=uuid4(),
+        kind=GATE_KIND,
+        environment="docker",
+        attempts=1,
+        status=RunStatus.RUNNING,
+        harbor_job_config={"tasks": [{"path": reference}], "agents": [{"name": "nop"}]},
     )
-    # SN-U9: the row names the task by content; only the local lane needs a path.
-    assert job.harbor_job_config["tasks"] == [
-        {"path": task_reference(gated_task.archive_digest)}
-    ]
-    root = bundle_path(
-        service._services.settings.bundle_root, gated_task.archive_digest
+    rows = {
+        (ValidityGateRun, job.job_id): ValidityGateRun(
+            job_id=job.job_id, task_id=task.task_id
+        ),
+        (Task, task.task_id): task,
+    }
+    session = AsyncMock()
+    session.scalar.return_value = job
+    session.get.side_effect = lambda model, key: rows.get((model, key))
+    runner = LocalHarborRunner(settings.runner_work_dir)
+    fake = FakeRunner()
+    monkeypatch.setattr(runner, "submit", AsyncMock(side_effect=fake.submit))
+    service = object.__new__(JobService)
+    service._services = SimpleNamespace(settings=settings, storage=storage)
+    for method in (
+        "_stopped_before_launch",
+        "_owner_suspended",
+        "_prepare_pledge_quote",
+        "_bound_bundle_cache",
+        "_gateway_runtime",
+        "_judge_gateway_runtime",
+        "_require_launch_owner",
+    ):
+        monkeypatch.setattr(service, method, AsyncMock(return_value=None))
+    monkeypatch.setattr(service, "_runner_for", lambda *args, **kwargs: runner)
+    monkeypatch.setattr(
+        service, "_prepared_launch_runner", AsyncMock(return_value=runner)
     )
-    if row == "legacy_path":  # as `gate_job_config` wrote rows before SN-U9
-        job.harbor_job_config = {
-            **job.harbor_job_config,
-            "tasks": [{"path": str(root)}],
-        }
-        await session.commit()
-    await launch_next(service, session)
+    monkeypatch.setattr(store, "record_handle", AsyncMock())
 
-    assert (root / "task.toml").is_file()
-    assert runner.submissions[0].harbor_job_config["tasks"] == [{"path": str(root)}]
+    await service.claim_and_launch(session, claimed_job=job, run_id="owner")
 
-
-async def test_a_queued_gate_materialises_the_bundle_it_pinned_after_an_update(
-    session, gated_task, bundle_storage, worker_settings, tmp_path
-) -> None:
-    """A fork Update may store the task's modes onto another manifest while its gate
-    waits; a cold worker's claim still materialises the manifest the job names."""
-    runner = ladder()
-    service = make_service(session, runner, worker_settings, storage=bundle_storage)
-    await enqueue_gate_run(
-        session,
-        gated_task,
-        meter=service._services.meter,
-        submitted_by="dev-contributor",
-        estimated_usd=0.25,
+    runner.submit.assert_awaited_once()
+    [entry] = fake.submissions[0].harbor_job_config["tasks"]
+    launched = Path(entry["path"])
+    assert launched.is_relative_to(
+        settings.runner_work_dir / LOCAL_TASK_INPUTS_SUBDIR / str(job.job_id)
     )
-    pinned = gated_task.archive_digest
-    assert pinned is not None
-    # The Update's re-point: the same files, stored again with a script's mode flipped.
-    script = tmp_path / "bundle" / "tests" / "test.sh"
-    script.chmod(0o644 if script.stat().st_mode & 0o111 else 0o755)
-    moved = await bundle_storage.put_dir_layered(tmp_path / "bundle")
-    gated_task.archive_digest = moved.digest
-    await session.commit()
-    assert moved.digest != pinned
-    await launch_next(service, session)
+    assert launched.name == shared.name
+    assert (launched / "task.toml").read_bytes() == (source / "task.toml").read_bytes()
+    assert S_IMODE((launched / "tests" / "test.sh").stat().st_mode) == pinned_mode
+    assert job.harbor_job_config["tasks"] == [{"path": reference}]
 
-    root = bundle_path(service._services.settings.bundle_root, pinned)
-    assert (root / "task.toml").is_file()
-    assert runner.submissions[0].harbor_job_config["tasks"] == [{"path": str(root)}]
+    assert (await service._discard_run_secrets(job)).complete
+    assert not launched.parent.exists()
+    assert not shared.exists()
 
 
 async def test_a_layered_bundle_materialises_too(bundle_storage, tmp_path) -> None:

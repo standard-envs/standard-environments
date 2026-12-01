@@ -176,6 +176,7 @@ from ge_api.services.jobs import (
     shipped_regrade_root,
     stored_estimate_rose,
 )
+from ge_api.services.owner_trust import privileged_verifier_approved
 from ge_api.services.pass_timing import pass_count, pass_lap
 from ge_api.services.platform_catalogs import (
     refresh_platform_catalogs,
@@ -201,9 +202,11 @@ from ge_api.services.run_outputs import (
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.sandbox import (
+    TaskComposeRunRefused,
     demote_stale_images,
     local_image_references,
     registry_image_map,
+    require_task_compose,
 )
 from ge_api.services.score_projection import queue_parked_batch_trial
 from ge_api.services.se_key_access import wake_for_waiting_syncs
@@ -241,7 +244,11 @@ from ge_core.adapters.litellm_proxy import (
     LiteLlmProxyError,
     validated_runtime_base_url,
 )
-from ge_core.adapters.local_runner import EvidenceCleanupIncomplete, LocalHarborRunner
+from ge_core.adapters.local_runner import (
+    LOCAL_TASK_INPUTS_SUBDIR,
+    EvidenceCleanupIncomplete,
+    LocalHarborRunner,
+)
 from ge_core.adapters.model_catalogs import (
     ModelCatalogService,
     build_model_catalog_service,
@@ -250,7 +257,9 @@ from ge_core.bundle import (
     SKILL_OVERLAY_CONFIG_KEY,
     admission_view,
     evict_bundles,
+    managed_task_reference_digest,
     read_bundle_files,
+    resolve_task_path,
     resolve_task_references,
     skill_reference_digests,
     task_reference_digest,
@@ -2275,6 +2284,23 @@ class JobService:
         claimed_job: JobSubmission,
         run_id: str,
     ) -> JobSubmission:
+        """Discard private task inputs when launch stops and no runtime needs them."""
+        async with contextlib.AsyncExitStack() as unstarted_inputs:
+            return await self._claim_and_launch(
+                session,
+                claimed_job=claimed_job,
+                run_id=run_id,
+                unstarted_inputs=unstarted_inputs,
+            )
+
+    async def _claim_and_launch(
+        self,
+        session: AsyncSession,
+        *,
+        claimed_job: JobSubmission,
+        run_id: str,
+        unstarted_inputs: contextlib.AsyncExitStack,
+    ) -> JobSubmission:
         """Compose image builds, or persist a runner handle before post-launch work."""
         # The capacity reservation is committed before slow materialisation.
         # Re-read immediately before launch work so cancellation committed in
@@ -2392,6 +2418,7 @@ class JobService:
         # bytes are pulled out of the store. Done here rather than at enqueue
         # because the process that runs Harbor is the one that has to have
         # Harbor's inputs on a filesystem it can see (D12).
+        task_bundle_root = None
         try:
             if job.attempts == 1:
                 # Mark the run before preparation can fail and retry.
@@ -2399,6 +2426,7 @@ class JobService:
                     session, job, JobSpec(job_id=job.job_id, harbor_job_config={})
                 )
                 await session.commit()
+            task_bundle_root = self._fresh_launch_task_root(job, unstarted_inputs)
             if job.kind == GATE_KIND:
                 # The gate has a `validity_gate_runs` row naming the task, and
                 # checking it here is what stops a gate result being written
@@ -2408,6 +2436,7 @@ class JobService:
                     job,
                     storage=self._services.storage,
                     bundle_root=self._services.settings.bundle_root,
+                    task_bundle_root=task_bundle_root,
                 )
             elif job.kind == TRIAL_ANALYZE_KIND:
 
@@ -2423,23 +2452,38 @@ class JobService:
                     session,
                     job,
                     bundle_root=self._services.settings.bundle_root,
+                    task_bundle_root=task_bundle_root,
                     storage=self._services.storage,
                     lane_output_storage=self._lane_output_storage,
                     before_recovery=commit_analysis_claim,
                 )
-            else:
-                if job.environment not in REMOTE_PHASE_LANES:
-                    await prepare_task_job(
-                        job,
-                        storage=self._services.storage,
-                        bundle_root=self._services.settings.bundle_root,
-                    )
+            elif job.environment not in REMOTE_PHASE_LANES:
+                await prepare_task_job(
+                    job,
+                    storage=self._services.storage,
+                    bundle_root=self._services.settings.bundle_root,
+                    task_bundle_root=task_bundle_root,
+                )
+            await self._require_job_compose(
+                session, job, task_bundle_root=task_bundle_root
+            )
+            if job.kind not in (GATE_KIND, TRIAL_ANALYZE_KIND):
                 await prepare_grading_retry(
                     session,
                     job,
                     bundle_root=self._services.settings.bundle_root,
                     storage=self._services.storage,
                 )
+        except TaskComposeRunRefused as exc:
+            await store.fail_unstarted_launch(
+                session,
+                job,
+                error=str(exc),
+                failure_reason=exc.failure_reason,
+                failure_retryable=False,
+                failure_stage=retry_failure_stage(job),
+            )
+            return job
         except Exception as exc:  # noqa: BLE001 -- unmaterialisable is a nack
             await self._nack_unavailable_bundle(session, job, exc)
             return job
@@ -2677,7 +2721,9 @@ class JobService:
                 job.harbor_job_config
                 if job.environment in REMOTE_PHASE_LANES
                 else resolve_task_references(
-                    job.harbor_job_config, self._services.settings.bundle_root
+                    job.harbor_job_config,
+                    self._services.settings.bundle_root,
+                    task_bundle_root=task_bundle_root,
                 )
             ),
             environment=job.environment,
@@ -2743,7 +2789,19 @@ class JobService:
                 return job
             # Batch can still park an unstarted trial on its next status look.
             # Local Docker has no reservation and continues once submit begins.
-            handle = await self._with_observer(job, runner, runner.submit, spec)
+            # Entering submit gives the runner the inputs. Cancellation may
+            # leave its setup thread running, so only restore cleanup after a
+            # failed return and affirmative proof that the runtime is inactive.
+            submitted_inputs = unstarted_inputs.pop_all()
+            try:
+                handle = await self._with_observer(job, runner, runner.submit, spec)
+            except Exception:
+                if (
+                    task_bundle_root is not None
+                    and await self._runtime_state(job) is RuntimeState.INACTIVE
+                ):
+                    unstarted_inputs.push_async_callback(submitted_inputs.aclose)
+                raise
         except store.StaleRun:
             raise
         except RunnerPreparationPending as exc:
@@ -2787,6 +2845,7 @@ class JobService:
                 error=str(exc),
                 failure_reason="environment_configuration",
                 failure_retryable=False,
+                unstarted_inputs=unstarted_inputs,
             )
             return job
         except LocalImageUnavailable as exc:
@@ -2839,7 +2898,12 @@ class JobService:
         except Exception as exc:  # noqa: BLE001 -- a launch failure is a nack
             job.terminalization_attempts = 0
             logger.exception("failed to launch job %s", job.job_id)
-            await self._nack(session, job, error=f"{type(exc).__name__}: {exc}")
+            await self._nack(
+                session,
+                job,
+                error=f"{type(exc).__name__}: {exc}",
+                unstarted_inputs=unstarted_inputs,
+            )
             return job
 
         job.terminalization_attempts = 0
@@ -4129,6 +4193,7 @@ class JobService:
         error: str,
         failure_reason: str = "runner_transport",
         failure_retryable: bool = True,
+        unstarted_inputs: contextlib.AsyncExitStack | None = None,
     ) -> None:
         """Return work to the queue, destroying its material if this is the end.
 
@@ -4140,8 +4205,11 @@ class JobService:
         whose lease was already released.
 
         `store.claim` already charged the current launch attempt. Cleanup owns
-        only a failure whose current attempt reached the launch bound.
+        only a failure whose current attempt reached the launch bound. An
+        armed input stack owns this attempt only and closes before requeue.
         """
+        if unstarted_inputs is not None:
+            await unstarted_inputs.aclose()
         failure_stage = retry_failure_stage(job)
         if failure_stage == "grader" and failure_reason == "runner_transport":
             failure_reason = "grader_transport"
@@ -5643,6 +5711,94 @@ class JobService:
             failure_retryable=failure_stage == "agent",
         )
 
+    async def _approve_job_verifier(
+        self, session: AsyncSession, job: JobSubmission, archive_digest: str | None
+    ) -> bool:
+        """Resolve a retained job's exact subject before granting verifier authority."""
+        if archive_digest is None:
+            return False
+        if job.kind == GATE_KIND:
+            # Web drafts need a passing gate to reach review. A privileged gate
+            # run requires an approved committed version.
+            run = await session.get(ValidityGateRun, job.job_id)
+            task_id = run.task_id if run and run.draft_revision_id is None else None
+        else:
+            task_id = job.task_id
+            draft_run = (
+                await session.get(DraftRevisionRun, job.job_id) if task_id else None
+            )
+            if draft_run is not None:
+                return False
+        return await privileged_verifier_approved(session, task_id, archive_digest)
+
+    async def _require_job_compose(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        *,
+        task_bundle_root: Path | None = None,
+    ) -> None:
+        """Check the actual inputs before every local launch or new Batch phase."""
+        for entry in job.harbor_job_config.get("tasks") or []:
+            path = entry.get("path") if isinstance(entry, dict) else None
+            if not isinstance(path, str) or not path:
+                continue
+            archive_digest = task_reference_digest(path)
+            approve_verifier = functools.partial(
+                self._approve_job_verifier, session, job, archive_digest
+            )
+            if job.environment in REMOTE_PHASE_LANES:
+                if archive_digest is not None:
+                    async with admission_view(
+                        self._services.storage, archive_digest
+                    ) as root:
+                        await require_task_compose(
+                            root, job.environment, approve_verifier=approve_verifier
+                        )
+            else:
+                await require_task_compose(
+                    resolve_task_path(
+                        path,
+                        self._services.settings.bundle_root,
+                        task_bundle_root=task_bundle_root,
+                    ),
+                    job.environment,
+                    approve_verifier=approve_verifier,
+                )
+
+    def _fresh_launch_task_root(
+        self, job: JobSubmission, unstarted_inputs: contextlib.AsyncExitStack
+    ) -> Path | None:
+        """Isolate managed archives from the shared cache and every other attempt."""
+        import tempfile
+
+        if job.environment in REMOTE_PHASE_LANES:
+            return None
+        settings = self._services.settings
+        if job.kind != TRIAL_ANALYZE_KIND and not any(
+            isinstance(entry, dict)
+            and isinstance(path := entry.get("path"), str)
+            and managed_task_reference_digest(path, settings.bundle_root)
+            for entry in job.harbor_job_config.get("tasks") or []
+        ):
+            return None
+        parent = (
+            settings.runner_work_dir.resolve()
+            / LOCAL_TASK_INPUTS_SUBDIR
+            / str(job.job_id)
+        )
+        parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        root = Path(tempfile.mkdtemp(dir=parent))
+
+        def discard() -> None:
+            """Remove this attempt's directory after an unstarted launch."""
+            shutil.rmtree(root, ignore_errors=True)
+            with contextlib.suppress(OSError):
+                parent.rmdir()
+
+        unstarted_inputs.push_async_callback(asyncio.to_thread, discard)
+        return root
+
     async def _task_secret_names(self, job: JobSubmission) -> set[str]:
         """The registry variables this job's tasks require, read from each task's
         stored task.toml; a read error propagates."""
@@ -6089,6 +6245,7 @@ class JobService:
                 async def prepare_next_phase() -> None:
                     """A phase boundary gates capacity; live VMs are always observed."""
                     try:
+                        await self._require_job_compose(session, job)
                         delay = await self._prepare_runner_image(session, job)
                     except ValueError as exc:
                         raise RunnerPreparationFailed(str(exc)) from exc
@@ -6112,8 +6269,13 @@ class JobService:
                         )
                 except RunnerPreparationPending:
                     return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING)
-                except RunnerPreparationFailed as exc:
+                except (RunnerPreparationFailed, TaskComposeRunRefused) as exc:
                     owner = job.workflow_run_id
+                    if not job.runner_image_error and isinstance(
+                        exc, TaskComposeRunRefused
+                    ):
+                        # The next poll may observe shutdown without entering the guard.
+                        job.failure_reason = exc.failure_reason
                     job.runner_image_error = job.runner_image_error or str(exc)
                     job.last_error = str(exc)
                     await session.flush()
@@ -6161,7 +6323,11 @@ class JobService:
                 update={
                     "status": RunStatus.FAILED,
                     "error": job.runner_image_error,
-                    "failure_reason": "runner_image_preparation_failed",
+                    "failure_reason": (
+                        job.failure_reason
+                        if job.failure_reason == TaskComposeRunRefused.failure_reason
+                        else "runner_image_preparation_failed"
+                    ),
                     "failure_retryable": False,
                 }
             )

@@ -2443,6 +2443,9 @@ The exported [owned-version append route](../datasets/custom-benchmarks.md#owned
 ## Runner preparation (2026-10-01)
 
 Jobs awaiting toolchain preparation report `preparing_runner` before capacity admission. It has the same neutral UI tone as `publishing` and `checking_images`. An exhausted preparation fails an unlaunched job with `runner_image_preparation_failed` and `failure_retryable=false`; it is not a scored trial. A running job must confirm provider shutdown before the worker records a permanent preparation failure.
+When Compose admission refuses a new Batch phase, the worker waits for cancellation
+to be confirmed, then records `environment_configuration` with `failure_retryable=false`,
+the same classification a Compose refusal gets at claim.
 
 ## Continuation runs (2026-10-02)
 
@@ -2515,7 +2518,11 @@ Cancelled Harbor analyses retain their terminal error and timestamp in analysis 
 
 Harbor analysis admission uses the configured token/rate estimate and stores it on each new job before gateway execution. Default clicks reuse active jobs without another spend check; an explicit credential change conflicts with an active route. Readiness requires an available gateway and offers caller-owned provider API keys to repair a revoked BYOK credential on every lane.
 
-Analysis report downloads commit lazy Markdown retention and release the database session before streaming bytes. Wrapper retries reuse the saved CAS task reference without reading source artifacts; local retries rematerialize the bundle while remote retries keep the CAS reference.
+Analysis report downloads commit lazy Markdown retention and release the database
+session before streaming bytes. Wrapper retries reuse the saved CAS task reference
+without reading the source artifacts. Docker and GKE materialize the saved bundle in a
+private directory for each launch attempt. The worker checks that same directory and
+passes it to Harbor. GCP Batch retries keep the CAS reference.
 
 Analysis readiness resolves the same caller-specific previous target as launch, including its harness, model, route, and credential provenance. Readiness on the owner's keys applies the caller's `may_spend_owner_keys` authorization (a route is the caller's own key exactly when `route.is_byok`, that is when it names a credential); BYOK and self-hosted routes keep their existing funding rules on every lane.
 

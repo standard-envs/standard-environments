@@ -231,6 +231,9 @@ where it comes from; `test_docs_seed_content.py` checks this for every guide (a 
 commands are `uv run se` from the checkout, or `se` once its `.venv` is activated (issue #1658).
 The Admin settings guide's Dataset imports section says when a registered import reuses an earlier release, which imports are validated in full, the checks made before publication and the codes a refusal carries.
 
+The Task format guide's Separate verifier approval section explains when Docker and
+GCP Batch require approval and how to run a draft without privileged verifier settings.
+
 The API keys guide's Call models section (`settings-api-keys-call-models`) gives the gateway
 address, header, model and level, one `curl` per protocol and each refusal. Its examples name
 `https://gateway.standardenvs.com`, and one note before the first example says an installation with

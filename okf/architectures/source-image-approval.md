@@ -67,10 +67,11 @@ publication or sharing. A contributed private, shared or collaborative version i
 way, with no receipt, once it passes the server schema check: admission binds the exact digest,
 the source approval and the isolated builder carry the safety, and it stops while the version holds
 any wider visibility. Anyone the version is visible to may run it through the isolated builder. A
-trust receipt (`POST /tasks/{task_id}/trust`, `se push --trust`) only records the author's local
-gate scores (nop 0.0, oracle 1.0) and admits nothing more; when the task store cannot be reached
-as it reads the version's view, the route answers 503 "Can't reach task storage right now; retry in
-a moment." and records nothing. An admin benchmark import both publishes and accepts: `benchmark_reference`
+trust receipt (`POST /tasks/{task_id}/trust`, `se push --trust`) records the author's local
+gate scores (nop 0.0, oracle 1.0). Docker and GCP Batch use that receipt to authorize the
+exact version's privileged separate verifier. If the task store is unreachable while
+the route reads the version, it returns 503 "Can't reach task storage right now; retry in
+a moment." before saving the receipt. An admin benchmark import both publishes and accepts: `benchmark_reference`
 imports land accepted with no per-task review (principal decision, 2026-09-28).
 Owner trust refuses either generated-origin mark. Generated versions use their own receipt checks.
 An environment-image catalog row cannot approve or replace a dependency.
