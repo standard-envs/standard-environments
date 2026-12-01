@@ -12,7 +12,8 @@ const replica = vi.hoisted(() => ({ sources: undefined as ZeroRepoSource[] | und
 vi.mock("@/lib/zero-reads", () => ({ useZeroRepoSources: /** The rows this test holds. */ () => replica.sources }));
 
 import { IdentityProvider } from "@/lib/identity";
-import { addPendingWrite, clearPendingWrites, usePendingWrites } from "@/lib/pending-writes";
+import { act } from "@testing-library/react";
+import { addPendingWrite, clearPendingWrites, PENDING_WRITE_MS, usePendingWrites, useWriteExpired } from "@/lib/pending-writes";
 
 import { markRepoWrite, repoSourceMatches, repoSourcesWriteKey, useRepoSources } from "./repo-imports";
 
@@ -41,6 +42,16 @@ function wrapper({ children }: { children: ReactNode }) {
     </QueryClientProvider>
   );
 }
+
+it("ends an expired add when the source's fields changed", /** A same-id row is the add's committed source. */ () => {
+  vi.useFakeTimers();
+  markRepoWrite("alice", PAGE_SOURCE, "add");
+  act(/** End its one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
+  const changed = [{ ...SOURCE, fullName: "acme/renamed" }];
+  const { result } = renderHook(/** Render the expiry flag for the changed row. */ () => useWriteExpired(repoSourcesWriteKey("alice"), changed));
+  expect(result.current).toBe(false);
+  vi.useRealTimers();
+});
 
 beforeEach(/** Start each test with no replica rows or pending writes. */ () => {
   replica.sources = undefined;

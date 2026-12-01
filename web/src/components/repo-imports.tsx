@@ -70,6 +70,10 @@ export function markRepoWrite(
       if (present) { seen.value = true; return false; }
       return afterAdd ? seen.value : true;
     },
+    supersedes: /** An add whose source id arrived with changed fields; a remove has its own matcher. */ kind === "add"
+      ? (_previous, replica) => Array.isArray(replica) && replica.some(/** The same source, at any fields. */ (row) => !!row && typeof row === "object"
+        && (row as { sourceId?: string }).sourceId === source.source_id)
+      : undefined,
   });
 }
 

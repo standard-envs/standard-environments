@@ -21,7 +21,7 @@ vi.mock("@/lib/zero-reads", async (importOriginal) => ({
   useZeroKeyPrefix: /** The prefix the token mint answered with. */ () => replica.prefix,
 }));
 
-import { apiKeysWriteKey, recordSupersedes, recordWriteKey, useApiKeys, useCreateApiKey, useRecordGatewayCalls, useRevokeApiKey, useSaveRecordGatewayCalls } from "./api-keys-hooks";
+import { apiKeyKeys, apiKeysWriteKey, recordSupersedes, recordWriteKey, useApiKeys, useCreateApiKey, useRecordGatewayCalls, useRevokeApiKey, useSaveRecordGatewayCalls } from "./api-keys-hooks";
 import { profileKeys, profileSupersedes, profileWriteKey, useProfile, useWriteProfile } from "./profile-hooks";
 
 /** The query client each test can write a save answer into. */
@@ -154,6 +154,24 @@ it("asks REST again when a profile save outlives its one shot", /** A cached sav
     matches: /** Never matches in this test. */ () => false,
   }));
   await waitFor(() => expect(result.current.data?.firstName).toBe("Saved"));
+  act(/** End its one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+  vi.useRealTimers();
+});
+
+it("asks REST again when a call-record save outlives its one shot", /** A cached switch answer is not a current read. */ async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  replica.profile = PROFILE;
+  client.setDefaultOptions({ queries: { retry: false, staleTime: Infinity } });
+  client.setQueryData(apiKeyKeys.recordCalls("alice"), true);
+  const fetchMock = vi.fn(async () => Response.json({ record: false }));
+  vi.stubGlobal("fetch", fetchMock);
+  const { result } = renderHook(/** Render the call-record switch. */ () => useRecordGatewayCalls("alice"), { wrapper });
+  act(/** Start a save the replica never shows. */ () => addPendingWrite(recordWriteKey("alice"), {
+    apply: /** Keep the saved switch. */ () => true,
+    matches: /** Never matches in this test. */ () => false,
+  }));
+  await waitFor(() => expect(result.current.data).toBe(true));
   act(/** End its one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
   await waitFor(() => expect(fetchMock).toHaveBeenCalled());
   vi.useRealTimers();

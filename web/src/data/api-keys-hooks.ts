@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
@@ -129,6 +131,10 @@ export function useRecordGatewayCalls(userId: string) {
     queryFn: /** REST answers when the profile row is absent. */ ({ signal }) => fetchRecordGatewayCalls(signal),
     enabled: !!userId && (held === undefined || expired) && zero !== ZERO_PENDING,
   });
+  const refetchRecord = rest.refetch;
+  useEffect(/** Ask REST once when a save outlives its one shot, even over a cached save answer. */ () => {
+    if (expired) void refetchRecord();
+  }, [expired, refetchRecord]);
   const fromZero = held !== undefined;
   const writes = usePendingWrites<boolean | undefined>(recordWriteKey(userId), row);
   const data = expired ? applyPending(rest.data ?? held, writes) : applyPending(held ?? rest.data, writes);

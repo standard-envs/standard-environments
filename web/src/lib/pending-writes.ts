@@ -174,7 +174,11 @@ export function useWriteExpired(key: string, replica: unknown): boolean {
   useEffect(/** Drop each expired write the replica now confirms or a later replica answer supersedes. */ () => {
     const left = list.filter(/** An expired write still waiting for its commit. */ (write) => {
       if (write.matches(replica)) { confirmWrite(key, write); return false; }
-      if (!expiryBaseline.has(write)) { if (replica !== undefined) expiryBaseline.set(write, replica); return true; }
+      if (!expiryBaseline.has(write)) {
+        if (replica === undefined) return true;
+        expiryBaseline.set(write, replica);
+        return !write.supersedes?.(undefined, replica);
+      }
       return !write.supersedes?.(expiryBaseline.get(write), replica);
     });
     if (left.length !== list.length) { setExpired(key, left); emit(); }

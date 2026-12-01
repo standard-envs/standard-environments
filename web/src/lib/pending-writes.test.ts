@@ -104,7 +104,7 @@ it("does not supersede on a replica change before the one shot ends", /** Baseli
     apply: /** Keep the saved profile. */ () => ({ firstName: "Saved" }),
     matches: /** The replica shows the saved profile. */ (replica) => !!replica && typeof replica === "object"
       && (replica as { firstName?: string }).firstName === "Saved",
-    supersedes: /** Any post-expiry change is newer. */ (previous, replica) => previous !== replica,
+    supersedes: /** A defined previous row that changed is newer. */ (previous, replica) => previous !== undefined && previous !== replica,
   });
   const { result, rerender } = renderHook(/** Render the expiry flag for a replica snapshot. */ ({ replica }) => useWriteExpired("profile", replica), {
     initialProps: { replica: { firstName: "Stale" } },
@@ -135,7 +135,7 @@ it("waits for a defined replica before taking the expiry baseline", /** An absen
     apply: /** Keep the saved profile. */ () => ({ firstName: "Saved" }),
     matches: /** The replica shows the saved profile. */ (replica) => !!replica && typeof replica === "object"
       && (replica as { firstName?: string }).firstName === "Saved",
-    supersedes: /** Any post-expiry change is newer. */ (previous, replica) => previous !== replica,
+    supersedes: /** A defined previous row that changed is newer. */ (previous, replica) => previous !== undefined && previous !== replica,
   });
   const { result, rerender } = renderHook(/** Render the expiry flag for a replica snapshot. */ ({ replica }) => useWriteExpired("profile", replica), {
     initialProps: { replica: undefined as { firstName: string } | undefined },
@@ -154,7 +154,7 @@ it("ends an expired write when the replica changes to a newer answer", /** A sup
     apply: /** Keep the saved profile. */ () => ({ firstName: "Saved" }),
     matches: /** The replica shows the saved profile. */ (replica) => !!replica && typeof replica === "object"
       && (replica as { firstName?: string }).firstName === "Saved",
-    supersedes: /** Any changed replica row is newer than the expired answer. */ (previous, replica) => previous !== replica,
+    supersedes: /** A defined previous row that changed is newer than the expired answer. */ (previous, replica) => previous !== undefined && previous !== replica,
   });
   const { result, rerender } = renderHook(/** Render the expiry flag for a replica snapshot. */ ({ replica }) => useWriteExpired("profile", replica), {
     initialProps: { replica: { firstName: "Stale" } },
