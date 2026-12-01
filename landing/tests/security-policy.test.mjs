@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { before, test } from "node:test";
-import { buildSite, readBuilt } from "./build-fixture.mjs";
+import { buildSite, readAssets, readBuilt } from "./build-fixture.mjs";
 
 let site;
 before(/** Builds the public site once for the policy checks. */ () => {
@@ -30,8 +30,10 @@ test("the security policy is built at /security-policy/ with its sections and re
   }
   assert.ok(hasReportLink, "policy body has no reporting email link");
   assert.ok(hasContactLink, "policy body has no general contact link");
-  assert.match(policyStyles, /\.prose\[data-astro-cid-[\w-]+\]\s+a\[data-astro-cid-[\w-]+\]\.button\{[^}]*color:var\(--button-fg\)[^}]*text-decoration:none\}/);
-  assert.match(policyStyles, /\.prose\[data-astro-cid-[\w-]+\]\s+a\[data-astro-cid-[\w-]+\]\.button:hover,[^{}]*:focus-visible\{[^}]*background:var\(--button-hover\)[^}]*color:var\(--button-fg\)[^}]*text-decoration:none\}/);
+  assert.match(html, /<link\b[^>]*rel="stylesheet"/, "policy page does not load the shared stylesheet");
+  const sharedStyles = readAssets(site.out, ".css");
+  assert.match(sharedStyles, /\.prose a\.button\{[^}]*color:var\(--button-fg\)[^}]*text-decoration:none\}/);
+  assert.match(sharedStyles, /\.prose a\.button:hover,[^{}]*:focus-visible\{[^}]*background:var\(--button-hover\)[^}]*color:var\(--button-fg\)[^}]*text-decoration:none\}/);
   assert.doesNotMatch(policyStyles, /\.footer\[data-astro-cid-[\w-]+\]\s+a\[data-astro-cid-[\w-]+\]\.button\{[^}]*text-decoration:none\}/);
   const footer = html.match(/<footer\b[^>]*>[\s\S]*?<\/footer>/)?.[0] ?? "";
   assert.ok(footer, "security policy footer was not built");
