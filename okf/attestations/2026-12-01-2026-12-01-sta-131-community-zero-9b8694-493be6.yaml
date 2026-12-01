@@ -1,0 +1,14 @@
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-131"
+  at: "2026-12-01T23:06:11.855759Z"
+  kind: reread
+  status: pass
+  method: "Read the Community and authorization passages against the updated hooks, connection handling and query configuration; did not reread the rest of either note."
+  details: "Document disconnect fallback, complete resync and event-driven authorization with the 300-second fallback."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-131"
+  at: "2026-12-01T23:06:11.855759Z"
+  kind: reread
+  status: pass
+  method: "Read the Community and authorization passages against the updated hooks, connection handling and query configuration; did not reread the rest of either note."
+  details: "Document disconnect fallback, complete resync and event-driven authorization with the 300-second fallback."

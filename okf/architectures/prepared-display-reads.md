@@ -181,15 +181,9 @@ reauthorizes after 30 seconds with a new client, and stale callbacks from the re
 client cannot invalidate that replacement.
 A Zero schema or protocol skew (`SchemaVersionNotSupported`, `VersionNotSupported`, `NewClientGroup`) drops the replica for REST and retries after 30 seconds, then 60, doubling on each further skew (failure-only backoff, since a tab older than the server never connects until reloaded), back to 30 once a client runs a whole 4-minute refresh unskewed, and never past the longest delay a timer takes (about 24.8 days), which would fire at once; the page is never reloaded, which Zero's default `onUpdateNeeded` would do.
 
-Named Zero queries request at most 100 selected resource IDs. The API re-resolves the
-current account and applies the existing task, trial, job and run-group read policies.
-This includes benchmark grants, retry lineage, private drafts, generated tasks and
-owner-only evidence. The API answers which of the asked ids the viewer may read and
-stores nothing: no grant, no epoch, no lock a writer waits on. Every replicated query
-is filtered to the answered list, and Zero asks again at its retransform interval
-(5 s), so a revocation lands within that interval plus replication lag.
+The Zero query service scopes each query by the viewer's stored permission keys. A permission-generation event refreshes the token and causes Zero to re-run queries; a tab that misses the event retains its rows until the 300-second token check or expiry (`zero-display-sync.md`).
 
-The Community page uses `useZeroCommunityBenchmarks` for the live published list; its complete empty list is an answer (`zero-display-sync.md`).
+The Community page uses `useZeroCommunityBenchmarks` for the live published list; its complete empty list is an answer (`zero-display-sync.md`). When its replica disconnects, it reads REST and follows Community events until the new replica snapshot is complete.
 
 Zero replicates a column allowlist for metadata and prepared displays. Since 2026-10-28
 `web/src/lib/zero-reads.tsx` also exposes `useZeroBoardParts`, one Analyze board's parts,

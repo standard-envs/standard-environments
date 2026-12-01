@@ -6,14 +6,14 @@ import { expect, it, vi } from "vitest";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import * as api from "./custom-benchmarks-client";
 import { customBenchmark, zeroCustomBenchmark } from "./custom-benchmarks.test-support";
-import { useCommunityBenchmarks } from "./custom-benchmarks-hooks";
+import { customBenchmarkKeys, useCommunityBenchmarks } from "./custom-benchmarks-hooks";
 
-const replica = vi.hoisted(() => ({ rows: undefined as unknown }));
-vi.mock("@/lib/zero-reads", async (importOriginal) => ({
+const replica = vi.hoisted(/** Keep the replica and name data stable between renders. */ () => ({ rows: undefined as unknown, names: new Map() }));
+vi.mock("@/lib/zero-reads", /** Replace only the Community read. */ async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/zero-reads")>(),
-  useZeroCommunityBenchmarks: () => replica.rows,
+  useZeroCommunityBenchmarks: /** Supply the replica answer. */ () => replica.rows,
 }));
-vi.mock("./person-names-hooks", () => ({ usePersonNames: () => ({ data: new Map(), isSuccess: true }) }));
+vi.mock("./person-names-hooks", /** Supply a stable names map. */ () => ({ usePersonNames: /** Return the names answer. */ () => ({ data: replica.names, isSuccess: true }) }));
 
 it("filters a shared replicated community list without a REST read", /** Verify facets and live removal. */ () => {
   replica.rows = [
@@ -49,17 +49,53 @@ it("waits for a pending replica without using cached REST results", /** A pendin
 });
 
 it("uses PostgreSQL search results while facets remain local", /** Search ids are intersected with current replica rows. */ async () => {
-  replica.rows = [zeroCustomBenchmark({ name: "İstanbul", visibility: "public", publishedAt: 10, domainKeys: ["finance"] })];
-  const fetch = vi.spyOn(api, "fetchCommunityBenchmarks").mockResolvedValue([customBenchmark({ name: "İstanbul" })]);
+  replica.rows = [zeroCustomBenchmark({ name: "İstanbul", visibility: "public", publishedAt: 10, domainKeys: ["finance"] }),
+    zeroCustomBenchmark({ benchmarkId: "22222222-2222-4222-8222-222222222222", name: "Replica only", visibility: "public", publishedAt: 9, domainKeys: ["finance"] })];
+  const fetch = vi.spyOn(api, "fetchCommunityBenchmarks").mockResolvedValue([customBenchmark({ name: "İstanbul" }),
+    customBenchmark({ benchmarkId: "33333333-3333-4333-8333-333333333333", name: "REST only" })]);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   /** Provide an isolated query client. */
   function Wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }
   const hook = renderHook(/** Search and select a domain. */ ({ domain }) => useCommunityBenchmarks("dev-contributor", { q: "i", domain }),
     { wrapper: Wrapper, initialProps: { domain: "finance" } });
   await waitFor(/** Wait for matching search ids. */ () => expect(hook.result.current.data?.[0]?.name).toBe("İstanbul"));
+  expect(hook.result.current.data?.map(/** Select result names. */ row => row.name)).toEqual(["İstanbul"]);
   hook.rerender({ domain: "science" });
   expect(hook.result.current.data).toEqual([]);
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(fetch).toHaveBeenCalledWith({ q: "i" }, expect.anything());
+  fetch.mockRestore();
+});
+
+
+it("keeps cached search results while exposing a failed refresh", /** A stale search answer must not hide its refresh error. */ async () => {
+  replica.rows = [zeroCustomBenchmark({ name: "Visible", visibility: "public", publishedAt: 10 })];
+  const fetch = vi.spyOn(api, "fetchCommunityBenchmarks").mockResolvedValueOnce([customBenchmark({ name: "Visible" })]).mockRejectedValue(new Error("search failed"));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Provide an isolated query client. */
+  function Wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }
+  const hook = renderHook(/** Open a search. */ () => useCommunityBenchmarks("dev-contributor", { q: "Visible" }), { wrapper: Wrapper });
+  await waitFor(/** Wait for its first answer. */ () => expect(hook.result.current.data?.[0]?.name).toBe("Visible"));
+  await hook.result.current.refetch();
+  await waitFor(/** Report the failed refresh without dropping the result. */ () => expect(hook.result.current.error?.message).toBe("search failed"));
+  expect(hook.result.current.data?.[0]?.name).toBe("Visible");
+  expect(hook.result.current.isError).toBe(true);
+  fetch.mockRestore();
+});
+
+
+it("refreshes a cached REST list when the replica disconnects", /** An earlier fallback answer must be re-read on a new disconnect. */ async () => {
+  replica.rows = [zeroCustomBenchmark({ name: "Published", visibility: "public", publishedAt: 10 })];
+  const fetch = vi.spyOn(api, "fetchCommunityBenchmarks").mockResolvedValue([]);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  client.setQueryData(customBenchmarkKeys.community("dev-contributor"), [customBenchmark({ name: "Old" })]);
+  /** Provide an isolated query client. */
+  function Wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }
+  const hook = renderHook(/** Open the live list. */ () => useCommunityBenchmarks("dev-contributor"), { wrapper: Wrapper });
+  expect(hook.result.current.data?.[0]?.name).toBe("Published");
+  replica.rows = undefined;
+  hook.rerender();
+  await waitFor(/** Wait for the new fallback answer. */ () => expect(hook.result.current.data).toEqual([]));
+  expect(fetch).toHaveBeenCalledTimes(1);
   fetch.mockRestore();
 });

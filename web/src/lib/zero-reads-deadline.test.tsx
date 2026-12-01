@@ -62,6 +62,28 @@ const DEADLINE_CASES = {
 } as const;
 /** The table rows that have a test, filled as the tests below register. */
 const covered = new Set<string>();
+
+it("falls back on connection loss and waits for a fresh answer when requested", /** A live list can use its event-driven fallback while its replica is disconnected. */ async () => {
+  slowReplica();
+  try {
+    /** Show whether the list has current rows or needs its fallback. */
+    function Probe() { return <span data-testid="rows">{shownRead(useZeroRows<{ jobId: string }>("a", openRows, pickRow, true, { emptyIsAnswer: true, fallbackOnDisconnect: true }))}</span>; }
+    render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+    await waitFor(/** Wait for the view to open. */ () => expect(sync.listeners).toHaveLength(1));
+    act(/** Show the initial complete list. */ () => sync.listeners[0]([{ jobId: "published" }], "complete"));
+    expect(screen.getByTestId("rows")).toHaveTextContent("published");
+    act(/** Lose the connection after the list was shown. */ () => connectTo("disconnected", "offline"));
+    expect(screen.getByTestId("rows")).toHaveTextContent("rest");
+    act(/** Connect a new epoch. */ () => connectTo("connected"));
+    await waitFor(/** Wait for the new view. */ () => expect(sync.listeners).toHaveLength(2));
+    act(/** A partial view is not yet the new list. */ () => sync.listeners[1]([{ jobId: "published" }], "unknown"));
+    expect(screen.getByTestId("rows")).toHaveTextContent("rest");
+    act(/** The new complete list no longer contains the unpublished item. */ () => sync.listeners[1]([], "complete"));
+    expect(screen.getByTestId("rows")).toHaveTextContent("empty");
+  } finally {
+    vi.useRealTimers();
+  }
+});
 /** A test of one table row, titled by it. */
 const deadlineCase = (row: keyof typeof DEADLINE_CASES, run: () => Promise<void>) => { covered.add(row); it(`row ${row}: ${DEADLINE_CASES[row]}`, run); };
 /** A test of one table row, run once for each of the three reads. */

@@ -986,16 +986,22 @@ export function useCommunityBenchmarks(userId: string, filters: CommunityFilters
   const query = useQuery({
     queryKey,
     enabled: zero !== ZERO_PENDING && (!rows || Boolean(search)),
+    staleTime: 0,
     queryFn: /** Search over REST or read the fallback list. */ ({ signal }) => fetchCommunityBenchmarks(rows ? { q: search } : filters, signal),
   });
-  const found = search && rows && query.data ? new Set(query.data.map(/** Select a matching benchmark id. */ (row) => row.benchmarkId)) : undefined;
-  const data = rows && (!search || found)
-    ? rows.filter(/** Apply the search and taxonomy filters. */ (row) => (!found || found.has(row.benchmarkId))
-        && (!filters.domain || row.domainKeys.includes(filters.domain))
-        && (!filters.capability || row.capabilityKeys.includes(filters.capability)))
-      .map(/** Build the viewer's card fields. */ (row) => customBenchmarkFromZero(row, userId, identity.role, names.data?.get(row.ownerId)?.name ?? null))
-    : undefined;
-  if (data) return { ...query, data, isPending: false as const, isLoading: false as const, isError: false as const, error: null, status: "success" as const };
+  const data = useMemo(/** Keep a card list stable until its source or filters change. */ () => {
+    const found = search && rows && query.data ? new Set(query.data.map(/** Select a matching benchmark id. */ (row) => row.benchmarkId)) : undefined;
+    return rows && (!search || found)
+      ? rows.filter(/** Apply the search and taxonomy filters. */ (row) => (!found || found.has(row.benchmarkId))
+          && (!filters.domain || row.domainKeys.includes(filters.domain))
+          && (!filters.capability || row.capabilityKeys.includes(filters.capability)))
+        .map(/** Build the viewer's card fields. */ (row) => customBenchmarkFromZero(row, userId, identity.role, names.data?.get(row.ownerId)?.name ?? null))
+      : undefined;
+  }, [rows, search, query.data, filters.domain, filters.capability, userId, identity.role, names.data]);
+  if (data) {
+    const error = search ? query.error : null;
+    return { ...query, data, isPending: false as const, isLoading: false as const, isError: error !== null, error, status: error ? "error" as const : "success" as const };
+  }
   if (zero === ZERO_PENDING || (rows && search && query.isPending)) return { ...query, data: undefined, isPending: true as const, isLoading: true as const };
   return query;
 }
