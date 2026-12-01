@@ -1,0 +1,20 @@
+---
+import { SITE_NAME } from "../lib/brand";
+import { hasPublicBlog } from "../lib/posts";
+
+/** The footer's links, in order; `blog` ones show once a post is public, and a new page adds its row here. */
+const LINKS = [
+  { label: "Blog", href: "/blog/", blog: true },
+  { label: "About", href: "/about/" },
+  { label: "Contact", href: "/contact/" },
+  { label: "Security", href: "/security-policy/" },
+  { label: "Terms", href: "/terms/" },
+  { label: "Built on Harbor", href: "https://github.com/laude-institute/harbor" },
+];
+const hasBlog = await hasPublicBlog();
+const links = LINKS.filter(({ blog }) => !blog || hasBlog);
+---
+<footer class="footer">
+  <span>© 2026 {SITE_NAME}</span>
+  <nav aria-label="Footer">{links.map(({ label, href }) => <a class="button" href={href}>{label}</a>)}</nav>
+</footer>

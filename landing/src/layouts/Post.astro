@@ -1,7 +1,7 @@
 ---
 import { SITE_NAME } from "../lib/brand";
 /** Page frame for one article or lab note: header, body, end matter (R5–R10, R19, R20). */
-import BlogFooter from "../components/BlogFooter.astro";
+import SiteFooter from "../components/SiteFooter.astro";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { MarkdownHeading } from "astro";
@@ -94,7 +94,7 @@ const hasToc = tocSections.length > 0;
       <EndBlock />
     </div>
   </main>
-  <BlogFooter />
+  <SiteFooter />
   <CopyCode />
   <SortTables />
 </Base>
