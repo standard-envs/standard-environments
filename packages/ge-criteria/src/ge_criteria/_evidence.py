@@ -6,15 +6,17 @@ Judge evidence and programmatic criteria share them, so a rule changes once.
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
 import os
+import shutil
 import stat
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 from typing import BinaryIO
 
-_PRIVATE_TMP_ROOT = Path.home() / ".cache" / "ge-criteria" / "tmp"
+_MAX_DIR_SYMLINKS = 40
 
 
 class NotRegularFileError(OSError):
@@ -25,9 +27,15 @@ class OpenedArtifact:
     """Already-open regular file or rubric reference handle, never reopened by path."""
 
     def __init__(self, path: Path, handle: BinaryIO) -> None:
+        """Bind *path* metadata to its verified open binary *handle*."""
         self.path = path
         self._handle: BinaryIO | None = handle
-        self._cached_bytes: bytes | None = None
+
+    def _require_handle(self) -> BinaryIO:
+        """Return the open handle or raise if already closed."""
+        if self._handle is None:
+            raise ValueError(f"artifact handle already closed: {self.path}")
+        return self._handle
 
     @property
     def name(self) -> str:
@@ -39,23 +47,28 @@ class OpenedArtifact:
         """Suffix of the resolved path."""
         return self.path.suffix
 
+    def stat_key(self) -> tuple[int, int, int, int, int]:
+        """Identity key ``(dev, ino, mtime_ns, ctime_ns, size)`` from ``fstat``."""
+        st = os.fstat(self._require_handle().fileno())
+        return (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+
     def read_bytes(self) -> bytes:
-        """Return bytes read once from the open descriptor."""
-        if self._cached_bytes is None:
-            if self._handle is None:
-                raise ValueError(f"artifact handle already closed: {self.path}")
-            self._handle.seek(0)
-            self._cached_bytes = self._handle.read()
-        return self._cached_bytes
+        """Return bytes read directly from the open descriptor without caching."""
+        handle = self._require_handle()
+        handle.seek(0)
+        return handle.read()
 
     def bytes_io(self) -> io.BytesIO:
         """Return an independent seekable stream over the verified bytes."""
         return io.BytesIO(self.read_bytes())
 
     def temp_copy(self, temp_dir: Path, *, filename: str | None = None) -> Path:
-        """Write verified bytes inside *temp_dir* for path-only engines."""
+        """Stream verified bytes inside *temp_dir* for path-only engines."""
+        handle = self._require_handle()
         destination = temp_dir / (filename or f"artifact{self.path.suffix}")
-        destination.write_bytes(self.read_bytes())
+        handle.seek(0)
+        with destination.open("wb") as out_handle:
+            shutil.copyfileobj(handle, out_handle)
         return destination
 
     def close(self) -> None:
@@ -67,20 +80,139 @@ class OpenedArtifact:
                 self._handle = None
 
     def __enter__(self) -> OpenedArtifact:
+        """Enter the artifact context and return this handle wrapper."""
         return self
 
     def __exit__(self, *_exc: object) -> None:
+        """Close the open descriptor on context exit."""
         self.close()
+
+
+def _relative_to_root(path: Path, resolved_root: Path, raw_root: Path) -> Path:
+    """Compute *path* relative to *root* without resolving workspace segments."""
+    abs_path = Path(os.path.abspath(path))
+    abs_root = Path(os.path.abspath(raw_root))
+    if abs_path.is_relative_to(abs_root):
+        return abs_path.relative_to(abs_root)
+    # Callers may pass an already-resolved root (e.g. /private/var on macOS)
+    # alongside an unresolved path (/var); match root inode along ancestors.
+    root_stat = os.stat(resolved_root)
+    for ancestor in abs_path.parents:
+        try:
+            anc_stat = os.stat(ancestor)
+        except OSError:
+            continue
+        if (anc_stat.st_dev, anc_stat.st_ino) == (
+            root_stat.st_dev,
+            root_stat.st_ino,
+        ):
+            return abs_path.relative_to(ancestor)
+    raise NotRegularFileError("path escapes its allowed artifact root")
+
+
+def _open_leaf_from_fd(leaf: str, dir_fd: int, flags: int) -> BinaryIO:
+    """Open regular *leaf* directly from anchored *dir_fd* and verify ``fstat``."""
+    metadata = os.lstat(leaf, dir_fd=dir_fd)
+    if not stat.S_ISREG(metadata.st_mode):
+        raise NotRegularFileError("path is not a regular file")
+    descriptor = os.open(leaf, flags, dir_fd=dir_fd)
+    try:
+        handle = os.fdopen(descriptor, "rb")
+    except BaseException:
+        os.close(descriptor)
+        raise
+    try:
+        fd_stat = os.fstat(handle.fileno())
+        if not stat.S_ISREG(fd_stat.st_mode):
+            raise NotRegularFileError("path is not a regular file")
+    except BaseException:
+        handle.close()
+        raise
+    return handle
+
+
+def _open_anchored(path: Path, root: Path, flags: int) -> BinaryIO:
+    """Walk *path* from *root* via ``dir_fd`` with ``O_NOFOLLOW`` per segment."""
+    resolved_root = root.resolve(strict=True)
+    if is_reference_path(resolved_root):
+        raise NotRegularFileError("benchmark reference paths are not evidence")
+    rel_path = _relative_to_root(path, resolved_root, root)
+    if not rel_path.parts:
+        raise NotRegularFileError("path is not a regular file")
+
+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    dir_nofollow = dir_flags | getattr(os, "O_NOFOLLOW", 0)
+    root_fd = os.open(resolved_root, dir_flags)
+    fd_stack: list[tuple[int, str | None]] = [(root_fd, None)]
+    pending = list(rel_path.parts)
+    symlinks_followed = 0
+    try:
+        while len(pending) > 1:
+            seg = pending.pop(0)
+            if seg in ("", "."):
+                continue
+            if seg == "..":
+                if len(fd_stack) <= 1:
+                    raise NotRegularFileError("path escapes its allowed artifact root")
+                popped_fd, _ = fd_stack.pop()
+                os.close(popped_fd)
+                continue
+            cur_fd = fd_stack[-1][0]
+            try:
+                next_fd = os.open(seg, dir_nofollow, dir_fd=cur_fd)
+            except OSError as exc:
+                if exc.errno not in (errno.ELOOP, errno.ENOTDIR, errno.EMLINK):
+                    raise
+                if not stat.S_ISLNK(os.lstat(seg, dir_fd=cur_fd).st_mode):
+                    raise NotRegularFileError("path is not a regular file") from exc
+                symlinks_followed += 1
+                if symlinks_followed > _MAX_DIR_SYMLINKS:
+                    raise NotRegularFileError(
+                        "too many symbolic links while opening path"
+                    ) from exc
+                target = Path(os.readlink(seg, dir_fd=cur_fd))
+                if target.is_absolute():
+                    target_abs = Path(os.path.abspath(target))
+                    if not target_abs.is_relative_to(resolved_root):
+                        raise NotRegularFileError(
+                            "path escapes its allowed artifact root"
+                        ) from exc
+                    while len(fd_stack) > 1:
+                        popped_fd, _ = fd_stack.pop()
+                        os.close(popped_fd)
+                    rel_target = target_abs.relative_to(resolved_root).parts
+                    pending = list(rel_target) + pending
+                else:
+                    pending = list(target.parts) + pending
+                continue
+            fd_stack.append((next_fd, seg))
+            rel_names = [name for _, name in fd_stack[1:] if name is not None]
+            if is_reference_path(resolved_root.joinpath(*rel_names)):
+                raise NotRegularFileError("benchmark reference paths are not evidence")
+
+        leaf = pending[0]
+        if leaf in ("", ".", ".."):
+            raise NotRegularFileError("path is not a regular file")
+        rel_names = [name for _, name in fd_stack[1:] if name is not None]
+        if is_reference_path(resolved_root.joinpath(*rel_names, leaf)):
+            raise NotRegularFileError("benchmark reference paths are not evidence")
+        return _open_leaf_from_fd(leaf, fd_stack[-1][0], flags)
+    finally:
+        for fd, _ in reversed(fd_stack):
+            os.close(fd)
 
 
 def open_regular(path: Path, *, root: Path | None = None) -> BinaryIO:
     """Open *path* with ``O_NOFOLLOW`` and verify ``fstat`` reports a regular file."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    if root is not None:
+        return _open_anchored(path, root, flags)
+
     # Reject special inodes before open and repeat on the descriptor so a swap
     # cannot turn a reviewed path into a symlink or blocking FIFO unnoticed.
     metadata = path.lstat()
     if not stat.S_ISREG(metadata.st_mode):
         raise NotRegularFileError("path is not a regular file")
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     descriptor = os.open(path, flags)
     try:
         handle = os.fdopen(descriptor, "rb")
@@ -91,19 +223,6 @@ def open_regular(path: Path, *, root: Path | None = None) -> BinaryIO:
         fd_stat = os.fstat(handle.fileno())
         if not stat.S_ISREG(fd_stat.st_mode):
             raise NotRegularFileError("path is not a regular file")
-        if root is not None:
-            resolved = path.resolve(strict=True)
-            resolved_root = root.resolve(strict=False)
-            if not resolved.is_relative_to(resolved_root):
-                raise NotRegularFileError("path escapes its allowed artifact root")
-            if is_reference_path(resolved):
-                raise NotRegularFileError("benchmark reference paths are not evidence")
-            resolved_stat = os.stat(resolved, follow_symlinks=False)
-            if (fd_stat.st_dev, fd_stat.st_ino) != (
-                resolved_stat.st_dev,
-                resolved_stat.st_ino,
-            ):
-                raise NotRegularFileError("path changed while opening")
     except BaseException:
         handle.close()
         raise
@@ -113,8 +232,7 @@ def open_regular(path: Path, *, root: Path | None = None) -> BinaryIO:
 @contextlib.contextmanager
 def private_temp_dir() -> Iterator[Path]:
     """Yield a private temporary folder outside any workspace and remove it on exit."""
-    _PRIVATE_TMP_ROOT.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with tempfile.TemporaryDirectory(dir=_PRIVATE_TMP_ROOT, prefix="ge-") as temp_dir:
+    with tempfile.TemporaryDirectory(prefix="ge-criteria-") as temp_dir:
         os.chmod(temp_dir, 0o700)
         yield Path(temp_dir)
 

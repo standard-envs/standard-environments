@@ -20,6 +20,7 @@ import csv
 import errno
 import io
 import re
+from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -303,10 +304,22 @@ def _pick_sheet(workbook: Any, sheet: str | None, filename: str):
     return workbook.worksheets[0]
 
 
+_XLS_CACHE_MAX = 16
+_XLS_CACHE: OrderedDict[tuple[int, int, int, int, int], bytes] = OrderedDict()
+
+
 def _xlsx_stream(artifact: OpenedArtifact) -> io.BytesIO:
     """Return an openpyxl stream, converting ``.xls`` in a private temp dir."""
     if artifact.suffix.lower() != ".xls":
         return artifact.bytes_io()
+
+    # Key by verified descriptor fstat so repeated checks against the same .xls
+    # reuse one conversion without touching disk paths again.
+    cache_key = artifact.stat_key()
+    cached = _XLS_CACHE.get(cache_key)
+    if cached is not None:
+        _XLS_CACHE.move_to_end(cache_key)
+        return io.BytesIO(cached)
 
     from xls2xlsx import XLS2XLSX
 
@@ -316,12 +329,18 @@ def _xlsx_stream(artifact: OpenedArtifact) -> io.BytesIO:
         source = artifact.temp_copy(temp_dir, filename="source.xls")
         destination = temp_dir / "converted.xlsx"
         XLS2XLSX(str(source), dirname=str(temp_dir)).to_xlsx(str(destination))
-        return io.BytesIO(destination.read_bytes())
+        converted = destination.read_bytes()
+
+    _XLS_CACHE[cache_key] = converted
+    if len(_XLS_CACHE) > _XLS_CACHE_MAX:
+        _XLS_CACHE.popitem(last=False)
+    return io.BytesIO(converted)
 
 
 def _load_workbook(
     artifact: OpenedArtifact, *, data_only: bool, read_only: bool
 ) -> Any:
+    """Load an openpyxl workbook from an already-opened spreadsheet artifact."""
     from openpyxl import load_workbook
 
     return load_workbook(

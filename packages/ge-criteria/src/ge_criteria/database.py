@@ -44,6 +44,7 @@ _DUCKDB_SUFFIXES = frozenset({".duckdb", ".ddb"})
 # duckdb reads these directly, which is what makes it the right default for
 # "here is a dump, query it" without an import step.
 _DUCKDB_FILE_SUFFIXES = frozenset({".parquet", ".csv", ".tsv", ".json", ".jsonl"})
+_STAGE_SNAPSHOT_ATTEMPTS = 3
 
 
 class DatabaseError(ValueError):
@@ -69,24 +70,62 @@ def _infer_engine(target: str) -> str:
     )
 
 
+def _stat_wal_key(
+    workspace: Path, wal_path: Path
+) -> tuple[int, int, int, int, int] | None:
+    """Return verified WAL sidecar stat key if present, or ``None``."""
+    try:
+        wal_path.lstat()
+    except FileNotFoundError:
+        return None
+    try:
+        with open_verified_artifact(workspace, wal_path, wal_path.name) as wal_artifact:
+            return wal_artifact.stat_key()
+    except MissingArtifact:
+        return None
+
+
 def _copy_wal_sidecar(
     workspace: Path, artifact: OpenedArtifact, copy: Path, suffix: str
-) -> None:
-    """Copy a verified regular WAL sidecar when present, refusing links or escapes."""
+) -> tuple[int, int, int, int, int] | None:
+    """Copy a verified regular WAL sidecar in chunks, returning its stat key."""
     wal_path = artifact.path.with_name(f"{artifact.name}{suffix}")
     try:
         wal_path.lstat()
     except FileNotFoundError:
-        return
+        return None
     try:
         with open_verified_artifact(workspace, wal_path, wal_path.name) as wal_artifact:
-            copy.with_name(f"{copy.name}{suffix}").write_bytes(
-                wal_artifact.read_bytes()
-            )
+            before = wal_artifact.stat_key()
+            wal_artifact.temp_copy(copy.parent, filename=f"{copy.name}{suffix}")
+            after = wal_artifact.stat_key()
+            if before != after:
+                # Signal caller to retry if the WAL sidecar changed mid-copy.
+                return (-1, -1, -1, -1, -1)
+            return after
     except RefusedArtifact:
         raise
     except MissingArtifact:
-        return
+        return None
+
+
+def _stage_database(
+    workspace: Path, artifact: OpenedArtifact, temp_dir: Path, wal_suffix: str
+) -> Path:
+    """Copy verified DB and optional WAL sidecar in chunks as a consistent pair."""
+    wal_path = artifact.path.with_name(f"{artifact.name}{wal_suffix}")
+    for _attempt in range(_STAGE_SNAPSHOT_ATTEMPTS):
+        db_before = artifact.stat_key()
+        wal_before = _stat_wal_key(workspace, wal_path)
+        copy = artifact.temp_copy(temp_dir)
+        wal_copy = copy.with_name(f"{copy.name}{wal_suffix}")
+        wal_copy.unlink(missing_ok=True)
+        wal_during = _copy_wal_sidecar(workspace, artifact, copy, wal_suffix)
+        db_after = artifact.stat_key()
+        wal_after = _stat_wal_key(workspace, wal_path)
+        if db_after == db_before and wal_during == wal_before == wal_after:
+            return copy
+    raise DatabaseError(f"{artifact.name} changed continuously while staging snapshot")
 
 
 def _query(workspace: Path, target: str, sql: str, engine: str) -> list[Row]:
@@ -108,9 +147,8 @@ def _query(workspace: Path, target: str, sql: str, engine: str) -> list[Row]:
         resolve_artifact(workspace, target) as artifact,
         private_temp_dir() as temp_dir,
     ):
-        copy = artifact.temp_copy(temp_dir)
         wal_suffix = "-wal" if engine == "sqlite" else ".wal"
-        _copy_wal_sidecar(workspace, artifact, copy, wal_suffix)
+        copy = _stage_database(workspace, artifact, temp_dir, wal_suffix)
         if engine == "sqlite":
             return _query_sqlite(copy, sql)
         return _query_duckdb(copy, sql)

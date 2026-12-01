@@ -76,6 +76,7 @@ def _swap_after_resolve(
 
 
 def _make_xlsx(path: Path, value: str) -> None:
+    """Create a minimal ``.xlsx`` workbook with *value* in cell ``A1``."""
     wb = openpyxl.Workbook()
     assert wb.active is not None
     wb.active["A1"] = value
@@ -83,22 +84,26 @@ def _make_xlsx(path: Path, value: str) -> None:
 
 
 def _make_xls_html(path: Path, value: str) -> None:
+    """Create a minimal HTML-backed ``.xls`` table containing *value*."""
     path.write_text(f"<table><tr><td>{value}</td></tr></table>", encoding="utf-8")
 
 
 def _make_docx(path: Path, text: str) -> None:
+    """Create a minimal ``.docx`` document with one paragraph of *text*."""
     doc = Document()
     doc.add_paragraph(text)
     doc.save(str(path))
 
 
 def _make_sqlite(path: Path, value: str) -> None:
+    """Create a SQLite database with one ``items(v)`` row."""
     with sqlite3.connect(path) as conn:
         conn.execute("CREATE TABLE items (v TEXT)")
         conn.execute("INSERT INTO items VALUES (?)", (value,))
 
 
 def _make_duckdb(path: Path, value: str) -> None:
+    """Create a DuckDB database with one ``items(v)`` row."""
     conn = duckdb.connect(str(path))
     try:
         conn.execute("CREATE TABLE items (v VARCHAR)")
@@ -286,8 +291,13 @@ def _track_private_temp_dirs(
     monkeypatch: pytest.MonkeyPatch, module: Any, private_root: Path
 ) -> list[Path]:
     """Track private temp folders created under *private_root*."""
+    import tempfile
+
     seen: list[Path] = []
     real_private_temp_dir = module.private_temp_dir
+    private_root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("TMPDIR", str(private_root))
+    monkeypatch.setattr(tempfile, "tempdir", None)
 
     @contextmanager
     def tracked():
@@ -297,7 +307,6 @@ def _track_private_temp_dirs(
             assert temp_dir.is_dir()
             yield temp_dir
 
-    monkeypatch.setattr("ge_criteria._evidence._PRIVATE_TMP_ROOT", private_root)
     monkeypatch.setattr(module, "private_temp_dir", tracked)
     return seen
 
@@ -365,44 +374,79 @@ def test_hard_links_remain_allowed_for_artifacts(tmp_path: Path) -> None:
     )
 
 
-def test_eloop_on_os_open_and_styled_docx_jsonl_and_wal_coverage(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def _swap_target_on_open(
+    monkeypatch: pytest.MonkeyPatch,
+    leaf_name: str,
+    swap_fn: Callable[[], None],
 ) -> None:
-    """Exercise O_NOFOLLOW ELOOP, styled/table/jsonl readers, WALs, and cleanup."""
+    """Invoke *swap_fn* right before ``os.open`` opens *leaf_name* via ``dir_fd``."""
     import os
-
-    from openpyxl.styles import Font
 
     from ge_criteria import _evidence
 
+    real_open = os.open
+
+    def hooked_open(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        """Run *swap_fn* at leaf open so O_NOFOLLOW or O_NONBLOCK fstat triggers."""
+        if kwargs.get("dir_fd") is not None and path == leaf_name:
+            swap_fn()
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(_evidence.os, "open", hooked_open)
+
+
+def test_eloop_on_os_open_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Swapping target to a symlink between lstat and os.open hits O_NOFOLLOW ELOOP."""
     workspace = tmp_path / "workspace"
     outside = tmp_path / "outside.txt"
     workspace.mkdir()
     outside.write_text("secret", encoding="utf-8")
-
-    # Swap after path.lstat() inside open_regular so os.open(O_NOFOLLOW) hits ELOOP.
-    real_open = os.open
     swap_target = workspace / "race.txt"
     swap_target.write_text("clean", encoding="utf-8")
 
-    def open_with_eloop_race(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
-        """Swap target for symlink right before os.open."""
-        if (
-            Path(path) == swap_target
-            and swap_target.exists()
-            and not swap_target.is_symlink()
-        ):
+    def replace_with_symlink() -> None:
+        """Replace regular target with an outside symlink."""
+        if swap_target.exists() and not swap_target.is_symlink():
             swap_target.unlink()
             swap_target.symlink_to(outside)
-        return real_open(path, flags, *args, **kwargs)
 
-    with monkeypatch.context() as mp:
-        mp.setattr(_evidence.os, "open", open_with_eloop_race)
-        assert (
-            rk.document_text_matches("race.txt", expected="secret")(workspace) is False
-        )
+    _swap_target_on_open(monkeypatch, "race.txt", replace_with_symlink)
+    assert rk.document_text_matches("race.txt", expected="secret")(workspace) is False
 
-    # Styled xlsx + docx table + doc part count + jsonl readers under post-resolve swap.
+
+def test_fifo_swap_on_os_open_is_refused_without_blocking(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Swapping target to a FIFO between lstat and open fails via O_NONBLOCK+fstat."""
+    import os
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    fifo_target = workspace / "race_fifo.txt"
+    fifo_target.write_text("clean", encoding="utf-8")
+
+    def replace_with_fifo() -> None:
+        """Replace regular target with a FIFO node having no writer."""
+        if fifo_target.is_file():
+            fifo_target.unlink()
+            os.mkfifo(fifo_target)
+
+    _swap_target_on_open(monkeypatch, "race_fifo.txt", replace_with_fifo)
+    assert (
+        rk.document_text_matches("race_fifo.txt", expected="clean")(workspace) is False
+    )
+
+
+def test_styled_xlsx_docx_table_parts_and_jsonl_keep_original_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Styled xlsx, docx tables/parts, and jsonl readers keep verified bytes."""
+    from openpyxl.styles import Font
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
     styled = workspace / "styled.xlsx"
     styled_out = tmp_path / "styled_out.xlsx"
     for p, bold in ((styled, True), (styled_out, False)):
@@ -450,7 +494,14 @@ def test_eloop_on_os_open_and_styled_docx_jsonl_and_wal_coverage(
         is True
     )
 
-    # SQLite uncheckpointed WAL sidecar is readable, and a symlinked -wal is refused.
+
+def test_sqlite_wal_sidecar_reads_and_refuses_symlinked_wal(tmp_path: Path) -> None:
+    """SQLite uncheckpointed -wal sidecar is readable and symlinked -wal is refused."""
+    workspace = tmp_path / "workspace"
+    outside = tmp_path / "outside.sqlite-wal"
+    workspace.mkdir()
+    outside.write_text("borrowed", encoding="utf-8")
+
     wal_db = workspace / "wal.sqlite"
     conn = sqlite3.connect(wal_db)
     conn.execute("PRAGMA journal_mode=WAL")
@@ -477,12 +528,50 @@ def test_eloop_on_os_open_and_styled_docx_jsonl_and_wal_coverage(
         is False
     )
 
-    # Private temp dir cleans up even when SQL raises.
-    wal_sidecar.unlink(missing_ok=True)
+
+def test_duckdb_wal_sidecar_reads_and_refuses_symlinked_wal(tmp_path: Path) -> None:
+    """DuckDB uncheckpointed .wal sidecar is staged and symlinked .wal is refused."""
+    workspace = tmp_path / "workspace"
+    outside = tmp_path / "outside.duckdb.wal"
+    workspace.mkdir()
+    outside.write_text("borrowed", encoding="utf-8")
+
+    wal_db = workspace / "wal.duckdb"
+    conn = duckdb.connect(str(wal_db))
+    conn.execute("PRAGMA disable_checkpoint_on_shutdown")
+    conn.execute("CREATE TABLE items (v VARCHAR)")
+    conn.execute("INSERT INTO items VALUES ('duck-wal')")
+    conn.close()
+    assert (workspace / "wal.duckdb.wal").exists()
+    assert (
+        rk.db_query_matches("wal.duckdb", "SELECT v FROM items", expected="duck-wal")(
+            workspace
+        )
+        is True
+    )
+
+    wal_sidecar = workspace / "wal.duckdb.wal"
+    wal_sidecar.unlink()
+    wal_sidecar.symlink_to(outside)
+    assert (
+        rk.db_query_matches("wal.duckdb", "SELECT v FROM items", expected="duck-wal")(
+            workspace
+        )
+        is False
+    )
+
+
+def test_private_temp_dir_cleans_up_when_db_query_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Private temp folder is removed when staged database SQL raises."""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    _make_sqlite(workspace / "err.sqlite", "v")
     private_root = tmp_path / "cache-err"
     seen_err_dirs = _track_private_temp_dirs(monkeypatch, database, private_root)
     with pytest.raises(sqlite3.OperationalError):
-        rk.db_query_matches("wal.sqlite", "SELECT * FROM missing_table", expected=1)(
+        rk.db_query_matches("err.sqlite", "SELECT * FROM missing_table", expected=1)(
             workspace
         )
     assert len(seen_err_dirs) == 1
@@ -490,7 +579,11 @@ def test_eloop_on_os_open_and_styled_docx_jsonl_and_wal_coverage(
     assert private_root.exists()
     assert list(private_root.iterdir()) == []
 
-    # Verifier judge-evidence probe refuses post-check parent swaps via open_regular.
+
+def test_verifier_probe_refuses_post_check_parent_swap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verifier judge-evidence probe refuses post-check parent swaps cleanly."""
     probe_ws = tmp_path / "probe_ws"
     probe_sub = probe_ws / "sub"
     probe_outside = tmp_path / "probe_outside"
@@ -515,3 +608,123 @@ def test_eloop_on_os_open_and_styled_docx_jsonl_and_wal_coverage(
         probe = verifier._probe_file(evidence, probe_ws)
     assert probe.state is verifier.EvidenceState.UNREADABLE
     assert "escapes" in (probe.error or "")
+
+
+def test_xls_conversion_reused_across_criteria_on_same_descriptor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Repeated criteria against the same .xls convert once per file identity."""
+    workspace = tmp_path / "workspace"
+    private_root = tmp_path / "xls-cache"
+    workspace.mkdir()
+    _make_xls_html(workspace / "multi.xls", "cached-ok")
+    _sheets._XLS_CACHE.clear()
+    seen_dirs = _track_private_temp_dirs(monkeypatch, _sheets, private_root)
+
+    assert (
+        rk.sheet_cell_matches("multi.xls", "A1", expected="cached-ok")(workspace)
+        is True
+    )
+    assert (
+        rk.sheet_cell_matches("multi.xls", "A1", expected="cached-ok")(workspace)
+        is True
+    )
+    assert len(seen_dirs) == 1
+
+
+def test_temp_copy_streams_without_home_and_dir_fd_blocks_mid_open_swap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """temp_copy streams without buffering/HOME and dir_fd blocks parent swaps."""
+    import os
+    import tempfile
+
+    from ge_criteria import _evidence
+
+    workspace = tmp_path / "ws_stream"
+    sub = workspace / "sub"
+    outside_dir = tmp_path / "outside_pingpong"
+    private_root = tmp_path / "custom_tmp"
+    sub.mkdir(parents=True)
+    outside_dir.mkdir()
+    private_root.mkdir()
+    (sub / "data.bin").write_bytes(b"payload")
+    (outside_dir / "data.bin").write_bytes(b"borrowed")
+
+    monkeypatch.setenv("HOME", str(tmp_path / "missing_home"))
+    monkeypatch.setenv("TMPDIR", str(private_root))
+    monkeypatch.setattr(tempfile, "tempdir", None)
+
+    handle = _evidence.open_regular(sub / "data.bin", root=workspace)
+    with _evidence.OpenedArtifact(sub / "data.bin", handle) as artifact:
+        assert not hasattr(artifact, "_cached_bytes")
+        with monkeypatch.context() as mp:
+            mp.setattr(
+                artifact,
+                "read_bytes",
+                lambda: (_ for _ in ()).throw(AssertionError("should stream")),
+            )
+            with _evidence.private_temp_dir() as temp_dir:
+                assert temp_dir.parent == private_root
+                copied = artifact.temp_copy(temp_dir)
+                assert copied.read_bytes() == b"payload"
+
+    # Swap sub -> outside_dir right when _open_anchored tries to open segment "sub".
+    real_open = os.open
+
+    def ping_pong_open(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        """Replace directory segment with outside symlink before O_NOFOLLOW open."""
+        if kwargs.get("dir_fd") is not None and path == "sub" and not sub.is_symlink():
+            (sub / "data.bin").unlink()
+            sub.rmdir()
+            sub.symlink_to(outside_dir)
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(_evidence.os, "open", ping_pong_open)
+    with pytest.raises(_evidence.NotRegularFileError, match="escapes"):
+        _evidence.open_regular(sub / "data.bin", root=workspace)
+
+
+def test_database_staging_retries_concurrent_mutation_and_refuses_instability(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """_stage_database retries if source stat changes and raises after 3 shifts."""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    db_path = workspace / "snap.sqlite"
+    _make_sqlite(db_path, "stable")
+
+    calls = 0
+    real_stat_key = database.OpenedArtifact.stat_key
+
+    def one_transient_shift(self: Any) -> tuple[int, int, int, int, int]:
+        """Alter stat key on second call so attempt 1 retries and attempt 2 passes."""
+        nonlocal calls
+        calls += 1
+        key = real_stat_key(self)
+        if calls == 2:
+            return (key[0], key[1], key[2] + 1, key[3], key[4])
+        return key
+
+    with monkeypatch.context() as mp:
+        mp.setattr(database.OpenedArtifact, "stat_key", one_transient_shift)
+        query = rk.db_query_matches(
+            "snap.sqlite", "SELECT v FROM items", expected="stable"
+        )
+        assert query(workspace) is True
+    assert calls >= 4
+
+    seq = 0
+
+    def always_shifting(self: Any) -> tuple[int, int, int, int, int]:
+        """Return a distinct stat key every call to exhaust snapshot retries."""
+        nonlocal seq
+        seq += 1
+        key = real_stat_key(self)
+        return (key[0], key[1], key[2] + seq, key[3], key[4])
+
+    monkeypatch.setattr(database.OpenedArtifact, "stat_key", always_shifting)
+    with pytest.raises(database.DatabaseError, match="changed continuously"):
+        rk.db_query_matches("snap.sqlite", "SELECT v FROM items", expected="stable")(
+            workspace
+        )

@@ -529,6 +529,12 @@ names = ["/tmp"]
 uses = 1
 reason = "a review job's step: reads the result the pinned Open Code Review action writes at its fixed /tmp path; it writes nothing"
 
+[[outside]]
+path = "packages/ge-criteria/src/ge_criteria/_evidence.py"
+names = ["tempfile"]
+uses = 1
+reason = "ephemeral 0700 staging directory for path-only engines (.xls, SQLite, DuckDB), created via TemporaryDirectory in the OS temp folder and removed on exit"
+
 [[allow]]
 module = "services/api/src/ge_api/services/trial_analysis.py"
 function = "prepare_trial_analysis"

@@ -632,7 +632,9 @@ async def test_unreadable_judge_evidence_is_errored_not_empty(
     original_open = verifier.os.open
 
     def denied(path: Path | str, *args, **kwargs):
-        if Path(path) == evidence:
+        if Path(path) == evidence or (
+            kwargs.get("dir_fd") is not None and path == evidence.name
+        ):
             raise PermissionError("private material")
         return original_open(path, *args, **kwargs)
 
@@ -726,7 +728,9 @@ async def test_declared_evidence_directory_rejects_fifo_without_opening_or_judgi
     original_open = verifier.os.open
 
     def refuse_blocking_open(path: Path | str, *args, **kwargs):
-        if Path(path) == fifo:
+        if Path(path) == fifo or (
+            kwargs.get("dir_fd") is not None and path == fifo.name
+        ):
             raise AssertionError("special file reached the blocking open path")
         return original_open(path, *args, **kwargs)
 
