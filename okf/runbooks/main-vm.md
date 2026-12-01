@@ -630,7 +630,10 @@ newest-state`), nothing counts as served, since that attempt may have moved the 
 Deploy re-releases with `--retry` too. A tip is also not served while Deploy's gateway job still owes it an apply
 (`deploy_decide.gateway_decision` over `last-release.sh gateway-sha` and `gateway-failed`):
 an older merge's gateway job can replace a newer one waiting in `gateway-apply`, and the
-Deploy a Migrate dispatch starts applies the tip. A failed read counts as not owing, so a blip never re-releases a live tip; the next
+Deploy a Migrate dispatch starts applies the tip. The same holds for Deploy's terraform job
+(`terraform_owes`): every merge's job records a `terraform-release` attempt, so the tip is owed
+while `last-release.sh terraform-sha` names another commit, as when an older merge's job
+replaced the tip's in `terraform-apply`. A failed read counts as not owing, so a blip never re-releases a live tip; the next
 tick reads it again.
 Otherwise, 20 minutes after the chain stopped, it sends one repair as the owner
 through beast's `gh` login, chosen by where the chain stopped:

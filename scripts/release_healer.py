@@ -52,6 +52,8 @@ class Snapshot:
     dispatched: frozenset[str] = field(default_factory=frozenset)
     #: Whether Deploy's gateway job still owes the tip an apply (`gateway_decision`).
     gateway_owed: bool = False
+    #: Whether Deploy's terraform job has yet to attempt the tip (`terraform_owes`).
+    terraform_owed: bool = False
 
 
 @dataclass(frozen=True)
@@ -127,7 +129,8 @@ def chain_decision(
     snap: Snapshot, now: datetime, owes: Callable[[str, str], bool]
 ) -> Decision:
     """Repair the tip's chain once, STALL after it stopped, unless the tip is live and
-    no gateway apply is owed; `owes(live, tip)` says if anything deployable changed."""
+    owes no gateway or Terraform apply; `owes` says if anything deployable changed."""
+    applies_owed = snap.gateway_owed or snap.terraform_owed
     ci, why = _owner_ci(snap)
     if ci is None:
         return Decision(None, why)
@@ -139,11 +142,11 @@ def chain_decision(
     ]
     if moving:
         return Decision(None, f"run {moving[0]['id']} is still moving")
-    if snap.live == snap.tip and not snap.gateway_owed:
+    if snap.live == snap.tip and not applies_owed:
         return Decision(None, f"{snap.tip} is live")
     # Review note (gitar, PR 1167): no ancestry check. The tip is main's newest commit
     # and a release needs a merged commit, so the live release never descends from it.
-    if snap.live and not snap.gateway_owed and not owes(snap.live, snap.tip):
+    if snap.live and not applies_owed and not owes(snap.live, snap.tip):
         return Decision(
             None, f"nothing deployable changed since the live release {snap.live}"
         )
@@ -201,11 +204,10 @@ def chain_decision(
             stalled = f"Deploy never started for {snap.tip}"
         else:
             since = max(since, _when(deploy["updated_at"]))
-            missing = (
-                f"the gateway has not applied {snap.tip}"
-                if snap.live == snap.tip
-                else f"{snap.tip} is not live"
-            )
+            missing = f"{snap.tip} is not live"
+            if snap.live == snap.tip:
+                owner = "the gateway" if snap.gateway_owed else "Terraform"
+                missing = f"{owner} has not applied {snap.tip}"
             stalled = (
                 f"{missing} after Deploy run {deploy['id']} ({deploy['conclusion']})"
             )
@@ -367,6 +369,16 @@ def gateway_owes(repo: str, checkout: Path, tip: str) -> bool:
         return False
 
 
+def terraform_owes(repo: str, checkout: Path, tip: str) -> bool:
+    """Whether Deploy's terraform job has yet to attempt the tip, as every merge's job
+    records one; a failed read counts as not owing, as for the gateway."""
+    try:
+        return last_release(repo, checkout, "terraform-sha") != tip
+    except (subprocess.CalledProcessError, OSError) as exc:
+        print(f"release-healer: terraform check failed ({exc}); not owing", flush=True)
+        return False
+
+
 def fetch(repo: str) -> Snapshot:
     """Read the tip, the pause, recent runs and the jobs of every open run."""
     tip = _gh(f"repos/{repo}/commits/main")
@@ -443,6 +455,7 @@ def main(argv: list[str] | None = None) -> int:
         # Review finding declined (follow-up r1, per-tick cost): fetch() above reads
         # every chain run each tick, paused or not; two reads and a fetch match it.
         gateway_owed=gateway_owes(args.repo, args.checkout, snap.tip),
+        terraform_owed=terraform_owes(args.repo, args.checkout, snap.tip),
     )
 
     def send(decision: Decision) -> bool:

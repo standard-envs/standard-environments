@@ -146,3 +146,10 @@
   status: pass
   method: "Re-read the Terraform-roots paragraph and Deploy's table row against deploy.yml's gateway and terraform jobs. Did not reread the rest of the note."
   details: "Both now say the gateway job applies the runtime facade too and fails red on drift left in infra/litellm/gcp."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/deploy-every-terraform-root-162f26"
+  at: "2026-12-01T01:53:25.377413Z"
+  kind: reread
+  status: pass
+  method: "Re-read the release healer's 'not served' passage against release_healer.py chain_decision, terraform_owes and main()."
+  details: "The healer also treats a live tip as owed while last-release.sh terraform-sha names another commit, and dispatches its Migrate once, as for the gateway."

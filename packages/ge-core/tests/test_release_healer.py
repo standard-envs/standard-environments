@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import pytest
 import yaml
 from test_deploy_workflow_script import _commit, _git, _repo
 
@@ -630,6 +631,40 @@ def test_a_live_tip_the_gateway_has_not_applied_is_dispatched_after_the_stall() 
     assert decision.reason.startswith(f"the gateway has not applied {HEALTHY}")
 
 
+def test_a_live_tip_terraform_has_not_attempted_is_dispatched_after_the_stall() -> None:
+    """An older merge's terraform job can replace a newer one waiting in
+    `terraform-apply`, so a live tip may still owe its roots an apply."""
+    snap = dataclasses.replace(
+        _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED, live=HEALTHY),
+        terraform_owed=True,
+    )
+
+    decision = healer.chain_decision(snap, _at("2026-10-19T20:00:00Z"), _never)
+
+    assert decision.dispatch == healer.MIGRATE
+    assert decision.reason.startswith(f"Terraform has not applied {HEALTHY}")
+
+
+def test_terraform_owes_a_tip_its_newest_attempt_is_not_for(
+    tmp_path: Path, capsys
+) -> None:
+    """Every merge's terraform job records an attempt, so a tip without the newest
+    one is owed; a failed read counts as not owing, as for the gateway."""
+    script = tmp_path / "infra" / "main-vm" / "last-release.sh"
+    script.parent.mkdir(parents=True)
+    script.write_text(
+        f'#!/usr/bin/env bash\n[ "$1" = terraform-sha ] && echo {LIVE_1151}\n'
+    )
+    script.chmod(0o755)
+
+    assert healer.terraform_owes(healer.REPO, tmp_path, HEALTHY) is True
+    assert healer.terraform_owes(healer.REPO, tmp_path, LIVE_1151) is False
+
+    script.write_text("#!/usr/bin/env bash\nexit 1\n")
+    assert healer.terraform_owes(healer.REPO, tmp_path, HEALTHY) is False
+    assert "terraform check failed" in capsys.readouterr().out
+
+
 def test_a_failed_gateway_read_does_not_count_as_owing(tmp_path: Path, capsys) -> None:
     """Counted as owing, one failed read re-released a live
     tip once its Deploy was older than the stall, and used up that tip's one repair."""
@@ -670,19 +705,22 @@ def test_a_missing_release_script_does_not_end_the_tick(tmp_path: Path, capsys) 
     assert "gateway check failed" in capsys.readouterr().out
 
 
-def test_a_tick_dispatches_migrate_for_a_live_tip_the_gateway_still_owes(
-    tmp_path: Path,
+@pytest.mark.parametrize("owing", ["gateway_owes", "terraform_owes"])
+def test_a_tick_dispatches_migrate_for_a_live_tip_an_apply_still_owes(
+    tmp_path: Path, owing: str
 ) -> None:
-    """main() puts the tick's gateway read into the snapshot: with the apply owed, a
-    live tip past the stall gets its Migrate, which a dropped read would never send."""
+    """main() puts the gateway and Terraform reads into the snapshot: with either apply
+    owed, a live tip past the stall gets the Migrate a dropped read would never send."""
     snap = _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED)
     read: list[str] = []
     sent: list[str | None] = []
 
     def owed(repo: str, checkout: Path, tip: str) -> bool:
-        """The gateway's last apply is older than the tip."""
+        """This apply's last attempt is older than the tip."""
         read.append(tip)
         return True
+
+    other = "terraform_owes" if owing == "gateway_owes" else "gateway_owes"
 
     def send(repo: str, tip: str, workflow: str, *, rerun: int | None = None) -> bool:
         """Record the dispatch and report it sent."""
@@ -692,7 +730,8 @@ def test_a_tick_dispatches_migrate_for_a_live_tip_the_gateway_still_owes(
     with (
         patch.object(healer, "fetch", lambda repo: snap),
         patch.object(healer, "live_release", lambda repo, checkout: HEALTHY),
-        patch.object(healer, "gateway_owes", owed),
+        patch.object(healer, owing, owed),
+        patch.object(healer, other, lambda repo, checkout, tip: False),
         patch.object(healer, "dispatch", send),
         patch.object(healer, "landing_changed", lambda checkout: lambda s, h: False),
     ):
