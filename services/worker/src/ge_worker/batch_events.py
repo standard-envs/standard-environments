@@ -227,6 +227,8 @@ def call_record_notice(message: Received) -> CallRecordNotice | None:
             created = None
     except ValueError:
         created = None
+    if created is None:
+        raise ValueError("call-record notice has no valid creation time")
     return CallRecordNotice(
         name,
         tuple(sorted((str(k), str(v)) for k, v in fields.items())),
@@ -512,17 +514,17 @@ class EventConsumer:
     ) -> None:
         """Commit one look per named row, ack the batch, then wake each row once. A
         database failure nacks the batch; messages naming no row of ours are acked."""
-        names: set[Any] = set()
-        for message in batch:
-            if (name := route.parse(message)) is not None:
-                names.add(name)
-            elif not route.skips_are_normal:
-                logger.info(
-                    "%s event not ours or unparseable: %s",
-                    route.name,
-                    scrub(str(message.attributes)),
-                )
         try:
+            names: set[Any] = set()
+            for message in batch:
+                if (name := route.parse(message)) is not None:
+                    names.add(name)
+                elif not route.skips_are_normal:
+                    logger.info(
+                        "%s event not ours or unparseable: %s",
+                        route.name,
+                        scrub(str(message.attributes)),
+                    )
             woken = await self._commit(route, names)
         except Exception:
             await sub.nack([m.ack_id for m in batch])

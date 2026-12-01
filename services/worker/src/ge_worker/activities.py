@@ -862,7 +862,7 @@ class JobActivities:
 
     async def recover_local(self) -> int:
         """Recover revoked, exited, deleted and held rows for this deployment."""
-        with pass_lap("gateway-record-deletions"):
+        with pass_lap("deleted"):
             try:
                 await self._service.reconcile_gateway_call_records()
             except Exception as exc:  # noqa: BLE001 -- one failed sweep must not hold the others

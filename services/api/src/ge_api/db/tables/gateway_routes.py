@@ -336,7 +336,7 @@ class GatewaySyncAsk(Base):
     __tablename__ = "gateway_sync_asks"
     __table_args__ = (
         sa.CheckConstraint(
-            "kind IN ('saved_key', 'se_key', 'record_switch', 'record_delete')",
+            "kind IN ('saved_key', 'se_key', 'record_switch')",
             name="kind",
         ),
         sa.Index("ix_gateway_sync_asks_kind_subject", "kind", "subject"),
@@ -346,7 +346,7 @@ class GatewaySyncAsk(Base):
         sa.BigInteger, sa.Identity(always=True), primary_key=True
     )
     #: `saved_key` (subject: a credential id), `se_key` (subject: a LiteLLM token) or
-    #: `record_switch` or `record_delete` (subject: a user id).
+    #: `record_switch` (subject: a user id).
     kind: Mapped[str] = mapped_column(sa.Text, nullable=False)
     subject: Mapped[str] = mapped_column(sa.Text, nullable=False)
     #: The gateway an `se_key` token lives on, kept so a deleted row can still stop it.
@@ -440,6 +440,7 @@ class GatewayCallRecord(Base):
     __tablename__ = "gateway_call_records"
     __table_args__ = (
         sa.Index("ix_gateway_call_records_user_started", "user_id", "started_at"),
+        sa.Index("ix_gateway_call_records_object_created_at", "object_created_at"),
         sa.Index("ix_gateway_call_records_user_session", "user_id", "session"),
         sa.Index(
             "ix_gateway_call_records_user_se_key_started",
@@ -501,3 +502,17 @@ class GatewayCallDeletion(Base):
     generation: Mapped[int] = mapped_column(
         sa.BigInteger, nullable=False, server_default="0"
     )
+
+
+class GatewayCallWork(Base):
+    """Call-record asks kept out of the old gateway-sync queue."""
+
+    __tablename__ = "gateway_call_work"
+    __table_args__ = (
+        sa.CheckConstraint("kind IN ('delete', 'backfill', 'expiry')", name="kind"),
+        sa.Index("ix_gateway_call_work_kind_subject", "kind", "subject"),
+    )
+
+    work_id: Mapped[int] = mapped_column(sa.BigInteger, sa.Identity(), primary_key=True)
+    kind: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    subject: Mapped[str] = mapped_column(sa.Text, nullable=False)

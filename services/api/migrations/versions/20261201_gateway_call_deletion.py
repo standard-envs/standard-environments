@@ -1,4 +1,4 @@
-"""Durable gateway-record deletion requests and account-deletion handoff."""
+"""Durable gateway-record work, deletion requests and creation-time backfill."""
 
 import sqlalchemy as sa
 from alembic import op
@@ -9,22 +9,29 @@ branch_labels = None
 depends_on = None
 
 
-def _kinds(value: str) -> None:
-    """Replace the worker ask kind constraint."""
-    op.drop_constraint(
-        op.f("ck_gateway_sync_asks_kind"), "gateway_sync_asks", type_="check"
-    )
-    op.create_check_constraint(
-        op.f("ck_gateway_sync_asks_kind"), "gateway_sync_asks", value
-    )
-
-
 def upgrade() -> None:
-    """Keep requests until their exact cutoff has been removed from storage."""
-    _kinds("kind IN ('saved_key', 'se_key', 'record_switch', 'record_delete')")
+    """Protect new timestamps, queue old ones and retain deletion requests."""
     op.add_column(
         "gateway_call_records",
         sa.Column("object_created_at", sa.DateTime(timezone=True)),
+    )
+    op.create_index(
+        "ix_gateway_call_records_object_created_at",
+        "gateway_call_records",
+        ["object_created_at"],
+    )
+    op.create_table(
+        "gateway_call_work",
+        sa.Column("work_id", sa.BigInteger(), sa.Identity(), primary_key=True),
+        sa.Column("kind", sa.Text(), nullable=False),
+        sa.Column("subject", sa.Text(), nullable=False),
+        sa.CheckConstraint(
+            "kind IN ('delete', 'backfill', 'expiry')",
+            name=op.f("ck_gateway_call_work_kind"),
+        ),
+    )
+    op.create_index(
+        "ix_gateway_call_work_kind_subject", "gateway_call_work", ["kind", "subject"]
     )
     op.create_table(
         "gateway_call_deletions",
@@ -37,6 +44,25 @@ def upgrade() -> None:
         sa.Column("generation", sa.BigInteger(), nullable=False, server_default="0"),
     )
     op.execute("""
+        CREATE FUNCTION gateway_call_work_wake() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        BEGIN
+            PERFORM pg_notify('ge_worker_queues', 'queue:gateway-sync');
+            RETURN NULL;
+        END; $$;
+        CREATE TRIGGER gateway_call_work_wake AFTER INSERT ON gateway_call_work
+        FOR EACH ROW EXECUTE FUNCTION gateway_call_work_wake();
+        CREATE FUNCTION gateway_call_record_missing_time() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        BEGIN
+            INSERT INTO gateway_call_work (kind, subject)
+            VALUES ('backfill', 'legacy');
+            RETURN NULL;
+        END; $$;
+        CREATE TRIGGER gateway_call_record_missing_time AFTER INSERT
+        ON gateway_call_records FOR EACH ROW
+        WHEN (NEW.object_created_at IS NULL)
+        EXECUTE FUNCTION gateway_call_record_missing_time();
         CREATE FUNCTION gateway_call_deletion_generation() RETURNS trigger
         LANGUAGE plpgsql AS $$
         BEGIN
@@ -50,14 +76,14 @@ def upgrade() -> None:
         LANGUAGE plpgsql AS $$
         BEGIN
             IF NEW.pending THEN
-                INSERT INTO gateway_sync_asks (kind, subject)
-                VALUES ('record_delete', NEW.user_id);
+                INSERT INTO gateway_call_work (kind, subject)
+                VALUES ('delete', NEW.user_id);
             END IF;
             RETURN NULL;
         END; $$;
         CREATE TRIGGER gateway_call_deletion_ask AFTER INSERT OR UPDATE
-        ON gateway_call_deletions
-        FOR EACH ROW EXECUTE FUNCTION gateway_call_deletion_ask();
+        ON gateway_call_deletions FOR EACH ROW
+        EXECUTE FUNCTION gateway_call_deletion_ask();
         CREATE FUNCTION gateway_call_deletion_identity() RETURNS trigger
         LANGUAGE plpgsql AS $$
         BEGIN
@@ -73,15 +99,25 @@ def upgrade() -> None:
         CREATE TRIGGER gateway_call_deletion_identity AFTER INSERT ON identity_deletions
         FOR EACH ROW EXECUTE FUNCTION gateway_call_deletion_identity();
     """)
+    op.execute(
+        "INSERT INTO gateway_call_work (kind, subject) SELECT 'backfill', 'legacy' "
+        "WHERE EXISTS (SELECT 1 FROM gateway_call_records "
+        "WHERE object_created_at IS NULL)"
+    )
 
 
 def downgrade() -> None:
     """Remove the handoff; objects and index rows remain untouched."""
     op.execute("DROP TRIGGER gateway_call_deletion_identity ON identity_deletions")
     op.execute("DROP FUNCTION gateway_call_deletion_identity()")
+    op.execute("DROP TRIGGER gateway_call_record_missing_time ON gateway_call_records")
+    op.execute("DROP FUNCTION gateway_call_record_missing_time()")
     op.drop_table("gateway_call_deletions")
+    op.drop_table("gateway_call_work")
+    op.execute("DROP FUNCTION gateway_call_work_wake()")
+    op.drop_index(
+        "ix_gateway_call_records_object_created_at", table_name="gateway_call_records"
+    )
     op.drop_column("gateway_call_records", "object_created_at")
     op.execute("DROP FUNCTION gateway_call_deletion_ask()")
     op.execute("DROP FUNCTION gateway_call_deletion_generation()")
-    op.execute("DELETE FROM gateway_sync_asks WHERE kind = 'record_delete'")
-    _kinds("kind IN ('saved_key', 'se_key', 'record_switch')")

@@ -1704,9 +1704,9 @@ that bucket only, so it can add objects but never read or delete one. An `OBJECT
 notification on `users/` (`JSON_API_V1`, which carries the object's metadata) publishes to
 `<name>-call-records`, with one pull subscription per `event_deployments` entry, pulled by
 `call_record_subscriber_members`. The worker's `GATEWAY_CALL_EVENTS` route
-(`GE_WORKER_GATEWAY_CALLS_SUBSCRIPTION`) adds one `gateway_call_records` row per object from the
-notice's metadata and size alone, never reading the object, with `on conflict do nothing` on
-`object_name`, and acks after the commit. With the subscription unset, records stay in GCS
+(`GE_WORKER_GATEWAY_CALLS_SUBSCRIPTION`) adds an eligible `gateway_call_records` row from the notice's metadata, size and creation time,
+never reading the object body, with `on conflict do nothing` on `object_name`, and acks after
+the insert and post-commit check. A notice with no valid creation time is retried. With the subscription unset, records stay in GCS
 unindexed. No page reads records yet. `POST /settings/gateway-calls/deletion` asks to remove the
 caller's objects created through the request and `GET` reports whether the request is pending.
 Account tombstones ask for every owned record to be removed. The worker checks each object's
@@ -1715,13 +1715,16 @@ precondition, and removes index rows only for objects confirmed absent. A missin
 missing owner metadata, or failed storage operation leaves the request pending.
 
 The index insert excludes a tombstoned owner and an object at or before its owner's deletion
-cutoff. If a notice lacks its creation time and an owner has requested deletion, it is excluded
-because its age is unknown. A post-commit check requeues a deletion that raced the insert; a generation compare-and-set
+cutoff. A notice lacking its creation time is retried because its age is unknown. A post-commit check requeues a deletion that raced the insert; a generation compare-and-set
 keeps that requeue from being cleared by an older cleanup; the
 existing local reconcile recovers tombstoned owners with no request or surviving index rows and, when `GE_WORKER_GATEWAY_CALLS_RETENTION_DAYS`
-is set, expires objects by GCS creation time and removes missing index rows. The setting is unset
+is set, queues indexed objects by GCS creation time for expiry and removes their index rows after deletion.
+A one-time worker pass backfills legacy index times from object metadata; failures retry with backoff.
+Unindexed objects are not covered by the index-only expiry pass. New notices require a creation
+time, and legacy-worker inserts without one enqueue backfill. A later migration can make the
+column NOT NULL after the backfill completes. The setting is unset
 by default: no retention duration is chosen here. Notices older than a configured cutoff are not
-indexed. Bucket object list/get/delete permissions are granted only on this bucket to the configured
+indexed. Bucket object list/delete permissions are granted only on this bucket to the configured
 subscriber members by a custom role; the gateway Deploy job does not apply that grant, so it needs
 a manual Terraform apply before cleanup can succeed.
 

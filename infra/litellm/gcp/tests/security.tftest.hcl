@@ -336,7 +336,7 @@ run "call_records_bucket_is_private_and_the_gateway_only_adds_to_it" {
   assert {
     condition = (
       google_project_iam_custom_role.call_record_deletion.permissions == toset([
-        "storage.objects.list", "storage.objects.get", "storage.objects.delete"
+        "storage.objects.list", "storage.objects.delete"
       ]) &&
       alltrue([for member in var.call_record_subscriber_members :
         google_storage_bucket_iam_member.worker_deletes_call_records[member].bucket == google_storage_bucket.call_records.name &&
@@ -344,6 +344,6 @@ run "call_records_bucket_is_private_and_the_gateway_only_adds_to_it" {
         google_storage_bucket_iam_member.worker_deletes_call_records[member].role == google_project_iam_custom_role.call_record_deletion.id
       ])
     )
-    error_message = "Only configured workers may list, read metadata and delete call-record objects, with the grant on this bucket."
+    error_message = "Only configured workers may list metadata and delete call-record objects, with the grant on this bucket."
   }
 }

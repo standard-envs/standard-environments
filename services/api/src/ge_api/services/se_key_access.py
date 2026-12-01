@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from datetime import UTC, datetime
 from uuid import UUID
@@ -25,6 +24,7 @@ from ge_api.db.tables import (
     User,
     UserCredential,
 )
+from ge_api.db.tables.gateway_routes import GatewayCallWork
 from ge_api.db.tables.identity import ApiKey
 from ge_api.services.credentials import credential_health
 from ge_api.services.identity import can_sign_in
@@ -421,7 +421,6 @@ async def drain_sync_asks(
     store: SecretStore,
     *,
     byok_enabled: bool,
-    record_delete: Callable[[AsyncSession, str], Awaitable[None]] | None = None,
 ) -> tuple[bool, bool]:
     """Settle every asked subject once, deleting the asks read before it; returns
     whether any was asked and whether one failed, whose asks stay for the retry."""
@@ -450,12 +449,6 @@ async def drain_sync_asks(
                     )
                 elif kind == "record_switch":
                     await settle_record_switch(session, lifecycle, subject)
-                elif kind == "record_delete":
-                    if record_delete is None:
-                        raise RuntimeError(
-                            "call-record deletion worker is not configured"
-                        )
-                    await record_delete(session, subject)
                 else:
                     await stop_se_key(session, lifecycle, subject, gateway_id)
                 await session.execute(
@@ -475,7 +468,11 @@ async def wake_for_waiting_syncs(sessions: async_sessionmaker[AsyncSession]) -> 
     """The reconcile's gateway-sync wake step: send its own notice when any ask waits,
     so asks a failing pass left drain within one reconcile period."""
     async with sessions() as session, session.begin():
-        if not await session.scalar(sa.select(sa.exists().select_from(GatewaySyncAsk))):
+        waiting = sa.or_(
+            sa.exists().select_from(GatewaySyncAsk),
+            sa.exists().select_from(GatewayCallWork),
+        )
+        if not await session.scalar(sa.select(waiting)):
             return False
         await session.execute(
             sa.select(sa.func.pg_notify(QUEUE_CHANNEL, SYNC_RECONCILE_SUBJECT))
@@ -490,7 +487,6 @@ async def run_gateway_sync(
     stop: asyncio.Event,
     *,
     byok_enabled: bool,
-    record_delete: Callable[[AsyncSession, str], Awaitable[None]] | None = None,
 ) -> None:
     """Serve each ask as it commits, draining asks left at start or after a reconnect;
     a failed pass backs off until the reconcile's notice."""
@@ -512,7 +508,6 @@ async def run_gateway_sync(
                         lifecycle,
                         store,
                         byok_enabled=byok_enabled,
-                        record_delete=record_delete,
                     )
                     if failed:
                         rest, backoff = backoff, backoff * 2

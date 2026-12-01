@@ -8692,24 +8692,15 @@ class JobService:
 
     async def reconcile_gateway_call_records(self) -> int:
         """Recover tombstoned owners and expire records only when a policy is set."""
-        from ge_worker.call_record_deletion import (
-            bucket_for_subscription,
-            purge_retention,
-            reconcile_tombstones,
-        )
+        from ge_worker.call_record_deletion import expiry_asks, reconcile_tombstones
 
         async with self._sessionmaker() as session, session.begin():
             owners = await reconcile_tombstones(session)
         days = self._settings.gateway_calls_retention_days
         if days is not None:
-            bucket = await bucket_for_subscription(
-                self._settings.gateway_calls_subscription, self._services.settings
-            )
-            if bucket is None:
-                raise RuntimeError("call-record bucket is not configured")
             async with self._sessionmaker() as session, session.begin():
-                await purge_retention(
-                    session, bucket, datetime.now(UTC) - timedelta(days=days)
+                await session.execute(
+                    expiry_asks(datetime.now(UTC) - timedelta(days=days))
                 )
         return owners
 

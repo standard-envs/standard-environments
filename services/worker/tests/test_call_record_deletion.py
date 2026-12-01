@@ -116,6 +116,9 @@ def test_index_insert_checks_tombstones_in_the_same_statement() -> None:
     assert "insert into gateway_call_records" in sql
     assert "not (exists" in sql or "not exists" in sql
     assert "identities" in sql and "identity_deletions" in sql
+    assert "identities.user_id = call_notices.user_id" in sql
+    assert "identities.provider = identity_deletions.provider" in sql
+    assert "identities.subject = identity_deletions.subject" in sql
     assert "on conflict" in sql
 
 
@@ -235,6 +238,7 @@ async def test_failed_storage_delete_does_not_mark_request_complete() -> None:
     bucket = Mock()
     bucket.list_blobs.return_value = [item]
     session = Mock()
+    session.commit = AsyncMock()
     session.get = AsyncMock(
         return_value=Mock(
             user_id="owner", cutoff=NOW, pending=True, account_deleted=False
@@ -256,60 +260,6 @@ def test_call_records_bucket_comes_from_subscription_project() -> None:
     )
     assert bucket_name_for_subscription(None) is None
     assert bucket_name_for_subscription("malformed") is None
-
-
-async def test_gateway_sync_dispatches_record_deletion() -> None:
-    """The existing ask consumer sends deletion work to its injected handler."""
-    from contextlib import asynccontextmanager
-    from unittest.mock import AsyncMock
-
-    from ge_api.services.se_key_access import drain_sync_asks
-
-    read = Mock()
-    read.execute = AsyncMock(
-        return_value=Mock(all=lambda: [("record_delete", "owner", None, [7])])
-    )
-    write = Mock()
-    write.execute = AsyncMock()
-    write.commit = AsyncMock()
-    sessions_iter = iter((read, write))
-
-    @asynccontextmanager
-    async def sessions():
-        yield next(sessions_iter)
-
-    delete = AsyncMock()
-    worked, failed = await drain_sync_asks(
-        sessions, Mock(), Mock(), byok_enabled=False, record_delete=delete
-    )
-    assert (worked, failed) == (True, False)
-    delete.assert_awaited_once_with(write, "owner")
-    write.commit.assert_awaited_once()
-
-
-def test_retention_disabled_does_not_touch_storage() -> None:
-    """No retention period is invented while Dave's choice is pending."""
-    from ge_worker.call_record_deletion import delete_expired_objects
-
-    bucket = Mock()
-    assert list(delete_expired_objects(bucket, None)) == []
-    bucket.list_blobs.assert_not_called()
-
-
-def test_retention_deletes_only_objects_older_than_the_cutoff() -> None:
-    """The bucket's creation time, not an index timestamp, determines expiry."""
-    from ge_worker.call_record_deletion import delete_expired_objects
-
-    old = blob("owner", NOW - timedelta(seconds=1))
-    recent = blob("owner", NOW + timedelta(seconds=1))
-    unknown = blob("owner", NOW)
-    unknown.time_created = None
-    bucket = Mock()
-    bucket.list_blobs.return_value = [old, recent, unknown]
-    assert list(delete_expired_objects(bucket, NOW)) == [old.name]
-    old.delete.assert_called_once_with(if_generation_match=7)
-    recent.delete.assert_not_called()
-    unknown.delete.assert_not_called()
 
 
 async def test_request_endpoint_records_caller_and_returns_pending(
@@ -347,23 +297,6 @@ async def test_status_endpoint_shows_pending_until_worker_finishes() -> None:
     assert result.pending is True
 
 
-async def test_retention_purges_index_only_after_storage_succeeds() -> None:
-    """A failed object delete leaves its index row for the next reconcile."""
-    from unittest.mock import AsyncMock
-
-    from ge_worker.call_record_deletion import purge_retention
-
-    old = blob("owner", NOW - timedelta(seconds=1))
-    old.delete.side_effect = Forbidden("no access")
-    bucket = Mock()
-    bucket.list_blobs.return_value = [old]
-    session = Mock()
-    session.execute = AsyncMock()
-    with pytest.raises(Forbidden):
-        await purge_retention(session, bucket, NOW)
-    session.execute.assert_not_awaited()
-
-
 def test_index_insert_also_guards_a_users_deletion_cutoff() -> None:
     """A delayed finalize for a deleted object cannot restore its index row."""
     from sqlalchemy.dialects import postgresql
@@ -380,6 +313,8 @@ def test_index_insert_also_guards_a_users_deletion_cutoff() -> None:
     assert "gateway_call_deletions" in sql
     assert "cutoff" in sql
     assert "object_created_at" in sql
+    assert "<= gateway_call_deletions.cutoff" in sql
+    assert "gateway_call_deletions.user_id = call_notices.user_id" in sql
 
 
 async def test_post_commit_requeues_a_manual_deletion_after_a_late_notice() -> None:
@@ -434,6 +369,7 @@ async def test_completion_is_fenced_by_request_generation() -> None:
     from ge_worker.call_record_deletion import settle_deletion
 
     session = Mock()
+    session.commit = AsyncMock()
     session.get = AsyncMock(
         return_value=Mock(
             user_id="owner",
@@ -460,6 +396,7 @@ async def test_stale_completion_does_not_consume_the_requeued_request() -> None:
     from ge_worker.call_record_deletion import settle_deletion
 
     session = Mock()
+    session.commit = AsyncMock()
     session.get = AsyncMock(
         return_value=Mock(
             user_id="owner",
@@ -494,3 +431,355 @@ def test_recovery_does_not_requeue_already_pending_requests() -> None:
 
     sql = str(tombstones_requiring_recovery()).lower()
     assert "gateway_call_deletions.pending is false" in sql
+
+
+async def test_legacy_backfill_uses_storage_creation_time_not_index_time() -> None:
+    """A record indexed late keeps the object's actual, earlier creation time."""
+    from unittest.mock import AsyncMock
+
+    from ge_worker.call_record_deletion import backfill_creation_times
+
+    bucket = Mock()
+    stored = blob("owner", NOW - timedelta(days=20))
+    stored.name = "users/owner/sessions/s/call.json.gz"
+    bucket.list_blobs.return_value = [stored]
+    session = Mock()
+    session.execute = AsyncMock(
+        side_effect=[Mock(all=lambda: [(stored.name, "owner")]), Mock()]
+    )
+    session.commit = AsyncMock()
+    await backfill_creation_times(session, bucket)
+    statement = session.execute.await_args.args[0]
+    assert NOW - timedelta(days=20) in statement.compile().params.values()
+    assert session.commit.await_count == 2
+
+
+async def test_legacy_backfill_keeps_unreadable_rows_for_failure_retry() -> None:
+    """A failed metadata read never writes a guessed time or completes the ask."""
+    from unittest.mock import AsyncMock
+
+    from ge_worker.call_record_deletion import backfill_creation_times
+
+    bucket = Mock()
+    bucket.list_blobs.side_effect = Forbidden("no access")
+    session = Mock()
+    session.commit = AsyncMock()
+    session.execute = AsyncMock(
+        return_value=Mock(all=lambda: [("users/owner/x", "owner")])
+    )
+    session.rollback = AsyncMock()
+    with pytest.raises(RuntimeError, match="pending"):
+        await backfill_creation_times(session, bucket)
+    assert session.execute.await_count == 1
+
+
+def test_expiry_work_uses_object_time_and_durable_asks() -> None:
+    """The reconcile queues expired rows once and never lists a bucket."""
+    from ge_worker.call_record_deletion import expiry_asks
+
+    statement = expiry_asks(NOW)
+    sql = str(statement).lower()
+    assert "gateway_call_records.object_created_at" in sql
+    assert "gateway_call_work" in sql and "not (exists" in sql
+    assert NOW in statement.compile().params.values()
+
+
+def test_notice_without_creation_time_is_not_acknowledged_as_indexed() -> None:
+    """A malformed finalize notice retries instead of inventing its object's age."""
+    import json
+
+    from ge_worker.batch_events import Received, call_record_notice
+
+    message = Received(
+        "ack",
+        {"eventType": "OBJECT_FINALIZE", "objectId": "users/u/a"},
+        json.dumps(
+            {
+                "metadata": {
+                    "user_id": "u",
+                    "call_id": "c",
+                    "status": "success",
+                    "key_kind": "se",
+                }
+            }
+        ).encode(),
+    )
+    with pytest.raises(ValueError, match="creation time"):
+        call_record_notice(message)
+
+
+async def test_expiry_deletes_only_the_named_expired_generation() -> None:
+    """A queued expiry lists only its exact name and verifies the stored object."""
+    from unittest.mock import AsyncMock
+
+    from ge_worker.call_record_deletion import settle_expiry
+
+    created = NOW - timedelta(days=20)
+    record = Mock(user_id="owner", object_created_at=created)
+    session = Mock()
+    session.commit = AsyncMock()
+    session.get = AsyncMock(return_value=record)
+    session.execute = AsyncMock()
+    stored = blob("owner", created)
+    bucket = Mock()
+    stored.name = "users/owner/x"
+    bucket.list_blobs.return_value = [stored]
+    await settle_expiry(session, "users/owner/x", bucket, NOW)
+    bucket.list_blobs.assert_called_once_with(prefix="users/owner/x")
+    stored.delete.assert_called_once_with(if_generation_match=7)
+    assert (
+        "delete from gateway_call_records"
+        in str(session.execute.await_args.args[0]).lower()
+    )
+
+
+async def test_expiry_refuses_to_delete_a_replaced_object() -> None:
+    """An object recreated after indexing stays untouched and the ask retries."""
+    from unittest.mock import AsyncMock
+
+    from ge_worker.call_record_deletion import settle_expiry
+
+    session = Mock()
+    session.commit = AsyncMock()
+    session.get = AsyncMock(
+        return_value=Mock(user_id="owner", object_created_at=NOW - timedelta(days=20))
+    )
+    session.execute = AsyncMock()
+    stored = blob("owner", NOW + timedelta(seconds=1))
+    bucket = Mock()
+    stored.name = "users/owner/x"
+    bucket.list_blobs.return_value = [stored]
+    with pytest.raises(RuntimeError, match="changed"):
+        await settle_expiry(session, "users/owner/x", bucket, NOW)
+    stored.delete.assert_not_called()
+    session.execute.assert_not_awaited()
+
+
+def test_record_work_is_isolated_from_the_legacy_gateway_sync_table() -> None:
+    """An old worker that consumes gateway_sync_asks cannot consume record work."""
+    from ge_worker.call_record_deletion import expiry_asks
+
+    sql = str(expiry_asks(NOW)).lower()
+    assert "insert into gateway_call_work" in sql
+    assert "gateway_sync_asks" not in sql
+
+
+def test_record_work_migration_wakes_the_existing_gateway_subject() -> None:
+    """Each new record ask notifies the existing gateway-sync event subject."""
+    import importlib.util
+    from pathlib import Path
+    from unittest.mock import patch
+
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "api/migrations/versions/20261201_gateway_call_deletion.py"
+    )
+    spec = importlib.util.spec_from_file_location("gateway_deletion_migration", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    with (
+        patch.object(module.op, "execute") as execute,
+        patch.object(module.op, "create_table"),
+        patch.object(module.op, "add_column"),
+        patch.object(module.op, "create_index"),
+        patch.object(module.op, "f", side_effect=str),
+    ):
+        module.upgrade()
+    statements = " ".join(str(call.args[0]).lower() for call in execute.call_args_list)
+    assert "gateway_call_work" in statements
+    assert "pg_notify('ge_worker_queues', 'queue:gateway-sync')" in statements
+    assert "when (new.object_created_at is null)" in statements
+    assert "values ('backfill', 'legacy')" in statements
+    assert "where provider = new.provider and subject = new.subject" in statements
+    assert "account_deleted = true, pending = true" in statements
+
+
+def test_metadata_listing_requires_exact_name_not_just_prefix() -> None:
+    """A longer object sharing a prefix cannot stand in for the requested object."""
+    from ge_worker.call_record_deletion import exact_object
+
+    wrong = blob("owner", NOW)
+    wrong.name = "users/owner/call-extra"
+    wanted = blob("owner", NOW)
+    wanted.name = "users/owner/call"
+    bucket = Mock()
+    bucket.list_blobs.return_value = [wrong, wanted]
+    assert exact_object(bucket, "users/owner/call") is wanted
+    bucket.list_blobs.assert_called_once_with(prefix="users/owner/call")
+    bucket.list_blobs.return_value = [wrong]
+    assert exact_object(bucket, "users/owner/call") is None
+
+
+async def test_deletion_ends_read_transaction_before_storage_io() -> None:
+    """A long bucket operation cannot leave the read transaction idle in Cloud SQL."""
+    from unittest.mock import AsyncMock, call
+
+    from ge_worker.call_record_deletion import settle_deletion
+
+    events = Mock()
+    session = Mock()
+    session.get = AsyncMock(
+        return_value=Mock(cutoff=NOW, pending=True, account_deleted=False, generation=1)
+    )
+    session.scalars = AsyncMock(return_value=[])
+    session.commit = AsyncMock(side_effect=lambda: events("commit"))
+    session.execute = AsyncMock(return_value=Mock(rowcount=1))
+    bucket = Mock()
+    bucket.list_blobs.side_effect = lambda **_: (events("storage"), [])[1]
+    await settle_deletion(session, "owner", bucket)
+    assert events.call_args_list[0:2] == [call("commit"), call("storage")]
+
+
+async def test_slow_record_work_does_not_hold_gateway_revocations() -> None:
+    """A blocked storage handler runs separately from the existing key consumer."""
+    import asyncio
+    from contextlib import asynccontextmanager
+    from unittest.mock import AsyncMock
+
+    from ge_api.services.se_key_access import drain_sync_asks
+    from ge_worker.call_record_deletion import drain_record_work
+
+    blocked = asyncio.Event()
+    entered = asyncio.Event()
+    record_read = Mock()
+    record_read.execute = AsyncMock(
+        return_value=Mock(all=lambda: [("delete", "owner", [1])])
+    )
+    record_write = Mock()
+    record_write.execute = AsyncMock()
+    record_write.commit = AsyncMock()
+    record_sessions = iter((record_read, record_write))
+
+    @asynccontextmanager
+    async def records():
+        yield next(record_sessions)
+
+    async def storage(_session, _kind, _subject):
+        entered.set()
+        await blocked.wait()
+
+    work = asyncio.create_task(drain_record_work(records, storage))
+    await entered.wait()
+    try:
+        sync_read = Mock()
+        sync_read.execute = AsyncMock(return_value=Mock(all=lambda: []))
+
+        @asynccontextmanager
+        async def sync_sessions():
+            yield sync_read
+
+        assert await drain_sync_asks(
+            sync_sessions, Mock(), Mock(), byok_enabled=False
+        ) == (False, False)
+        assert not work.done()
+    finally:
+        blocked.set()
+        await work
+
+
+def test_index_cleanup_uses_one_array_parameter_for_large_histories() -> None:
+    """Deletion does not exceed asyncpg's bind limit when an owner has many calls."""
+    from sqlalchemy.dialects import postgresql
+
+    from ge_worker.call_record_deletion import missing_rows_delete
+
+    names = [f"users/owner/{n}" for n in range(32768)]
+    compiled = missing_rows_delete("owner", names).compile(dialect=postgresql.dialect())
+    assert any(value == names for value in compiled.params.values())
+    assert len(compiled.params) < 10
+    assert "ANY" in str(compiled)
+
+
+def test_retention_zero_is_rejected_instead_of_disabling_expiry() -> None:
+    """An explicitly invalid retention length cannot silently become unset."""
+    from pydantic import ValidationError
+
+    from ge_worker.settings import WorkerSettings
+
+    with pytest.raises(ValidationError):
+        WorkerSettings(gateway_calls_retention_days=0)
+
+
+def test_deletion_routes_require_the_authenticated_principal() -> None:
+    """Both registered deletion operations depend on the current-user auth guard."""
+    from ge_api.deps import get_current_user
+    from ge_api.routers.settings import router
+
+    operations = [
+        r for r in router.routes if r.path == "/settings/gateway-calls/deletion"
+    ]
+    assert {method for r in operations for method in r.methods} == {"GET", "POST"}
+    for route in operations:
+        assert any(dep.call is get_current_user for dep in route.dependant.dependencies)
+
+
+async def test_current_user_rejects_missing_identity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A missing identity cannot satisfy the deletion routes' shared dependency."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException
+
+    from ge_api import deps
+
+    services = SimpleNamespace(
+        identity=SimpleNamespace(authenticate=AsyncMock(return_value=None))
+    )
+    monkeypatch.setattr(deps, "get_services", lambda _request: services)
+    request = SimpleNamespace(headers={})
+    with pytest.raises(HTTPException) as exc:
+        await deps.get_current_user(request)
+    assert exc.value.status_code == 401
+
+
+def test_explicit_bucket_allows_cleanup_without_a_subscription() -> None:
+    """An installation may name its bucket when event indexing is disabled."""
+    from ge_worker.call_record_deletion import bucket_name_for_subscription
+
+    assert (
+        bucket_name_for_subscription(None, "project-a-gateway-calls")
+        == "project-a-gateway-calls"
+    )
+
+
+async def test_legacy_backfill_rejects_a_different_objects_owner() -> None:
+    """A replaced object cannot lend another owner's creation time to this index row."""
+    from unittest.mock import AsyncMock
+
+    from ge_worker.call_record_deletion import backfill_creation_times
+
+    stored = blob("other", NOW)
+    stored.name = "users/owner/x"
+    bucket = Mock()
+    bucket.list_blobs.return_value = [stored]
+    session = Mock()
+    session.commit = AsyncMock()
+    session.rollback = AsyncMock()
+    session.execute = AsyncMock(return_value=Mock(all=lambda: [(stored.name, "owner")]))
+    with pytest.raises(RuntimeError, match="pending"):
+        await backfill_creation_times(session, bucket)
+    assert session.execute.await_count == 1
+
+
+async def test_retry_removes_index_for_objects_deleted_before_a_failure() -> None:
+    """A partial storage pass can be resumed without leaving its old index rows."""
+    from unittest.mock import AsyncMock
+
+    from ge_worker.call_record_deletion import settle_deletion
+
+    session = Mock()
+    session.commit = AsyncMock()
+    session.get = AsyncMock(
+        return_value=Mock(cutoff=NOW, pending=True, account_deleted=False, generation=2)
+    )
+    session.scalars = AsyncMock(return_value=["users/owner/call"])
+    session.execute = AsyncMock(return_value=Mock(rowcount=1))
+    bucket = Mock()
+    bucket.list_blobs.return_value = []
+    await settle_deletion(session, "owner", bucket)
+    statements = [str(call.args[0]).lower() for call in session.execute.await_args_list]
+    assert "delete from gateway_call_records" in statements[0]
+    assert "update gateway_call_deletions" in statements[1]

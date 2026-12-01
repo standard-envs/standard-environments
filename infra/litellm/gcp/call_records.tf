@@ -24,7 +24,7 @@ resource "google_project_iam_custom_role" "call_record_deletion" {
   project     = var.project_id
   role_id     = "geGatewayCallRecordDeletion"
   title       = "GE gateway call record deletion"
-  permissions = ["storage.objects.list", "storage.objects.get", "storage.objects.delete"]
+  permissions = ["storage.objects.list", "storage.objects.delete"]
 }
 
 resource "google_storage_bucket_iam_member" "worker_deletes_call_records" {
