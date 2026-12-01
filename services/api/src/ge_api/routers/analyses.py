@@ -60,6 +60,7 @@ from ge_api.services.analyses import (
     target_spec,
 )
 from ge_api.services.analysis_deletion import delete_analysis, preview_analysis_deletion
+from ge_api.services.analysis_target_context import jobs_target_context
 from ge_api.services.bundle_stream import UploadRefused
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.dataset_leaderboard import contributor_label
@@ -612,6 +613,16 @@ async def read_analysis(
         if context and context.group_id
         else None
     )
+    target_context = (
+        await jobs_target_context(
+            session,
+            principal,
+            facts.job_ids.get(row.analysis_id, []),
+            facts.trial_ids.get(row.analysis_id, []),
+        )
+        if row.target_kind == AnalysisTarget.JOBS
+        else None
+    )
     return AnalysisDetailRead(
         **read.model_dump(),
         dataset_id=(
@@ -624,6 +635,10 @@ async def read_analysis(
         custom_benchmark_id=group.custom_benchmark_id if group else None,
         config_digest=found_round.config_digest if found_round else None,
         round_number=found_round.round_number if found_round else None,
+        task_id=target_context.task_id if target_context else None,
+        task_name=target_context.task_name if target_context else None,
+        target_agent=target_context.target_agent if target_context else None,
+        target_model=target_context.target_model if target_context else None,
         entry_file=ENTRY_FILE,
     )
 

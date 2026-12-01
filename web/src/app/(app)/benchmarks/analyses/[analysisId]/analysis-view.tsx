@@ -8,7 +8,7 @@ import { useState } from "react";
 import { pluginSettingsHref } from "@/app/(app)/settings/settings-sections";
 import { AnalysisDeleteMenu } from "@/components/analysis-delete";
 import { AnalysisReport } from "@/components/analysis-report";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import {
@@ -22,6 +22,7 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { useAnalysisFiles } from "@/data/analysis-files-hooks";
 import { analysesQuery, analysisSummaryQuery } from "@/data/analysis-queries";
 import { displayModelName } from "@/lib/self-hosted";
+import { taskPageHref } from "@/lib/task-links";
 import { formatViewerDate } from "@/lib/utils";
 
 /** The target an analysis read, as the list routes name it. */
@@ -33,6 +34,25 @@ function targetOf(detail: AnalysisDetail): AnalysisTarget | null {
   if (detail.targetKind === "round") return { kind: "round", roundId: detail.roundId! };
   if (detail.targetKind === "run_group") return { kind: "run_group", groupId: detail.groupId! };
   return { kind: "jobs", jobIds: detail.jobIds, trialIds: detail.trialIds };
+}
+
+/** The evaluated harness and model label for a jobs analysis, when uniform across runs. */
+function targetConfigLabel(detail: AnalysisDetail): string | null {
+  const parts = [detail.targetAgent, detail.targetModel ? displayModelName(detail.targetModel) : null].filter(Boolean);
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+/** Label for `analyses.model`: the analyst on analysis targets, else the plugin model. */
+function modelRoleLabel(targetKind: AnalysisDetail["targetKind"]): string {
+  return targetKind === "event" || targetKind === "refinement" ? "model" : "analyst";
+}
+
+/** Link back to the evaluated task (and exact job for single-job analyses), or /tasks. */
+function taskBackHref(detail: AnalysisDetail): string {
+  if (!detail.taskId) return "/tasks";
+  return detail.jobIds.length === 1
+    ? taskPageHref(detail.taskId, { job: detail.jobIds[0] })
+    : taskPageHref(detail.taskId);
 }
 
 /** The header's link back, title and what the analysis read, per target kind. */
@@ -65,7 +85,15 @@ function heading(detail: AnalysisDetail): { href: string; eyebrow: string; title
     };
   }
   const count = detail.jobIds.length;
-  return { href: "/tasks", eyebrow: "evaluations / analysis", title: `Analysis of ${count} task run${count === 1 ? "" : "s"}` };
+  const config = targetConfigLabel(detail);
+  const href = taskBackHref(detail);
+  const eyebrow = detail.taskId ? "task / analysis" : "evaluations / analysis";
+  if (detail.taskName) {
+    const base = config ? `${detail.taskName} · ${config}` : detail.taskName;
+    return { href, eyebrow, title: count > 1 ? `${base} (${count} runs)` : base };
+  }
+  const base = `Analysis of ${count} task run${count === 1 ? "" : "s"}`;
+  return { href, eyebrow, title: config ? `${base} · ${config}` : base };
 }
 
 /** One analysis of a round, run group or chosen jobs: its summary, sections and results. */
@@ -125,7 +153,10 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
       <WorkspaceHeader
         eyebrow={
           head ? (
-            <Link href={head.href} className="hover:text-text">
+            <Link
+              href={head.href}
+              className={buttonVariants({ variant: "default", size: "sm" })}
+            >
               {head.eyebrow}
             </Link>
           ) : "analysis"
@@ -134,7 +165,7 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
         actions={detail ? <AnalysisDeleteMenu analysis={detail} onDeleted={leaveDeletedAnalysis} /> : null}
         description={
           detail
-            ? `${detail.producer}${detail.model ? ` · ${displayModelName(detail.model)}` : ""} · by ${detail.author} · ${formatViewerDate(detail.createdAt)}`
+            ? `${detail.producer}${detail.model ? ` · ${modelRoleLabel(detail.targetKind)}: ${displayModelName(detail.model)}` : ""} · by ${detail.author} · ${formatViewerDate(detail.createdAt)}`
             : "An analysis of a round, a run group or chosen task runs."
         }
         meta={

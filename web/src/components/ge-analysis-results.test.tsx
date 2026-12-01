@@ -21,7 +21,7 @@ it("hides a BYOK route prefix from the report model label", async () => {
   } as never);
   render(<QueryClientProvider client={new QueryClient()}><GEAnalysisResults analysisId="saved-report" /></QueryClientProvider>);
   const label = await screen.findByText(/run-analysis@0\.3\.0/);
-  expect(label).toHaveTextContent("anthropic/claude-haiku-5-5");
+  expect(label).toHaveTextContent("analyst: anthropic/claude-haiku-5-5");
   expect(label).not.toHaveTextContent("openai/byok/");
 });
 

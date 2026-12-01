@@ -67,6 +67,10 @@ function renderPanel(files: string[], report: string | null) {
     customBenchmarkId: null,
     configDigest: null,
     roundNumber: null,
+    taskId: null,
+    taskName: null,
+    targetAgent: null,
+    targetModel: null,
     entryFile: "SUMMARY.md",
     files: files.map(file),
   } as analysesApi.AnalysisDetail);

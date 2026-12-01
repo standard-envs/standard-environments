@@ -13,7 +13,8 @@ function detail(overrides: Partial<api.AnalysisDetail> = {}): api.AnalysisDetail
     tokens: null, fileCount: 1, producer: "run-analysis@0.6.0", model: "test/model",
     author: "Dev Contributor", createdAt: "2026-10-19T12:00:00Z", datasetId: null,
     customBenchmarkId: "c01beb85-f6c3-41d8-969c-cd36a344ef8e", configDigest: null,
-    roundNumber: null, entryFile: "SUMMARY.md", files: [{ path: "SUMMARY.md",
+    roundNumber: null, taskId: null, taskName: null, targetAgent: null, targetModel: null,
+    entryFile: "SUMMARY.md", files: [{ path: "SUMMARY.md",
       directory: false, sizeBytes: 10, digest: `sha256:${"a".repeat(64)}`, mode: "0644" }],
     ...overrides,
   };

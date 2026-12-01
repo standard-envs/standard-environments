@@ -1,0 +1,56 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "gemini-4-neon-high/sta-118-single-task-analysis-header"
+  at: "2026-12-01T05:31:26.894805Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all seven notes with rg for AnalysisDetailRead, read_analysis, analysis-view, ge-analysis-results, analyze-control, analyze.json, target_agent and target_model; none describe AnalysisDetailRead's jobs-target header fields or analyst model labeling (only historical attestations matched). Bodies were not re-read."
+  details: "Flagged only because schemas.py, routers/analyses.py, services/analyses.py and docs_seed/analyze.json changed for STA-118."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "gemini-4-neon-high/sta-118-single-task-analysis-header"
+  at: "2026-12-01T05:31:26.894805Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all seven notes with rg for AnalysisDetailRead, read_analysis, analysis-view, ge-analysis-results, analyze-control, analyze.json, target_agent and target_model; none describe AnalysisDetailRead's jobs-target header fields or analyst model labeling (only historical attestations matched). Bodies were not re-read."
+  details: "Flagged only because schemas.py, routers/analyses.py, services/analyses.py and docs_seed/analyze.json changed for STA-118."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "gemini-4-neon-high/sta-118-single-task-analysis-header"
+  at: "2026-12-01T05:31:26.894805Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all seven notes with rg for AnalysisDetailRead, read_analysis, analysis-view, ge-analysis-results, analyze-control, analyze.json, target_agent and target_model; none describe AnalysisDetailRead's jobs-target header fields or analyst model labeling (only historical attestations matched). Bodies were not re-read."
+  details: "Flagged only because schemas.py, routers/analyses.py, services/analyses.py and docs_seed/analyze.json changed for STA-118."
+- note: "okf/architectures/run-submission.md"
+  by: "gemini-4-neon-high/sta-118-single-task-analysis-header"
+  at: "2026-12-01T05:31:26.894805Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all seven notes with rg for AnalysisDetailRead, read_analysis, analysis-view, ge-analysis-results, analyze-control, analyze.json, target_agent and target_model; none describe AnalysisDetailRead's jobs-target header fields or analyst model labeling (only historical attestations matched). Bodies were not re-read."
+  details: "Flagged only because schemas.py, routers/analyses.py, services/analyses.py and docs_seed/analyze.json changed for STA-118."
+- note: "okf/architectures/task-qa.md"
+  by: "gemini-4-neon-high/sta-118-single-task-analysis-header"
+  at: "2026-12-01T05:31:26.894805Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all seven notes with rg for AnalysisDetailRead, read_analysis, analysis-view, ge-analysis-results, analyze-control, analyze.json, target_agent and target_model; none describe AnalysisDetailRead's jobs-target header fields or analyst model labeling (only historical attestations matched). Bodies were not re-read."
+  details: "Flagged only because schemas.py, routers/analyses.py, services/analyses.py and docs_seed/analyze.json changed for STA-118."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "gemini-4-neon-high/sta-118-single-task-analysis-header"
+  at: "2026-12-01T05:31:26.894805Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all seven notes with rg for AnalysisDetailRead, read_analysis, analysis-view, ge-analysis-results, analyze-control, analyze.json, target_agent and target_model; none describe AnalysisDetailRead's jobs-target header fields or analyst model labeling (only historical attestations matched). Bodies were not re-read."
+  details: "Flagged only because schemas.py, routers/analyses.py, services/analyses.py and docs_seed/analyze.json changed for STA-118."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "gemini-4-neon-high/sta-118-single-task-analysis-header"
+  at: "2026-12-01T05:31:26.894805Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all seven notes with rg for AnalysisDetailRead, read_analysis, analysis-view, ge-analysis-results, analyze-control, analyze.json, target_agent and target_model; none describe AnalysisDetailRead's jobs-target header fields or analyst model labeling (only historical attestations matched). Bodies were not re-read."
+  details: "Flagged only because schemas.py, routers/analyses.py, services/analyses.py and docs_seed/analyze.json changed for STA-118."
+- note: "okf/architectures/analyze-board.md"
+  by: "gemini-4-neon-high/sta-118-single-task-analysis-header"
+  at: "2026-12-01T05:33:39.344911Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/analyze-board.md with rg for AnalysisDetailRead, analysis-view, ge-analysis-results, analyze-control, target_agent and target_model; no matches. Body was not re-read."
+  details: "Flagged only because okf/strategy/ge-analyze-implementation.md was updated for STA-118."

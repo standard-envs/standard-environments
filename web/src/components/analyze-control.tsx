@@ -179,7 +179,7 @@ export function AnalyzeControl({ target, label = `${SITE_SHORT_NAME} analyze`, l
             >
               {ready.map((entry, index) => (
                 <option key={entry.analysisId} value={entry.analysisId}>
-                  {index === 0 ? "Newest · " : ""}{new Date(entry.createdAt).toLocaleString()}{entry.model ? ` · ${displayModelName(entry.model)}` : ""}
+                  {index === 0 ? "Newest · " : ""}{new Date(entry.createdAt).toLocaleString()}{entry.model ? ` · analyst: ${displayModelName(entry.model)}` : ""}
                 </option>
               ))}
             </select>

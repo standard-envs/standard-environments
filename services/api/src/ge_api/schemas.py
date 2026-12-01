@@ -5719,12 +5719,16 @@ class PluginOrderRead(BaseModel):
 
 
 class AnalysisDetailRead(AnalysisRead):
-    """One analysis with its target's benchmark; its files page at /files."""
+    """One analysis with its target context; its files page at /files."""
 
     dataset_id: UUID | None = None
     custom_benchmark_id: UUID | None = None
     config_digest: str | None = None
     round_number: int | None = Field(default=None, ge=1)
+    task_id: UUID | None = None
+    task_name: str | None = None
+    target_agent: str | None = None
+    target_model: str | None = None
     entry_file: str
 
 
