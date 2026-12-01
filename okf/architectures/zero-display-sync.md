@@ -66,7 +66,9 @@ three keyed queries that take no argument and filter on the token's account:
 transaction (names, links, `profile_complete` and `record_gateway_calls`; no email,
 hash or token), and the page's email comes from the verified WorkOS session. The key
 and repository tables publish named columns only, the key row's salt and hash never
-among them, and the repository link follows its source through `repoBenchmarks`. The
+among them, and the repository link follows its source through `repoBenchmarks`; a link
+whose benchmark is archived is not read, as REST's live-benchmark join drops it, and the
+two columns that decides are `custom_benchmarks.benchmark_id` and `archived_at`. The
 repository list has no cap: the 200 came with #797, which named no incident. A page
 trades one `read_fallback` line per read and reason when it answers from REST instead;
 the Repositories page's per-source manifest and import reads are GitHub-backed and

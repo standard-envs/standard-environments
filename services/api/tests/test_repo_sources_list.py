@@ -21,7 +21,7 @@ class RecordingSession:
 
 
 async def test_the_source_list_builds_no_limit_clause() -> None:
-    """The 200-source cap came with #797, which named no incident, so nothing bounds it."""
+    """The 200-source cap came with #797, which named no incident."""
     session = RecordingSession()
     rows = await list_repo_sources(session, SimpleNamespace(user_id="alice"))
 
