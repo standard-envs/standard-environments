@@ -6,9 +6,9 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from benchmark_sharing_authoring_locks_support import _wait_locked
+from custom_benchmark_rounds_api_support import OWNER, _group, _trial
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_benchmark_sharing_authoring_locks import _wait_locked
-from test_custom_benchmark_rounds_api import OWNER, _group, _trial
 
 import ge_api
 from ge_api.db.tables import (

@@ -1031,8 +1031,8 @@ async def test_automatic_retry_rolls_back_a_partially_affordable_source(
 
 
 # Review finding shown invalid (lookup results unchecked): this test checks the binds; a
-# lookup that returns nothing or raises fails test_comparison_verdicts.py's landed-job
-# and regrade verdict tests, which drain through `follow_comparisons`.
+# lookup that returns nothing or raises failed the landed-job and regrade verdict tests
+# that drained through `follow_comparisons`; STA-107 deleted them.
 @pytest.mark.parametrize("kept", [False, True])
 async def test_automatic_retry_binds_as_many_parameters_for_any_source_size(
     client, session, users, kept

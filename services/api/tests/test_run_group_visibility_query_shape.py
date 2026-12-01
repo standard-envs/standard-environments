@@ -8,12 +8,12 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from custom_benchmark_rounds_api_support import ADMIN, STRANGER
+from custom_benchmark_rounds_api_support import _benchmark as _custom_benchmark
+from custom_benchmark_rounds_api_support import _group as _custom_group
+from group_void_rerun_support import _api_trial, _slots
 from run_groups_api_support import USER
 from run_groups_api_support import _benchmark as _task_set
-from test_custom_benchmark_rounds_api import ADMIN, STRANGER
-from test_custom_benchmark_rounds_api import _benchmark as _custom_benchmark
-from test_custom_benchmark_rounds_api import _group as _custom_group
-from test_group_void_rerun import _api_trial, _slots
 from test_run_audience_keys import READER
 from test_run_group_visibility import _add_local_regrade, _group_with_local_source
 

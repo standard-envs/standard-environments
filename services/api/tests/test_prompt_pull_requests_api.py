@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
-from test_custom_benchmarks_api import BODY as BENCHMARK
+from custom_benchmarks_api_support import BODY as BENCHMARK
 from test_prompt_workspaces_api import (
     ORCHESTRATOR,
     PLUGIN_FILES,

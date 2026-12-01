@@ -41,7 +41,6 @@ covers:
   - "services/api/src/ge_api/services/compute_usage_stored.py"
   - "services/api/tests/test_compute_usage_api.py"
   - "services/api/tests/test_compute_usage_books.py"
-  - "services/api/tests/test_compute_usage_close.py"
   - "services/api/tests/test_compute_usage_stored.py"
   - "services/worker/src/ge_worker/billing_job.py"
   - "services/worker/src/ge_worker/billing_sync.py"

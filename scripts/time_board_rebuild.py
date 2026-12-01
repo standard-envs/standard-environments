@@ -105,7 +105,7 @@ async def _scored_once_more(
     """Score one more trial of the first model on the first task, drained as a job
     end drains it, which marks the boards that hold it."""
     import sqlalchemy as sa
-    from test_custom_benchmark_rounds_api import FINISHED, _trial
+    from custom_benchmark_rounds_api_support import FINISHED, _trial
 
     from ge_api.db.tables import CustomBenchmarkTask, RunGroup, Task
     from ge_api.testing import drain_score_queue
@@ -140,9 +140,9 @@ async def measure(
     """Time each case's passes on a benchmark of *configurations* by *tasks*, its one
     Standard group and one model setup; returns each pass's case, rep and fields."""
     from leaderboard_groups_support import seed_board_evidence
+    from leaderboard_model_refresh_support import _settings
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
     from sqlalchemy.pool import NullPool
-    from test_leaderboard_model_refresh import _settings
 
     from ge_api import testing
     from ge_api.services.analyze_rebuild import rebuild_owner

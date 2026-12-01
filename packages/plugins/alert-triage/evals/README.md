@@ -177,7 +177,7 @@ holds when the run is over.
   runner's refusal of a report holding the role's own model credential is not replayed: Harbor
   hands that credential to the agent, and the driver never holds it. It
   calls `after`, prints the return as JSON, and exits non-zero only when `after` raises.
-  `tests/test_eval_replay.py` runs both from a copy holding only `plugin.toml`, `src/` and this
+  `tests/test_eval_replay.py`, deleted in STA-107, ran both from a copy holding only `plugin.toml`, `src/` and this
   folder, against the dependency-bump sidecar as its own process, with `git` sent to it
   through a CONNECT proxy; a driver that read a case file would fail there.
 

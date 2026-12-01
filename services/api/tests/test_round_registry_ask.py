@@ -7,11 +7,11 @@ import asyncio
 from contextlib import nullcontext
 
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_dataset_reads_api import (
+from dataset_reads_api_support import (
     _complete_round,
     two_publications,  # noqa: F401  (fixture)
 )
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_round_registry_marks import FINISHED
 
 from ge_api import cli

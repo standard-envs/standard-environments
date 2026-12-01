@@ -7,10 +7,10 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 import sqlalchemy as sa
+from custom_benchmark_rounds_api_support import OWNER, _trial
+from dataset_reads_api_support import _digest, _publication
 from harbor_dataset_test_support import session_scope_for
 from sqlalchemy.exc import IntegrityError
-from test_custom_benchmark_rounds_api import OWNER, _trial
-from test_dataset_reads_api import _digest, _publication
 from test_run_totals import _page, _project, _public_family
 from test_score_projection_check import _run as _check
 

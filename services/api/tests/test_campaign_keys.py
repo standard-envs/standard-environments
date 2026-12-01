@@ -9,11 +9,11 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from benchmark_facets_support import _membership
+from benchmark_sharing_authoring_locks_support import _wait_locked
+from dataset_reads_api_support import _member, _publication
 from run_group_summary_support import _migration
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from test_benchmark_facets import _membership
-from test_benchmark_sharing_authoring_locks import _wait_locked
-from test_dataset_reads_api import _member, _publication
 
 from ge_api.db.tables import (
     Campaign,

@@ -3,10 +3,10 @@
 from uuid import uuid4
 
 import pytest
-from test_analyze_board import _scored
+from analyze_board_support import _scored
+from custom_benchmark_rounds_api_support import ADMIN, OWNER, STRANGER
+from dataset_groups_support import _own_round
 from test_analyze_board_public import _dataset, _round
-from test_custom_benchmark_rounds_api import ADMIN, OWNER, STRANGER
-from test_dataset_groups import _own_round
 
 from ge_api.deps import get_session
 from ge_api.leaderboard_model_schemas import (

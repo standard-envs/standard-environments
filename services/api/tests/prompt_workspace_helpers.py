@@ -7,8 +7,8 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from custom_benchmarks_api_support import BODY as BENCHMARK
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from test_custom_benchmarks_api import BODY as BENCHMARK
 from test_repo_imports_api import COMMIT, REPO, FakeRepo, _import, _source, task_folder
 from test_repo_imports_api import repo as repo
 from test_repo_sources_api import OWNER, VALID_MANIFEST, recorded

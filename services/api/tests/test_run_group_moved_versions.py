@@ -9,26 +9,26 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from run_group_summary_support import (
-    _row,
-)
-from run_groups_api_support import USER, _benchmark, _request
-from test_custom_benchmark_rounds_api import (
+from custom_benchmark_rounds_api_support import (
     FINISHED,
     OWNER,
     READ_SHARE,
     STRANGER,
     _trial,
 )
-from test_custom_benchmark_rounds_api import (
+from custom_benchmark_rounds_api_support import (
     _benchmark as _custom_benchmark,
 )
-from test_custom_benchmark_rounds_api import (
+from custom_benchmark_rounds_api_support import (
     _group as _custom_group,
 )
-from test_group_void_rerun import (
+from group_void_rerun_support import (
     _shared_job,
 )
+from run_group_summary_support import (
+    _row,
+)
+from run_groups_api_support import USER, _benchmark, _request
 from test_run_groups_api_regrade import _next_version
 
 from ge_api.db.tables import (

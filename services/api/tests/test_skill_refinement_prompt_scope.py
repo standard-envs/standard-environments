@@ -3,8 +3,8 @@
 from uuid import UUID, uuid4
 
 import pytest
+from analyses_api_support import _job
 from prompt_workspace_helpers import as_new_commit
-from test_analyses_api import _job
 from test_plugin_runs_api import ADMIN
 from test_prompt_workspaces_api import (
     ORCHESTRATOR,

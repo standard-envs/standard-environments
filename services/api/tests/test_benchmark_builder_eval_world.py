@@ -16,6 +16,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from dataset_reads_api_support import _classify, _digest, _publication
 from fastapi import HTTPException
 from test_benchmark_builder_tools import (
     CAPABILITY,
@@ -26,7 +27,6 @@ from test_benchmark_builder_tools import (
     _parents,
     _turn,
 )
-from test_dataset_reads_api import _classify, _digest, _publication
 from test_task_catalog_search import community, describe
 
 from ge_api.db.tables import CanonicalDatasetPublication as Publication

@@ -6,6 +6,7 @@ from __future__ import annotations
 from datetime import timedelta
 from uuid import uuid4
 
+from custom_benchmark_rounds_api_support import FINISHED, _group, _trial
 from public_analysis_support import (
     CAPABILITIES,
     DOMAINS,
@@ -15,7 +16,6 @@ from public_analysis_support import (
     _labelled,
     _pass,
 )
-from test_custom_benchmark_rounds_api import FINISHED, _group, _trial
 from test_public_benchmarks import _parts
 from test_public_listing_shape import _retag
 

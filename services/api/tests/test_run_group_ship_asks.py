@@ -7,9 +7,9 @@ import re
 from types import SimpleNamespace
 
 import sqlalchemy as sa
+from group_void_rerun_support import _group_with_voids, _replace_slot
 from run_group_summary_support import _asked, _migration, _row
 from run_groups_api_support import _digest
-from test_group_void_rerun import _group_with_voids, _replace_slot
 from test_run_group_summaries import (
     ASK_TABLE_ADDITIONS,
     _ask_tables,

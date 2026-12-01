@@ -4,8 +4,8 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from dataset_reads_api_support import _publication
 from sqlalchemy.exc import IntegrityError
-from test_dataset_reads_api import _publication
 
 from ge_api.db.tables import (
     Campaign,

@@ -322,8 +322,7 @@ Python test outside `services/api/tests` that reads a guide is not checked, so a
 another package does not run the guard's `tools` shard (`test_ci_gate.py`). Before then, an
 edit to a guide alone ran none of its Python checks. The four tests that load every guide
 (`GUIDE_READERS`) now run from one `SHARED_GUARD_INPUTS` row matching the manifest and
-`docs_seed/*.json` (`GUIDE_FILES`), and `test_credentials.py` and `test_custom_benchmark_rounds_api.py`
-spell their guide's path whole. `test_docs_seed.py`'s row also matches `docs_seed/media/*`, since it
+`docs_seed/*.json` (`GUIDE_FILES`), and `test_credentials.py` spells its guide's path whole. `test_docs_seed.py`'s row also matches `docs_seed/media/*`, since it
 serves every file there through `SEED_MEDIA` without naming it, each video from the video route and
 each image from the image route; before, a video edit ran none of the tests that play it, and the
 test played only the first `.mp4`. A guard row selects its test but, as for source files, does not take
@@ -427,7 +426,7 @@ list and tuple extensions are included, while sequence elements and `-p` argumen
 remain individual names. A runnable test declared as a plugin selects its literal
 consumers in the same test root. Zero changes run its npm lockfile install with lifecycle scripts disabled, type check
 and serial tests. The tests use a disposable migrated local `ge_test` database under
-the shared suite lock; the helper must come from the pushed checkout. The check that the
+the shared suite lock; the helper must come from the pushed checkout. The helper runs Zero's npm `test` script; `make coverage-zero` passes `--script test:coverage`, which runs the same suite on the same database under Node's coverage and writes lcov to the path in `ZERO_COVERAGE_LCOV` ([coverage map](coverage-map.md)). The check that the
 database URL is local, a `ge_test*` name and free of a query or fragment is
 `is_local_test_database` in `scripts/local_test_database.py`, which
 `scripts/time_board_rebuild.py` calls too with a narrower list of drivers. Motion changes install
@@ -524,8 +523,8 @@ The bounded runner takes its slots after resource setup and target expansion, in
 `clone_gate` leaves its queue and lock descriptors open and puts their numbers in `GE_PRE_PUSH_CLONE_FDS`. The classifier passes them to its one `bounded_suite.py gate --suite-lock --clone-lock PATH` child, which checks that they still name the files at PATH. A push queued behind the clone lock, during contracts or static checks, holds `ge-prepush.lock.turn` while it waits. The pytest child releases that clone lock before it waits for a slot. It stops with "push again" if the lock file was replaced or a legacy gate now owns it when pytest takes the lock back.
 A chunk never
 holds two files that would import under one module name (`pytest_sessions`), as
-the package-less `test_compare.py` in `ge-criteria` and in the run-analysis plugin
-would. A failed test fails the gate after every chunk has run. A chunk confirmed over
+two package-less test files with one basename would; `cli/tests/test_test_basenames.py`
+refuses such a pair since STA-107 deleted the last three. A failed test fails the gate after every chunk has run. A chunk confirmed over
 its share runs again a file at a time. A raw signal exit stops the gate and reports the
 signal with `cause unknown`. A single file over its share also stops the gate.
 A skipped test exits 0, as a passed one does, so each lane also loads
@@ -678,9 +677,8 @@ from `PATH`. Tier 1 imports the entry points named on the import line
 of `images/control-plane/Dockerfile` from the merged source tree. Each wheel in that
 image packs its whole `src/<package>` folder, so the same modules load, and the
 wheels themselves are built and checked by Build images. It then runs
-`pytest --collect-only` on each `testpaths` suite in its own run, because the api
-and worker suites both hold a `test_human_reviews.py` and one run cannot collect
-both. A configured testpath that is not a directory fails tier 1 and is named in
+`pytest --collect-only` on each `testpaths` suite in its own run, so two suites'
+test files with one basename could not fail one combined collection. A configured testpath that is not a directory fails tier 1 and is named in
 the output. Collection needs no database and no `GE_` setting. Tier 2 takes the files where the merge result
 differs from the branch tip, which is the PR's effect on that branch. An edit that
 `git merge-tree` moved into a file the branch renamed counts at the new path, and

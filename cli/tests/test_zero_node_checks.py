@@ -20,10 +20,11 @@ wrapper = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(wrapper)
 
 
+@pytest.mark.parametrize("script", ["test", "test:coverage"])
 def test_zero_wrapper_uses_owned_database_and_restores_environment(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, script: str
 ) -> None:
-    """The test subprocess receives the temporary URL while cleanup always runs."""
+    """The named npm script receives the temporary URL while cleanup always runs."""
     from ge_api import testing
 
     calls: list[object] = []
@@ -56,11 +57,11 @@ def test_zero_wrapper_uses_owned_database_and_restores_environment(
     monkeypatch.setenv("GE_API_CLOUD_SQL_INSTANCE", "original")
     monkeypatch.setattr(testing, "temporary_migrated_database", database)
     monkeypatch.setattr(wrapper.subprocess, "run", run)
-    wrapper.run_tests()
+    wrapper.run_tests(script)
     assert calls == [
         ("postgresql+asyncpg://ge:ge@localhost/ge_test_owned", "zero-node-gate", ""),
         (
-            ["npm", "--prefix", "services/zero", "test"],
+            ["npm", "--prefix", "services/zero", "run", script],
             ROOT,
             "postgresql://ge:ge@localhost:5432/ge_test_isolated",
             "",

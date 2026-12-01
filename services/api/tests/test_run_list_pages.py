@@ -14,10 +14,10 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from test_benchmark_sharing_execution import _grant
-from test_custom_benchmark_rounds_api import ADMIN, OWNER, STRANGER
-from test_custom_benchmarks_api import _benchmark_with_forks
-from test_dataset_reads_api import _member, _publication, _run
+from benchmark_sharing_execution_support import _grant
+from custom_benchmark_rounds_api_support import ADMIN, OWNER, STRANGER
+from custom_benchmarks_api_support import _benchmark_with_forks
+from dataset_reads_api_support import _member, _publication, _run
 from test_run_audience_keys import STATES, VIEWERS, _grant_state
 from test_run_list_rows import _asked, _parity_corpus, _runs, _stored
 from test_runs_surface import visitors  # noqa: F401 -- a fixture

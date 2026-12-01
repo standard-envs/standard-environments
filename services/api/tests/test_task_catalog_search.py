@@ -6,8 +6,8 @@ from datetime import UTC, datetime
 
 import pytest
 import sqlalchemy as sa
+from dataset_reads_api_support import CURATOR, _classify, _digest, _member, _publication
 from sqlalchemy.dialects import postgresql
-from test_dataset_reads_api import CURATOR, _classify, _digest, _member, _publication
 
 from ge_api.db.tables import (
     CanonicalDatasetPublication,

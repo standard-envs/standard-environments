@@ -1,8 +1,8 @@
 """A committed benchmark with one scored trial, for tests that race transactions."""
 
+from custom_benchmark_leaderboard_support import _launch
+from custom_benchmark_rounds_api_support import OWNER, _benchmark, _trial
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_custom_benchmark_leaderboard import _launch
-from test_custom_benchmark_rounds_api import OWNER, _benchmark, _trial
 
 from ge_api.db.tables import User
 from ge_api.testing import drain_score_queue

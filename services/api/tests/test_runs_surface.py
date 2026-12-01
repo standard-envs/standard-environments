@@ -39,9 +39,9 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from dataset_reads_api_support import _member, _publication
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
-from test_dataset_reads_api import _member, _publication
 
 from ge_api.db.tables import (
     CanonicalDatasetPublication,

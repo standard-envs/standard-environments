@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 import sqlalchemy as sa
+from dataset_predecessor_support import _new_run
 from harbor_dataset_test_support import (
     CanonicalFixture,
     PublisherFactory,
@@ -23,7 +24,6 @@ from harbor_dataset_test_support import (
 )
 from harbor_dataset_test_support import publisher_factory as publisher_factory
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
-from test_dataset_predecessor import _new_run
 from test_harbor_dataset_publish_statements import _accepted_report
 
 from ge_api.db.tables import CanonicalDatasetPublication

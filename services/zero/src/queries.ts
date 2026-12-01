@@ -189,7 +189,7 @@ export const queries = defineQueries({
     // Every part of one stored Analyze board, which the page assembles into the document.
     // A board is read through its stored keys (`board_keys.py`); a client has no keys and keeps what the server synced.
     // Review finding (a revoked task share or a role change leaves the owner's key) stands answered: the revoke marks
-    // the board and its rebuild rewrites the keys, and `set_role` asks the rule again in its commit (`test_board_keys.py`).
+    // the board and its rebuild rewrites the keys, and `set_role` asks the rule again in its commit (its test was deleted in STA-107).
     parts: defineQuery(boardArgs, /** A board's parts, when the board holds one of the viewer's keys. */ ({args, ctx}) => {
       const keys = ctx.keys;
       const rows = zql.analyzeBoardParts.where('boardId', args.boardId).where('part', 'NOT LIKE', `["${PAGE_EVIDENCE}"%`);

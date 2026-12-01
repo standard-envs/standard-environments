@@ -14,6 +14,7 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
+from custom_benchmarks_api_support import BODY as BENCHMARK
 from prompt_workspace_helpers import (  # noqa: F401 -- shared helpers remain importable
     MARKER,
     ORCHESTRATOR,
@@ -35,7 +36,6 @@ from prompt_workspace_helpers import (  # noqa: F401 -- shared helpers remain im
 from prompt_workspace_helpers import (
     repo as repo,
 )
-from test_custom_benchmarks_api import BODY as BENCHMARK
 from test_repo_imports_api import (
     COMMIT,
     REPO,

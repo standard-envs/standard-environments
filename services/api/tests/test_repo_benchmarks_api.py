@@ -9,7 +9,7 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from test_custom_benchmarks_api import BODY as BENCHMARK
+from custom_benchmarks_api_support import BODY as BENCHMARK
 from test_repo_imports_api import (
     ADMIN,
     COMMIT,

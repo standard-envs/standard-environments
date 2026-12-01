@@ -6,10 +6,10 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from dataset_reads_api_support import _member, _publication, _run, _score
 from run_groups_api_support import _benchmark, _request
 from skill2env_support import generated_task
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_dataset_reads_api import _member, _publication, _run, _score
 
 from ge_api.db.tables import JobSubmission, Trial, TrialReward, User
 from ge_api.schemas import RunGroupSubmitRequest

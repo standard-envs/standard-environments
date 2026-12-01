@@ -2,10 +2,10 @@
 These tests check which runs it leaves out and that it scans the superseded ids once."""
 
 import sqlalchemy as sa
+from catalog_query_work_support import _plan_nodes
+from custom_benchmark_leaderboard_support import _launch
+from custom_benchmark_rounds_api_support import _benchmark, _replaced_slot, _trial
 from sqlalchemy.dialects import postgresql
-from test_catalog_query_work import _plan_nodes
-from test_custom_benchmark_leaderboard import _launch
-from test_custom_benchmark_rounds_api import _benchmark, _replaced_slot, _trial
 
 from ge_api.db.tables import JobSubmission, RunGroupAttemptInitialJob, Trial
 from ge_api.services.agent_receipts import replaced_by_retry

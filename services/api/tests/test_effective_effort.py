@@ -8,12 +8,12 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from test_analyze_board import _boards
+from analyze_board_support import _boards
+from custom_benchmark_leaderboard_support import _launch, _read
+from custom_benchmark_rounds_api_support import FINISHED, OWNER, _benchmark, _trial
+from leaderboard_model_groups_support import _body, _group, _settings, _setup_row, _url
 from test_attempt_outcome_backfill_replacements import _batch_job
 from test_attempt_outcome_ingest import _trial_result
-from test_custom_benchmark_leaderboard import _launch, _read
-from test_custom_benchmark_rounds_api import FINISHED, OWNER, _benchmark, _trial
-from test_leaderboard_model_groups import _body, _group, _settings, _setup_row, _url
 from test_payload_key_writers import SUMMARY as RETAINED
 
 from ge_api.db.tables import ConfigurationObservedEfforts, Job, Trial
@@ -440,7 +440,7 @@ def test_a_level_does_not_move_a_rounds_published_digest() -> None:
 
 def test_a_level_does_not_move_a_grouped_rows_published_digest() -> None:
     """A grouped row hashes its whole configuration; the level shown stays out."""
-    from test_leaderboard_sort import _rows
+    from leaderboard_sort_support import _rows
 
     from ge_api.services.leaderboard_groups import merge_original_configurations
 

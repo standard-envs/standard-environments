@@ -10,12 +10,12 @@ from uuid import UUID, uuid4
 import jwt
 import pytest
 import sqlalchemy as sa
+from campaign_cells_support import _campaign
+from custom_benchmark_rounds_api_support import OWNER as CB_OWNER
+from custom_benchmark_rounds_api_support import STRANGER as CB_STRANGER
+from custom_benchmark_rounds_api_support import _benchmark as _custom_benchmark
 from pydantic import SecretStr
 from run_groups_api_support import USER, _benchmark, _request
-from test_campaign_cells import _campaign
-from test_custom_benchmark_rounds_api import OWNER as CB_OWNER
-from test_custom_benchmark_rounds_api import STRANGER as CB_STRANGER
-from test_custom_benchmark_rounds_api import _benchmark as _custom_benchmark
 
 from ge_api.db.tables import AnalyzeDatasetStats, Campaign, RunGroup, Task, User
 from ge_api.services import analyze_stats
@@ -563,9 +563,9 @@ async def test_a_custom_dataset_groups_page_goes_to_its_creator_alone(
     """A dataset page is granted as its REST read answers: the creator's custom group
     gets its stored page, and another viewer, to whom it is not found, gets none."""
     # These modules import this one's token helper, so they load here, not at the top.
+    from dataset_groups_support import _create, _definition, _own_round
+    from dataset_reads_api_support import CURATOR, READER
     from test_analyze_board_public import _dataset, _round
-    from test_dataset_groups import _create, _definition, _own_round
-    from test_dataset_reads_api import CURATOR, READER
 
     dataset, members, _ = await _dataset(session)
     await _round(session, members)

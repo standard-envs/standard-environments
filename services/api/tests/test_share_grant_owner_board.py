@@ -5,8 +5,8 @@ from runpy import run_path
 from uuid import uuid4
 
 import sqlalchemy as sa
-from test_custom_benchmark_leaderboard import _launch, _read
-from test_custom_benchmark_rounds_api import (
+from custom_benchmark_leaderboard_support import _launch, _read
+from custom_benchmark_rounds_api_support import (
     OWNER,
     STRANGER,
     _benchmark,

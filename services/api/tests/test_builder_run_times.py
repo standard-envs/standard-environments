@@ -8,9 +8,9 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from custom_benchmark_rounds_api_support import FINISHED, OWNER, _group, _trial
 from fastapi import HTTPException
 from test_benchmark_builder_tools import _tools
-from test_custom_benchmark_rounds_api import FINISHED, OWNER, _group, _trial
 from test_score_projection import _regrade
 from test_task_catalog_search import _catalog, community
 

@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from test_custom_benchmark_rounds_api import STRANGER, _digest, _trial
+from custom_benchmark_rounds_api_support import STRANGER, _digest, _trial
 from test_run_audience_keys import VIEWERS
 from test_run_list_rows import _migration
 from test_run_totals import _project, _public_family

@@ -9,7 +9,7 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from test_analyses_api import OWNER, _custom_run_group, _job
+from analyses_api_support import OWNER, _custom_run_group, _job
 from test_plugin_runs_api import (
     ADMIN,
     ANTHROPIC_KEY,

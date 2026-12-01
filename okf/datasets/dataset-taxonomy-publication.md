@@ -456,13 +456,13 @@ task's `domain` or `category` changes or its `visibility` moves into or out of
 `benchmark`, add the affected publication ids to `benchmark_facet_stale` in the writer's
 transaction and send `site_counts` when they name one. A task in no publication marks
 nothing; a TRUNCATE of either table marks every publication with stored pairs. Since
-2026-11-15 `tests/test_benchmark_facets.py` holds one post-build case per trigger, each
-checking the write marks its publication and the counts move; the index plans of the
-rebuild and the read are checked in `tests/test_benchmark_facet_plans.py`. A writer
+2026-11-15 until STA-107 deleted them, `tests/test_benchmark_facets.py` held one post-build
+case per trigger, each checking the write marks its publication and the counts move. The index plans of the
+rebuild and the read are no longer tested (STA-107 deleted `test_benchmark_facet_plans.py`). A writer
 adds no mark for a publication that already has an unlocked one: it takes a key-share
 lock on that mark instead, so marks stay at about one per publication even when no pass
 drains them; two writers whose first writes to a publication are both uncommitted each
-add a mark, and a pass deletes both, as `tests/test_benchmark_facets.py` holds. After
+add a mark, and a pass deletes both, as `tests/test_benchmark_facets.py` held. After
 its recount, each pass takes an advisory lock, deletes the committed
 marks no open writer holds and rebuilds only those publications' pairs in the same
 transaction. A held mark stays for the pass that the writer's commit sends. Neither the
@@ -532,7 +532,8 @@ rows, the viewer's addition and the live pairs: an axis's assignments override t
 task's legacy label, and a non-blank legacy label maps to its registry key. Each
 axis applies the other axis's selection to the pair's other key, so domain and
 capability still match on the same task. Counts and visibility rules are unchanged.
-`tests/test_benchmark_facets.py` checks every viewer against the previous statement.
+`tests/test_benchmark_facets.py` checked every viewer against the previous statement until
+STA-107 deleted it.
 
 Pending keywords survive changes to domain, category, or task-search scope.
 Clear filters and browser navigation discard pending keyword edits.

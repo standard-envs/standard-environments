@@ -8,8 +8,8 @@ from decimal import Decimal
 from uuid import uuid4
 
 import sqlalchemy as sa
-from test_analyze_board import _scored
-from test_custom_benchmark_rounds_api import (
+from analyze_board_support import _scored
+from custom_benchmark_rounds_api_support import (
     ADMIN,
     FINISHED,
     OWNER,

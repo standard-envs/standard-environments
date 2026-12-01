@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 import pytest
-from test_custom_benchmarks_api import ADMIN, BODY, OWNER, STRANGER, _create
+from custom_benchmarks_api_support import ADMIN, BODY, OWNER, STRANGER, _create
 
 from ge_api.db.tables import CustomBenchmark
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
@@ -98,7 +98,7 @@ async def test_secondary_member_responses_keep_owner_capabilities(
     client, session, users
 ):
     """Append, reorder, and exact-match responses use the same capability serializer."""
-    from test_custom_benchmarks_api import _benchmark_with_forks, _match, _runnable
+    from custom_benchmarks_api_support import _benchmark_with_forks, _match, _runnable
 
     benchmark_id, tasks = await _benchmark_with_forks(session, client, 1)
     _runnable(tasks)

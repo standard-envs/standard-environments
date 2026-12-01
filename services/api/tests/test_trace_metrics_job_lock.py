@@ -3,8 +3,8 @@
 import pytest
 import sqlalchemy as sa
 from committed_seed_support import committed_seed as _committed_seed
+from custom_benchmark_rounds_api_support import OWNER
 from sqlalchemy.exc import DBAPIError
-from test_custom_benchmark_rounds_api import OWNER
 
 from ge_api.db.tables import JobSubmission
 from ge_api.services.trace_metrics import authorized_trial, finished_trial

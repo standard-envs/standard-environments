@@ -1,5 +1,5 @@
 """Stored Run scores pages: the rows a rebuild wrote and the flags a read raises.
-The live rounds build stays in test_custom_benchmark_rounds_api."""
+STA-107 deleted the live rounds build tests."""
 
 from __future__ import annotations
 
@@ -17,9 +17,7 @@ from uuid import (
 )
 
 import sqlalchemy as sa
-from sqlalchemy import event
-from sqlalchemy.ext.asyncio import AsyncSession
-from test_custom_benchmark_rounds_api import (
+from custom_benchmark_rounds_api_support import (
     ADMIN,
     OWNER,
     PAGE,
@@ -33,6 +31,8 @@ from test_custom_benchmark_rounds_api import (
     _trial,
     _uses_private_round_scores,
 )
+from sqlalchemy import event
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
     AnalyzeGroupStats,

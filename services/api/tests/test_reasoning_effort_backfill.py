@@ -8,9 +8,9 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from test_custom_benchmark_leaderboard import _launch
-from test_custom_benchmark_rounds_api import OWNER, _benchmark, _trial
-from test_leaderboard_model_groups import _body, _group, _settings, _setup_row, _url
+from custom_benchmark_leaderboard_support import _launch
+from custom_benchmark_rounds_api_support import OWNER, _benchmark, _trial
+from leaderboard_model_groups_support import _body, _group, _settings, _setup_row, _url
 
 from ge_api.db.tables import Trial
 from ge_api.services.analyze_parts import marks_of

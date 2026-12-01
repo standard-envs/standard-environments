@@ -11,9 +11,9 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from group_void_rerun_support import _api_trial
 from run_groups_api_support import _comparison, _versioned_codex_launch
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_group_void_rerun import _api_trial
 from test_jobs_api import _with_anthropic_byok, _with_gateway_registry
 from test_platform_catalogs import _catalog, _Gateway
 from test_run_groups_custom_source import OWNER, STRANGER, _custom_benchmark, _request
@@ -513,8 +513,8 @@ async def test_a_filling_own_key_campaign_rerun_prices_before_claiming(
     client, api_app, session, users, fake_catalogs, tmp_path
 ) -> None:
     """A newer campaign tile gets a fresh quote while its rerun is still held."""
-    from test_campaigns_api import _campaign_row
-    from test_campaigns_custom_api import _community, _newer_ids, _push_fix, _start
+    from campaigns_api_support import _campaign_row
+    from campaigns_custom_api_support import _community, _newer_ids, _push_fix, _start
 
     from ge_api.services.campaign_reconcile import reconcile_campaigns
     from ge_worker.store import fail_pending, held_from_admission

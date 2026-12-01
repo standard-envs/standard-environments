@@ -6,9 +6,9 @@ from datetime import timedelta
 
 import pytest
 import sqlalchemy as sa
-from test_analyze_board import _rebuilt
-from test_custom_benchmark_leaderboard import _launch
-from test_custom_benchmark_rounds_api import FINISHED, _benchmark, _trial
+from analyze_board_support import _rebuilt
+from custom_benchmark_leaderboard_support import _launch
+from custom_benchmark_rounds_api_support import FINISHED, _benchmark, _trial
 
 from ge_api.db.tables import (
     JobSubmission,

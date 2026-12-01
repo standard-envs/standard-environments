@@ -4,7 +4,7 @@ see, from stored outcomes, however few of those runs the page loaded."""
 from datetime import UTC, datetime, timedelta
 
 import sqlalchemy as sa
-from test_custom_benchmark_rounds_api import (
+from custom_benchmark_rounds_api_support import (
     OWNER,
     STRANGER,
     _benchmark,

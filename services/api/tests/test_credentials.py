@@ -612,7 +612,7 @@ def test_an_unreadable_claude_file_is_reported_and_the_import_goes_on(
 
 
 def test_a_claude_keychain_entry_that_is_not_an_object_is_reported(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """A keychain entry holding JSON that is not an object is reported like the file,
     naming the keychain, instead of raising out of the import."""
@@ -623,6 +623,9 @@ def test_a_claude_keychain_entry_that_is_not_an_object_is_reported(
         return b"[]"
 
     monkeypatch.setattr(credential_import, "_keychain_blob", array_entry)
+    # The machine's own sign-in file must not stand in for the broken keychain entry.
+    missing = tmp_path / ".credentials.json"
+    monkeypatch.setattr(credential_import, "CLAUDE_CREDENTIALS_FILE", missing)
 
     found = _shown(credential_import._discover_claude())
 

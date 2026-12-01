@@ -8,8 +8,8 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
+from dataset_reads_api_support import _member, _publication
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from test_dataset_reads_api import _member, _publication
 
 from ge_api.db.tables.identity import User
 from ge_api.testing import API_ROOT, temporary_migrated_database

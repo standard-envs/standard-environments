@@ -757,7 +757,7 @@ async def test_manual_private_benchmark_uses_task_drafts_without_github(
     client, session, qa
 ):
     """Private collections support the same approved prompt flow as My Tasks."""
-    from test_custom_benchmarks_api import _create
+    from custom_benchmarks_api_support import _create
 
     from ge_api.db.tables import CustomBenchmarkTask, Task
 
@@ -842,7 +842,7 @@ async def test_task_run_picker_omits_private_execution_configuration(
     client, session, qa
 ):
     """The run picker exposes identity and outcome without operator secrets."""
-    from test_analyses_api import _job
+    from analyses_api_support import _job
 
     row, context = qa
     job = await _job(session, "dev-lab")
@@ -867,8 +867,8 @@ async def test_task_run_picker_omits_private_execution_configuration(
 
 async def test_evidence_scope_freezes_jobs_and_rejects_changed_sources(session, qa):
     """Retries cannot expand retained evidence; inaccessible or changed sources fail."""
+    from analyses_api_support import _custom_run_group, _job
     from fastapi import HTTPException
-    from test_analyses_api import _custom_run_group, _job
 
     from ge_api.db.tables import Analysis, RunGroupJob, RunGroupTask, Task
     from ge_api.services.identity import DatabasePrincipalRepository

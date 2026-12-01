@@ -7,9 +7,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from skill2env_support import add_generation, stamp_historical_unapproved_tasks
-from sqlalchemy.dialects import postgresql
-from test_custom_benchmark_rounds_api import (
+from custom_benchmark_rounds_api_support import (
     ADMIN,
     OWNER,
     STRANGER,
@@ -19,6 +17,8 @@ from test_custom_benchmark_rounds_api import (
     _slot_revision,
     _trial,
 )
+from skill2env_support import add_generation, stamp_historical_unapproved_tasks
+from sqlalchemy.dialects import postgresql
 from test_shared_job_walk_up import _lineage, _walked
 
 from ge_api.db.tables import (

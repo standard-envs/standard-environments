@@ -4,12 +4,11 @@ import asyncio
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from analyze_board_marks_support import _statements
+from benchmark_sharing_authoring_locks_support import _wait_locked
+from custom_benchmark_rounds_api_support import OWNER, _benchmark, _digest
 from leaderboard_groups_support import store_groups
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_analyze_board_marks import _statements
-from test_benchmark_sharing_authoring_locks import _wait_locked
-from test_board_marks_many_holders import Visited, _saved
-from test_custom_benchmark_rounds_api import OWNER, _benchmark, _digest
 
 from ge_api.db.tables import (
     AnalyzeGroupStats,
@@ -33,6 +32,35 @@ from ge_api.services.custom_benchmarks import repoint_members
 from ge_api.services.lock_order import forget_for_harness
 from ge_api.testing import drain_score_queue
 from ge_core.ports.identity import Principal, Role
+
+
+def _saved(tasks) -> dict:
+    """A saved group comparing these tasks, as the group save writes it."""
+    return {
+        "group_id": str(uuid4()),
+        "name": "Saved group",
+        "legacy": False,
+        "task_ids": [str(task.task_id) for task in tasks],
+        "run_group_ids": None,
+        "task_version_from": 1,
+        "task_version_to": 1,
+        "harness_versions": {"codex": ["1.0.0"]},
+        "task_versions": "combine",
+        "harnesses": "combine",
+        "harness_version_mode": "combine",
+    }
+
+
+class Visited(list):
+    """A benchmark's stored group definitions, counting each one a reader visits."""
+
+    visits = 0
+
+    def __iter__(self):
+        """Every definition, each counted as visited."""
+        for definition in super().__iter__():
+            self.visits += 1
+            yield definition
 
 
 async def _memberships(session, count):

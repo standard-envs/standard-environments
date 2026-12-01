@@ -155,8 +155,8 @@ def _tier_one() -> int:
     # Review finding: collection needs no database or `GE_` setting; replaying the
     # original case without `GE_` variables or `.env` collected every suite.
     pytest = tomllib.loads(Path("pyproject.toml").read_text())["tool"]["pytest"]
-    # One run per suite: api and worker both hold `test_human_reviews.py`, and one run
-    # collecting both fails.
+    # One run per suite: two suites' test files with one basename fail one combined
+    # collection.
     for suite in pytest["ini_options"]["testpaths"]:
         if not Path(suite).is_dir():
             print(f"merge-check: configured testpath {suite!r} is not a directory")

@@ -7,20 +7,20 @@ import asyncio
 from uuid import uuid4
 
 import sqlalchemy as sa
-from leaderboard_groups_support import comparison_document
-from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_analyze_board import _scored
-from test_custom_benchmark_rounds_api import (
+from analyze_board_support import _scored
+from custom_benchmark_rounds_api_support import (
     FINISHED,
     OWNER,
     _benchmark,
     _trial,
 )
-from test_custom_benchmark_rounds_api import (
+from custom_benchmark_rounds_api_support import (
     _group as _run_group,
 )
-from test_dataset_reads_api import _run
-from test_leaderboard_groups import _save, _settings
+from dataset_reads_api_support import _run
+from leaderboard_groups_kept_support import _save, _settings
+from leaderboard_groups_support import comparison_document
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import (
     JobSubmission,

@@ -4,10 +4,10 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from test_analyze_board import _scored
+from analyze_board_support import _scored
+from custom_benchmark_rounds_api_support import OWNER, _benchmark, _group, _trial
+from leaderboard_model_consistency_support import _save
 from test_analyze_board_public import _dataset, _round
-from test_custom_benchmark_rounds_api import OWNER, _benchmark, _group, _trial
-from test_leaderboard_model_consistency import _save
 
 from ge_api.db.tables import (
     AnalyzeDatasetModelStats,

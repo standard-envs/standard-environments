@@ -7,17 +7,17 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_analyze_board import THREE, _launch, _scored
-from test_analyze_board_public import _dataset, _round
-from test_custom_benchmark_rounds_api import (
+from analyze_board_support import THREE, _launch, _scored
+from custom_benchmark_rounds_api_support import (
     FINISHED,
     OWNER,
     STRANGER,
     _benchmark,
     _trial,
 )
-from test_dataset_reads_api import _digest, _run, _score
+from dataset_reads_api_support import _digest, _run, _score
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_analyze_board_public import _dataset, _round
 from test_leaderboard_model_lifetime import _setup
 from test_run_ends import _slot
 

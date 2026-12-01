@@ -3,7 +3,7 @@
 from uuid import UUID, uuid4
 
 import pytest
-from test_custom_benchmarks_api import BODY, _create
+from custom_benchmarks_api_support import BODY, _create
 from test_new_task_authoring import SCHEMA_DIGEST
 from test_plugin_runs_api import ADMIN
 from test_prompt_lock_order import session as session

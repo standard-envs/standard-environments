@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from test_analyses_api import _job
+from analyses_api_support import _job
 from test_plugin_runs_api import ADMIN
 from test_plugin_runs_api import run_files as run_files  # noqa: F401
 from test_task_qa_api import qa as qa  # noqa: F401
@@ -427,8 +427,8 @@ async def test_skill_comparison_has_independent_eval_scope_and_fixed_arms(
     """Analyst evaluation can use another benchmark with a fixed judge."""
     from copy import deepcopy
 
+    from custom_benchmarks_api_support import _create
     from fastapi import HTTPException
-    from test_custom_benchmarks_api import _create
 
     from ge_api.schemas import RunGroupComparisonSubmitRequest
     from ge_api.services.task_qa_proposals import validate_experiment
@@ -489,8 +489,8 @@ async def test_adoption_requires_scored_comparison_and_supports_cas_rollback(
     client, session, bundle_storage, refinement, monkeypatch
 ):
     """Adoption refuses stale decisions and can restore the shipped skill."""
+    from custom_benchmarks_api_support import _create
     from fastapi import HTTPException
-    from test_custom_benchmarks_api import _create
 
     from ge_api.refinement_schemas import RefinementDecision
     from ge_api.services import run_groups
@@ -953,8 +953,8 @@ async def test_comparison_route_records_adoption_arms_and_rollback_chain(
     client, session, bundle_storage, refinement, monkeypatch
 ):
     """Join the comparison writer to adoption and restore the predecessor revision."""
+    from custom_benchmarks_api_support import _create
     from fastapi import HTTPException
-    from test_custom_benchmarks_api import _create
 
     from ge_api.db.tables.task_qa import TaskQaProposal
     from ge_api.refinement_schemas import RefinementDecision
@@ -1135,7 +1135,7 @@ async def test_benchmark_active_skill_is_frozen_through_submit_route(
     client, session, bundle_storage, refinement, opt_in, api_app
 ):
     """HTTP launches freeze the active overlay only when the caller opts in."""
-    from test_custom_benchmarks_api import _create
+    from custom_benchmarks_api_support import _create
 
     from ge_api.db.tables import JobSubmission, RunGroup
     from ge_api.db.tables.skill_refinements import SkillActivation
@@ -1203,7 +1203,7 @@ async def test_benchmark_deletion_preserves_active_skill_history(
     client, session, bundle_storage, refinement
 ):
     """Deletion cannot silently remove the active revision or its rollback source."""
-    from test_custom_benchmarks_api import _create
+    from custom_benchmarks_api_support import _create
 
     from ge_api.db.tables.skill_refinements import SkillActivation
     from ge_api.db.tables.task_qa import TaskQaSession
@@ -1794,7 +1794,7 @@ async def test_evaluation_nonmember_does_not_pin_proposal(
     client, session, bundle_storage, refinement
 ):
     """An invalid membership selection can be corrected without losing the candidate."""
-    from test_custom_benchmarks_api import _create
+    from custom_benchmarks_api_support import _create
 
     base, record, _ = refinement
     await install_candidate(session, bundle_storage, record["refinement_id"])
@@ -1832,7 +1832,7 @@ async def test_uploaded_baseline_cannot_bypass_benchmark_prompts_scope(
     client, session, bundle_storage, refinement
 ):
     """Legacy uploaded bundles remain retained but cannot become a new scoped target."""
-    from test_custom_benchmarks_api import _create
+    from custom_benchmarks_api_support import _create
 
     from ge_api.db.tables.skill_refinements import SkillActivation
     from ge_api.db.tables.task_qa import TaskQaSession
@@ -2185,7 +2185,7 @@ async def test_refinement_targets_offer_registered_paths_and_only_owned_overlays
     damaged,
 ):
     """My Tasks offers plugins; benchmarks without Prompts offer no targets."""
-    from test_custom_benchmarks_api import _create
+    from custom_benchmarks_api_support import _create
 
     from ge_api.db.tables.task_qa import TaskQaSession
 
@@ -2592,7 +2592,7 @@ async def test_private_refinement_evidence_survives_revision_deletion(
         with pytest.raises(HTTPException):
             await visible_trial(session, foreign, trial_id)
     else:
-        from test_analyses_api import _report
+        from analyses_api_support import _report
 
         published = await client.post(
             f"/analyses?job_id={job.job_id}&producer=run-analysis",
@@ -2656,7 +2656,7 @@ async def test_overlay_refinement_rejects_public_benchmark(client, session, refi
     """Reject an impossible private comparison before allocating a revision."""
     from datetime import UTC, datetime
 
-    from test_custom_benchmarks_api import _create
+    from custom_benchmarks_api_support import _create
 
     from ge_api.db.tables import CustomBenchmark
     from ge_api.db.tables.task_qa import TaskQaSession
@@ -3087,7 +3087,7 @@ async def test_preparation_refuses_committed_benchmark_deletion(
     """Archived or deleting sources block preparation for either target type."""
     from datetime import UTC, datetime
 
-    from test_custom_benchmarks_api import _create
+    from custom_benchmarks_api_support import _create
 
     from ge_api.db.tables import CustomBenchmark
     from ge_api.db.tables.task_qa import TaskQaSession
@@ -3235,7 +3235,7 @@ async def test_preparation_accepts_uploaded_reports_without_analyst_execution(
     client, session, bundle_storage, refinement
 ):
     """An uploaded report has no analyst execution, and that alone never refuses it."""
-    from test_analyses_api import _custom_run_group
+    from analyses_api_support import _custom_run_group
 
     from ge_api.db.tables import RunGroupJob, RunGroupTask, Task
     from ge_api.db.tables.task_qa import TaskQaSession
@@ -3301,8 +3301,8 @@ async def test_a_refinement_evaluation_and_its_rerun_name_the_issue(
 ):
     """The issue comes from the refinement, so the launch never has to say it."""
     import sqlalchemy as sa
+    from custom_benchmarks_api_support import _create
     from prompt_workspace_helpers import issue_on
-    from test_custom_benchmarks_api import _create
 
     from ge_api.db.tables import ComparisonOrigin, JobSubmission
     from ge_core.ports.runner import RunStatus
@@ -3379,8 +3379,8 @@ async def test_a_proposal_launch_takes_its_origin_only_from_the_proposal(
     client, session, bundle_storage, refinement
 ):
     """The approved request ignores `origin`, so a sent one must not move an issue."""
+    from custom_benchmarks_api_support import _create
     from prompt_workspace_helpers import issue_on
-    from test_custom_benchmarks_api import _create
 
     from ge_api.db.tables import ComparisonOrigin
 
@@ -3438,7 +3438,7 @@ async def test_controlled_comparison_rerun_retains_history_and_drives_adoption(
 ):
     """Only a newly authorized, fully scored rerun replaces the effective evaluation."""
     import sqlalchemy as sa
-    from test_custom_benchmarks_api import _create
+    from custom_benchmarks_api_support import _create
 
     from ge_api.db.tables import JobSubmission, RunGroup
     from ge_api.db.tables.skill_refinements import SkillActivation
@@ -3633,7 +3633,7 @@ async def _qa_comparison_whose_key_was_revoked(
     """Launch a Task QA comparison whose arms name one key in `field`, cancel its jobs
     and revoke the key; return the proposal, request, response and a spare key."""
     import sqlalchemy as sa
-    from test_custom_benchmarks_api import _create
+    from custom_benchmarks_api_support import _create
 
     from ge_api.db.tables import JobSubmission
     from ge_core.ports.runner import RunStatus
@@ -3795,7 +3795,7 @@ async def test_legacy_archived_source_preserves_activation_recovery(
     """Legacy archive blocks new work without stranding existing activation recovery."""
     from datetime import UTC, datetime
 
-    from test_custom_benchmarks_api import _create
+    from custom_benchmarks_api_support import _create
 
     from ge_api.db.tables import CustomBenchmark
     from ge_api.db.tables.skill_refinements import SkillActivation
@@ -3859,7 +3859,7 @@ async def test_benchmark_deletion_refuses_inflight_refinement(
     client, session, bundle_storage, refinement, status
 ):
     """Source deletion refuses live induction, while terminal history may go."""
-    from test_custom_benchmarks_api import _create
+    from custom_benchmarks_api_support import _create
 
     from ge_api.db.tables.task_qa import TaskQaSession
 

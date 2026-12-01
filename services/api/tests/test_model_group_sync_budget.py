@@ -6,8 +6,8 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
+from dataset_reads_api_support import _publication
 from sqlalchemy.exc import IntegrityError
-from test_dataset_reads_api import _publication
 
 from ge_api.db.background import drain_beside
 from ge_api.db.tables import (

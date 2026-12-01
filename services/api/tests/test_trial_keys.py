@@ -4,8 +4,7 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession
-from test_custom_benchmark_rounds_api import (
+from custom_benchmark_rounds_api_support import (
     ADMIN,
     OWNER,
     STRANGER,
@@ -13,6 +12,7 @@ from test_custom_benchmark_rounds_api import (
     _group,
     _trial,
 )
+from sqlalchemy.ext.asyncio import AsyncSession
 from test_run_audience_keys import LIVE_ONLY, STATES, STORED, VIEWERS, _grant_state
 from test_run_list_rows import NO_ASK, _columns_read, _parity_corpus
 

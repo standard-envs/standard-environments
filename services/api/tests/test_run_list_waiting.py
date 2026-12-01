@@ -10,11 +10,11 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from test_custom_benchmark_rounds_api import _benchmark, _group
-from test_custom_benchmark_rounds_api import _trial as _graded_trial
-from test_dataset_reads_api import CURATOR, _member, _publication, _run
-from test_fork_run_returns import _fork
-from test_fork_run_returns import _scored as _scored_fork
+from custom_benchmark_rounds_api_support import _benchmark, _group
+from custom_benchmark_rounds_api_support import _trial as _graded_trial
+from dataset_reads_api_support import CURATOR, _member, _publication, _run
+from fork_run_returns_support import _fork
+from fork_run_returns_support import _scored as _scored_fork
 from test_run_audience_keys import VIEWERS
 from test_run_list_pages import (
     HEADERS,

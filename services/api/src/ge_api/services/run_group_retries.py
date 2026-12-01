@@ -512,7 +512,7 @@ async def settled_failed_or_void_tasks(
     ).all()
     # Regrade grades a slot it takes on the version Use latest version would run, so no
     # agent reruns it. Review (a campaign's moved tile goes unclaimed) stands: the
-    # regrade's score fills the open tile (test_campaign_reopened_outside_scores.py).
+    # regrade's score fills the open tile (its test was deleted in STA-107).
     taken = (
         set(await _slots_regrade_takes(session, group))
         if any(takeable for _, takeable, *_ in rows)

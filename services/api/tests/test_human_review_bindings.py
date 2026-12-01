@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 import test_repo_imports_api as repository_fixtures
-from test_human_reviews import DESCRIPTOR
+from human_reviews_support import DESCRIPTOR
 
 from ge_api.db.tables import (
     CustomBenchmark,
@@ -349,7 +349,7 @@ async def test_preference_iterations_run_each_target_once(
     client, session, users
 ) -> None:
     """New groups retain intent; repeat sampling cannot enter preference reviews."""
-    from test_benchmark_sharing_custom_run_access import _custom
+    from benchmark_sharing_custom_run_access_support import _custom
 
     _, tasks, body = await _custom(session, "dev-reviewer")
     tasks[0].review_metadata = {"metadata": {"human_review": DESCRIPTOR}}

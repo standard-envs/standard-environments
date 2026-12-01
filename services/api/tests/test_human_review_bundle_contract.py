@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from test_human_reviews import DESCRIPTOR
+from human_reviews_support import DESCRIPTOR
 
 from ge_api.services.bundles import parse_bundle
 from ge_api.testing import write_bundle
