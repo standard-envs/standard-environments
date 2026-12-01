@@ -61,7 +61,7 @@ export function useApiKeys(userId: string) {
 }
 
 /** Creates a key and refreshes the list; the caller keeps the one-time secret. */
-export function useCreateApiKey(userId: string) {
+export function useCreateApiKey(userId: string, current?: readonly ApiKey[]) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ label, expiresInDays }: { label: string; expiresInDays: number }) =>
@@ -69,21 +69,21 @@ export function useCreateApiKey(userId: string) {
     // The new row joins the cache at once; the refresh is not awaited, so the one-time
     // secret reaches the page even while it hangs, and a failed one still lists the key.
     onSuccess: (created) => {
-      // A replica-backed list has no REST cache to seed; the new row arrives from its commit.
-      queryClient.setQueryData<ApiKey[]>(apiKeyKeys.own(userId), (keys) => (keys ? [created.apiKey, ...keys] : keys));
+      // Seed with the rows already shown, so a replica-backed list keeps them and adds the new key.
+      queryClient.setQueryData<ApiKey[]>(apiKeyKeys.own(userId), (keys) => [created.apiKey, ...(keys ?? current ?? [])]);
       void queryClient.invalidateQueries({ queryKey: apiKeyKeys.own(userId) });
     },
   });
 }
 
 /** Revokes a key by prefix and refreshes the list. */
-export function useRevokeApiKey(userId: string) {
+export function useRevokeApiKey(userId: string, current?: readonly ApiKey[]) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (prefix: string) => revokeApiKey(prefix),
     // The row leaves the cache at once; the refresh is not awaited, as for create.
     onSuccess: (_done, prefix) => {
-      queryClient.setQueryData<ApiKey[]>(apiKeyKeys.own(userId), (keys) => keys?.filter((key) => key.prefix !== prefix));
+      queryClient.setQueryData<ApiKey[]>(apiKeyKeys.own(userId), (keys) => (keys ?? current ?? []).filter((key) => key.prefix !== prefix));
       void queryClient.invalidateQueries({ queryKey: apiKeyKeys.own(userId) });
     },
   });

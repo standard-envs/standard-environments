@@ -120,9 +120,13 @@ it("does not hide the replica's other keys when a create seeds no REST cache", a
   }));
   vi.stubGlobal("fetch", fetchMock);
   const keys = renderHook(() => useApiKeys("alice"), { wrapper });
-  const create = renderHook(() => useCreateApiKey("alice"), { wrapper });
+  const create = renderHook(({ current }) => useCreateApiKey("alice", current), {
+    wrapper,
+    initialProps: { current: undefined as ReturnType<typeof useApiKeys>["data"] },
+  });
   await waitFor(() => expect(keys.result.current.data).toHaveLength(1));
+  create.rerender({ current: keys.result.current.data });
   create.result.current.mutate({ label: "new", expiresInDays: 90 });
   await waitFor(() => expect(create.result.current.isSuccess).toBe(true));
-  expect(keys.result.current.data?.map(/** The listed prefix. */ (key) => key.prefix)).toEqual(["abc123"]);
+  expect(keys.result.current.data?.map(/** The listed prefix. */ (key) => key.prefix)).toEqual(["newkey", "abc123"]);
 });

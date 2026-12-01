@@ -17,8 +17,8 @@ export function ApiKeys() {
   const { identity } = useIdentity();
   const { canWrite } = capabilitiesFor(identity);
   const keys = useApiKeys(identity.userId);
-  const create = useCreateApiKey(identity.userId);
-  const revoke = useRevokeApiKey(identity.userId);
+  const create = useCreateApiKey(identity.userId, keys.data);
+  const revoke = useRevokeApiKey(identity.userId, keys.data);
   const [label, setLabel] = useState("");
   // Every key expires: 90 days unless chosen, a year at most (ADR-0013).
   const [days, setDays] = useState("90");
