@@ -974,12 +974,12 @@ def _offline_xls2xlsx_factory():
                     raise blocked[0]
                 return sheet
 
-        def _guard_write_dest(dest: Any) -> None:
-            """Refuse ``htmlxls2xlsx`` writes or dir creates outside staging root."""
-            state = _ACTIVE_XLS_STATE.get()
-            if state is None or isinstance(dest, int):
-                return
+        def _guard_write_dest(dest: Any) -> Path:
+            """Return canonical write target after verifying staging confinement."""
             resolved = Path(os.fsdecode(dest)).resolve(strict=False)
+            state = _ACTIVE_XLS_STATE.get()
+            if state is None:
+                return resolved
             if not resolved.is_relative_to(state.root):
                 raise state.refuse(
                     RefusedArtifact(
@@ -987,6 +987,7 @@ def _offline_xls2xlsx_factory():
                         "MHT part path escapes conversion directory"
                     )
                 )
+            return resolved
 
         class _OfflineOS:
             """Confine ``htmlxls2xlsx`` folder creation to the active temp root."""
@@ -998,16 +999,19 @@ def _offline_xls2xlsx_factory():
             @staticmethod
             def makedirs(name: Any, mode: int = 0o777, exist_ok: bool = False) -> None:
                 """Refuse ``os.makedirs`` calls targeting paths outside staging root."""
-                _guard_write_dest(name)
-                return os.makedirs(name, mode=mode, exist_ok=exist_ok)
+                safe_name = _guard_write_dest(name)
+                return os.makedirs(safe_name, mode=mode, exist_ok=exist_ok)
 
         def _offline_open(file: Any, mode: str = "r", *args: Any, **kwargs: Any):
             """Confine ``htmlxls2xlsx`` file writes to the active staging root."""
-            if isinstance(mode, str) and any(
-                flag in mode for flag in ("w", "a", "x", "+")
+            target: Any = file
+            if (
+                isinstance(mode, str)
+                and any(flag in mode for flag in ("w", "a", "x", "+"))
+                and not isinstance(file, int)
             ):
-                _guard_write_dest(file)
-            return builtins.open(file, mode, *args, **kwargs)
+                target = _guard_write_dest(file)
+            return builtins.open(target, mode, *args, **kwargs)
 
         css_sheet_cls._setCssTextWithEncodingOverride = _track_css_import_stack
         htmlxls2xlsx_mod.CSSStyle.read = staticmethod(_offline_css_read)
@@ -1016,6 +1020,15 @@ def _offline_xls2xlsx_factory():
         htmlxls2xlsx_mod.os = _OfflineOS()
         htmlxls2xlsx_mod.open = _offline_open
         htmlxls2xlsx_mod._ge_offline_hardened = True
+
+    raw_mod_file = getattr(htmlxls2xlsx_mod, "__file__", None)
+    if (
+        _ACTIVE_XLS_STATE.get() is None
+        and isinstance(raw_mod_file, str)
+        and not Path(raw_mod_file).with_name("fontnames.yaml").is_file()
+    ):
+        # Warm fontnames.yaml before _active_xls_conversion locks writes to temp root.
+        htmlxls2xlsx_mod.FontUtils()
 
     return xls2xlsx_mod.XLS2XLSX
 

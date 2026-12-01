@@ -1301,3 +1301,61 @@ def test_offline_xls2xlsx_write_guards_block_mht_escapes_directly(tmp_path, esca
         htmlxls2xlsx_mod.HTMLXLS2XLSX(str(mht_file), dirname=str(temp_root))
     assert not (stage / "direct_escaped.txt").exists()
     assert not (stage / "newdir").exists()
+
+
+def test_offline_os_makedirs_normalizes_canceling_dotdot(tmp_path):
+    """Canceling .. segments in makedirs never create parent dirs outside root."""
+    import xls2xlsx.htmlxls2xlsx as htmlxls2xlsx_mod
+
+    from ge_criteria import _sheets
+
+    _sheets._offline_xls2xlsx_factory()
+    stage = tmp_path / "stage"
+    temp_root = (stage / "priv").resolve()
+    temp_root.mkdir(parents=True)
+    canceling = f"{temp_root}/../outside/../priv/sub"
+
+    with _sheets._active_xls_conversion(temp_root):
+        htmlxls2xlsx_mod.os.makedirs(canceling, exist_ok=True)
+    assert (temp_root / "sub").is_dir()
+    assert not (stage / "outside").exists()
+
+
+def test_html_xls_converts_when_fontnames_cache_is_absent(tmp_path, monkeypatch):
+    """Cold xls2xlsx FontUtils cache write succeeds while MHT writes stay confined."""
+    import os
+
+    import xls2xlsx.htmlxls2xlsx as htmlxls2xlsx_mod
+
+    from ge_criteria import _sheets
+
+    pkg_dir = tmp_path / "xls2xlsx_pkg"
+    pkg_dir.mkdir()
+    monkeypatch.setattr(htmlxls2xlsx_mod, "__file__", str(pkg_dir / "htmlxls2xlsx.py"))
+    monkeypatch.setattr(htmlxls2xlsx_mod.sys, "platform", "linux")
+    monkeypatch.setenv("XDG_DATA_DIRS", str(tmp_path / "no_fonts"))
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "cold.xls").write_text("<table><tr><td>cold-font</td></tr></table>")
+
+    assert _sheets.load_grid(ws, "cold.xls").rows == [["cold-font"]]
+    font_cache = (pkg_dir / "fontnames.yaml").resolve()
+    assert font_cache.is_file()
+
+    # Adversarial MHT write targeting fontnames.yaml outside FontUtils stays refused.
+    rel_to_cache = os.path.relpath(font_cache, tmp_path / "priv")
+    priv = (tmp_path / "priv").resolve()
+    priv.mkdir()
+    mht_file = priv / "evil.xls"
+    mht_file.write_bytes(
+        _build_mht_bytes(
+            [(rel_to_cache, "text/html", "<table><tr><td>pwn</td></tr></table>")]
+        )
+    )
+    _sheets._offline_xls2xlsx_factory()
+    with (
+        _sheets._active_xls_conversion(priv),
+        pytest.raises(_sheets.RefusedArtifact),
+    ):
+        htmlxls2xlsx_mod.HTMLXLS2XLSX(str(mht_file), dirname=str(priv))
