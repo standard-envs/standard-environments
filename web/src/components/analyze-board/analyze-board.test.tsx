@@ -211,6 +211,22 @@ it("draws Coverage and By task's chart through their own pickers, the lineup's b
   expect(Number(within(byTask).getByRole("img", { name: "By task" }).dataset.rows)).toBe(1);
 });
 
+it("redraws pass@k's bars from the pass line its chips pick", async () => {
+  const config = stored.stats.config as Record<string, (typeof stored.stats.config)["c0"]>;
+  /** *id*'s stored stats rerun twice, with pass@k rate *low* at the line 0.3 and *mid* at 0.5. */
+  const reran = (id: string, low: number, mid: number) => ({ ...config[id], k_min: 2, k_max: 2, pass: { ...config[id].pass,
+    "0.3": { ...config[id].pass["0.3"], k: 2, pass_at_k: { 1: low, 2: low }, pass_hat_k: { 1: low, 2: low } },
+    "0.5": { ...config[id].pass["0.5"], k: 2, pass_at_k: { 1: mid, 2: mid }, pass_hat_k: { 1: mid, 2: mid } } } });
+  serve({ board: { ...stored, stats: { ...stored.stats, config: { c0: reran("c0", 0.9, 0.6), c1: reran("c1", 0.8, 0.4) } } } });
+  mount([row(A), row(B)]);
+  const card = (await screen.findByRole("img", { name: "pass@k and pass^k" })).closest("article")!;
+  /** The pass@k bars' values, left to right. */
+  const bars = () => within(card).getByRole("img", { name: "pass@k and pass^k" }).getAttribute("data-values");
+  expect(bars()).toBe("0.6,0.4");
+  fireEvent.click(within(within(card).getByRole("group", { name: "Pass line" })).getByRole("button", { name: "0.3" }));
+  expect(bars()).toBe("0.9,0.8");
+});
+
 it("keeps a chart's own All or Lineup choice when the lineup changes, while the other charts follow it", async () => {
   serve();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
