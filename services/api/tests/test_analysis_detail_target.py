@@ -8,7 +8,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
-import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
 from ge_api.analysis_targets import AnalysisStatus
@@ -17,7 +16,6 @@ from ge_api.routers.analyses import read_analysis
 from ge_api.services.analyses import AnalysisFacts
 from ge_api.services.analysis_target_context import (
     JobsTargetContext,
-    _qualified_model_expr,
     jobs_target_context,
 )
 from ge_core.ports.identity import Principal, Role
@@ -442,6 +440,8 @@ async def test_jobs_target_context_hides_private_task_before_ingest() -> None:
     found = await jobs_target_context(session, VIEWER, [job_id], [])
 
     assert found == JobsTargetContext()
+    task_sql = _compile_pg(session.execute.await_args_list[2].args[0])
+    assert "tasks.visibility" in task_sql
 
 
 @pytest.mark.asyncio
@@ -484,64 +484,6 @@ async def test_jobs_target_context_returns_nulls_for_unreadable_trial() -> None:
     assert "unreadable_trials" in trial_sql
     assert "trials.owner_only" in trial_sql
     assert "trials.submitted_by" in trial_sql
-
-
-def test_qualified_model_expr_evaluates_provider_prefixes_in_sql() -> None:
-    """SQL model qualification preserves namespaced IDs and avoids double prefixing."""
-    meta = sa.MetaData()
-    trials = sa.Table(
-        "t",
-        meta,
-        sa.Column("id", sa.Integer, primary_key=True),
-        sa.Column("model_provider", sa.String),
-        sa.Column("model_name", sa.String),
-    )
-    expr = _qualified_model_expr(trials.c.model_provider, trials.c.model_name)
-    engine = sa.create_engine("sqlite:///:memory:")
-    meta.create_all(engine)
-    rows = [
-        {"id": 1, "model_provider": "openai", "model_name": "gpt-6.2-sol"},
-        {"id": 2, "model_provider": "openai", "model_name": "openai/gpt-6.2-sol"},
-        {
-            "id": 3,
-            "model_provider": "openrouter",
-            "model_name": "deepseek/deepseek-v4-flash",
-        },
-        {
-            "id": 4,
-            "model_provider": "openrouter",
-            "model_name": "openrouter/deepseek/deepseek-v4-flash",
-        },
-        {
-            "id": 5,
-            "model_provider": "together",
-            "model_name": "deepseek/deepseek-v4-flash",
-        },
-        {"id": 6, "model_provider": None, "model_name": "gpt-6.2-sol"},
-        {"id": 7, "model_provider": "openai", "model_name": ""},
-        {"id": 8, "model_provider": "openai", "model_name": None},
-    ]
-    with engine.begin() as conn:
-        conn.execute(trials.insert(), rows)
-        got = dict(conn.execute(sa.select(trials.c.id, expr)).all())
-        agg = conn.execute(
-            sa.select(
-                sa.func.count(expr),
-                sa.func.count(sa.distinct(expr)),
-            ).where(trials.c.id.in_([3, 5]))
-        ).one()
-
-    assert got == {
-        1: "openai/gpt-6.2-sol",
-        2: "openai/gpt-6.2-sol",
-        3: "openrouter/deepseek/deepseek-v4-flash",
-        4: "openrouter/deepseek/deepseek-v4-flash",
-        5: "together/deepseek/deepseek-v4-flash",
-        6: "gpt-6.2-sol",
-        7: None,
-        8: None,
-    }
-    assert agg == (2, 2)
 
 
 @pytest.mark.asyncio

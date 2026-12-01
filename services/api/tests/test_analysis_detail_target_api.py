@@ -23,6 +23,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.analysis_target_context import (
     JobsTargetContext,
+    _qualified_model_expr,
     jobs_target_context,
 )
 from ge_api.testing import as_user
@@ -211,3 +212,47 @@ async def test_jobs_analysis_detail_target_context_and_visibility(
         await jobs_target_context(session, stranger, [shared_job_id], [])
         == JobsTargetContext()
     )
+
+    # 6. Pre-ingest shared job (0 trials) on a private task also hides all context.
+    await session.execute(sa.delete(Trial).where(Trial.job_id == shared_job_id))
+    await session.commit()
+    assert (
+        await jobs_target_context(session, stranger, [shared_job_id], [])
+        == JobsTargetContext()
+    )
+
+    # 7. SQL model qualification preserves namespaced IDs without double prefixing.
+    cases = [
+        ("openai", "gpt-6.2-sol", "openai/gpt-6.2-sol"),
+        ("openai", "openai/gpt-6.2-sol", "openai/gpt-6.2-sol"),
+        (
+            "openrouter",
+            "deepseek/deepseek-v4-flash",
+            "openrouter/deepseek/deepseek-v4-flash",
+        ),
+        (
+            "openrouter",
+            "openrouter/deepseek/deepseek-v4-flash",
+            "openrouter/deepseek/deepseek-v4-flash",
+        ),
+        (
+            "together",
+            "deepseek/deepseek-v4-flash",
+            "together/deepseek/deepseek-v4-flash",
+        ),
+        (None, "gpt-6.2-sol", "gpt-6.2-sol"),
+        ("openai", "", None),
+        ("openai", None, None),
+    ]
+    for provider, model_name, expected in cases:
+        got = (
+            await session.execute(
+                sa.select(
+                    _qualified_model_expr(
+                        sa.cast(sa.literal(provider), sa.String),
+                        sa.cast(sa.literal(model_name), sa.String),
+                    )
+                )
+            )
+        ).scalar_one()
+        assert got == expected

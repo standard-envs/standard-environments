@@ -47,6 +47,10 @@ const DETAIL: analysesApi.AnalysisDetail = {
   customBenchmarkId: null,
   configDigest: `sha256:${"c".repeat(64)}`,
   roundNumber: 1,
+  taskId: null,
+  taskName: null,
+  targetAgent: null,
+  targetModel: null,
   entryFile: "SUMMARY.md",
   files: [
     file("SUMMARY.md"),
@@ -103,95 +107,111 @@ describe("AnalysisView", () => {
     expect(description).not.toHaveTextContent("openai/byok/");
   });
 
-  it("shows evaluated task and model in a single-run header and labels the analyst model", async () => {
-    const taskId = "8ca7e721-7925-43ec-8b50-3c368cdccfc8";
-    const jobId = "2a07e380-8e5d-4365-8277-771c07f81f06";
-    renderView({
-      ...DETAIL,
-      targetKind: "jobs",
-      roundId: null,
-      roundRevision: null,
-      currentRevision: null,
-      roundNumber: null,
-      stale: false,
-      jobIds: [jobId],
-      model: "xai/grok-4.7",
-      taskId,
-      taskName: "dev-admin/remotion-video-gen-patched-fork",
-      targetAgent: "codex",
-      targetModel: "gpt-6.2-sol",
-    });
-    expect(
-      await screen.findByRole("heading", { name: "dev-admin/remotion-video-gen-patched-fork · codex · gpt-6.2-sol" }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "task / analysis" })).toHaveAttribute(
-      "href",
-      `/tasks/${taskId}?job=${jobId}`,
-    );
-    expect(screen.getByText(/run-analysis@0\.2\.0/)).toHaveTextContent("analyst: xai/grok-4.7");
-  });
+  it(
+    "shows evaluated task and model in a single-run header and labels the analyst model",
+    /** Verify single-run header title, task-job back link, and labeled analyst model. */
+    async () => {
+      const taskId = "8ca7e721-7925-43ec-8b50-3c368cdccfc8";
+      const jobId = "2a07e380-8e5d-4365-8277-771c07f81f06";
+      renderView({
+        ...DETAIL,
+        targetKind: "jobs",
+        roundId: null,
+        roundRevision: null,
+        currentRevision: null,
+        roundNumber: null,
+        stale: false,
+        jobIds: [jobId],
+        model: "xai/grok-4.7",
+        taskId,
+        taskName: "dev-admin/remotion-video-gen-patched-fork",
+        targetAgent: "codex",
+        targetModel: "gpt-6.2-sol",
+      });
+      expect(
+        await screen.findByRole("heading", { name: "dev-admin/remotion-video-gen-patched-fork · codex · gpt-6.2-sol" }),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "task / analysis" })).toHaveAttribute(
+        "href",
+        `/tasks/${taskId}?job=${jobId}`,
+      );
+      expect(screen.getByText(/run-analysis@0\.2\.0/)).toHaveTextContent("analyst: xai/grok-4.7");
+    },
+  );
 
-  it("shows run count for multi-job single-task analyses and links back to the task", async () => {
-    const taskId = "8ca7e721-7925-43ec-8b50-3c368cdccfc8";
-    renderView({
-      ...DETAIL,
-      targetKind: "jobs",
-      roundId: null,
-      roundRevision: null,
-      currentRevision: null,
-      roundNumber: null,
-      stale: false,
-      jobIds: ["2a07e380-8e5d-4365-8277-771c07f81f06", "5acc1423-d9f3-4a1c-bfb7-8888d946b610"],
-      taskId,
-      taskName: "dev-admin/remotion-video-gen-patched-fork",
-      targetAgent: null,
-      targetModel: null,
-    });
-    expect(
-      await screen.findByRole("heading", { name: "dev-admin/remotion-video-gen-patched-fork (2 runs)" }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "task / analysis" })).toHaveAttribute("href", `/tasks/${taskId}`);
-  });
+  it(
+    "shows run count for multi-job single-task analyses and links back to the task",
+    /** Verify multi-job single-task heading shows run count and links to the task page. */
+    async () => {
+      const taskId = "8ca7e721-7925-43ec-8b50-3c368cdccfc8";
+      renderView({
+        ...DETAIL,
+        targetKind: "jobs",
+        roundId: null,
+        roundRevision: null,
+        currentRevision: null,
+        roundNumber: null,
+        stale: false,
+        jobIds: ["2a07e380-8e5d-4365-8277-771c07f81f06", "5acc1423-d9f3-4a1c-bfb7-8888d946b610"],
+        taskId,
+        taskName: "dev-admin/remotion-video-gen-patched-fork",
+        targetAgent: null,
+        targetModel: null,
+      });
+      expect(
+        await screen.findByRole("heading", { name: "dev-admin/remotion-video-gen-patched-fork (2 runs)" }),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "task / analysis" })).toHaveAttribute("href", `/tasks/${taskId}`);
+    },
+  );
 
-  it("keeps task name and falls back to /tasks when a targeted task was deleted", async () => {
-    renderView({
-      ...DETAIL,
-      targetKind: "jobs",
-      roundId: null,
-      roundRevision: null,
-      currentRevision: null,
-      roundNumber: null,
-      stale: false,
-      jobIds: ["2a07e380-8e5d-4365-8277-771c07f81f06"],
-      taskId: null,
-      taskName: "dev-admin/deleted-task",
-      targetAgent: "codex",
-      targetModel: "gpt-6.2-sol",
-    });
-    expect(await screen.findByRole("heading", { name: "dev-admin/deleted-task · codex · gpt-6.2-sol" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "evaluations / analysis" })).toHaveAttribute("href", "/tasks");
-  });
+  it(
+    "keeps task name and falls back to /tasks when a targeted task was deleted",
+    /** Verify deleted tasks preserve their stored name while linking back to /tasks. */
+    async () => {
+      renderView({
+        ...DETAIL,
+        targetKind: "jobs",
+        roundId: null,
+        roundRevision: null,
+        currentRevision: null,
+        roundNumber: null,
+        stale: false,
+        jobIds: ["2a07e380-8e5d-4365-8277-771c07f81f06"],
+        taskId: null,
+        taskName: "dev-admin/deleted-task",
+        targetAgent: "codex",
+        targetModel: "gpt-6.2-sol",
+      });
+      expect(await screen.findByRole("heading", { name: "dev-admin/deleted-task · codex · gpt-6.2-sol" })).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "evaluations / analysis" })).toHaveAttribute("href", "/tasks");
+    },
+  );
 
-  it("shows uniform evaluated config on multi-task jobs analyses", async () => {
-    renderView({
-      ...DETAIL,
-      targetKind: "jobs",
-      roundId: null,
-      roundRevision: null,
-      currentRevision: null,
-      roundNumber: null,
-      stale: false,
-      jobIds: ["2a07e380-8e5d-4365-8277-771c07f81f06", "5acc1423-d9f3-4a1c-bfb7-8888d946b610"],
-      taskId: null,
-      taskName: null,
-      targetAgent: "codex",
-      targetModel: "openai/byok/openai/gpt-6.2-sol",
-    });
-    expect(
-      await screen.findByRole("heading", { name: "Analysis of 2 task runs · codex · openai/gpt-6.2-sol" }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "evaluations / analysis" })).toHaveAttribute("href", "/tasks");
-  });
+  it(
+    "shows uniform evaluated config on multi-task jobs analyses",
+    /** Verify multi-task jobs analyses show their shared harness and display model name. */
+    async () => {
+      renderView({
+        ...DETAIL,
+        targetKind: "jobs",
+        roundId: null,
+        roundRevision: null,
+        currentRevision: null,
+        roundNumber: null,
+        stale: false,
+        jobIds: ["2a07e380-8e5d-4365-8277-771c07f81f06", "5acc1423-d9f3-4a1c-bfb7-8888d946b610"],
+        taskId: null,
+        taskName: null,
+        targetAgent: "codex",
+        targetModel: "openai/byok/openai/gpt-6.2-sol",
+      });
+      expect(
+        await screen.findByRole("heading", { name: "Analysis of 2 task runs · codex · openai/gpt-6.2-sol" }),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "evaluations / analysis" })).toHaveAttribute("href", "/tasks");
+    },
+  );
 
   it("opens retained Markdown citations and CSV links inside the report", async () => {
     const user = userEvent.setup();

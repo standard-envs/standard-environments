@@ -70,13 +70,13 @@ export interface AnalysisDetail extends Analysis {
   readonly configDigest: string | null;
   readonly roundNumber: number | null;
   /** Shared task id when a jobs analysis targets one task; null if mixed or deleted. */
-  readonly taskId?: string | null;
+  readonly taskId: string | null;
   /** Shared task name when a jobs analysis targets one task. */
-  readonly taskName?: string | null;
+  readonly taskName: string | null;
   /** Shared evaluated harness when a jobs analysis targets one configuration. */
-  readonly targetAgent?: string | null;
+  readonly targetAgent: string | null;
   /** Shared evaluated model when a jobs analysis targets one configuration. */
-  readonly targetModel?: string | null;
+  readonly targetModel: string | null;
   /** The file the analysis opens on, at the root of its tree. */
   readonly entryFile: string;
   readonly files: readonly ManifestEntry[];

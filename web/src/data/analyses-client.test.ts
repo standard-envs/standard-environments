@@ -266,12 +266,14 @@ it("reads files only after the detail says the analysis is ready", async () => {
   expect(fetch.mock.calls.some(([url]) => String(url).includes("/files"))).toBe(false);
 });
 
-it("maps evaluated task and configuration fields on jobs analysis detail", async () => {
-  const taskId = "8ca7e721-7925-43ec-8b50-3c368cdccfc8";
-  const jobId = "2a07e380-8e5d-4365-8277-771c07f81f06";
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () =>
+it(
+  "maps evaluated task and configuration fields on jobs analysis detail",
+  /** Verify fetchAnalysis maps evaluated task and harness/model fields onto AnalysisDetail. */
+  async () => {
+    const taskId = "8ca7e721-7925-43ec-8b50-3c368cdccfc8";
+    const jobId = "2a07e380-8e5d-4365-8277-771c07f81f06";
+    /** Return a jobs-analysis detail response carrying evaluated target metadata. */
+    const mockFetch = async () =>
       new Response(
         JSON.stringify({
           ...wire({ target_kind: "jobs", round_id: null, round_revision: null, current_revision: null, job_ids: [jobId] }),
@@ -282,14 +284,14 @@ it("maps evaluated task and configuration fields on jobs analysis detail", async
           entry_file: "SUMMARY.md",
         }),
         { status: 200 },
-      ),
-    ),
-  );
+      );
+    vi.stubGlobal("fetch", vi.fn(mockFetch));
 
-  const detail = await fetchAnalysis("9dda597c-061c-47e5-8280-c8e062e111c1", undefined, { withFiles: false });
+    const detail = await fetchAnalysis("9dda597c-061c-47e5-8280-c8e062e111c1", undefined, { withFiles: false });
 
-  expect(detail.taskId).toBe(taskId);
-  expect(detail.taskName).toBe("dev-admin/remotion-video-gen-patched-fork");
-  expect(detail.targetAgent).toBe("codex");
-  expect(detail.targetModel).toBe("gpt-6.2-sol");
-});
+    expect(detail.taskId).toBe(taskId);
+    expect(detail.taskName).toBe("dev-admin/remotion-video-gen-patched-fork");
+    expect(detail.targetAgent).toBe("codex");
+    expect(detail.targetModel).toBe("gpt-6.2-sol");
+  },
+);
