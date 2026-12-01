@@ -455,6 +455,31 @@ def test_deleting_a_source_while_retiring_a_note_needs_every_live_note(
     )
 
 
+def test_a_required_source_left_only_to_a_retired_note_is_unmapped(
+    repository: Path,
+) -> None:
+    """Retiring a live required source's only note leaves it unmapped, since a
+    tombstone governs nothing."""
+    policy = _policy(repository, ["services/**/*.py"])
+    _write_concept(repository, "resource: services/api/src/service.py\n")
+    source = repository / "services/api/src/service.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("before\n", encoding="utf-8")
+    base = _commit(repository, "baseline")
+
+    _write_concept(
+        repository, "status: deprecated\nresource: services/api/src/service.py\n"
+    )
+    source.write_text("after\n", encoding="utf-8")
+
+    report = check_impact(
+        repository / "okf", base=base, workspace_root=repository, policy=policy
+    )
+
+    assert not report.is_current
+    assert report.required_unmapped_paths == ("services/api/src/service.py",)
+
+
 def test_a_retired_note_still_rejects_an_invalid_pattern(repository: Path) -> None:
     """Retiring a note stops it governing, not the checks on what it declares."""
     _write_concept(repository, "status: deprecated\ncovers:\n  - ../outside/**\n")

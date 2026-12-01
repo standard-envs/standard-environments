@@ -219,6 +219,7 @@ class KnowledgeGraphBuilder:
         return own
 
     def _create_node_from_doc(self, doc: OKFDocument, *, as_of: datetime) -> GraphNode:
+        """Build a note's graph node and trust tier; a retired note is deprecated."""
         fm = doc.frontmatter
         rel_path = self._to_rel_path(doc.path)
         is_index = doc.path.name.lower() in ("index.md", "readme.md")
