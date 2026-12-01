@@ -89,6 +89,8 @@ const campaignArgs = z.object({campaignId: z.uuid()});
 const campaignViewportArgs = z.object({campaignIds: z.array(z.uuid()).min(1).max(100)});
 /** The viewer's own row takes no argument: the account is the token's, never one a client names. */
 const viewerArgs = z.strictObject({});
+// Review finding (send an oversized id set to REST before asking Zero), shown invalid: that is the same maximum by another route;
+// only about 7,000 account ids fill zero-cache's 256 KiB transform body, and no incident calls for it (Code rule 12).
 /** The account ids a page shows: the identity provider's text, with no maximum, as no incident asks for one (Code rule 12). */
 const personNamesArgs = z.strictObject({userIds: z.array(z.string().min(1)).min(1)});
 /** Each query a verified token and the viewer's stored list answer, with its arguments: none asks the permission endpoint. */
@@ -373,6 +375,8 @@ export const queries = defineQueries({
         .orderBy('manifestPath', 'asc'))),
   },
   people: {
+    // Review finding (rename `scrubOwners` to `users` for this read), left as is: the name predates it (`viewer.generation` reads a
+    // viewer's own row through the same table), and renaming a schema table is a refactor this read does not need.
     // Any signed-in member may read any account's name and role, as `GET /identity/names` answers (2026-10-07); an unknown id has no row.
     names: defineQuery(personNamesArgs, ({args}) => zql.scrubOwners.where('userId', 'IN', args.userIds)),
   },

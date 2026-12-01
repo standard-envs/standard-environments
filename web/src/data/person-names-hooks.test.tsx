@@ -107,6 +107,18 @@ it("keeps the replica's names while a new set of ids waits on it", async () => {
   expect(rest).not.toHaveBeenCalled();
 });
 
+/** A complete answer with no row, as for ids that are no account, settles the read without asking REST. */
+it("settles on the replica's complete empty answer, with no names request", async () => {
+  stubReplica();
+  const rest = vi.spyOn(client, "fetchPersonNames");
+  const { result } = renderHook(useNamesFor, { wrapper: replicaWrapper, initialProps: { ids: ["gone"] } });
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  act(() => sync.listeners[0]([], "complete"));
+  expect(result.current.isSuccess).toBe(true);
+  expect(result.current.data).toEqual(new Map());
+  expect(rest).not.toHaveBeenCalled();
+});
+
 /** Move the fake clock on inside React's act, so what a timer changes is rendered before the next step. */
 const elapse = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 

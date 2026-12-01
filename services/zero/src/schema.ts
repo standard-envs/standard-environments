@@ -1,7 +1,7 @@
 import {boolean, createBuilder, createSchema, definePermissions, json, number, relationships, string, table} from '@rocicorp/zero';
 import {publicBenchmarkParts} from './public-schema.ts';
 
-// `people.names` sends any signed-in account these rows whole, so no email, profile field or permission list is ever a column here.
+// `people.names` sends any signed-in account these rows whole, so the display name and role are its only profile columns, never email or permissions.
 // Review finding (another account is sent this account's permission counter), left as designed: Zero sends a row whole, and the counter
 // says only that the list changed (the list is a server read, sent to no browser); it names no key or grant (`security-threat-model.md`).
 const scrubOwners = table('scrubOwners').from('users').columns({
