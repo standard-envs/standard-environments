@@ -219,3 +219,82 @@ async def test_replacement_does_not_retire_when_its_listener_is_down(monkeypatch
     await anext(frames)
     execute.assert_not_awaited()
     await frames.aclose()
+
+
+@pytest.mark.asyncio
+async def test_retirement_drains_batched_public_and_private_changes(monkeypatch):
+    """Neither a batch delay nor pending account checks can hide queued wakes."""
+    import asyncio
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_api.routers import live as router
+
+    wakes = LiveWakes()
+    monkeypatch.setattr(router, "live_wakes", wakes)
+    monkeypatch.setattr(router, "BATCH_SECONDS", 0.02)
+    subjects = frozenset({"docs", "docs_drafts"})
+    monkeypatch.setattr(router, "readable_subjects", AsyncMock(return_value=subjects))
+    auth_started, allow_auth = asyncio.Event(), asyncio.Event()
+    account_started, allow_account = asyncio.Event(), asyncio.Event()
+    calls = {"auth": 0, "account": 0}
+
+    async def refresh(_db, _principal, allowed, _resolve):
+        """Hold the recheck of the private notice."""
+        calls["auth"] += 1
+        if calls["auth"] == 2:
+            auth_started.set()
+            await allow_auth.wait()
+        return allowed
+
+    async def account(user_id):
+        """Hold the second account check for the public notice."""
+        calls["account"] += 1
+        if calls["account"] == 2:
+            account_started.set()
+            await allow_account.wait()
+        return SimpleNamespace(user_id=user_id)
+
+    @asynccontextmanager
+    async def factory():
+        """Supply an unused mock session."""
+        yield SimpleNamespace()
+
+    monkeypatch.setattr(router, "refresh_privileged_subjects", refresh)
+
+    def services(_request):
+        """Return the mock identity service."""
+        return SimpleNamespace(identity=SimpleNamespace(principal_for=account))
+
+    monkeypatch.setattr(router, "get_services", services)
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(sessionmaker=factory)),
+        headers={},
+        is_disconnected=AsyncMock(return_value=False),
+    )
+    response = await router.stream_changes(
+        request, SimpleNamespace(user_id="alice"), s=sorted(subjects), drain=True
+    )
+    frames = aiter(response.body_iterator)
+    stream_id = (await anext(frames)).split("data: ")[1].strip()
+    assert await anext(frames) == 'event: ready\ndata: ["docs", "docs_drafts"]\n\n'
+    wakes.notify("docs")
+    assert await asyncio.wait_for(anext(frames), 0.5) == 'data: ["docs"]\n\n'
+    pending = asyncio.create_task(anext(frames))
+    await asyncio.sleep(0)
+    wakes.notify("docs")
+    wakes.notify("docs_drafts")
+    wakes.receive(None, 0, LIVE_CHANNEL, retirement("alice", stream_id))
+    await asyncio.wait_for(auth_started.wait(), 0.5)
+    await asyncio.wait_for(account_started.wait(), 0.5)
+    assert not pending.done()
+    allow_auth.set()
+    assert await asyncio.wait_for(pending, 0.5) == 'data: ["docs_drafts"]\n\n'
+    pending = asyncio.create_task(anext(frames))
+    await asyncio.sleep(0)
+    assert not pending.done()
+    allow_account.set()
+    assert await asyncio.wait_for(pending, 0.5) == 'data: ["docs"]\n\n'
+    assert await asyncio.wait_for(anext(frames), 0.5) == "event: end\ndata: {}\n\n"
+    await frames.aclose()
