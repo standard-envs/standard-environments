@@ -57,11 +57,34 @@ describe("authenticated API bridge", () => {
     const reader = response.body!.getReader();
     stream.enqueue(new TextEncoder().encode("event: ready\ndata: []\n\n"));
     expect((await reader.read()).done).toBe(false);
-    const disconnected = expect(reader.read()).rejects.toMatchObject({ name: "AbortError" });
     await vi.advanceTimersByTimeAsync(59_999);
+    expect(new TextDecoder().decode((await reader.read()).value)).toContain("event: expiring\n");
+    const disconnected = expect(reader.read()).rejects.toMatchObject({ name: "AbortError" });
     expect(fetcher.mock.calls[0][1]!.signal!.aborted).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     expect(fetcher.mock.calls[0][1]!.signal!.aborted).toBe(true);
+    await disconnected;
+  });
+
+  it("announces expiry once before the live credential is aborted", async () => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-05T12:00:00Z"));
+    const expiry = Math.floor(Date.now() / 1000) + 60;
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+      const body = new ReadableStream<Uint8Array>({ start(controller) { stream = controller; } });
+      init!.signal!.addEventListener("abort", () => stream.error(init!.signal!.reason), { once: true });
+      return new Response(body, { headers: { "content-type": "text/event-stream" } });
+    });
+    const response = await forwardAuthenticatedRequest(new Request("https://ge.test/api/ge/live/stream"), ["live", "stream"], configuration, tokenExpiringAt(expiry), fetcher);
+    const reader = response.body!.getReader();
+    const received = vi.fn();
+    const frame = reader.read().then((result) => { received(); return result; });
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(received).toHaveBeenCalledOnce();
+    expect(new TextDecoder().decode((await frame).value)).toContain("event: expiring\n");
+    expect(fetcher.mock.calls[0][1]!.signal!.aborted).toBe(false);
+    const disconnected = expect(reader.read()).rejects.toMatchObject({ name: "AbortError" });
+    await vi.advanceTimersByTimeAsync(1);
     await disconnected;
   });
 
@@ -78,7 +101,7 @@ describe("authenticated API bridge", () => {
     /** Open an authenticated live stream with an optional client signal. */
     const open = (signal?: AbortSignal) => forwardAuthenticatedRequest(new Request("https://ge.test/api/ge/live/stream", { signal }), ["live", "stream"], configuration, token, fetcher);
     let response = await open(client.signal);
-    expect(vi.getTimerCount()).toBe(1);
+    expect(vi.getTimerCount()).toBe(2);
     client.abort();
     expect(vi.getTimerCount()).toBe(0);
     await expect(response.body!.cancel()).rejects.toMatchObject({ name: "AbortError" });
@@ -91,6 +114,23 @@ describe("authenticated API bridge", () => {
     stream.close();
     expect((await last.read()).done).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("places the expiry notice between SSE frames even when the upstream splits one", async () => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-05T12:00:00Z"));
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => new Response(new ReadableStream({
+      start(controller) { stream = controller; },
+    }), { headers: { "content-type": "text/event-stream" } }));
+    const response = await forwardAuthenticatedRequest(new Request("https://ge.test/api/ge/live/stream"), ["live", "stream"], configuration, tokenExpiringAt(Math.floor(Date.now() / 1000) + 60), fetcher);
+    const reader = response.body!.getReader();
+    const first = reader.read();
+    stream.enqueue(new TextEncoder().encode("data: partial\r"));
+    await vi.advanceTimersByTimeAsync(59_000);
+    stream.enqueue(new TextEncoder().encode("\n\r\n"));
+    expect(new TextDecoder().decode((await first).value)).toBe("data: partial\r\n\r\n");
+    expect(new TextDecoder().decode((await reader.read()).value)).toContain("event: expiring\n");
+    await reader.cancel();
   });
 
   it("clears the live deadline when headers fail or the client leaves before them", /** Check failed or cancelled headers clear the deadline. */ async () => {

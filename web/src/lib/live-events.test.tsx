@@ -78,6 +78,171 @@ describe("LiveEvents", () => {
     expect(invalidate).toHaveBeenCalledTimes(6);
   });
 
+  it("hands over an expiring stream without rereading verdicts or cards", async () => {
+    const live = new LiveEvents(client, "/live");
+    const verdict = vi.fn();
+    const card = vi.fn();
+    live.add(["verdict"], verdict);
+    live.add(["card"], card);
+    await tick();
+    const original = FakeSource.instances[0];
+    original.emit("ready");
+    verdict.mockClear();
+    card.mockClear();
+    original.emit("expiring");
+    expect(FakeSource.instances).toHaveLength(2);
+    const replacement = FakeSource.instances[1];
+    expect(original.closed).toBe(false);
+    replacement.emit("ready");
+    expect(original.closed).toBe(true);
+    expect(verdict).not.toHaveBeenCalled();
+    expect(card).not.toHaveBeenCalled();
+    live.close();
+  });
+
+  it("reads at most once extra when a change crosses the ready switch", async () => {
+    const live = new LiveEvents(client, "/live");
+    live.add(["job:a"], ["job", "a"]);
+    await tick();
+    const original = FakeSource.instances[0];
+    original.emit("ready");
+    await settled();
+    invalidate.mockClear();
+    original.emit("expiring");
+    const replacement = FakeSource.instances[1];
+    original.changed(["job:a"]);
+    await settled();
+    replacement.emit("ready");
+    replacement.changed(["job:a"]);
+    await settled();
+    expect(invalidate).toHaveBeenCalledTimes(2);
+    live.close();
+  });
+
+  it("only hears the old stream before ready and the replacement afterward", async () => {
+    const live = new LiveEvents(client, "/live");
+    live.add(["job:a"], ["job", "a"]);
+    await tick();
+    const original = FakeSource.instances[0];
+    original.emit("ready");
+    await settled();
+    invalidate.mockClear();
+    original.emit("expiring");
+    const replacement = FakeSource.instances[1];
+    replacement.changed(["job:a"]);
+    expect(invalidate).not.toHaveBeenCalled();
+    original.changed(["job:a"]);
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    await settled();
+    replacement.emit("ready");
+    original.changed(["job:a"]);
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    replacement.changed(["job:a"]);
+    expect(invalidate).toHaveBeenCalledTimes(2);
+    live.close();
+  });
+
+  it("keeps the old stream after a refused handover, then recovers once on its drop", async () => {
+    const live = new LiveEvents(client, "/live");
+    live.add(["job:a"], ["job", "a"]);
+    await tick();
+    const original = FakeSource.instances[0];
+    original.emit("ready");
+    await settled();
+    invalidate.mockClear();
+    original.emit("expiring", "1000");
+    const replacement = FakeSource.instances[1];
+    replacement.readyState = FakeSource.CLOSED;
+    replacement.onerror?.();
+    expect(replacement.closed).toBe(true);
+    expect(original.closed).toBe(false);
+    expect(invalidate).not.toHaveBeenCalled();
+    original.readyState = 0;
+    original.onerror?.();
+    original.readyState = 1;
+    original.emit("ready");
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    live.close();
+  });
+
+  it("does not reopen again for a replacement with the same token expiry", async () => {
+    const live = new LiveEvents(client, "/live");
+    live.add(["job:a"], ["job", "a"]);
+    await tick();
+    const original = FakeSource.instances[0];
+    original.emit("ready");
+    original.emit("expiring", "1000");
+    const replacement = FakeSource.instances[1];
+    replacement.emit("ready");
+    replacement.emit("expiring", "1000");
+    expect(FakeSource.instances).toHaveLength(2);
+    live.close();
+  });
+
+  it("hears a subject added during a handover and rereads it once on ready", async () => {
+    const live = new LiveEvents(client, "/live");
+    live.add(["job:a"], ["job", "a"]);
+    await tick();
+    const original = FakeSource.instances[0];
+    original.emit("ready");
+    await settled();
+    invalidate.mockClear();
+    original.emit("expiring", "1000");
+    live.add(["job:b"], ["job", "b"]);
+    await tick();
+    const replacement = FakeSource.instances.at(-1)!;
+    expect(replacement.url).toContain("job%3Ab");
+    replacement.emit("ready");
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["job", "b"] }, reread);
+    live.close();
+  });
+
+  it("retains a subject added during a handover if its replacement is refused", async () => {
+    const live = new LiveEvents(client, "/live");
+    live.add(["job:a"], ["job", "a"]);
+    await tick();
+    const original = FakeSource.instances[0];
+    original.emit("ready");
+    original.emit("expiring", "1000");
+    live.add(["job:b"], ["job", "b"]);
+    await tick();
+    const failed = FakeSource.instances.at(-1)!;
+    failed.readyState = FakeSource.CLOSED;
+    failed.onerror?.();
+    await tick();
+    const replacement = FakeSource.instances.at(-1)!;
+    expect(replacement).not.toBe(failed);
+    expect(replacement.url).toContain("job%3Ab");
+    replacement.emit("ready");
+    expect(original.closed).toBe(true);
+    live.close();
+  });
+
+  it("reopens after both the retiring stream and its replacement close", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    try {
+      const live = new LiveEvents(client, "/live");
+      live.add(["job:a"], ["job", "a"]);
+      await vi.advanceTimersByTimeAsync(0);
+      const original = FakeSource.instances[0];
+      original.emit("ready");
+      original.emit("expiring", "1000");
+      const replacement = FakeSource.instances[1];
+      original.readyState = FakeSource.CLOSED;
+      original.onerror?.();
+      replacement.readyState = FakeSource.CLOSED;
+      replacement.onerror?.();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(FakeSource.instances).toHaveLength(3);
+      FakeSource.instances[2].emit("ready");
+      live.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   /** `heardRevision` rises with each frame and recovery of a subject, whatever the clock says. */
   it("tells each frame and each recovery of a subject apart, even in one millisecond, and not its first ready", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });

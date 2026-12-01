@@ -913,8 +913,15 @@ between two values is not a count of the subject's changes, because frames for o
 subjects move the sequence too.
 
 For an AuthKit-backed `GET /live/stream`, the web bridge ends its upstream at the
-verified access token's `exp` with one deadline independent of private writes. A fresh
-stream request passes through AuthKit again; the browser re-reads after reconnection.
+verified access token's `exp` with one deadline independent of private writes. Twenty
+seconds before expiry it sends one `expiring` frame between complete SSE frames. The lead
+falls inside AuthKit 4.6.3's 30-second proactive refresh window for short-lived tokens;
+live handover time has not been measured. A visible tab opens a replacement through
+AuthKit and closes the old stream when the replacement reports `ready`, without re-reading
+subjects already heard. The old stream owns events until that switch; a change delivered
+on both sides of the switch can cause one extra read. If the replacement fails, the old
+stream stays until its normal drop and reconnect recovery; the same expiry cannot trigger
+another handover. A hidden tab lets its stream drop and holds recovery reads until shown.
 The bridge rejects a missing, expired or unrepresentable expiry for this stream. API-key,
 development-identity, other API requests and other streams retain their existing lifetime.
 

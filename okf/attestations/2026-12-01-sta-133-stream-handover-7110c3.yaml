@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-133-stream-handover"
+  at: "2026-12-01T04:07:44.686587Z"
+  kind: reread
+  status: pass
+  method: "Read browser stream and token deadline sections against live-events.tsx, api-transport.ts and focused tests; other sections were not re-read."
+  details: "Document expiry notice, stream handover, recovery and overlap edge."
