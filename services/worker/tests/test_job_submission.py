@@ -8113,48 +8113,50 @@ async def test_an_uncertified_capture_still_scrubs_the_live_preview(
     assert "[redacted" in terminal_scrub("key sk-ant-api03-" + "Zq7Wm2p" * 8)
 
 
+@pytest.mark.anyio
 async def test_live_preview_scrubber_masks_bound_key_when_submitter_is_null(
-    session, users, bundle_storage, tmp_path
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A run whose submitter became NULL still masks its live bound vault keys."""
-    from ge_api.db.tables import JobCredential
-    from ge_core.models.credential import CredentialRole
+    """Live preview and terminal provenance mask bound keys when submitter is NULL."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
 
-    service = make_service(
-        session,
-        FakeRunner(),
-        data_dir=tmp_path / "null-submitter-preview",
-        storage=bundle_storage,
-    )
+    from ge_core.models.credential import CredentialRole
+    from ge_worker import service as worker_service
+
     opaque = "NulPr3v0pAqUeK3y9mLx2Qv7Wz4Tn8"
-    credential = await register_credential(
-        session,
-        service._services.secrets,
-        user_id="dev-contributor",
-        provider=CredentialProvider.ANTHROPIC,
-        kind=CredentialKind.API_KEY,
-        label="null_submitter_bound",
-        secret=opaque,
-        salt="null-submitter-test",
+    credential_id = uuid4()
+    credential = SimpleNamespace(
+        credential_id=credential_id,
+        user_id="deleted-owner",
+        secret_ref="vault:bound-opaque",
     )
-    job = JobSubmission(
+    job = SimpleNamespace(
         job_id=uuid4(),
         submitted_by=None,
-        status=RunStatus.RUNNING,
-        harbor_job_config={"agents": [{"name": "claude-code"}]},
         gateway_route=None,
-        credentials=[
-            JobCredential(
-                credential_id=credential.credential_id, role=CredentialRole.AGENT
-            )
-        ],
+        credential_source=None,
+        credential_for=lambda role: (
+            credential_id if role is CredentialRole.AGENT else None
+        ),
     )
-    session.add(job)
-    await session.flush()
+    session = SimpleNamespace(get=AsyncMock(return_value=credential))
+    secrets = SimpleNamespace(get=AsyncMock(return_value=opaque))
+    svc = object.__new__(JobService)
+    svc._services = SimpleNamespace(secrets=secrets)
+    monkeypatch.setattr(
+        worker_service,
+        "load_job_log_redaction_materials",
+        AsyncMock(return_value=None),
+    )
 
-    preview_scrub = await service._live_preview_scrubber(session, job)
+    preview_scrub = await svc._live_preview_scrubber(session, job)
     assert preview_scrub is not None
     assert opaque not in preview_scrub(f"agent printed {opaque}")
+
+    _, terminal_scrub, provenance_id = await svc._credential_provenance(session, job)
+    assert provenance_id is None
+    assert opaque not in terminal_scrub(f"agent printed {opaque}")
 
 
 async def test_runner_preparation_is_durable_and_releases_only_after_adoption(

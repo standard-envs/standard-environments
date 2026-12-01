@@ -1095,10 +1095,11 @@ async def test_gateway_key_is_exactly_scrubbed_or_cloud_preview_refused(
     from ge_core.ports.secrets import SecretNotFound
 
     key = "sk-" + "Ab9cD8eF7gH6iJ5kL4mN3oP2qR1sT0uV"
+    shaped = "sk-" + "Zy8xW7vU6tS5rQ4pO3nM2lK1jI0hG9fE"
     source = LocalFileStorage(tmp_path / "cas")
     output = tmp_path / "output"
     output.mkdir()
-    (output / "harbor.log").write_text("agent diagnostic x" + key)
+    (output / "harbor.log").write_text(f"agent diagnostic x{key} {shaped}")
     assert key in scrub("x" + key)
     stored = await source.put_dir_layered(output)
     factory = AsyncMock(
@@ -1150,6 +1151,7 @@ async def test_gateway_key_is_exactly_scrubbed_or_cloud_preview_refused(
     assert response.json()[0]["status"] == "available"
     assert "agent diagnostic" in response.json()[0]["content"]
     store.get.assert_awaited_once_with("this-job-key")
+    assert shaped not in response.text
     if available:
         assert key not in response.text
 

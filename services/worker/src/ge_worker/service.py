@@ -4651,28 +4651,15 @@ class JobService:
             None if job.gateway_route is not None else secret_owner_id
         )
         secret_owner_id = secret_owner_id or route_credential_id
-        if secret_owner_id is None or job.submitted_by is None:
-            source = job.credential_source or CredentialSource.UNKNOWN
+        source = job.credential_source or CredentialSource.UNKNOWN
+        if secret_owner_id is None and job.gateway_route is None:
             return source, shape_scrub, None
 
-        source = job.credential_source or CredentialSource.UNKNOWN
-        secrets = await live_secrets(
-            session,
-            self._services.secrets,
-            user_id=job.submitted_by,
-            include_revoked=True,
-        )
-        if job.gateway_route is not None:
-            with contextlib.suppress(SecretNotFound):
-                secrets.append(
-                    await self._services.secrets.get(job.gateway_route.secret_ref)
-                )
-        # An unreadable capture raises into the terminal retry, not a partial scrub.
-        secrets.extend(await self._captured_redaction_materials(session, job) or [])
+        secrets = await self._run_redaction_secrets(session, job)
         return (
             source,
             (_scrubber_over(secrets) if secrets else shape_scrub),
-            provenance_id,
+            provenance_id if job.submitted_by is not None else None,
         )
 
     async def _reconcile_model_usage(
@@ -5759,9 +5746,10 @@ class JobService:
         job.log_redaction_by_pattern = True
         await session.flush()
 
-    async def _live_preview_scrubber(
+    async def _run_redaction_secrets(
         self, session: AsyncSession, job: JobSubmission
-    ) -> Callable[[str], str] | None:
+    ) -> list[str]:
+        """Collect bound, owner-live, gateway, and captured redaction materials."""
         credential_ids = {
             credential_id
             for role in CredentialRole
@@ -5772,8 +5760,6 @@ class JobService:
             and job.gateway_route.credential_id is not None
         ):
             credential_ids.add(job.gateway_route.credential_id)
-        if not credential_ids and job.gateway_route is None:
-            return shape_scrub
         secrets: list[str] = []
         for credential_id in credential_ids:
             credential = await session.get(UserCredential, credential_id)
@@ -5797,11 +5783,26 @@ class JobService:
                 secrets.append(
                     await self._services.secrets.get(job.gateway_route.secret_ref)
                 )
+        # An unreadable capture raises into the caller's retry or skip path.
+        secrets.extend(await self._captured_redaction_materials(session, job))
+        return secrets
+
+    async def _live_preview_scrubber(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> Callable[[str], str] | None:
+        """Build the best-effort live-preview scrubber; None only on capture outage."""
+        has_bound = any(
+            job.credential_for(role) is not None for role in CredentialRole
+        ) or (
+            job.gateway_route is not None
+            and job.gateway_route.credential_id is not None
+        )
+        if not has_bound and job.gateway_route is None:
+            return shape_scrub
         try:
-            captured = await self._captured_redaction_materials(session, job)
+            secrets = await self._run_redaction_secrets(session, job)
         except JobLogRedactionUnavailable:
             return None
-        secrets.extend(captured)
         return _scrubber_over(secrets)
 
     async def _captured_redaction_materials(

@@ -130,6 +130,9 @@ async def _record_failure(
                 await session.scalars(
                     sa.select(TrialDisplayProjection).where(
                         TrialDisplayProjection.trial_id == trial_id,
+                        TrialDisplayProjection.projector_version
+                        == TRIAL_PROJECTOR_VERSION,
+                        TrialDisplayProjection.scrub_version == SCRUB_VERSION,
                         sa.or_(
                             TrialDisplayProjection.state == "ready",
                             TrialDisplayProjection.metadata_document.is_not(None),
@@ -139,12 +142,7 @@ async def _record_failure(
             )
             if saved_rows:
                 for saved in saved_rows:
-                    if (
-                        saved.state != "ready"
-                        and saved.metadata_document is not None
-                        and saved.projector_version == TRIAL_PROJECTOR_VERSION
-                        and saved.scrub_version == SCRUB_VERSION
-                    ):
+                    if saved.state != "ready" and saved.metadata_document is not None:
                         saved.state = "ready"
                         saved.reason = None
                 return

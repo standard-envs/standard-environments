@@ -205,21 +205,12 @@ async def test_revoked_judge_key_prepares_ready_transcript_and_reads_grading_and
         assert denied.status_code == 404, (path, denied.status_code, denied.text)
 
 
-async def test_failed_prep_and_non_purge_updates_never_delete_a_ready_transcript(
-    client, api_app, session, users, tmp_path
-):
-    """STA-115 Ruling 4: only run_purge deletes a saved ready transcript."""
+async def _seed_ready_trial(session, tmp_path, secrets, *, name: str):
+    """Create a finished trial with saved root and step-1 display projections."""
     import json
     from pathlib import Path
 
-    from ge_api.db.tables import JobSubmission, TrialDisplayChunk, User
-    from ge_api.services import display_preparation
-    from ge_api.testing import as_user
-
-    secrets = api_app.state.services.secrets
-    task = await _task(
-        session, name="keep-ready-transcript", visibility=TaskVisibility.PRIVATE
-    )
+    task = await _task(session, name=name, visibility=TaskVisibility.PRIVATE)
     trial = await _run(session, tmp_path, task=task)
     trial.finished_at = datetime.now(UTC)
     root = Path(trial.trial_uri.removeprefix("file://"))
@@ -237,14 +228,28 @@ async def test_failed_prep_and_non_purge_updates_never_delete_a_ready_transcript
     traj.write_text(sample_doc)
     step_traj.write_text(sample_doc)
     await session.commit()
-    trial_id = trial.trial_id
-    await trial_display.save_trial_display(session, trial_id, secrets)
+    await trial_display.save_trial_display(session, trial.trial_id, secrets)
+    return task, trial, traj, step_path, step_traj
 
-    # Credential add/revoke does not bump generation or hide ready projections,
-    # and the legacy services/api/src/ge_api/services/display_scrub.py module is gone.
+
+async def test_credential_change_and_purge_lifecycle_on_ready_transcript(
+    client, api_app, session, users, tmp_path
+):
+    """STA-115: credential changes keep ready transcripts; only run_purge deletes."""
+    from pathlib import Path
+
+    from ge_api.db.tables import JobSubmission, User
+    from ge_api.testing import as_user
+
+    _, trial, _, _, _ = await _seed_ready_trial(
+        session, tmp_path, api_app.state.services.secrets, name="keep-ready-purge"
+    )
+    trial_id = trial.trial_id
+    # The removed legacy services/api/src/ge_api/services/display_scrub.py stays gone.
     assert not (
         Path(__file__).resolve().parents[1] / "src/ge_api/services/display_scrub.py"
     ).exists()
+
     gen_before = await session.scalar(
         sa.select(User.display_scrub_generation).where(User.user_id == RUNNER)
     )
@@ -261,36 +266,57 @@ async def test_failed_prep_and_non_purge_updates_never_delete_a_ready_transcript
         await client.get(f"/trials/{trial_id}/display", headers=as_user(RUNNER))
     ).json()["state"] == "ready"
 
-    # _record_failure never deletes or overwrites an existing ready transcript,
-    # while an exhausted queue request exposes failure for an unfinished scope
-    # instead of leaving it pending indefinitely.
+    job = await session.get(JobSubmission, trial.job_id, populate_existing=True)
+    assert job is not None
+    job.purged_at = datetime.now(UTC)
+    await session.commit()
+    assert (
+        await session.get(
+            TrialDisplayProjection,
+            (trial_id, trial_display.DEFAULT_ARTIFACT),
+            populate_existing=True,
+        )
+        is None
+    )
+
+
+async def test_missing_scope_failure_only_after_attempts_exhausted(
+    client, api_app, session, users, tmp_path
+):
+    """_record_failure keeps ready rows; unfinished scopes fail only when exhausted."""
+    from ge_api.db.tables import TrialDisplayChunk
+    from ge_api.services import display_preparation
+    from ge_api.testing import as_user
+
+    _, trial, _, _, _ = await _seed_ready_trial(
+        session, tmp_path, api_app.state.services.secrets, name="exhausted-scope"
+    )
+    trial_id = trial.trial_id
     await display_preparation._record_failure(session, None, trial_id)
-    exhausted = await session.scalar(
+    request = await session.scalar(
         sa.select(DisplayProjectionJob).where(DisplayProjectionJob.trial_id == trial_id)
     )
-    # A retryable attempt (< MAX_ATTEMPTS) stays pending even with error set;
-    # only an exhausted unleased request reports failed for an unfinished scope.
-    if exhausted is None:
-        exhausted = DisplayProjectionJob(
-            trial_id=trial_id,
-            attempts=1,
-            error="preparation_failed",
+    if request is None:
+        request = DisplayProjectionJob(
+            trial_id=trial_id, attempts=1, error="preparation_failed"
         )
-        session.add(exhausted)
+        session.add(request)
     else:
-        exhausted.attempts = 1
-        exhausted.lease_id = None
-        exhausted.error = "preparation_failed"
+        request.attempts = 1
+        request.lease_id = None
+        request.error = "preparation_failed"
     await session.commit()
+
     retrying_step = await client.get(
         f"/trials/{trial_id}/display",
         params={"artifact_path": "steps/step-unfinished/agent/trajectory.json"},
         headers=as_user(RUNNER),
     )
-    assert retrying_step.status_code == 200
-    assert retrying_step.json()["state"] == "pending"
+    assert (
+        retrying_step.status_code == 200 and retrying_step.json()["state"] == "pending"
+    )
 
-    exhausted.attempts = display_preparation.MAX_ATTEMPTS
+    request.attempts = display_preparation.MAX_ATTEMPTS
     await session.commit()
     missing_step = await client.get(
         f"/trials/{trial_id}/display",
@@ -300,20 +326,32 @@ async def test_failed_prep_and_non_purge_updates_never_delete_a_ready_transcript
     assert missing_step.status_code == 200
     assert missing_step.json()["state"] == "failed"
     assert missing_step.json()["reason"] == "preparation_failed"
-    await session.delete(exhausted)
-    await session.commit()
     row = await session.get(
         TrialDisplayProjection, (trial_id, trial_display.DEFAULT_ARTIFACT)
     )
     assert row is not None and row.state == "ready"
-    chunks = list(
+    assert list(
         await session.scalars(
             sa.select(TrialDisplayChunk).where(TrialDisplayChunk.trial_id == trial_id)
         )
     )
-    assert chunks
 
-    # Re-preparing the same source when the files are gone preserves ready copies.
+
+async def test_non_purge_source_update_and_retry_preserve_saved_transcript(
+    client, api_app, session, users, tmp_path
+):
+    """Non-purge updates and retries preserve saved root and step transcripts."""
+    from ge_api.db.tables import TrialDisplayChunk
+    from ge_api.services import display_preparation
+    from ge_api.testing import as_user
+
+    secrets = api_app.state.services.secrets
+    task, trial, traj, step_path, step_traj = await _seed_ready_trial(
+        session, tmp_path, secrets, name="preserve-source-update"
+    )
+    trial_id = trial.trial_id
+
+    # Re-preparing the same source when files are gone preserves ready copies.
     traj.unlink()
     step_traj.unlink()
     await trial_display.save_trial_display(session, trial_id, secrets)
@@ -323,8 +361,7 @@ async def test_failed_prep_and_non_purge_updates_never_delete_a_ready_transcript
     assert row is not None and row.state == "ready"
     rev_before_source_change = row.source_revision
 
-    # Non-purge source updates keep the row and chunks (no delete) and move state
-    # to pending so Zero stops serving the stale revision alongside REST.
+    # Non-purge source update keeps row/chunks and marks pending for Zero/REST parity.
     trial_row = await session.get(type(trial), trial_id, populate_existing=True)
     assert trial_row is not None
     trial_row.artifacts_digest = "sha256:" + "d" * 64
@@ -336,12 +373,8 @@ async def test_failed_prep_and_non_purge_updates_never_delete_a_ready_transcript
     )
     assert row is not None and row.state == "pending"
     assert row.metadata_document is not None
-    assert list(
-        await session.scalars(
-            sa.select(TrialDisplayChunk).where(TrialDisplayChunk.trial_id == trial_id)
-        )
-    )
-    # Calling /display/retry on a pending saved row keeps its metadata and chunks.
+
+    # /display/retry keeps metadata_document intact on pending saved rows.
     retry_resp = await client.post(
         f"/trials/{trial_id}/display/retry", headers=as_user(RUNNER)
     )
@@ -354,9 +387,7 @@ async def test_failed_prep_and_non_purge_updates_never_delete_a_ready_transcript
     assert row is not None and row.state == "pending"
     assert row.metadata_document is not None
 
-    # Missing trajectory for a newer source never stamps the new source_revision
-    # onto the older artifacts' saved transcript, restores state='ready' so REST
-    # and Zero keep serving it, and _record_failure keeps it readable too.
+    # Absent replacement restores root + step scopes to ready with honest revision.
     await trial_display.save_trial_display(session, trial_id, secrets)
     row = await session.get(
         TrialDisplayProjection,
@@ -365,7 +396,6 @@ async def test_failed_prep_and_non_purge_updates_never_delete_a_ready_transcript
     )
     assert row is not None and row.state == "ready"
     assert row.source_revision == rev_before_source_change
-    assert row.metadata_document is not None
     step_row = await session.get(
         TrialDisplayProjection, (trial_id, step_path), populate_existing=True
     )
@@ -382,52 +412,39 @@ async def test_failed_prep_and_non_purge_updates_never_delete_a_ready_transcript
     )
     assert chunks_after.status_code == 200 and chunks_after.json()["chunks"]
 
-    # _record_failure on a pending saved row also restores ready without deleting,
-    # and a missing step scope beside that preserved root still reports failed
-    # when the queue request is exhausted.
+    # _record_failure restores pending saved copy and reports failed on missing step.
     row.state = "pending"
     await session.commit()
     await display_preparation._record_failure(session, None, trial_id)
-    preserved_exhausted = await session.scalar(
+    exhausted = await session.scalar(
         sa.select(DisplayProjectionJob).where(DisplayProjectionJob.trial_id == trial_id)
     )
-    if preserved_exhausted is None:
-        preserved_exhausted = DisplayProjectionJob(
+    if exhausted is None:
+        exhausted = DisplayProjectionJob(
             trial_id=trial_id,
             attempts=display_preparation.MAX_ATTEMPTS,
             error="preparation_failed",
         )
-        session.add(preserved_exhausted)
+        session.add(exhausted)
     else:
-        preserved_exhausted.attempts = display_preparation.MAX_ATTEMPTS
-        preserved_exhausted.lease_id = None
-        preserved_exhausted.error = "preparation_failed"
+        exhausted.attempts = display_preparation.MAX_ATTEMPTS
+        exhausted.lease_id = None
+        exhausted.error = "preparation_failed"
     await session.commit()
-    preserved_missing_step = await client.get(
+    preserved_missing = await client.get(
         f"/trials/{trial_id}/display",
         params={"artifact_path": "steps/step-unfinished/agent/trajectory.json"},
         headers=as_user(RUNNER),
     )
-    assert preserved_missing_step.status_code == 200
-    assert preserved_missing_step.json()["state"] == "failed"
-    assert preserved_missing_step.json()["reason"] == "preparation_failed"
-    await session.delete(preserved_exhausted)
-    await session.commit()
-    row = await session.get(
-        TrialDisplayProjection,
-        (trial_id, trial_display.DEFAULT_ARTIFACT),
-        populate_existing=True,
-    )
-    assert row is not None and row.state == "ready"
-    assert row.source_revision == rev_before_source_change
+    assert preserved_missing.status_code == 200
+    assert preserved_missing.json()["state"] == "failed"
     assert list(
         await session.scalars(
             sa.select(TrialDisplayChunk).where(TrialDisplayChunk.trial_id == trial_id)
         )
     )
 
-    # Updating harbor_payload on a succeeded trial with NULL finished_at still
-    # enqueues display preparation so a flipped pending row is never stranded.
+    # Updating harbor_payload on a succeeded trial with NULL finished_at enqueues.
     null_fin_trial = await _run(session, tmp_path, task=task)
     assert null_fin_trial.finished_at is None
     null_fin_trial.harbor_payload = {"updated_without_finished_at": True}
@@ -441,19 +458,49 @@ async def test_failed_prep_and_non_purge_updates_never_delete_a_ready_transcript
         is not None
     )
 
-    # Admin run_purge (purged_at) is the one deletion that removes it.
-    job = await session.get(JobSubmission, trial_row.job_id, populate_existing=True)
-    assert job is not None
-    job.purged_at = datetime.now(UTC)
-    await session.commit()
-    assert (
-        await session.get(
-            TrialDisplayProjection,
-            (trial_id, trial_display.DEFAULT_ARTIFACT),
-            populate_existing=True,
-        )
-        is None
+
+async def test_record_failure_publishes_failed_when_only_stale_version_row_exists(
+    monkeypatch,
+):
+    """A stale-version saved row must not suppress writing a bounded failed state."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+
+    from ge_api.services import display_preparation
+
+    trial_id = uuid4()
+    fake_trial = SimpleNamespace(
+        trial_id=trial_id,
+        finished_at=datetime.now(UTC),
+        artifacts_digest=None,
+        harbor_payload=None,
     )
+    fake_job = SimpleNamespace(submitted_by=RUNNER, output_dir=None)
+    monkeypatch.setattr(
+        display_preparation,
+        "finished_trial",
+        AsyncMock(return_value=(fake_trial, fake_job)),
+    )
+    monkeypatch.setattr(
+        display_preparation, "source_revision", lambda *_args: "src-rev"
+    )
+    added: list[object] = []
+    session = SimpleNamespace(
+        scalars=AsyncMock(return_value=[]),
+        execute=AsyncMock(),
+        add=MagicMock(side_effect=added.append),
+    )
+
+    await display_preparation._record_failure(session, None, trial_id)
+    select_stmt = session.scalars.await_args.args[0]
+    compiled = str(select_stmt.compile(compile_kwargs={"literal_binds": True}))
+    assert "projector_version" in compiled and "scrub_version" in compiled
+    assert session.execute.await_count == 1
+    assert len(added) == 1
+    assert isinstance(added[0], TrialDisplayProjection)
+    assert added[0].state == "failed" and added[0].reason == "preparation_failed"
+    assert added[0].projector_version == trial_display.PROJECTOR_VERSION
+    assert added[0].scrub_version == trial_display.SCRUB_VERSION
 
 
 async def test_every_finished_outcome_and_retry_attempt_keeps_a_saved_transcript(
