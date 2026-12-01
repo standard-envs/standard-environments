@@ -5043,6 +5043,9 @@ class RunRead(BaseModel):
     failure_stage: str | None = None
     failure_reason: str | None = None
     failure_retryable: bool | None = None
+    #: Trial whose stored attempt text or exception carries `last_error`;
+    #: sole trial when a job has one, None when several attempts disagree.
+    failure_trial_id: UUID | None = None
     can_retry_agent: bool = False
     retry_of_job_id: UUID | None = None
     retry_of_trial_id: UUID | None = None

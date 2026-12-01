@@ -163,6 +163,7 @@ describe("fetchRuns", () => {
       failureStage: null,
       failureReason: null,
       failureRetryable: null,
+      failureTrialId: null,
       retryOfJobId: null,
       retryOfTrialId: null,
       replacedByJobId: null,
@@ -189,6 +190,32 @@ describe("fetchRuns", () => {
     })])));
     const result = await fetchRuns();
     expect(result?.items[0]?.humanPreference).toEqual({ role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 1, leading: true });
+  });
+
+  it("maps failure_trial_id on REST and Zero stored rows (STA-67)", async () => {
+    const failedTrialId = "44444444-4444-4444-8444-444444444444";
+    const wire = runWire({
+      status: "failed",
+      last_error: "RewardFileNotFoundError: missing reward.txt",
+      failure_stage: "grader",
+      failure_reason: "verifier_not_scored",
+      failure_retryable: false,
+      failure_trial_id: failedTrialId,
+      trial_ids: [TRIAL_ID, failedTrialId],
+    });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([wire])));
+    const result = await fetchRuns();
+    expect(result?.items[0]?.failureTrialId).toBe(failedTrialId);
+
+    const zeroRun = runFromZeroRow({
+      jobId: JOB_ID,
+      submittedAt: Date.parse("2026-08-27T02:15:00Z"),
+      statusRank: 3,
+      hasReward: false,
+      bestReward: null,
+      row: wire,
+    });
+    expect(zeroRun.failureTrialId).toBe(failedTrialId);
   });
 
   it("maps each populated trial score including zero and unknown", async () => {

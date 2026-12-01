@@ -618,7 +618,7 @@ function RunFailure({
       stage={run.failureStage}
       reason={run.failureReason}
       message={run.lastError}
-      trialId={soleTrialId(run.trialIds)}
+      trialId={run.failureTrialId ?? soleTrialId(run.trialIds)}
       devUserId={devUserId}
       canReadRunFolder={canReadRunFolder}
     />
