@@ -72,7 +72,8 @@ export async function handleComments(request: Request, env: ReviewEnv, api: type
   if (!env.APP_ORIGIN) return json(503, { detail: "Comments are not switched on yet." });
   const closed = () => json(404, { detail: "Comments are open only on published posts." });
   if (request.method === "GET") {
-    if (!(await published(new URL(request.url).searchParams.get("post") ?? "", request, env))) return closed();
+    const posts = new URL(request.url).searchParams.getAll("post");
+    if (posts.length !== 1 || !(await published(posts[0], request, env))) return closed();
     return forward(request, env, "comments", "", api);
   }
   if (request.method !== "POST") return new Response("Method not allowed", { status: 405, headers: { allow: "GET, POST" } });

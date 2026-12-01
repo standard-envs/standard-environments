@@ -295,7 +295,9 @@ re-mints every client.
   `APP_ORIGIN/api/blog/*`, which is `dev.standardenvs.com` through this tunnel. That web
   route is outside the AuthKit sign-in and forwards only the API's `/blog/review*`,
   `/blog/reviews*` and `/blog/comments*` routes, with the caller's token; a new comment needs the
-  Worker's own short-lived signature. Public comments have request-size, posting-rate and
+  Worker's own short-lived signature. Comment reads with more than one `post` are refused
+  before forwarding; the contact form rejects quotes and backslashes in email addresses.
+  Public comments have request-size, posting-rate and
   thread-capacity limits; public and moderation reads page through retained comments
   (limits, legacy compatibility and exceptional oversized rows: "Comments" in `landing/README.md`). While the tunnel or
   the VM is down, the landing page keeps the last counts the API stored, reviewer pages and the panel

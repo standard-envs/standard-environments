@@ -50,6 +50,14 @@ test("a read goes to the app's bridge with its query and no credential", async (
   assert.equal(calls[0].headers.cookie, undefined);
 });
 
+/** The checked post must be the only post the API can receive. */
+test("a read with duplicate posts is refused without contacting the API", async () => {
+  const { run, calls } = setup();
+  const response = await run(new Request(`${SITE}/api/blog-comments?post=${encodeURIComponent(POST)}&post=${encodeURIComponent("/blog/unpublished/")}`));
+  assert.equal(response.status, 404);
+  assert.deepEqual(calls, []);
+});
+
 /** Refuses browser writes that could spend another visitor's IP quota. */
 test("a cross-site no-cors text/plain JSON post is refused before reading or forwarding", async () => {
   const { run, calls } = setup();

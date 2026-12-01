@@ -224,6 +224,10 @@ One `signing_key_refresh_failed` warning records each failed signing-key fetch. 
 the exception class, fetch time in milliseconds and whether another request was waiting.
 Ordinary requests still receive 401 when signing-key discovery is unavailable.
 
+Direct API responses for `/admin`, `/settings`, `/identity` and their descendants,
+and `/health/whoami`, carry `Cache-Control: private, no-store` on every method;
+the boundary retains existing `Vary` values and adds `X-Dev-User`.
+
 Protected app layouts load account identity from `/identity/current` through a
 server-held access token. That identity carries GE's stored `display_name`, populated
 by a profile save or recovery of missing WorkOS names when configured. The web layout

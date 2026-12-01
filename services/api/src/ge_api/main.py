@@ -587,14 +587,16 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         # one of them.
         or path == "/datasets"
         or path.startswith("/datasets/")
-        # Every settings read is the caller's own: servers and certified judges (ticket
-        # 144), credentials, keys, profile and plugin picks, so a prefix, not a list.
-        or path.startswith("/settings/")
         or path == "/judges/models"
     )
     if (
         existing_private_read
         or path.startswith("/harnesses")
+        or path == "/health/whoami"
+        or any(
+            path == prefix or path.startswith(f"{prefix}/")
+            for prefix in ("/admin", "/settings", "/identity")
+        )
         or _is_authoring_path(path)
         or path.startswith("/catalog/")
         # A posted trial set is a read whose body is filtered to the caller.

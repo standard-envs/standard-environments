@@ -30,6 +30,16 @@ it("renders unrecognized source extensions as plain text",
   },
 );
 
+it.each(["constructor", "toString", "__proto__"])("renders prototype-like extension %s as plain text",
+  /** A prototype property cannot become a language grammar. */
+  (extension) => {
+    const content = "<img src=x onerror=alert(1)>";
+    const { container } = render(<SourceCode content={content} path={`file.${extension}`} />);
+    expect(container.querySelector("code")?.textContent).toBe(content);
+    expect(container.querySelector("img")).toBeNull();
+  },
+);
+
 it("renders shell scripts with shell syntax and preserves indentation",
   /** Verify shell tokens receive highlighting without changing source bytes. */
   () => {

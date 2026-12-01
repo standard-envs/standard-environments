@@ -68,6 +68,19 @@ test("a malformed email or a missing message is refused naming the field, and se
   }
 });
 
+/** Reject email characters the mail transport only removes from display names. */
+test("quotes and backslashes in email are refused before verification", async () => {
+  for (const email of ['ada"@example.com', "ada\\@example.com"]) {
+    const { env, sent } = envWith();
+    let verified = false;
+    const res = await handleContact(submission({ email }), env, async () => { verified = true; return Response.json({ success: true }); });
+    assert.equal(res.status, 400);
+    assert.equal((await res.json()).field, "email");
+    assert.deepEqual(sent, []);
+    assert.equal(verified, false);
+  }
+});
+
 test("a request type inherited from Object.prototype is refused, not mailed", async () => {
   for (const type of ["constructor", "toString", "__proto__"]) {
     const { env, sent } = envWith();
