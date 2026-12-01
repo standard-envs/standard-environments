@@ -203,29 +203,42 @@ def _close(frames: list[_Frame]) -> _Frame:
 
 
 def _word_end(code: str, i: int) -> int:
-    """Where the shell word at *i* ends, its quotes, escapes and `$(...)`,
-    `${...}` or backtick substitutions included."""
-    depth, quote = 0, None
+    """Where the shell word at *i* ends: each quote, `$(...)`, `${...}` and backtick
+    waits for its own closer, so what is text inside one never closes another."""
+    closers: list[str] = []
     while i < len(code):
-        ch = code[i]
-        if ch == "\\" and quote != "'":
-            i += 2
+        ch, top = code[i], closers[-1] if closers else ""
+        if top == "'" or (ch == "\\" and top != "'"):
+            i += 1 if top == "'" else 2
+            if top == "'" and ch == "'":
+                closers.pop()
             continue
-        if quote:
-            quote = None if ch == quote else quote
-        elif ch in "'\"`":
-            quote = ch
+        if top and ch == top:
+            closers.pop()
+        elif top == "`":
+            pass
         elif code.startswith(("$(", "${"), i):
-            depth, i = depth + 1, i + 2
-            continue
-        elif depth and ch in "({":
-            depth += 1
-        elif depth and ch in ")}":
-            depth -= 1
-        elif not depth and (ch.isspace() or ch in ";&|()<>"):
+            closers.append(")" if code[i + 1] == "(" else "}")
+            i += 1
+        # A `'` opens a quote except where a `"` holds it, as in `"${x:-'}"`.
+        elif ch in '"`' or (ch == "'" and _unquoted(closers)):
+            closers.append(ch)
+        elif top == ")" and ch == "(":
+            closers.append(")")
+        elif not top and (ch.isspace() or ch in ";&|()<>"):
             return i
         i += 1
     return i
+
+
+def _unquoted(closers: list[str]) -> bool:
+    """Whether no `"` sits inside the innermost `$(...)` or backtick, so `'` quotes."""
+    for closer in reversed(closers):
+        if closer in ")`":
+            return True
+        if closer == '"':
+            return False
+    return True
 
 
 def _fails(code: str) -> bool:

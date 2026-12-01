@@ -446,6 +446,15 @@ from test_terraform_roots import (
                 'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan)',
             ),
         ),
+        # A `(` inside `${...}` is text, so the `}` ends the pattern's word.
+        (
+            "gateway",
+            DEPLOY.replace(
+                'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+                "true || case x in ${unset:-(}) if true; then :; fi; "
+                'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan;; esac',
+            ),
+        ),
     ],
     ids=[
         "check-only",
@@ -518,6 +527,7 @@ from test_terraform_roots import (
         "array-read-split-at-slash-before-computed-assignment",
         "apply-after-and-after-false-in-group",
         "apply-after-and-after-false-in-subshell",
+        "apply-in-paren-in-expansion-pattern-if-after-or",
     ],
 )
 def test_a_job_whose_apply_steps_were_removed_applies_nothing(
@@ -673,6 +683,10 @@ def test_a_listing_piped_into_the_apply_loop_applies_each_root(
         ("while LC_ALL=$(printf C) read -r root; do", "$root"),
         # A redirection operator ends the word before it, so no space is needed.
         ("while 2>/dev/null<&0 read -r root; do", "$root"),
+        # A substitution keeps its own quotes, even inside a quoted assignment.
+        ('while FOO="$(printf "a b")" read -r root; do', "$root"),
+        # A `(` inside `${...}` is text, so the `}` ends the assignment.
+        ("while IFS=${unset:-(} read -r root; do", "$root"),
     ],
     ids=[
         "first-read",
@@ -690,6 +704,8 @@ def test_a_listing_piped_into_the_apply_loop_applies_each_root(
         "read-in-assignment-before-read",
         "read-after-computed-assignment",
         "read-after-adjacent-redirections",
+        "read-after-quoted-substitution-with-quotes",
+        "read-after-paren-in-expansion",
     ],
 )
 def test_the_loops_read_sets_its_root(
