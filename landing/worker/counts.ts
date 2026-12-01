@@ -11,7 +11,7 @@ export interface CountsEnv {
 const KEYS = ["benchmarks", "tasks", "harnesses"] as const;
 type Counts = Record<(typeof KEYS)[number], number>;
 /** The counts plus `asOf`, the label for the day they last moved, or null when the stored date is unusable. */
-type StoredCounts = Counts & { asOf?: string | null };
+type StoredCounts = Counts & { asOf: string | null };
 /** One empty slot, as index.astro renders it: `<strong data-count="tasks"></strong>`. */
 const SLOT = new RegExp(`(<(\\w+)\\b[^>]*\\bdata-count="(${KEYS.join("|")})"[^>]*>)(<\\/\\2>)`, "g");
 /** The empty as-of slot, as index.astro renders it: `<p data-as-of></p>`. */

@@ -38,7 +38,7 @@ test("the built page carries no count: the strip ships hidden with empty slots",
 });
 
 test("the Worker fills every slot in the built page and shows the strip", () => {
-  const filled = fillCounts(readBuilt(site.out, "index.html"), { benchmarks: 271, tasks: 140046, harnesses: 57 });
+  const filled = fillCounts(readBuilt(site.out, "index.html"), { benchmarks: 271, tasks: 140046, harnesses: 57, asOf: null });
   assert.doesNotMatch(filled, /<div[^>]*\bdata-counts\b[^>]*\shidden[\s>]/, "the strip stays hidden");
   assert.equal(filled.match(/data-count="benchmarks">271</g)?.length, 2, "the strip and the Create step do not both show 271");
   assert.match(filled, /data-count="tasks">140,046</);
