@@ -19,9 +19,9 @@ const AS_OF_SLOT = /(<(\w+)\b[^>]*\bdata-as-of\b[^>]*>)(<\/\2>)/;
 /** The strip's `hidden`, removed once every slot has a number. */
 const HIDDEN_STRIP = /(<[^>]*\bdata-counts\b[^>]*?)\s+hidden(?=[\s>])/;
 
-/** "As of Nov 28, 2026" for the stored UTC timestamp, or null when it is not a date string. */
+/** "As of Nov 28, 2026" for the stored UTC timestamp, or null when it is not an ISO timestamp string. */
 function asOfLabel(updatedAt: unknown): string | null {
-  if (typeof updatedAt !== "string") return null;
+  if (typeof updatedAt !== "string" || !/^\d{4}-\d{2}-\d{2}T/.test(updatedAt)) return null;
   const moved = new Date(updatedAt);
   if (Number.isNaN(moved.getTime())) return null;
   return `As of ${moved.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}`;

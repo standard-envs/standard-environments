@@ -82,6 +82,7 @@ for (const [name, updated_at] of [
   ["is missing", undefined],
   ["is empty", ""],
   ["is not a date", "last tuesday"],
+  ["is a bare number that Date reads as a year or month", "5"],
   ["is not text", 1764352616],
 ]) {
   test(`the counts still show and the as-of slot stays empty when the stored date ${name}`, async () => {
