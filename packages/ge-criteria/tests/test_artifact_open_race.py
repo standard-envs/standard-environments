@@ -712,6 +712,9 @@ def test_xls_conversion_reused_across_criteria_on_same_descriptor(
     )
     assert len(executions) == 4
     assert all(exe.error is None for exe in executions)
+    assert all(
+        [score.value for score in exe.reward.scores] == [1.0] for exe in executions
+    )
     assert convert_calls == 1
     assert len(seen_dirs) == 1
     assert not seen_dirs[0].exists()
@@ -959,3 +962,33 @@ def test_symlink_dag_expansion_stops_at_max_symlinks(tmp_path: Path) -> None:
 
     with pytest.raises(_evidence.NotRegularFileError, match="loop"):
         _evidence.open_regular(workspace / "l40" / "file.txt", root=workspace)
+
+
+def test_raced_parent_symlink_einval_during_readlink_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Swapping a symlink to non-symlink before readlink yields RefusedArtifact."""
+    import os
+
+    from ge_criteria import _evidence
+
+    workspace = tmp_path / "workspace"
+    real_dir = workspace / "real"
+    real_dir.mkdir(parents=True)
+    (real_dir / "note.txt").write_text("ok", encoding="utf-8")
+    link_dir = workspace / "sub"
+    link_dir.symlink_to("real")
+
+    real_readlink = os.readlink
+
+    def swapped_readlink(path: Any, *, dir_fd: int | None = None) -> str:
+        """Replace symlink with real dir before anchored readlink hits EINVAL."""
+        if dir_fd is not None and Path(path).name == "sub" and link_dir.is_symlink():
+            link_dir.unlink()
+            link_dir.mkdir()
+            (link_dir / "note.txt").write_text("swapped", encoding="utf-8")
+        return real_readlink(path, dir_fd=dir_fd)
+
+    monkeypatch.setattr(_evidence.os, "readlink", swapped_readlink)
+    with pytest.raises(_sheets.RefusedArtifact):
+        _sheets.open_verified_artifact(workspace, link_dir / "note.txt", "sub/note.txt")

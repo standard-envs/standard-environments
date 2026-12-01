@@ -29,6 +29,9 @@ class NotRegularFileError(OSError):
 class _BorrowedBinaryStream:
     """Non-closing seekable binary view over an already-open artifact handle."""
 
+    # Note: io.TextIOWrapper duck-types readable/seekable/writable/read1/seek/tell
+    # without inheriting BufferedIOBase (verified on CSV/TXT/JSON/DB readers).
+
     def __init__(self, handle: BinaryIO) -> None:
         """Wrap *handle* and rewind to byte zero for a streaming parser."""
         self._handle = handle
@@ -284,7 +287,14 @@ def _open_anchored(
                             "symbolic link loop while opening path"
                         ) from exc
                     active_symlinks.add(link_id)
-                    target = Path(os.readlink(seg, dir_fd=cur_fd))
+                    try:
+                        target = Path(os.readlink(seg, dir_fd=cur_fd))
+                    except OSError as readlink_exc:
+                        if readlink_exc.errno == errno.EINVAL:
+                            raise NotRegularFileError(
+                                "path is not a regular file"
+                            ) from readlink_exc
+                        raise
                     end_marker: tuple[str, tuple[int, int]] = ("_END_SYMLINK", link_id)
                     if target.is_absolute():
                         rel_target = _relative_to_root(
