@@ -2016,7 +2016,8 @@ stored line, opening at 0.50, over each lineup run group's share of tasks reachi
 pass@k (`PassBars`) is a pass@k / pass^k switch and a chip per stored k over each lineup run group's
 rate at the board's pass line (`passBars`), opening on the largest k every lineup run group that reran
 stores. A card's `chart` draws these pickers where `build`'s chart would be, handed the card's `draw`.
-Output speed is drawn in the Time and speed sector.
+These four cards show their title alone, with no sub or why line (UI rule 3, as the composition card
+since #1875); the board's other cards keep theirs. Output speed is drawn in the Time and speed sector.
 Each chart gives screen readers its data, or the
 reason it has none, under its card title (ECharts `aria`), and a grader-pair card's (i)
 explains the card, since the pair it shows has no description of its own. A frontier card with nothing to
@@ -2217,8 +2218,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   readable.
 - **pass@k is left out where nothing reran.** It needs a run group that reran every task; on a
   board with none (every RandomBench model group ran each task once, 2026-11-02) the card would
-  only say so, and where one did, its subtitle says only run groups that reran every task have
-  them, and a lineup run group with no rate at the k picked is named under the bars. Every lane's boards alike.
+  only say so, and where one did, a lineup run group with no rate at the k picked is named under
+  the bars. Every lane's boards alike.
 - **A model setup's board shows no judge pairing.** The pairing is built per
   configuration over all its runs, and model groups of one model share a configuration.
   It would land on one of those groups arbitrarily and cover runs the group's rules leave

@@ -47,9 +47,6 @@ const TIMED = new Set(["seconds", "tokens_per_second"]);
 /** The stored registry rows of one group, in registry order; `timed` splits time and speed from cost. */
 const registry = (v: View, group: string, timed?: boolean) =>
   v.m.d.metrics.filter((r) => r.group === group && (timed === undefined || TIMED.has(r.unit) === timed)).map((r) => r.key);
-/** A per-task card's subtitle: the table first, then what the chart draws. */
-const taskSub = (v: View, k: string) =>
-  `${whatWhy(v.m, k).label} on each task, opening on the tasks where the ${setName(v.m, "run groups")} differ most. Chart: each run group's mean on the task picked.`;
 /** A per-task card's chart: a task picker over each run group's bar on the task. */
 const taskChart = (v: View, c: CardState, _judge: BoardJudge | null, draw: (built: Built) => ReactNode) => <TaskBars v={v} metric={c.metric} draw={draw} />;
 /** A per-task card's table: the lineup, or every run group when it is empty. */
@@ -111,8 +108,6 @@ export const CARDS: Card[] = [
       return { config: id, value: p?.pass1, low: p?.ci_low, high: p?.ci_high, extra: [["Interval", p?.ci_method ?? "–"]] as [string, string][] };
     }), "pass1", { ci: true, unit: "fraction" }) },
   { sector: "outcome", id: "q-cover", scope: true, widens: true, info: "cover", title: "Coverage (Cover@τ)",
-    sub: () => "Share of tasks whose mean reward reaches the line τ picked.",
-    why: ["Bars at a line you pick.", "Moving the line shows the whole distribution instead of one cut-off."],
     chart: (v, _c, _j, draw) => <CoverBars v={v} draw={draw} /> },
   { sector: "outcome", id: "q-irt", scope: true, info: "ability", title: "Rasch ability",
     sub: () => "Ability on one scale fitted over every run group and task, ±1.96 standard errors. Accounts for run groups that ran only some tasks.",
@@ -123,8 +118,6 @@ export const CARDS: Card[] = [
     }), "ability", { ci: true, unit: "plain", dir: "higher", label: "Ability θ" }) },
 
   { sector: "reliability", id: "r-passk", scope: true, widens: true, taus: true, info: "pass_at_k", title: "pass@k and pass^k", show: reranEvery,
-    sub: (_v, _k, tau) => `pass@k: chance at least one of k attempts reaches ${tau}. pass^k: chance all k do. Only run groups that reran every task have them.`,
-    why: ["Bars at the k picked.", "The gap between pass@k and pass^k is how much a single run's score depends on luck."],
     chart: (v, c, _j, draw) => <PassBars v={v} tau={c.tau} draw={draw} /> },
   { sector: "reliability", id: "r-outcomes", scope: true, info: "trial_outcomes", title: "Trial outcomes",
     sub: (v) => (v.m.d.outcomes.every((o) => o.outcome_class === "scored" && !o.no_answer) ? "Counted attempts, including those a retry replaced, by outcome. Every counted attempt in this group scored." : "Counted attempts, including those a retry replaced, by outcome."),
@@ -183,7 +176,7 @@ export const CARDS: Card[] = [
       { key: "agent_execution_seconds", label: "Agent working", color: "#3fa7d6" }], { scope: c.scope, sortKey: "wall_seconds", unit: "seconds", infoKey: "time_split", share: true,
       after: { key: "verifier_seconds", label: "Grading", color: "#8f7be0" } }) },
   { sector: "time", id: "t-task", wide: true, scope: true, widens: true, views: true, table: taskTable, list: (v) => avail(v, TIME), flat: (v) => flatOf(v, TIME), title: "By task",
-    sub: taskSub, why: ["Table, or bars for one task.", "Names the tasks where a run group stalls."], chart: taskChart },
+    chart: taskChart },
 
   { sector: "behaviour", id: "b-rank", scope: true, list: (v) => avail(v, BEHAV), flat: (v) => flatOf(v, BEHAV), title: "Ranked",
     sub: (v, k) => perTrial(v, k),
@@ -199,7 +192,7 @@ export const CARDS: Card[] = [
     why: ["Table.", "Names the tools behind the mix, so a run group's reads, searches and MCP calls can be told apart."],
     table: (v, c) => <ToolTable v={v} ids={c.scope === "lineup" && v.lineup.length ? v.lineup : v.m.order} /> },
   { sector: "behaviour", id: "b-task", wide: true, scope: true, widens: true, views: true, table: taskTable, list: (v) => avail(v, BEHAV), flat: (v) => flatOf(v, BEHAV), title: "By task",
-    sub: taskSub, why: ["Table, or bars for one task.", "Names the tasks that make an agent loop or explore."], chart: taskChart },
+    chart: taskChart },
 
   { sector: "sectors", id: "sec-gate", wide: true, title: "Sectors", show: (v) => !v.m.d.sectors?.gate.ok, sub: () => "Why this board shows no sector figures.",
     why: ["Note.", "A sector figure on a few tasks is noise, so the section needs enough labelled tasks."], table: (v) => <SectorGate v={v} /> },

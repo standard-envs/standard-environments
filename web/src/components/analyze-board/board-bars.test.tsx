@@ -58,6 +58,15 @@ it("asks for a run group when the lineup is empty, rather than drawing an empty 
   expect(drawn).toEqual([]);
 });
 
+it("says no values are recorded when the board has the measure but no lineup run group does, rather than blaming the search", () => {
+  // Only c0 has reward cells, and the lineup holds c1 alone.
+  const v = patched({ cells: stored.cells.filter((c) => c.key !== "reward" || c.config === "c0") });
+  render(<TaskBars v={{ ...v, lineup: ["c1"] }} metric="reward" draw={draw} />);
+  expect(screen.getByText("No values recorded for this measure.")).toBeTruthy();
+  expect(screen.queryByText("No task matches the search.")).toBeNull();
+  expect(drawn).toEqual([]);
+});
+
 it("opens Coverage at the line 0.50 in a select of every stored line, and redraws the shares at the line picked", () => {
   render(<CoverBars v={patched()} draw={draw} />);
   const select = screen.getByRole("combobox", { name: "Line τ" }) as HTMLSelectElement;

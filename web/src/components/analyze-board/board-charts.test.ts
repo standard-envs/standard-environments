@@ -319,9 +319,15 @@ it("says a ranking of a measure with no better direction orders by size alone", 
   expect(card.sub!(v, "reward", "0.5")).not.toContain("Neither direction is better");
 });
 
-it("leaves the rerun rule to pass@k's own subtitle, not the consistency sector's blurb", () => {
+it("leaves the rerun rule to pass@k's bars, not the consistency sector's blurb", () => {
   expect(SECTORS.find((s) => s.id === "reliability")!.blurb).not.toMatch(/reran/);
-  expect(CARDS.find((c) => c.id === "r-passk")!.sub!(patched({}), "", "0.5")).toContain("Only run groups that reran every task have them");
+});
+
+it("draws the bar pickers' cards under their title alone, with no caption on their figures (UI rule 3)", () => {
+  for (const id of ["t-task", "b-task", "q-cover", "r-passk"]) {
+    const card = CARDS.find((c) => c.id === id)!;
+    expect([id, card.sub, card.why]).toEqual([id, undefined, undefined]);
+  }
 });
 
 /** A scored refusal fills its own outcome segment and leaves the generic Scored one alone. */
