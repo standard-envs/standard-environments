@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from test_analyses_api import GZIP, OWNER, STRANGER, _report
@@ -13,7 +13,14 @@ from test_custom_benchmark_rounds_api import _benchmark as _custom_benchmark
 from test_custom_benchmark_rounds_api import _group as _custom_group
 from test_group_void_rerun import _shared_job
 
-from ge_api.db.tables import CustomBenchmarkTask, Job, JobSubmission, Task, Trial
+from ge_api.db.tables import (
+    AnalysisTrial,
+    CustomBenchmarkTask,
+    Job,
+    JobSubmission,
+    Task,
+    Trial,
+)
 from ge_api.services.analysis_target_context import (
     JobsTargetContext,
     jobs_target_context,
@@ -122,21 +129,23 @@ async def test_jobs_analysis_detail_target_context_and_visibility(
     )
     session.add(trial_b)
     await session.commit()
-    owner_principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
-    whole_job = await jobs_target_context(session, owner_principal, [job_id], [])
-    assert whole_job == JobsTargetContext(
-        task_id=task_id,
-        task_name=task_full_name,
-        target_agent=None,
-        target_model=None,
-    )
-    scoped = await jobs_target_context(session, owner_principal, [job_id], [trial_a_id])
-    assert scoped == JobsTargetContext(
-        task_id=task_id,
-        task_name=task_full_name,
-        target_agent="codex",
-        target_model="openrouter/deepseek/deepseek-v4-flash",
-    )
+    whole_detail = await client.get(f"/analyses/{analysis_id}", headers=as_user(OWNER))
+    assert whole_detail.status_code == 200, whole_detail.text
+    whole_body = whole_detail.json()
+    assert whole_body["task_id"] == str(task_id)
+    assert whole_body["task_name"] == task_full_name
+    assert whole_body["target_agent"] is None
+    assert whole_body["target_model"] is None
+
+    session.add(AnalysisTrial(analysis_id=UUID(analysis_id), trial_id=trial_a_id))
+    await session.commit()
+    scoped_detail = await client.get(f"/analyses/{analysis_id}", headers=as_user(OWNER))
+    assert scoped_detail.status_code == 200, scoped_detail.text
+    scoped_body = scoped_detail.json()
+    assert scoped_body["task_id"] == str(task_id)
+    assert scoped_body["task_name"] == task_full_name
+    assert scoped_body["target_agent"] == "codex"
+    assert scoped_body["target_model"] == "openrouter/deepseek/deepseek-v4-flash"
 
     # 3. Unreadable job returns all nulls for another contributor.
     stranger = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)

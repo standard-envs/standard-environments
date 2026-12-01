@@ -25,13 +25,19 @@ from ge_core.ports.identity import Principal, Role
 VIEWER = Principal(user_id="viewer-1", role=Role.CONTRIBUTOR)
 
 
-def _session_with_results(*results: list[tuple] | tuple) -> AsyncMock:
+def _session_with_results(*results: list[tuple] | dict[str, object]) -> AsyncMock:
     """Build a mocked AsyncSession whose execute calls yield *results* in order."""
     session = AsyncMock()
     mocks = []
     for item in results:
-        if isinstance(item, tuple):
-            mocks.append(MagicMock(one=MagicMock(return_value=item)))
+        if isinstance(item, dict):
+            mocks.append(
+                MagicMock(
+                    mappings=MagicMock(
+                        return_value=MagicMock(one=MagicMock(return_value=item))
+                    )
+                )
+            )
         else:
             mocks.append(MagicMock(all=MagicMock(return_value=item)))
     session.execute.side_effect = mocks
@@ -72,8 +78,8 @@ def _summary_row(
     model_name: str | None = None,
     model_non_null: int | None = None,
     model_distinct: int | None = None,
-) -> tuple:
-    """Return one mocked single-row Trial SQL aggregate result."""
+) -> dict[str, object]:
+    """Return one mocked single-row Trial SQL aggregate mapping."""
     if distinct_trials is None:
         distinct_trials = trial_count
     if distinct_jobs is None:
@@ -82,6 +88,7 @@ def _summary_row(
     def _counts(
         value: object | None, non_null: int | None, distinct: int | None
     ) -> tuple[int, int]:
+        """Default non-null and distinct counts from *value* when omitted by a test."""
         nn = (
             non_null
             if non_null is not None
@@ -94,25 +101,25 @@ def _summary_row(
     tn_nn, tn_dist = _counts(task_name, task_name_non_null, task_name_distinct)
     ag_nn, ag_dist = _counts(agent_name, agent_non_null, agent_distinct)
     md_nn, md_dist = _counts(model_name, model_non_null, model_distinct)
-    return (
-        trial_count,
-        distinct_trials,
-        distinct_jobs,
-        unreadable_trials,
-        hidden_task_trials,
-        tid_nn,
-        tid_dist,
-        str(task_id) if task_id is not None else None,
-        tn_nn,
-        tn_dist,
-        task_name,
-        ag_nn,
-        ag_dist,
-        agent_name,
-        md_nn,
-        md_dist,
-        model_name,
-    )
+    return {
+        "trial_count": trial_count,
+        "distinct_trials": distinct_trials,
+        "distinct_jobs": distinct_jobs,
+        "unreadable_trials": unreadable_trials,
+        "hidden_task_trials": hidden_task_trials,
+        "task_id_non_null": tid_nn,
+        "task_id_distinct": tid_dist,
+        "task_id_min": str(task_id) if task_id is not None else None,
+        "task_name_non_null": tn_nn,
+        "task_name_distinct": tn_dist,
+        "task_name_min": task_name,
+        "agent_non_null": ag_nn,
+        "agent_distinct": ag_dist,
+        "agent_min": agent_name,
+        "model_non_null": md_nn,
+        "model_distinct": md_dist,
+        "model_min": model_name,
+    }
 
 
 def _task_row(task_id: UUID, org: str = "dev-admin", name: str = "task") -> tuple:

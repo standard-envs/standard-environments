@@ -184,29 +184,31 @@ async def jobs_target_context(
         return JobsTargetContext()
 
     summary = (
-        await session.execute(
-            _trial_summary_query(principal, unique_job_ids, unique_trial_ids)
+        (
+            await session.execute(
+                _trial_summary_query(principal, unique_job_ids, unique_trial_ids)
+            )
         )
-    ).one()
-    (
-        trial_count,
-        distinct_trials,
-        distinct_jobs,
-        unreadable_trials,
-        hidden_task_trials,
-        task_id_non_null,
-        task_id_distinct,
-        task_id_min,
-        task_name_non_null,
-        task_name_distinct,
-        task_name_min,
-        agent_non_null,
-        agent_distinct,
-        agent_min,
-        model_non_null,
-        model_distinct,
-        model_min,
-    ) = summary
+        .mappings()
+        .one()
+    )
+    trial_count = summary["trial_count"]
+    distinct_trials = summary["distinct_trials"]
+    distinct_jobs = summary["distinct_jobs"]
+    unreadable_trials = summary["unreadable_trials"]
+    hidden_task_trials = summary["hidden_task_trials"]
+    task_id_non_null = summary["task_id_non_null"]
+    task_id_distinct = summary["task_id_distinct"]
+    task_id_min = summary["task_id_min"]
+    task_name_non_null = summary["task_name_non_null"]
+    task_name_distinct = summary["task_name_distinct"]
+    task_name_min = summary["task_name_min"]
+    agent_non_null = summary["agent_non_null"]
+    agent_distinct = summary["agent_distinct"]
+    agent_min = summary["agent_min"]
+    model_non_null = summary["model_non_null"]
+    model_distinct = summary["model_distinct"]
+    model_min = summary["model_min"]
 
     if unreadable_trials > 0 or hidden_task_trials > 0:
         return JobsTargetContext()
