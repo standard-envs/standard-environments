@@ -326,11 +326,11 @@ describe("AnalysisView", () => {
   });
 
   it("opens a refinement report without querying an empty jobs target", async () => {
-    renderView({ ...DETAIL, targetKind: "refinement", producer: "trace-to-skill@0.5.0", jobIds: [], roundId: null });
+    renderView({ ...DETAIL, targetKind: "refinement", producer: "skill-refinement@0.5.0", jobIds: [], roundId: null });
     expect(await screen.findByRole("heading", { name: "Skill refinement" })).toBeInTheDocument();
     expect(analysesApi.fetchAnalyses).not.toHaveBeenCalled();
-    expect(screen.getByRole("link", { name: "plugins / skill refinement" })).toHaveAttribute("href", "/settings?section=plugins&plugin=trace-to-skill");
-    expect(screen.getByText(/trace-to-skill@0\.5\.0/)).toHaveTextContent("model: claude-sonnet-5-5");
+    expect(screen.getByRole("link", { name: "plugins / skill refinement" })).toHaveAttribute("href", "/settings?section=plugins&plugin=skill-refinement");
+    expect(screen.getByText(/skill-refinement@0\.5\.0/)).toHaveTextContent("model: claude-sonnet-5-5");
   });
 
   it("opens an event run without querying an empty jobs target", async () => {

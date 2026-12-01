@@ -452,7 +452,7 @@ def test_preparation_requires_check_and_defaults_absent() -> None:
 
 def test_refinement_plugin_is_discovered_and_declares_no_execution_targets():
     """The derived plugin uses the shared runner and a dedicated frozen input target."""
-    found = plugin("trace-to-skill", REPO_PLUGINS)
+    found = plugin("skill-refinement", REPO_PLUGINS)
     assert found.targets == ("refinement",)
     assert found.report.files == ("SUMMARY.md", "candidate.json")
     assert found.report.check
@@ -474,7 +474,7 @@ def test_the_shipped_rules_leave_lz4_with_the_archives() -> None:
     """Both run-reading plugins share the archive rule."""
     root = plugins_root()
     assert root is not None
-    for name in ("run-analysis", "trace-to-skill"):
+    for name in ("run-analysis", "skill-refinement"):
         assert ".lz4" in plugin(name, root).omit_suffixes
 
 

@@ -8,7 +8,7 @@ import { mount, preparedRevision, row } from "./refinement-test-helpers";
 vi.mock("@/data/task-qa-client", () => ({ qaRequest: vi.fn() }));
 vi.mock("@/data/plugin-settings-client", () => ({
   fetchPluginSettings: vi.fn().mockResolvedValue([
-    { plugin: "trace-to-skill", agent: "claude-code", model: "sonnet" },
+    { plugin: "skill-refinement", agent: "claude-code", model: "sonnet" },
   ]),
 }));
 vi.mock("@/data/custom-benchmarks-client", () => ({

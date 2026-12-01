@@ -421,8 +421,8 @@ async def test_only_admins_save_settings_and_only_on_their_own_credential(
         "code-review",
         "open-code-review",
         "run-analysis",
+        "skill-refinement",
         "task-qa",
-        "trace-to-skill",
     ]
     assert [name for name, row in rows.items() if row["external"]] == [
         "code-review",
@@ -1808,7 +1808,7 @@ async def test_a_wildcard_plugin_name_lists_no_other_plugins_runs(
 
 @pytest.mark.parametrize(
     "plugin_name",
-    ["benchmark-builder", "run-analysis", "task-qa", "trace-to-skill"],
+    ["benchmark-builder", "run-analysis", "task-qa", "skill-refinement"],
 )
 @pytest.mark.parametrize("harness,provider,kind,secret,model", NATIVE_PICKS)
 async def test_native_plugin_settings_use_its_own_credential(
@@ -1861,11 +1861,11 @@ async def test_grok_build_runs_one_shot_plugins_on_a_grok_sign_in(
         name: await client.put(
             f"/settings/plugins/{name}", json=pick, headers=as_user(ADMIN)
         )
-        for name in ("run-analysis", "trace-to-skill", "task-qa")
+        for name in ("run-analysis", "skill-refinement", "task-qa")
     }
     listed = await client.get("/settings/plugins", headers=as_user(ADMIN))
 
-    for name in ("run-analysis", "trace-to-skill"):
+    for name in ("run-analysis", "skill-refinement"):
         assert saved[name].status_code == 200, saved[name].text
         assert saved[name].json()["agent"] == "grok-build"
         assert saved[name].json()["picked_model"] == "grok-4.7-build"
@@ -1881,7 +1881,7 @@ async def test_grok_build_runs_one_shot_plugins_on_a_grok_sign_in(
         "open-code-review": ONE_SHOT_CLIS,
         "run-analysis": ONE_SHOT_CLIS,
         "task-qa": CONVERSATION_CLIS,
-        "trace-to-skill": ONE_SHOT_CLIS,
+        "skill-refinement": ONE_SHOT_CLIS,
     }
 
 

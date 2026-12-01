@@ -197,7 +197,7 @@ export function Refinement({
     queryFn: ({ signal }) => fetchPluginSettings(signal),
   });
   const configured = settings.data?.find(
-    (item) => item.plugin === "trace-to-skill",
+    (item) => item.plugin === "skill-refinement",
   );
   const selectedKey = targets.data?.some((value) => value.key === targetKey)
     ? targetKey

@@ -42,7 +42,7 @@ own accounts and model credentials; see [Contributing](CONTRIBUTING.md).
   several people finish one public benchmark together.
 - **In-app plugins.** A folder with a `plugin.toml` under
   [`packages/plugins/`](packages/plugins/README.md) is a plugin the app ships. Run
-  analysis and trace-to-skill run once per request in the `ge-plugin-run` Cloud Run
+  analysis and skill-refinement run once per request in the `ge-plugin-run` Cloud Run
   job, where the agent's CLI works in a sandbox that holds only the run's home
   folder (`ge_core.plugin_exec`). Task QA and the benchmark builder hold chats on
   Cloud Run leases.
@@ -103,7 +103,7 @@ own accounts and model credentials; see [Contributing](CONTRIBUTING.md).
 | APEX adapter | `packages/ge-adapter-apex/` | Harbor adapter for the Mercor APEX-Agents benchmark. |
 | OKF tooling | `packages/ge-okf/` | Validation, graph extraction and freshness checks for the knowledge base in `okf/`. |
 | Cloud Run identity | `packages/ge-cloud-run-identity/` | Audience-bound Cloud Run identity tokens. |
-| Plugins | `packages/plugins/` | In-app plugins, one folder each with its `plugin.toml`: benchmark builder, run analysis, Task QA and trace-to-skill. `code-review/` beside them is the pull-request review action and its evals. |
+| Plugins | `packages/plugins/` | In-app plugins, one folder each with its `plugin.toml`: benchmark builder, run analysis, Task QA and skill-refinement. `code-review/` beside them is the pull-request review action and its evals. |
 
 ### Execution lanes
 

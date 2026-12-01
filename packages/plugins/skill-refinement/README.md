@@ -53,10 +53,13 @@ new executions by that user, pinned to the installed plugin version. Benchmark
 adoption is an explicit choice in that user's benchmark run launcher; null overlay
 continues to mean image skills.
 Already queued work retains its original revision. Plugin updates use the shipped bundle until a compatible revision is prepared.
-Settings shows active revisions and can reset them without opening their evidence. Public entry points and automatic promotion are
-not supported.
+Public entry points and automatic promotion are not supported.
 
 [Live acceptance](ACCEPTANCE.md) records the exercised workflow and remaining gates.
+
+Version `0.6.0` renames the plugin from `trace-to-skill` to `skill-refinement`, freeing
+that name for the trace-to-skill feature (STA-172). A data migration moves its settings,
+personal picks and run history to the new name; queued `0.5.0` executions must be launched again.
 
 Version `0.3.0` adds each selected execution's grader files under `task-graders/`, never
 its `solution/`. ATIF replaces paired native logs for benchmark trials and analysts alike,

@@ -1691,7 +1691,7 @@ async def _run_role(
     install_session_kit(found, route.role, home=home, skills=skills)
     # Review (PR 1234), shown invalid: the agent works in HOME (`--workdir` in the
     # sandbox argv), so a skill's relative `inputs/...` paths, such as
-    # trace-to-skill's, resolve here; before, they named no existing folder.
+    # skill-refinement's, resolve here; before, they named no existing folder.
     inputs = home / found.inputs.folder
     if staged.exists():
         if move_inputs:

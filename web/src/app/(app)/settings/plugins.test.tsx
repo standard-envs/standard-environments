@@ -304,7 +304,7 @@ it("reopens the picker on the card's own pick once the switch has moved", async 
 /** AGY's model, credential and required effort persist through every plugin settings page. */
 it.each([
   { plugin: "run-analysis", title: "Run analysis", conversational: false },
-  { plugin: "trace-to-skill", title: "Trace to Skill", conversational: false },
+  { plugin: "skill-refinement", title: "Skill refinement", conversational: false },
   { plugin: "task-qa", title: "Task QA", conversational: true },
 ])("offers and restores the AGY pick for $plugin", async ({ plugin, title, conversational }) => {
   const user = userEvent.setup();

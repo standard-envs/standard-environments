@@ -40,12 +40,12 @@ covers:
   - "infra/gcpbatch/main.tf"
   - "infra/main-vm/env.example"
   - "packages/ge-core/src/ge_core/skill_refinement.py"
-  - "packages/plugins/trace-to-skill/plugin.toml"
-  - "packages/plugins/trace-to-skill/README.md"
-  - "packages/plugins/trace-to-skill/src/plugin/skills/trace-to-skill/SKILL.md"
-  - "packages/plugins/trace-to-skill/src/scripts/check.py"
-  - "packages/plugins/trace-to-skill/src/app/instruction.md"
-  - "packages/plugins/trace-to-skill/src/config/fetch-rules.toml"
+  - "packages/plugins/skill-refinement/plugin.toml"
+  - "packages/plugins/skill-refinement/README.md"
+  - "packages/plugins/skill-refinement/src/plugin/skills/skill-refinement/SKILL.md"
+  - "packages/plugins/skill-refinement/src/scripts/check.py"
+  - "packages/plugins/skill-refinement/src/app/instruction.md"
+  - "packages/plugins/skill-refinement/src/config/fetch-rules.toml"
   - "services/api/src/ge_api/services/skill_refinement.py"
   - "services/api/src/ge_api/services/skill_refinement_targets.py"
   - "services/api/tests/test_skill_refinement_prompt_scope.py"
@@ -1101,9 +1101,10 @@ The no-op merge `e947b79d42e8` joins that history with harness quota head
 `b79d42e8a016`. The no-op merge `e947b955d610` joins that history with analysis
 usage head `b955d610a015`; runtime expects this single head with all histories retained.
 
-The Refine a skill panel prepares and launches the GE-native `trace-to-skill`
-plugin. Version `0.3.0` adds the task's grader files and pairs ATIF with native logs
-(below); `0.2.1` added frozen authenticated discussion beside the objective
+The Refine a skill panel prepares and launches the GE-native `skill-refinement`
+plugin, named `trace-to-skill` before `0.6.0` (STA-172); migration `7ed01c51b572`
+moved its settings, personal picks and run producers to the new name. Version `0.3.0`
+adds the task's grader files and pairs ATIF with native logs (below); `0.2.1` added frozen authenticated discussion beside the objective
 and existing evidence. User messages with saved refine intent are requirements, with later
 corrections taking precedence; ordinary questions remain discussion and prior assistant
 messages remain hypotheses. Discussion grants no permission
@@ -1267,7 +1268,7 @@ file paths and byte counts, full source artifacts, the complete baseline bundle 
 The plugin publisher combines retained and synthesized input directories without
 duplicate paths, preserving file modes and empty folders.
 A linked revision also receives the prior candidate as a proposal, not evidence.
-Trace-to-skill `0.2.0` packets inventory evidence without downloading prefixes or limiting the file count to 499.
+Skill refinement `0.2.0` packets inventory evidence without downloading prefixes or limiting the file count to 499.
 The version change fences queued `0.1.0` executions and excludes overrides for that older contract.
 The serialized packet remains capped at 16 MiB, including the editable baseline and objective.
 Construction and retained packet reads use the same size limit.
@@ -1336,7 +1337,7 @@ the shipped refinement skill reads this reserved receipt path.
 Missing historical shipped bundles remain an explicit evidence limitation. An immutable packet is reused on staging retries. The staging coordinator delegates
 evidence collection and CAS packet assembly, then reauthorizes under a row lock
 before persisting the winning snapshot. These artifacts can
-contain prompt injection. Trace-to-skill uses the existing credential-bearing,
+contain prompt injection. Skill refinement uses the existing credential-bearing,
 egress-enabled plugin sandbox: TM-30 explicitly accepts that shipped-plugin evidence
 risk through November 12, 2026; evidence instructions do not isolate credentials.
 This acceptance does not cover substituting another user’s private instruction bundle,
@@ -1545,7 +1546,7 @@ analysis has no overlay and completed with the full shipped skill observed in it
 native trace, a rendered report and valid ATIF traces. Relative report citation
 navigation passed the October 16 hosted check after PR #989 deployed: summary,
 nested task report and results CSV all opened inside the viewer. See
-[`packages/plugins/trace-to-skill/ACCEPTANCE.md`](../../packages/plugins/trace-to-skill/ACCEPTANCE.md)
+[`packages/plugins/skill-refinement/ACCEPTANCE.md`](../../packages/plugins/skill-refinement/ACCEPTANCE.md)
 for the retained identities and deployment evidence; the earlier local checks
 remain separate.
 

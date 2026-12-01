@@ -1,13 +1,13 @@
-name = "trace-to-skill"
+name = "skill-refinement"
 title = "Skill refinement"
-version = "0.5.0"
+version = "0.6.0"
 description = "Refine existing skills from Task QA evidence and human feedback; review and evaluate candidates before adoption."
 targets = ["refinement"]
 agent_timeout_sec = 1800
 
 [skill]
-name = "trace-to-skill"
-entry = "src/plugin/skills/trace-to-skill/SKILL.md"
+name = "skill-refinement"
+entry = "src/plugin/skills/skill-refinement/SKILL.md"
 include = ["src/scripts"]
 
 [inputs]

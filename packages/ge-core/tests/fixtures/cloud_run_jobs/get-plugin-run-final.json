@@ -18,7 +18,7 @@
           "env": [
             {
               "name": "GE_PLUGIN_ORDER",
-              "value": "{\"analysis_id\":\"ef982763-448a-40d3-9896-7f55a4ae0df7\",\"plugin\":\"trace-to-skill\",\"version\":\"0.2.0\",\"target\":\"refinement\",\"target_ids\":[\"ef982763-448a-40d3-9896-7f55a4ae0df7\"],\"skill\":\"cas:sha256:86326134a9a8813134ab5d47e949ce52afa757f1c5c4330732ee47b11d230ac8/trace-to-skill\",\"cli\":\"codex\",\"model\":\"gpt-6-luna\",\"effort\":null,\"credential\":\"signin\",\"secret_version\":\"projects/453345977606/secrets/ge-plugin-ef982763-448a-40d3-9896-7f55a4ae0df7/versions/1\",\"cas_bucket\":\"general-envs-poc-20260824-cas\",\"cas_project\":\"general-envs-poc-20260824\"}"
+              "value": "{\"analysis_id\":\"ef982763-448a-40d3-9896-7f55a4ae0df7\",\"plugin\":\"skill-refinement\",\"version\":\"0.2.0\",\"target\":\"refinement\",\"target_ids\":[\"ef982763-448a-40d3-9896-7f55a4ae0df7\"],\"skill\":\"cas:sha256:86326134a9a8813134ab5d47e949ce52afa757f1c5c4330732ee47b11d230ac8/skill-refinement\",\"cli\":\"codex\",\"model\":\"gpt-6-luna\",\"effort\":null,\"credential\":\"signin\",\"secret_version\":\"projects/453345977606/secrets/ge-plugin-ef982763-448a-40d3-9896-7f55a4ae0df7/versions/1\",\"cas_bucket\":\"general-envs-poc-20260824-cas\",\"cas_project\":\"general-envs-poc-20260824\"}"
             }
           ],
           "resources": {
