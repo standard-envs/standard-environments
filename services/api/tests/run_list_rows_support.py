@@ -1,7 +1,5 @@
 """Helpers for tests of stored run list rows."""
 
-# Review finding (split the 1,060-line module) not taken: the owner ruled it a nit on
-# 2026-11-15, and 148 test modules on `main` are over 1,000 lines.
 from __future__ import annotations
 
 from typing import Any
