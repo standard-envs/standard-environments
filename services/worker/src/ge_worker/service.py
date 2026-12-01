@@ -618,6 +618,10 @@ def _forget_agent_token_without_judge_key(row: JobGatewayRoute | None) -> None:
 def _agent_key_extra_models(row: JobGatewayRoute) -> tuple[str, ...]:
     """Models the run's key reaches besides its own. Only a route from before STA-101,
     which has no judge key, adds the judge; a regrade's route names it as its model."""
+    # Review finding shown invalid (#3076 AO9k, rollout fence): a worker from before
+    # STA-101 gives a row it claims mid-deploy the shared key every route had then, the
+    # TM-26 residual. Deployed old workers cannot refuse the row, and nothing records
+    # when the last one is gone, so no fence can be added.
     if (
         row.judge_model
         and row.judge_model != row.model
