@@ -119,7 +119,12 @@ from ge_api.db.tables.compute_usage import (
 from ge_api.db.tables.configuration_efforts import ConfigurationObservedEfforts
 from ge_api.db.tables.content_scans import ContentScan
 from ge_api.db.tables.credentials import StoredCredentialUsage, UserCredential
-from ge_api.db.tables.custom_benchmarks import CustomBenchmark, CustomBenchmarkTask
+from ge_api.db.tables.custom_benchmarks import (
+    CustomBenchmark,
+    CustomBenchmarkKey,
+    CustomBenchmarkTask,
+    CustomBenchmarkUnapprovedCount,
+)
 from ge_api.db.tables.dataset_pipelines import (
     DatasetPipelineDefinition,
     DatasetPipelineRun,
@@ -414,7 +419,9 @@ __all__ = [
     "CanonicalDatasetPublication",
     "CanonicalDatasetTask",
     "CustomBenchmark",
+    "CustomBenchmarkKey",
     "CustomBenchmarkTask",
+    "CustomBenchmarkUnapprovedCount",
     "CliJobImport",
     "CatalogApp",
     "CatalogAppCredential",

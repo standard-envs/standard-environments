@@ -15,6 +15,7 @@ import {
   useTaxonomyRegistry,
 } from "./custom-benchmarks-hooks";
 import { customBenchmark } from "./custom-benchmarks.test-support";
+import { BUNDLED_TAXONOMY_REGISTRY } from "./taxonomy-registry";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -23,26 +24,15 @@ afterEach(() => {
   onlineManager.setOnline(true);
 });
 
-// Code review, PR 576: a registry cached forever kept a pre-deploy form sending
-// keys the API no longer accepts until the whole page was reloaded.
-it("lets the taxonomy registry go stale so a later deploy's registry is read", async () => {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  const fetchRegistry = vi
-    .spyOn(customBenchmarksApi, "fetchTaxonomyRegistry")
-    .mockResolvedValue({ version: "v1", axes: [] });
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  function Wrapper({ children }: { children: ReactNode }) {
-    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-  }
-
-  const first = renderHook(() => useTaxonomyRegistry(), { wrapper: Wrapper });
-  await waitFor(() => expect(fetchRegistry).toHaveBeenCalledTimes(1));
-  first.unmount();
-
-  // The form is reopened an hour later, after a deploy.
-  vi.setSystemTime(Date.now() + 60 * 60_000);
-  renderHook(() => useTaxonomyRegistry(), { wrapper: Wrapper });
-  await waitFor(() => expect(fetchRegistry).toHaveBeenCalledTimes(2));
+it("serves the bundled taxonomy registry without calling GET /custom-benchmarks/taxonomy", /** Assert bundled taxonomy returns synchronously without REST fetch. */ () => {
+  const fetchRegistry = vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry");
+  const { result } = renderHook(
+    /** Invoke `useTaxonomyRegistry` under test. */
+    () => useTaxonomyRegistry(),
+  );
+  expect(result.current.data).toEqual(BUNDLED_TAXONOMY_REGISTRY);
+  expect(result.current.isLoading).toBe(false);
+  expect(fetchRegistry).not.toHaveBeenCalled();
 });
 
 // Code review, PR 1140: rounds read while their projection was queued said "updating"

@@ -83,6 +83,8 @@ const boardArgs = z.object({boardId: z.uuid()});
 const campaignArgs = z.object({campaignId: z.uuid()});
 /** The campaigns a page lists, so each card stays live. */
 const campaignViewportArgs = z.object({campaignIds: z.array(z.uuid()).min(1).max(100)});
+/** One custom benchmark header, by id. */
+const benchmarkArgs = z.object({benchmarkId: lowerUuid}).strict();
 /** The viewer's own row takes no argument: the account is the token's, never one a client names. */
 const viewerArgs = z.strictObject({});
 // Review finding (send an oversized id set to REST before asking Zero), shown invalid: that is the same maximum by another route;
@@ -106,6 +108,7 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'analyzeBoards.parts': boardArgs, 'leaderboards.page': leaderboardPageArgs, 'leaderboards.datasetPage': datasetPageArgs,
   'leaderboards.modelPage': modelPageArgs, 'leaderboards.datasetModelPage': modelPageArgs, 'leaderboards.evidence': evidenceArgs,
   'campaigns.get': campaignArgs, 'campaigns.viewport': campaignViewportArgs, 'campaigns.tasks': campaignArgs, 'people.names': personNamesArgs,
+  'customBenchmarks.get': benchmarkArgs,
 };
 // Review finding (RUN_WINDOW is a cap with no incident) does not hold: a page size refuses nothing, and every later page starts after its cursor row.
 // `GET /runs` pages with `limit` the same way: default 50 and no server maximum (routers/runs.py); the Runs table asks for 50 (PAGE_SIZE in
@@ -328,6 +331,24 @@ export const queries = defineQueries({
     byFamily: defineQuery(runFamilyArgs, ({args, ctx}) => {
       const rows = visibleRuns(keyed(zql.runList.where('purged', false), `family:${args.family}`), ctx);
       return withRunOutcomes(withRunPreferences(rows.orderBy('submittedAt', 'desc').orderBy('jobId', 'desc'), ctx), ctx);
+    }),
+  },
+  customBenchmarks: {
+    // Read through `custom_benchmark_keys`; viewer share and admin listing timestamps stay scoped per viewer.
+    get: defineQuery(benchmarkArgs, /** One custom benchmark with viewer-scoped share and admin listing timestamps. */ ({args, ctx}) => {
+      const keys = ctx?.keys;
+      const userId = ctx?.userId;
+      let row = zql.customBenchmarks.where('benchmarkId', args.benchmarkId);
+      if (keys) row = row.whereExists('keys', /** One of the viewer's keys. */ held => held.where('key', 'IN', keys));
+      const isAdmin = keys?.includes('audience:evidence') ?? false;
+      row = row.related('unapprovedCounts', /** Only the viewer's own unapproved task count keys. */ counts =>
+        keys ? counts.where('key', 'IN', isAdmin ? ['audience:evidence'] : keys) : counts,
+      );
+      if (!keys || userId) {
+        row = row.related('viewerShare', /** Only the viewer's own grant row. */ share => userId ? share.where('userId', userId) : share);
+      }
+      if (!keys || isAdmin) row = row.related('publicListing');
+      return row.one();
     }),
   },
   viewer: {

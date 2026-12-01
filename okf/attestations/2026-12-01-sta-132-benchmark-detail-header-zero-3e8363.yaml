@@ -1,0 +1,72 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent7"
+  at: "2026-12-01T04:24:03.641188Z"
+  kind: reread
+  status: pass
+  method: "read zero-display-sync.md and custom-benchmarks.md and updated customBenchmarks.get, custom_benchmark_keys, behind_fork_asks, and bundled taxonomy"
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent7"
+  at: "2026-12-01T04:24:03.641188Z"
+  kind: reread
+  status: pass
+  method: "read zero-display-sync.md and custom-benchmarks.md and updated customBenchmarks.get, custom_benchmark_keys, behind_fork_asks, and bundled taxonomy"
+- note: "okf/architectures/live-events.md"
+  by: "agent7"
+  at: "2026-12-01T04:26:24.300654Z"
+  kind: reread
+  status: pass
+  method: "read live-events.md for queue ask pattern; customBenchmarks.get and behind_fork_asks preserve existing live-events subjects"
+- note: "okf/architectures/campaigns.md"
+  by: "agent7"
+  at: "2026-12-01T04:26:27.291145Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched `git diff --name-only origin/main...HEAD` (only custom_benchmarks/zero/web header files modified) and verified no edits to campaigns*; did not read okf/architectures/campaigns.md."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent7"
+  at: "2026-12-01T04:26:27.291145Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched `git diff --name-only origin/main...HEAD` and confirmed comparison protocol/benchmarking harnesses are untouched; did not read okf/research/zero-comparison-2026-10-20.md."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent7"
+  at: "2026-12-01T04:26:27.291145Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched `git diff --name-only origin/main...HEAD` and verified analyze_board* tables/services/UI are untouched; did not read okf/architectures/analyze-board.md."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agent7"
+  at: "2026-12-01T04:26:27.291145Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched `git diff --name-only origin/main...HEAD` and verified benchmark_builder* modules are untouched; did not read okf/architectures/benchmark-builder.md."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "agent7"
+  at: "2026-12-01T04:26:27.291145Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched `git diff --name-only origin/main...HEAD` and verified RandomBench/hardening modules are untouched; did not read okf/research/randombench-hardening-2026-11/README.md."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent7"
+  at: "2026-12-01T04:26:27.291145Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched `git diff --name-only origin/main...HEAD` and verified docs_seed/docs-targets modules are untouched; did not read okf/architectures/in-app-docs.md."
+- note: "okf/architectures/run-submission.md"
+  by: "agent7"
+  at: "2026-12-01T04:26:27.291145Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched `git diff --name-only origin/main...HEAD` and verified run_admission/run_groups/run_list modules are untouched; did not read okf/architectures/run-submission.md."
+- note: "okf/architectures/task-qa.md"
+  by: "agent7"
+  at: "2026-12-01T04:26:27.291145Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched `git diff --name-only origin/main...HEAD` and verified task QA modules are untouched; did not read okf/architectures/task-qa.md."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "agent7"
+  at: "2026-12-01T04:26:27.291145Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched `git diff --name-only origin/main...HEAD` and verified task/trial display projector modules are untouched; did not read okf/architectures/prepared-display-reads.md."

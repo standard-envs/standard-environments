@@ -45,6 +45,9 @@ class CustomBenchmark(Base):
             unique=True,
             postgresql_where=sa.text("archived_at IS NULL"),
         ),
+        sa.CheckConstraint(
+            "approved_task_count >= 0", name="approved_task_count_nonnegative"
+        ),
     )
 
     benchmark_id: Mapped[UUID] = mapped_column(
@@ -75,6 +78,14 @@ class CustomBenchmark(Base):
     taxonomy_version: Mapped[str] = mapped_column(sa.Text, nullable=False)
     tags: Mapped[list[str]] = mapped_column(
         ARRAY(sa.Text), nullable=False, server_default="{}"
+    )
+    #: Replicated non-unapproved member count, excluding hidden generated drafts.
+    approved_task_count: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, default=0, server_default="0"
+    )
+    #: Whether a `repo_benchmarks` row currently links this benchmark to Prompts.
+    has_prompts: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, default=False, server_default=sa.false()
     )
     leaderboard_task_ids: Mapped[list[UUID] | None] = mapped_column(ARRAY(sa.Uuid))
     leaderboard_source_group_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
@@ -146,3 +157,32 @@ class CustomBenchmarkShare(Base):
         sa.Text, sa.ForeignKey("users.user_id"), nullable=False
     )
     created_at: Mapped[datetime] = created_at()
+
+
+class CustomBenchmarkKey(Base):
+    """The viewer keys that open a custom benchmark row through Zero."""
+
+    __tablename__ = "custom_benchmark_keys"
+    __table_args__ = (sa.Index("ix_custom_benchmark_keys_key", "key", "benchmark_id"),)
+
+    benchmark_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("custom_benchmarks.benchmark_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+
+
+class CustomBenchmarkUnapprovedCount(Base):
+    """Per-key counts of unapproved generated members added onto approved counts."""
+
+    __tablename__ = "custom_benchmark_unapproved_counts"
+    __table_args__ = (
+        sa.CheckConstraint("task_count > 0", name="unapproved_count_positive"),
+    )
+
+    # No foreign key on custom_benchmarks: trigger writes avoid FOR KEY SHARE locks on
+    # custom_benchmarks during task writes; a delete trigger prunes orphan rows.
+    benchmark_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    task_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)

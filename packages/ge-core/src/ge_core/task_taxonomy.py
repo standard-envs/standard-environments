@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from enum import StrEnum
+from operator import attrgetter
 
 OPENROUTER_TAXONOMY_PROVIDER = "openrouter"
 OPENROUTER_JEV_MODEL = "typesafe/jev-1.13"
@@ -85,6 +86,31 @@ class TaxonomyRegistry:
             (term for term in self.terms if term.axis is axis and term.key == key),
             None,
         )
+
+    def to_document(self) -> dict[str, object]:
+        """Serialize the registry's axes and terms in display order."""
+        return {
+            "version": self.version,
+            "axes": [
+                {
+                    "axis": policy.axis.value,
+                    "max_selections": policy.max_selections,
+                    "requires_primary": policy.requires_primary,
+                    "terms": [
+                        {
+                            "key": term.key,
+                            "label": term.label,
+                            "definition": term.definition,
+                        }
+                        for term in sorted(
+                            self.terms_for(policy.axis),
+                            key=attrgetter("sort_order"),
+                        )
+                    ],
+                }
+                for policy in self.policies
+            ],
+        }
 
 
 def _terms(

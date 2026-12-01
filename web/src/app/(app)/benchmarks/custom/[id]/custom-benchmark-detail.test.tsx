@@ -20,6 +20,7 @@ import {
   TEST_TAXONOMY,
   WIDE_CAPABILITIES,
   customBenchmark,
+  zeroCustomBenchmark,
 } from "@/data/custom-benchmarks.test-support";
 
 import * as runGroupsApi from "@/data/run-groups-client";
@@ -35,11 +36,36 @@ import * as taskQaApi from "@/data/task-qa-client";
 import { MAX_SUBSET_TASKS } from "../../../runs/benchmark-run-launcher";
 import { CustomBenchmarkDetail } from "./custom-benchmark-detail";
 
-const synced = vi.hoisted(() => ({ zero: undefined as unknown, invalidate: (client: { close: () => Promise<void> }) => { void client.close(); } }));
+const synced = vi.hoisted(
+  /** Hold mutable stub state for Zero read and client mocks in benchmark detail tests. */
+  () => ({
+    zero: undefined as unknown,
+    benchmark: undefined as unknown,
+    /** Stub Zero client invalidation by closing the passed client handle. */
+    invalidate: (client: { close: () => Promise<void> }) => {
+      void client.close();
+    },
+  }),
+);
 // Task QA's launch switch lets the caller in; the tab's owner rule is what these cover.
 const qaAccess = vi.hoisted(() => ({ known: true, shown: true, needsPick: false, closed: false, failed: false }));
 vi.mock("@/data/chat-access", () => ({ useChatAccess: () => qaAccess }));
-vi.mock("@/lib/zero-reads", () => ({ useZeroRunGroupList: () => undefined, useZeroRepoSources: /** No replica repositories, so REST answers. */ () => undefined, useZeroPersonNames: /** No replica names, so REST answers. */ () => ({ rows: undefined, held: false }), useInvalidateZeroReadClient: () => synced.invalidate, useZeroReadClient: () => synced.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args } } }));
+vi.mock("@/lib/zero-reads", /** Provide controllable Zero read stubs for benchmark detail tests. */ async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
+  /** Return current stubbed Zero custom benchmark row or revocation sentinel. */
+  useZeroCustomBenchmark: () => synced.benchmark,
+  /** Disable replicated run group list by default. */
+  useZeroRunGroupList: () => undefined,
+  /** Disable replicated repo sources so detail tests use stubbed REST sources. */
+  useZeroRepoSources: () => undefined,
+  /** Disable replicated person names so REST answers. */
+  useZeroPersonNames: () => ({ rows: undefined, held: false }),
+  /** Return stub invalidation callback. */
+  useInvalidateZeroReadClient: () => synced.invalidate,
+  /** Return stub Zero client handle. */
+  useZeroReadClient: () => synced.zero,
+  zeroReadQueries: { leaderboards: { /** Return stub leaderboard page query key. */ page: (args: unknown) => args } },
+}));
 
 const routerPush = vi.hoisted(() => vi.fn());
 const routerReplace = vi.hoisted(() => vi.fn());
@@ -113,8 +139,9 @@ import { revealInApp } from "@/lib/docs-reveal.test-support";
 /** A batch page as the server sends it when it has no totals to report. */
 const NO_RUN_TOTALS = { configurations: [], gradeCounts: {}, scoresUpdating: false, scoresStale: false } as const;
 
-beforeEach(() => {
+beforeEach(/** Reset Zero stubs and default API mocks before each detail test. */ () => {
   synced.zero = undefined;
+  synced.benchmark = undefined;
   Object.assign(qaAccess, { known: true, shown: true, needsPick: false, closed: false, failed: false });
   // No repository keeps these benchmarks, so the repository panel stays empty.
   vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([]);
@@ -3105,4 +3132,79 @@ it.each(markCases("custom-benchmark-detail"))("sends $marks Tasks page_load with
   await MARK_STATES[state]();
   if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
   else expect(loads()).toEqual([]);
+});
+
+it("renders replicated header via Zero with 0 REST header/taxonomy reads", /** Confirm replicated Zero header renders without fetching detail or taxonomy REST endpoints. */ async () => {
+  synced.benchmark = zeroCustomBenchmark({
+    benchmarkId: BENCHMARK_ID,
+    ownerId: identityStore.PRESETS.contributor.userId,
+    name: "Zero Detail Header",
+    description: "Loaded from Zero replica",
+  });
+  serve([member(1)]);
+  const fetchDetail = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark");
+  const fetchTax = vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry");
+
+  renderDetail();
+
+  expect(await screen.findByRole("heading", { name: "Zero Detail Header" })).toBeInTheDocument();
+  expect(screen.getByText("Software & Computing")).toBeInTheDocument();
+  expect(screen.getByText("Coding & Software Maintenance")).toBeInTheDocument();
+  expect(fetchDetail).not.toHaveBeenCalled();
+  expect(fetchTax).not.toHaveBeenCalled();
+});
+
+it("immediately rechecks REST and closes a shared benchmark when comparison_definition fires over Zero", /** Verify comparison_definition SSE triggers REST recheck and hides header on 403. */ async () => {
+  synced.benchmark = zeroCustomBenchmark({
+    benchmarkId: BENCHMARK_ID,
+    ownerId: "someone-else",
+    name: "Shared Zero Detail",
+    description: "Loaded from Zero replica",
+  });
+  serve([member(1)]);
+  const fetchDetail = vi
+    .mocked(customBenchmarksApi.fetchCustomBenchmark)
+    .mockRejectedValue(Object.assign(new Error("Forbidden"), { status: 403 }));
+  fetchDetail.mockClear();
+
+  renderDetail("tasks");
+
+  expect(await screen.findByRole("heading", { name: "Shared Zero Detail" })).toBeInTheDocument();
+  expect(fetchDetail).not.toHaveBeenCalled();
+
+  await act(async () => {
+    emitChange([`comparison_definition:${BENCHMARK_ID}:${identityStore.PRESETS.contributor.userId}`]);
+  });
+
+  await waitFor(() => expect(fetchDetail).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(screen.queryByRole("heading", { name: "Shared Zero Detail" })).not.toBeInTheDocument());
+});
+
+it("refetches and renders updated fields immediately after saveFields while served from Zero", /** Verify saveFields runs post-Zero refetch and updates the rendered header before Zero replicates. */ async () => {
+  synced.benchmark = zeroCustomBenchmark({
+    benchmarkId: BENCHMARK_ID,
+    ownerId: identityStore.PRESETS.contributor.userId,
+    name: "Zero Old Name",
+    description: "Loaded from Zero replica",
+  });
+  serve([member(1)]);
+  const updated = customBenchmark({ name: "Saved Name Over Zero" });
+  vi.spyOn(customBenchmarksApi, "updateCustomBenchmark").mockResolvedValue(updated);
+  const fetchDetail = vi.mocked(customBenchmarksApi.fetchCustomBenchmark).mockResolvedValue(updated);
+  fetchDetail.mockClear();
+  const user = userEvent.setup();
+
+  renderDetail();
+  expect(await screen.findByRole("heading", { name: "Zero Old Name" })).toBeInTheDocument();
+  expect(fetchDetail).not.toHaveBeenCalled();
+
+  await chooseHeader(user, "Edit");
+  const form = screen.getByRole("region", { name: "Edit benchmark" });
+  const nameInput = within(form).getByRole("textbox", { name: "name" });
+  await user.clear(nameInput);
+  await user.type(nameInput, "Saved Name Over Zero");
+  await user.click(within(form).getByRole("button", { name: "Save" }));
+
+  await waitFor(() => expect(fetchDetail).toHaveBeenCalledTimes(1));
+  expect(await screen.findByRole("heading", { name: "Saved Name Over Zero" })).toBeInTheDocument();
 });

@@ -10,7 +10,22 @@ import * as repoSourcesApi from "@/data/repo-sources-client";
 import * as identityStore from "@/lib/identity-store";
 
 const synced = vi.hoisted(() => ({ zero: undefined as unknown }));
-vi.mock("@/lib/zero-reads", () => ({ useZeroRunGroupList: () => undefined, useZeroRepoSources: /** No replica repositories, so REST answers. */ () => undefined, useZeroPersonNames: /** No replica names, so REST answers. */ () => ({ rows: undefined, held: false }), useInvalidateZeroReadClient: () => () => undefined, useZeroReadClient: () => synced.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args } } }));
+vi.mock("@/lib/zero-reads", /** Stub Zero hooks so publish tests exercise REST reads cleanly. */ async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
+  /** Disable replicated benchmark row in publish suite. */
+  useZeroCustomBenchmark: () => undefined,
+  /** Disable replicated run group list in publish suite. */
+  useZeroRunGroupList: () => undefined,
+  /** Disable replicated repo sources in publish suite. */
+  useZeroRepoSources: () => undefined,
+  /** Disable replicated person names so REST answers. */
+  useZeroPersonNames: () => ({ rows: undefined, held: false }),
+  /** Stub Zero client invalidation handle. */
+  useInvalidateZeroReadClient: () => /** No-op client invalidation callback. */ () => undefined,
+  /** Return mock Zero client instance. */
+  useZeroReadClient: () => synced.zero,
+  zeroReadQueries: { leaderboards: { /** Return stub leaderboard page query key. */ page: (args: unknown) => args } },
+}));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), useSearchParams: () => new URLSearchParams(window.location.search), usePathname: () => window.location.pathname }));
 vi.mock("../../../runs/benchmark-run-launcher", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../runs/benchmark-run-launcher")>()),

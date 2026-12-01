@@ -172,10 +172,48 @@
       ]
     },
     {
+      "table": "custom_benchmark_keys",
+      "columns": [
+        "benchmark_id",
+        "key"
+      ]
+    },
+    {
+      "table": "custom_benchmark_shares",
+      "columns": [
+        "benchmark_id",
+        "can_edit",
+        "user_id"
+      ]
+    },
+    {
+      "table": "custom_benchmark_unapproved_counts",
+      "columns": [
+        "benchmark_id",
+        "key",
+        "task_count"
+      ]
+    },
+    {
       "table": "custom_benchmarks",
       "columns": [
+        "approved_task_count",
         "archived_at",
-        "benchmark_id"
+        "benchmark_id",
+        "capability_keys",
+        "created_at",
+        "deletion_started_at",
+        "description",
+        "domain_keys",
+        "environment_keys",
+        "has_prompts",
+        "name",
+        "owner_id",
+        "published_at",
+        "tags",
+        "taxonomy_version",
+        "updated_at",
+        "visibility"
       ]
     },
     {
@@ -197,6 +235,15 @@
         "listing_id",
         "part",
         "value"
+      ]
+    },
+    {
+      "table": "public_benchmarks",
+      "columns": [
+        "benchmark_id",
+        "listed_at",
+        "listing_id",
+        "refreshed_at"
       ]
     },
     {

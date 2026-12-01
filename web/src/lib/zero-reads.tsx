@@ -262,6 +262,50 @@ export function useZeroTrialDisplay(trialId: string | undefined, artifactPath: s
   return useZeroDisplay(trialId ? JSON.stringify([trialId, artifactPath]) : undefined, materialize, enabled, "trials.display");
 }
 
+/** One replicated custom benchmark header row with viewer-scoped related metadata. */
+export type ZeroCustomBenchmark = {
+  readonly benchmarkId: string;
+  readonly ownerId: string;
+  readonly name: string;
+  readonly description: string;
+  readonly visibility: import("../../../services/zero/src/benchmark-flags").BenchmarkVisibility;
+  readonly publishedAt: number | null | undefined;
+  readonly domainKeys: readonly string[];
+  readonly capabilityKeys: readonly string[];
+  readonly environmentKeys: readonly string[];
+  readonly taxonomyVersion: string;
+  readonly tags: readonly string[];
+  readonly approvedTaskCount: number;
+  readonly hasPrompts: boolean;
+  readonly deletionStartedAt: number | null | undefined;
+  readonly archivedAt: number | null | undefined;
+  readonly updatedAt: number;
+  readonly createdAt: number;
+  readonly viewerShare: Iterable<{ readonly userId: string; readonly canEdit: boolean }>;
+  readonly unapprovedCounts?: Iterable<{ readonly key: string; readonly taskCount: number }>;
+  readonly publicListing?: { readonly listedAt: number; readonly refreshedAt: number | null | undefined } | null;
+};
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Read a custom benchmark header from the Zero replica; returns `ZERO_PENDING`, row, revocation, or `undefined` for REST. */
+export function useZeroCustomBenchmark(
+  benchmarkId: string | undefined,
+  enabled: boolean,
+): ZeroCustomBenchmark | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  const valid = benchmarkId && UUID_PATTERN.test(benchmarkId) ? benchmarkId.toLowerCase() : undefined;
+  const materialize = useCallback(
+    /** Open the keyed custom benchmark header query in Zero. */
+    (zero: Zero<Schema>) => zero.materialize(queries.customBenchmarks.get({ benchmarkId: valid as string }), { ttl: 60 }) as DisplayView,
+    [valid],
+  );
+  return useZeroDisplay(valid, materialize, enabled && valid !== undefined, "customBenchmarks.get") as
+    | ZeroCustomBenchmark
+    | { zeroReadRevokedAt: number }
+    | typeof ZERO_PENDING
+    | undefined;
+}
+
 /** Observe immutable task revisions while fresh workspace capabilities continue to come from REST. */
 export function useZeroTaskDisplay(taskId: string | undefined, enabled: boolean) {
   const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.tasks.display({ taskId: taskId as string }), { ttl: 60 }), [taskId]);

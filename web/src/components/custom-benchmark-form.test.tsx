@@ -5,8 +5,7 @@ import { type ReactNode, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import type { CustomBenchmarkFields, TaxonomyRegistry } from "@/data/custom-benchmarks-client";
-import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
-import { BENCHMARK_TAXONOMY, WIDE_CAPABILITIES } from "@/data/custom-benchmarks.test-support";
+import { WIDE_CAPABILITIES } from "@/data/custom-benchmarks.test-support";
 
 import {
   CustomBenchmarkFieldsEditor,
@@ -260,29 +259,22 @@ it("counts tag, name and description lengths as the API does, by code point", as
   ).toBe(true);
 });
 
-// Code review, PR 576: a failed background refetch of a cached registry hid every
-// taxonomy control, leaving the fields impossible to edit.
-it("keeps cached taxonomy controls when a registry refetch fails, with a Retry", async () => {
-  vi.stubGlobal("fetch", vi.fn(async () => new Response("down", { status: 503 })));
+it("keeps bundled taxonomy controls available without fetching the taxonomy route", /** Confirm taxonomy editor renders groups purely from bundled registry without fetch. */ async () => {
+  const fetchSpy = vi.fn(/** Fail any unexpected network fetch in taxonomy editor test. */ async () => new Response("down", { status: 503 }));
+  vi.stubGlobal("fetch", fetchSpy);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  client.setQueryData(customBenchmarkKeys.taxonomy(), REGISTRY);
   /** Provides this test's query client to the tree under test. */
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
   render(<Editor onChange={vi.fn()} />, { wrapper: Wrapper });
   expect(screen.getByRole("group", { name: /^domain/i })).toBeInTheDocument();
-
-  await client.invalidateQueries({ queryKey: customBenchmarkKeys.taxonomy() });
-
-  expect(await screen.findByRole("alert")).toHaveTextContent("503");
-  expect(screen.getByRole("group", { name: /^domain/i })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: /^capability/i })).toBeInTheDocument();
+  expect(fetchSpy).not.toHaveBeenCalled();
 });
 
 it("lets an owner pick every capability the benchmark registry serves", async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  client.setQueryData(customBenchmarkKeys.taxonomy(), BENCHMARK_TAXONOMY);
   /** Provides this test's query client to the tree under test. */
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
@@ -304,7 +296,6 @@ it("lets an owner pick every capability the benchmark registry serves", async ()
 
 it("lets an owner label a benchmark Multiple beside a real domain", async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  client.setQueryData(customBenchmarkKeys.taxonomy(), BENCHMARK_TAXONOMY);
   /** Provides this test's query client to the tree under test. */
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>

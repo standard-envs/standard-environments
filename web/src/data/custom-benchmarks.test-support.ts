@@ -1,4 +1,6 @@
-import served from "./__fixtures__/benchmark-taxonomy.json";
+import type { ZeroCustomBenchmark } from "@/lib/zero-reads";
+
+import { BUNDLED_TAXONOMY_REGISTRY } from "./taxonomy-registry";
 import type { CustomBenchmark, TaxonomyRegistry } from "./custom-benchmarks-client";
 
 export const TEST_TAXONOMY: TaxonomyRegistry = {
@@ -24,15 +26,7 @@ export const TEST_TAXONOMY: TaxonomyRegistry = {
 };
 
 /** The taxonomy route's body as ge-core's BENCHMARK_TAXONOMY_REGISTRY serves it; a Python test keeps the file equal to the route. */
-export const BENCHMARK_TAXONOMY: TaxonomyRegistry = {
-  version: served.version,
-  axes: served.axes.map((axis) => ({
-    axis: axis.axis,
-    maxSelections: axis.max_selections,
-    requiresPrimary: axis.requires_primary,
-    terms: axis.terms,
-  })),
-};
+export const BENCHMARK_TAXONOMY: TaxonomyRegistry = BUNDLED_TAXONOMY_REGISTRY;
 
 /** Every capability that registry serves, in its order. */
 export const WIDE_CAPABILITIES = BENCHMARK_TAXONOMY.axes.flatMap((axis) =>
@@ -56,6 +50,33 @@ export function customBenchmark(overrides: Partial<CustomBenchmark> = {}): Custo
     archivedAt: null,
     createdAt: "2026-09-30T12:00:00Z",
     updatedAt: "2026-09-30T12:00:00Z",
+    ...overrides,
+  };
+}
+
+/** A replicated Zero custom benchmark header row with any field overridden. */
+export function zeroCustomBenchmark(overrides: Partial<ZeroCustomBenchmark> = {}): ZeroCustomBenchmark {
+  return {
+    benchmarkId: "5d0c1e2f-0000-4000-8000-00000000c0de",
+    ownerId: "dev-contributor",
+    name: "Zero Name",
+    description: "",
+    visibility: "private",
+    publishedAt: null,
+    domainKeys: ["software_computing"],
+    capabilityKeys: ["coding_software_maintenance"],
+    environmentKeys: [],
+    taxonomyVersion: "v1",
+    tags: [],
+    approvedTaskCount: 1,
+    hasPrompts: false,
+    unapprovedCounts: [],
+    deletionStartedAt: null,
+    archivedAt: null,
+    updatedAt: 2000,
+    createdAt: 1000,
+    viewerShare: [],
+    publicListing: null,
     ...overrides,
   };
 }
