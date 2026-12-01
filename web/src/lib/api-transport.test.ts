@@ -81,11 +81,35 @@ describe("authenticated API bridge", () => {
     const frame = reader.read().then(/** Record receipt before returning the frame. */ (result) => { received(); return result; });
     await vi.advanceTimersByTimeAsync(59_999);
     expect(received).toHaveBeenCalledOnce();
-    expect(new TextDecoder().decode((await frame).value)).toContain("event: expiring\n");
+    expect(new TextDecoder().decode((await frame).value)).toBe(`event: expiring\ndata: ${expiry * 1000}\n\n`);
     expect(fetcher.mock.calls[0][1]!.signal!.aborted).toBe(false);
     const disconnected = expect(reader.read()).rejects.toMatchObject({ name: "AbortError" });
     await vi.advanceTimersByTimeAsync(1);
     await disconnected;
+  });
+
+  it("sends each credential's own expiry in its handover notice", /** Each token needs a distinct handover identity. */ async () => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-05T12:00:00Z"));
+    const now = Math.floor(Date.now() / 1000);
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(/** Supply an idle live stream. */ async () =>
+      new Response(new ReadableStream(), { headers: { "content-type": "text/event-stream" } }));
+    /** Open a stream for the given credential expiry. */
+    const open = async (expiry: number) => (await forwardAuthenticatedRequest(
+      new Request("https://ge.test/api/ge/live/stream"), ["live", "stream"], configuration, tokenExpiringAt(expiry), fetcher,
+    )).body!.getReader();
+    const first = await open(now + 60);
+    const second = await open(now + 90);
+    const firstNotice = first.read();
+    const secondNotice = second.read();
+    await vi.advanceTimersByTimeAsync(40_000);
+    const firstFrame = new TextDecoder().decode((await firstNotice).value);
+    expect(firstFrame).toBe(`event: expiring\ndata: ${(now + 60) * 1000}\n\n`);
+    await first.cancel();
+    await vi.advanceTimersByTimeAsync(30_000);
+    const secondFrame = new TextDecoder().decode((await secondNotice).value);
+    expect(secondFrame).toBe(`event: expiring\ndata: ${(now + 90) * 1000}\n\n`);
+    expect(secondFrame).not.toBe(firstFrame);
+    await second.cancel();
   });
 
   it("releases the live deadline on disconnect, body cancellation, and normal EOF", /** Check each stream termination clears its deadline. */ async () => {
