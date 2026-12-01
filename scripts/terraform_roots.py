@@ -242,16 +242,28 @@ def _unquoted(closers: list[str]) -> bool:
 
 
 def _fails(code: str) -> bool:
-    """Whether *code* is `false`, the one command known to fail, once the words that
-    open a compound before it, as in `{ false`, are set aside."""
+    """Whether *code* runs `false`, which fails whatever its arguments, once the words
+    opening a compound, its leading assignments and its redirections are set aside."""
     i = 0
     while opened := OPENER.match(code, i):
         i = opened.end()
-    return code[i:].split() == ["false"]
+    words: list[str] = []
+    i = _skip_space(code, i)
+    while i < len(code):
+        redirect = REDIRECTION.match(code, i)
+        end = _word_end(code, redirect.end() if redirect else i)
+        if end <= i:
+            break
+        if not redirect and (words or not ASSIGNMENT.match(code, i)):
+            words.append(code[i:end])
+        i = _skip_space(code, end)
+    return words[:1] == ["false"]
 
 
 def _skip_space(code: str, i: int) -> int:
     """The index of the first character at or after *i* that is not whitespace."""
+    # Review note: this is absolute, not a count, since `code[i:].lstrip()` is what
+    # remains after `i` and the spaces there; `_skip_space("case x in", 4)` is 5.
     return len(code) - len(code[i:].lstrip())
 
 

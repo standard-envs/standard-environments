@@ -455,6 +455,18 @@ from test_terraform_roots import (
                 'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan;; esac',
             ),
         ),
+        # `false` fails with an assignment before it, a redirection or an argument.
+        *(
+            (
+                "gateway",
+                DEPLOY.replace(
+                    'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+                    f"{failing} && "
+                    'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+                ),
+            )
+            for failing in ("FOO=bar false", "false >/dev/null", "false x")
+        ),
     ],
     ids=[
         "check-only",
@@ -528,6 +540,9 @@ from test_terraform_roots import (
         "apply-after-and-after-false-in-group",
         "apply-after-and-after-false-in-subshell",
         "apply-in-paren-in-expansion-pattern-if-after-or",
+        "apply-after-and-after-assigned-false",
+        "apply-after-and-after-redirected-false",
+        "apply-after-and-after-false-with-argument",
     ],
 )
 def test_a_job_whose_apply_steps_were_removed_applies_nothing(
