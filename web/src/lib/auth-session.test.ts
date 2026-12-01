@@ -27,6 +27,7 @@ it("loads GE permissions server-side and never passes tokens into the client ide
   expect(fetcher.mock.calls[0][1]).toMatchObject({ headers: { Authorization: "Bearer secret-session-token" }, cache: "no-store", redirect: "error" });
 });
 
+/** A WorkOS session with no email gives the identity `email: null`, not a missing key. */
 it("reports no sign-in email when the WorkOS session carries none", async () => {
   vi.mocked(withAuth).mockResolvedValue({ user: { id: "workos-alice" }, accessToken: "secret" } as never);
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
