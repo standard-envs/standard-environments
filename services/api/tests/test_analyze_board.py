@@ -1790,6 +1790,15 @@ def test_a_split_keeps_a_boards_stats_in_its_board_part():
     assert [p.part for p in analyze_parts.split(board)] == [analyze_parts.BOARD_PART]
 
 
+def test_assemble_reads_a_stats_part_as_it_reads_any_section_stored_apart():
+    """`assemble` sets no section aside: a `["stats", …]` part fills `stats` as a
+    `["tasks"]` part fills `tasks`, now the migration deletes the old stats parts."""
+    content = {"tasks": ["t1", "t2"], "r": [1, 0.5, 0.5, 1]}
+    for name in ('["tasks"]', '["stats", "task_corr"]'):
+        section = json.loads(name)[0]
+        assert analyze_parts.assemble([(name, content)]) == {section: content}, name
+
+
 def test_a_run_groups_key_follows_its_digest_and_widens_only_on_a_clash():
     """Keys are digest prefixes, eight characters while unique and longer for a clash,
     so they do not move with rank order or with another configuration joining."""

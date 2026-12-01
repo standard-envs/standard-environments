@@ -47,6 +47,13 @@ it("assembles the parts the API splits a board into back into that board", () =>
   expect(sorted(assembleBoard(parts))).toEqual(sorted(stored));
 });
 
+it("reads a stats part as it reads any other keyed section, now the migration has deleted the old ones", () => {
+  const rows = [{ task: "t1", r: 1 }];
+  for (const section of ["cells", "stats"]) {
+    expect(assembleBoard([{ part: JSON.stringify([section, "k"]), content: rows }])).toEqual({ [section]: rows });
+  }
+});
+
 it("keeps a split section with no rows as an empty list", () => {
   expect(assembleBoard([{ part: '["board"]', content: { cells: [], task_field: [] } }])).toEqual({ cells: [], task_field: [] });
 });
