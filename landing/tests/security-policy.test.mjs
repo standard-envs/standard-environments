@@ -28,8 +28,10 @@ test("the security policy is built at /security-policy/ with its sections and re
   assert.match(html, /mailto:info@standardenvs\.com/);
   assert.match(html, /AES-GCM/);
   assert.match(html, /Cloud KMS/);
+  assert.match(html, /credential values saved on the account/);
   assert.match(html, /recognized token patterns/);
   assert.match(html, /cannot identify every transformed or otherwise unknown secret/);
+  assert.doesNotMatch(html, /affected material is withheld/);
   assert.doesNotMatch(html, /safe[- ]harbor/i);
 });
 

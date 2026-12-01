@@ -43,7 +43,7 @@ import "../styles/blog.css";
       <h2 id="practices">Security practices</h2>
       <p>Saved provider credentials are stored by reference in application records. In the hosted deployment, the referenced secret is encrypted with AES-GCM and its data key is wrapped by Cloud KMS.</p>
       <p>Credential operations are scoped to the account that owns the saved credential. Requests to read or change another account's credential are refused.</p>
-      <p>Before supported run logs and artifacts are returned, the platform filters known credential values and recognized token patterns. When it cannot build the required filter, affected material is withheld. The filter cannot identify every transformed or otherwise unknown secret, so it is not a substitute for keeping secrets out of task output.</p>
+      <p>Before supported run logs and artifacts are returned, the platform filters the credential values saved on the account and recognized token patterns. The filter cannot identify every transformed or otherwise unknown secret, so it is not a substitute for keeping secrets out of task output.</p>
 
       <h2 id="responsibilities">Your responsibilities</h2>
       <ul>
