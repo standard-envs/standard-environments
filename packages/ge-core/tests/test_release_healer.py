@@ -668,25 +668,66 @@ def test_a_dispatched_deploy_whose_terraform_job_was_displaced_is_dispatched_aga
 
 
 @pytest.mark.parametrize(
-    ("conclusion", "displaced"),
-    [("cancelled", True), ("failure", False), ("success", False)],
+    ("conclusion", "steps", "displaced"),
+    [
+        ("cancelled", [], True),
+        # Review finding 2026-12-01: a job cancelled while running may have applied.
+        ("cancelled", [{"name": "Set up job", "conclusion": "success"}], False),
+        ("failure", [], False),
+        ("success", [], False),
+    ],
 )
-def test_a_terraform_job_is_displaced_only_when_github_cancelled_it(
-    conclusion: str, displaced: bool
+def test_a_terraform_job_is_displaced_only_when_github_cancelled_it_unstarted(
+    conclusion: str, steps: list[dict[str, str]], displaced: bool
 ) -> None:
     """A pending job another merge's job replaced in `terraform-apply` ends cancelled
-    and never attempted; a failed apply recorded its attempt and is not retried."""
+    with no steps; a failed or started apply is never retried."""
     snap = _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED, live=HEALTHY)
     asked: list[str] = []
 
     def gh(path: str) -> Any:
         """The jobs of the tip's Deploy run."""
         asked.append(path)
-        jobs = [{"name": "apply", "conclusion": "cancelled"}]
-        return {"jobs": [*jobs, {"name": "terraform", "conclusion": conclusion}]}
+        terraform = {"name": "terraform", "conclusion": conclusion, "steps": steps}
+        return {"jobs": [{"name": "apply", "conclusion": "cancelled"}, terraform]}
 
     assert healer.terraform_displaced(healer.REPO, snap, gh) is displaced
-    assert asked == [f"repos/{healer.REPO}/actions/runs/39311005316/jobs"]
+    assert asked == [f"repos/{healer.REPO}/actions/runs/39311005316/jobs?per_page=100"]
+
+
+def test_a_migrate_newer_than_the_displaced_deploy_is_not_retried_again() -> None:
+    """Review finding 2026-12-01: a re-dispatched Migrate that failed left the old
+    displaced Deploy newest, so the healer re-dispatched every STALL, without end."""
+    snap = _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED, live=HEALTHY)
+    newest = max(
+        (r for r in snap.runs[healer.MIGRATE] if r["display_title"].endswith(HEALTHY)),
+        key=lambda run: run["created_at"],
+    )
+    retried = {**newest, "id": 1, "created_at": "2026-10-19T21:00:00Z"}
+    runs = {**snap.runs, healer.MIGRATE: [*snap.runs[healer.MIGRATE], retried]}
+    snap = dataclasses.replace(snap, runs=runs)
+
+    def gh(path: str) -> Any:
+        """A displaced terraform job, which must not be read."""
+        raise AssertionError(path)
+
+    assert healer.terraform_displaced(healer.REPO, snap, gh) is False
+
+
+@pytest.mark.parametrize("error", [ValueError("empty body"), KeyError("jobs")])
+def test_an_unreadable_job_list_counts_as_not_displaced(
+    error: Exception, capsys
+) -> None:
+    """Review finding 2026-12-01: a bad JSON body or missing `jobs` crashed the tick,
+    though the docstring says a failed read counts as not displaced."""
+    snap = _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED, live=HEALTHY)
+
+    def gh(path: str) -> Any:
+        """A read that fails the way `_gh` can."""
+        raise error
+
+    assert healer.terraform_displaced(healer.REPO, snap, gh) is False
+    assert "not displaced" in capsys.readouterr().out
 
 
 def test_terraform_owes_a_tip_its_newest_attempt_is_not_for(
@@ -805,7 +846,7 @@ def test_a_tick_dispatches_migrate_again_only_for_a_displaced_terraform_job(
 
     def gh(path: str) -> Any:
         """The Deploy run's jobs, its terraform job ending as the case says."""
-        return {"jobs": [{"name": "terraform", "conclusion": conclusion}]}
+        return {"jobs": [{"name": "terraform", "conclusion": conclusion, "steps": []}]}
 
     with (
         patch.object(healer, "fetch", lambda repo: snap),

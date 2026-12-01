@@ -641,10 +641,12 @@ Deploy a Migrate dispatch starts applies the tip. The same holds for Deploy's te
 while `last-release.sh terraform-sha` names another commit, as when an older merge's job
 replaced the tip's in `terraform-apply`. A failed read counts as not owing, so a blip never re-releases a live tip; the next
 tick reads it again. The one repair per tip has one exception: when Terraform is still owed and the
-tip's newest Deploy ended with its `terraform` job `cancelled` (`terraform_displaced`, as GitHub
-ends a pending job another merge's job replaced), the healer dispatches Migrate again, since that
-job never attempted and so cannot repeat a failed apply; a failed apply records its attempt and is
-not retried, and `DEPLOY_PAUSED` stops the retries.
+tip's newest Deploy, started after its newest Migrate, ended with its `terraform` job `cancelled`
+before any step ran (`terraform_displaced`, as GitHub ends a pending job another merge's job
+replaced), the healer dispatches Migrate again, since that job never attempted and so cannot repeat
+a failed apply. A failed apply records its attempt, a job cancelled while running has steps, and a
+retried Migrate that started no Deploy is newer than that Deploy, so none of them is retried; an
+unreadable job list counts as not displaced, and `DEPLOY_PAUSED` stops the retries.
 Otherwise, 20 minutes after the chain stopped, it sends one repair as the owner
 through beast's `gh` login, chosen by where the chain stopped:
 

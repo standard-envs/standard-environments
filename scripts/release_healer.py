@@ -391,8 +391,8 @@ def terraform_owes(repo: str, checkout: Path, tip: str) -> bool:
 def terraform_displaced(
     repo: str, snap: Snapshot, gh: Callable[..., Any] = _gh
 ) -> bool:
-    """Whether the tip's newest Deploy ended with its terraform job cancelled, as GitHub
-    ends a pending job another merge's job replaced; a failed read counts as not."""
+    """Whether the tip's newest Deploy, started after its newest Migrate, ended with its
+    terraform job cancelled before any step ran; a failed read counts as not."""
     deploy = _newest(
         run
         for run in snap.runs[DEPLOY]
@@ -400,15 +400,25 @@ def terraform_displaced(
         and run["status"] == "completed"
         and str(run["display_title"]).endswith(snap.tip)
     )
-    if deploy is None:
+    migrate = _newest(
+        run
+        for run in snap.runs[MIGRATE]
+        if str(run["display_title"]).endswith(snap.tip)
+    )
+    # A Migrate newer than the Deploy is a retry that started no Deploy: wait for it.
+    if deploy is None or (migrate and migrate["created_at"] > deploy["created_at"]):
         return False
     try:
-        jobs = gh(f"repos/{repo}/actions/runs/{deploy['id']}/jobs")["jobs"]
-    except (subprocess.CalledProcessError, OSError) as exc:
-        print(f"release-healer: job read failed ({exc}); not displaced", flush=True)
+        path = f"repos/{repo}/actions/runs/{deploy['id']}/jobs?per_page=100"
+        jobs = gh(path)["jobs"]
+    except (subprocess.CalledProcessError, OSError, ValueError, KeyError) as exc:
+        print(f"release-healer: job read failed ({exc!r}); not displaced", flush=True)
         return False
     return any(
-        job["name"] == "terraform" and job["conclusion"] == "cancelled" for job in jobs
+        job["name"] == "terraform"
+        and job["conclusion"] == "cancelled"
+        and not job.get("steps")
+        for job in jobs
     )
 
 
