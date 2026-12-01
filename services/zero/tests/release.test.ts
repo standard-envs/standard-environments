@@ -48,11 +48,13 @@ esac
   writeFileSync(join(bin, 'docker'), `#!/usr/bin/env bash
 image="\${GE_ZERO_IMAGE:-$(sed -n 's/^GE_ZERO_IMAGE=//p' "$GE_ZERO_CONFIG_DIR/.env")}"
 printf '%s | %s\\n' "$*" "$image" >>"$TEST_STATE/docker-calls"
-verb=; for arg in "$@"; do case "$arg" in pull|up|logs) verb="$arg" ;; esac; done; [ "$1 $2" = "image prune" ] && verb=prune
+verb=; for arg in "$@"; do case "$arg" in pull|up|logs|ps) verb="$arg" ;; esac; done; [ "$1 $2" = "image prune" ] && verb=prune
+[ "$1 $2" = "image inspect" ] && { grep -qxF -- "$3" "$TEST_STATE/images"; exit; }
 if [ -n "$verb" ] && [ "$verb" = "$(cat "$TEST_STATE/kill-on" 2>/dev/null)" ]; then rm -f "$TEST_STATE/kill-on"; kill -KILL "$PPID"; exit 1; fi
 [ "$verb" = up ] && [ ! -s "$GE_ZERO_CONFIG_DIR/zero.env" ] && exit 1
 images="$TEST_STATE/images"
 case "$verb" in
+  ps) cat "$TEST_STATE/container"; exit 0 ;;
   logs)
     # Compose reads the log of the container that exists now, whichever image the call names.
     echo "zero log of $(cat "$TEST_STATE/container")"; exit 0 ;;
@@ -65,12 +67,16 @@ case "$verb" in
     [ -n "$all" ] || exit 0
     grep -xF -- "$(cat "$TEST_STATE/container")" "$images" >"$images.new"; mv "$images.new" "$images"; exit 0 ;;
   pull)
+    # A pull asks the registry even for an image already on the disk.
+    test ! -f "$TEST_STATE/registry-down" || exit 1
     grep -qxF -- "$image" "$images" && exit 0
     limit="$(cat "$TEST_STATE/disk-images" 2>/dev/null)"
     if [ -n "$limit" ] && [ "$(wc -l <"$images" | tr -d ' ')" -ge "$limit" ]; then echo "failed to extract layer: no space left on device" >&2; exit 1; fi
     printf '%s\\n' "$image" >>"$images"; exit 0 ;;
   up)
     grep -qxF -- "$image" "$images" || { echo "No such image: $image" >&2; exit 1; }
+    # An up that errors before it replaces the container.
+    [ "$image" != "$(cat "$TEST_STATE/up-errors" 2>/dev/null)" ] || exit 1
     printf '%s\\n' "$image" >"$TEST_STATE/container"
     # One exit that Docker's restart policy recovers: this up fails, the next one succeeds.
     if [ "$image" = "$(cat "$TEST_STATE/exits-once" 2>/dev/null)" ]; then rm -f "$TEST_STATE/exits-once"; exit 1; fi ;;
@@ -92,6 +98,10 @@ exit 0
     withoutBootstrap: () => rmSync(join(config, 'zero.env')),
     bootstrap: () => writeFileSync(join(config, 'zero.env'), 'ZERO_UPSTREAM_DB=postgres://zero\n', {mode: 0o600}),
     killAt: (verb: string) => writeFileSync(join(directory, 'kill-on'), verb),
+    /** Makes every pull fail, as an unreachable registry does. */
+    registryDown: () => writeFileSync(join(directory, 'registry-down'), ''),
+    /** Makes up fail for this image while the old container stays. */
+    upErrors: (image: string) => writeFileSync(join(directory, 'up-errors'), `${image}\n`),
     /** Makes the first up of this image fail, as a container that exits once and comes back does. */
     exitOnce: (image: string) => writeFileSync(join(directory, 'exits-once'), `${image}\n`),
     /** Adds stale images and leaves the disk with no room for another. */
@@ -195,14 +205,35 @@ test('a failed swap puts the failed container log in the journal before restorin
   const result = zero.run();
   assert.match(result.stderr, /^zero log of \S+zero@sha256:b/m);
   assert.deepEqual(composed(zero.calls()), ['pull b', 'up b', 'logs b', 'up b', 'logs b', 'pull a', 'up a']);
-  assert.match(zero.calls(), /compose .* logs --no-color --tail 200 zero /);
+  assert.match(zero.calls(), /compose .* logs --no-color zero /);
   assert.match(zero.reports(), /could not start .*; restored /);
 });
 
+/** A restore that fails is the second thing to diagnose, and the next swap deletes its log too. */
 test('a restore that fails puts its container log in the journal too', t => {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), `${NEW} ${OLD}`);
   t.after(zero.clean);
   assert.match(zero.run().stderr, /^zero log of \S+zero@sha256:a/m);
+});
+
+/** An `up` that errors early leaves the old container, whose log must not read as the new one's. */
+test('the journal names the image the logged container runs', t => {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+  t.after(zero.clean);
+  zero.upErrors(NEW);
+  assert.match(zero.run().stderr, /sha256:b{64} is not healthy; .*sha256:a{64}.*\nzero log of /);
+});
+
+/** The old container never changed, so an unreachable registry must not report Zero as down. */
+test('an unreachable registry keeps the running image and says it was restored', t => {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+  t.after(zero.clean);
+  zero.registryDown();
+  assert.equal(zero.run().status, 0);
+  assert.match(zero.reports(), /could not start \S+sha256:b+; restored \S+sha256:a+/);
+  assert.doesNotMatch(zero.reports(), /may be down/);
+  assert.equal(zero.env(), `GE_ZERO_IMAGE=${OLD}\n`);
+  assert.deepEqual(composed(zero.calls()), ['pull b', 'pull a', 'up a']);
 });
 
 test('a status write that fails is logged, and the poll still succeeds', t => {

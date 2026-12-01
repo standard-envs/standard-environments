@@ -60,11 +60,11 @@ A table or column added to `services/zero/src/schema.ts` needs no operator step.
 
 ### When a swap fails
 
-The poller waits for the new image's healthcheck with `docker compose up --detach --wait`. A failed wait writes the container's last 200 log lines to the journal (`journalctl -u ge-zero-release.service`), and the poller waits once more before it rolls back. Docker restarts a container that exits, and on 2026-12-01 one such exit, after a release swapped images while Zero was resyncing, rolled back a good image and deleted its log. A container that exits again, or stays unhealthy, is logged again and replaced by the previous image; that restore gets the same two waits. A failed pull is not tried again.
+The poller waits for the new image's healthcheck with `docker compose up --detach --wait`. A failed wait writes the container's log to the journal (`journalctl -u ge-zero-release.service`), under a line naming the image that container runs, and the poller waits once more before it rolls back. Docker restarts a container that exits, and on 2026-12-01 one such exit, after a release swapped images while Zero was resyncing, rolled back a good image and deleted its log. A container that exits again, or stays unhealthy, is logged again and replaced by the previous image; that restore gets the same two waits. A failed pull is not tried again. It stops the swap unless the image is already on the VM, so an unreachable registry leaves the running image in place.
 
 The second wait can outlast Deploy's 600 seconds: a container that exits once and then hangs while starting is given up only after its 10-minute start period. Deploy then fails and the web stays on the previous release, whether Zero ends on the new image or the old one; an older web client works against a newer Zero.
 
-Deploy's Terraform apply puts a changed `ge-zero-release.sh` into the VM's metadata on merge, but the running poller keeps its old copy until the startup script runs again: `gcloud compute ssh ge-dev-zero --zone us-east1-b --tunnel-through-iap --command 'sudo google_metadata_script_runner startup'`.
+This change reaches the running VM by the two steps at the end of step 3 under [Schema changes ship with the merge](#schema-changes-ship-with-the-merge): the merge's `terraform` job, then a startup script rerun by hand.
 
 ### A release whose Zero image needs a new environment value
 
