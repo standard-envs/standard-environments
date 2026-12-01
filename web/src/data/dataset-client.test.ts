@@ -1546,6 +1546,7 @@ describe("fetchTaskRuns", () => {
 
   /** A task's runs read as one history across versions, as the API's family scope lists them. */
   it("reads every version of the task, newest first, naming each run's version", async () => {
+    /** One `GET /trials` row on the given task id and version. */
     const row = (trialId: string, taskId: string, version: number, startedAt: string | null) => ({
       trial_id: trialId,
       task_id: taskId,
