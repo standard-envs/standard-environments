@@ -51,9 +51,16 @@ test("a read goes to the app's bridge with its query and no credential", async (
 });
 
 /** The checked post must be the only post the API can receive. */
-test("a read with duplicate posts is refused without contacting the API", async () => {
+test("a read with duplicate posts is refused without contacting the API", /** Do not forward an ambiguous post. */ async () => {
   const { run, calls } = setup();
   const response = await run(new Request(`${SITE}/api/blog-comments?post=${encodeURIComponent(POST)}&post=${encodeURIComponent("/blog/unpublished/")}`));
+  assert.equal(response.status, 404);
+  assert.deepEqual(calls, []);
+});
+
+test("a read without a post is refused without contacting the API", /** Do not forward an unchecked post. */ async () => {
+  const { run, calls } = setup();
+  const response = await run(new Request(`${SITE}/api/blog-comments`));
   assert.equal(response.status, 404);
   assert.deepEqual(calls, []);
 });

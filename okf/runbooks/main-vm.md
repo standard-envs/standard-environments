@@ -297,7 +297,7 @@ re-mints every client.
   `/blog/reviews*` and `/blog/comments*` routes, with the caller's token; a new comment needs the
   Worker's own short-lived signature. Comment reads with more than one `post` are refused
   before forwarding; the contact form accepts quoted local parts with valid escapes, and
-  rejects malformed quotes, backslashes and angle brackets in the rest of an email address.
+  rejects malformed quotes, backslashes and address-list punctuation elsewhere in an address.
   Public comments have request-size, posting-rate and
   thread-capacity limits; public and moderation reads page through retained comments
   (limits, legacy compatibility and exceptional oversized rows: "Comments" in `landing/README.md`). While the tunnel or
