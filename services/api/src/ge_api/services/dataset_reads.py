@@ -301,7 +301,7 @@ def _ranking_jobs(
     )
     if principal is not None:
         readable = (
-            job_visible_to(principal)
+            sa.true()
             if principal.is_admin
             else sa.or_(readable, live_shared_runs(principal, stored=True))
         )

@@ -39,6 +39,7 @@ class _Job:
     live_graded: bool
     live_visible: bool
     shared_visible: bool = False
+    purged: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,7 +118,6 @@ class _Session:
         principal: Principal | None,
         build_shape: str | None,
         shared_guard: ColumnElement[bool],
-        admin_guard: ColumnElement[bool],
         evidence_guard: ColumnElement[bool],
     ) -> None:
         """Store fixture rows and expected guard expressions."""
@@ -131,7 +131,6 @@ class _Session:
         self.principal = principal
         self.build_shape = build_shape
         self.shared_guard = shared_guard
-        self.admin_guard = admin_guard
         self.evidence_guard = evidence_guard
         self.ranked_job_ids: set[UUID] = set()
         self.statements: list[sa.Executable] = []
@@ -159,8 +158,16 @@ class _Session:
             RunListRow.shape == SHAPE,
             JobSubmission.job_id.not_in(sa.select(RunListAsk.job_id)),
         )
+        purged_guard = JobSubmission.purged_at.is_(None)
+        kind_guard = JobSubmission.kind == run_visibility.HARBOR_RUN_KIND
         assert _contains(fresh.whereclause, current)
         assert _contains(pending.element.whereclause, current.is_not(True))
+        assert _contains(fresh.whereclause, purged_guard)
+        assert _contains(pending.element.whereclause, purged_guard)
+        assert _contains(fresh.whereclause, kind_guard)
+        assert _contains(pending.element.whereclause, kind_guard)
+        assert _contains(fallback.element.whereclause, purged_guard)
+        assert _contains(fallback.element.whereclause, kind_guard)
         assert _contains(fresh.whereclause, RunListRow.graded.is_(True))
         assert _contains(fresh.whereclause, self.evidence_guard)
         stored_key_guard = sa.exists().where(
@@ -171,7 +178,10 @@ class _Session:
             fresh.whereclause, RunListKey.key == sa.any_(self.viewer_keys)
         )
         if self.principal is not None and self.principal.is_admin:
-            assert _contains(fresh.whereclause, self.admin_guard)
+            evidence_count = sum(
+                clause.compare(self.evidence_guard) for clause in fresh._where_criteria
+            )
+            assert evidence_count == 1
             assert not key_readable
             assert not _contains(fresh.whereclause, self.shared_guard)
         else:
@@ -188,7 +198,7 @@ class _Session:
 
         eligible = []
         for job in self.jobs:
-            live_ok = job.live_graded and job.live_visible
+            live_ok = job.live_graded and job.live_visible and not job.purged
             if self.build_shape != SHAPE:
                 if live_ok:
                     eligible.append(job)
@@ -203,7 +213,11 @@ class _Session:
                 and not self.principal.is_admin
                 and job.shared_visible
             )
-            stored_ok = job.stored_graded and (job.stored_visible or shared_ok)
+            stored_ok = (
+                not job.purged
+                and job.stored_graded
+                and (job.stored_visible or shared_ok)
+            )
             if (current_row and stored_ok) or (not current_row and live_ok):
                 eligible.append(job)
         self.ranked_job_ids = {job.job_id for job in eligible}
@@ -264,6 +278,7 @@ async def test_home_ranking_uses_stored_current_rows_and_live_fallbacks(
         live_graded: bool = True,
         live_visible: bool = True,
         shared_visible: bool = False,
+        purged: bool = False,
     ) -> _Job:
         """Create one fake Harbor run and assign its publication membership."""
         job_id, task_id = uuid4(), uuid4()
@@ -277,6 +292,7 @@ async def test_home_ranking_uses_stored_current_rows_and_live_fallbacks(
             live_graded=live_graded,
             live_visible=live_visible,
             shared_visible=shared_visible,
+            purged=purged,
         )
         publication_by_task[task_id] = dataset_id
         return run
@@ -300,6 +316,7 @@ async def test_home_ranking_uses_stored_current_rows_and_live_fallbacks(
         live_visible=True,
         shared_visible=True,
     )
+    current_purged = job(current_publication, purged=True)
     asked_live = job(
         current_publication,
         stored_graded=False,
@@ -324,6 +341,7 @@ async def test_home_ranking_uses_stored_current_rows_and_live_fallbacks(
         current_stored,
         current_ungraded,
         current_shared,
+        current_purged,
         asked_live,
         missing_live,
         stale_hidden_live,
@@ -339,10 +357,11 @@ async def test_home_ranking_uses_stored_current_rows_and_live_fallbacks(
     live_guards = (
         JobSubmission.job_id.in_({run.job_id for run in jobs if run.live_graded}),
         JobSubmission.job_id.in_({run.job_id for run in jobs if run.live_visible}),
+        JobSubmission.kind == run_visibility.HARBOR_RUN_KIND,
+        JobSubmission.purged_at.is_(None),
     )
     viewer_keys = sa.bindparam("viewer_keys", ["reader"])
     shared_guard = sa.column("shared_run_guard", sa.Boolean)
-    admin_guard = sa.column("admin_visibility_guard", sa.Boolean)
     evidence_guard = sa.column("evidence_guard", sa.Boolean)
 
     async def resolved_filters(
@@ -376,7 +395,9 @@ async def test_home_ranking_uses_stored_current_rows_and_live_fallbacks(
         lambda principal: live_guards,
     )
     monkeypatch.setattr(dataset_reads, "live_shared_runs", shared_runs)
-    monkeypatch.setattr(dataset_reads, "job_visible_to", lambda principal: admin_guard)
+    monkeypatch.setattr(
+        dataset_reads, "job_visible_to", lambda principal: evidence_guard
+    )
     monkeypatch.setattr(
         dataset_reads, "job_evidence_allowed", lambda principal: evidence_guard
     )
@@ -391,7 +412,6 @@ async def test_home_ranking_uses_stored_current_rows_and_live_fallbacks(
         principal,
         build_shape,
         shared_guard,
-        admin_guard,
         evidence_guard,
     )
 
@@ -418,6 +438,7 @@ async def test_home_ranking_uses_stored_current_rows_and_live_fallbacks(
         }
     )
     assert session.ranked_job_ids == expected_job_ids
+    assert current_purged.job_id not in session.ranked_job_ids
     if principal_kind == "reader" and build_shape == SHAPE:
         assert current_stored.job_id in session.ranked_job_ids
         assert current_shared.job_id in session.ranked_job_ids
