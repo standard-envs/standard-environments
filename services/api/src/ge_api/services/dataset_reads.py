@@ -32,13 +32,19 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import text_array
 from ge_api.db.tables import (
     CanonicalDatasetComponent,
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     Dataset,
     JobSubmission,
+    RunListAsk,
+    RunListKey,
+    RunListRow,
+    RunListState,
     Task,
+    User,
 )
 from ge_api.services.agent_receipts import replaced_by_retry
 from ge_api.services.dataset_filters import (
@@ -49,13 +55,15 @@ from ge_api.services.dataset_filters import (
 )
 from ge_api.services.run_visibility import (
     HARBOR_RUN_KIND,
+    fallback_run_keys,
     graded_counts,
     job_visible_to,
+    live_shared_runs,
     pinned_version_of,
     run_family,
 )
 from ge_api.services.trial_policy import completed_graded_run
-from ge_api.services.visibility import visible_to
+from ge_api.services.visibility import job_evidence_allowed, visible_to
 from ge_core.ports.identity import Principal
 
 
@@ -136,6 +144,8 @@ async def list_publications(
                 sa.select(publications.c.dataset_id)
             )
         ]
+    elif filters.filters_tasks:
+        run_counts = _live_publication_run_counts(principal, sa.true())
     else:
         run_counts = _publication_run_counts(principal)
     scored_run_count = sa.func.coalesce(run_counts.c.run_count, 0).label(
@@ -255,12 +265,152 @@ def _scored_run_conditions(
     )
 
 
+def _ranking_row_current() -> sa.ColumnElement[bool]:
+    """Whether the job has a row of this build's shape with no waiting rewrite."""
+    # Read the shape after initialization because the projection worker imports
+    # this module for its dataset summaries.
+    from ge_api.services.run_list_rows import SHAPE
+
+    return sa.and_(
+        RunListRow.job_id.is_not(None),
+        RunListRow.shape == SHAPE,
+        JobSubmission.job_id.not_in(sa.select(RunListAsk.job_id)),
+    )
+
+
+def _ranking_viewer_keys(principal: Principal | None) -> sa.ColumnElement[list[str]]:
+    """The viewer's keys from the ranking statement's snapshot, as `viewer_run_keys`."""
+    fallback = text_array(fallback_run_keys(principal))
+    if principal is None:
+        return fallback
+    stored = sa.select(User.permissions).where(User.user_id == principal.user_id)
+    return sa.func.coalesce(stored.scalar_subquery(), fallback)
+
+
+def _ranking_jobs(
+    principal: Principal | None, keys: sa.ColumnElement[list[str]]
+) -> sa.CTE:
+    """Current stored eligibility, with live checks only for jobs awaiting a row."""
+    from ge_api.services.run_list_rows import SHAPE
+
+    built = (sa.select(RunListState.shape).scalar_subquery() == SHAPE).is_(True)
+    current = _ranking_row_current()
+    readable: sa.ColumnElement[bool] = sa.exists().where(
+        RunListKey.job_id == RunListRow.job_id,
+        RunListKey.key == sa.any_(keys),
+    )
+    if principal is not None:
+        readable = (
+            sa.true()
+            if principal.is_admin
+            else sa.or_(readable, live_shared_runs(principal, stored=True))
+        )
+    fresh = (
+        sa.select(JobSubmission.job_id, JobSubmission.task_id)
+        .join(RunListRow, RunListRow.job_id == JobSubmission.job_id)
+        .where(
+            built,
+            current,
+            JobSubmission.kind == HARBOR_RUN_KIND,
+            JobSubmission.purged_at.is_(None),
+            RunListRow.graded.is_(True),
+            readable,
+            job_evidence_allowed(principal),
+        )
+    )
+    pending = (
+        sa.select(JobSubmission.job_id)
+        .outerjoin(RunListRow, RunListRow.job_id == JobSubmission.job_id)
+        .where(
+            built,
+            current.is_not(True),
+            JobSubmission.kind == HARBOR_RUN_KIND,
+            JobSubmission.purged_at.is_(None),
+        )
+        .cte("catalog_pending_jobs")
+        .prefix_with("MATERIALIZED")
+    )
+    # OFFSET keeps Postgres's live grade lookups scoped to the pending job's index.
+    live = (
+        sa.select(JobSubmission.job_id, JobSubmission.task_id)
+        .where(
+            JobSubmission.job_id == pending.c.job_id,
+            *_scored_run_conditions(principal),
+        )
+        .correlate(pending)
+        .offset(0)
+        .lateral("catalog_pending_eligible")
+    )
+    return (
+        sa.union_all(
+            fresh,
+            sa.select(live.c.job_id, live.c.task_id)
+            .select_from(pending)
+            .join(live, sa.true()),
+        )
+        .cte("catalog_ranked_jobs")
+        .prefix_with("MATERIALIZED")
+    )
+
+
 def _publication_run_counts(principal: Principal | None) -> sa.CTE:
-    """Evaluate run eligibility once, without multiplying repeated membership rows."""
+    """Sum eligible jobs by ran task before the indexed family and membership joins."""
+    from ge_api.services.run_list_rows import SHAPE
+
+    jobs = _ranking_jobs(principal, _ranking_viewer_keys(principal))
+    totals = (
+        sa.select(jobs.c.task_id, sa.func.count().label("run_count"))
+        .group_by(jobs.c.task_id)
+        .cte("catalog_task_run_counts")
+        .prefix_with("MATERIALIZED")
+    )
+    ran = run_family("ran")
+    families = (
+        sa.select(ran.c.org, ran.c.name, ran.c.version, totals.c.run_count)
+        .join(totals, totals.c.task_id == ran.c.task_id)
+        .cte("catalog_ranked_families")
+        .prefix_with("MATERIALIZED")
+    )
+    pinned = sa.orm.aliased(Task)
+    pins = (
+        sa.select(pinned.task_id)
+        .where(pinned_version_of(families.c, pinned))
+        .correlate(families)
+        .offset(0)
+        .lateral("catalog_ranked_pins")
+    )
+    members = (
+        sa.select(CanonicalDatasetTask.dataset_id)
+        .where(CanonicalDatasetTask.task_id == pins.c.task_id)
+        .distinct()
+        .correlate(pins)
+        .lateral("catalog_ranked_members")
+    )
+    stored = (
+        sa.select(
+            members.c.dataset_id,
+            sa.cast(sa.func.sum(families.c.run_count), sa.BigInteger).label(
+                "run_count"
+            ),
+        )
+        .select_from(families)
+        .join(pins, sa.true())
+        .join(members, sa.true())
+        .group_by(members.c.dataset_id)
+    )
+    built = (sa.select(RunListState.shape).scalar_subquery() == SHAPE).is_(True)
+    live = _live_publication_run_counts(principal, built.is_not(True))
+    return sa.union_all(stored, sa.select(live)).cte("catalog_run_counts")
+
+
+def _live_publication_run_counts(
+    principal: Principal | None, enabled: sa.ColumnElement[bool]
+) -> sa.CTE:
+    """Live catalog ranking for task facets or before the current build finishes."""
     jobs = (
         sa.select(JobSubmission.job_id, JobSubmission.task_id)
-        .where(*_scored_run_conditions(principal))
-        .cte("catalog_graded_jobs")
+        .where(enabled, *_scored_run_conditions(principal))
+        .cte("catalog_live_graded_jobs")
         .prefix_with("MATERIALIZED")
     )
     members = (
@@ -278,7 +428,7 @@ def _publication_run_counts(principal: Principal | None) -> sa.CTE:
         .join(pinned, pinned_version_of(ran.c, pinned))
         .join(members, members.c.task_id == pinned.task_id)
         .group_by(members.c.dataset_id)
-        .cte("catalog_run_counts")
+        .cte("catalog_live_run_counts")
     )
 
 

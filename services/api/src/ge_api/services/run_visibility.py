@@ -338,20 +338,28 @@ def account_run_keys() -> list[str]:
     return [*(f"audience:{name}" for name in reach), OPEN_BENCHMARK_KEY]
 
 
+def fallback_run_keys(principal: Principal | None) -> list[str]:
+    """A visitor's keys or the defaults for a reader without a stored account."""
+    keys = audience_keys(principal)
+    if principal is not None:
+        keys.append(f"user:{principal.user_id}")
+        if not principal.is_admin:
+            keys.append(OPEN_BENCHMARK_KEY)
+    return keys
+
+
 async def viewer_run_keys(
     session: AsyncSession, principal: Principal | None
 ) -> list[str]:
     """The keys *principal* holds: a visitor's audience, or the account's stored keys
     (`users.permissions`), whose `OPEN_BENCHMARK_KEY` opens each published benchmark."""
     if principal is None:
-        return audience_keys(principal)
+        return fallback_run_keys(principal)
     stored = sa.select(User.permissions).where(User.user_id == principal.user_id)
     held = (await session.execute(stored)).scalar_one_or_none()
     if held is not None:
         return list(held)
-    # A reader with no account (`public_benchmarks.STRANGER`) can be named by no grant.
-    keys = [*audience_keys(principal), f"user:{principal.user_id}"]
-    return keys if principal.is_admin else [*keys, OPEN_BENCHMARK_KEY]
+    return fallback_run_keys(principal)
 
 
 def keyed_runs_visible(
