@@ -36,17 +36,17 @@ function stubReplica() {
 
 /** The map `fetchPersonNames` returns for the given names. */
 function named(...entries: [string, string][]) {
-  return new Map(entries.map(([id, name]) => [id, { name, role: "contributor" as const }]));
+  return new Map(entries.map(/** One account's id and its person. */ ([id, name]) => [id, { name, role: "contributor" as const }]));
 }
 
 /** Names already shown stay while a larger id set loads, and the hook is not settled until it arrives. */
 it("keeps the names it has while a new set of ids loads", async () => {
-  let release: (names: ReturnType<typeof named>) => void = () => undefined;
+  let release: (names: ReturnType<typeof named>) => void = /** Does nothing until the second read replaces it. */ () => undefined;
   const spy = vi
     .spyOn(client, "fetchPersonNames")
     .mockResolvedValueOnce(named(["a", "Alice"]))
-    .mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
-  const { result, rerender } = renderHook(({ ids }) => usePersonNames(ids), {
+    .mockImplementationOnce(/** Hold the second read. */ () => new Promise(/** Keep the resolver for the test to call. */ (resolve) => { release = resolve; }));
+  const { result, rerender } = renderHook(/** The names hook, given each render's ids. */ ({ ids }) => usePersonNames(ids), {
     wrapper,
     initialProps: { ids: ["a"] },
   });

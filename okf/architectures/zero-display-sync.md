@@ -409,7 +409,7 @@ Settings → People (`/admin/people`) and names the API writes into its own answ
 credit, a docs author, a review refusal) are not this read. Tests: `person-names-hooks.test.tsx`,
 `run-groups-names-zero.test.tsx`, in `services/zero/tests`, `handler.test.ts` and
 `publication.test.ts`, and in `services/api/tests`, `test_zero_publication.py`, which checks
-with no database that the committed list grants the Zero login `display_name` and `role`.
+with no database that the published tables grant the Zero login `display_name` and `role`.
 
 ## What the Runs page still reads over REST
 
