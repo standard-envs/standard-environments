@@ -15,12 +15,6 @@ sources:
   - "packages/ge-criteria/pyproject.toml"
   - "uv.lock"
   - "packages/ge-core/tests/test_harbor_pin_criteria.py"
-verified:
-  by: "gemini/sta-142-harbor-pin"
-  at: "2026-12-01T08:10:00Z"
-  details: "Split dated pin-move sections (2026-10-29 through 2026-12-01) out of harbor-fork-chain.md and documented the c21d007a move (harbor-patches#113, STA-142)."
-  method: "Moved lines 203-1017 of harbor-fork-chain.md verbatim into this archive and verified the 2026-12-01 section against pyproject.toml, uv.lock, and test_harbor_pin_criteria.py."
-  status: pass
 stale_after: "2027-03-30"
 related:
   - "okf/architectures/harbor-fork-chain.md"

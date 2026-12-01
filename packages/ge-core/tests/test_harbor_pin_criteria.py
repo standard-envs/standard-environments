@@ -14,6 +14,7 @@ def _write_minimal_png(path: Path) -> None:
     """Write a valid 1x1 RGB PNG using stdlib only."""
 
     def chunk(tag: bytes, data: bytes) -> bytes:
+        """Frame one PNG chunk with its length and CRC."""
         crc = zlib.crc32(tag + data) & 0xFFFFFFFF
         return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
 
@@ -45,6 +46,8 @@ def test_pinned_rewardkit_builtins_refuse_symlinks_and_escapes(tmp_path: Path) -
     (workspace / "link.txt").symlink_to(reference / "secret.txt")
     (workspace / "inside_link.txt").symlink_to(workspace / "ok.txt")
     (workspace / "dangling.txt").symlink_to(workspace / "missing.txt")
+    (workspace / "loop_a").symlink_to(workspace / "loop_b")
+    (workspace / "loop_b").symlink_to(workspace / "loop_a")
     (workspace / "adir").mkdir()
 
     (workspace / "ok.csv").write_text("a,b\n1,2\n")
@@ -65,6 +68,7 @@ def test_pinned_rewardkit_builtins_refuse_symlinks_and_escapes(tmp_path: Path) -
     assert criteria.file_exists("link.txt")(workspace) is False
     assert criteria.file_exists("inside_link.txt")(workspace) is False
     assert criteria.file_exists("tests/reference/secret.txt")(workspace) is False
+    assert criteria.file_exists("loop_a/out.txt")(workspace) is False
     assert criteria.file_exists("adir")(workspace) is False
     assert criteria.file_not_exists("missing.txt")(workspace) is True
     assert criteria.file_not_exists("dangling.txt")(workspace) is False

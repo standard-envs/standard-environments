@@ -49,3 +49,17 @@
   status: pass
   method: "Moved dated pin-move sections (lines 203-1017) out of harbor-fork-chain.md and verified the 2026-12-01 entry against pyproject.toml, uv.lock, and test_harbor_pin_criteria.py."
   details: "Created harbor-fork-pin-history.md so harbor-fork-chain.md stays under 1,000 lines (STA-142)."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "gemini/sta-142-harbor-pin"
+  at: "2026-12-01T08:58:44.728909Z"
+  kind: reread
+  status: pass
+  method: "Read HARBOR_READERS paragraphs/tables in pre-push-reviews.md and harbor-update.md against scripts/run_touched_tests.py, cli/tests/test_prepush_scope.py, and packages/ge-core/tests/test_harbor_pin_criteria.py (passed). Other sections were not re-read."
+  details: "Added test_harbor_pin_criteria.py to HARBOR_READERS (14 readers) per Greptile review (STA-142)."
+- note: "okf/runbooks/harbor-update.md"
+  by: "gemini/sta-142-harbor-pin"
+  at: "2026-12-01T08:58:44.728909Z"
+  kind: reread
+  status: pass
+  method: "Read HARBOR_READERS paragraphs/tables in pre-push-reviews.md and harbor-update.md against scripts/run_touched_tests.py, cli/tests/test_prepush_scope.py, and packages/ge-core/tests/test_harbor_pin_criteria.py (passed). Other sections were not re-read."
+  details: "Added test_harbor_pin_criteria.py to HARBOR_READERS (14 readers) per Greptile review (STA-142)."
