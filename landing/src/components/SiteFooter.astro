@@ -16,5 +16,6 @@ const links = LINKS.filter(({ blog }) => !blog || hasBlog);
 ---
 <footer class="footer">
   <span>© 2026 {SITE_NAME}</span>
+  {/* `.footer a` styles these too; the class stays because security-policy.test.mjs requires it on every footer link. */}
   <nav aria-label="Footer">{links.map(({ label, href }) => <a class="button" href={href}>{label}</a>)}</nav>
 </footer>

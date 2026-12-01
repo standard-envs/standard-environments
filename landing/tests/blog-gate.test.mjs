@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseHTML } from "linkedom";
 import { buildSite, readBuilt } from "./build-fixture.mjs";
 
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
@@ -122,6 +123,15 @@ describe("a blog with only a draft", () => {
     assert.doesNotMatch(readBuilt(site.out, "index.html"), /href="\/blog\/"/);
     assert.doesNotMatch(readBuilt(site.out, "sitemap-0.xml"), /\/blog\//);
     assert.ok(readBuilt(site.out, "blog/drafts/draft-post/index.html"));
+  });
+
+  /** Checks the footer on its draft pages leaves out the Blog link, since no public blog was built. */
+  test("the footer on its draft pages has no Blog link", () => {
+    for (const page of ["blog/drafts/draft-post/index.html", "blog/drafts/index.html"]) {
+      const footer = parseHTML(readBuilt(site.out, page)).document.querySelector("footer");
+      assert.ok(footer, `${page} has no footer`);
+      assert.equal(footer.querySelector('a[href="/blog/"]'), null, `${page} footer links /blog/, which was not built`);
+    }
   });
 
   test("its draft pages link to no feed, since none is built", () => {

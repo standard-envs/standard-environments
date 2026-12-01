@@ -2,6 +2,7 @@
 import { SITE_NAME, SITE_ORIGIN } from "../lib/brand";
 /** Served by the Worker for any path with no asset (wrangler `not_found_handling`). */
 import Header from "../components/Header.astro";
+import SiteFooter from "../components/SiteFooter.astro";
 import Base from "../layouts/Base.astro";
 ---
 <Base title={`Page not found · ${SITE_NAME}`} description={`This page does not exist on ${new URL(SITE_ORIGIN).host}.`} canonical={false}>
@@ -10,4 +11,5 @@ import Base from "../layouts/Base.astro";
     <h1>Page not found</h1>
     <p>That address has nothing here. <a href="/">Go to the home page</a>.</p>
   </main>
+  <SiteFooter />
 </Base>
