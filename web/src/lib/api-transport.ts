@@ -196,22 +196,27 @@ function withLiveDeadline(body: ReadableStream<Uint8Array>, clear: () => void, e
     /** Relay the next chunk and clear the deadline at EOF or failure. */
     async pull(controller) {
       try {
-        const result = await reader.read();
-        if (result.done) {
-          pending += decoder.decode();
-          if (pending) controller.enqueue(encoder.encode(pending));
-          clear(); controller.close();
-          return;
-        }
-        pending += decoder.decode(result.value, { stream: true });
-        let end: number;
-        while ((end = liveFrameEnd(pending)) >= 0) {
-          controller.enqueue(encoder.encode(pending.slice(0, end)));
-          pending = pending.slice(end);
-          if (announce) {
-            controller.enqueue(encoder.encode(`event: expiring\ndata: ${expiry}\n\n`));
-            announce = false;
+        for (;;) {
+          const result = await reader.read();
+          if (result.done) {
+            pending += decoder.decode();
+            if (pending) controller.enqueue(encoder.encode(pending));
+            clear(); controller.close();
+            return;
           }
+          pending += decoder.decode(result.value, { stream: true });
+          let end: number;
+          let sent = false;
+          while ((end = liveFrameEnd(pending)) >= 0) {
+            controller.enqueue(encoder.encode(pending.slice(0, end)));
+            pending = pending.slice(end);
+            sent = true;
+            if (announce) {
+              controller.enqueue(encoder.encode(`event: expiring\ndata: ${expiry}\n\n`));
+              announce = false;
+            }
+          }
+          if (sent) return;
         }
       } catch (error) { clear(); controller.error(error); }
     },

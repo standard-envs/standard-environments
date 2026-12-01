@@ -78,7 +78,7 @@ describe("LiveEvents", () => {
     expect(invalidate).toHaveBeenCalledTimes(6);
   });
 
-  it("hands over an expiring stream without rereading verdicts or cards", async () => {
+  it("rereads verdicts and cards once when an expiring stream hands over", async () => {
     const live = new LiveEvents(client, "/live");
     const verdict = vi.fn();
     const card = vi.fn();
@@ -95,12 +95,29 @@ describe("LiveEvents", () => {
     expect(original.closed).toBe(false);
     replacement.emit("ready");
     expect(original.closed).toBe(true);
-    expect(verdict).not.toHaveBeenCalled();
-    expect(card).not.toHaveBeenCalled();
+    expect(verdict).toHaveBeenCalledOnce();
+    expect(card).toHaveBeenCalledOnce();
     live.close();
   });
 
-  it("reads at most once extra when a change crosses the ready switch", async () => {
+  it("recovers a change still queued on the old stream when the replacement is ready", async () => {
+    const live = new LiveEvents(client, "/live");
+    const read = vi.fn();
+    live.add(["job:a"], read);
+    await tick();
+    const original = FakeSource.instances[0];
+    original.emit("ready");
+    read.mockClear();
+    original.emit("expiring", "1000");
+    const replacement = FakeSource.instances[1];
+    const deliverOldChange = () => { if (!original.closed) original.changed(["job:a"]); };
+    replacement.emit("ready");
+    deliverOldChange();
+    expect(read).toHaveBeenCalledOnce();
+    live.close();
+  });
+
+  it("recovers at handover when a change crosses the ready switch", async () => {
     const live = new LiveEvents(client, "/live");
     live.add(["job:a"], ["job", "a"]);
     await tick();
@@ -113,9 +130,10 @@ describe("LiveEvents", () => {
     original.changed(["job:a"]);
     await settled();
     replacement.emit("ready");
+    await settled();
     replacement.changed(["job:a"]);
     await settled();
-    expect(invalidate).toHaveBeenCalledTimes(2);
+    expect(invalidate).toHaveBeenCalledTimes(3);
     live.close();
   });
 
@@ -136,9 +154,10 @@ describe("LiveEvents", () => {
     await settled();
     replacement.emit("ready");
     original.changed(["job:a"]);
-    expect(invalidate).toHaveBeenCalledTimes(1);
-    replacement.changed(["job:a"]);
     expect(invalidate).toHaveBeenCalledTimes(2);
+    await settled();
+    replacement.changed(["job:a"]);
+    expect(invalidate).toHaveBeenCalledTimes(3);
     live.close();
   });
 
@@ -193,7 +212,7 @@ describe("LiveEvents", () => {
     const replacement = FakeSource.instances.at(-1)!;
     expect(replacement.url).toContain("job%3Ab");
     replacement.emit("ready");
-    expect(invalidate).toHaveBeenCalledTimes(1);
+    expect(invalidate).toHaveBeenCalledTimes(2);
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["job", "b"] }, reread);
     live.close();
   });

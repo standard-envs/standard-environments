@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: Searched for stream, expiry, reconnect, subjects and notifications; read the live-subject section only, not the rest of the note."
   details: "The shared live-event note changes token handover; documentation subject rules do not change."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-133-stream-handover"
+  at: "2026-12-01T04:35:30.268850Z"
+  kind: reread
+  status: pass
+  method: "Read browser stream handover and expiry passages against api-transport.ts, live-events.tsx, live.py and the focused tests; other sections were not re-read."
+  details: "Document one recovery read at handover until the server drain in STA-138."

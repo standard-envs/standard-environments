@@ -189,6 +189,7 @@ export class LiveEvents {
     });
     stream.addEventListener("ready", (event: MessageEvent<string>) => {
       if (stream !== this.stream) return;
+      const handover = Boolean(this.handoverOwner);
       this.handoverOwner = undefined;
       this.handoverSet = undefined;
       this.retire();
@@ -201,7 +202,7 @@ export class LiveEvents {
       // until then the old stream stays open and its frames feed `add`'s `missed` replay on a
       // remount. Test: "re-reads a subject that left the stream and came back".
       this.readySet = new Set(heard);
-      if (this.dropped) {
+      if (this.dropped || handover) {
         this.recoveryRevision = ++this.revision;
         this.onChange();
       } else if (fresh.size > 0) this.onChange(fresh);
