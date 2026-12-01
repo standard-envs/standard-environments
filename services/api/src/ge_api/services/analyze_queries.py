@@ -319,16 +319,6 @@ SELECT key, count(*) AS n, min(mean) AS lo,
 """
 )
 
-#: Spread of repeated attempts per configuration and metric.
-REPEATS = (
-    BASE
-    + """
-SELECT config, key, avg(sd) AS mean_task_sd, count(*) AS repeated_tasks,
-       max(n) AS max_attempts
-  FROM cells WHERE n > 1 GROUP BY config, key ORDER BY key, config
-"""
-)
-
 #: Each task's grader reward dimensions before the measure rule, which name its grader
 #: when pairing graders even where the board keeps none of them.
 DIMENSIONS = (
@@ -350,13 +340,6 @@ SELECT o.task_org || '/' || o.task_name AS task, o.task_org, o.task_name,
          WHERE trial_id = ANY(CAST(:trials AS uuid[]))) o
   JOIN tasks t ON t.task_id = o.task_id
  GROUP BY 1, 2, 3 ORDER BY 1
-"""
-
-#: The trials a judge graded: one judge criterion scored, as the board's `judge:` keys.
-JUDGED = """
-SELECT DISTINCT trial_id::text FROM trial_criterion_results
- WHERE trial_id = ANY(CAST(:trials AS uuid[]))
-   AND kind = ANY(CAST(:judge_kinds AS text[])) AND status = 'scored'
 """
 
 #: Configuration × harness × tool name, and × MCP server: calls over the scored trials
@@ -426,5 +409,4 @@ DESCRIPTIVE = (
     ("task_field", TASK_FIELD),
     ("frontier", FRONTIER),
     ("metric_field", METRIC_FIELD),
-    ("repeats", REPEATS),
 )

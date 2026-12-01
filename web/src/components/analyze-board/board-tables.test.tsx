@@ -3,8 +3,8 @@ import { afterEach, expect, it } from "vitest";
 import { alone, MetricChips } from "./analyze-board";
 import { buildModel, fmt, signed } from "./board-model";
 import { timeTick, type View } from "./board-charts";
-import { DuplicatePairs, JudgesCompared, TaskTable, ToolTable, WeakTasks } from "./board-tables";
-import { CARDS, type Card } from "./board-cards";
+import { JudgesCompared, TaskTable, ToolTable, WeakTasks } from "./board-tables";
+import type { Card } from "./board-cards";
 import stored from "./fixtures/stored-board.json";
 import type { Board } from "@/data/analyze-board";
 
@@ -101,18 +101,6 @@ it("counts the tasks that discriminate, and the saturated ones among those with 
   expect(screen.getByText(/^2 of 3 tasks discriminate, 1 of them below 0\.2; 1 has none, saturated\./)).toBeTruthy();
 });
 
-it("lists task pairs at the duplicate line, strongest first", () => {
-  const v = view();
-  const [a, b, c] = v.m.tasks;
-  const w = view({ stats: { ...v.m.d.stats, task_corr: [{ a, b, r: 0.91 }, { a, b: c, r: 0.97 }, { a: b, b: c, r: 0.2 }],
-    task_corr_marks: { threshold: 0.9, groups: 5, pairs: 3, chance: 0.4, marks: [[a, c]] } } });
-  render(<DuplicatePairs v={w} />);
-  const rows = screen.getAllByRole("row").slice(1);
-  expect(rows).toHaveLength(2);
-  expect(within(rows[0]).getAllByRole("cell")[1].textContent).toBe("0.97");
-  expect(within(rows[0]).getAllByRole("cell")[2].textContent).toBe("yes");
-});
-
 it("names each tool a run group called, busiest first, and its MCP servers apart", () => {
   const v = view();
   const [a, b] = v.m.order;
@@ -175,21 +163,3 @@ it("prints a rare-event rate as a percent", () => {
   expect(fmt("percent", 0)).toBe("0%");
 });
 
-it("says when the worst fifth of tasks scores about 0 for every run group", () => {
-  const v = view();
-  const card = CARDS.find((c) => c.id === "r-measures")!;
-  const config = (x: number) => Object.fromEntries(Object.entries(v.m.d.stats.config).map(([id, r]) => [id, { ...r, cvar20: x }]));
-  expect(card.sub!(view({ stats: { ...v.m.d.stats, config: config(0.004) } }), "cvar20", "0.5")).toMatch(/scores about 0 for every run group/);
-  expect(card.sub!(view({ stats: { ...v.m.d.stats, config: config(0.3) } }), "cvar20", "0.5")).not.toMatch(/scores about 0/);
-});
-
-it("offers each grader's own measures apart, with how many tasks record them", () => {
-  const v = view();
-  const [a] = v.m.order;
-  const [t0] = v.m.tasks;
-  const cell = { ...v.m.d.cells.find((c) => c.key === "reward")!, config: a, task: t0, key: "reward:recall" };
-  const w = view({ cells: [...v.m.d.cells, cell] });
-  render(<MetricChips v={w} list={["reward", "reward:recall"]} metric="reward" choose={() => {}} />);
-  expect(screen.getByRole("group", { name: "Grader measures" }).textContent).toContain(`1/${w.m.tasks.length}`);
-  expect(screen.getByRole("group", { name: "Metric" }).textContent).not.toContain("recall");
-});

@@ -542,8 +542,8 @@ def usage_totals(
     ids: Sequence[str],
     retried: Sequence[dict[str, Any]] = (),
 ) -> dict[str, Any]:
-    """Each run group's one-round usage (its counted runs' task means, summed, with the
-    `RETRIED` spend per run beside it) and each pair's sums over the tasks both have."""
+    """Each run group's one-round usage: its counted runs' task means, summed, with the
+    `RETRIED` spend per run beside it."""
     spent = {
         (r["config"], r["task"], r["key"]): r["spent"] for r in retried if r["key"]
     }
@@ -593,27 +593,7 @@ def usage_totals(
                         "retried_tasks": len(tasks.keys() & had.get(config, set())),
                     }
                 )
-    shared = []
-    # Review findings (PR 1371: blocks the event loop; bound the pairs) do not hold: on
-    # the largest production boards (up to 22,880 cells, 14 run groups) this takes 1.5
-    # to 3 ms (2026-11-01), and pairs grow as `PAIRS` rows do, with no cap without a
-    # measured reason, so it runs inline and uncapped.
-    for i, a in enumerate(ids):
-        for b in ids[i + 1 :]:
-            for key in keys:
-                x, y = means.get((a, key), {}), means.get((b, key), {})
-                if common := sorted(x.keys() & y.keys()):
-                    shared.append(
-                        {
-                            "a": a,
-                            "b": b,
-                            "key": key,
-                            "tasks": len(common),
-                            "a_total": fsum(x[t] for t in common),
-                            "b_total": fsum(y[t] for t in common),
-                        }
-                    )
-    return {"rounds": rounds, "shared": shared}
+    return {"rounds": rounds}
 
 
 def _compared(
@@ -631,7 +611,6 @@ def _compared(
 #: builds agree whatever the database's collation.
 _GROUP_ROWS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "configs": lambda r: (r["key"], r["config"]),
-    "repeats": lambda r: (r["key"], r["config"]),
     "outcomes": lambda r: (
         r["config"],
         r["outcome_class"],
@@ -799,14 +778,10 @@ async def _document(
         document["usage"] = usage_totals(
             document["cells"], ids, [dict(row._mapping) for row in retried]
         )
-    # Review finding (PR 1174, repeat pairs grow as R squared) stands without a cap:
-    # none without a measured reason, and the largest stored cell holds 5 attempts.
     # Up to a second of numpy work per group: off the event loop, so requests move.
-    with pass_lap("descriptive"):
-        judged = set(await session.scalars(sa.text(q.JUDGED), params))
     with pass_lap("statistics"):
         stats = await asyncio.to_thread(
-            group_statistics, values, ids, params["compared"], judged
+            group_statistics, values, ids, params["compared"]
         )
     with pass_lap("sectors"):
         labels = await session.execute(
@@ -2245,9 +2220,6 @@ BOARD_SECTIONS = ("usage", "compared", "tool_names")
 #: The fields the current build writes into every usage round, held to the same rule: a
 #: round without `retried` summed its retried attempts into its total.
 USAGE_ROUND_FIELDS = ("retried", "retried_tasks")
-#: The fields the current build writes into every board's statistics; a board whose
-#: statistics lack one predates the 2026-11-03 tests and is rebuilt once.
-STATS_FIELDS = ("task_corr_marks",)
 #: The fields the current build writes into every frontier row; a board whose rows lack
 #: `complete` predates the 2026-11-06 complete-groups-only rule and is rebuilt once.
 FRONTIER_FIELDS = ("complete",)
@@ -2257,8 +2229,8 @@ SAVED_ORDER = "saved_order"
 
 
 async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Mark each built board (a model setup's too) missing a `BOARD_SECTIONS`, round,
-    stats or frontier field, or a group page's `task_keys` or `SAVED_ORDER`; a count."""
+    """Mark each built board (a model setup's too) missing a `BOARD_SECTIONS`, round or
+    frontier field, or a group page's `task_keys` or `SAVED_ORDER`; a count."""
     # Group, dataset and model setup boards get these sections; a judge board's never.
     # Review finding (PR 1371, batch or cap these rebuilds) does not hold: on production
     # (read-only, 2026-11-01) the pass finds 15 boards of 9 owners, once, and this repo
@@ -2270,9 +2242,6 @@ async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) ->
     )
     absent = " || ".join(f"!(exists(@.{field}))" for field in USAGE_ROUND_FIELDS)
     unfielded = sa.cast(f"$.usage.rounds[*] ? ({absent})", JSONPATH)
-    stale = " || ".join(f"!(exists(@.{field}))" for field in STATS_FIELDS)
-    # Read-only on production (2026-11-03): 17 boards with statistics, 50 to 89 ms.
-    unstated = sa.cast(f"$.stats ? ({stale})", JSONPATH)
     # Read-only on production (2026-11-06): 15 of 20 boards, every one with a frontier,
     # in 48 to 58 ms.
     unranked = " || ".join(f"!(exists(@.{field}))" for field in FRONTIER_FIELDS)
@@ -2282,7 +2251,6 @@ async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) ->
         sa.or_(
             sa.not_(AnalyzeBoardPart.content.has_all(array(BOARD_SECTIONS))),
             sa.func.jsonb_path_exists(AnalyzeBoardPart.content, unfielded),
-            sa.func.jsonb_path_exists(AnalyzeBoardPart.content, unstated),
             sa.func.jsonb_path_exists(AnalyzeBoardPart.content, unflagged),
             # A board built before its configurations, trials and cells were stored.
             # One naming none stores no rows (4 on production, 2026-11-04): skipped.

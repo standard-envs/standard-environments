@@ -326,7 +326,7 @@ export const metricRows = (v: View, key: string, scope: string): Row[] => scopeI
 });
 
 /** What a usage card shows on a board stored before its current usage totals, until its rebuild adds them. */
-export const REBUILDING = "This board was stored before its current usage totals; it is being rebuilt with them.";
+const REBUILDING = "This board was stored before its current usage totals; it is being rebuilt with them.";
 
 /** Each run group's usage for one round, its task means summed, ranked on a log axis with the tasks it summed on hover. */
 export function roundTotals(v: View, key: string, scope: string): Built {
@@ -480,8 +480,6 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
   const later = (id: string) => (o.after && !bad(val(o.after, id)) ? fmt(o.unit, val(o.after, id)) : "");
   /** A share as a whole percent. */
   const pct = (x: number) => `${Math.round(x * 100)}%`;
-  // Medians do not add up to a median total, so a sum of median parts is named for what it is.
-  const sumName = parts.some((p) => !p.get && v.m.reg[p.key]?.config_aggregate === "median") ? "Sum of medians" : "Total";
   // A part a run group did not record is unknown, not zero, and one measured on fewer tasks is another sample; both are named.
   const gaps = new Map<string, string[]>(), short = new Map<string, string[]>();
   for (const id of o.share ? ids : []) {
@@ -510,7 +508,7 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
         const id = v.m.byLabel[ps[0].axisValue!];
         if (!o.share) return tip(v, id, ps.map((p) => [p.seriesName!, fmt(o.unit, p.value as number)]), o.infoKey);
         return tip(v, id, [...ps.map((p): [string, string] => [p.seriesName!, bad(p.value as number) ? "not recorded"
-          : `${fmt(o.unit, val(parts.find((x) => x.label === p.seriesName)!, id))} · ${pct(p.value as number)}`]), [sumName, fmt(o.unit, total(id))], ...(later(id) ? [[`${o.after!.label} (after the run)`, later(id)] as [string, string]] : [])], o.infoKey);
+          : `${fmt(o.unit, val(parts.find((x) => x.label === p.seriesName)!, id))} · ${pct(p.value as number)}`]), ["Total", fmt(o.unit, total(id))], ...(later(id) ? [[`${o.after!.label} (after the run)`, later(id)] as [string, string]] : [])], o.infoKey);
       } }),
     series: parts.map((p, j) => ({
       type: "bar", stack: "s", name: p.label, barWidth: "62%", itemStyle: { color: p.color }, emphasis: { focus: "series" },
@@ -699,32 +697,6 @@ export function rankChart(v: View): Built {
     ] } };
 }
 
-/** Mean reward of every task under every run group. */
-export function taskGrid(v: View, key: string): Built {
-  const ids = v.m.order, unit = unitOf(v, key);
-  /** Task *t*'s mean over the run groups that ran it, which orders the tasks where no field mean is stored. */
-  const across = (t: string) => {
-    const xs = ids.flatMap((id) => { const x = v.m.cell(key, id, t)?.mean; return bad(x) ? [] : [x]; });
-    return xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : -1;
-  };
-  /** Where task *t* sits: the field mean where stored, else its mean across the run groups that ran it. */
-  const place = (t: string) => v.m.taskField(key, t)?.mean ?? across(t);
-  const tasks = [...v.m.tasks].sort((a, b) => place(b) - place(a));
-  const data = ids.flatMap((id, i) => tasks.flatMap((t, j) => { const c = v.m.cell(key, id, t); return c ? [{ value: [i, j, c.mean], cfg: id, name: v.m.label[id], task: t, n: c.n }] : []; }));
-  if (!data.length) return empty(v, "No graded trials in this group");
-  return { h: Math.max(320, Math.min(tasks.length, TASK_WINDOW) * 30 + 160), opt: { ...base(v),
-    // The top margin keeps the first tilted column name off the canvas edge.
-    grid: { left: 18, right: tasks.length > TASK_WINDOW ? 30 : 8, top: 16, bottom: 8, containLabel: true }, dataZoom: taskSlider(v, tasks.length, "y"),
-    // Run group names head the columns: at hundreds of tasks the grid runs thousands of pixels, and names under it are never seen.
-    xAxis: { type: "category", position: "top", data: ids.map((id) => v.m.label[id]), triggerEvent: true, ...groupNames(v),
-      axisLabel: { ...groupNames(v).axisLabel, interval: 0, rotate: 38, formatter: (name: string) => nameMarkup(v, v.m.byLabel[name]), rich: richNames(v) }, axisLine: { show: false }, axisTick: { show: false } },
-    yAxis: { type: "category", data: tasks.map(v.m.taskShort), inverse: true, ...taskNames, axisLabel: { ...taskNames.axisLabel, color: v.T.muted, fontFamily: v.T.mono, fontSize: 11 }, axisLine: { show: false }, axisTick: { show: false } },
-    visualMap: { min: 0, max: 1, dimension: 2, show: false, inRange: { color: ["#f5f8fa", "#d6ebf5", "#9fcfe8", "#5fb0db", "#2d86bb"] } },
-    tooltip: tooltip(v, { formatter: (p: Params) => { const d = item(p); return tip(v, d.cfg!, [["Task", v.m.taskName(d.task!)], ["Mean reward", fmt(unit, d.value[2])], ["Attempts", String(d.n)]], key); } }),
-    series: [{ type: "heatmap", data, itemStyle: { borderColor: v.T.panel, borderWidth: 2, borderRadius: 3 }, emphasis: { itemStyle: { borderColor: v.T.ink, borderWidth: 1.5 } },
-      label: { show: tasks.length <= 24, fontFamily: v.T.mono, fontSize: 10.5, color: DARK_LABEL, formatter: (p: Params) => item(p).value[2].toFixed(2) } }] } };
-}
-
 /** The grey a result drawn but not significant for the board's group count is filled with. */
 const NOT_SIGNIFICANT = "#b9c0c8";
 /** Whether a task's discrimination is significant for this many run groups; a board stored before the test has none. */
@@ -772,61 +744,6 @@ export function taskDifficulty(v: View): Built {
       data: rows.map((r) => ({ value: [r.field_mean, r.discrimination], task: r.task, label: { show: named.has(r.discrimination!) },
         itemStyle: { color: !significant(r) ? NOT_SIGNIFICANT : r.saturated ? "#d6a53a" : v.T.dot, borderColor: v.T.panel, borderWidth: 1.2 } })),
       label: { show: false, position: "right", color: v.T.ink, fontFamily: v.T.mono, fontSize: 10.5, formatter: (p: Params) => v.m.taskShort(item(p).task!) } }] } };
-}
-
-/** Correlation of task scores across the compared run groups. */
-export function taskCorr(v: View): Built {
-  const s = v.m.d.stats, every = [...new Set(s.task_corr.map((r) => r.a))];
-  if (!every.length) return empty(v, `Needs three or more ${setName(v.m, "run groups")} sharing two or more tasks`);
-  if (s.task_corr.every((r) => bad(r.r))) return empty(v, `Every ${setName(v.m, "compared run group", true)} scored each task the same, so no correlation is defined`);
-  // A pair at the duplicate line is marked dark when significant for the group count and grey when chance alone could give it.
-  const marks = s.task_corr_marks, threshold = marks?.threshold ?? 0.9;
-  const marked = new Set((marks?.marks ?? []).flatMap(([a, b]) => [`${a}|${b}`, `${b}|${a}`]));
-  const high = s.task_corr.filter((r) => !bad(r.r) && r.a !== r.b && r.r! >= threshold);
-  // Only the tasks in a pair at the line are drawn: RandomBench's 253 x 253 matrix could not be read (2026-11-03).
-  const paired = new Set(high.flatMap((r) => [r.a, r.b]));
-  const tasks = paired.size ? every.filter((t) => paired.has(t)) : every;
-  const ix: Record<string, number> = Object.fromEntries(tasks.map((t, i) => [t, i]));
-  const paged = tasks.length > TASK_WINDOW;
-  const note = marks ? `${high.length / 2} task pairs correlate at ${threshold} or more; ${marks.marks.length} are significant for ${marks.groups} run groups (grey dots are not). Chance alone would give about ${Math.round(marks.chance ?? 0)} among ${marks.pairs}.` : undefined;
-  return { h: Math.max(320, Math.min(tasks.length, TASK_WINDOW) * 26 + 100), note, opt: { ...base(v),
-    grid: { left: 18, right: paged ? 30 : 8, top: 8, bottom: paged ? 84 : 60, containLabel: true },
-    dataZoom: paged ? [...taskSlider(v, tasks.length, "x")!, ...taskSlider(v, tasks.length, "y")!] : undefined,
-    xAxis: { type: "category", data: tasks.map(v.m.taskShort), ...taskNames, axisLabel: { ...taskNames.axisLabel, color: v.T.muted, fontFamily: v.T.mono, fontSize: 10.5, rotate: 40, interval: 0 }, axisLine: { show: false }, axisTick: { show: false } },
-    yAxis: { type: "category", inverse: true, data: tasks.map(v.m.taskShort), ...taskNames, axisLabel: { ...taskNames.axisLabel, color: v.T.muted, fontFamily: v.T.mono, fontSize: 10.5 }, axisLine: { show: false }, axisTick: { show: false } },
-    visualMap: { min: -1, max: 1, dimension: 2, show: false, inRange: { color: ["#ef9a5f", "#fbe3d2", "#ffffff", "#cfe8f4", "#2d86bb"] } },
-    tooltip: tooltip(v, { formatter: (p: Params) => { const [x, y, r] = item(p).value;
-      return `<span style="font-family:${v.T.mono}">${esc(v.m.taskName(tasks[y]))} · ${esc(v.m.taskName(tasks[x]))}</span><br>r = ${r.toFixed(2)} over ${s.omnibus?.configs ?? v.m.compared.length} ${esc(setName(v.m, "run groups"))}${x !== y && r >= threshold ? (marked.has(`${tasks[y]}|${tasks[x]}`) || !marks ? " · may duplicate" : " · not significant for this many run groups") : ""}` + tipNote(v, "task_corr"); } }),
-    series: [{ type: "heatmap", data: s.task_corr.filter((r) => !bad(r.r) && r.a in ix && r.b in ix).map((r) => ({ value: [ix[r.b], ix[r.a], r.r] })), itemStyle: { borderColor: v.T.panel, borderWidth: 1.5, borderRadius: 2 },
-      label: { show: tasks.length <= 14, fontFamily: v.T.mono, fontSize: 9.5, color: DARK_LABEL, formatter: (p: Params) => { const [x, y, r] = item(p).value; return x === y ? "" : r.toFixed(1); } } },
-    { type: "scatter", name: "may duplicate", symbolSize: 6, z: 3, data: high.map((r) => ({ value: [ix[r.b], ix[r.a], r.r],
-      itemStyle: { color: marked.has(`${r.a}|${r.b}`) || !marks ? v.T.ink : NOT_SIGNIFICANT, borderColor: v.T.panel, borderWidth: 1 } })) }] } };
-}
-
-/** One run group's reruns per task, or the mean rerun spread of every run group. */
-export function rerun(v: View, key: string): Built {
-  if (one(v)) {
-    const id = v.lineup[0], col = v.colorOf(id)!;
-    const cells = v.m.cells(key, id).filter((c) => c.n > 1).sort((a, b) => a.mean - b.mean);
-    if (!cells.length) return empty(v, `${v.m.label[id]} ran each task once, so there is no rerun to compare`, 200);
-    return { h: 300, opt: { ...base(v),
-      grid: { left: 18, right: 16, top: 16, bottom: 8, containLabel: true },
-      xAxis: { type: "category", data: cells.map((c) => v.m.taskShort(c.task)), axisLabel: { color: v.T.muted, fontFamily: v.T.mono, fontSize: 11, rotate: cells.length > 8 ? 30 : 0, hideOverlap: true }, axisLine: { lineStyle: { color: v.T.rule } }, axisTick: { show: false } },
-      yAxis: valueAxis(v, "fraction", { min: 0, max: 1 }),
-      tooltip: tooltip(v, { formatter: (p: Params) => { const c = cells[p.dataIndex];
-        return tip(v, id, [["Task", v.m.taskName(c.task)], ["Mean", fmt("fraction", c.mean)], ["Lowest run", fmt("fraction", c.lo)], ["Highest run", fmt("fraction", c.hi)], ["Runs", String(c.n)]], "run_sd"); } }),
-      series: [
-        { type: "custom", silent: true, encode: { x: 0, y: [1, 2] }, data: cells.map((c, i) => [i, c.lo, c.hi]),
-          renderItem: (_p: CustomSeriesRenderItemParams, api: CustomSeriesRenderItemAPI) => {
-            const a = api.coord([api.value(0), api.value(1)]), b = api.coord([api.value(0), api.value(2)]), w = Math.min(16, (api.size!([1, 0]) as number[])[0] * 0.3);
-            return { type: "rect", shape: { x: a[0] - w / 2, y: b[1], width: w, height: Math.max(2, a[1] - b[1]), r: 4 }, style: { fill: alpha(col, 0.3), stroke: col, lineWidth: 1 } };
-          } },
-        { type: "scatter", symbolSize: 9, z: 3, data: cells.map((c, i) => ({ value: [i, c.mean], cfg: id, name: v.m.label[id], itemStyle: { color: col, borderColor: v.T.panel, borderWidth: 1.2 } })) },
-      ] } };
-  }
-  return ranked(v, v.m.ids.flatMap((id) => { const r = v.m.repeat(key, id);
-    return r ? [{ config: id, value: r.mean_task_sd, extra: [["Tasks rerun", String(r.repeated_tasks)], ["Most runs of one task", String(r.max_attempts)]] as [string, string][] }] : []; }),
-  "run_sd", { unit: "fraction", dir: "lower" });
 }
 
 /** Counted trials by outcome class per run group. */
@@ -900,26 +817,4 @@ export function judgeCases(v: View, judge: BoardJudge, name: string): Built {
     tooltip: tooltip(v, { formatter: (p: Params) => { const [x, y] = p.data as number[]; return `${esc(pair.a)} ${fmt("fraction", x)} · ${esc(pair.b)} ${fmt("fraction", y)}` + tipNote(v, "judge_cases"); } }),
     series: [{ type: "scatter", symbolSize: 7, itemStyle: { color: alpha("#3fa7d6", 0.6) }, data: points },
       { type: "line", silent: true, symbol: "none", lineStyle: { color: v.T.muted, type: [4, 4], width: 1 }, data: [[0, 0], [1, 1]] }] } };
-}
-/** Reward against each trial's output tokens in this group, with their rank correlation. */
-export function lengthBias(v: View): Built {
-  const lb = v.m.d.stats.length_bias;
-  if (!lb) return empty(v, "Needs output tokens and a reward on five or more trials");
-  // Output tokens span orders of magnitude, and a log axis keeps the order Spearman ranks; a trial with no output tokens has no place on it.
-  // Review finding (the statistic counts trials the plot drops) does not hold: ranks need no log axis, so the statistic keeps
-  // every trial and the note names those not drawn; no stored board has a 0-token point (10 boards, 2026-11-02).
-  const points = lb.points.filter(([x]) => !bad(x) && x > 0), zero = lb.points.length - points.length;
-  // One series per run group, coloured as the lineup colours it; a board stored before points named their group draws one.
-  const byGroup = new Map<string, number[][]>();
-  // Review finding (#1458, the copy per point is quadratic) does not hold at real sizes: the largest stored
-  // length-bias chart has 436 points (10 boards, 2026-11-04 production copy).
-  for (const [x, y, c] of points) byGroup.set(c ?? "", [...(byGroup.get(c ?? "") ?? []), [x!, y!]]);
-  return { h: 340, note: zero ? `Not on the log axis: ${zero} trial${zero === 1 ? "" : "s"} with no output tokens.` : undefined, opt: { ...base(v),
-    grid: { left: 20, right: 30, top: 34, bottom: 40, containLabel: true },
-    xAxis: valueAxis(v, "tokens", { log: true, name: "Output tokens (log)", nameGap: 26 }),
-    yAxis: valueAxis(v, "fraction", { scale: true, name: lb.tasks === undefined ? `Reward · Spearman, pooled over tasks ${fmt("fraction", lb.spearman)} (${pIs(lb.p)}, ${lb.n} trials)` : `Reward · rank correlation within each task ${fmt("fraction", lb.rho)} (${pIs(lb.p)}, ${lb.n} trials in ${lb.tasks} tasks)`, nameEnd: true }),
-    legend: byGroup.size > 1 ? { type: "scroll", top: 0, right: 0, itemWidth: 10, itemHeight: 10, textStyle: { color: v.T.ink, fontSize: 11 } } : undefined,
-    tooltip: tooltip(v, { formatter: (p: Params) => { const [x, y] = p.data as number[]; return `${p.seriesName ? `<b>${esc(p.seriesName)}</b><br>` : ""}Output tokens ${fmt("tokens", x)} · reward ${fmt("fraction", y)}` + tipNote(v, "length_bias"); } }),
-    series: [...byGroup].map(([c, data]) => ({ type: "scatter", name: c ? v.m.label[c] ?? c : "", symbolSize: 6,
-      itemStyle: { color: alpha((c && v.colorOf(c)) || "#3fa7d6", 0.6) }, data })) } };
 }
