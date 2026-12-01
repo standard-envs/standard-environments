@@ -86,7 +86,8 @@ async def test_source_trigger_requeues_all_scopes_after_mid_publish_change(
     )
     assert request is not None and request.generation == 2
     assert request.attempts == 0 and request.lease_id is None
-    # Non-purge source updates keep already-committed ready rows intact until refreshed.
+    # Non-purge source updates keep committed rows intact and mark them pending
+    # so Zero stops serving stale revisions while replacement runs.
     prior_rows = list(
         await session.scalars(
             sa.select(TrialDisplayProjection).where(
@@ -94,7 +95,7 @@ async def test_source_trigger_requeues_all_scopes_after_mid_publish_change(
             )
         )
     )
-    assert prior_rows and all(row.state == "ready" for row in prior_rows)
+    assert prior_rows and all(row.state == "pending" for row in prior_rows)
     assert await display_preparation.prepare_one_display(factory, object(), object())
     rows = list(
         await session.scalars(

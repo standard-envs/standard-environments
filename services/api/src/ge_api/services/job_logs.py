@@ -124,20 +124,28 @@ async def credential_scrubber(
         bound_id for role in CredentialRole if (bound_id := job.credential_for(role))
     }
     materials = list(captured or [])
-    if job.gateway_route is not None and job.gateway_route.job_id == job.job_id:
-        materials.extend(await _vault_material(store, job.gateway_route.secret_ref))
-    if not job.submitted_by:
-        return scrubber_for_materials(materials)
+    if job.gateway_route is not None:
+        if job.gateway_route.job_id == job.job_id:
+            materials.extend(await _vault_material(store, job.gateway_route.secret_ref))
+        else:
+            logger.warning(
+                "gateway route job mismatch for %s: %s",
+                job.job_id,
+                job.gateway_route.job_id,
+            )
     for credential_id in ids:
         credential = await session.get(UserCredential, credential_id)
-        if credential is None or credential.user_id != job.submitted_by:
+        if credential is None or (
+            job.submitted_by is not None and credential.user_id != job.submitted_by
+        ):
             continue
         materials.extend(await _vault_material(store, credential.secret_ref))
-    materials.extend(
-        await live_secrets(
-            session, store, user_id=job.submitted_by, include_revoked=True
+    if job.submitted_by:
+        materials.extend(
+            await live_secrets(
+                session, store, user_id=job.submitted_by, include_revoked=True
+            )
         )
-    )
     return scrubber_for_materials(materials)
 
 
@@ -173,6 +181,12 @@ async def build_run_scrubber_with_fingerprint(
         )
         if source_job is not None:
             jobs.append(source_job)
+        else:
+            logger.warning(
+                "source agent job %s missing for regrade %s",
+                job.source_agent_job_id,
+                job_id,
+            )
     built: list[Scrubber] = []
     fingerprints: list[str] = []
     for row in jobs:

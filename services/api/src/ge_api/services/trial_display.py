@@ -384,20 +384,18 @@ async def save_trial_display(
         lane_output_storage=lane_output_storage,
     )
     if resolved is None:
-        existing_ready = list(
-            await session.scalars(
-                sa.select(TrialDisplayProjection).where(
-                    TrialDisplayProjection.trial_id == trial_id,
-                    TrialDisplayProjection.state == "ready",
-                    TrialDisplayProjection.projector_version == PROJECTOR_VERSION,
-                    TrialDisplayProjection.scrub_version == SCRUB_VERSION,
-                )
+        existing_current = await session.scalar(
+            sa.select(TrialDisplayProjection.trial_id)
+            .where(
+                TrialDisplayProjection.trial_id == trial_id,
+                TrialDisplayProjection.source_revision == source,
+                TrialDisplayProjection.state == "ready",
+                TrialDisplayProjection.projector_version == PROJECTOR_VERSION,
+                TrialDisplayProjection.scrub_version == SCRUB_VERSION,
             )
+            .limit(1)
         )
-        if existing_ready:
-            for existing in existing_ready:
-                existing.source_revision = source
-            await session.commit()
+        if existing_current is not None:
             return
         raise OSError("retained_artifacts_unavailable")
     try:
@@ -454,12 +452,11 @@ async def save_trial_display(
                 content is None
                 and reason is None
                 and current_row is not None
-                and current_row.state == "ready"
+                and current_row.metadata_document is not None
                 and current_row.projector_version == PROJECTOR_VERSION
                 and current_row.scrub_version == SCRUB_VERSION
             ):
-                current_row.source_revision = source
-                await session.commit()
+                # Preserve saved metadata/chunks without falsifying source_revision.
                 continue
             metadata, chunks, total = content if content is not None else (None, [], 0)
             stored_bytes = await session.scalar(

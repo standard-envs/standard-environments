@@ -8113,6 +8113,50 @@ async def test_an_uncertified_capture_still_scrubs_the_live_preview(
     assert "[redacted" in terminal_scrub("key sk-ant-api03-" + "Zq7Wm2p" * 8)
 
 
+async def test_live_preview_scrubber_masks_bound_key_when_submitter_is_null(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A run whose submitter became NULL still masks its live bound vault keys."""
+    from ge_api.db.tables import JobCredential
+    from ge_core.models.credential import CredentialRole
+
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "null-submitter-preview",
+        storage=bundle_storage,
+    )
+    opaque = "NulPr3v0pAqUeK3y9mLx2Qv7Wz4Tn8"
+    credential = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        label="null_submitter_bound",
+        secret=opaque,
+        salt="null-submitter-test",
+    )
+    job = JobSubmission(
+        job_id=uuid4(),
+        submitted_by=None,
+        status=RunStatus.RUNNING,
+        harbor_job_config={"agents": [{"name": "claude-code"}]},
+        gateway_route=None,
+        credentials=[
+            JobCredential(
+                credential_id=credential.credential_id, role=CredentialRole.AGENT
+            )
+        ],
+    )
+    session.add(job)
+    await session.flush()
+
+    preview_scrub = await service._live_preview_scrubber(session, job)
+    assert preview_scrub is not None
+    assert opaque not in preview_scrub(f"agent printed {opaque}")
+
+
 async def test_runner_preparation_is_durable_and_releases_only_after_adoption(
     session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
 ) -> None:

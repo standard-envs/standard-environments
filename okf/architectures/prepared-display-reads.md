@@ -74,9 +74,11 @@ all unpurged finished or terminal-status trials (all outcomes, lanes, harnesses,
 retry attempts). Only a genuine vault or database outage blocks preparation; missing,
 revoked, or expired credentials fall back to live vault keys and shape patterns.
 Only admin per-run purge (`purged_at IS NOT NULL`) deletes derived playback as well as
-pending preparation work; non-purge source updates preserve existing `ready` rows while
-enqueuing replacement preparation, and `save_trial_display` never overwrites an existing
-`ready` row with `unavailable`.
+pending preparation work; non-purge source updates mark existing `ready` rows `pending`
+without deleting their metadata or chunks while enqueuing replacement preparation (so Zero
+and REST stay in sync), and `save_trial_display` preserves existing saved transcripts rather
+than overwriting them with `trajectory_absent_or_refused` (only explicit `display_limit`
+bounds publish `unavailable`).
 
 The consumer subscribes to `queue:display-preparation` on the worker's existing
 `ge_live_changes` listener before its first queue read. Queue inserts, deletions and

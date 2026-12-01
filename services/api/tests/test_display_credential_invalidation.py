@@ -268,23 +268,42 @@ async def test_failed_prep_and_non_purge_updates_never_delete_a_ready_transcript
     )
     assert chunks
 
-    # Non-purge updates to trial/job do not delete the ready projection.
-    trial_row = await session.get(type(trial), trial_id, populate_existing=True)
-    assert trial_row is not None
-    trial_row.harbor_payload = {**(trial_row.harbor_payload or {}), "updated": True}
-    await session.commit()
-    row = await session.get(
-        TrialDisplayProjection, (trial_id, trial_display.DEFAULT_ARTIFACT)
-    )
-    assert row is not None and row.state == "ready"
-
-    # Re-preparing when the trajectory file is gone preserves the existing ready copy.
+    # Re-preparing the same source when the file is gone preserves the ready copy.
     traj.unlink()
     await trial_display.save_trial_display(session, trial_id, secrets)
     row = await session.get(
         TrialDisplayProjection, (trial_id, trial_display.DEFAULT_ARTIFACT)
     )
     assert row is not None and row.state == "ready"
+    rev_before_source_change = row.source_revision
+
+    # Non-purge source updates keep the row and chunks (no delete) and move state
+    # to pending so Zero stops serving the stale revision alongside REST.
+    trial_row = await session.get(type(trial), trial_id, populate_existing=True)
+    assert trial_row is not None
+    trial_row.artifacts_digest = "sha256:" + "d" * 64
+    await session.commit()
+    row = await session.get(
+        TrialDisplayProjection,
+        (trial_id, trial_display.DEFAULT_ARTIFACT),
+        populate_existing=True,
+    )
+    assert row is not None and row.state == "pending"
+    assert row.metadata_document is not None
+    assert list(
+        await session.scalars(
+            sa.select(TrialDisplayChunk).where(TrialDisplayChunk.trial_id == trial_id)
+        )
+    )
+    # Missing trajectory for a newer source never stamps the new source_revision
+    # onto the older artifacts' saved transcript.
+    await trial_display.save_trial_display(session, trial_id, secrets)
+    row = await session.get(
+        TrialDisplayProjection,
+        (trial_id, trial_display.DEFAULT_ARTIFACT),
+        populate_existing=True,
+    )
+    assert row is not None and row.source_revision == rev_before_source_change
 
     # Admin run_purge (purged_at) is the one deletion that removes it.
     job = await session.get(JobSubmission, trial_row.job_id, populate_existing=True)

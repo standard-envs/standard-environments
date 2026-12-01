@@ -5775,17 +5775,15 @@ class JobService:
         if not credential_ids and job.gateway_route is None:
             return shape_scrub
         secrets: list[str] = []
+        for credential_id in credential_ids:
+            credential = await session.get(UserCredential, credential_id)
+            if credential is None or (
+                job.submitted_by is not None and credential.user_id != job.submitted_by
+            ):
+                continue
+            with contextlib.suppress(SecretNotFound):
+                secrets.append(await self._services.secrets.get(credential.secret_ref))
         if job.submitted_by is not None:
-            for credential_id in credential_ids:
-                credential = await session.get(UserCredential, credential_id)
-                if credential is None or credential.user_id != job.submitted_by:
-                    continue
-                try:
-                    secrets.append(
-                        await self._services.secrets.get(credential.secret_ref)
-                    )
-                except SecretNotFound:
-                    continue
             secrets.extend(
                 await live_secrets(
                     session,

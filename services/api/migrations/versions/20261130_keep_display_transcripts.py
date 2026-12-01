@@ -49,6 +49,11 @@ BEGIN
    DELETE FROM display_projection_jobs WHERE trial_id IN
     (SELECT trial_id FROM trials WHERE job_id=NEW.job_id);
   ELSE
+   IF OLD.output_dir IS DISTINCT FROM NEW.output_dir THEN
+    UPDATE trial_display_projections SET state='pending'
+     WHERE trial_id IN (SELECT trial_id FROM trials WHERE job_id=NEW.job_id)
+      AND state='ready';
+   END IF;
    INSERT INTO display_projection_jobs(trial_id)
     SELECT trial_id FROM trials
      WHERE job_id=NEW.job_id
@@ -62,6 +67,12 @@ BEGIN
     generation=display_projection_jobs.generation+1;
   END IF;
  ELSE
+  IF TG_OP = 'UPDATE' AND (OLD.finished_at IS DISTINCT FROM NEW.finished_at
+   OR OLD.artifacts_digest IS DISTINCT FROM NEW.artifacts_digest
+   OR OLD.harbor_payload IS DISTINCT FROM NEW.harbor_payload) THEN
+   UPDATE trial_display_projections SET state='pending'
+    WHERE trial_id=NEW.trial_id AND state='ready';
+  END IF;
   IF NEW.finished_at IS NOT NULL AND NOT EXISTS (
    SELECT 1 FROM job_submissions j
     WHERE j.job_id=NEW.job_id AND j.purged_at IS NOT NULL

@@ -669,6 +669,52 @@ async def test_only_a_vault_or_capture_outage_stops_building_a_run_scrubber(
 
 
 @pytest.mark.anyio
+async def test_null_submitter_still_masks_bound_vault_credentials(monkeypatch):
+    """A run whose submitter is NULL still masks any live bound vault credentials."""
+    from ge_api.db.tables import JobSubmission
+    from ge_api.services import job_logs
+    from ge_core.models.credential import CredentialRole
+
+    opaque = "NulSub0pAqUeK3y9mLx2Qv7Wz4Tn8Rp"
+    job_id = uuid4()
+    credential_id = uuid4()
+    credential = SimpleNamespace(
+        credential_id=credential_id,
+        user_id="deleted-owner",
+        revoked_at=None,
+        secret_ref="vault:bound-opaque",
+    )
+    job = SimpleNamespace(
+        job_id=job_id,
+        submitted_by=None,
+        source_agent_job_id=None,
+        gateway_route=None,
+        log_redaction_by_pattern=True,
+        credential_for=lambda role: (
+            credential_id if role is CredentialRole.AGENT else None
+        ),
+    )
+
+    async def get(model, key, **_options):
+        """Return the job or bound credential by id."""
+        return job if model is JobSubmission else credential
+
+    async def vault(ref):
+        """Return the opaque bound credential secret."""
+        assert ref == "vault:bound-opaque"
+        return opaque
+
+    session = SimpleNamespace(get=get)
+    store = SimpleNamespace(get=vault)
+    monkeypatch.setattr(
+        job_logs, "load_job_log_redaction_materials", AsyncMock(return_value=None)
+    )
+
+    scrubber, _ = await job_logs.credential_scrubber(session, store, job)
+    assert opaque not in scrubber(f"leaked {opaque}")
+
+
+@pytest.mark.anyio
 async def test_running_docker_job_streams_its_growing_log(tmp_path):
     """A running docker job's `harbor.log` is read as it grows, marked
     streaming, and scrubbed like any other read (414 layer 3)."""
