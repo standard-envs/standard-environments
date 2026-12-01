@@ -1,8 +1,9 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { Button } from "@/components/ui/button";
 import { Markdown, MarkdownLink } from "@/components/ui/markdown";
 import type { Components } from "react-markdown";
 import type { ManifestEntry } from "@/data/dataset-client";
@@ -33,24 +34,75 @@ interface NavFile {
   readonly label: string;
 }
 
+interface TaskAttemptFile {
+  readonly number: number;
+  readonly path: string;
+}
+
+interface TaskUnit {
+  readonly id: string;
+  readonly group: string;
+  readonly label: string;
+  readonly path: string;
+  readonly summaryPath: string | null;
+  readonly attempts: readonly TaskAttemptFile[];
+}
+
 interface NavGroup {
   readonly label: string;
   /** The group's own reports: its summary and analysis, or the report's top files. */
   readonly files: readonly NavFile[];
-  /** One report per task, folded so a large group does not bury the next. */
-  readonly tasks: readonly NavFile[];
+  /** One report entry per task unit, folded so a large group does not bury the next. */
+  readonly tasks: readonly TaskUnit[];
 }
 
 /** Show scores and deltas to three places and missing cells as a dash. */
 function cell(name: string, value: string | undefined): string {
   if (!value) return "—";
   const number = Number(value);
-  return ["reward", "baseline", "candidate", "delta"].includes(name) && Number.isFinite(number) ? number.toFixed(3) : value;
+  return ["reward", "own_score", "grader_gap", "baseline", "candidate", "delta"].includes(name) && Number.isFinite(number)
+    ? number.toFixed(3)
+    : value;
 }
 
 /** Markdown with HTML comments removed: the shared renderer shows raw HTML as text. */
 export function withoutComments(text: string): string {
   return text.replace(/<!--[\s\S]*?-->\s*/g, "");
+}
+
+/** Split a trailing typed-fields JSON code fence from report prose so it can collapse. */
+export function splitTypedJson(text: string): { prose: string; typedJson: string | null } {
+  const cleaned = withoutComments(text);
+  const trimmedEnd = cleaned.trimEnd();
+  const lines = trimmedEnd.split("\n");
+  if (lines.length < 3 || lines[lines.length - 1]?.trim() !== "```") {
+    return { prose: cleaned, typedJson: null };
+  }
+  let openLine = -1;
+  for (let i = lines.length - 2; i >= 0; i -= 1) {
+    const line = lines[i]?.trim() ?? "";
+    if (line === "```") return { prose: cleaned, typedJson: null };
+    if (/^```json$/i.test(line)) {
+      openLine = i;
+      break;
+    }
+  }
+  if (openLine === -1) return { prose: cleaned, typedJson: null };
+  const rawJson = lines.slice(openLine + 1, lines.length - 1).join("\n").trim();
+  try {
+    const parsed: unknown = JSON.parse(rawJson);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { prose: cleaned, typedJson: null };
+    }
+  } catch {
+    return { prose: cleaned, typedJson: null };
+  }
+  let proseEnd = openLine;
+  while (proseEnd > 0 && lines[proseEnd - 1]?.trim() === "") proseEnd -= 1;
+  if (proseEnd > 0 && /^##\s+Typed fields$/i.test(lines[proseEnd - 1]?.trim() ?? "")) {
+    proseEnd -= 1;
+  }
+  return { prose: lines.slice(0, proseEnd).join("\n").trimEnd(), typedJson: rawJson };
 }
 
 /** Index retained Markdown and the one CSV schema supported by the results table. */
@@ -77,8 +129,17 @@ export function reportFile(href: string, current: string, paths: ReadonlySet<str
   }
 }
 
-/** The report's readable files, grouped as the side list shows them. */
-function navGroups(files: readonly ManifestEntry[], entryFile: string): NavGroup[] {
+/** Whether *unit* owns *path* (its summary or one of its attempts). */
+function unitOwnsPath(unit: TaskUnit, path: string): boolean {
+  return unit.summaryPath === path || unit.attempts.some((attempt) => attempt.path === path);
+}
+
+/** Group manifest files into sidebar sections, folding per-task summary + attempts into one unit. */
+function analyzeLayout(files: readonly ManifestEntry[], entryFile: string): {
+  groups: NavGroup[];
+  units: TaskUnit[];
+  singleUnit: TaskUnit | null;
+} {
   const paths = files.filter((file) => !file.directory).map((file) => file.path);
   const top: NavGroup = {
     label: "Report",
@@ -88,25 +149,68 @@ function navGroups(files: readonly ManifestEntry[], entryFile: string): NavGroup
     ],
     tasks: [],
   };
-  const sections = new Map<string, NavFile[]>();
+  const groupOwn = new Map<string, NavFile[]>();
+  const unitBuckets = new Map<string, { group: string; unitKey: string; summaryPath: string | null; attempts: TaskAttemptFile[] }>();
+
   for (const path of paths) {
     const match = /^sections\/([^/]+)\/(.+\.md)$/.exec(path);
     if (!match) continue;
     const [, group, rest] = match;
-    const label = rest === "summary.md" ? "Summary" : rest === "analysis.md" ? "Analysis" : rest.replace(/^tasks\//, "").replace(/\.md$/, "");
-    sections.set(group, [...(sections.get(group) ?? []), { path, label }]);
+    if (!rest.startsWith("tasks/")) {
+      const label = rest === "summary.md" ? "Summary" : rest === "analysis.md" ? "Analysis" : rest.replace(/\.md$/, "");
+      groupOwn.set(group, [...(groupOwn.get(group) ?? []), { path, label }]);
+      continue;
+    }
+    const multi = /^tasks\/(.+)\/(summary|attempt-(\d+))\.md$/.exec(rest);
+    if (multi) {
+      const [, unitKey, kind, num] = multi;
+      const id = `${group}/${unitKey}`;
+      const bucket = unitBuckets.get(id) ?? { group, unitKey, summaryPath: null, attempts: [] };
+      if (kind === "summary") bucket.summaryPath = path;
+      else bucket.attempts.push({ number: Number(num), path });
+      unitBuckets.set(id, bucket);
+    } else {
+      const unitKey = rest.replace(/^tasks\//, "").replace(/\.md$/, "");
+      const id = `${group}/${unitKey}`;
+      unitBuckets.set(id, { group, unitKey, summaryPath: path, attempts: [] });
+    }
   }
-  const own = (entry: NavFile) => !entry.path.includes("/tasks/");
-  return [
-    top,
-    ...[...sections.entries()]
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([group, entries]) => ({
-        label: group.replaceAll("_", " "),
-        files: entries.filter(own).sort((left, right) => (left.label === "Summary" ? -1 : right.label === "Summary" ? 1 : 0)),
-        tasks: entries.filter((entry) => !own(entry)).sort((left, right) => left.label.localeCompare(right.label)),
-      })),
-  ];
+
+  const sectionNames = new Set([...groupOwn.keys(), ...[...unitBuckets.values()].map((b) => b.group)]);
+  const allUnits: TaskUnit[] = [];
+  const sectionGroups: NavGroup[] = [...sectionNames]
+    .sort((left, right) => left.localeCompare(right))
+    .map((group) => {
+      const ownFiles = (groupOwn.get(group) ?? []).sort((left, right) =>
+        left.label === "Summary" ? -1 : right.label === "Summary" ? 1 : 0,
+      );
+      const tasks: TaskUnit[] = [...unitBuckets.values()]
+        .filter((bucket) => bucket.group === group)
+        .map((bucket) => {
+          const attempts = [...bucket.attempts].sort((a, b) => a.number - b.number);
+          const canonical = bucket.summaryPath ?? attempts[0].path;
+          const label = bucket.unitKey.replaceAll("/", " · ");
+          return {
+            id: `${bucket.group}/${bucket.unitKey}`,
+            group: bucket.group,
+            label,
+            path: canonical,
+            summaryPath: bucket.summaryPath,
+            attempts,
+          };
+        })
+        .sort((left, right) => left.label.localeCompare(right.label));
+      allUnits.push(...tasks);
+      return { label: group.replaceAll("_", " "), files: ownFiles, tasks };
+    });
+
+  const hasGroupSummaries = sectionGroups.some((section) => section.files.length > 0);
+  const singleUnit = entryFile === "SUMMARY.md" && !hasGroupSummaries && allUnits.length === 1 ? allUnits[0] : null;
+  return {
+    groups: singleUnit ? [top] : [top, ...sectionGroups],
+    units: allUnits,
+    singleUnit,
+  };
 }
 
 /** Render the target kind's published results with categorical filters and bounded rows. */
@@ -169,6 +273,95 @@ function ResultsTable({ text, comparison }: { text: string; comparison: boolean 
   );
 }
 
+/** Tight summary table for one task unit built from its results.csv rows. */
+function CompactTaskSummaryTable({ rows }: { rows: readonly Record<string, string>[] }) {
+  if (rows.length === 0) return null;
+  const multi = rows.length > 1;
+  const hasErrors = rows.some((row) => Boolean(row.error_type?.trim() || row.failure_mode?.trim()));
+  return (
+    <div className="mb-6 overflow-x-auto rounded-lg border border-border">
+      <table aria-label="Run summary" className="w-full text-left text-sm">
+        <thead className="text-faint">
+          <tr>
+            {multi ? <th className="px-3 py-1.5 font-normal">Attempt</th> : null}
+            <th className="px-3 py-1.5 font-normal">Task</th>
+            <th className="px-3 py-1.5 font-normal">Configuration</th>
+            <th className="px-3 py-1.5 font-normal">Outcome</th>
+            <th className="px-3 py-1.5 font-normal">Reward</th>
+            <th className="px-3 py-1.5 font-normal">Analyst score</th>
+            <th className="px-3 py-1.5 font-normal">Grader</th>
+            <th className="px-3 py-1.5 font-normal">Worst failure</th>
+            {hasErrors ? <th className="px-3 py-1.5 font-normal">Error</th> : null}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, index) => {
+            const rating = row.grader_rating?.trim();
+            const gap = row.grader_gap?.trim();
+            const graderCell = rating
+              ? gap && Number.isFinite(Number(gap))
+                ? `${rating} (gap ${Number(gap).toFixed(2)})`
+                : rating
+              : "—";
+            const tier = row.worst_tier?.trim();
+            const errorText = [row.error_type?.trim(), row.failure_mode?.trim()].filter(Boolean).join(" · ");
+            return (
+              <tr key={`${row.trial_id || ""}-${row.attempt_number || ""}-${index}`} className="border-t border-border-soft">
+                {multi ? <td className="px-3 py-1.5 tabular-nums">{row.attempt_number || String(index + 1)}</td> : null}
+                <td className="px-3 py-1.5 font-medium">{row.task_name || "—"}</td>
+                <td className="px-3 py-1.5">{row.configuration || "—"}</td>
+                <td className="px-3 py-1.5">{row.outcome || "—"}</td>
+                <td className="px-3 py-1.5 tabular-nums">{cell("reward", row.reward)}</td>
+                <td className="px-3 py-1.5 tabular-nums">{cell("own_score", row.own_score)}</td>
+                <td className="px-3 py-1.5">{graderCell}</td>
+                <td className="px-3 py-1.5">{tier ? `Tier ${tier}` : "—"}</td>
+                {hasErrors ? <td className="px-3 py-1.5">{errorText || "—"}</td> : null}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Markdown prose with trailing typed-fields JSON collapsed behind a button-styled toggle. */
+function ReportMarkdown({
+  content,
+  headingPrefix,
+  components,
+}: {
+  content: string;
+  headingPrefix: string;
+  components: Components;
+}) {
+  const { prose, typedJson } = useMemo(() => splitTypedJson(content), [content]);
+  const [jsonOpen, setJsonOpen] = useState(false);
+  return (
+    <>
+      <Markdown images={false} headingPrefix={headingPrefix} components={components}>{prose}</Markdown>
+      {typedJson ? (
+        <div className="mt-4">
+          <Button
+            type="button"
+            variant="default"
+            size="sm"
+            aria-expanded={jsonOpen}
+            onClick={() => setJsonOpen((open) => !open)}
+          >
+            Typed fields (JSON)
+          </Button>
+          {jsonOpen ? (
+            <pre className="mt-2 overflow-x-auto rounded-lg border border-border bg-panel p-3 font-mono text-xs text-text">
+              <code>{typedJson}</code>
+            </pre>
+          ) : null}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 /** A file of the report to show, and the heading in it to scroll to. */
 export interface OpenedFile {
   readonly path: string;
@@ -201,6 +394,139 @@ export function useCitations(current: string | undefined, paths: ReadonlySet<str
   );
 }
 
+/** Render one unit's summary and attempts stacked below a compact summary table. */
+function CombinedTaskReport({
+  analysisId,
+  unit,
+  hasResultsCsv,
+  isSingleTask,
+  citationPaths,
+  headingPrefix,
+  opened,
+  onOpen,
+}: {
+  analysisId: string;
+  unit: TaskUnit;
+  hasResultsCsv: boolean;
+  isSingleTask: boolean;
+  citationPaths: ReadonlySet<string>;
+  headingPrefix: string;
+  opened: OpenedFile | null;
+  onOpen: (next: OpenedFile) => void;
+}) {
+  const { identity } = useIdentity();
+  const sectionPaths = useMemo(
+    () => [...(unit.summaryPath ? [unit.summaryPath] : []), ...unit.attempts.map((a) => a.path)],
+    [unit],
+  );
+  const queryPaths = useMemo(
+    () => (hasResultsCsv ? ["results.csv", ...sectionPaths] : sectionPaths),
+    [hasResultsCsv, sectionPaths],
+  );
+  const queries = useQueries({
+    queries: queryPaths.map((filePath) => ({
+      queryKey: ["analyses", identity.userId, analysisId, "file", filePath],
+      queryFn: ({ signal }: { signal: AbortSignal }) => fetchAnalysisFile(analysisId, filePath, signal),
+    })),
+  });
+  const byPath = useMemo(() => {
+    const map = new Map<string, { content?: string; isError: boolean }>();
+    queryPaths.forEach((filePath, index) => {
+      map.set(filePath, { content: queries[index]?.data?.content, isError: Boolean(queries[index]?.isError) });
+    });
+    return map;
+  }, [queryPaths, queries]);
+
+  const unitRows = useMemo(() => {
+    const csv = byPath.get("results.csv")?.content;
+    if (!csv) return [];
+    const all = csvRecords(csv);
+    const attemptSet = new Set(unit.attempts.map((a) => a.path));
+    const matched = all.filter(
+      (row) =>
+        (unit.summaryPath && row.analysis_path?.trim() === unit.summaryPath) ||
+        (row.attempt_path?.trim() && attemptSet.has(row.attempt_path.trim())),
+    );
+    return matched.length > 0 ? matched : isSingleTask ? all : [];
+  }, [byPath, unit, isSingleTask]);
+
+  const summaryCitations = useCitations(unit.summaryPath ?? unit.path, citationPaths, onOpen);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  const openedContent = opened?.path ? byPath.get(opened.path)?.content : undefined;
+  useEffect(() => {
+    if (!opened?.path) return;
+    const sectionIndex = sectionPaths.indexOf(opened.path);
+    if (sectionIndex === -1) return;
+    if (opened.fragment) {
+      const targetId = `${headingPrefix}s${sectionIndex}-${opened.fragment}`;
+      const heading = Array.from(containerRef.current?.querySelectorAll("[id]") ?? []).find(
+        (node) => node.id === targetId,
+      );
+      if (heading) {
+        heading.scrollIntoView({ block: "start" });
+        return;
+      }
+    }
+    if (opened.path === unit.summaryPath) return;
+    const anchor = Array.from(containerRef.current?.querySelectorAll("[data-attempt-path]") ?? []).find(
+      (node) => node.getAttribute("data-attempt-path") === opened.path,
+    );
+    anchor?.scrollIntoView({ block: "start" });
+  }, [opened, openedContent, sectionPaths, headingPrefix, unit.summaryPath]);
+
+  return (
+    <div ref={containerRef} className="paper paper-report report rounded-xl border px-6 py-6">
+      <CompactTaskSummaryTable rows={unitRows} />
+      <div className="report-prose max-w-[85ch] space-y-8">
+        {sectionPaths.map((sectionPath, index) => {
+          const entry = byPath.get(sectionPath);
+          const citations = sectionPath === unit.summaryPath ? summaryCitations : undefined;
+          return (
+            <div
+              key={sectionPath}
+              data-attempt-path={sectionPath}
+              className={index > 0 ? "border-t border-border pt-6" : undefined}
+            >
+              {entry?.isError ? <p role="alert" className="text-sm text-err">{sectionPath} could not be read.</p> : null}
+              {entry?.content ? (
+                <SectionMarkdown
+                  path={sectionPath}
+                  content={entry.content}
+                  headingPrefix={`${headingPrefix}s${index}-`}
+                  citationPaths={citationPaths}
+                  overrideCitations={citations}
+                  onOpen={onOpen}
+                />
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/** One markdown section inside a combined task view, resolving citations against its own path. */
+function SectionMarkdown({
+  path,
+  content,
+  headingPrefix,
+  citationPaths,
+  overrideCitations,
+  onOpen,
+}: {
+  path: string;
+  content: string;
+  headingPrefix: string;
+  citationPaths: ReadonlySet<string>;
+  overrideCitations?: Components;
+  onOpen: (next: OpenedFile) => void;
+}) {
+  const ownCitations = useCitations(path, citationPaths, onOpen);
+  return <ReportMarkdown content={content} headingPrefix={headingPrefix} components={overrideCitations ?? ownCitations} />;
+}
+
 /** A ready analysis's file tree beside the open file: results.csv as a table, Markdown as
  *  the report paper; a citation of another retained file opens it here through *onOpen*. */
 export function AnalysisReport({ analysisId, detail, opened, onOpen, lead }: {
@@ -216,9 +542,25 @@ export function AnalysisReport({ analysisId, detail, opened, onOpen, lead }: {
   const report = useRef<HTMLElement>(null);
   const headingPrefix = `${useId()}-report-`;
   const path = opened?.path ?? detail.entryFile;
+  const { groups, units, singleUnit } = useMemo(
+    () => analyzeLayout(detail.files, detail.entryFile),
+    [detail.files, detail.entryFile],
+  );
+  const hasResultsCsv = useMemo(
+    () => detail.files.some((entry) => !entry.directory && entry.path === "results.csv"),
+    [detail.files],
+  );
+  const combinedUnit = useMemo(() => {
+    if (path === "results.csv") return null;
+    if (singleUnit && (path === detail.entryFile || unitOwnsPath(singleUnit, path))) return singleUnit;
+    const matched = units.find((unit) => unitOwnsPath(unit, path));
+    return matched && matched.attempts.length > 0 ? matched : null;
+  }, [path, singleUnit, detail.entryFile, units]);
+
   const file = useQuery({
     queryKey: ["analyses", identity.userId, analysisId, "file", path],
     queryFn: ({ signal }) => fetchAnalysisFile(analysisId, path, signal),
+    enabled: combinedUnit === null,
   });
   useEffect(
     /** Scroll only after the cited report has rendered, including repeat fragment clicks. */
@@ -239,19 +581,18 @@ export function AnalysisReport({ analysisId, detail, opened, onOpen, lead }: {
     [detail.files],
   );
   const citations = useCitations(file.data?.path, citationPaths, onOpen);
-  const groups = navGroups(detail.files, detail.entryFile);
   /** Open *next* in this analysis. */
   const setSelected = (next: string) => onOpen({ path: next });
   return (
     <div className="flex flex-col gap-4 md:flex-row">
       <nav aria-label="Analysis files" className="shrink-0 font-mono text-[12px] md:w-60">
         {groups.map((group) => {
-          const item = (entry: NavFile) => (
+          const item = (entry: NavFile, active = entry.path === path) => (
             <li key={entry.path}>
               <button
                 type="button"
-                aria-current={entry.path === path ? "page" : undefined}
-                className={entry.path === path ? "text-text" : "text-muted hover:text-text"}
+                aria-current={active ? "page" : undefined}
+                className={active ? "text-left text-text" : "text-left text-muted hover:text-text"}
                 onClick={() => setSelected(entry.path)}
               >
                 {entry.label}
@@ -259,21 +600,32 @@ export function AnalysisReport({ analysisId, detail, opened, onOpen, lead }: {
             </li>
           );
           const tasks = group.tasks.length > 0 ? (
-            <details open={group.tasks.some((entry) => entry.path === path)}>
+            <details open={group.tasks.some((unit) => unitOwnsPath(unit, path))}>
               <summary className="cursor-pointer text-faint hover:text-text">{group.tasks.length} task reports</summary>
-              <ul className="pl-2">{group.tasks.map(item)}</ul>
+              <ul className="pl-2">{group.tasks.map((unit) => item({ path: unit.path, label: unit.label }, unitOwnsPath(unit, path)))}</ul>
             </details>
           ) : null;
           // The top group stays open; each section folds to its one name line.
           return group === groups[0] ? (
             <div key={group.label} className="mb-3">
               <div className="mb-1 text-faint">{group.label}</div>
-              <ul>{group.files.map(item)}</ul>
+              <ul>
+                {group.files.map((entry) =>
+                  item(
+                    entry,
+                    entry.path === path || (singleUnit !== null && entry.path === detail.entryFile && unitOwnsPath(singleUnit, path)),
+                  ),
+                )}
+              </ul>
             </div>
           ) : (
-            <details key={group.label} className="mb-1" open={[...group.files, ...group.tasks].some((entry) => entry.path === path)}>
+            <details
+              key={group.label}
+              className="mb-1"
+              open={group.files.some((entry) => entry.path === path) || group.tasks.some((unit) => unitOwnsPath(unit, path))}
+            >
               <summary className="cursor-pointer text-muted hover:text-text">{group.label}</summary>
-              <ul className="pl-2">{group.files.map(item)}</ul>
+              <ul className="pl-2">{group.files.map((entry) => item(entry))}</ul>
               <div className="pl-2">{tasks}</div>
             </details>
           );
@@ -281,19 +633,38 @@ export function AnalysisReport({ analysisId, detail, opened, onOpen, lead }: {
       </nav>
       <section ref={report} aria-label="Analysis file" className="min-w-0 flex-1">
         {lead}
-        {file.isError ? <p role="alert" className="text-sm text-err">{path} could not be read.</p> : null}
-        {file.data ? (
-          file.data.path.endsWith(".csv") ? (
-            <div className="paper paper-report report rounded-xl border px-6 py-6"><ResultsTable key={analysisId} text={file.data.content} comparison={detail.targetKind === "comparison"} /></div>
-          ) : (
-            // Review (Codex, PR 783), shown edge-case: only contributors publish, a file
-            // is capped at 2 MiB, and the transcript viewer renders agent-written
-            // Markdown the same way; truncating would hide part of the report.
-            <div className="paper paper-report report rounded-xl border px-6 py-6"><div className="report-prose max-w-[85ch]">
-            <Markdown images={false} headingPrefix={headingPrefix} components={citations}>{withoutComments(file.data.content)}</Markdown>
-            </div></div>
-          )
-        ) : null}
+        {combinedUnit ? (
+          <CombinedTaskReport
+            analysisId={analysisId}
+            unit={combinedUnit}
+            hasResultsCsv={hasResultsCsv}
+            isSingleTask={singleUnit !== null}
+            citationPaths={citationPaths}
+            headingPrefix={headingPrefix}
+            opened={opened}
+            onOpen={onOpen}
+          />
+        ) : (
+          <>
+            {file.isError ? <p role="alert" className="text-sm text-err">{path} could not be read.</p> : null}
+            {file.data ? (
+              file.data.path.endsWith(".csv") ? (
+                <div className="paper paper-report report rounded-xl border px-6 py-6">
+                  <ResultsTable key={analysisId} text={file.data.content} comparison={detail.targetKind === "comparison"} />
+                </div>
+              ) : (
+                // Review (Codex, PR 783), shown edge-case: only contributors publish, a file
+                // is capped at 2 MiB, and the transcript viewer renders agent-written
+                // Markdown the same way; truncating would hide part of the report.
+                <div className="paper paper-report report rounded-xl border px-6 py-6">
+                  <div className="report-prose max-w-[85ch]">
+                    <ReportMarkdown key={file.data.path} content={file.data.content} headingPrefix={headingPrefix} components={citations} />
+                  </div>
+                </div>
+              )
+            ) : null}
+          </>
+        )}
       </section>
     </div>
   );

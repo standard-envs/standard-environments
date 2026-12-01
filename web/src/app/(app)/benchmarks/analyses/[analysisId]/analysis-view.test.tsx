@@ -668,4 +668,138 @@ describe("AnalysisView", () => {
       "/benchmarks/analyses/1f2e3d4c-5b6a-4978-8a9b-0c1d2e3f4a5b",
     );
   });
+
+  it("collapses an already-stored single-task report into one view with tight table, summary, attempt, and collapsible JSON", async () => {
+    const user = userEvent.setup();
+    const summaryPath = "sections/coding_software_maintenance/tasks/remotion-video-gen/codex-gpt-6.2-sol-high-d8e77ca9/summary.md";
+    const attemptPath = "sections/coding_software_maintenance/tasks/remotion-video-gen/codex-gpt-6.2-sol-high-d8e77ca9/attempt-1.md";
+    const singleDetail: analysesApi.AnalysisDetail = {
+      ...DETAIL,
+      targetKind: "jobs",
+      roundId: null,
+      roundRevision: null,
+      currentRevision: null,
+      roundNumber: null,
+      stale: false,
+      jobIds: ["2a07e380-8e5d-4365-8277-771c07f81f06"],
+      files: [
+        file("SUMMARY.md"),
+        file("results.csv"),
+        file(attemptPath),
+        file(summaryPath),
+      ],
+    };
+    const storedSummary =
+      "# Run analysis: dev-admin/remotion-video-gen\n\n## Results\n\n| Measure | Count |\n|---|---|\n| Tasks | 1 |\n\n## The analysis\n\n- `" +
+      summaryPath +
+      "`\n";
+    const storedCsv =
+      "task_name,configuration,attempt_number,outcome,reward,passed,pass_rule,own_score,grader_gap,grader_rating,worst_tier,error_type,failure_mode,analysis_path,attempt_path\n" +
+      `dev-admin/remotion-video-gen,codex · gpt-6.2-sol · high,1,scored,0.00775,True,reward above 0; no pass bar was set,0.1,0.09225,good,1,,,${summaryPath},${attemptPath}\n`;
+    const taskSummaryMd =
+      "# dev-admin/remotion-video-gen · codex · gpt-6.2-sol · high\n\n## What the task asks\n\nBuild a Remotion generator.\n\n```json\n{\"task_id\": \"t1\", \"realism\": []}\n```\n";
+    const attemptMd =
+      "# dev-admin/remotion-video-gen · codex · gpt-6.2-sol · high · attempt 1\n\n## Failure analysis\n\nEstimated timeline instead of reference.\n\n```json\n{\"probe\": \"failed\"}\n```\n\n## Typed fields\n\n```json\n{\"execution_id\": \"e1\", \"own_score\": 0.1}\n```\n";
+    renderView(singleDetail);
+    vi.mocked(analysesApi.fetchAnalysisFile).mockImplementation(async (_id, path) => ({
+      path,
+      content:
+        path === "SUMMARY.md"
+          ? storedSummary
+          : path === "results.csv"
+            ? storedCsv
+            : path === summaryPath
+              ? taskSummaryMd
+              : attemptMd,
+      digest: `sha256:${"a".repeat(64)}`,
+      sizeBytes: 100,
+      mode: "0644",
+    }));
+
+    const nav = await screen.findByRole("navigation", { name: "Analysis files" });
+    expect(within(nav).queryByText("coding software maintenance")).toBeNull();
+    expect(within(nav).queryByText(/task reports/)).toBeNull();
+    expect(within(nav).getByRole("button", { name: "Summary" })).toBeInTheDocument();
+    expect(within(nav).getByRole("button", { name: "Results table" })).toBeInTheDocument();
+
+    const summaryTable = await screen.findByRole("table", { name: "Run summary" });
+    expect(summaryTable).toHaveTextContent("dev-admin/remotion-video-gen");
+    expect(summaryTable).toHaveTextContent("0.008");
+    expect(summaryTable).toHaveTextContent("good");
+    expect(summaryTable).toHaveTextContent("Tier 1");
+
+    const textSummaryHeading = await screen.findByRole("heading", { name: "What the task asks" });
+    const attemptHeading = await screen.findByRole("heading", { name: "Failure analysis" });
+    expect(Boolean(summaryTable.compareDocumentPosition(textSummaryHeading) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(Boolean(textSummaryHeading.compareDocumentPosition(attemptHeading) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+
+    // Inline prose JSON stays visible while trailing typed fields stay collapsed behind a button toggle.
+    expect(screen.getByText(/"probe": "failed"/)).toBeInTheDocument();
+    const toggles = screen.getAllByRole("button", { name: "Typed fields (JSON)" });
+    expect(toggles).toHaveLength(2);
+    expect(toggles[0]).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText(/"execution_id": "e1"/)).toBeNull();
+    await user.click(toggles[1]);
+    expect(toggles[1]).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText(/"execution_id": "e1"/)).toBeInTheDocument();
+  });
+
+  it("groups each task's summary and numeric attempts into one combined task view in group reports", async () => {
+    const user = userEvent.setup();
+    const t1Summary = "sections/tool_api_use/tasks/alpha/codex-sol-11111111/summary.md";
+    const t1Attempt1 = "sections/tool_api_use/tasks/alpha/codex-sol-11111111/attempt-1.md";
+    const t1Attempt2 = "sections/tool_api_use/tasks/alpha/codex-sol-11111111/attempt-2.md";
+    const t1Attempt10 = "sections/tool_api_use/tasks/alpha/codex-sol-11111111/attempt-10.md";
+    const groupDetail: analysesApi.AnalysisDetail = {
+      ...DETAIL,
+      files: [
+        file("SUMMARY.md"),
+        file("results.csv"),
+        file("sections/tool_api_use/summary.md"),
+        file("sections/tool_api_use/analysis.md"),
+        file(t1Attempt10),
+        file(t1Attempt1),
+        file(t1Attempt2),
+        file(t1Summary),
+      ],
+    };
+    const groupCsv =
+      "task_name,configuration,attempt_number,outcome,reward,passed,own_score,grader_rating,worst_tier,analysis_path,attempt_path\n" +
+      `org/alpha,codex · sol,1,scored,0.2,False,0.2,good,1,${t1Summary},${t1Attempt1}\n` +
+      `org/alpha,codex · sol,2,scored,0.8,True,0.8,great,,${t1Summary},${t1Attempt2}\n`;
+    renderView(groupDetail);
+    vi.mocked(analysesApi.fetchAnalysisFile).mockImplementation(async (_id, path) => ({
+      path,
+      content:
+        path === "SUMMARY.md"
+          ? "# Master summary"
+          : path === "results.csv"
+            ? groupCsv
+            : path === t1Summary
+              ? "# org/alpha\n\n## Overview\n\nCombined overview."
+              : path === t1Attempt1
+                ? "## Attempt one body\n\nFirst run."
+                : path === t1Attempt2
+                  ? "## Attempt two body\n\nSecond run."
+                  : "## Attempt ten body\n\nTenth run.",
+      digest: `sha256:${"a".repeat(64)}`,
+      sizeBytes: 100,
+      mode: "0644",
+    }));
+
+    const nav = await screen.findByRole("navigation", { name: "Analysis files" });
+    expect(within(nav).getByText("1 task reports")).toBeInTheDocument();
+    await user.click(within(nav).getByText("tool api use"));
+    await user.click(within(nav).getByText("1 task reports"));
+    await user.click(within(nav).getByRole("button", { name: /alpha/ }));
+
+    const overview = await screen.findByRole("heading", { name: "Overview" });
+    const a1 = await screen.findByRole("heading", { name: "Attempt one body" });
+    const a2 = await screen.findByRole("heading", { name: "Attempt two body" });
+    const a10 = await screen.findByRole("heading", { name: "Attempt ten body" });
+    expect(Boolean(overview.compareDocumentPosition(a1) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(Boolean(a1.compareDocumentPosition(a2) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(Boolean(a2.compareDocumentPosition(a10) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(screen.getByRole("table", { name: "Run summary" })).toHaveTextContent("org/alpha");
+  });
 });

@@ -365,6 +365,26 @@ def test_a_one_job_partial_report_names_its_missing_analysis_instead_of_linking_
     assert summary.split("## The analysis")[1].split("##")[0].strip() == "(none is valid)"
 
 
+def test_single_task_summary_uses_one_compact_table_without_zero_only_rows(api, out, capsys):
+    """STA-119: a single-task SUMMARY.md condenses stats into one tight table instead of six tables."""
+    job_id = next(key.split("/")[2] for key in WORLD if key.startswith("/jobs/36b2c522"))
+    assert ra_fetch.main(["--job", job_id, "--out", str(out), "--json"]) == 0
+    index = ra_common.load_index(out)
+    write_analysis(out, index, TASK_PASSED_ONCE, block_for(index, TASK_PASSED_ONCE))
+
+    code, _ = report("finish", out, capsys)
+
+    assert code == 0
+    summary = (out / "SUMMARY.md").read_text()
+    assert "| Field | Value |" in summary
+    assert "| Measure | Count |" not in summary
+    assert "| Analyzed attempts | Count |" not in summary
+    assert "| Tasks by their worst failure across attempts | Tasks |" not in summary
+    assert "| Issues by owner, one per task and kind | Count |" not in summary
+    assert "| Attempts | 1 ran · 1 scored · 1 passed |" in summary
+    assert "| Mean reward | 1.0 |" in summary
+
+
 def test_csv_is_byte_identical_across_runs_and_complete_only_with_all_three_levels(analyzed, out, capsys):
     """Csv is byte identical across runs and complete only with all three levels."""
     assert report("finish", out, capsys)[0] == 1

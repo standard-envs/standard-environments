@@ -249,6 +249,50 @@ class Run:
             ]
         )
 
+    def compact_single_markdown(self, task_ids: list[str]) -> str:
+        """One tight summary table for a single-task run, omitting zero-only bulk rows."""
+        s = self.stats(task_ids)
+        registry = ra_common.diagnosis()
+        executions = [e for task_id in task_ids for e in self.by_task[task_id]]
+        judged = [(e, self.judged[e["execution_id"]]) for e in executions if e["execution_id"] in self.judged]
+        attempt_parts = [f"{s['executions']} ran"]
+        for key, label in (("scored", "scored"), ("passed", "passed"), ("failed", "failed"), ("ungraded", "ungraded")):
+            if s[key]:
+                attempt_parts.append(f"{s[key]} {label}")
+        rows = [
+            ("Pass rule", ra_common.pass_rule(self.index.get("pass_bar"))),
+            ("Attempts", " · ".join(attempt_parts)),
+        ]
+        if s["mean_scored_reward"] is not None:
+            rows.append(("Mean reward", str(s["mean_scored_reward"])))
+        if s["error_types"]:
+            errors = ", ".join(f"{name}: {count}" for name, count in s["error_types"].items())
+            rows.append(("Error types", errors))
+        rows.append(("Analyzed", f"{len(judged)} of {len(executions)}"))
+        if judged:
+            tiers = [tier for _, entry in judged if (tier := worst_tier(entry)) is not None]
+            if tiers:
+                worst = min(tiers)
+                rows.append(("Worst failure", f"Tier {worst}, {registry['tiers'][str(worst)]['label']}"))
+            else:
+                rows.append(("Worst failure", "none"))
+            ratings = Counter((entry.get("grader") or {}).get("rating") for _, entry in judged)
+            rated = [
+                f"{count} {registry['ratings'][key]['label']}" if len(judged) > 1 else registry["ratings"][key]["label"]
+                for key, count in ratings.items()
+                if key is not None and key in registry["ratings"]
+            ]
+            if ratings[None]:
+                rated.append(f"{ratings[None]} unrated" if len(judged) > 1 else "unrated")
+            gaps = [gap for e, entry in judged if (gap := grader_gap(e, entry)) is not None]
+            gap_note = f" (gap {statistics.mean(gaps):.2f})" if gaps else ""
+            rows.append(("Grader", (", ".join(rated) or "unrated") + gap_note))
+            issues = Counter(row["owner"] for row in self.findings(task_ids)["issues"])
+            owner_parts = [f"{owner}: {issues[owner]}" for owner in registry["owners"] if issues[owner]]
+            rows.append(("Issues by owner", ", ".join(owner_parts) or "none"))
+        lines = ["| Field | Value |", "|---|---|", *(f"| {k} | {v} |" for k, v in rows)]
+        return "\n".join(lines)
+
     def attempt_cell(self, execution: dict[str, Any]) -> str:
         """One attempt's diagnosis for the task table: the analyst's score, the grader rating and worst tier."""
         entry = self.judged.get(execution["execution_id"])
@@ -693,7 +737,7 @@ def csv_text(run: Run) -> str:
 
 
 def write_single_summary(run: Run) -> None:
-    """SUMMARY.md for one job: its numbers and where its one analysis is; scripts only."""
+    """SUMMARY.md for one job: one compact table and where its analysis lives; scripts only."""
     task_ids = [t for t in run.index["tasks"] if run.by_task[t]]
     names = ", ".join(ra_common.one_line(run.index["tasks"][t]["name"]) for t in task_ids)
     analyses = "\n".join(f"- `{path}`" for path in run.valid_analyses(task_ids)) or "(none is valid)"
@@ -708,7 +752,7 @@ def write_single_summary(run: Run) -> None:
                 "",
                 "## Results",
                 "",
-                run.stats_markdown(task_ids),
+                run.compact_single_markdown(task_ids),
                 "",
                 "## The analysis",
                 "",
