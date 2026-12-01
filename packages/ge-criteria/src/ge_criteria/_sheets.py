@@ -451,11 +451,8 @@ def _iter_companion_entries(
     *,
     allow_missing: bool = False,
 ) -> Iterator[tuple[Path, Path, int, Path, str, os.stat_result | None]]:
-    """Yield companion entries under pinned *cur_fd*, refusing symlinks.
-
-    Callers still verify regular files via ``open_regular_at``; when
-    *allow_missing* is true, vanished names yield ``stat=None``.
-    """
+    """Yield *cur_fd* entries, refusing symlinks (callers still use
+    ``open_regular_at``; *allow_missing* yields ``stat=None``)."""
     dir_stack: list[tuple[Any, Path, Path, int, Path, Iterator[str]]] = [
         (None, rel_dir, cur_dir, cur_fd, cur_resolved, iter(sorted(os.listdir(cur_fd))))
     ]
@@ -553,6 +550,9 @@ def _xls_cache_key(artifact: OpenedArtifact, workspace: Path | None) -> tuple[An
                                 )
                             )
                 companion_stats = tuple(entries)
+    # Review (_xls_cache_key), shown invalid: Harbor calls ge_criteria.verifier.run on
+    # a finished workspace with no concurrent writer under xls_conversion_cache(), so
+    # create+delete of <stem>_files across key checks cannot occur in grading.
     return (artifact.stat_key(), str(artifact.path), root_id, companion_stats)
 
 
@@ -754,17 +754,17 @@ def _validate_mht_payload(
             _validate_tabstrip_anchors(html_part, part_dir, temp_root, label)
 
 
-def _should_inspect_staged_file(file_path: Path, is_source: bool) -> tuple[bool, bytes]:
+def _should_inspect_staged_file(file_path: Path, is_source: bool) -> bool:
     """Peek a staged file header and skip obvious binary assets cleanly."""
     with file_path.open("rb") as handle:
         head = handle.read(64)
     if is_source and head.startswith(_OLE2_MAGIC):
-        return False, head
+        return False
     if not is_source and file_path.suffix.lower() not in _TEXT_PREFLIGHT_SUFFIXES:
         trimmed = head.lstrip()
         if not trimmed.startswith((b"MIME-Version:", b"<", b"@import")):
-            return False, head
-    return True, head
+            return False
+    return True
 
 
 def _validate_staged_xls_tree(
@@ -780,8 +780,7 @@ def _validate_staged_xls_tree(
         if not file_path.is_file() or file_path == destination:
             continue
         is_source = file_path == source
-        should_read, _head = _should_inspect_staged_file(file_path, is_source)
-        if not should_read:
+        if not _should_inspect_staged_file(file_path, is_source):
             continue
         raw = file_path.read_bytes()
         is_css = file_path.suffix.lower() == ".css"

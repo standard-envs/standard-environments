@@ -991,7 +991,7 @@ def test_offline_xls2xlsx_guards_refuse_network_and_escape_directly(
         assert any(getattr(r, "selectorText", None) == ".accent" for r in nested)
 
 
-def test_open_verified_artifact_closes_pinned_root_fd_on_exit(tmp_path):
+def test_open_verified_artifact_closes_pinned_root_fd_on_exit(tmp_path, monkeypatch):
     """Exiting or failing open_verified_artifact releases the duplicated root_fd."""
     import errno
     import os
@@ -1010,6 +1010,29 @@ def test_open_verified_artifact_closes_pinned_root_fd_on_exit(tmp_path):
     assert opened.root_fd is None
     with pytest.raises(OSError) as exc_info:
         os.fstat(pinned_fd)
+    assert exc_info.value.errno == errno.EBADF
+
+    # Also verify failed open_regular after os.dup(root_fd) closes the duplicated fd.
+    duplicated: list[int] = []
+    real_dup = os.dup
+
+    def track_dup(fd: int) -> int:
+        """Record duplicated descriptor for post-failure close verification."""
+        new_fd = real_dup(fd)
+        duplicated.append(new_fd)
+        return new_fd
+
+    def fail_open_regular(*args, **kwargs):
+        """Force ``open_regular`` refusal after ``os.dup`` runs."""
+        raise _sheets.NotRegularFileError("forced regular-file refusal")
+
+    monkeypatch.setattr(os, "dup", track_dup)
+    monkeypatch.setattr(_sheets, "open_regular", fail_open_regular)
+    with pytest.raises(_sheets.RefusedArtifact, match="forced regular-file refusal"):
+        _sheets.open_verified_artifact(ws, target, "book.xls")
+    assert len(duplicated) == 1
+    with pytest.raises(OSError) as exc_info:
+        os.fstat(duplicated[0])
     assert exc_info.value.errno == errno.EBADF
 
 
