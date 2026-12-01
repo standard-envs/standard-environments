@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 
 import { clearPendingWrites, pendingWrites } from "@/lib/pending-writes";
+import type { ApiKey } from "./api-keys-client";
 import type { ZeroApiKey, ZeroViewerProfile } from "@/lib/zero-reads";
 
 /** The replica's answers the three hooks read, set per test. */
