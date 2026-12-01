@@ -72,25 +72,32 @@ export function FailureTrace({
                   trialId,
                   `${trial.trial_name}/steps`,
                 );
-                const listings = await Promise.all(
+                const stepsListed = await Promise.all(
                   steps.directories.map(async (step) => ({
                     step,
                     listing: await fetchTrialFiles(trialId, step),
                   })),
                 );
-                const withVerifier = listings
-                  .filter(({ listing }) =>
-                    listing.files.some((file) =>
-                      file.path.endsWith("/test-stdout.txt"),
-                    ),
-                  )
-                  .map(({ step }) => step);
+                const verifierDirs = stepsListed.flatMap(({ listing }) =>
+                  listing.directories.filter((dir) => dir.endsWith("/verifier")),
+                );
+                const verifierListed = await Promise.all(
+                  verifierDirs.map(async (dir) => ({
+                    dir,
+                    listing: await fetchTrialFiles(trialId, dir),
+                  })),
+                );
+                const withStdout = verifierListed.filter(({ listing }) =>
+                  listing.files.some((file) =>
+                    file.path.endsWith("/test-stdout.txt"),
+                  ),
+                );
                 // One step's log is evidence; two cannot be attributed to this
                 // failure, so report the failed download rather than the wrong log.
-                if (withVerifier.length !== 1) throw error;
+                if (withStdout.length !== 1) throw error;
                 return fetchTrialFileDownload(
                   trialId,
-                  `${withVerifier[0]}/verifier/test-stdout.txt`,
+                  `${withStdout[0].dir}/test-stdout.txt`,
                 );
               }
             }}

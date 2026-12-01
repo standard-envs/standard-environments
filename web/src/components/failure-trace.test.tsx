@@ -72,20 +72,18 @@ it("refuses to pick between two step verifier logs", async () => {
   vi.mocked(trialStream.fetchTrialFiles).mockImplementation(
     /** Serve the step folder; its listing names the verifier log file. */
     async (_trialId, directory) => ({
-      files:
-        directory === `${TRIAL_FOLDER}/steps/one` ||
-        directory === `${TRIAL_FOLDER}/steps/two`
-          ? [
-              {
-                path: `${directory}/verifier/test-stdout.txt`,
-                mediaType: "text/plain",
-                sizeBytes: 12,
-                modifiedAt: null,
-                previewable: true,
-                downloadable: true,
-              },
-            ]
-          : [],
+      files: directory.endsWith("/verifier")
+        ? [
+            {
+              path: `${directory}/test-stdout.txt`,
+              mediaType: "text/plain",
+              sizeBytes: 12,
+              modifiedAt: null,
+              previewable: true,
+              downloadable: true,
+            },
+          ]
+        : [],
       truncated: false,
       directories:
         directory === `${TRIAL_FOLDER}/steps`
@@ -133,25 +131,24 @@ it("finds a failed step's verifier log from the folder listing", async () => {
   vi.mocked(trialStream.fetchTrialFiles).mockImplementation(
     /** Serve the step folder; its listing names the verifier log file. */
     async (_trialId, directory) => ({
-      files:
-        directory === `${TRIAL_FOLDER}/steps/tests:unit`
-          ? [
-              {
-                path: `${directory}/verifier/test-stdout.txt`,
-                mediaType: "text/plain",
-                sizeBytes: 12,
-                modifiedAt: null,
-                previewable: true,
-                downloadable: true,
-              },
-            ]
-          : [],
+      files: directory.endsWith("/verifier")
+        ? [
+            {
+              path: `${directory}/test-stdout.txt`,
+              mediaType: "text/plain",
+              sizeBytes: 12,
+              modifiedAt: null,
+              previewable: true,
+              downloadable: true,
+            },
+          ]
+        : [],
       truncated: false,
       directories:
         directory === `${TRIAL_FOLDER}/steps`
           ? [`${TRIAL_FOLDER}/steps/tests:unit`]
           : directory === `${TRIAL_FOLDER}/steps/tests:unit`
-            ? [`${TRIAL_FOLDER}/steps/tests:unit/verifier`]
+            ? [`${directory}/verifier`]
             : [],
     }),
   );

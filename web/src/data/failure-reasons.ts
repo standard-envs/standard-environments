@@ -74,17 +74,14 @@ export function referenceFailureMeaning(
   if (reason !== "verifier_not_scored" || !message) return null;
   const graderLines = message
     .split(/\r?\n/)
+    /** Drop quoted spans before a marker can match inside one. */
+    .map((line) => line.replace(QUOTED_SPAN, " ").trim())
     /** The grader marker on this line, or null. */
-    .map((line) => GRADER_MARKER.exec(line.trim()))
+    .map((line) => GRADER_MARKER.exec(line))
     /** Keep only lines the grader itself marked. */
     .filter((marker): marker is RegExpExecArray => marker !== null)
-    /** The grader's text from its marker on, with quoted spans removed. */
-    .map((marker) =>
-      marker.input
-        .slice(marker.index)
-        .replace(QUOTED_SPAN, " ")
-        .toLowerCase(),
-    );
+    /** The grader's text from its marker on. */
+    .map((marker) => marker.input.slice(marker.index).toLowerCase());
   return graderLines.some((line) =>
     REFERENCE_FAILURE_MARKS.some((mark) => {
       const at = line.indexOf(mark);
