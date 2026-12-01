@@ -23,6 +23,7 @@ from typing import Any
 from rewardkit import criterion
 
 from ._compare import compare
+from ._evidence import OpenedArtifact
 from ._missing import missing_artifact_fails
 from ._sheets import Resolver, resolve_artifact, resolve_reference
 
@@ -31,23 +32,23 @@ class DocumentError(ValueError):
     """Raised when a document cannot be read or a part does not exist."""
 
 
-def _extract_parts(target: Path) -> list[str]:
+def _extract_parts(artifact: OpenedArtifact) -> list[str]:
     """Return the document's text split into its natural units.
 
     The unit differs by format on purpose -- a PDF page and a PPTX slide are
     both "the thing a human points at" -- and joining them recovers the whole
     document, so callers never need to know which is which.
     """
-    suffix = target.suffix.lower()
+    suffix = artifact.suffix.lower()
 
     if suffix == ".docx":
-        return _extract_docx(target)
+        return _extract_docx(artifact)
     if suffix == ".pptx":
-        return _extract_pptx(target)
+        return _extract_pptx(artifact)
     if suffix == ".pdf":
-        return _extract_pdf(target)
+        return _extract_pdf(artifact)
     if suffix in {".txt", ".md"}:
-        return target.read_text(encoding="utf-8", errors="replace").splitlines()
+        return artifact.read_bytes().decode("utf-8", errors="replace").splitlines()
 
     raise DocumentError(
         f"unsupported document type {suffix!r}; "
@@ -55,7 +56,7 @@ def _extract_parts(target: Path) -> list[str]:
     )
 
 
-def _extract_docx(target: Path) -> list[str]:
+def _extract_docx(artifact: OpenedArtifact) -> list[str]:
     """Paragraphs, including text inside tables.
 
     Table text is included because a docx table cell is a paragraph container
@@ -64,7 +65,7 @@ def _extract_docx(target: Path) -> list[str]:
     """
     from docx import Document
 
-    document = Document(str(target))
+    document = Document(artifact.bytes_io())
     parts = [p.text for p in document.paragraphs]
     for table in document.tables:
         for row in table.rows:
@@ -72,12 +73,12 @@ def _extract_docx(target: Path) -> list[str]:
     return parts
 
 
-def _extract_pptx(target: Path) -> list[str]:
+def _extract_pptx(artifact: OpenedArtifact) -> list[str]:
     """One entry per slide, joining every shape that carries text."""
     from pptx import Presentation
 
     slides = []
-    for slide in Presentation(str(target)).slides:
+    for slide in Presentation(artifact.bytes_io()).slides:
         chunks = [
             shape.text_frame.text for shape in slide.shapes if shape.has_text_frame
         ]
@@ -85,7 +86,7 @@ def _extract_pptx(target: Path) -> list[str]:
     return slides
 
 
-def _extract_pdf(target: Path) -> list[str]:
+def _extract_pdf(artifact: OpenedArtifact) -> list[str]:
     """One entry per page of extracted text.
 
     Scanned PDFs with no text layer yield empty strings rather than an error;
@@ -94,14 +95,21 @@ def _extract_pdf(target: Path) -> list[str]:
     """
     from pypdf import PdfReader
 
-    return [(page.extract_text() or "") for page in PdfReader(str(target)).pages]
+    return [
+        (page.extract_text() or "") for page in PdfReader(artifact.bytes_io()).pages
+    ]
 
 
 def _text_of(
-    workspace: Path, path: str, part: int | None, resolver: Resolver = resolve_artifact
+    workspace: Path,
+    path: str,
+    part: int | None,
+    resolver: Resolver | None = None,
 ) -> str:
     """Text of *path*, found by *resolver* (the agent's output by default)."""
-    parts = _extract_parts(resolver(workspace, path))
+    resolve = resolve_artifact if resolver is None else resolver
+    with resolve(workspace, path) as artifact:
+        parts = _extract_parts(artifact)
     if part is None:
         return "\n".join(parts)
     if not 0 <= part < len(parts):
@@ -163,7 +171,8 @@ def document_part_count(
         op: ``equals_number``, ``greater_than``, or ``less_than``. The bound
             for the inequalities is taken from *expected*.
     """
-    count = len(_extract_parts(resolve_artifact(workspace, path)))
+    with resolve_artifact(workspace, path) as artifact:
+        count = len(_extract_parts(artifact))
     return compare(
         count,
         op,
@@ -198,8 +207,8 @@ def docx_table_cell_matches(
     """
     from docx import Document
 
-    target = resolve_artifact(workspace, path)
-    document = Document(str(target))
+    with resolve_artifact(workspace, path) as artifact:
+        document = Document(artifact.bytes_io())
 
     if not 0 <= table < len(document.tables):
         raise DocumentError(

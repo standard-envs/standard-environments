@@ -28,11 +28,13 @@ class ImageError(ValueError):
     """Raised when an image or page cannot be read."""
 
 
-def _open(workspace: Path, path: str, resolver: Resolver = resolve_artifact):
+def _open(workspace: Path, path: str, resolver: Resolver | None = None):
     """Open *path* as RGB, found by *resolver* (the agent's output by default)."""
     from PIL import Image
 
-    return Image.open(resolver(workspace, path)).convert("RGB")
+    resolve = resolve_artifact if resolver is None else resolver
+    with resolve(workspace, path) as artifact, Image.open(artifact.bytes_io()) as img:
+        return img.convert("RGB")
 
 
 def _similarity(first, second) -> float:
@@ -131,12 +133,12 @@ def pdf_page_similarity(
     Requires poppler (``pdftoppm``) on PATH -- it is installed in the platform
     verifier image.
     """
-    from pdf2image import convert_from_path
+    from pdf2image import convert_from_bytes
 
-    target = resolve_artifact(workspace, path)
-    pages = convert_from_path(
-        str(target), dpi=dpi, first_page=page + 1, last_page=page + 1
-    )
+    with resolve_artifact(workspace, path) as artifact:
+        pages = convert_from_bytes(
+            artifact.read_bytes(), dpi=dpi, first_page=page + 1, last_page=page + 1
+        )
     if not pages:
         raise ImageError(f"{path} has no page at index {page}")
 

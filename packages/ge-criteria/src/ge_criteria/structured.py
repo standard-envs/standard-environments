@@ -29,14 +29,14 @@ class StructuredError(ValueError):
     """Raised when a document cannot be parsed or a rubric is malformed."""
 
 
-def _load_json(
-    workspace: Path, path: str, resolver: Resolver = resolve_artifact
-) -> Any:
+def _load_json(workspace: Path, path: str, resolver: Resolver | None = None) -> Any:
     """Parse *path* as JSON, found by *resolver* (the agent's output by default)."""
-    target = resolver(workspace, path)
-    text = target.read_text(encoding="utf-8-sig", errors="replace")
+    resolve = resolve_artifact if resolver is None else resolver
+    with resolve(workspace, path) as artifact:
+        text = artifact.read_bytes().decode("utf-8-sig", errors="replace")
+        suffix = artifact.suffix.lower()
     try:
-        if target.suffix.lower() in {".jsonl", ".ndjson"}:
+        if suffix in {".jsonl", ".ndjson"}:
             return [json.loads(line) for line in text.splitlines() if line.strip()]
         return json.loads(text)
     except json.JSONDecodeError as exc:
@@ -262,7 +262,8 @@ def ical_event_matches(
     """
     from icalendar import Calendar
 
-    raw = resolve_artifact(workspace, path).read_bytes()
+    with resolve_artifact(workspace, path) as artifact:
+        raw = artifact.read_bytes()
     calendar = Calendar.from_ical(raw)
 
     for component in calendar.walk("VEVENT"):

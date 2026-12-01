@@ -17,17 +17,24 @@ them.
 from __future__ import annotations
 
 import csv
+import errno
+import io
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from ._evidence import artifact_refusal
+from ._evidence import (
+    NotRegularFileError,
+    OpenedArtifact,
+    artifact_refusal,
+    open_regular,
+    private_temp_dir,
+)
 
 #: Finds a criterion's file in the workspace: the agent's output or a rubric reference.
-Resolver = Callable[[Path, str], Path]
+Resolver = Callable[[Path, str], OpenedArtifact]
 
 EXCEL_SUFFIXES = frozenset({".xlsx", ".xlsm", ".xls"})
 SUPPORTED_SUFFIXES = frozenset({".csv", ".tsv", *EXCEL_SUFFIXES})
@@ -153,11 +160,8 @@ def parse_range(ref: str) -> list[Cell]:
     ]
 
 
-def resolve_reference(workspace: Path, path: str) -> Path:
-    """Find *path* in *workspace*; a glob takes its lexicographically first match.
-
-    Rubric references use it as is; agent output goes through ``resolve_artifact``.
-    """
+def _resolve_path(workspace: Path, path: str) -> Path:
+    """Return *path* in *workspace*, taking the first lexicographical glob match."""
     candidate = workspace / path
     if candidate.exists():
         return candidate
@@ -168,15 +172,37 @@ def resolve_reference(workspace: Path, path: str) -> Path:
     return matches[0]
 
 
-def resolve_artifact(workspace: Path, path: str) -> Path:
-    """Resolve the agent's output *path*, refusing links, escapes and non-files."""
-    # A glob lands on its first match and a link there fails the criterion: skipping
-    # it would pick a different file than the rubric's path names.
-    target = resolve_reference(workspace, path)
+def resolve_reference(workspace: Path, path: str) -> OpenedArtifact:
+    """Open rubric reference *path* in *workspace* without agent artifact limits."""
+    target = _resolve_path(workspace, path)
+    return OpenedArtifact(target, target.open("rb"))
+
+
+def open_verified_artifact(workspace: Path, target: Path, label: str) -> OpenedArtifact:
+    """Validate and open an existing workspace path with ``O_NOFOLLOW`` + ``fstat``."""
     reason = artifact_refusal(target, workspace)
     if reason is not None:
-        raise RefusedArtifact(f"agent artifact {path!r} refused: {reason}")
-    return target
+        raise RefusedArtifact(f"agent artifact {label!r} refused: {reason}")
+    # Open the verified file descriptor right away so swaps between check and read fail.
+    try:
+        return OpenedArtifact(target, open_regular(target, root=workspace))
+    except NotRegularFileError as exc:
+        raise RefusedArtifact(f"agent artifact {label!r} refused: {exc}") from exc
+    except FileNotFoundError as exc:
+        raise MissingArtifact(f"no file in workspace matching {label!r}") from exc
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise RefusedArtifact(
+                f"agent artifact {label!r} refused: symbolic links are not allowed"
+            ) from exc
+        raise
+
+
+def resolve_artifact(workspace: Path, path: str) -> OpenedArtifact:
+    """Open the agent's output *path*, refusing links, escapes and non-files."""
+    # A glob lands on its first match and a link there fails the criterion: skipping
+    # it would pick a different file than the rubric's path names.
+    return open_verified_artifact(workspace, _resolve_path(workspace, path), path)
 
 
 def load_grid(workspace: Path, path: str, sheet: str | None = None) -> Grid:
@@ -186,29 +212,30 @@ def load_grid(workspace: Path, path: str, sheet: str | None = None) -> Grid:
     cached result. Checking the formula text itself is what
     :func:`load_workbook` and the formatting criteria are for.
     """
-    target = resolve_artifact(workspace, path)
-    suffix = target.suffix.lower()
+    with resolve_artifact(workspace, path) as artifact:
+        suffix = artifact.suffix.lower()
 
-    if suffix not in SUPPORTED_SUFFIXES:
-        raise SheetError(
-            f"unsupported spreadsheet type {suffix!r} for {target.name}; "
-            f"expected one of {sorted(SUPPORTED_SUFFIXES)}"
-        )
+        if suffix not in SUPPORTED_SUFFIXES:
+            raise SheetError(
+                f"unsupported spreadsheet type {suffix!r} for {artifact.name}; "
+                f"expected one of {sorted(SUPPORTED_SUFFIXES)}"
+            )
 
-    if suffix in {".csv", ".tsv"}:
-        return _load_delimited(target, delimiter="\t" if suffix == ".tsv" else ",")
-    return _load_excel_values(target, sheet)
+        if suffix in {".csv", ".tsv"}:
+            return _load_delimited(
+                artifact.read_bytes(), delimiter="\t" if suffix == ".tsv" else ","
+            )
+        return _load_excel_values(artifact, sheet)
 
 
-def _load_delimited(target: Path, delimiter: str) -> Grid:
-    text = _read_text(target)
+def _load_delimited(raw: bytes, delimiter: str) -> Grid:
+    text = _decode_text(raw)
     reader = csv.reader(text.splitlines(), delimiter=delimiter)
     return Grid(rows=[[_coerce(cell) for cell in row] for row in reader])
 
 
-def _read_text(target: Path) -> str:
-    """Read text, trying the encodings that real-world CSV exports use."""
-    raw = target.read_bytes()
+def _decode_text(raw: bytes) -> str:
+    """Decode bytes, trying the encodings that real-world CSV exports use."""
     for encoding in ("utf-8-sig", "utf-8", "cp1252", "latin-1"):
         try:
             return raw.decode(encoding)
@@ -231,13 +258,10 @@ def _coerce(value: str) -> Any:
         return value
 
 
-def _load_excel_values(target: Path, sheet: str | None) -> Grid:
-    from openpyxl import load_workbook
-
-    source = _as_xlsx(target)
-    workbook = load_workbook(source, data_only=True, read_only=True)
+def _load_excel_values(artifact: OpenedArtifact, sheet: str | None) -> Grid:
+    workbook = _load_workbook(artifact, data_only=True, read_only=True)
     try:
-        worksheet = _pick_sheet(workbook, sheet, target.name)
+        worksheet = _pick_sheet(workbook, sheet, artifact.name)
         return Grid(rows=[list(row) for row in worksheet.iter_rows(values_only=True)])
     finally:
         workbook.close()
@@ -250,16 +274,14 @@ def load_workbook_styled(workspace: Path, path: str, sheet: str | None = None):
     ``data_only=False``, which is the only way to see formula text, and avoids
     read-only mode, which strips the style objects the formatting checks need.
     """
-    from openpyxl import load_workbook
+    with resolve_artifact(workspace, path) as artifact:
+        if artifact.suffix.lower() not in EXCEL_SUFFIXES:
+            raise SheetError(
+                f"formatting checks require an Excel file, got {artifact.suffix!r}"
+            )
 
-    target = resolve_artifact(workspace, path)
-    if target.suffix.lower() not in EXCEL_SUFFIXES:
-        raise SheetError(
-            f"formatting checks require an Excel file, got {target.suffix!r}"
-        )
-
-    workbook = load_workbook(_as_xlsx(target), data_only=False)
-    return workbook, _pick_sheet(workbook, sheet, target.name)
+        workbook = _load_workbook(artifact, data_only=False, read_only=False)
+        return workbook, _pick_sheet(workbook, sheet, artifact.name)
 
 
 def _pick_sheet(workbook: Any, sheet: str | None, filename: str):
@@ -281,23 +303,27 @@ def _pick_sheet(workbook: Any, sheet: str | None, filename: str):
     return workbook.worksheets[0]
 
 
-@lru_cache(maxsize=32)
-def _convert_xls(source: str, mtime: float) -> Path:
-    """Convert a legacy ``.xls`` to ``.xlsx`` beside it, cached per file version.
+def _xlsx_stream(artifact: OpenedArtifact) -> io.BytesIO:
+    """Return an openpyxl stream, converting ``.xls`` in a private temp dir."""
+    if artifact.suffix.lower() != ".xls":
+        return artifact.bytes_io()
 
-    ``mtime`` is part of the cache key so a rewritten file is reconverted
-    rather than served stale.
-    """
     from xls2xlsx import XLS2XLSX
 
-    src = Path(source)
-    destination = src.with_suffix(".ge-converted.xlsx")
-    XLS2XLSX(str(src)).to_xlsx(str(destination))
-    return destination
+    # Convert from the verified open bytes inside a private folder removed on exit
+    # so nothing is ever written beside the workspace artifact.
+    with private_temp_dir() as temp_dir:
+        source = artifact.temp_copy(temp_dir, filename="source.xls")
+        destination = temp_dir / "converted.xlsx"
+        XLS2XLSX(str(source), dirname=str(temp_dir)).to_xlsx(str(destination))
+        return io.BytesIO(destination.read_bytes())
 
 
-def _as_xlsx(target: Path) -> Path:
-    """Return an openpyxl-readable path, converting ``.xls`` if needed."""
-    if target.suffix.lower() != ".xls":
-        return target
-    return _convert_xls(str(target), target.stat().st_mtime)
+def _load_workbook(
+    artifact: OpenedArtifact, *, data_only: bool, read_only: bool
+) -> Any:
+    from openpyxl import load_workbook
+
+    return load_workbook(
+        _xlsx_stream(artifact), data_only=data_only, read_only=read_only
+    )
