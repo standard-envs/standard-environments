@@ -1,0 +1,56 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-112-zero-1-12-landing"
+  at: "2026-12-01T02:58:01.929019Z"
+  kind: reread
+  status: pass
+  method: "Read the Zero version and rollout passages against the landing manifest and lock, the cache and web pins, and the restored exact-pin test. Read the Aikido override paragraph against the landing lock entries for Zero, oxfmt and tinypool."
+  details: "Records the final equal pins and the sequence of the two STA-112 releases."
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "codex/sta-112-zero-1-12-landing"
+  at: "2026-12-01T02:58:01.929019Z"
+  kind: reread
+  status: pass
+  method: "Read the Zero version and rollout passages against the landing manifest and lock, the cache and web pins, and the restored exact-pin test. Read the Aikido override paragraph against the landing lock entries for Zero, oxfmt and tinypool."
+  details: "Records the final equal pins and the sequence of the two STA-112 releases."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-112-zero-1-12-landing"
+  at: "2026-12-01T02:58:03.455606Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for landing, Zero, deploy order, rollback and the release chain. The runbook already requires the first release and its live read before this landing upgrade, with the inverse order on rollback. The remaining text was not read."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "codex/sta-112-zero-1-12-landing"
+  at: "2026-12-01T02:58:04.926379Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for Zero, Node, npm, Next.js release-age exceptions, Undici and the pin tests. Restoring exact Zero equality changes no security floor, libc check or release-age policy. The remaining text was not read."
+- note: "okf/research/aikido-next-2026-11-16.md"
+  by: "codex/sta-112-zero-1-12-landing"
+  at: "2026-12-01T02:58:04.926379Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for Zero, Node, npm, Next.js release-age exceptions, Undici and the pin tests. Restoring exact Zero equality changes no security floor, libc check or release-age policy. The remaining text was not read."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "codex/sta-112-zero-1-12-landing"
+  at: "2026-12-01T02:58:04.926379Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for Zero, Node, npm, Next.js release-age exceptions, Undici and the pin tests. Restoring exact Zero equality changes no security floor, libc check or release-age policy. The remaining text was not read."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "codex/sta-112-zero-1-12-landing"
+  at: "2026-12-01T02:58:04.926379Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for Zero, Node, npm, Next.js release-age exceptions, Undici and the pin tests. Restoring exact Zero equality changes no security floor, libc check or release-age policy. The remaining text was not read."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-112-zero-1-12-landing"
+  at: "2026-12-01T02:58:06.419165Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the Zero pin, permission path and live query behavior. The changes update the separately shipped public landing client and preserve the measured backend results and campaign reads. The remaining text was not read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-112-zero-1-12-landing"
+  at: "2026-12-01T02:58:06.419165Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the Zero pin, permission path and live query behavior. The changes update the separately shipped public landing client and preserve the measured backend results and campaign reads. The remaining text was not read."
