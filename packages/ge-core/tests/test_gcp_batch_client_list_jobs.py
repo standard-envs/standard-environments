@@ -1,4 +1,4 @@
-"""`GoogleBatchClient.list_jobs` waits for every region before it raises."""
+"""`list_jobs` waits for every region before it raises a region failure."""
 
 from __future__ import annotations
 
@@ -18,24 +18,20 @@ SLOW_SECONDS = 0.2
 
 
 class _RegionApi:
-    """Fake Batch API: `bad` fails now; `slow` waits; `late` fails once `bad` has."""
+    """Fake Batch API: `bad` fails; `slow` waits; `late` fails."""
 
     def __init__(self) -> None:
-        """Start with no region finished and no failure yet."""
+        """Start with no region finished."""
         self.finished: set[str] = set()
-        self.bad_failed = threading.Event()
 
     def list_jobs(self, *, request: Any) -> list[batch_v1.Job]:
         """Run one region's list, failing or waiting as the fixture names require."""
         region = request.parent.rsplit("/", 1)[-1]
         if region == "bad":
             self.finished.add(region)
-            self.bad_failed.set()
             raise RuntimeError("bad region unreachable")
         if region == "slow":
             time.sleep(SLOW_SECONDS)
-        if region == "late":
-            self.bad_failed.wait(timeout=5)
         self.finished.add(region)
         if region == "late":
             raise ValueError("late region refused")
@@ -60,10 +56,27 @@ async def test_list_jobs_waits_for_sibling_region_before_raising() -> None:
     assert "slow" in api.finished
 
 
-async def test_list_jobs_raises_the_first_error_to_occur_not_the_first_region() -> None:
-    """The earlier failure in time is raised, once the later region has finished."""
+async def test_list_jobs_raises_the_first_error_to_occur_not_the_first_region(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Raise the error that happens first in time; `late` starts after `bad` fails."""
     api = _RegionApi()
     client = _google_batch(api)
+    real_to_thread = asyncio.to_thread
+    bad_failed = asyncio.Event()
+
+    async def gated_to_thread(func: Any, region: str) -> Any:
+        """Run one region; `late` waits until `bad`'s failure reaches the loop."""
+        if region == "late":
+            await asyncio.wait_for(bad_failed.wait(), timeout=5)
+            return await real_to_thread(func, region)
+        try:
+            return await real_to_thread(func, region)
+        except BaseException:
+            bad_failed.set()
+            raise
+
+    monkeypatch.setattr(asyncio, "to_thread", gated_to_thread)
     with pytest.raises(RuntimeError, match="bad region unreachable"):
         await client.list_jobs("filter", regions=["late", "bad"])
     assert "late" in api.finished
