@@ -11,9 +11,8 @@ check ("nop scores 0.0") could never pass for any task using such a criterion.
 The distinction this module draws is therefore:
 
 - **Missing artifact** -> score 0.0. The agent did not do the work. That is a
-  task failure and a legitimate, expected grading outcome. An artifact the
-  agent may not use (a link, a path out of the workspace, a directory) scores
-  the same.
+  task failure and a legitimate, expected grading outcome.
+- **Refused artifact** (a link, an escape, a directory) -> score 0.0 the same way.
 - **Everything else** -> raise. An unknown operator, a bad cell reference, a
   malformed schema, a missing sheet: these are bugs in the rubric, and
   reporting them as a failing task would hide them behind a plausible-looking

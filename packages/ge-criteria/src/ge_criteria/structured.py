@@ -22,14 +22,16 @@ from rewardkit import criterion
 
 from ._compare import compare
 from ._missing import missing_artifact_fails
-from ._sheets import resolve_artifact, resolve_reference
+from ._sheets import Resolver, resolve_artifact, resolve_reference
 
 
 class StructuredError(ValueError):
     """Raised when a document cannot be parsed or a rubric is malformed."""
 
 
-def _load_json(workspace: Path, path: str, resolver=resolve_artifact) -> Any:
+def _load_json(
+    workspace: Path, path: str, resolver: Resolver = resolve_artifact
+) -> Any:
     """Parse *path* as JSON, found by *resolver* (the agent's output by default)."""
     target = resolver(workspace, path)
     text = target.read_text(encoding="utf-8-sig", errors="replace")

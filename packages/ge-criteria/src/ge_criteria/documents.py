@@ -24,7 +24,7 @@ from rewardkit import criterion
 
 from ._compare import compare
 from ._missing import missing_artifact_fails
-from ._sheets import resolve_artifact, resolve_reference
+from ._sheets import Resolver, resolve_artifact, resolve_reference
 
 
 class DocumentError(ValueError):
@@ -98,7 +98,7 @@ def _extract_pdf(target: Path) -> list[str]:
 
 
 def _text_of(
-    workspace: Path, path: str, part: int | None, resolver=resolve_artifact
+    workspace: Path, path: str, part: int | None, resolver: Resolver = resolve_artifact
 ) -> str:
     """Text of *path*, found by *resolver* (the agent's output by default)."""
     parts = _extract_parts(resolver(workspace, path))

@@ -21,14 +21,14 @@ from pathlib import Path
 from rewardkit import criterion
 
 from ._missing import missing_artifact_fails
-from ._sheets import resolve_artifact, resolve_reference
+from ._sheets import Resolver, resolve_artifact, resolve_reference
 
 
 class ImageError(ValueError):
     """Raised when an image or page cannot be read."""
 
 
-def _open(workspace: Path, path: str, resolver=resolve_artifact):
+def _open(workspace: Path, path: str, resolver: Resolver = resolve_artifact):
     """Open *path* as RGB, found by *resolver* (the agent's output by default)."""
     from PIL import Image
 

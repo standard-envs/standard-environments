@@ -18,12 +18,16 @@ from __future__ import annotations
 
 import csv
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from ._evidence import artifact_refusal
+
+#: Finds a criterion's file in the workspace: the agent's output or a rubric reference.
+Resolver = Callable[[Path, str], Path]
 
 EXCEL_SUFFIXES = frozenset({".xlsx", ".xlsm", ".xls"})
 SUPPORTED_SUFFIXES = frozenset({".csv", ".tsv", *EXCEL_SUFFIXES})
@@ -46,10 +50,7 @@ class MissingArtifact(SheetError):
 
 
 class RefusedArtifact(MissingArtifact):
-    """Raised when the agent's file is a link, escapes the workspace, or is not a file.
-
-    It scores like a missing file: the agent did not produce a usable artifact.
-    """
+    """The agent's file is a link, escapes the workspace or is not a file."""
 
 
 @dataclass(frozen=True)
@@ -150,7 +151,7 @@ def parse_range(ref: str) -> list[Cell]:
 
 
 def resolve_reference(workspace: Path, path: str) -> Path:
-    """Resolve a rubric's own reference or schema *path*, accepting a glob.
+    """Find *path* in *workspace*, accepting a glob; rubric references use it as is.
 
     Agent output filenames are often only known by shape (``report_*.xlsx``),
     which is the "artifact selection" the legacy suite handled with a
@@ -169,6 +170,8 @@ def resolve_reference(workspace: Path, path: str) -> Path:
 
 def resolve_artifact(workspace: Path, path: str) -> Path:
     """Resolve the agent's output *path*, refusing links, escapes and non-files."""
+    # A glob lands on its first match and a link there fails the criterion: skipping
+    # it would pick a different file than the rubric's path names (STA-82 review).
     target = resolve_reference(workspace, path)
     reason = artifact_refusal(target, workspace)
     if reason is not None:

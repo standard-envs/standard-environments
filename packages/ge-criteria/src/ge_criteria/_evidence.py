@@ -47,6 +47,7 @@ def artifact_refusal(path: Path, workspace: Path) -> str | None:
     reason = refusal(path, allowed_root(path, workspace))
     if reason is not None:
         return reason
+    # Hard links are not refused, as for judge evidence: STA-82 names four checks.
     try:
         if not stat.S_ISREG(path.lstat().st_mode):
             return "path is not a regular file"
