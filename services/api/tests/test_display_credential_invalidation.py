@@ -296,14 +296,22 @@ async def test_failed_prep_and_non_purge_updates_never_delete_a_ready_transcript
         )
     )
     # Missing trajectory for a newer source never stamps the new source_revision
-    # onto the older artifacts' saved transcript.
+    # onto the older artifacts' saved transcript, and _record_failure keeps it.
     await trial_display.save_trial_display(session, trial_id, secrets)
+    await display_preparation._record_failure(session, None, trial_id)
+    await session.commit()
     row = await session.get(
         TrialDisplayProjection,
         (trial_id, trial_display.DEFAULT_ARTIFACT),
         populate_existing=True,
     )
     assert row is not None and row.source_revision == rev_before_source_change
+    assert row.metadata_document is not None
+    assert list(
+        await session.scalars(
+            sa.select(TrialDisplayChunk).where(TrialDisplayChunk.trial_id == trial_id)
+        )
+    )
 
     # Admin run_purge (purged_at) is the one deletion that removes it.
     job = await session.get(JobSubmission, trial_row.job_id, populate_existing=True)

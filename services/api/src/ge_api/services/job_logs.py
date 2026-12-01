@@ -166,7 +166,7 @@ async def build_run_scrubber_with_fingerprint(
         Coroutine[Any, Any, tuple[Scrubber, str]],
     ] = credential_scrubber,
 ) -> tuple[Scrubber, str] | None:
-    """Build run scrubber and digest, joined with source run; None only on outage."""
+    """Build run scrubber and digest with source run (warns if absent); None if down."""
     if job_id is None:
         return Scrubber(), digest_bytes(b"[]")
     # Reloaded whole: the scrubber walks the row's eager relationships.

@@ -73,9 +73,12 @@ BEGIN
    UPDATE trial_display_projections SET state='pending'
     WHERE trial_id=NEW.trial_id AND state='ready';
   END IF;
-  IF NEW.finished_at IS NOT NULL AND NOT EXISTS (
+  IF EXISTS (
    SELECT 1 FROM job_submissions j
-    WHERE j.job_id=NEW.job_id AND j.purged_at IS NOT NULL
+    WHERE j.job_id=NEW.job_id
+     AND j.purged_at IS NULL
+     AND (NEW.finished_at IS NOT NULL
+      OR j.status IN ('failed', 'cancelled'))
   ) THEN
    INSERT INTO display_projection_jobs(trial_id) VALUES (NEW.trial_id)
    ON CONFLICT (trial_id) WHERE trial_id IS NOT NULL DO UPDATE SET
@@ -98,6 +101,26 @@ CREATE TRIGGER job_display_enqueue
   OR (OLD.status IS DISTINCT FROM NEW.status
    AND NEW.status IN ('succeeded', 'failed', 'cancelled')))
  EXECUTE FUNCTION enqueue_display_projection();
+""")
+    op.execute("""
+INSERT INTO display_projection_jobs(trial_id)
+ SELECT t.trial_id
+  FROM trials t
+  JOIN job_submissions j ON j.job_id = t.job_id
+  LEFT JOIN trial_display_projections p
+   ON p.trial_id = t.trial_id AND p.artifact_path = 'agent/trajectory.json'
+  WHERE j.purged_at IS NULL
+   AND (t.finished_at IS NOT NULL
+    OR j.status IN ('succeeded', 'failed', 'cancelled'))
+   AND (p.trial_id IS NULL OR p.state = 'failed')
+ON CONFLICT (trial_id) WHERE trial_id IS NOT NULL DO UPDATE SET
+ available_at=CASE WHEN display_projection_jobs.lease_id IS NULL
+  THEN now() ELSE display_projection_jobs.available_at END,
+ attempts=CASE WHEN display_projection_jobs.lease_id IS NULL
+  THEN 0 ELSE display_projection_jobs.attempts END,
+ error=CASE WHEN display_projection_jobs.lease_id IS NULL
+  THEN NULL ELSE display_projection_jobs.error END,
+ generation=display_projection_jobs.generation+1
 """)
 
 

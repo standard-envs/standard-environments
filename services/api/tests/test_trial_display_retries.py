@@ -30,6 +30,11 @@ async def test_source_trigger_requeues_all_scopes_after_mid_publish_change(
     trial.finished_at = datetime.now(UTC)
     trial_id = trial.trial_id
     await session.flush()
+    initial_request = await session.scalar(
+        sa.select(DisplayProjectionJob).where(DisplayProjectionJob.trial_id == trial_id)
+    )
+    assert initial_request is not None
+    initial_generation = initial_request.generation
     job = await session.get(JobSubmission, trial.job_id)
     step_path = "steps/step-1/agent/trajectory.json"
     monkeypatch.setattr(session, "close", AsyncMock())
@@ -84,7 +89,7 @@ async def test_source_trigger_requeues_all_scopes_after_mid_publish_change(
     request = await session.scalar(
         sa.select(DisplayProjectionJob).where(DisplayProjectionJob.trial_id == trial_id)
     )
-    assert request is not None and request.generation == 2
+    assert request is not None and request.generation == initial_generation + 1
     assert request.attempts == 0 and request.lease_id is None
     # Non-purge source updates keep committed rows intact and mark them pending
     # so Zero stops serving stale revisions while replacement runs.
