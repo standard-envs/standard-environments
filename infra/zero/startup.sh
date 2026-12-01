@@ -18,7 +18,11 @@ if ! command -v docker >/dev/null; then
   apt-get update
   apt-get install -y --no-install-recommends docker-ce=5:29.8.0-1~debian.12~bookworm \
     docker-ce-cli=5:29.8.0-1~debian.12~bookworm containerd.io=2.3.5-1~debian.12~bookworm \
-    docker-compose-plugin=5.5.1-1~debian.12~bookworm jq
+    docker-compose-plugin=5.5.1-1~debian.12~bookworm jq nftables
+fi
+if ! command -v nft >/dev/null && [ ! -x /usr/sbin/nft ]; then
+  apt-get update
+  apt-get install -y --no-install-recommends nftables
 fi
 install -d -m 0700 /etc/ge-zero
 install -d -m 0755 /var/lib/ge-zero

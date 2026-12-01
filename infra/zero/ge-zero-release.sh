@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Polls the release bucket's zero.json (written by Deploy) and swaps Zero between blue/green slots
 # with an atomic nftables redirect on port 4848. A failed standby swap keeps the active slot untouched.
-# Usage: ge-zero-release.sh [--once]
+# Usage: ge-zero-release.sh [--once | --ensure-slot-dirs <slot> | --redirect <slot>]
 set -uo pipefail
 umask 077
 readonly config_dir="${GE_ZERO_CONFIG_DIR:-/etc/ge-zero}"
@@ -11,20 +11,36 @@ readonly storage="${GE_STORAGE_URL:-https://storage.googleapis.com}"
 readonly poll="${GE_ZERO_RELEASE_POLL_SECONDS:-30}"
 readonly nft_bin="${GE_NFT_BIN:-$(command -v nft 2>/dev/null || echo /usr/sbin/nft)}"
 
-# Read one instance attribute from the metadata service.
+# Read one instance attribute from the GCE metadata service.
 attribute() { curl -fsS --max-time 30 -H 'Metadata-Flavor: Google' "$md/instance/attributes/$1"; }
 
-# Publish what happened as a guest attribute, for whoever asks the VM; a failed write is logged.
+# Publish rollout status as a guest attribute; log if the metadata write fails.
 report() {
   echo "ge-zero-release: $1"
   curl -fsS --max-time 30 -X PUT -H 'Metadata-Flavor: Google' --data "$1" "$md/instance/guest-attributes/ge/zero-release" >/dev/null 2>&1 \
     || echo "ge-zero-release: could not write guest attribute ge/zero-release" >&2
 }
 
+# Run docker compose inside the Zero configuration directory.
 compose() { docker compose --project-directory "$config_dir" "$@"; }
 
+# Remove every image no container references; never fail a swap if prune errors.
 prune_images() { docker image prune -af >/dev/null || echo "ge-zero-release: image prune failed" >&2; }
 
+# Return the loopback listener port bound by the named slot.
+slot_port() { [ "$1" = green ] && echo 24848 || echo 14848; }
+
+# Read a single key's value from .env in config_dir.
+read_env_var() { sed -n "s/^$1=//p" "$config_dir/.env" 2>/dev/null | head -n 1; }
+
+# Create a slot data directory owned by container user 1000:1000 when running as root.
+ensure_slot_dir() {
+  mkdir -p "$1"
+  chmod 0755 "$1"
+  [ "$(id -u)" -eq 0 ] && chown 1000:1000 "$1" || true
+}
+
+# Print existing Litestream lineage directory basenames, one per line.
 list_lineages() {
   local dir
   for dir in "$data_dir/litestream"/*; do
@@ -32,28 +48,22 @@ list_lineages() {
   done
 }
 
-find_new_lineage() {
+# Print newly added Litestream lineage directories relative to the pre-start snapshot.
+list_new_lineages() {
   local before="$1" name
   while IFS= read -r name; do
     [ -n "$name" ] || continue
-    printf '%s\n' "$before" | grep -qxF -- "$name" || { printf '%s\n' "$name"; return 0; }
+    printf '%s\n' "$before" | grep -qxF -- "$name" || printf '%s\n' "$name"
   done < <(list_lineages)
 }
 
-prune_new_lineages() {
-  local before="$1" name
-  while IFS= read -r name; do
-    [ -n "$name" ] || continue
-    printf '%s\n' "$before" | grep -qxF -- "$name" || rm -rf "$data_dir/litestream/$name" 2>/dev/null || true
-  done < <(list_lineages)
-}
-
-# Remove superseded Litestream lineage folders, keeping only the active slot's and the just-retired rollback target.
+# Prune superseded Litestream lineages only when standby's new lineage is unambiguously known.
 prune_lineages() {
-  local keep_active="" keep_retired="" dir base
+  local verified_new="$1" keep_active="" keep_retired="" dir base
+  [ -n "$verified_new" ] || return 0
   keep_active="$(cat "$config_dir/active-lineage" 2>/dev/null || true)"
   keep_retired="$(cat "$config_dir/previous-lineage" 2>/dev/null || true)"
-  [ -n "$keep_active$keep_retired" ] || return 0
+  [ -n "$keep_active" ] || return 0
   for dir in "$data_dir/litestream"/*; do
     [ -e "$dir" ] || continue
     base="$(basename "$dir")"
@@ -63,18 +73,12 @@ prune_lineages() {
   done
 }
 
-slot_port() { [ "$1" = green ] && echo 24848 || echo 14848; }
-other_slot() { [ "$1" = green ] && echo blue || echo green; }
-
-read_env_var() { sed -n "s/^$1=//p" "$config_dir/.env" 2>/dev/null | head -n 1; }
-
-ensure_slot_dir() {
-  mkdir -p "$1"
-  chmod 0755 "$1"
-  [ "$(id -u)" -eq 0 ] && chown 1000:1000 "$1" || true
-}
-
+# Atomically swap the dedicated inet nat table redirecting TCP 4848 to the target slot port.
 apply_redirect() {
+  command -v "$nft_bin" >/dev/null 2>&1 || [ -x "$nft_bin" ] || {
+    echo "ge-zero-release: nft binary missing: $nft_bin" >&2
+    return 1
+  }
   "$nft_bin" -f - <<EOF
 add table inet ge_zero_redirect
 delete table inet ge_zero_redirect
@@ -91,6 +95,7 @@ table inet ge_zero_redirect {
 EOF
 }
 
+# Run compose with explicit blue/green image variables so interpolation never fails.
 compose_with_images() {
   local slot="$1" new_image="$2" other_image="$3"
   shift 3
@@ -99,7 +104,7 @@ compose_with_images() {
   GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" compose "$@"
 }
 
-# Wait for standby healthcheck; capture logs before tearing down if both waits fail.
+# Wait for standby healthcheck; capture container logs before teardown on failure.
 wait_healthy() {
   local slot="$1" image="$2" other_image="$3"
   compose_with_images "$slot" "$image" "$other_image" up --detach --wait "zero-$slot" && return 0
@@ -108,6 +113,7 @@ wait_healthy() {
   return 1
 }
 
+# Stop, remove, and wipe working replica files for one slot container.
 teardown_slot() {
   local slot="$1" image="$2" other_image="$3"
   compose_with_images "$slot" "$image" "$other_image" stop "zero-$slot" >/dev/null 2>&1 || true
@@ -115,6 +121,7 @@ teardown_slot() {
   rm -rf "$data_dir/$slot"
 }
 
+# Atomically persist .env, active-slot, and known Litestream lineage markers.
 write_slot_state() {
   local new_slot="$1" new_image="$2" prev_image="$3" new_lineage="$4" prev_lineage="$5"
   local blue_img="$prev_image" green_img="$prev_image"
@@ -123,21 +130,26 @@ write_slot_state() {
     && mv "$config_dir/.env.new" "$config_dir/.env" \
     && printf '%s\n' "$new_slot" >"$config_dir/active-slot.new" \
     && mv "$config_dir/active-slot.new" "$config_dir/active-slot" \
-    || return 1
+    || { rm -f "$config_dir/.env.new" "$config_dir/active-slot.new"; return 1; }
   if [ -n "$new_lineage" ]; then
     printf '%s\n' "$prev_lineage" >"$config_dir/previous-lineage.new" \
       && mv "$config_dir/previous-lineage.new" "$config_dir/previous-lineage" \
       && printf '%s\n' "$new_lineage" >"$config_dir/active-lineage.new" \
       && mv "$config_dir/active-lineage.new" "$config_dir/active-lineage" \
-      || return 1
+      || { rm -f "$config_dir/previous-lineage.new" "$config_dir/active-lineage.new"; return 1; }
   fi
 }
 
+# Pull, warm, redirect traffic to standby, and commit slot state; sets verified_new_lineage.
 swap_to_standby() {
   local active="$1" standby="$2" new_image="$3" current_image="$4"
-  local keep_image="${current_image:-$new_image}" pre_lineages="" prev_lineage="" new_lineage=""
+  local keep_image="${current_image:-$new_image}" pre_lineages="" prev_lineage="" added=""
+  verified_new_lineage=""
   compose_with_images "$standby" "$new_image" "$keep_image" pull "zero-$standby" \
     || docker image inspect "$new_image" >/dev/null 2>&1 || return 1
+  if [ -n "$(compose_with_images "$standby" "$new_image" "$keep_image" ps --all --format '{{.Image}}' "zero-$standby" 2>/dev/null)" ]; then
+    teardown_slot "$standby" "$new_image" "$keep_image"
+  fi
   rm -rf "$data_dir/$standby"
   ensure_slot_dir "$data_dir/litestream"
   ensure_slot_dir "$data_dir/$standby"
@@ -145,19 +157,30 @@ swap_to_standby() {
   prev_lineage="$(cat "$config_dir/active-lineage" 2>/dev/null || true)"
   # Twice: on 2026-12-01 one exit, which Docker restarted, rolled back a good image.
   if ! wait_healthy "$standby" "$new_image" "$keep_image" && ! wait_healthy "$standby" "$new_image" "$keep_image"; then
-    prune_new_lineages "$pre_lineages"
     teardown_slot "$standby" "$new_image" "$keep_image"
     return 1
   fi
   if ! apply_redirect "$(slot_port "$standby")"; then
-    prune_new_lineages "$pre_lineages"
     teardown_slot "$standby" "$new_image" "$keep_image"
     return 1
   fi
-  new_lineage="$(find_new_lineage "$pre_lineages")"
-  write_slot_state "$standby" "$new_image" "$keep_image" "$new_lineage" "$prev_lineage" || return 1
+  added="$(list_new_lineages "$pre_lineages")"
+  if [ -n "$added" ] && [ "$(printf '%s\n' "$added" | grep -c .)" -eq 1 ]; then
+    verified_new_lineage="$added"
+  fi
+  if ! write_slot_state "$standby" "$new_image" "$keep_image" "$verified_new_lineage" "$prev_lineage"; then
+    if [ "$active" = legacy ]; then
+      "$nft_bin" delete table inet ge_zero_redirect >/dev/null 2>&1 || true
+    else
+      apply_redirect "$(slot_port "$active")" >/dev/null 2>&1 || true
+    fi
+    teardown_slot "$standby" "$new_image" "$keep_image"
+    verified_new_lineage=""
+    return 1
+  fi
 }
 
+# Stop and delete the retired container and its slot working directory.
 retire_active_slot() {
   local active="$1" active_image="$2" new_image="$3"
   if [ "$active" = legacy ]; then
@@ -171,21 +194,20 @@ retire_active_slot() {
 
 # Apply zero.json once; returns 0 whatever happens so the poller keeps polling.
 apply_once() {
-  local bucket registry project token body image attempt release running active_slot current standby
+  local bucket registry project token body image attempt release running active_slot current standby parsed commit
+  local verified_new_lineage=""
   [ -s "$config_dir/zero.env" ] || return 0
   bucket="$(attribute ge-zero-release-bucket)" || return 0
   registry="$(attribute ge-zero-registry)" || return 0
   project="$(curl -fsS --max-time 30 -H 'Metadata-Flavor: Google' "$md/project/project-id")" || return 0
   token="$(curl -fsS --max-time 30 -H 'Metadata-Flavor: Google' "$md/instance/service-accounts/default/token" | jq -er .access_token)" || return 0
   body="$(curl -fsS --max-time 30 -H "Authorization: Bearer $token" "$storage/storage/v1/b/$bucket/o/zero.json?alt=media")" || return 0
-  local parsed=""
   parsed="$(jq -er --arg p "$registry/$project/ge/zero@sha256:" '
     (.image | select(type == "string" and startswith($p) and (.[($p | length):] | test("\\A[0-9a-f]{64}\\z")))) as $img |
-    ($img + "\t" + ((.attempt | select(type == "string" and test("\\A[0-9A-Za-z.-]{1,64}\\z"))) // "") + "\t"
+    ($img + "|" + ((.attempt | select(type == "string" and test("\\A[0-9A-Za-z.-]{1,64}\\z"))) // "") + "|"
       + ((.commit | select(type == "string" and test("\\A[0-9a-f]{40}\\z"))) // ""))
   ' <<<"$body")" || { report "zero.json names no zero digest; keeping the running image"; return 0; }
-  local commit=""
-  IFS=$'\t' read -r image attempt commit <<<"$parsed"
+  IFS='|' read -r image attempt commit <<<"$parsed"
   release="$image $commit $attempt"
   running="running $image${attempt:+ attempt $attempt}"
 
@@ -211,7 +233,7 @@ apply_once() {
     report "$running"
     retire_active_slot "$active_slot" "$current" "$image"
     prune_images
-    prune_lineages
+    prune_lineages "$verified_new_lineage"
   else
     printf '%s\n' "$release" >"$config_dir/failed-image"
     if [ -n "$current" ]; then
@@ -223,5 +245,9 @@ apply_once() {
   return 0
 }
 
-if [ "${1:-}" = "--once" ]; then apply_once; exit 0; fi
+case "${1:-}" in
+  --ensure-slot-dirs) ensure_slot_dir "$data_dir/litestream"; ensure_slot_dir "$data_dir/${2:?slot required}"; exit 0 ;;
+  --redirect) apply_redirect "$(slot_port "${2:?slot required}")"; exit $? ;;
+  --once) apply_once; exit 0 ;;
+esac
 while :; do apply_once; sleep "$poll"; done

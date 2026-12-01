@@ -158,6 +158,10 @@ printf '%s\\n' "$rule" >"$TEST_STATE/nft-rule"
       if (active) writeFileSync(join(config, 'active-lineage'), `${name}\n`);
     },
     nextLineage: (name: string) => writeFileSync(join(directory, 'next-lineage'), `${name}\n`),
+    lockConfig: () => chmodSync(config, 0o555),
+    unlockConfig: () => {
+      if (existsSync(config)) chmodSync(config, 0o755);
+    },
     lockLineage: (name: string) => chmodSync(join(dataDir, 'litestream', name), 0o555),
     unlockLineage: (name: string) => {
       const target = join(dataDir, 'litestream', name);
@@ -540,6 +544,46 @@ test('a failed Litestream lineage prune is logged and never fails the swap', t =
   const result = zero.run();
   assert.equal(result.status, 0, result.stderr);
   assert.equal(zero.activeSlot(), 'green');
-  assert.match(zero.reports(), /running .*zero@sha256:b/);
+  assert.match(zero.reports(), /--data running .*zero@sha256:b{64}\s+http:/m);
   assert.match(result.stderr, /litestream lineage prune failed/);
+});
+
+test('a release with commit and no attempt does not shift commit into attempt', t => {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+  t.after(zero.clean);
+  assert.equal(zero.run().status, 0);
+  assert.match(zero.reports(), new RegExp(`--data running ${REGISTRY}/zero@sha256:b{64}\\s+http:`, 'm'));
+  assert.doesNotMatch(zero.reports(), /attempt/);
+});
+
+test('a state commit failure after nft redirect restores the old redirect and tears down standby', t => {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+  t.after(() => {
+    zero.unlockConfig();
+    zero.clean();
+  });
+  zero.lockConfig();
+  assert.equal(zero.run().status, 0);
+  assert.equal(zero.nftPort(), '14848');
+  assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
+  assert.equal(zero.dataExists('green'), false);
+  assert.doesNotMatch(zero.reports(), /running /);
+});
+
+test('a failed standby does not delete a new lineage created by the running slot', t => {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), NEW);
+  t.after(zero.clean);
+  zero.seedLineage('lin-active-blue', true);
+  zero.nextLineage('lin-rotated-by-active');
+  assert.equal(zero.run().status, 0);
+  assert.equal(zero.dataExists('litestream/lin-rotated-by-active'), true);
+});
+
+test('a swap creating zero new lineages skips pruning rather than guessing', t => {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+  t.after(zero.clean);
+  zero.seedLineage('lin-prev');
+  zero.seedLineage('lin-active-blue', true);
+  assert.equal(zero.run().status, 0);
+  assert.equal(zero.dataExists('litestream/lin-prev'), true);
 });
