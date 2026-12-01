@@ -27,14 +27,15 @@ KEPT = re.compile(r'^\s*deletion_policy\s*=\s*"ABANDON"', re.MULTILINE)
 #: A line opening a heredoc (`<<EOT` or `<<-EOT`), whose body is data, not attributes.
 HEREDOC = re.compile(r"<<-?\s*([A-Za-z_][\w-]*)\s*$")
 #: A step command that applies Terraform: `terraform [-chdir=...] apply`, or the apply
-#: script without its read-only `--check`, after any keyword, `case WORD in`, case
-#: pattern (`a)`) or `NAME=value` assignment.
+#: script without its read-only `--check`, after any keyword, `case WORD in` or case
+#: pattern (`a)`) that APPLY_LEAD reads, or a `NAME=value` assignment.
 APPLY = re.compile(
-    r"^\s*(?:(?:then|do|else|elif|if|while|until|!|\{)\s+|\(?[^\s()]+\)\s*"
-    r"|case\s+(?:\"[^\"]*\"|'[^']*'|[^\s\"'])+\s+in\s+"
-    r"|[A-Za-z_]\w*=(?:\"[^\"]*\"|'[^']*'|[^\s\"'])*\s+)*"
-    r"(?:terraform(?:\s+-chdir=\S+)?\s+apply\b"
+    r"\s*(?:terraform(?:\s+-chdir=\S+)?\s+apply\b"
     r"|\S*terraform_apply_root\.sh\b(?!.*--check))"
+)
+APPLY_LEAD = re.compile(
+    r"\s*(?:(?:then|do|else|elif|if|while|until|!|\{)\s+|\(?[^\s()]+\)\s*"
+    r"|case\s+(?:\"[^\"]*\"|'[^']*'|[^\s\"'])+\s+in\s+)"
 )
 #: A job's or step's `if:`, whitespace removed, that turns it off.
 OFF = {"false", "${{false}}"}
@@ -156,6 +157,8 @@ SHELL_LINES = {
 }
 #: A `!` leading a pipeline, as a whole word.
 NEGATED = re.compile(r"\s*!(?![^\s;&|()<>])")
+#: A lone `|` or `|&` ending a line, unescaped, which pipes into the next line.
+PIPED_ON = re.compile(r"(?<![|\\])\|&?\s*$")
 #: One word, or an `||`, at the start of a command.
 LEADING_WORD = re.compile(r"\s*(\|\||[^\s;&|()<>]+)")
 #: The `in` after a `case` word, before its first pattern.
@@ -436,13 +439,17 @@ def _set_options(
 ) -> tuple[bool, bool]:
     """Whether `-e` and pipefail are on after *code*: a `set` turns each on with `-e`,
     `-o errexit` or `-o pipefail` and off with `+`; any other command keeps both."""
-    stage, _ = _last_pipeline(code, pattern)
+    stage, start = _last_pipeline(code, pattern)
+    negated = NEGATED.match(code, stage)
     words = [
         WORD_QUOTING.sub(_unquote, word)
-        for word in _words(code, _command_start(code, stage, False))
+        for word in _words(
+            code, _command_start(code, negated.end() if negated else stage, False)
+        )
     ]
-    # A `set` in a subshell this text closes, as in `(set -o pipefail)`, ends with it.
-    if words[:1] != ["set"] or _closes(code, stage):
+    # A `set` in a subshell this text closes, as in `(set -o pipefail)`, ends with it,
+    # and so does one in a pipeline of more than one command, as in `: | set -e`.
+    if words[:1] != ["set"] or _closes(code, stage) or stage != start:
         return errexit, pipefail
     return _flags(words[1:], errexit, pipefail)
 
@@ -482,14 +489,14 @@ def _closes(code: str, i: int) -> bool:
 
 def _exits(frames: list[_Frame], kept: str, code: str, pattern: bool) -> bool:
     """Whether a failed command that `;` or a newline ends stops a `set -e` shell: one
-    that ran at the top level, unnegated, that closes no compound."""
+    that ran at the top level, unnegated, or a top-level compound it closes."""
     # Bash ignores -e in a compound a later line makes a condition or joins to `&&` or
     # `||`, so only the top level is judged here.
     frame = frames[0]
     if len(frames) > 1 or frame.parens or frame.depth or kept.lstrip().startswith("||"):
         return False
     _, start = _last_pipeline(code, pattern)
-    return not (NEGATED.match(code, start) or set(_leading(code, pattern)) & CLOSERS)
+    return not NEGATED.match(code, start)
 
 
 def _arithmetic(run: str, i: int) -> bool:
@@ -583,6 +590,13 @@ def _guard(
     )
     if taken:
         frame.held, frame.branch, held = 0, False, False
+    # After a branch known to run, every later `elif` and `else` is skipped to its `fi`.
+    elif (
+        not (held or lead or inner)
+        and words[:1] in (["elif"], ["else"])
+        and frame.bodies[-1:] == [("if", True)]
+    ):
+        frame.held, frame.branch, held = 1, False, True
     elif (
         not (held or lead)
         and failed
@@ -629,7 +643,8 @@ def _bodies(
         # A branch is known to run after a condition known to succeed, or an `elif`
         # or `else` after every earlier condition is known to fail.
         elif top[0] == "if" and word in ("then", "elif", "else"):
-            frame.bodies[-1] = ("if", top[1] and succeeded if word == "then" else taken)
+            ran = top[1] and succeeded if word == "then" else top[1] or taken
+            frame.bodies[-1] = ("if", ran)
         elif word in CLOSERS and frame.bodies:
             kind, ran = frame.bodies.pop()
             closer = False if kind == "()" else (failed if ran else None)
@@ -738,8 +753,9 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
         # An unquoted newline ends a command at any `$(` depth, since bash runs each
         # line inside one, and the heredocs opened in that frame follow it in turn.
         if ch == "\n" and quote is None:
-            # A newline right after `||` keeps its list going, so the `||` stays.
-            pending = code if code.strip() == "||" else ""
+            # A newline right after `||` keeps its list going, so the `||` stays, and
+            # one after a lone `|` or `|&` keeps its pipeline going.
+            pending = code if code.strip() == "||" or PIPED_ON.search(code) else ""
             # A later line's `}`, `then` or `do` reads the status this line left.
             if not pending:
                 split(frames[0].start_pattern, "\n")
@@ -1140,7 +1156,22 @@ def _line_applies(line: str) -> bool:
     a skipped line (`|| ...`) runs none."""
     if line.lstrip().startswith("||"):
         return False
-    return any(APPLY.search(line[start:]) for start, _ in _stages(line, 0))
+    return any(_applies_at(line, start) for start, _ in _stages(line, 0))
+
+
+def _applies_at(line: str, i: int) -> bool:
+    """Whether the command at *i* is an apply, past its leading keywords, case pattern
+    and assignments, each assignment one shell word, as in `X=$(echo apply) true`."""
+    while True:
+        if lead := APPLY_LEAD.match(line, i):
+            i = lead.end()
+        elif (
+            ASSIGNMENT.match(line, start := _skip_space(line, i))
+            and (end := _word_end(line, start)) > start
+        ):
+            i = end
+        else:
+            return bool(APPLY.match(line, i))
 
 
 def _shell_options(shell: str | None) -> tuple[bool, bool]:

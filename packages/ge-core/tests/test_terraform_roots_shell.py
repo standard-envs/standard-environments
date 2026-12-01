@@ -14,6 +14,9 @@ from test_terraform_roots import (
     _write,
 )
 
+# Review note: no repo rule caps a test file's length, and these cases stay grouped by
+# the scanner behaviour each test names; splitting them is a refactor of its own.
+
 
 @pytest.mark.parametrize(
     ("job", "deploy"),
@@ -583,6 +586,18 @@ from test_terraform_roots import (
                 ("(set -o pipefail; false | true && ", ")"),
                 # A substitution's `if` ends with its known branch's status.
                 ("x=$(if true; then false; fi) && ", ""),
+                # After a branch known to run, a later `elif` or `else` never runs.
+                ("if true; then :; else ", "; fi"),
+                ("if true; then :; elif true; then ", "; fi"),
+                ('if true; then false; elif [ -n "$X" ]; then :; else :; fi && ', ""),
+                # A definition succeeds and a negated `set` still sets.
+                ("f() {\n            false\n          } || ", ""),
+                ("set +e; ! set -e; false; ", ""),
+                # An assignment's substitution is one word, not the command.
+                ("X=$(echo ", ") true"),
+                # -e stops at a top-level compound that ends failed.
+                ("if true; then false; fi; ", ""),
+                ("{ false; }\n          ", ""),
             )
         ),
     ],
@@ -694,6 +709,14 @@ from test_terraform_roots import (
         "apply-after-or-after-if-with-unknown-condition",
         "apply-in-subshell-after-pipeline-under-its-pipefail",
         "apply-after-and-after-substituted-if-ending-false",
+        "apply-in-else-after-true-condition",
+        "apply-in-elif-after-true-condition",
+        "apply-after-and-after-taken-branch-ending-false-before-elif",
+        "apply-after-or-after-multiline-function-definition",
+        "apply-after-false-once-negated-set-turns-errexit-on",
+        "apply-inside-substitution-of-assignment",
+        "apply-after-if-whose-body-fails-under-errexit",
+        "apply-on-line-after-group-ending-false-under-errexit",
     ],
 )
 def test_a_job_whose_apply_steps_were_removed_applies_nothing(
@@ -865,6 +888,24 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         'false | true && terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
         "|\n          f() {\n            set -o pipefail\n          }\n          "
         'false | true && terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        "|\n          f() {\n            false\n          } && "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # An `if` ends with the branch that ran, not with a later one.
+        "if true; then :; else false; fi && "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # A subshell or a pipeline stage sets options for itself only.
+        "set +e; (set -e); false; "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        "set +e; true | set -e; false; "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        "true | set -o pipefail; false | true && "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # A line ending in `|` pipes into the next one, which runs.
+        "|\n          set -o pipefail\n          false |\n          "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # A negated compound stops no -e shell.
+        "|\n          ! { false; }; "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
     ],
     ids=[
         "after-and",
@@ -926,6 +967,13 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         "after-pipeline-once-subshell-pipefail-ended",
         "after-pipeline-once-multiline-subshell-pipefail-ended",
         "after-pipeline-after-function-setting-pipefail",
+        "after-and-after-multiline-function-definition",
+        "after-and-after-if-whose-else-never-ran",
+        "after-false-once-subshell-set-e-ended",
+        "after-false-once-piped-set-e-ended",
+        "after-pipeline-once-piped-pipefail-ended",
+        "piped-from-line-before-under-pipefail",
+        "after-negated-group-ending-false-under-errexit",
     ],
 )
 def test_an_apply_joined_to_another_command_applies(tmp_path: Path, run: str) -> None:
@@ -973,6 +1021,54 @@ def test_a_step_shell_starts_with_errexit_as_github_runs_it(
     """GitHub runs the default and `sh` shells with -e and `bash` with pipefail too;
     a custom command has each only by its own flags, read in order."""
     assert _roots()._shell_options(shell) == options
+
+
+@pytest.mark.parametrize(
+    ("workflow", "job", "step", "applies"),
+    [
+        (None, None, None, False),
+        ("bash {0}", None, None, True),
+        ("bash {0}", "bash -e {0}", None, False),
+        (None, "bash {0}", None, True),
+        ("bash -e {0}", "bash {0}", "bash -e {0}", False),
+        (None, "bash -e {0}", "bash {0}", True),
+    ],
+    ids=[
+        "default-shell",
+        "workflow-shell-without-e",
+        "job-shell-over-workflow",
+        "job-shell-without-e",
+        "step-shell-over-job",
+        "step-shell-without-e",
+    ],
+)
+def test_the_nearest_shell_setting_decides_whether_a_failure_stops_the_apply(
+    tmp_path: Path,
+    workflow: str | None,
+    job: str | None,
+    step: str | None,
+    applies: bool,
+) -> None:
+    """A step's `shell`, else its job's `defaults.run.shell`, else the workflow's sets
+    -e, so `false; apply` applies only when none of them turns -e on."""
+    deploy = DEPLOY.replace("other", "app").replace(
+        "      - run: terraform",
+        (f"      - shell: {step}\n        " if step else "      - ")
+        + "run: false; terraform",
+    )
+    if job:
+        deploy = deploy.replace(
+            "  gateway:\n",
+            f"  gateway:\n    defaults:\n      run:\n        shell: {job}\n",
+        )
+    if workflow:
+        deploy = f"defaults:\n  run:\n    shell: {workflow}\n" + deploy
+    registry = REGISTRY_TWO.replace('job = "terraform"', 'job = "gateway"')
+    repo = _write(_repo(tmp_path, registry), {".github/workflows/deploy.yml": deploy})
+
+    assert _roots().problems(repo) == (
+        [] if applies else ["infra/app names job gateway, which does not apply it"]
+    )
 
 
 @pytest.mark.parametrize(

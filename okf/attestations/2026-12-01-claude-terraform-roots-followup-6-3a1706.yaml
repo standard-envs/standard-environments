@@ -26,3 +26,10 @@
   status: pass
   method: "reread against code"
   details: "Reread the shell-scanner paragraph against scripts/terraform_roots.py after #3109 round 1: _bodies gives fi a status only when its branch is known and unknown for loops and case, definitions are read from run commands in order, a set in a subshell or function body is scoped, and _shell_options reads custom shell flags in order."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup-6"
+  at: "2026-12-01T11:31:15.593843Z"
+  kind: reread
+  status: pass
+  method: "reread against code"
+  details: "Reread the Deploy scanner paragraph against scripts/terraform_roots.py after the round-1 fixes: elif/else skipped after a known branch, trailing-pipe joining, assignments read as one word, pipeline-stage and negated set, and errexit at a failed top-level compound."
