@@ -177,7 +177,22 @@ it("keeps the replica's newer names when an older cached REST read comes back", 
 
   act(() => (sync.options[0].onUpdateNeeded as () => void)());
   ask(["a"]);
-  expect(shown()).toBe("Alicia|true");
+  expect(shown()).toBe("Alicia|false");
+});
+
+/** Nor does one cached under an id set the page has since left and come back to. */
+it("keeps the replica's newer names when the page returns to an id set REST read earlier", async () => {
+  vi.spyOn(client, "fetchPersonNames").mockResolvedValueOnce(named(["a", "Alice"])).mockImplementation(/** Every later read still in flight. */ () => new Promise(() => undefined));
+  const { ask, shown } = watchNames(["a"]);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  await elapse(ZERO_WAIT_DEADLINE_MS);
+  await elapse(100);
+  act(() => sync.listeners[0]([{ userId: "a", displayName: "Alicia", role: "contributor" }], "complete"));
+
+  ask(["a", "b"]);
+  act(() => (sync.options[0].onUpdateNeeded as () => void)());
+  ask(["a"]);
+  expect(shown()).toBe("Alicia|false");
 });
 
 /** Names REST gave stay shown while the replica is waited on for a grown set. */

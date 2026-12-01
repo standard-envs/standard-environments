@@ -1,5 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
 
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { useZeroPersonNames, type ZeroPersonRow } from "@/lib/zero-reads";
@@ -34,10 +34,13 @@ export function usePersonNames(userIds: readonly string[]): PersonNames {
     queryFn: /** The REST read of the same ids. */ ({ signal }) => fetchPersonNames(distinct, signal),
     enabled: distinct.length > 0 && !synced && rows !== ZERO_PENDING,
   });
-  // Only a new delivery replaces the names shown: held rows and a REST map cached from before can be older than they are.
+  // Held rows are an earlier id set's, which REST may since have added to, so they never replace the names shown.
   const live = held ? undefined : synced;
-  const [seen, setSeen] = useState<{ rest?: PersonNames["data"]; names?: PersonNames["data"] }>({});
-  const fresh = query.data === seen.rest ? undefined : query.data;
-  if (query.data !== seen.rest || (live && live !== seen.names)) setSeen({ rest: query.data, names: live ?? fresh ?? seen.names });
-  return { data: seen.names, isSuccess: synced ? !held : rows !== ZERO_PENDING && query.isSuccess };
+  const queries = useQueryClient();
+  // A REST map no page is reading over REST can be older than this replica answer, whichever ids it was for, so it is dropped.
+  useEffect(/** Drop the cached REST maps the replica has superseded. */ () => { if (live) queries.removeQueries({ queryKey: personNamesKeys.all, type: "inactive" }); }, [live, queries]);
+  const answered = synced ? live : query.data;
+  const [shown, setShown] = useState(answered);
+  if (answered && answered !== shown) setShown(answered);
+  return { data: answered ?? shown, isSuccess: synced ? !held : rows !== ZERO_PENDING && query.isSuccess };
 }
