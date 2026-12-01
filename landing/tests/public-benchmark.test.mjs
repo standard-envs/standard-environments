@@ -285,6 +285,28 @@ test("a partial snapshot that has not yet brought the other org's task back keep
   assert.equal(cell.querySelector(".taskOrg")?.textContent, "dev-admin/", "the partial read lacks acme's task, but the last complete set shared the name");
 });
 
+test("a cached page snapshot keeps shared task names until the server confirms completion", /** A later complete answer replaces the shared-name evidence. */ () => {
+  const stored = parts();
+  const [mine, theirs] = part(stored, "tasks:0").content.tasks;
+  Object.assign(mine, { org: "dev-admin", name: "finqa-530" });
+  Object.assign(theirs, { org: "acme", name: "finqa-530" });
+  const partial = stored.map(entry => entry.part === "tasks:0" ? { ...entry, content: { tasks: [mine] } } : entry);
+  const { document } = parseHTML("<!doctype html><html><body><main></main></body></html>");
+  const root = document.querySelector("main");
+  const { FakeZero, made } = fakeZero();
+  startPublicBenchmark(root, "https://zero.example", LISTING, { Client: FakeZero });
+  const [documents] = made[0].views;
+  documents.fire(stored, "complete");
+  documents.fire(partial, "cached");
+  const cell = [...table(root, "Benchmark tasks").querySelectorAll("tbody td.taskCell")]
+    .find(entry => entry.querySelector(".taskName").textContent === "finqa-530");
+  assert.equal(cell.querySelector(".taskOrg")?.textContent, "dev-admin/");
+  documents.fire(partial, "complete");
+  const completeCell = [...table(root, "Benchmark tasks").querySelectorAll("tbody td.taskCell")]
+    .find(entry => entry.querySelector(".taskName").textContent === "finqa-530");
+  assert.equal(completeCell.querySelectorAll(".taskOrg").length, 0);
+});
+
 test("a complete snapshot without the other org's task drops the org from the name and its runs table", /** Fails if a complete read adds to the shared names instead of replacing them. */ () => {
   const stored = parts();
   const [mine] = part(stored, "tasks:0").content.tasks;
