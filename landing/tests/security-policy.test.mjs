@@ -55,8 +55,12 @@ test("the security policy is built at /security-policy/ with its sections and re
   assert.match(html, /mailto:info@standardenvs\.com/);
   assert.match(html, /AES-GCM/);
   assert.match(html, /Cloud KMS/);
-  assert.match(html, /credential values saved on the account/);
+  assert.match(html, /saved credential values/);
   assert.match(html, /recognized token patterns/);
+  assert.match(html, /Standard trial log and artifact routes use the run's credential filter/);
+  assert.match(html, /if that filter cannot be built, those routes refuse the output/);
+  assert.match(html, /Human-review documents use the same filter when available, but can fall back to pattern-based scrubbing/);
+  assert.match(html, /an opaque saved credential may remain in those documents/);
   assert.match(html, /cannot identify every transformed or otherwise unknown secret/);
   assert.doesNotMatch(html, /affected material is withheld/);
   assert.doesNotMatch(html, /safe[- ]harbor/i);
