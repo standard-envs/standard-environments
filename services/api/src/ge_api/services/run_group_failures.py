@@ -15,6 +15,9 @@ from ge_api.services.sandbox_stage import SandboxPhase
 from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, exception_detail
 from ge_core.ports.runner import RunStatus
 
+#: The stored error text is capped near 2 KB at ingest; never transfer more.
+FAILURE_TEXT_LIMIT = 4096
+
 
 def failed_execution(
     states: Sequence[ChildJobState], jobs: Sequence[UUID]
@@ -79,9 +82,15 @@ async def failure_trials(
             sa.select(
                 Trial.job_id,
                 Trial.trial_id,
-                Trial.harbor_payload[ATTEMPT_FAILURE_KEY]["message"].astext,
+                sa.func.left(
+                    Trial.harbor_payload[ATTEMPT_FAILURE_KEY]["message"].astext,
+                    FAILURE_TEXT_LIMIT,
+                ),
                 Trial.exception_type,
-                Trial.harbor_payload["exception_info"]["exception_message"].astext,
+                sa.func.left(
+                    Trial.harbor_payload["exception_info"]["exception_message"].astext,
+                    FAILURE_TEXT_LIMIT,
+                ),
             )
             .where(Trial.job_id.in_(list(failures)))
             .order_by(Trial.job_id, Trial.started_at, Trial.trial_id)

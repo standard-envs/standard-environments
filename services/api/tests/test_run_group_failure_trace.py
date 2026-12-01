@@ -11,6 +11,7 @@ from ge_api.services.run_group_failures import (
     ChildJobState,
     FailureTrialEvidence,
     failed_execution,
+    failure_trials,
     matching_failure_trial,
 )
 from ge_core.ports.runner import RunStatus
@@ -140,3 +141,30 @@ def test_the_ask_trigger_names_the_failure_columns(monkeypatch) -> None:
     assert len(calls) == 1
     assert "OLD.failure_stage" in calls[0]
     assert "NEW.failure_reason" in calls[0]
+
+
+class _EmptyResult:
+    """A query result with no rows."""
+
+    def tuples(self) -> list[tuple[object, ...]]:
+        """Return no rows."""
+        return []
+
+
+class _CaptureSession:
+    """A session that records the statement instead of executing it."""
+
+    statement: object | None = None
+
+    async def execute(self, statement: object) -> _EmptyResult:
+        """Record *statement* and return no rows."""
+        self.statement = statement
+        return _EmptyResult()
+
+
+async def test_the_failure_query_bounds_stored_failure_text() -> None:
+    """A stored exception message is cut in SQL, never transferred whole."""
+    session = _CaptureSession()
+    await failure_trials(session, {uuid4(): "boom"})  # type: ignore[arg-type]
+    sql = str(session.statement)
+    assert sql.count("left(") == 2

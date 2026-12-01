@@ -682,7 +682,7 @@ def classify_grader_refusal(
     # Review (1545): only registry converters write `UNSCORED_KEY`. RewardKit's details
     # schema has no such field, and a verifier writing one itself is the grader's own
     # declaration, which this rule honours.
-    for detail in (reward_details or {}).values():
+    for name, detail in (reward_details or {}).items():
         try:
             leaves = detail_leaves(detail)
         except InvalidRewardDetails:
@@ -691,6 +691,9 @@ def classify_grader_refusal(
             reason = leaf.get(UNSCORED_KEY)
             if isinstance(reason, str) and reason.strip():
                 message = bounded_message(" ".join(reason.split()))
+                step = name.split("/", 1)[0]
+                if step != "reward":
+                    message = bounded_message(f"step {step}: {message}")
                 return AttemptFailure("verifier", VERIFIER_NOT_SCORED, message, True)
     return None
 
