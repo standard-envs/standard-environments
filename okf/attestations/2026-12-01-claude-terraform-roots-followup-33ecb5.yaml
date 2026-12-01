@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: Searched the note for terraform, apply, startup, metadata_script_runner, image prune, by hand and README; read the poller/prune passage at line 198 and the README reference at line 139."
   details: "The README change only says Deploy's terraform job now applies infra/control-plane/dev on merge, so step (1) of the prune rollout needs no hand apply; the note describes neither rollout step, so no text changes. Not read: the note's sections on publication, tokens and query routing."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup"
+  at: "2026-12-01T02:41:30.894645Z"
+  kind: reread
+  status: pass
+  method: "Re-read the registry-check bullet against terraform_roots.py _string_end and _strip_comments, and the healer paragraph against release_healer.py chain_decision, _repair(marker), act and terraform_displaced."
+  details: "Strings nested in ${...} or %{...} templates are now skipped as text, and the displaced retry is recorded as <tip>:migrate-database.yml@<run id> so it is sent once per displaced Deploy even when GitHub lists the new Migrate late."

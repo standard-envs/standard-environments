@@ -646,25 +646,33 @@ def test_a_live_tip_terraform_has_not_attempted_is_dispatched_after_the_stall() 
 
 
 @pytest.mark.parametrize(
-    ("displaced", "dispatch"), [(True, healer.MIGRATE), (False, None)]
+    ("displaced", "retried", "dispatch"),
+    [
+        (39311005316, False, healer.MIGRATE),
+        (None, False, None),
+        # Review finding 2026-12-01: a retry whose Migrate GitHub lists late repeated.
+        (39311005316, True, None),
+    ],
 )
 def test_a_dispatched_deploy_whose_terraform_job_was_displaced_is_dispatched_again(
-    displaced: bool, dispatch: str | None
+    displaced: int | None, retried: bool, dispatch: str | None
 ) -> None:
     """CodeRabbit 2026-11-30: once Migrate was dispatched for a tip, a second older
     merge displacing its terraform job left the tip unapplied with no retry."""
+    marker = f"{healer.MIGRATE}@{displaced}"
     snap = dataclasses.replace(
         _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED, live=HEALTHY),
         terraform_owed=True,
         terraform_displaced=displaced,
-        dispatched=frozenset({healer.MIGRATE}),
+        dispatched=frozenset({healer.MIGRATE, *([marker] if retried else [])}),
     )
 
     decision = healer.chain_decision(snap, _at("2026-10-19T20:00:00Z"), _never)
 
     assert decision.dispatch == dispatch
-    if displaced:
+    if dispatch:
         assert decision.reason.startswith(f"Terraform has not applied {HEALTHY}")
+        assert decision.marker == marker
 
 
 @pytest.mark.parametrize(
@@ -691,7 +699,9 @@ def test_a_terraform_job_is_displaced_only_when_github_cancelled_it_unstarted(
         terraform = {"name": "terraform", "conclusion": conclusion, "steps": steps}
         return {"jobs": [{"name": "apply", "conclusion": "cancelled"}, terraform]}
 
-    assert healer.terraform_displaced(healer.REPO, snap, gh) is displaced
+    assert healer.terraform_displaced(healer.REPO, snap, gh) == (
+        39311005316 if displaced else None
+    )
     assert asked == [f"repos/{healer.REPO}/actions/runs/39311005316/jobs?per_page=100"]
 
 
@@ -711,7 +721,7 @@ def test_a_migrate_newer_than_the_displaced_deploy_is_not_retried_again() -> Non
         """A displaced terraform job, which must not be read."""
         raise AssertionError(path)
 
-    assert healer.terraform_displaced(healer.REPO, snap, gh) is False
+    assert healer.terraform_displaced(healer.REPO, snap, gh) is None
 
 
 @pytest.mark.parametrize("error", [ValueError("empty body"), KeyError("jobs")])
@@ -726,7 +736,7 @@ def test_an_unreadable_job_list_counts_as_not_displaced(
         """A read that fails the way `_gh` can."""
         raise error
 
-    assert healer.terraform_displaced(healer.REPO, snap, gh) is False
+    assert healer.terraform_displaced(healer.REPO, snap, gh) is None
     assert "not displaced" in capsys.readouterr().out
 
 
@@ -817,7 +827,7 @@ def test_a_tick_dispatches_migrate_for_a_live_tip_an_apply_still_owes(
         patch.object(healer, "live_release", lambda repo, checkout: HEALTHY),
         patch.object(healer, owing, owed),
         patch.object(healer, other, lambda repo, checkout, tip: False),
-        patch.object(healer, "terraform_displaced", lambda repo, snap, gh: False),
+        patch.object(healer, "terraform_displaced", lambda repo, snap, gh: None),
         patch.object(healer, "dispatch", send),
         patch.object(healer, "landing_changed", lambda checkout: lambda s, h: False),
     ):
@@ -832,7 +842,8 @@ def test_a_tick_dispatches_migrate_again_only_for_a_displaced_terraform_job(
     tmp_path: Path, conclusion: str, sent: int
 ) -> None:
     """main() reads the tip's Deploy jobs when Terraform is owed, so a tip it already
-    dispatched Migrate for is dispatched again only when that job was displaced."""
+    dispatched Migrate for is dispatched again only when that job was displaced, and
+    only once while GitHub has yet to list that Migrate (review finding 2026-12-01)."""
     snap = _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED)
     state = tmp_path / ".ge-data" / "release-healer"
     state.mkdir(parents=True)
@@ -857,6 +868,8 @@ def test_a_tick_dispatches_migrate_again_only_for_a_displaced_terraform_job(
         patch.object(healer, "dispatch", send),
         patch.object(healer, "landing_changed", lambda checkout: lambda s, h: False),
     ):
+        # Two ticks over the same runs: the retried Migrate has not been listed yet.
+        assert healer.main(["--checkout", str(tmp_path)]) == 0
         assert healer.main(["--checkout", str(tmp_path)]) == 0
 
     assert sends == [healer.MIGRATE] * sent

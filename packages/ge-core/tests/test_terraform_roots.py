@@ -334,6 +334,34 @@ def test_a_comment_marker_inside_a_string_or_comment_hides_no_policy(
     assert _roots().problems(repo) == []
 
 
+@pytest.mark.parametrize(
+    "local",
+    [
+        'pattern = "${join("/*", ["a", "b"])}"',
+        'pattern = "${format("%s/*", var.project_id)}"',
+        'pattern = "%{ if true }${"/*"}%{ endif }"',
+        'pattern = "${{ a = "}" }.a}/*"',
+    ],
+    ids=["join", "format", "directive", "brace-in-inner-string"],
+)
+def test_a_string_inside_an_interpolation_hides_no_later_resource(
+    tmp_path: Path, local: str
+) -> None:
+    """Review finding 2026-12-01: an inner quote in `${...}` ended the outer string, so
+    its literal `/*` blanked the rest of the file and a later unsafe version passed."""
+    text = (
+        f"locals {{\n  {local}\n}}\n"
+        'resource "google_secret_manager_secret_version" "pw" {\n'
+        '  secret = "a"\n}\n'
+    )
+    repo = _repo(tmp_path, **{"infra/app/secrets.tf": text})
+
+    assert _roots().problems(repo) == [
+        "infra/app/secrets.tf: google_secret_manager_secret_version.pw strands a "
+        'revision mounting it when replaced; set deletion_policy = "ABANDON"'
+    ]
+
+
 def test_the_release_waits_for_the_terraform_apply() -> None:
     """The release reads the main VM's metadata (ge-zero-instance) that the terraform
     job writes, so it starts only once that job ends, whatever its result."""

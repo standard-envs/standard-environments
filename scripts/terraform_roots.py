@@ -111,6 +111,27 @@ def _block(text: str, start: int) -> str:
     return text[start:]
 
 
+def _string_end(text: str, i: int) -> int:
+    """The index after the quoted string opening at `text[i]`, stepping over `${...}`
+    and `%{...}` templates and any strings nested in them; a line end closes it."""
+    n = len(text)
+    i += 1
+    while i < n and text[i] not in '"\n':
+        if text[i] == "\\" or text.startswith(("$${", "%%{"), i):
+            i += 2 if text[i] == "\\" else 3
+        elif text.startswith(("${", "%{"), i):
+            i, depth = i + 2, 1
+            while i < n and depth:
+                if text[i] == '"':
+                    i = _string_end(text, i)
+                    continue
+                depth += {"{": 1, "}": -1}.get(text[i], 0)
+                i += 1
+        else:
+            i += 1
+    return i + 1
+
+
 def _strip_comments(text: str) -> str:
     """The HCL text with every comment blanked to spaces (newlines kept), skipping
     strings and heredoc bodies, so offsets and lines still match the file."""
@@ -124,10 +145,7 @@ def _strip_comments(text: str) -> str:
             continue
         ch = text[i]
         if ch == '"':
-            i += 1
-            while i < n and text[i] not in '"\n':
-                i += 2 if text[i] == "\\" else 1
-            i += 1
+            i = _string_end(text, i)
             continue
         if ch == "#" or text.startswith("//", i):
             end = line_end

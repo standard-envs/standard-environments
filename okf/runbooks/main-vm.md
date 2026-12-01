@@ -349,8 +349,8 @@ On every merge (not a rollback, and not while `DEPLOY_PAUSED` is `true`) the `te
   the `terraform` job also lists its roots with `terraform_roots.py deploy`), or a
   `google_secret_manager_secret_version` in a root or module without its own top-level
   `deletion_policy = "ABANDON"` (one inside `secret_data`'s object, a heredoc or a `#`, `//`
-  or `/* */` comment does not count, and comment markers inside strings or heredocs are
-  text), which an apply
+  or `/* */` comment does not count, and comment markers inside strings, strings nested in a
+  `${...}` or `%{...}` template, or heredocs are text), which an apply
   replacing it would destroy (or, with `DISABLE`, disable) while a running revision still
   mounts it (2026-11-30: the gateway's first apply destroyed the config and callback versions
   its serving revision mounted);
@@ -646,7 +646,9 @@ tick reads it again. The one repair per tip has one exception: when Terraform is
 tip's newest Deploy, started after its newest Migrate, ended with its `terraform` job `cancelled`
 before any step ran (`terraform_displaced`, as GitHub ends a pending job another merge's job
 replaced), the healer dispatches Migrate again, since that job never attempted and so cannot repeat
-a failed apply. A failed apply records its attempt, a job cancelled while running has steps, and a
+a failed apply. It records that retry under the displaced Deploy's run id
+(`<tip>:migrate-database.yml@<run id>`), so a tick that runs before GitHub lists the new Migrate
+sends nothing more for that Deploy. A failed apply records its attempt, a job cancelled while running has steps, and a
 retried Migrate that started no Deploy is newer than that Deploy, so none of them is retried; an
 unreadable job list counts as not displaced, and `DEPLOY_PAUSED` stops the retries.
 Otherwise, 20 minutes after the chain stopped, it sends one repair as the owner
