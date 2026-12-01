@@ -61,3 +61,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for Zero version, permission path, live queries and package.json. The campaigns note describes existing grants and reads; the comparison note reports a historical backend measure; the Task QA note names package.json as a dependency. None describes the rollout or an affected pin. The remaining text was not read."
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "codex/sta-112-zero-1-12"
+  at: "2026-12-01T03:21:17.640992Z"
+  kind: reread
+  status: pass
+  method: "Read the tinypool override history against the Zero, oxfmt and tinypool entries in both lockfiles, the upstream 2.2.0 release and the security-floor tests. Confirmed that the only dependency on tinypool in each upgraded lock is oxfmt."
+  details: "Both upgraded packages resolve the 2.2.0 release requested by oxfmt. Landing still needs the old override on Zero 1.11.5."
