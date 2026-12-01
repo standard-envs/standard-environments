@@ -774,7 +774,7 @@ export function withCatalogHarnesses(
       reason:
         item.blockers.length > 0
           ? item.blockers.join("; ")
-          : `Not integrated into Harbor runtime (${item.status}).`,
+          : `Catalog status: ${item.status}; no Harbor runtime integration yet.`,
       routing: {
         classification: "unproven",
         acceptedProviders: [],

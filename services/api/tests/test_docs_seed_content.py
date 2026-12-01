@@ -840,10 +840,13 @@ def test_run_setup_says_another_releases_list_marks_nothing_not_offered():
 
 
 def test_run_setup_explains_catalog_harnesses_in_harness_selector():
-    """Run setup says the Harness menu lists all 72 harnesses with blockers."""
+    """Run setup says the Harness menu lists library harnesses with blockers."""
     text = _inline(_block("run-setup", "run-setup-agent-p")["content"])
-    assert "The Harness menu lists all 72 harnesses in the library" in text
-    assert "unavailable with their catalog blocker" in text
+    assert (
+        "The Harness menu includes every harness in the library when the catalog loads"
+        in text
+    )
+    assert "unavailable with their catalog blocker or status" in text
 
 
 def test_run_setup_web_search_sentence_follows_the_pinned_harnesses():

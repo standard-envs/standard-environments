@@ -5129,5 +5129,6 @@ and `useTargetPick` (`web/src/components/run-setup.tsx`, when `pluginPicks` is f
 `useAgentCatalog` (`web/src/data/agent-catalog-hooks.ts`) in addition to `usePickerRoster` and
 merge missing `GET /agents/catalog` items with `withCatalogHarnesses` (`web/src/lib/harness-routing.ts`).
 Unintegrated catalog harnesses render as disabled `unavailable` options in `AgentSelector` with
-their catalog blockers in `title` and `Harness compatibility`, keeping all 72 `/harnesses` entries
-visible on launch forms while `GET /agents` remains the 58 runtime-discoverable harnesses.
+their catalog blockers or status in `title` and `Harness compatibility`, keeping all 72 `/harnesses` entries
+visible on launch forms while `GET /agents` remains the 58 runtime-discoverable harnesses;
+a pending or failed catalog read leaves the runtime roster intact without blocking launch.

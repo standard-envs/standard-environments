@@ -974,5 +974,7 @@ forms (`benchmark-run-launcher.tsx` and `useTargetPick` in `run-setup.tsx` when 
 `useAgentCatalog` fetches `/agents/catalog` alongside the roster and `withCatalogHarnesses` in
 `web/src/lib/harness-routing.ts` appends any catalog entry absent from `verdicts` and
 `unreadable` as a disabled `unavailable` `AgentVerdict` carrying its catalog `blockers` (or
-status fallback) so `AgentSelector` shows all 72 harnesses without admitting unadapted agents
-to the runtime roster. Settings › Plugins (`pluginPicks = true`) disables the catalog read.
+`Catalog status: <status>; no Harbor runtime integration yet.`) so `AgentSelector` shows all
+72 harnesses without admitting unadapted agents to the runtime roster; a pending or failed
+catalog read leaves the runtime roster intact without blocking launch. Settings › Plugins
+(`pluginPicks = true`) disables the catalog read.

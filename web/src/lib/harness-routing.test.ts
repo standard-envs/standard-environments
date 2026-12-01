@@ -1163,7 +1163,7 @@ describe("withCatalogHarnesses (STA-108)", () => {
     expect(merged[2]).toMatchObject({
       name: "handbook-openhands",
       state: "unavailable",
-      reason: "Not integrated into Harbor runtime (discovered).",
+      reason: "Catalog status: discovered; no Harbor runtime integration yet.",
     });
   });
 });
