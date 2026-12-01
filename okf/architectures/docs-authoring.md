@@ -76,6 +76,9 @@ The Evaluations guide's fork-update section says other benchmark edits can proce
 are prepared and that access and the draft are checked again before the update saves.
 Its Build with agent section's run-times paragraph (`tasks-build-with-agent-run-times`, STA-90)
 says what the builder's `task_times` reports and lists every run it leaves out or counts.
+Its opening sentence (STA-89) says opening the chat starts the agent, and that the agent
+does not start when the builder is off, when its credential is no longer available, or
+when the conversation owner or credential owner is inactive, which the page shows.
 Getting started defines Round in its Core concepts table and has a Roles section (contributor, dev, admin and
 lab) with a "Who can read a run" table, both written from `ADMIN_ROLES`, `job_visible_to` and `can_read_run_group`;
 a run carrying a private skill's instructions is owner-only even for an admin. Run setup's Run on row names both
