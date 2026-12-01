@@ -175,6 +175,24 @@ test("the server-written cards are the markup the live client draws for the same
   assert.equal(shape(server.main.querySelector(".benchmarkStatus")), shape(live.main.querySelector(".benchmarkStatus")));
 });
 
+test("cards keep one order under any browser locale: the Worker and the live client both sort as English", () => {
+  const ids = { "Ärlig": ALPHA, Bench: RANDOM, Zed: "99999999-2222-4333-8444-555555555555" };
+  const cards = Object.entries(ids).map(([name, listing_id]) => ({ listing_id, name, owner: null, task_count: 1 }));
+  const rows = cards.map(card => ({ listingId: card.listing_id, part: "card", content: { name: card.name, owner: null, task_count: 1 } }));
+  const compare = String.prototype.localeCompare;
+  // A Swedish browser: a call that names no locale answers as `sv`, which sorts "Ä" after "Z".
+  String.prototype.localeCompare = function (that, locales, options) { return compare.call(this, that, locales ?? "sv", options); };
+  try {
+    const order = list => [...list.querySelectorAll(".benchmarkCard")].map(link => link.getAttribute("href").split("=")[1]);
+    const live = parsed(PAGE);
+    mountCards(live.main).setCards(rows, true);
+    assert.deepEqual(order(parsed(fillBenchmarks(PAGE, cards)).list), [ALPHA, RANDOM, ids.Zed]);
+    assert.deepEqual(order(live.document.querySelector(".benchmarkCards")), [ALPHA, RANDOM, ids.Zed]);
+  } finally {
+    String.prototype.localeCompare = compare;
+  }
+});
+
 test("the live client adopts the server-written page: one heading, the cards kept until rows arrive, then replaced", () => {
   const { main } = parsed(fillBenchmarks(PAGE, ROW.cards));
   const view = mountCards(main);

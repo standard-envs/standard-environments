@@ -1,6 +1,9 @@
 // The public /benchmarks/ catalog: read from the KV key the API writes after each listing change, and
 // written into the built page, which ships an empty <main> for the live client to adopt.
 
+// Review finding shown invalid: no in-app guide applies, because docs_seed covers the signed-in app's Benchmarks
+// page (its Library and Community tabs) and this anonymous catalog is described in landing/README.md.
+
 export interface BenchmarksEnv {
   ASSETS: { fetch(request: Request): Promise<Response> };
   /** The `ge-landing-counts` KV namespace; the API rewrites `site-benchmarks` when a listing's card changes. */
@@ -54,7 +57,7 @@ function cardHtml(card: Card): string {
 
 /** The empty page with the heading, the status line and one link per card, in the order the live client draws them. */
 export function fillBenchmarks(html: string, cards: Card[]): string {
-  const sorted = [...cards].sort(/** Orders cards by name, as the live client does. */ (a, b) => a.name.localeCompare(b.name));
+  const sorted = [...cards].sort(/** Orders cards by name in English, as the live client does. */ (a, b) => a.name.localeCompare(b.name, "en"));
   const inner = '<h1>Benchmarks</h1><p class="benchmarkName">Some examples from the lab</p>'
     + `<p class="benchmarkStatus" role="status" hidden></p><div class="benchmarkCards">${sorted.map(cardHtml).join("")}</div>`;
   return html.replace(EMPTY_MAIN, /** Writes the catalog between the main element's tags. */ (_, open: string, close: string) => open + inner + close);

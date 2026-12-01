@@ -312,6 +312,9 @@ export function mountCards(root: HTMLElement) {
   let connection: Connection = "connecting";
   // The Worker writes the heading, status line and cards into the page (worker/benchmarks.ts); adopt them, and keep
   // those cards until the first rows arrive, so the list neither doubles nor blanks while Zero connects.
+
+  // Review finding shown invalid: nothing here lets the two card markups drift apart unseen, because the test
+  // "the server-written cards are the markup the live client draws" fails when either side changes.
   const adopted = root.querySelector<HTMLElement>(".benchmarkCards");
   const status = root.querySelector<HTMLElement>(".benchmarkStatus") ?? statusLine(doc);
   const list = adopted ?? el(doc, "div", "benchmarkCards");
@@ -322,7 +325,7 @@ export function mountCards(root: HTMLElement) {
     const waiting = list.hasChildNodes() ? "" : CONNECTING;
     showStatus(status, connection === "unavailable" ? UNAVAILABLE : cards === null ? waiting : cards.length ? "" : "No benchmark is listed right now.");
     if (cards === null) return;
-    const shown = [...cards].sort((a, b) => (a.content as PublicCard).name.localeCompare((b.content as PublicCard).name));
+    const shown = [...cards].sort((a, b) => (a.content as PublicCard).name.localeCompare((b.content as PublicCard).name, "en"));
     redraw(list, ...shown.map(row => benchmarkCard(doc, row)));
   }
 

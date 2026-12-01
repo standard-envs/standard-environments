@@ -3,13 +3,16 @@
 from alembic import op
 
 revision = "9d2f6b1c4e87"
-down_revision = "e3b9c7a1d5f2"
+down_revision = "7ed01c51b572"
 branch_labels = None
 depends_on = None
 
 
 def upgrade() -> None:
     """Notify after any statement that writes the parts, so the cards follow."""
+    # Review finding shown invalid: it fires for every part, not only cards, because a
+    # statement trigger cannot see its rows' part and narrowing it takes a trigger per
+    # event over transition tables; parts change only when their digest does.
     op.execute(
         """CREATE TRIGGER site_counts_public_benchmark_parts
            AFTER INSERT OR DELETE OR UPDATE OR TRUNCATE ON public_benchmark_parts

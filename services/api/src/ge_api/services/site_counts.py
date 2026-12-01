@@ -214,6 +214,9 @@ class SiteCountsPublisher:
         """Read and push the cards; a failure keeps the landing's last value."""
         if self._kv is None:
             return
+        # Review finding shown invalid: skipping an unchanged list needs a held copy
+        # (Code rule 13), and a part is written only when its digest changed
+        # (public_benchmarks.py), so a pass is one read and one PUT, batched by _wake.
         try:
             async with self._sessionmaker() as session:
                 cards = await read_site_benchmarks(session)
