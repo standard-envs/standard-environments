@@ -400,6 +400,13 @@ The claim path's `prepare_task_job` materialises those overlays beside the bundl
 deleting it and puts it back when a launch reused it after the scan; a hit that
 finds its directory gone rebuilds it. A filesystem error is logged and the launch goes on.
 
+At launch, the worker checks verifier approval against the actual task inputs. Docker
+and GKE read the materialized tree, and Batch reads the bounded admission view of the
+pinned archive. The check covers retries, regrades and runs released from holds. Batch
+checks again before starting another phase. For a refusal about verifier approval,
+get the exact committed version accepted, record owner trust for it, or remove the
+named Compose setting.
+
 ## Start and inspect
 
 Use the [isolated development stack runbook](isolated-worktree-dev-stack.md)

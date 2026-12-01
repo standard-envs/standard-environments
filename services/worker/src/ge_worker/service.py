@@ -176,6 +176,7 @@ from ge_api.services.jobs import (
     shipped_regrade_root,
     stored_estimate_rose,
 )
+from ge_api.services.owner_trust import privileged_verifier_approved
 from ge_api.services.pass_timing import pass_count, pass_lap
 from ge_api.services.platform_catalogs import (
     refresh_platform_catalogs,
@@ -201,9 +202,11 @@ from ge_api.services.run_outputs import (
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.sandbox import (
+    PrivilegedVerifierRefused,
     demote_stale_images,
     local_image_references,
     registry_image_map,
+    require_task_compose,
 )
 from ge_api.services.score_projection import queue_parked_batch_trial
 from ge_api.services.se_key_access import wake_for_waiting_syncs
@@ -251,6 +254,7 @@ from ge_core.bundle import (
     admission_view,
     evict_bundles,
     read_bundle_files,
+    resolve_task_path,
     resolve_task_references,
     skill_reference_digests,
     task_reference_digest,
@@ -2426,19 +2430,30 @@ class JobService:
                     lane_output_storage=self._lane_output_storage,
                     before_recovery=commit_analysis_claim,
                 )
-            else:
-                if job.environment not in REMOTE_PHASE_LANES:
-                    await prepare_task_job(
-                        job,
-                        storage=self._services.storage,
-                        bundle_root=self._services.settings.bundle_root,
-                    )
+            elif job.environment not in REMOTE_PHASE_LANES:
+                await prepare_task_job(
+                    job,
+                    storage=self._services.storage,
+                    bundle_root=self._services.settings.bundle_root,
+                )
+            await self._require_job_compose(session, job)
+            if job.kind not in (GATE_KIND, TRIAL_ANALYZE_KIND):
                 await prepare_grading_retry(
                     session,
                     job,
                     bundle_root=self._services.settings.bundle_root,
                     storage=self._services.storage,
                 )
+        except PrivilegedVerifierRefused as exc:
+            await store.fail_unstarted_launch(
+                session,
+                job,
+                error=str(exc),
+                failure_reason="environment_configuration",
+                failure_retryable=False,
+                failure_stage=retry_failure_stage(job),
+            )
+            return job
         except Exception as exc:  # noqa: BLE001 -- unmaterialisable is a nack
             await self._nack_unavailable_bundle(session, job, exc)
             return job
@@ -5659,6 +5674,51 @@ class JobService:
             failure_retryable=failure_stage == "agent",
         )
 
+    async def _approve_job_verifier(
+        self, session: AsyncSession, job: JobSubmission, archive_digest: str | None
+    ) -> bool:
+        """Resolve a retained job's exact subject before granting verifier authority."""
+        if archive_digest is None:
+            return False
+        if job.kind == GATE_KIND:
+            run = await session.get(ValidityGateRun, job.job_id)
+            task_id = run.task_id if run and run.draft_revision_id is None else None
+        else:
+            task_id = job.task_id
+            draft_run = (
+                await session.get(DraftRevisionRun, job.job_id) if task_id else None
+            )
+            if draft_run is not None:
+                return False
+        return await privileged_verifier_approved(session, task_id, archive_digest)
+
+    async def _require_job_compose(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> None:
+        """Check the actual inputs before every local launch or new Batch phase."""
+        for entry in job.harbor_job_config.get("tasks") or []:
+            path = entry.get("path") if isinstance(entry, dict) else None
+            if not isinstance(path, str) or not path:
+                continue
+            archive_digest = task_reference_digest(path)
+            approve_verifier = functools.partial(
+                self._approve_job_verifier, session, job, archive_digest
+            )
+            if job.environment in REMOTE_PHASE_LANES:
+                if archive_digest is not None:
+                    async with admission_view(
+                        self._services.storage, archive_digest
+                    ) as root:
+                        await require_task_compose(
+                            root, job.environment, approve_verifier=approve_verifier
+                        )
+            else:
+                await require_task_compose(
+                    resolve_task_path(path, self._services.settings.bundle_root),
+                    job.environment,
+                    approve_verifier=approve_verifier,
+                )
+
     async def _task_secret_names(self, job: JobSubmission) -> set[str]:
         """The registry variables this job's tasks require, read from each task's
         stored task.toml; a read error propagates."""
@@ -6105,8 +6165,9 @@ class JobService:
                 async def prepare_next_phase() -> None:
                     """A phase boundary gates capacity; live VMs are always observed."""
                     try:
+                        await self._require_job_compose(session, job)
                         delay = await self._prepare_runner_image(session, job)
-                    except ValueError as exc:
+                    except (ValueError, PrivilegedVerifierRefused) as exc:
                         raise RunnerPreparationFailed(str(exc)) from exc
                     if delay is not None:
                         raise RunnerPreparationPending()

@@ -1,0 +1,63 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T05:01:22.231277Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against compose_networks, task_compose, bundle parsing, the exact archive and owner-trust query, sandbox admission, worker claim and the next Batch phase callback. Did not re-read unrelated sections or launch a live verifier."
+  details: "STA-80 documents the approval prerequisite and staged uploads for a privileged separate verifier."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T05:01:22.231277Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against compose_networks, task_compose, bundle parsing, the exact archive and owner-trust query, sandbox admission, worker claim and the next Batch phase callback. Did not re-read unrelated sections or launch a live verifier."
+  details: "STA-80 documents the approval prerequisite and staged uploads for a privileged separate verifier."
+- note: "okf/architectures/source-image-approval.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T05:01:22.231277Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against compose_networks, task_compose, bundle parsing, the exact archive and owner-trust query, sandbox admission, worker claim and the next Batch phase callback. Did not re-read unrelated sections or launch a live verifier."
+  details: "STA-80 documents the approval prerequisite and staged uploads for a privileged separate verifier."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T05:01:22.231277Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against compose_networks, task_compose, bundle parsing, the exact archive and owner-trust query, sandbox admission, worker claim and the next Batch phase callback. Did not re-read unrelated sections or launch a live verifier."
+  details: "STA-80 documents the approval prerequisite and staged uploads for a privileged separate verifier."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T05:01:22.231277Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against compose_networks, task_compose, bundle parsing, the exact archive and owner-trust query, sandbox admission, worker claim and the next Batch phase callback. Did not re-read unrelated sections or launch a live verifier."
+  details: "STA-80 documents the approval prerequisite and staged uploads for a privileged separate verifier."
+- note: "okf/schemas/task-toml.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T05:01:22.231277Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against compose_networks, task_compose, bundle parsing, the exact archive and owner-trust query, sandbox admission, worker claim and the next Batch phase callback. Did not re-read unrelated sections or launch a live verifier."
+  details: "STA-80 documents the approval prerequisite and staged uploads for a privileged separate verifier."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T05:01:23.915260Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed guide blocks and source references with the nearby docs-authoring catalogue, task-toml and the launch policy. Did not re-read unrelated sections."
+  details: "STA-80 adds Separate verifier approval to the Task format guide."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T05:01:25.584168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for separate verifier, privileged, host authority and owner trust. No matching body passages were found. The notes were not otherwise read."
+  details: "Named by the new verifier approval sentence in task-qa.md."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T05:01:25.584168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for separate verifier, privileged, host authority and owner trust. No matching body passages were found. The notes were not otherwise read."
+  details: "Named by the new verifier approval sentence in task-qa.md."

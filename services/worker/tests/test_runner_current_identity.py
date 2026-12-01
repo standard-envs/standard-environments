@@ -220,7 +220,8 @@ async def test_restarted_initial_worker_launch_keeps_the_rows_digest(
     service._services = replace(service._services, runners={"gcpbatch": h.runner})
     monkeypatch.setattr(service, "_capture_log_redaction_context", AsyncMock())
     monkeypatch.setattr(service, "_placement_observer", lambda *_: None)
-    # The harness names a task bundle it never stores; this task declares no secrets.
+    # The harness names an inert task reference without a stored bundle.
+    monkeypatch.setattr(service, "_require_job_compose", AsyncMock())
     monkeypatch.setattr(service, "_task_secret_names", AsyncMock(return_value=set()))
     await select_runner_policy(session, service.deployment, request, reference)
     await service.claim_and_launch(session, claimed_job=row, run_id="owner")
@@ -322,6 +323,7 @@ async def test_held_launch_does_not_reset_outage_clock_from_older_verdict(
     service._sessionmaker = async_sessionmaker(session.bind, expire_on_commit=False)
     monkeypatch.setattr(service, "_capture_log_redaction_context", AsyncMock())
     monkeypatch.setattr(service, "_placement_observer", lambda *_: None)
+    monkeypatch.setattr(service, "_require_job_compose", AsyncMock())
     monkeypatch.setattr(service, "_task_secret_names", AsyncMock(return_value=set()))
     session.add(
         PreparationBuild(

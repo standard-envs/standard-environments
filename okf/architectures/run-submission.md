@@ -3002,10 +3002,21 @@ A contributed private, shared or collaborative version that passed the server's 
 check is admitted the same way, with no receipt (`owner_trust.author_scoped_tasks`), for its
 exact digest and only while it keeps one of those visibilities; the launch still checks its
 image sources against the approved bases. An author's trust receipt (`task_owner_trusts`,
-`POST /tasks/{task_id}/trust`, `se push --trust`) only records their local nop and oracle scores. A draft revision builds the same way, alone or in a run-group slot
+`POST /tasks/{task_id}/trust`, `se push --trust`) records their local nop and oracle scores
+for the exact version. A draft revision builds the same way, alone or in a run-group slot
 (`sandbox._trusted_runtime`): both draft routes run a draft only for its own submitter, and a
 slot's draft may not change what decides its images. A comparison resolves each distinct set
 of slot drafts on its own, so a committed arm never shares a draft arm's admission.
+
+A separate verifier that requests `privileged: true` or `cgroup: host` needs an accepted
+task version or an exact owner-trust receipt. The rule covers root and step verifiers
+on Docker (including GKE workers) and GCP Batch. Uploads can stage a version for review.
+Admission names the Compose file and setting in the refusal. The worker applies the
+same rule to queued starts, including retries, regrades and jobs released from holds,
+and checks again before a new Batch phase. A draft revision requires its own reviewed
+or owner-trusted committed version before it can use either setting. See
+[TM-27](security-threat-model.md#threat-register).
+
 Every task read (detail, lists, dataset and custom benchmark members, forks) carries
 `run_readiness` from `services/run_admission.py`: the same accepted-or-trusted rule the
 sandbox applies, read from task columns, schema-check results and the origin rows of versions Skill2Env

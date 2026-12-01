@@ -440,7 +440,7 @@ def test_only_resolved_dedicated_verifier_gets_full_privilege(tmp_path, role, pr
     )
     assert dedicated_verifier_phases(tmp_path) == {role}
     assert validate_compose_networks(compose, dedicated_verifier=True)
-    validate_task_compose(tmp_path)
+    validate_task_compose(tmp_path, allow_privileged_verifier=True)
     with pytest.raises(ValueError, match="privileged"):
         validate_compose_networks(compose)
 

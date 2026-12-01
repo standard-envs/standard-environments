@@ -1,0 +1,102 @@
+"""The shared worker launch path refuses a job without verifier approval."""
+
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+
+from ge_api.services.sandbox import PrivilegedVerifierRefused
+from ge_core.bundle import task_reference
+from ge_core.runner_images import prepare_before_launch
+from ge_worker import service as worker
+
+
+@pytest.mark.parametrize("environment", ["docker", "gke", "gcpbatch"])
+async def test_worker_refuses_unapproved_verifier_before_launch(
+    monkeypatch, tmp_path, environment
+):
+    """Retained attempts must pass the same approval gate before preparation."""
+    job = SimpleNamespace(
+        job_id=uuid4(),
+        attempts=2,
+        kind=worker.HARBOR_RUN_KIND,
+        environment=environment,
+        retry_of_trial_id=None,
+        source_agent_job_id=None,
+        harbor_job_config={"tasks": [{"path": task_reference("sha256:" + "1" * 64)}]},
+    )
+    service = object.__new__(worker.JobService)
+    service._services = SimpleNamespace(
+        storage=object(), settings=SimpleNamespace(bundle_root=tmp_path)
+    )
+    for name in ("_stopped_before_launch", "_owner_suspended", "_prepare_pledge_quote"):
+        monkeypatch.setattr(service, name, AsyncMock(return_value=False))
+    terminalize = AsyncMock()
+    monkeypatch.setattr(worker.store, "fail_unstarted_launch", terminalize)
+    monkeypatch.setattr(worker, "prepare_task_job", AsyncMock())
+
+    @asynccontextmanager
+    async def view(_storage, _digest):
+        """Open a bounded view without reaching storage."""
+        yield tmp_path
+
+    async def refuse(*_args, **_kwargs):
+        """Return the Compose policy's approval refusal for this job."""
+        raise PrivilegedVerifierRefused("requires reviewer approval or owner trust")
+
+    async def prepare(*_args, **_kwargs):
+        """Fail if an unapproved job reaches grading preparation."""
+        pytest.fail("worker continued preparation without verifier approval")
+
+    monkeypatch.setattr(worker, "admission_view", view)
+    monkeypatch.setattr(worker, "require_task_compose", refuse, raising=False)
+    monkeypatch.setattr(worker, "prepare_grading_retry", prepare)
+    session = AsyncMock(**{"scalar.return_value": job})
+
+    await service.claim_and_launch(session, claimed_job=job, run_id="owner")
+
+    terminalize.assert_awaited_once()
+    assert terminalize.await_args.kwargs["failure_retryable"] is False
+    assert (
+        "requires reviewer approval or owner trust"
+        in terminalize.await_args.kwargs["error"]
+    )
+
+
+async def test_batch_phase_checks_verifier_approval_before_preparation(monkeypatch):
+    """A parked Batch job cannot start another phase without verifier approval."""
+    job = SimpleNamespace(
+        job_id=uuid4(),
+        cancel_requested_at=None,
+        external_ref="held",
+        output_dir=None,
+        terminal_status=None,
+        workflow_run_id="owner",
+        runner_image_error=None,
+        last_error=None,
+    )
+    service = object.__new__(worker.JobService)
+    monkeypatch.setattr(
+        service,
+        "_require_job_compose",
+        AsyncMock(side_effect=PrivilegedVerifierRefused("requires reviewer approval")),
+    )
+    monkeypatch.setattr(service, "_relock_owned", AsyncMock(return_value=job))
+    monkeypatch.setattr(
+        service,
+        "_runner_cancel",
+        AsyncMock(return_value=SimpleNamespace(status=worker.RunStatus.RUNNING)),
+    )
+
+    async def status(*_args, **_kwargs):
+        """Run the next-phase hook before the runner could create a VM."""
+        await prepare_before_launch()
+        pytest.fail("Batch continued to phase launch without verifier approval")
+
+    monkeypatch.setattr(service, "_runner_status", status)
+    outcome = await service.poll(AsyncMock(), job)
+
+    assert outcome.error == "requires reviewer approval"
+    assert job.last_error == outcome.error

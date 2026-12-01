@@ -425,9 +425,9 @@ def parse_bundle(
     except InvalidHostKernelMin as exc:
         raise BundleError(str(exc)) from exc
 
-    # The runtime's own check, so a task that could never start is never published.
+    # Check Compose structure while staging. Launch checks version approval.
     try:
-        validate_task_compose(root)
+        validate_task_compose(root, allow_privileged_verifier=True)
     except ValueError as exc:
         raise TaskComposeRefused(str(exc)) from exc
     try:
