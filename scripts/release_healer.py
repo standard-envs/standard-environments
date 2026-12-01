@@ -9,7 +9,7 @@ import os
 import subprocess
 import sys
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -54,6 +54,9 @@ class Snapshot:
     gateway_owed: bool = False
     #: Whether Deploy's terraform job has yet to attempt the tip (`terraform_owes`).
     terraform_owed: bool = False
+    #: Whether the tip's newest Deploy ended with its terraform job cancelled while it
+    #: waited in `terraform-apply` (`terraform_displaced`), so it never attempted.
+    terraform_displaced: bool = False
 
 
 @dataclass(frozen=True)
@@ -211,11 +214,15 @@ def chain_decision(
             stalled = (
                 f"{missing} after Deploy run {deploy['id']} ({deploy['conclusion']})"
             )
-    if MIGRATE in snap.dispatched or any(
-        run["event"] == "workflow_dispatch" for run in migrates
+    # A displaced job never ran, so dispatching again cannot repeat a failed apply.
+    again = snap.terraform_owed and snap.terraform_displaced
+    if not again and (
+        MIGRATE in snap.dispatched
+        or any(run["event"] == "workflow_dispatch" for run in migrates)
     ):
         return Decision(None, f"Migrate was already dispatched for {snap.tip}")
-    return _repair(snap, now, since, f"{stalled}; dispatching {MIGRATE}", MIGRATE)
+    reason = f"{stalled}; dispatching {MIGRATE}"
+    return _repair(snap, now, since, reason, MIGRATE, again=again)
 
 
 def _repair(
@@ -225,9 +232,11 @@ def _repair(
     reason: str,
     workflow: str,
     rerun: int | None = None,
+    again: bool = False,
 ) -> Decision:
-    """The one repair for the tip, once STALL has passed since the chain stopped."""
-    if workflow in snap.dispatched:
+    """The one repair for the tip, once STALL has passed since the chain stopped;
+    `again` repeats it for a Deploy whose terraform job was displaced."""
+    if workflow in snap.dispatched and not again:
         return Decision(None, f"{workflow} was already repaired for {snap.tip}")
     if now - since < STALL:
         return Decision(None, f"{snap.tip}'s chain is still inside {STALL}")
@@ -379,6 +388,30 @@ def terraform_owes(repo: str, checkout: Path, tip: str) -> bool:
         return False
 
 
+def terraform_displaced(
+    repo: str, snap: Snapshot, gh: Callable[..., Any] = _gh
+) -> bool:
+    """Whether the tip's newest Deploy ended with its terraform job cancelled, as GitHub
+    ends a pending job another merge's job replaced; a failed read counts as not."""
+    deploy = _newest(
+        run
+        for run in snap.runs[DEPLOY]
+        if run["event"] == "workflow_run"
+        and run["status"] == "completed"
+        and str(run["display_title"]).endswith(snap.tip)
+    )
+    if deploy is None:
+        return False
+    try:
+        jobs = gh(f"repos/{repo}/actions/runs/{deploy['id']}/jobs")["jobs"]
+    except (subprocess.CalledProcessError, OSError) as exc:
+        print(f"release-healer: job read failed ({exc}); not displaced", flush=True)
+        return False
+    return any(
+        job["name"] == "terraform" and job["conclusion"] == "cancelled" for job in jobs
+    )
+
+
 def fetch(repo: str) -> Snapshot:
     """Read the tip, the pause, recent runs and the jobs of every open run."""
     tip = _gh(f"repos/{repo}/commits/main")
@@ -457,6 +490,9 @@ def main(argv: list[str] | None = None) -> int:
         gateway_owed=gateway_owes(args.repo, args.checkout, snap.tip),
         terraform_owed=terraform_owes(args.repo, args.checkout, snap.tip),
     )
+    if snap.terraform_owed:
+        displaced = terraform_displaced(args.repo, snap, _gh)
+        snap = replace(snap, terraform_displaced=displaced)
 
     def send(decision: Decision) -> bool:
         """Send the decision's repair for this tick's tip."""

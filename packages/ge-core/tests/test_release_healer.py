@@ -645,6 +645,50 @@ def test_a_live_tip_terraform_has_not_attempted_is_dispatched_after_the_stall() 
     assert decision.reason.startswith(f"Terraform has not applied {HEALTHY}")
 
 
+@pytest.mark.parametrize(
+    ("displaced", "dispatch"), [(True, healer.MIGRATE), (False, None)]
+)
+def test_a_dispatched_deploy_whose_terraform_job_was_displaced_is_dispatched_again(
+    displaced: bool, dispatch: str | None
+) -> None:
+    """CodeRabbit 2026-11-30: once Migrate was dispatched for a tip, a second older
+    merge displacing its terraform job left the tip unapplied with no retry."""
+    snap = dataclasses.replace(
+        _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED, live=HEALTHY),
+        terraform_owed=True,
+        terraform_displaced=displaced,
+        dispatched=frozenset({healer.MIGRATE}),
+    )
+
+    decision = healer.chain_decision(snap, _at("2026-10-19T20:00:00Z"), _never)
+
+    assert decision.dispatch == dispatch
+    if displaced:
+        assert decision.reason.startswith(f"Terraform has not applied {HEALTHY}")
+
+
+@pytest.mark.parametrize(
+    ("conclusion", "displaced"),
+    [("cancelled", True), ("failure", False), ("success", False)],
+)
+def test_a_terraform_job_is_displaced_only_when_github_cancelled_it(
+    conclusion: str, displaced: bool
+) -> None:
+    """A pending job another merge's job replaced in `terraform-apply` ends cancelled
+    and never attempted; a failed apply recorded its attempt and is not retried."""
+    snap = _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED, live=HEALTHY)
+    asked: list[str] = []
+
+    def gh(path: str) -> Any:
+        """The jobs of the tip's Deploy run."""
+        asked.append(path)
+        jobs = [{"name": "apply", "conclusion": "cancelled"}]
+        return {"jobs": [*jobs, {"name": "terraform", "conclusion": conclusion}]}
+
+    assert healer.terraform_displaced(healer.REPO, snap, gh) is displaced
+    assert asked == [f"repos/{healer.REPO}/actions/runs/39311005316/jobs"]
+
+
 def test_terraform_owes_a_tip_its_newest_attempt_is_not_for(
     tmp_path: Path, capsys
 ) -> None:
@@ -732,6 +776,7 @@ def test_a_tick_dispatches_migrate_for_a_live_tip_an_apply_still_owes(
         patch.object(healer, "live_release", lambda repo, checkout: HEALTHY),
         patch.object(healer, owing, owed),
         patch.object(healer, other, lambda repo, checkout, tip: False),
+        patch.object(healer, "terraform_displaced", lambda repo, snap, gh: False),
         patch.object(healer, "dispatch", send),
         patch.object(healer, "landing_changed", lambda checkout: lambda s, h: False),
     ):
@@ -739,3 +784,38 @@ def test_a_tick_dispatches_migrate_for_a_live_tip_an_apply_still_owes(
 
     assert read == [HEALTHY]
     assert sent == [healer.MIGRATE]
+
+
+@pytest.mark.parametrize(("conclusion", "sent"), [("cancelled", 1), ("failure", 0)])
+def test_a_tick_dispatches_migrate_again_only_for_a_displaced_terraform_job(
+    tmp_path: Path, conclusion: str, sent: int
+) -> None:
+    """main() reads the tip's Deploy jobs when Terraform is owed, so a tip it already
+    dispatched Migrate for is dispatched again only when that job was displaced."""
+    snap = _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED)
+    state = tmp_path / ".ge-data" / "release-healer"
+    state.mkdir(parents=True)
+    (state / f"{HEALTHY}:{healer.MIGRATE}").touch()
+    sends: list[str] = []
+
+    def send(repo: str, tip: str, workflow: str, *, rerun: int | None = None) -> bool:
+        """Record the dispatch and report it sent."""
+        sends.append(workflow)
+        return True
+
+    def gh(path: str) -> Any:
+        """The Deploy run's jobs, its terraform job ending as the case says."""
+        return {"jobs": [{"name": "terraform", "conclusion": conclusion}]}
+
+    with (
+        patch.object(healer, "fetch", lambda repo: snap),
+        patch.object(healer, "_gh", gh),
+        patch.object(healer, "live_release", lambda repo, checkout: HEALTHY),
+        patch.object(healer, "terraform_owes", lambda repo, checkout, tip: True),
+        patch.object(healer, "gateway_owes", lambda repo, checkout, tip: False),
+        patch.object(healer, "dispatch", send),
+        patch.object(healer, "landing_changed", lambda checkout: lambda s, h: False),
+    ):
+        assert healer.main(["--checkout", str(tmp_path)]) == 0
+
+    assert sends == [healer.MIGRATE] * sent

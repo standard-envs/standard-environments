@@ -343,9 +343,12 @@ On every merge (not a rollback, and not while `DEPLOY_PAUSED` is `true`) the `te
   is not a root, names neither a job nor an exemption reason, or names a job that does not
   apply it (only `terraform`, or a job whose `TF_ROOT` is that root, does: set in the job's
   `env`, or written to `$GITHUB_ENV` by a step, as the gateway job does for its archived
-  copy of the merge's `infra/litellm/gcp`), or a
+  copy of the merge's `infra/litellm/gcp`; either job counts only while an uncommented step
+  line runs `terraform ... apply` or `scripts/terraform_apply_root.sh` without `--check`, and
+  the `terraform` job also lists its roots with `terraform_roots.py deploy`), or a
   `google_secret_manager_secret_version` in a root or module without its own top-level
-  `deletion_policy = "ABANDON"` (one inside `secret_data`'s object or heredoc does not count), which an apply
+  `deletion_policy = "ABANDON"` (one inside `secret_data`'s object, a heredoc or a `/* */`
+  block comment does not count), which an apply
   replacing it would destroy (or, with `DISABLE`, disable) while a running revision still
   mounts it (2026-11-30: the gateway's first apply destroyed the config and callback versions
   its serving revision mounted);
@@ -637,7 +640,11 @@ Deploy a Migrate dispatch starts applies the tip. The same holds for Deploy's te
 (`terraform_owes`): every merge's job records a `terraform-release` attempt, so the tip is owed
 while `last-release.sh terraform-sha` names another commit, as when an older merge's job
 replaced the tip's in `terraform-apply`. A failed read counts as not owing, so a blip never re-releases a live tip; the next
-tick reads it again.
+tick reads it again. The one repair per tip has one exception: when Terraform is still owed and the
+tip's newest Deploy ended with its `terraform` job `cancelled` (`terraform_displaced`, as GitHub
+ends a pending job another merge's job replaced), the healer dispatches Migrate again, since that
+job never attempted and so cannot repeat a failed apply; a failed apply records its attempt and is
+not retried, and `DEPLOY_PAUSED` stops the retries.
 Otherwise, 20 minutes after the chain stopped, it sends one repair as the owner
 through beast's `gh` login, chosen by where the chain stopped:
 
