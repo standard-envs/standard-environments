@@ -1099,7 +1099,7 @@ async def unload(
         try:
             await unload_model(_load_transport(transport), target, model.model_id)
         except StudioControlError as exc:
-            # Studio's text reaches the route, so `begin_load`'s scrub runs on it.
+            # Studio's text reaches the route, so mask the key in it here.
             # Review finding shown invalid (scrub other errors too): the route maps only
             # StudioControlError to a detail; anything else is main.py's bare "Internal
             # Server Error", and a transport error names the URL, never the key header.
@@ -1231,7 +1231,7 @@ async def progress(
     except Exception as exc:
         if job is not None and job.state == "failed":
             return StudioProgressView(state="failed", job=job, progress=None)
-        # Studio's text reaches the route, so `begin_load`'s scrub runs on it.
+        # Studio's text reaches the route, so mask the key and saved tokens here.
         failure = (
             exc
             if isinstance(exc, StudioControlError)

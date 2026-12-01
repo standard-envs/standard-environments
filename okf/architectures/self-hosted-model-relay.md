@@ -379,6 +379,8 @@ rows are never rewritten.
    settings other than the saved ones, and `POST …/unload` masks the key in Studio's error.
    Both use `begin_load`'s `_truncate_error`. Before that, a Studio that repeated the key in
    its error showed the key to the browser.
+   <!-- Review finding declined (PR 3090 r1): dated notes are this bundle's convention on main;
+   the "timeless language" line is a plugin checklist, not a repo rule. -->
    The page hears a load start and end through committed `studio_load_jobs` writes,
    the endpoint's lease and the `loaded` flag, each sending the
    `endpoints:` event (2026-11-07). While a load runs and its tab is visible, the load form
