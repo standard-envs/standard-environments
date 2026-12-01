@@ -1359,3 +1359,28 @@ def test_html_xls_converts_when_fontnames_cache_is_absent(tmp_path, monkeypatch)
         pytest.raises(_sheets.RefusedArtifact),
     ):
         htmlxls2xlsx_mod.HTMLXLS2XLSX(str(mht_file), dirname=str(priv))
+
+
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16"])
+def test_validate_staged_xls_tree_refuses_encoded_source_mht_before_conversion(
+    tmp_path, encoding
+):
+    """Preflight decodes BOM/UTF-16 primary MHT sources before conversion starts."""
+    from ge_criteria import _sheets
+
+    temp_dir = tmp_path / "stage"
+    temp_dir.mkdir()
+    source = temp_dir / "source.xls"
+    encoded = (
+        _build_mht_bytes(
+            [("../escaped.txt", "text/html", "<table><tr><td>pwn</td></tr></table>")]
+        )
+        .decode("ascii")
+        .encode(encoding)
+    )
+    source.write_bytes(encoded)
+
+    with pytest.raises(_sheets.RefusedArtifact, match="MHT part path escapes"):
+        _sheets._validate_staged_xls_tree(
+            temp_dir, source, temp_dir / "converted.xlsx", "source.xls"
+        )
