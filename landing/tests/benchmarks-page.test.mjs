@@ -1,6 +1,6 @@
 // The public /benchmarks/ catalog: the Worker writes the stored cards into the built page, and the live client adopts them.
-// Test callbacks take no docstring: the test title says what each does.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parseHTML } from "linkedom";
 import { mountCards } from "../src/lib/public-benchmark/render.ts";
@@ -65,6 +65,7 @@ function shape(node) {
   return `<${node.localName} ${attributes}>${[...node.childNodes].map(shape).join("")}</${node.localName}>`;
 }
 
+/** Checks the filled page lists each stored card once, sorted by name, under the live page's heading. */
 test("the catalog page holds one link per stored card, sorted by name, under the live page's heading", async () => {
   const { env } = envWith();
   const { main, list } = parsed(await (await benchmarksPage(new Request(`${SITE}/benchmarks/`), env)).text());
@@ -81,6 +82,7 @@ test("the catalog page holds one link per stored card, sorted by name, under the
   assert.equal(main.querySelector('[role="status"]').hidden, true);
 });
 
+/** Checks a name or owner holding markup reaches the page as text, never as elements. */
 test("a name or owner with markup in it is written as text, never as markup", async () => {
   const kv = kvWith({ cards: [{ listing_id: ALPHA, name: '<img src=x onerror="alert(1)">&"', owner: "<b>Eve</b>", task_count: 2 }] });
   const { env } = envWith(kv);
@@ -92,6 +94,7 @@ test("a name or owner with markup in it is written as text, never as markup", as
   assert.equal(list.querySelector(".cardOwner").textContent, "by <b>Eve</b>");
 });
 
+/** Checks the filled page is `no-store` and drops the built page's etag and length. */
 test("the filled page is never cached and carries none of the built page's validators", async () => {
   const { env } = envWith();
   const response = await benchmarksPage(new Request(`${SITE}/benchmarks/`), env);
@@ -100,6 +103,7 @@ test("the filled page is never cached and carries none of the built page's valid
   assert.equal(response.headers.get("content-length"), null);
 });
 
+/** Checks the cards come from the one `site-benchmarks` key, read as JSON. */
 test("the cards are read as JSON from the one key the API writes", async () => {
   const { env, kv } = envWith();
   await benchmarksPage(new Request(`${SITE}/benchmarks/`), env);
@@ -120,6 +124,7 @@ for (const [title, value] of [
   ["a card's owner is neither text nor null", { cards: [{ ...ROW.cards[0], owner: 3 }] }],
   ["one of several cards is malformed", { cards: [ROW.cards[0], { ...ROW.cards[1], task_count: "1" }] }],
 ]) {
+  /** Checks a missing, unreadable, empty or malformed value leaves the built page and its etag as they were. */
   test(`the page is served as built when ${title}`, async () => {
     const { env } = envWith(kvWith(value));
     const response = await benchmarksPage(new Request(`${SITE}/benchmarks/`), env);
@@ -128,6 +133,7 @@ for (const [title, value] of [
   });
 }
 
+/** Checks a `?listing=` results page is served as built and reads nothing from KV. */
 test("one benchmark's results page is served as built and reads nothing from KV", async () => {
   const { env, kv, requests } = envWith();
   const response = await benchmarksPage(new Request(`${SITE}/benchmarks/?listing=${RANDOM}`), env);
@@ -136,11 +142,13 @@ test("one benchmark's results page is served as built and reads nothing from KV"
   assert.equal(requests.length, 1);
 });
 
+/** Checks an absent KV binding reads as no cards, so the page is served as built. */
 test("a missing KV binding serves the page as built", async () => {
   const { env } = envWith();
   assert.equal(await readCards({ ...env, COUNTS: undefined }), null);
 });
 
+/** Checks the catalog is filled from KV alone, without a request to the app. */
 test("the catalog never calls the app", async () => {
   const realFetch = globalThis.fetch;
   globalThis.fetch = () => { throw new Error("the catalog page must not call the app"); };
@@ -152,6 +160,7 @@ test("the catalog never calls the app", async () => {
   }
 });
 
+/** Checks the Worker fills `/benchmarks/` for GET and HEAD and hands every other method to the assets. */
 test("the Worker routes GET and HEAD of /benchmarks/ to the catalog and leaves other methods to the assets", async () => {
   const get = envWith();
   assert.match(await (await worker.fetch(new Request(`${SITE}/benchmarks/`), get.env)).text(), /benchmarkCard/);
@@ -164,6 +173,13 @@ test("the Worker routes GET and HEAD of /benchmarks/ to the catalog and leaves o
   assert.deepEqual(post.kv.reads, []);
 });
 
+/** Checks wrangler sends `/benchmarks/` through the Worker, since a path outside `run_worker_first` is served as built. */
+test("wrangler runs the Worker first for /benchmarks/, so the assets never bypass the fill", () => {
+  const config = JSON.parse(readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8").replace(/^\s*\/\/.*$/gm, ""));
+  assert.ok(config.assets.run_worker_first.includes("/benchmarks/"));
+});
+
+/** Checks the server-written heading, cards, name line and status line match what the live client draws. */
 test("the server-written cards are the markup the live client draws for the same rows", () => {
   const rows = ROW.cards.map(card => ({ listingId: card.listing_id, part: "card", content: { name: card.name, owner: card.owner, task_count: card.task_count } }));
   const live = parsed(PAGE);
@@ -175,6 +191,7 @@ test("the server-written cards are the markup the live client draws for the same
   assert.equal(shape(server.main.querySelector(".benchmarkStatus")), shape(live.main.querySelector(".benchmarkStatus")));
 });
 
+/** Checks a browser locale that sorts differently leaves the Worker's and the client's card order unchanged. */
 test("cards keep one order under any browser locale: the Worker and the live client both sort as English", () => {
   const ids = { "Ärlig": ALPHA, Bench: RANDOM, Zed: "99999999-2222-4333-8444-555555555555" };
   const cards = Object.entries(ids).map(([name, listing_id]) => ({ listing_id, name, owner: null, task_count: 1 }));
@@ -193,6 +210,7 @@ test("cards keep one order under any browser locale: the Worker and the live cli
   }
 });
 
+/** Checks the live client keeps the server's heading and cards, then replaces the cards once Zero's rows arrive. */
 test("the live client adopts the server-written page: one heading, the cards kept until rows arrive, then replaced", () => {
   const { main } = parsed(fillBenchmarks(PAGE, ROW.cards));
   const view = mountCards(main);
@@ -204,6 +222,7 @@ test("the live client adopts the server-written page: one heading, the cards kep
   assert.deepEqual([...main.querySelectorAll(".cardCount")].map(count => count.textContent), ["3 tasks"]);
 });
 
+/** Checks a partial first batch from Zero leaves the server cards in place until the complete batch replaces them. */
 test("a partial first batch from Zero leaves the server-written cards until the complete batch replaces them", () => {
   const { main } = parsed(fillBenchmarks(PAGE, ROW.cards));
   const view = mountCards(main);
@@ -214,6 +233,7 @@ test("a partial first batch from Zero leaves the server-written cards until the 
   assert.equal(main.querySelectorAll(".benchmarkCard").length, 1);
 });
 
+/** Checks two cards with one name sort by listing id on the Worker and on the live client. */
 test("two cards with one name keep one order on the Worker and the live client: by listing id", () => {
   const later = "99999999-2222-4333-8444-555555555555";
   const cards = [later, ALPHA].map(listing_id => ({ listing_id, name: "Same", owner: null, task_count: 1 }));
@@ -225,6 +245,7 @@ test("two cards with one name keep one order on the Worker and the live client: 
   assert.deepEqual(order(live.document.querySelector(".benchmarkCards")), [ALPHA, later]);
 });
 
+/** Checks the live client says results are unavailable when the socket is down and keeps the server cards. */
 test("the live client keeps the server-written cards when the socket is unavailable and says so", () => {
   const { main } = parsed(fillBenchmarks(PAGE, ROW.cards));
   const view = mountCards(main);

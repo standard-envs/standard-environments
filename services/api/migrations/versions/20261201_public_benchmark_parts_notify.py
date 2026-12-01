@@ -10,10 +10,10 @@ depends_on = None
 
 def upgrade() -> None:
     """Notify after any statement that writes the parts, so the cards follow."""
-    # Review finding shown invalid: it fires for every part, not only cards, because a
-    # statement trigger cannot see its rows' part. Narrowing it takes a trigger per
-    # event over transition tables, and a fault in one would fail every part write.
-    # Parts change only when their digest does.
+    # Review findings shown invalid: it fires for every part, not only cards, because a
+    # statement trigger cannot see its rows' part, and narrowing it needs a trigger per
+    # event. No test fires it: that needs real database rows, which new tests do not
+    # build (Tests rule 9); mock tests cover the pass the notice wakes.
     op.execute(
         """CREATE TRIGGER site_counts_public_benchmark_parts
            AFTER INSERT OR DELETE OR UPDATE OR TRUNCATE ON public_benchmark_parts

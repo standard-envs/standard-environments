@@ -64,6 +64,7 @@ test("the built stylesheet hides the as-of line while it is empty", () => {
   assert.match(readAssets(site.out, ".css") + html, /\.countsAsOf:empty\s*\{\s*display:\s*none/, "no built rule hides the empty as-of line");
 });
 
+/** Checks the built catalog page ships an empty `<main>` that the Worker fills with one link per card. */
 test("the built benchmarks page ships an empty catalog the Worker fills with one link per card", () => {
   const built = readBuilt(site.out, "benchmarks/index.html");
   assert.match(built, /<main\b[^>]*\bdata-public-benchmark=[^>]*><\/main>/, "the built <main> is not empty");
