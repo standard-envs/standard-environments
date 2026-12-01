@@ -429,6 +429,23 @@ from test_terraform_roots import (
                 "read -r root;", "IFS=/ LC_ALL=$(printf C) read -ra roots;"
             ).replace('"$root" <', '"${roots[0]}" <'),
         ),
+        # `false` opening a group or subshell still fails, so `&&` skips the apply.
+        (
+            "gateway",
+            DEPLOY.replace(
+                'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+                "false || { false && "
+                'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan; }',
+            ),
+        ),
+        (
+            "gateway",
+            DEPLOY.replace(
+                'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+                "false || (false && "
+                'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan)',
+            ),
+        ),
     ],
     ids=[
         "check-only",
@@ -499,6 +516,8 @@ from test_terraform_roots import (
         "apply-in-quoted-paren-pattern-if-after-or",
         "apply-in-substituted-pattern-if-after-or",
         "array-read-split-at-slash-before-computed-assignment",
+        "apply-after-and-after-false-in-group",
+        "apply-after-and-after-false-in-subshell",
     ],
 )
 def test_a_job_whose_apply_steps_were_removed_applies_nothing(
@@ -571,6 +590,9 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         "|\n          true || x=$(\n          case x in\n          for) : ;;\n"
         "          esac\n          )\n"
         '          terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # `! false` succeeds, so the `&&` after it runs.
+        "false || { ! false && "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan; }',
     ],
     ids=[
         "after-and",
@@ -588,6 +610,7 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         "after-or-after-false",
         "after-loop-after-or",
         "after-case-in-substitution-after-or",
+        "after-and-after-negated-false-in-group",
     ],
 )
 def test_an_apply_joined_to_another_command_applies(tmp_path: Path, run: str) -> None:
@@ -648,6 +671,8 @@ def test_a_listing_piped_into_the_apply_loop_applies_each_root(
         ("while FOO=read read -r root; do", "$root"),
         # An assignment's `$(...)` value is one word, spaces and all.
         ("while LC_ALL=$(printf C) read -r root; do", "$root"),
+        # A redirection operator ends the word before it, so no space is needed.
+        ("while 2>/dev/null<&0 read -r root; do", "$root"),
     ],
     ids=[
         "first-read",
@@ -664,6 +689,7 @@ def test_a_listing_piped_into_the_apply_loop_applies_each_root(
         "last-array-read",
         "read-in-assignment-before-read",
         "read-after-computed-assignment",
+        "read-after-adjacent-redirections",
     ],
 )
 def test_the_loops_read_sets_its_root(

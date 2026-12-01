@@ -104,6 +104,11 @@ WORD_QUOTING = re.compile(r"\$'((?:\\.|[^'\\])*)'|'([^']*)'|\"([^\"]*)\"|\\(.)")
 CASE_WORD = re.compile(r"(?<![\w-])(case|esac)(?![^\s;&|()<>])")
 #: What a word follows to start a command: an operator or one of these keywords.
 COMMAND_KEYWORDS = {"then", "do", "else", "elif", "if", "while", "until", "{", "!"}
+#: One of those words, or a `(`, opening a compound before its first command; never
+#: `!`, which inverts the command's status.
+OPENER = re.compile(
+    r"\s*(?:\(|(?:then|do|else|elif|if|while|until|\{)(?![^\s;&|()<>]))"
+)
 #: How a reserved word leading a command moves the depth of open compounds: `if`, a
 #: loop, `case` and `{` open one, and `fi`, `done`, `esac` and `}` close it.
 COMPOUND_DEPTH = {
@@ -221,6 +226,15 @@ def _word_end(code: str, i: int) -> int:
             return i
         i += 1
     return i
+
+
+def _fails(code: str) -> bool:
+    """Whether *code* is `false`, the one command known to fail, once the words that
+    open a compound before it, as in `{ false`, are set aside."""
+    i = 0
+    while opened := OPENER.match(code, i):
+        i = opened.end()
+    return code[i:].split() == ["false"]
 
 
 def _skip_space(code: str, i: int) -> int:
@@ -448,9 +462,7 @@ def _commands(run: str) -> list[str]:
             lines += [kept] if code.strip() else []
             # Bash runs what `&&` joins after a success and `||` after a failure; only
             # `false` is known to fail, and a skipped command keeps the status it found.
-            failed = (
-                failed if kept.lstrip().startswith("||") else code.split() == ["false"]
-            )
+            failed = failed if kept.lstrip().startswith("||") else _fails(code)
             operator = "" if ch == ";" else run[i : i + 2]
             skipped = (operator == "||") != failed if operator else False
             code, glued = ("|| " if skipped else ""), -1

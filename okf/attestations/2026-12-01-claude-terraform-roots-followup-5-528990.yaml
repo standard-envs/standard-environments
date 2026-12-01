@@ -33,3 +33,10 @@
   status: pass
   method: "reread against code"
   details: "Reread the terraform-roots rule against scripts/terraform_roots.py at this branch: case patterns read word by word through _word_end, a case inside a substitution read by the innermost frame's pattern state, and the read loop's prefix words read whole by _read_loop."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup-5"
+  at: "2026-12-01T09:29:26.613952Z"
+  kind: reread
+  status: pass
+  method: "reread against code"
+  details: "Reread the terraform-roots rule against scripts/terraform_roots.py: _fails sets aside compound openers before false, never !, and _read_loop reads adjacent redirections before read as separate words."
