@@ -390,6 +390,8 @@ jobs:
                 "          '",
             ),
         ),
+        # `-N` reads its count past the newline, so a root runs into the next.
+        ("terraform", DEPLOY.replace("read -r root;", "read -r -N 4096 root;")),
     ],
     ids=[
         "check-only",
@@ -435,6 +437,7 @@ jobs:
         "apply-after-quoted-semicolon",
         "apply-in-expansion",
         "comment-glued-to-process-substitution",
+        "read-whole-count",
     ],
 )
 def test_a_job_whose_apply_steps_were_removed_applies_nothing(
@@ -561,6 +564,68 @@ def test_the_loops_read_sets_its_root(
     repo = _write(_repo(tmp_path), {".github/workflows/deploy.yml": deploy})
 
     assert _roots().problems(repo) == []
+
+
+@pytest.mark.parametrize(
+    ("marker", "line"),
+    [
+        ("$'\\c?'", "\x1f"),
+        ("$'\\c?'", "\x7f"),
+        ("$'\\x01'", "\x01"),
+        ("'a\x7fb'", "a\x7fb"),
+        ("a\x01'b'", "a\x01b"),
+    ],
+    ids=["control-del", "control-del-line", "hex-ctlesc", "quoted-del", "part-quoted"],
+)
+def test_a_quoted_marker_with_a_bash_quote_byte_closes_on_no_line(
+    marker: str, line: str
+) -> None:
+    """Bash 5.3 keeps `\\x01` and `\\x7f` in a quoted marker, so the rest is body."""
+    run = f"cat <<{marker} > later.sh\n{line}\nterraform apply plan\n"
+
+    assert _roots()._commands(run) == [f"cat <<{marker} > later.sh"]
+
+
+def test_an_unquoted_marker_with_a_bash_quote_byte_closes_on_its_line() -> None:
+    """An unquoted marker keeps its bytes as written, so its own line closes it."""
+    run = "cat <<a\x01b > later.sh\na\x01b\nterraform apply plan\n"
+
+    assert _roots()._commands(run)[1] == "terraform apply plan"
+
+
+@pytest.mark.parametrize(
+    ("opener", "applied", "applies"),
+    [
+        ("while read -r root; do", "$root", True),
+        ("while read -ra roots; do", "${roots[0]}", False),
+        ("while read -r root rest; do", "$root", False),
+    ],
+    ids=["lone-name", "array-read", "first-of-two-names"],
+)
+def test_a_root_with_a_space_is_whole_only_in_a_lone_name(
+    tmp_path: Path, opener: str, applied: str, applies: bool
+) -> None:
+    """Bash splits a line at spaces, so only a lone name reads a spaced root whole."""
+    registry = (
+        REGISTRY_TWO + '\n[[roots]]\npath = "infra/app config"\njob = "terraform"\n'
+    )
+    deploy = DEPLOY.replace("while read -r root; do", opener).replace(
+        '"$root" <', f'"{applied}" <'
+    )
+    files = {
+        ".github/workflows/deploy.yml": deploy,
+        "infra/app config/main.tf": 'resource "x" "s" {}\n',
+    }
+    repo = _write(_repo(tmp_path, registry), files)
+
+    assert _roots().problems(repo) == (
+        []
+        if applies
+        else [
+            f"{path} names job terraform, which does not apply it"
+            for path in ("infra/app", "infra/app config")
+        ]
+    )
 
 
 @pytest.mark.parametrize(

@@ -12,3 +12,10 @@
   status: pass
   method: "reread against code"
   details: "Reread the registry-check clause against _commands, APPLY, VARIABLE_ROOT, _starts_command and _read_names after the pre-push review fixes: commands split at ; && ||, applies after keywords and case patterns, first read name only, whole braced roots, backtick comments."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup-4"
+  at: "2026-12-01T07:38:18.847933Z"
+  kind: reread
+  status: pass
+  method: "read against scripts/terraform_roots.py"
+  details: "Checked the read-name rule for roots with a space (-a and several names give no root), \\c? decoding to DEL, and quoted markers holding 0x01 or 0x7f closing on no line, each against the code and bash 5.3."
