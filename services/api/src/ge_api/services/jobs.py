@@ -2280,6 +2280,7 @@ async def retry_agent_job(
             if prepared_route is not None
             else source.estimated_usd
         ),
+        judge_estimated_usd=source.judge_estimated_usd,
         max_attempts=source.max_attempts,
         # A platform proxy key is plaintext execution material. The retry
         # re-resolves durable credential ids and never replays this legacy field.
@@ -5366,6 +5367,7 @@ async def submit_task_job(
         **sandbox_columns(environment_kwargs),
         harbor_job_config=config,
         estimated_usd=estimated_usd,
+        judge_estimated_usd=additional_estimated_usd,
         litellm_key=litellm_key,
         max_attempts=max_attempts,
         wait_reason=(

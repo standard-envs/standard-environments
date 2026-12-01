@@ -1577,6 +1577,13 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   its `cost_usd` plus its `judge_cost_usd` when the platform pays for its judge: the job's
   `job_env` `REWARDKIT_JUDGE` passes `_billed_gateway_judge`, the same test by which
   `_launch_estimate_usd` budgets a judge share into the estimate the ceiling derives from.
+  The launch stores that share in `job_submissions.judge_estimated_usd`; an agent retry,
+  a grading replacement and a version regrade copy it, and a slot replacement stores one
+  slot's part (`_per_slot`, the divisor its estimate uses). A paid judge counts the larger
+  of its `judge_cost_usd` and that share (`_paid_judge_spend`), since the worker reads the
+  judge key once and that read can return nothing or less than the judge spent. A row
+  with no share (written before STA-101, or by a submit path that budgets no judge)
+  counts `judge_cost_usd` alone.
   A CheaperInference judge's calls therefore count against the ceiling on every lane,
   since the worker's terminal ingest records them. `judge_cost_usd` also records a
   self-hosted judge's key and an own-key judge's route, but no estimate budgets those, so

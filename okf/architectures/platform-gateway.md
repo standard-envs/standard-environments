@@ -353,7 +353,8 @@ the verifier as `judge_gateway_runtime`. Ingest reads that key's logged spend, o
 judge's route key's (below), and stores it in `jobs.judge_cost_usd`, never in the agent's
 `cost_usd` (`_judge_usage`, `_judge_cost_values`). A failed read leaves it unset, and ingest
 goes on; a re-ingest that reads less keeps the stored value, as `cost_usd` does. The automatic retry's spend
-ceiling counts it only for a judge the platform pays for (`run-submission.md`). Release revokes the agent's key first, then the
+ceiling counts it only for a judge the platform pays for, and never below the judge share
+the launch budgeted (`job_submissions.judge_estimated_usd`, `run-submission.md`). Release revokes the agent's key first, then the
 judge key, and tries each even when the other fails, so a judge cleanup that keeps failing
 never leaves the agent's key live; the route stays unreleased for the cleanup pass until both
 succeed. A pause hand-back drops both tokens. A route submitted before this change has no `judge_secret_ref`, so its

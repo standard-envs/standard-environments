@@ -2306,12 +2306,18 @@ def _is_grading_replacement(config: dict[str, Any]) -> bool:
 
 
 def _estimated_slot_spend(source: JobSubmission) -> Decimal:
+    """The source's estimate for one slot, the one a replacement stores."""
     if source.estimated_usd is not None:
         total_estimate = Decimal(str(source.estimated_usd))
     elif source.model_route is not None:
         total_estimate = source.model_route.total_estimated_usd
     else:
         return Decimal(0)
+    return _per_slot(source, total_estimate)
+
+
+def _per_slot(source: JobSubmission, total_estimate: Decimal) -> Decimal:
+    """One slot's part of *total_estimate*, which the source budgeted for all slots."""
     if _is_grading_replacement(source.harbor_job_config):
         return total_estimate  # one slot: the estimate is already per slot
     targets = source.harbor_job_config.get("agents")
@@ -2356,6 +2362,7 @@ async def _retained_group_spend(
                     Job.cost_usd,
                     Job.judge_cost_usd,
                     JobSubmission.estimated_usd,
+                    JobSubmission.judge_estimated_usd,
                     lineage_jobs.c.attempt_number,
                     JobEnv.value.label("judge_selector"),
                 )
@@ -2370,29 +2377,30 @@ async def _retained_group_spend(
             )
         ).tuples()
     )
-    # A measured job adds its judge's spend only for a judge the platform pays for, the
-    # one judge share `_launch_estimate_usd` budgets (TM-26).
     # Review finding shown invalid: a launch job with judge but no agent spend drops out
     # of this sum and its `initial_only` baseline alike, so the extra ceiling still
     # holds; an unmeasured retry counts its estimate, which budgets that judge.
     return sum(
         (
-            Decimal(str(actual))
-            + Decimal(
-                str(
-                    judge
-                    if judge is not None and _billed_gateway_judge(selector)
-                    else 0
-                )
-            )
+            Decimal(str(actual)) + _paid_judge_spend(judge, share, selector)
             if actual is not None
             else Decimal(str(estimate))
-            for actual, judge, estimate, attempt_number, selector in retained
+            for actual, judge, estimate, share, attempt_number, selector in retained
             if (not initial_only or attempt_number == 0)
             and (actual is not None or (estimate is not None and attempt_number > 0))
         ),
         start=Decimal(0),
     )
+
+
+def _paid_judge_spend(
+    judge: float | None, share: float | None, selector: str | None
+) -> Decimal:
+    """The judge spend a measured job adds to the ceiling: none unless the platform pays
+    for the judge, else no less than its launch's share, as one read can fall short."""
+    if not _billed_gateway_judge(selector):
+        return Decimal(0)
+    return Decimal(str(max(judge or 0.0, share or 0.0)))
 
 
 def _target_ordinal(slot: RunGroupAttemptSlot, attempt_number: int) -> int:
@@ -2579,6 +2587,11 @@ def _build_frozen_replacement(
         sandbox_graded_in_place=source.sandbox_graded_in_place,
         harbor_job_config=expected_config,
         estimated_usd=(float(slot_estimate) if slot_estimate is not None else None),
+        judge_estimated_usd=(
+            float(_per_slot(source, Decimal(str(source.judge_estimated_usd))))
+            if source.judge_estimated_usd is not None
+            else None
+        ),
         max_attempts=source.max_attempts,
         credential_source=source.credential_source,
         env=[JobEnv(name=row.name, value=row.value) for row in source.env],
@@ -2650,6 +2663,7 @@ def _build_frozen_grading_replacement(
         # The agent never runs; the source's own estimate is a safe (if
         # conservative) ceiling until grading-only cost is split out.
         estimated_usd=source.estimated_usd,
+        judge_estimated_usd=source.judge_estimated_usd,
         max_attempts=source.max_attempts,
         credential_source=source.credential_source,
         env=[JobEnv(name=row.name, value=row.value) for row in source.env],
@@ -2702,6 +2716,7 @@ def _build_version_regrade_retry(
         harbor_job_config=strip_lane_reservation(deepcopy(source.harbor_job_config)),
         retained_output_ref=source.retained_output_ref,
         estimated_usd=source.estimated_usd,
+        judge_estimated_usd=source.judge_estimated_usd,
         max_attempts=source.max_attempts,
         credential_source=source.credential_source,
         env=[JobEnv(name=row.name, value=row.value) for row in source.env],

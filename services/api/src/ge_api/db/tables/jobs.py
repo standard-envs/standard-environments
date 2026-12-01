@@ -592,6 +592,9 @@ class JobSubmission(Base):
 
     # --- metering (SPEC 5.5): refused before starting, not reconciled after -
     estimated_usd: Mapped[float | None] = mapped_column(sa.Float)
+    #: The judge share `_launch_estimate_usd` budgets into `estimated_usd`; the retry
+    #: ceiling counts a paid judge at no less. NULL where no judge was budgeted.
+    judge_estimated_usd: Mapped[float | None] = mapped_column(sa.Float)
     #: The per-run virtual key model traffic was routed through (D10).
     litellm_key: Mapped[str | None] = mapped_column(sa.Text)
     #: Immutable snapshot of the credential tier selected at launch.
