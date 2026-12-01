@@ -2606,9 +2606,7 @@ trial stores `usage`, its own measurements and agent receipts across its retries
 attempt's and Analyze's Retries per round reads the others.
 
 Beside each outcome the projector stores `trial_metric_values`: tokens, cost, phase times,
-gateway counts, each scored reward dimension (`reward:<dimension>`), the criterion pass
-fraction, each criterion dimension's passed and scored counts and pass rate
-(`criteria_passed:`, `criteria_scored:`, `criteria_pass:<dimension>`), and the trace counts
+gateway counts, each scored reward dimension (`reward:<dimension>`), and the trace counts
 (turns, tool calls, LLM calls, commands, tool-class shares, read:edit). Quality comes only
 from what the grader recorded, under its own names; no measure is derived from a named
 dimension, so a new grader's dimensions are stored with no code change. A metric the trial

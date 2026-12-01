@@ -426,12 +426,10 @@ the version's memberships still find them. The SQL in `analyze_queries.py` build
 tables, and `analyze_statistics.group_statistics` the inferential ones. A
 configuration's `value` for a metric follows the registry row's `config_aggregate`:
 the mean of its task means, or their median for the token metrics. A regraded run's
-reward, criteria and verifier time come from the regrade the leaderboard counts, and
-every other measurement (registry rows not `graded`) from the run itself
-(`root_trial_id`), as the leaderboard's usage reads it. A judge criterion (kind `agent`,
-`jev` or `llm`, ge-core's `JUDGE_KINDS`; programmatic checks get no cell) has the key
-`judge:<criterion>` in the primary `reward` dimension and `judge:<dimension>/<criterion>`
-in any other, since two rewards may grade under one local criterion id. `stats.regrades`
+reward, reward dimensions and verifier time come from the regrade the leaderboard counts,
+and every other measurement (registry rows not `graded`) from the run itself
+(`root_trial_id`), as the leaderboard's usage reads it. Since 2026-11-30 (STA-110) a judge
+criterion gets no cell. `stats.regrades`
 counts the runs graded more than once, by run, not by the regrade trial; the read
 fills it per viewer (see below). Each mean's 95%
 interval uses scipy's t quantile (`mean_interval`); a median carries no interval.
@@ -832,13 +830,18 @@ Each configuration also lists `trial_ids`, every trial the board counts for that
 group, its errored attempts included. A custom board adds `trial_runs`, the run and job of
 each of those trials, since a trial-set read returns no lineage; a public board has none.
 Gap intervals and the smallest detectable gap use the paired t distribution.
-A grader's own key (`GRADER_PREFIXES`: a `reward:`, `criteria_passed:`, `criteria_scored:`
-or `criteria_pass:` dimension, or a `judge:` criterion) is stored only when some run group
-has it on two or more tasks, or on every task the board covers. A key graded on a single
-case, such as each of APEX's `reward:ver_*` rubric items, compares no run groups across tasks.
-`analyze_queries.BASE` applies the rule, so cells, tables and statistics all leave the key
-out, on custom and public boards alike. The criteria aggregates (`criterion_pass_fraction`,
-`criterion_all_pass` and the `criteria_*:` rows) carry the `Rubric` group.
+A grader's reward dimension (`reward:<dimension>`, `metric_registry.REWARD_PREFIX`) is stored
+only when some run group has it on two or more tasks, or on every task the board covers. A key
+graded on a single case, such as each of APEX's `reward:ver_*` rubric items, compares no run
+groups across tasks. `analyze_queries.BASE` applies the rule, so cells, tables and statistics
+all leave the key out, on custom and public boards alike. The per-trial `reward:*` values stay
+because `DIMENSIONS` reads them to name each case's graders for Grader agreement. Until
+2026-11-30 (STA-110) the rule also covered the `criteria_passed:`, `criteria_scored:` and
+`criteria_pass:` dimensions and each `judge:` criterion, and a `Rubric` group held
+`criterion_pass_fraction` and `criterion_all_pass`. No card read them, so the projector and
+the board compute and store none. Rows stored before then stay until the STA-110 migration
+PR deletes them. `BASE` reads a stored row only for a registry key or a `reward:*` dimension,
+so none of them reaches a cell meanwhile.
 Wherever the board prints a p-value inline beside another number, it is written `p = x`, or `p < 0.001` below the printed precision.
 For example, the omnibus card shows `χ² = 13.839, p = 0.031`, never a dot that reads as times.
 
@@ -910,8 +913,7 @@ The board build adds three sections to the document, and the status read adds on
   and each stranger row's configuration counts the same trials there, and otherwise reads
   `KEYED_MEASURES`: one statement over `KEYED_BASE` returning the cells and the `CONFIGS`
   aggregate (`_AGG`) as two JSON arrays, so the trials are read once. `KEYED_BASE` binds `:keys`
-  and limits each `RAW` branch and `SPANS`' `mixed` to them; a
-  judge branch runs only when a `judge:` key is bound. The board's own reads fill those slots
+  and limits each `RAW` branch to them. The board's own reads fill those slots
   with nothing, so `BASE`, `CELLS`, `CONFIGS` and every other filled query read byte for byte as
   before (`test_the_boards_own_queries_read_byte_for_byte_as_before` pins their digests).
   `analyze_cells.STORED` is the exception since 2026-11-23: it reads the counted trials from bound
@@ -1205,7 +1207,7 @@ per configuration, or per model group as `group:<hex>`, with the evaluation-conf
 it admits and its complete, compared, covered and task counts), `analyze_board_trials`
 (each counted trial of a configuration with its task, run group and job, and whether it
 is an errored attempt the outcome tables add), and `analyze_board_cells` (a
-configuration's `n, mean, sd, lo, hi` per task and measure, before the grader-key rule,
+configuration's `n, mean, sd, lo, hi` per task and measure, before the reward-key rule,
 which stays board-wide, so a read applies it). Every whole build writes them after the
 parts (`_store_board` -> `analyze_cells.store_inputs`), for Standard, dataset and model
 boards alike, and a built board that has none is marked once at start-up (one whose
@@ -1230,8 +1232,9 @@ failure reason; the reason is a watched column of the score trigger), an `agent_
 row in `trial_metric_values` (1 for an agent failure, 0 for a scored trial, none for a
 void, unscored or system-failed one) and, on a run's root trial, `retried:<usage key>` and
 `retried_attempts` (what its earlier attempts spent and how many there were, so a task
-whose retry recorded no usage still counts as retried). `BASE` skips the last two as
-measures. `board_inputs.py` holds these as pure functions the projector and the start-up
+whose retry recorded no usage still counts as retried). `BASE` reads none of these rows as a
+measure, because it reads a stored row only for a registry key or a `reward:*` dimension, and it
+takes `agent_failure` from `trial_outcomes`. `board_inputs.py` holds these as pure functions the projector and the start-up
 backfill (a few hundred rows a commit, no re-projection, no board marked) share. The
 backfill skips a row another writer stored after it read the row missing (a second
 start-up pass against the same database, or the live drain), so the pass goes on to its
@@ -1966,7 +1969,7 @@ holding one value, saturated tasks) open from a one-line count. Rank intervals s
 where run groups share a stored rank, whose chance of first counts the ties.
 Since 2026-11-30 (STA-110) one picker offers reward: the Each run group in each sector card's
 (`sec-grid`), which lists the sector measures (`analyze_sectors.KEYS`). No picker offers a
-grader's reward dimensions, a `judge:` criterion or the Rubric rows. Failure signals offers the failure rate and the registry's
+grader's reward dimensions, and the board stores no `judge:` criterion or Rubric row. Failure signals offers the failure rate and the registry's
 Reliability rows, Time and speed's By task offers the registry's timed Efficiency rows, Behaviour's
 cards offer its Behaviour rows, and Per round and Retries per round offer the round usage. The page's code names no grader criterion or
 benchmark; the measures it names itself (reward, cost, time, pass@k and the like) are ones
@@ -2000,9 +2003,7 @@ measure last. A task neither the field nor the lineup measured is left off. Outp
 drawn in the Time and speed sector.
 Each chart gives screen readers its data, or the
 reason it has none, under its card title (ECharts `aria`), and a grader-pair card's (i)
-explains the card, since the pair it shows has no description of its own. A grader
-criterion (`judge:` key) has no registry row, so its (i) says it is the grader's score per
-case, averaged per task and then over the run group's tasks. A frontier card with nothing to
+explains the card, since the pair it shows has no description of its own. A frontier card with nothing to
 plot says why: an empty lineup asks for a run group, and values all zero or missing say a log
 axis needs a value above zero. The waiting-time frontier's caption and axis name its x value
 as the stored frontier row holds it: the median across tasks of each task's mean wall time.
@@ -2020,10 +2021,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   live and sees each score as it lands. This holds on every lane, for custom benchmark and
   dataset groups, their model setups and the public listing.
 
-- **A judge criterion id worded differently on two tasks is not stored (2026-11-04).** A
-  rubric's criterion ids are local to its task: RandomBench's `r003` names eight criteria on
-  eight tasks. `analyze_queries.SPANS` drops a `judge:` key whose criterion text differs
-  between tasks, so no chart averages different criteria; one worded alike everywhere stays.
+- **No judge criterion, criteria count or Rubric row is stored (2026-11-30, STA-110).** Once
+  STA-110 removed the Quality cards, no card read the `judge:`, `criteria_passed:`,
+  `criteria_scored:` or `criteria_pass:` keys, `criterion_pass_fraction` or `criterion_all_pass`,
+  so the projector and the board compute none of them, on every lane.
 - **The Sector section shows only on a board with 30 tasks labelled by domain and three
   domains of five or more tasks (2026-11-04).** Otherwise the board says so with its counts.
   A sector under five tasks is shown, marked thin, and never marked strong or weak, ranked or

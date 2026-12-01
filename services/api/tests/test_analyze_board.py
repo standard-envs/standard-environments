@@ -51,7 +51,6 @@ from ge_api.db.tables import (
     ScoreRefreshQueue,
     Task,
     Trial,
-    TrialCriterionResult,
     TrialGrade,
     TrialMetricProjection,
     TrialMetricValue,
@@ -81,7 +80,7 @@ from ge_api.services.custom_benchmarks import (
     set_member_order,
 )
 from ge_api.services.leaderboard_groups import LEGACY_GROUP_ID
-from ge_api.services.metric_registry import GRADER_PREFIXES, STORED_METRICS
+from ge_api.services.metric_registry import REWARD_PREFIX, STORED_METRICS
 from ge_api.testing import (
     as_user,
     build_benchmark_boards,
@@ -94,9 +93,7 @@ from ge_core.harbor.attempt_outcome import (
     REFUSAL,
     SCORE_REASON_KEY,
 )
-from ge_core.harbor.reward_errors import JUDGE_KINDS
 from ge_core.models.task import TaskVisibility
-from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
@@ -571,22 +568,18 @@ def _copied(row, key, value):
     return TrialMetricValue(**fields | {"metric_key": key, "value": value})
 
 
-async def test_the_board_describes_every_grader_dimension_it_stores(session, users):
-    """A recorded reward or criteria dimension is described on the board by its registry
-    row, with no code naming it. Reward rows are Quality, criteria rows Rubric."""
+async def test_the_board_describes_every_reward_dimension_it_stores(session, users):
+    """A recorded reward dimension is described on the board by its Quality registry
+    row, with no code naming it."""
     benchmark, _, _ = await _scored(session)
     await drain_score_queue(session)
     for row in await _metric_rows(session, "model-a", "input_tokens"):
-        for key, value in (("reward:accuracy", 0.8), ("criteria_pass:steps", 0.5)):
-            session.add(_copied(row, key, value))
+        session.add(_copied(row, "reward:accuracy", 0.8))
     await session.flush()
     board = await _rebuilt(session, benchmark)
     described = {m["key"]: m for m in board["metrics"]}
     assert described["reward:accuracy"]["label"] == "accuracy"
     assert described["reward:accuracy"]["group"] == "Quality"
-    assert described["criteria_pass:steps"]["unit"] == "fraction"
-    assert described["criteria_pass:steps"]["group"] == "Rubric"
-    assert described["criterion_all_pass"]["group"] == "Rubric"
 
 
 async def test_a_grader_key_no_run_group_has_on_two_tasks_is_not_stored(session, users):
@@ -659,85 +652,6 @@ async def test_graders_one_task_apiece_still_pair_on_their_case(session, users):
     judged = await analyze_parts.read_document(session, judge.board_id)
     [pair] = judged["pairs"]
     assert (pair["a"], pair["b"]) == ("recall", "review")
-
-
-async def test_a_judge_criterion_graded_on_one_task_is_not_stored(session, users):
-    """A judge criterion graded on one of three tasks, like a per-finding review check,
-    is left out of the board; one graded on two tasks is stored."""
-    benchmark, _, _ = await _scored(session)
-    trials = list(
-        await session.scalars(
-            sa.select(Trial)
-            .where(Trial.model_name == "model-a")
-            .order_by(Trial.finished_at)
-        )
-    )
-    for trial, criterion in (
-        (trials[0], "lonely"),
-        (trials[0], "paired"),
-        (trials[1], "paired"),
-    ):
-        session.add(
-            TrialCriterionResult(
-                trial_id=trial.trial_id,
-                dimension="reward",
-                criterion_id=criterion,
-                criterion_name=criterion,
-                score=1.0,
-                weight=1.0,
-                passed=True,
-                status="scored",
-                kind="agent",
-            )
-        )
-    await session.flush()
-    await drain_score_queue(session)
-    board = await _rebuilt(session, benchmark)
-    judged = {c["key"] for c in board["cells"] if c["key"].startswith("judge:")}
-    assert judged == {"judge:paired"}
-    assert "judge:lonely" not in json.dumps(board)
-
-
-async def test_a_criterion_id_worded_differently_on_two_tasks_is_not_stored(
-    session, users
-):
-    """A rubric's local id names a different criterion on each task, as RandomBench's
-    r003 does on 8 tasks: it is left out, while one worded alike on both is stored."""
-    benchmark, _, _ = await _scored(session)
-    trials = list(
-        await session.scalars(
-            sa.select(Trial)
-            .where(Trial.model_name == "model-a")
-            .order_by(Trial.finished_at)
-        )
-    )
-    assert trials[0].task_id != trials[1].task_id
-    for trial, criterion, description in (
-        (trials[0], "r003", "The answer cites the 2019 filing."),
-        (trials[1], "r003", "The chart labels both axes."),
-        (trials[0], "known_issues", "Finds the known issues."),
-        (trials[1], "known_issues", "Finds the known issues."),
-    ):
-        session.add(
-            TrialCriterionResult(
-                trial_id=trial.trial_id,
-                dimension="rubric_01",
-                criterion_id=criterion,
-                criterion_name=criterion,
-                description=description,
-                score=1.0,
-                weight=1.0,
-                passed=True,
-                status="scored",
-                kind="agent",
-            )
-        )
-    await session.flush()
-    await drain_score_queue(session)
-    board = await _rebuilt(session, benchmark)
-    judged = {c["key"] for c in board["cells"] if c["key"].startswith("judge:")}
-    assert judged == {"judge:rubric_01/known_issues"}
-    assert "judge:rubric_01/r003" not in json.dumps(board)
 
 
 async def test_the_board_names_each_groups_tools_and_mcp_servers(session, users):
@@ -1011,7 +925,7 @@ async def test_a_task_some_compared_run_groups_only_failed_stays_in_their_failur
     board = await _rebuilt(session, benchmark)
     assert board["compared"]["tasks"] == 3
     failed_only = f"{tasks[3].org}/{tasks[3].name}"
-    by_key = {}
+    by_key: dict[str, dict[str, int]] = {}
     for r in board["task_field"]:
         by_key.setdefault(r["key"], {})[r["task"]] = r["n"]
     assert failed_only not in by_key["reward"] and len(by_key["reward"]) == 3
@@ -1135,9 +1049,7 @@ async def test_agent_failure_rate_leaves_platform_failures_out(session, users):
         "configs": ["c0"] * 3,
         "trials": [str(t.trial_id) for t in (scored, agent, platform)],
         "run_keys": [m.key for m in STORED_METRICS if not m.graded],
-        "primary": PREFERRED_REWARD_DIMENSION,
-        "judge_kinds": sorted(JUDGE_KINDS),
-        "graders": list(GRADER_PREFIXES),
+        "reward": REWARD_PREFIX,
     }
     rows = (await session.execute(sa.text(analyze_queries.CELLS), params)).all()
     [cell] = [r for r in rows if r.key == "agent_failure"]
@@ -1406,73 +1318,6 @@ async def test_the_board_counts_only_grades_the_viewer_can_read(client, session,
     assert await session.scalar(grades) == 2
     board = (await _read(client, benchmark)).json()["board"]
     assert board["stats"]["regrades"] == {"regraded": 0, "graded": 1}
-
-
-async def test_judge_criteria_sharing_an_id_across_rewards_keep_their_own_keys(
-    session, users
-):
-    """Two reward dimensions may grade criteria under one local id; each keeps its own
-    cell, and the primary reward's criteria keep their plain key."""
-    benchmark, tasks = await _benchmark(session, 1)
-    group = await _launch(session, benchmark, tasks, tasks)
-    _, trial = await _trial(session, group, tasks[0], reward=1.0)
-    for dimension, score in (("reward", 0.5), ("security", 0.0), ("correctness", 1.0)):
-        session.add(
-            TrialCriterionResult(
-                trial_id=trial.trial_id,
-                dimension=dimension,
-                criterion_id="quality",
-                criterion_name="Quality",
-                score=score,
-                weight=1.0,
-                passed=score >= 0.5,
-                status="scored",
-                kind="agent",
-            )
-        )
-    await session.flush()
-    await drain_score_queue(session)
-    board = await _rebuilt(session, benchmark)
-    judged = {
-        c["key"]: (c["mean"], c["n"])
-        for c in board["cells"]
-        if c["key"].startswith("judge:")
-    }
-    assert judged == {
-        "judge:quality": (0.5, 1),
-        "judge:security/quality": (0.0, 1),
-        "judge:correctness/quality": (1.0, 1),
-    }
-
-
-@pytest.mark.parametrize("kind", ["llm", "agent", "jev"])
-async def test_every_judge_kind_has_criterion_cells_and_a_check_has_none(
-    session, users, kind
-):
-    """An LLM judge's criteria (`llm`, as verifier ingestion labels them) get cells as
-    an agent judge's do; a programmatic check's do not."""
-    benchmark, tasks = await _benchmark(session, 1)
-    group = await _launch(session, benchmark, tasks, tasks)
-    _, trial = await _trial(session, group, tasks[0], reward=1.0)
-    for criterion, criterion_kind in (("judged", kind), ("checked", "programmatic")):
-        session.add(
-            TrialCriterionResult(
-                trial_id=trial.trial_id,
-                dimension="reward",
-                criterion_id=criterion,
-                criterion_name=criterion,
-                score=1.0,
-                weight=1.0,
-                passed=True,
-                status="scored",
-                kind=criterion_kind,
-            )
-        )
-    await session.flush()
-    await drain_score_queue(session)
-    board = await _rebuilt(session, benchmark)
-    judged = {c["key"] for c in board["cells"] if c["key"].startswith("judge:")}
-    assert judged == {"judge:judged"}
 
 
 async def test_saving_a_group_commits_a_marked_placeholder_the_rebuild_builds(

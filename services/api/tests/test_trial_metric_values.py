@@ -19,7 +19,6 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_api.services.metric_registry import (
-    CriterionInput,
     RewardInput,
     TrialMetricInput,
     extract_metrics,
@@ -170,10 +169,9 @@ async def test_a_projection_for_other_evidence_is_not_used(session, users):
     assert "turns" not in await _values(session, trial)
 
 
-async def test_criteria_store_the_fraction_and_a_change_queues_the_family(
-    session, users
-):
-    """Three of four criteria passing: 0.75 and not all-pass; a regrade re-queues."""
+async def test_a_criterion_regrade_queues_the_family(session, users):
+    """A projected trial whose criterion is regraded puts its family back in the
+    queue."""
     task, group = await _family(session)
     _job, trial = await _trial(session, group, task)
     for i in range(4):
@@ -190,9 +188,6 @@ async def test_criteria_store_the_fraction_and_a_change_queues_the_family(
         )
     await session.flush()
     await project_family(session, task.org, task.name)
-    values = await _values(session, trial)
-    assert values["criterion_pass_fraction"] == (0.75, True)
-    assert values["criterion_all_pass"] == (0.0, True)
     await session.execute(sa.delete(ScoreRefreshQueue))
     await session.execute(
         sa.update(TrialCriterionResult)
@@ -202,15 +197,13 @@ async def test_criteria_store_the_fraction_and_a_change_queues_the_family(
     assert (
         await session.scalar(sa.select(sa.func.count(ScoreRefreshQueue.queue_id)))
     ) == 1
-    await project_family(session, task.org, task.name)
-    assert (await _values(session, trial))["criterion_all_pass"] == (1.0, True)
 
 
 async def test_a_code_reviews_recall_and_findings_are_stored_as_the_graders_own(
     session, users
 ):
-    """Four recall criteria, three passed, five findings: stored by the grader's own
-    names, with no precision or F1 derived from them."""
+    """A 0.5 recall and five findings: stored by the grader's own names, with no
+    precision or F1 derived from them."""
     task, group = await _family(session)
     _job, trial = await _trial(session, group, task)
     session.add_all(
@@ -224,17 +217,6 @@ async def test_a_code_reviews_recall_and_findings_are_stored_as_the_graders_own(
                 value=5.0,
                 status="scored",
             ),
-            *(
-                TrialCriterionResult(
-                    trial_id=trial.trial_id,
-                    dimension="recall",
-                    criterion_id=f"bug-{i}",
-                    score=1.0 if i < 3 else 0.0,
-                    passed=i < 3,
-                    status="scored",
-                )
-                for i in range(4)
-            ),
         ]
     )
     await session.flush()
@@ -242,8 +224,6 @@ async def test_a_code_reviews_recall_and_findings_are_stored_as_the_graders_own(
     values = await _values(session, trial)
     assert values["reward:recall"] == (0.5, True)
     assert values["reward:findings"] == (5.0, True)
-    assert values["criteria_passed:recall"] == (3.0, True)
-    assert values["criteria_scored:recall"] == (4.0, True)
     assert "key_precision" not in values and "key_f1" not in values
 
 
@@ -327,17 +307,6 @@ def _wire_input(case: dict[str, Any]) -> TrialMetricInput:
         rewards=[
             RewardInput(r["dimension"], r["value"], r["status"])
             for r in trial["rewards"]
-        ],
-        criteria=[
-            CriterionInput(
-                c["criterion_id"],
-                c["dimension"],
-                c["score"],
-                c["passed"],
-                c["status"],
-                c["error"],
-            )
-            for c in trial["criterion_results"]
         ],
     )
 
