@@ -12,8 +12,8 @@ depends_on = None
 
 # Review: "the registry is copied from the service" was shown invalid: a migration is a
 # frozen record and cannot import a module that will change after it.
-# `test_the_migration_installed_the_registry_and_its_templates` fails when the copies
-# drift, so a change to the service's registry needs a new migration.
+# A change to the service's registry needs a new migration (STA-107 deleted the test
+# that failed when the copies drifted).
 
 #: The runs one step reaches from `walked`: the jobs it retries, takes its agent run
 #: from, regrades or replaced in a group slot, and the jobs doing that to it.

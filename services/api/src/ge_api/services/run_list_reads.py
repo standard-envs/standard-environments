@@ -615,8 +615,7 @@ def _stored_counts(viewer: Viewer, keys: Sequence[str]) -> sa.Select[Any]:
     )
     # Review finding (an added-grade job is a run to the live count, none to the rows)
     # shown invalid: every trial of such a job is non-authoritative, so the live count
-    # has no run for it either; held by
-    # `test_another_judges_added_grade_is_no_run_to_either_count`.
+    # has no run for it either (STA-107 deleted the test that held it).
     return (
         sa.select(
             family.key,

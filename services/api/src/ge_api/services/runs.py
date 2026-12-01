@@ -993,8 +993,8 @@ async def visitor_run_rows(
     )
     statement, _best_reward = _seed_statement(page, None)
     # Review of 2a: this was said to leave objects the session already holds raising on
-    # columns outside the projection; it does not, and the test
-    # `test_a_rebuild_leaves_rows_the_session_already_holds_whole` holds that.
+    # columns outside the projection; it does not (STA-107 deleted the test that
+    # held that).
     fetched = (
         await session.execute(
             statement.options(*_PROJECTED).execution_options(populate_existing=True)

@@ -688,11 +688,10 @@ def _readers(fact: Any, shares: Collection[str]) -> set[str] | None:
     own = fact.open or fact.run_submitter == fact.submitted_by
     # Review finding (an admin's purged-run trial, owner-only or in a private run) shown
     # invalid: no key tells that admin from another submitter, whom REST refuses a
-    # purged run's trial. In the stored-rows note; held by both cases of
-    # `test_an_admins_own_trial_read_only_by_ownership_has_no_key_once_purged`.
+    # purged run's trial. In the stored-rows note; its test was deleted in STA-107.
     # Review: "a trial another user submitted sits under a key its run lacks" was shown
     # invalid: a part unlocks by the viewer's own `user:` key, not the run's keys, which
-    # only list the run; `test_a_trial_another_user_submitted_is_read_by_that_user`.
+    # only list the run (the test that showed it was deleted in STA-107).
     if fact.submitted_by is not None and own and not fact.purged:
         keys.add(f"user:{fact.submitted_by}")
     return keys
@@ -948,8 +947,8 @@ async def calculate_runs(
             source, run = sources[job.job_id]
             # Review finding (pre-push, a purged public source) shown invalid: only
             # REST's visitor path lacks `_unpurged`; copying it shows a visitor what a
-            # signed-in non-admin is refused. In the stored-rows note; held by
-            # `test_the_stored_row_has_no_redirect_to_a_purged_source_for_a_visitor`.
+            # signed-in non-admin is refused. In the stored-rows note; its test was
+            # deleted in STA-107.
             seen = (
                 _readers(source_facts[source], shares(run))
                 if source in source_facts
@@ -1198,8 +1197,8 @@ async def _store_changed(
     if gone := set(stored) - set(bodies):
         await session.execute(sa.delete(RunListPart).where(_rows_bound(named, gone)))
     # Review finding (a non-JSON body never equals its JSONB read-back) shown invalid:
-    # every body is `model_dump(mode="json")` output or `{str: float | None}` rewards,
-    # held by `test_a_token_only_commit_rewrites_the_row_and_no_key_or_part_row`.
+    # every body is `model_dump(mode="json")` output or `{str: float | None}` rewards
+    # (a test STA-107 deleted held that).
     moved = [
         part
         for name, part in bodies.items()
