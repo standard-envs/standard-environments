@@ -725,6 +725,8 @@ describe("AnalysisView", () => {
     const summaryTable = await screen.findByRole("table", { name: "Run summary" });
     expect(summaryTable).toHaveTextContent("dev-admin/remotion-video-gen");
     expect(summaryTable).toHaveTextContent("0.008");
+    expect(summaryTable).toHaveTextContent("Pass");
+    expect(summaryTable).toHaveTextContent("reward above 0; no pass bar was set");
     expect(summaryTable).toHaveTextContent("good");
     expect(summaryTable).toHaveTextContent("Tier 1");
 
@@ -801,5 +803,160 @@ describe("AnalysisView", () => {
     expect(Boolean(a1.compareDocumentPosition(a2) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
     expect(Boolean(a2.compareDocumentPosition(a10) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
     expect(screen.getByRole("table", { name: "Run summary" })).toHaveTextContent("org/alpha");
+  });
+
+  it("preserves SUMMARY.md warnings for rejected or partial single-task reports", async () => {
+    const summaryPath = "sections/coding_software_maintenance/tasks/alpha/codex-sol-11111111/summary.md";
+    const attemptPath = "sections/coding_software_maintenance/tasks/alpha/codex-sol-11111111/attempt-1.md";
+    const partialDetail: analysesApi.AnalysisDetail = {
+      ...DETAIL,
+      targetKind: "jobs",
+      roundId: null,
+      roundNumber: null,
+      stale: false,
+      jobIds: ["2a07e380-8e5d-4365-8277-771c07f81f06"],
+      files: [file("SUMMARY.md"), file("results.csv"), file(summaryPath), file(attemptPath)],
+    };
+    const partialSummary =
+      "# Run analysis: org/alpha\n\n## The analysis\n\n(none is valid)\n\n## Tasks not analyzed\n\n- `" +
+      summaryPath +
+      "`: rejected\n";
+    const partialCsv =
+      "task_name,configuration,attempt_number,outcome,reward,passed,pass_rule,analysis_path,attempt_path\n" +
+      "org/alpha,codex · sol,0,scored,1.0,True,reward >= 0.5,,\n";
+    renderView(partialDetail);
+    vi.mocked(analysesApi.fetchAnalysisFile).mockImplementation(async (_id, path) => ({
+      path,
+      content: path === "SUMMARY.md" ? partialSummary : path === "results.csv" ? partialCsv : "# Rejected draft",
+      digest: `sha256:${"a".repeat(64)}`,
+      sizeBytes: 100,
+      mode: "0644",
+    }));
+
+    expect(await screen.findByRole("heading", { name: "Tasks not analyzed" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Rejected draft" })).toBeNull();
+    expect(screen.queryByRole("table", { name: "Run summary" })).toBeNull();
+  });
+
+  it("keeps malformed or non-object trailing JSON fences visible as ordinary prose", async () => {
+    const malformedDetail: analysesApi.AnalysisDetail = {
+      ...DETAIL,
+      files: [file("SUMMARY.md"), file("sections/tool_api_use/analysis.md")],
+    };
+    const user = userEvent.setup();
+    renderView(malformedDetail);
+    vi.mocked(analysesApi.fetchAnalysisFile).mockImplementation(async (_id, path) => ({
+      path,
+      content:
+        path === "SUMMARY.md"
+          ? "# Summary\n\n```json\n[1, 2, 3]\n```\n"
+          : "# Analysis\n\n```json\n{not valid json\n```\n",
+      digest: `sha256:${"a".repeat(64)}`,
+      sizeBytes: 100,
+      mode: "0644",
+    }));
+
+    expect(await screen.findByText("[1, 2, 3]")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Typed fields (JSON)" })).toBeNull();
+
+    const nav = await screen.findByRole("navigation", { name: "Analysis files" });
+    await user.click(within(nav).getByText("tool api use"));
+    await user.click(within(nav).getByRole("button", { name: "Analysis" }));
+    expect(await screen.findByText("{not valid json")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Typed fields (JSON)" })).toBeNull();
+  });
+
+  it("uses report-local attempt numbers, paginates attempt fetches, and alerts on CSV errors", async () => {
+    const user = userEvent.setup();
+    const base = "sections/tool_api_use/tasks/alpha/codex-sol-11111111";
+    const attempts = Array.from({ length: 7 }, (_, i) => `${base}/attempt-${i + 1}.md`);
+    const manyDetail: analysesApi.AnalysisDetail = {
+      ...DETAIL,
+      files: [
+        file("SUMMARY.md"),
+        file("results.csv"),
+        file("sections/tool_api_use/summary.md"),
+        file(`${base}/summary.md`),
+        ...attempts.map((p) => file(p)),
+      ],
+    };
+    const csvRows =
+      "task_name,configuration,attempt_number,outcome,reward,passed,pass_rule,analysis_path,attempt_path\n" +
+      `org/alpha,codex · sol,0,scored,0.4,False,reward >= 0.8,${base}/summary.md,${base}/attempt-2.md\n` +
+      `org/alpha,codex · sol,0,scored,0.9,True,reward >= 0.8,${base}/summary.md,${base}/attempt-1.md\n`;
+    const fetched: string[] = [];
+    renderView(manyDetail);
+    vi.mocked(analysesApi.fetchAnalysisFile).mockImplementation(async (_id, path) => {
+      fetched.push(path);
+      return {
+        path,
+        content:
+          path === "SUMMARY.md"
+            ? "# Master"
+            : path === "results.csv"
+              ? csvRows
+              : path === `${base}/summary.md`
+                ? "## Unit overview"
+                : `## Body for ${path.split("/").pop()}`,
+        digest: `sha256:${"a".repeat(64)}`,
+        sizeBytes: 100,
+        mode: "0644",
+      };
+    });
+
+    const nav = await screen.findByRole("navigation", { name: "Analysis files" });
+    await user.click(within(nav).getByText("tool api use"));
+    await user.click(within(nav).getByText("1 task reports"));
+    await user.click(within(nav).getByRole("button", { name: /alpha/ }));
+
+    const table = await screen.findByRole("table", { name: "Run summary" });
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows[0]).toHaveTextContent("1");
+    expect(rows[0]).toHaveTextContent("Pass");
+    expect(rows[1]).toHaveTextContent("2");
+    expect(rows[1]).toHaveTextContent("Fail");
+    expect(table).toHaveTextContent("reward >= 0.8");
+
+    // Only the first 5 attempts are fetched initially; attempt 6 and 7 load on demand.
+    expect(await screen.findByRole("heading", { name: "Body for attempt-5.md" })).toBeInTheDocument();
+    expect(fetched).not.toContain(`${base}/attempt-6.md`);
+    expect(fetched).not.toContain(`${base}/attempt-7.md`);
+
+    await user.click(screen.getByRole("button", { name: "Show 2 more attempts (2 remaining)" }));
+    expect(await screen.findByRole("heading", { name: "Body for attempt-6.md" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Body for attempt-7.md" })).toBeInTheDocument();
+  });
+
+  it("shows an alert when results.csv fails to load in a combined task view", async () => {
+    const user = userEvent.setup();
+    const base = "sections/tool_api_use/tasks/alpha/codex-sol-11111111";
+    const errDetail: analysesApi.AnalysisDetail = {
+      ...DETAIL,
+      files: [
+        file("SUMMARY.md"),
+        file("results.csv"),
+        file("sections/tool_api_use/summary.md"),
+        file(`${base}/summary.md`),
+        file(`${base}/attempt-1.md`),
+      ],
+    };
+    renderView(errDetail);
+    vi.mocked(analysesApi.fetchAnalysisFile).mockImplementation(async (_id, path) => {
+      if (path === "results.csv") throw new Error("storage unavailable");
+      return {
+        path,
+        content: path === "SUMMARY.md" ? "# Master" : "## Section prose",
+        digest: `sha256:${"a".repeat(64)}`,
+        sizeBytes: 100,
+        mode: "0644",
+      };
+    });
+
+    const nav = await screen.findByRole("navigation", { name: "Analysis files" });
+    await user.click(within(nav).getByText("tool api use"));
+    await user.click(within(nav).getByText("1 task reports"));
+    await user.click(within(nav).getByRole("button", { name: /alpha/ }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("results.csv could not be read.");
   });
 });

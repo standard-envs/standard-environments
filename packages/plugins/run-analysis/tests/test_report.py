@@ -385,6 +385,37 @@ def test_single_task_summary_uses_one_compact_table_without_zero_only_rows(api, 
     assert "| Mean reward | 1.0 |" in summary
 
 
+def test_single_task_compact_summary_records_errors_and_unanalyzed_state(api, out, capsys):
+    """STA-119: compact single-task summary shows Error types for failed runs and 0 of N when unanalyzed."""
+    job_id = next(key.split("/")[2] for key in WORLD if key.startswith("/jobs/36b2c522"))
+    assert ra_fetch.main(["--job", job_id, "--out", str(out), "--json"]) == 0
+    index = ra_common.load_index(out)
+    execution = index["executions"][0]
+    execution["outcome"] = "failed"
+    execution["reward"] = None
+    execution["passed"] = False
+    ra_common.write_json(out / ra_common.INDEX_NAME, index)
+
+    code, _ = report("finish", out, capsys, "--partial")
+
+    assert code == 0
+    summary = (out / "SUMMARY.md").read_text()
+    assert "| Attempts | 1 ran · 1 failed |" in summary
+    assert "| Error types | (not analyzed): 1 |" in summary
+    assert "| Analyzed | 0 of 1 |" in summary
+    assert "| Worst failure |" not in summary
+    assert "## Tasks not analyzed" in summary
+
+    block = block_for(index, TASK_PASSED_ONCE)
+    error_type = block["executions"][0]["error_type"]
+    write_analysis(out, index, TASK_PASSED_ONCE, block)
+    code, _ = report("finish", out, capsys)
+    assert code == 0
+    analyzed_summary = (out / "SUMMARY.md").read_text()
+    assert error_type and f"| Error types | {error_type}: 1 |" in analyzed_summary
+    assert "| Analyzed | 1 of 1 |" in analyzed_summary
+
+
 def test_csv_is_byte_identical_across_runs_and_complete_only_with_all_three_levels(analyzed, out, capsys):
     """Csv is byte identical across runs and complete only with all three levels."""
     assert report("finish", out, capsys)[0] == 1

@@ -28,6 +28,8 @@ const RESULT_LAYOUTS = {
 const RESULT_PAGE = 500;
 /** A filter is offered only for a column this categorical: the CSV is untrusted. */
 const FILTER_CHOICES = 100;
+/** Attempts fetched at a time: a published manifest is untrusted and may list thousands of files. */
+const ATTEMPT_PAGE = 5;
 
 interface NavFile {
   readonly path: string;
@@ -40,8 +42,6 @@ interface TaskAttemptFile {
 }
 
 interface TaskUnit {
-  readonly id: string;
-  readonly group: string;
   readonly label: string;
   readonly path: string;
   readonly summaryPath: string | null;
@@ -63,6 +63,50 @@ function cell(name: string, value: string | undefined): string {
   return ["reward", "own_score", "grader_gap", "baseline", "candidate", "delta"].includes(name) && Number.isFinite(number)
     ? number.toFixed(3)
     : value;
+}
+
+/** Format a results.csv boolean pass field as Pass, Fail, or a dash. */
+function formatPassed(value: string | undefined): string {
+  const normalized = value?.trim().toLowerCase();
+  if (normalized === "true") return "Pass";
+  if (normalized === "false") return "Fail";
+  return "—";
+}
+
+/** Format the grader rating and optional numeric gap without nested conditionals. */
+function formatGraderCell(row: Record<string, string>): string {
+  const rating = row.grader_rating?.trim();
+  if (!rating) return "—";
+  const gap = row.grader_gap?.trim();
+  if (gap && Number.isFinite(Number(gap))) {
+    return `${rating} (gap ${Number(gap).toFixed(2)})`;
+  }
+  return rating;
+}
+
+/** Extract the report-local attempt number from an attempt_path, or fall back to 1-based position. */
+function rowAttemptNumber(row: Record<string, string>, fallbackIndex: number): number {
+  const match = /(?:^|\/)attempt-(\d+)\.md$/.exec(row.attempt_path?.trim() ?? "");
+  if (match) return Number(match[1]);
+  return fallbackIndex + 1;
+}
+
+/** Whether a SUMMARY.md body records unanalyzed or rejected tasks. */
+function summaryHasUnanalyzed(markdown: string | undefined): boolean {
+  return Boolean(markdown && /^##\s+Tasks not analyzed\b/m.test(markdown));
+}
+
+/** Match results.csv rows that belong to *unit* via its recorded analysis or attempt paths. */
+function matchUnitCsvRows(csvText: string | undefined, unit: TaskUnit): { matched: Record<string, string>[]; total: number } {
+  if (!csvText) return { matched: [], total: 0 };
+  const all = csvRecords(csvText);
+  const attemptSet = new Set(unit.attempts.map((a) => a.path));
+  const matched = all.filter(
+    (row) =>
+      (unit.summaryPath !== null && row.analysis_path?.trim() === unit.summaryPath) ||
+      (Boolean(row.attempt_path?.trim()) && attemptSet.has(row.attempt_path.trim())),
+  );
+  return { matched, total: all.length };
 }
 
 /** Markdown with HTML comments removed: the shared renderer shows raw HTML as text. */
@@ -117,30 +161,47 @@ export function readablePaths(files: readonly ManifestEntry[]): ReadonlySet<stri
 
 /** Resolve file-relative citations against an encoded manifest path and retained index. */
 export function reportFile(href: string, current: string, paths: ReadonlySet<string>): { path: string; fragment: string } | null {
-  if (/^(?:[a-z][a-z\d+.-]*:|[/\\])/i.test(href)) return null;
+  if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(href)) return null;
+  let url: URL;
   try {
-    const base = current.split("/").map(encodeURIComponent).join("/");
-    const url = new URL(href, `https://report.invalid/${base}`);
-    const path = decodeURIComponent(url.pathname.slice(1));
-    const fragment = decodeURIComponent(url.hash.slice(1));
-    return paths.has(path) ? { path, fragment } : null;
+    const encoded = current.split("/").map(encodeURIComponent).join("/");
+    url = new URL(href, `https://report.invalid/${encoded}`);
   } catch {
     return null;
   }
+  if (url.origin !== "https://report.invalid") return null;
+  let path: string;
+  try {
+    path = decodeURIComponent(url.pathname.slice(1));
+  } catch {
+    return null;
+  }
+  if (!paths.has(path)) return null;
+  let fragment = "";
+  try {
+    fragment = decodeURIComponent(url.hash.slice(1));
+  } catch {
+    fragment = url.hash.slice(1);
+  }
+  return { path, fragment };
 }
 
-/** Whether *unit* owns *path* (its summary or one of its attempts). */
+/** Whether *path* is the task summary or any attempt file belonging to *unit*. */
 function unitOwnsPath(unit: TaskUnit, path: string): boolean {
-  return unit.summaryPath === path || unit.attempts.some((attempt) => attempt.path === path);
+  return unit.path === path || unit.summaryPath === path || unit.attempts.some((a) => a.path === path);
 }
 
-/** Group manifest files into sidebar sections, folding per-task summary + attempts into one unit. */
-function analyzeLayout(files: readonly ManifestEntry[], entryFile: string): {
-  groups: NavGroup[];
+/** Group a report's manifest into the top summary/CSV, capability sections, and combined task units. */
+function analyzeLayout(
+  files: readonly ManifestEntry[],
+  entryFile: string,
+): {
+  fullGroups: NavGroup[];
+  collapsedGroups: NavGroup[];
   units: TaskUnit[];
   singleUnit: TaskUnit | null;
 } {
-  const paths = files.filter((file) => !file.directory).map((file) => file.path);
+  const paths = files.filter((entry) => !entry.directory).map((entry) => entry.path);
   const top: NavGroup = {
     label: "Report",
     files: [
@@ -191,8 +252,6 @@ function analyzeLayout(files: readonly ManifestEntry[], entryFile: string): {
           const canonical = bucket.summaryPath ?? attempts[0].path;
           const label = bucket.unitKey.replaceAll("/", " · ");
           return {
-            id: `${bucket.group}/${bucket.unitKey}`,
-            group: bucket.group,
             label,
             path: canonical,
             summaryPath: bucket.summaryPath,
@@ -207,7 +266,8 @@ function analyzeLayout(files: readonly ManifestEntry[], entryFile: string): {
   const hasGroupSummaries = sectionGroups.some((section) => section.files.length > 0);
   const singleUnit = entryFile === "SUMMARY.md" && !hasGroupSummaries && allUnits.length === 1 ? allUnits[0] : null;
   return {
-    groups: singleUnit ? [top] : [top, ...sectionGroups],
+    fullGroups: [top, ...sectionGroups],
+    collapsedGroups: [top],
     units: allUnits,
     singleUnit,
   };
@@ -273,11 +333,19 @@ function ResultsTable({ text, comparison }: { text: string; comparison: boolean 
   );
 }
 
-/** Tight summary table for one task unit built from its results.csv rows. */
+/** Tight summary table for one task unit built from its matched results.csv rows. */
 function CompactTaskSummaryTable({ rows }: { rows: readonly Record<string, string>[] }) {
-  if (rows.length === 0) return null;
-  const multi = rows.length > 1;
-  const hasErrors = rows.some((row) => Boolean(row.error_type?.trim() || row.failure_mode?.trim()));
+  const ordered = useMemo(
+    () =>
+      rows
+        .map((row, index) => ({ row, attemptNumber: rowAttemptNumber(row, index), index }))
+        .sort((left, right) => left.attemptNumber - right.attemptNumber || left.index - right.index),
+    [rows],
+  );
+  if (ordered.length === 0) return null;
+  const multi = ordered.length > 1;
+  const hasPassRule = ordered.some(({ row }) => Boolean(row.pass_rule?.trim()));
+  const hasErrors = ordered.some(({ row }) => Boolean(row.error_type?.trim() || row.failure_mode?.trim()));
   return (
     <div className="mb-6 overflow-x-auto rounded-lg border border-border">
       <table aria-label="Run summary" className="w-full text-left text-sm">
@@ -288,6 +356,8 @@ function CompactTaskSummaryTable({ rows }: { rows: readonly Record<string, strin
             <th className="px-3 py-1.5 font-normal">Configuration</th>
             <th className="px-3 py-1.5 font-normal">Outcome</th>
             <th className="px-3 py-1.5 font-normal">Reward</th>
+            <th className="px-3 py-1.5 font-normal">Passed</th>
+            {hasPassRule ? <th className="px-3 py-1.5 font-normal">Pass rule</th> : null}
             <th className="px-3 py-1.5 font-normal">Analyst score</th>
             <th className="px-3 py-1.5 font-normal">Grader</th>
             <th className="px-3 py-1.5 font-normal">Worst failure</th>
@@ -295,25 +365,20 @@ function CompactTaskSummaryTable({ rows }: { rows: readonly Record<string, strin
           </tr>
         </thead>
         <tbody>
-          {rows.map((row, index) => {
-            const rating = row.grader_rating?.trim();
-            const gap = row.grader_gap?.trim();
-            const graderCell = rating
-              ? gap && Number.isFinite(Number(gap))
-                ? `${rating} (gap ${Number(gap).toFixed(2)})`
-                : rating
-              : "—";
+          {ordered.map(({ row, attemptNumber, index }) => {
             const tier = row.worst_tier?.trim();
             const errorText = [row.error_type?.trim(), row.failure_mode?.trim()].filter(Boolean).join(" · ");
             return (
-              <tr key={`${row.trial_id || ""}-${row.attempt_number || ""}-${index}`} className="border-t border-border-soft">
-                {multi ? <td className="px-3 py-1.5 tabular-nums">{row.attempt_number || String(index + 1)}</td> : null}
+              <tr key={`${row.trial_id || ""}-${attemptNumber}-${index}`} className="border-t border-border-soft">
+                {multi ? <td className="px-3 py-1.5 tabular-nums">{attemptNumber}</td> : null}
                 <td className="px-3 py-1.5 font-medium">{row.task_name || "—"}</td>
                 <td className="px-3 py-1.5">{row.configuration || "—"}</td>
                 <td className="px-3 py-1.5">{row.outcome || "—"}</td>
                 <td className="px-3 py-1.5 tabular-nums">{cell("reward", row.reward)}</td>
+                <td className="px-3 py-1.5">{formatPassed(row.passed)}</td>
+                {hasPassRule ? <td className="px-3 py-1.5">{row.pass_rule?.trim() || "—"}</td> : null}
                 <td className="px-3 py-1.5 tabular-nums">{cell("own_score", row.own_score)}</td>
-                <td className="px-3 py-1.5">{graderCell}</td>
+                <td className="px-3 py-1.5">{formatGraderCell(row)}</td>
                 <td className="px-3 py-1.5">{tier ? `Tier ${tier}` : "—"}</td>
                 {hasErrors ? <td className="px-3 py-1.5">{errorText || "—"}</td> : null}
               </tr>
@@ -394,12 +459,11 @@ export function useCitations(current: string | undefined, paths: ReadonlySet<str
   );
 }
 
-/** Render one unit's summary and attempts stacked below a compact summary table. */
+/** Render one unit's summary and paginated attempts stacked below a compact summary table. */
 function CombinedTaskReport({
   analysisId,
   unit,
   hasResultsCsv,
-  isSingleTask,
   citationPaths,
   headingPrefix,
   opened,
@@ -408,16 +472,22 @@ function CombinedTaskReport({
   analysisId: string;
   unit: TaskUnit;
   hasResultsCsv: boolean;
-  isSingleTask: boolean;
   citationPaths: ReadonlySet<string>;
   headingPrefix: string;
   opened: OpenedFile | null;
   onOpen: (next: OpenedFile) => void;
 }) {
   const { identity } = useIdentity();
+  const [attemptLimit, setAttemptLimit] = useState(ATTEMPT_PAGE);
+  const citedAttemptIndex = opened?.path ? unit.attempts.findIndex((attempt) => attempt.path === opened.path) : -1;
+  const effectiveLimit = citedAttemptIndex >= 0 ? Math.max(attemptLimit, citedAttemptIndex + 1) : attemptLimit;
+  const visibleAttempts = useMemo(
+    () => unit.attempts.slice(0, effectiveLimit),
+    [unit.attempts, effectiveLimit],
+  );
   const sectionPaths = useMemo(
-    () => [...(unit.summaryPath ? [unit.summaryPath] : []), ...unit.attempts.map((a) => a.path)],
-    [unit],
+    () => [...(unit.summaryPath ? [unit.summaryPath] : []), ...visibleAttempts.map((a) => a.path)],
+    [unit.summaryPath, visibleAttempts],
   );
   const queryPaths = useMemo(
     () => (hasResultsCsv ? ["results.csv", ...sectionPaths] : sectionPaths),
@@ -437,18 +507,11 @@ function CombinedTaskReport({
     return map;
   }, [queryPaths, queries]);
 
-  const unitRows = useMemo(() => {
-    const csv = byPath.get("results.csv")?.content;
-    if (!csv) return [];
-    const all = csvRecords(csv);
-    const attemptSet = new Set(unit.attempts.map((a) => a.path));
-    const matched = all.filter(
-      (row) =>
-        (unit.summaryPath && row.analysis_path?.trim() === unit.summaryPath) ||
-        (row.attempt_path?.trim() && attemptSet.has(row.attempt_path.trim())),
-    );
-    return matched.length > 0 ? matched : isSingleTask ? all : [];
-  }, [byPath, unit, isSingleTask]);
+  const csvEntry = byPath.get("results.csv");
+  const unitRows = useMemo(
+    () => matchUnitCsvRows(csvEntry?.content, unit).matched,
+    [csvEntry?.content, unit],
+  );
 
   const summaryCitations = useCitations(unit.summaryPath ?? unit.path, citationPaths, onOpen);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -475,8 +538,12 @@ function CombinedTaskReport({
     anchor?.scrollIntoView({ block: "start" });
   }, [opened, openedContent, sectionPaths, headingPrefix, unit.summaryPath]);
 
+  const remainingAttempts = unit.attempts.length - visibleAttempts.length;
   return (
     <div ref={containerRef} className="paper paper-report report rounded-xl border px-6 py-6">
+      {hasResultsCsv && csvEntry?.isError ? (
+        <p role="alert" className="mb-4 text-sm text-err">results.csv could not be read.</p>
+      ) : null}
       <CompactTaskSummaryTable rows={unitRows} />
       <div className="report-prose max-w-[85ch] space-y-8">
         {sectionPaths.map((sectionPath, index) => {
@@ -503,6 +570,18 @@ function CombinedTaskReport({
           );
         })}
       </div>
+      {remainingAttempts > 0 ? (
+        <div className="mt-6">
+          <Button
+            type="button"
+            variant="default"
+            size="sm"
+            onClick={() => setAttemptLimit(effectiveLimit + ATTEMPT_PAGE)}
+          >
+            {`Show ${Math.min(ATTEMPT_PAGE, remainingAttempts)} more attempts (${remainingAttempts} remaining)`}
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -542,7 +621,7 @@ export function AnalysisReport({ analysisId, detail, opened, onOpen, lead }: {
   const report = useRef<HTMLElement>(null);
   const headingPrefix = `${useId()}-report-`;
   const path = opened?.path ?? detail.entryFile;
-  const { groups, units, singleUnit } = useMemo(
+  const { fullGroups, collapsedGroups, units, singleUnit } = useMemo(
     () => analyzeLayout(detail.files, detail.entryFile),
     [detail.files, detail.entryFile],
   );
@@ -550,17 +629,47 @@ export function AnalysisReport({ analysisId, detail, opened, onOpen, lead }: {
     () => detail.files.some((entry) => !entry.directory && entry.path === "results.csv"),
     [detail.files],
   );
+
+  // For single-unit candidates, inspect SUMMARY.md and results.csv before collapsing so
+  // partial/rejected reports or multi-task partials never hide `## Tasks not analyzed`.
+  const entrySummaryQuery = useQuery({
+    queryKey: ["analyses", identity.userId, analysisId, "file", detail.entryFile],
+    queryFn: ({ signal }) => fetchAnalysisFile(analysisId, detail.entryFile, signal),
+    enabled: singleUnit !== null,
+  });
+  const entryCsvQuery = useQuery({
+    queryKey: ["analyses", identity.userId, analysisId, "file", "results.csv"],
+    queryFn: ({ signal }) => fetchAnalysisFile(analysisId, "results.csv", signal),
+    enabled: singleUnit !== null && hasResultsCsv,
+  });
+
+  const canCollapseSingle = useMemo(() => {
+    if (!singleUnit) return false;
+    if (!entrySummaryQuery.data || summaryHasUnanalyzed(entrySummaryQuery.data.content)) return false;
+    if (!hasResultsCsv) return true;
+    if (!entryCsvQuery.data) return false;
+    const { matched, total } = matchUnitCsvRows(entryCsvQuery.data.content, singleUnit);
+    return total > 0 && matched.length === total;
+  }, [singleUnit, entrySummaryQuery.data, hasResultsCsv, entryCsvQuery.data]);
+
+  const singleCollapsePending =
+    singleUnit !== null &&
+    (entrySummaryQuery.isPending || (hasResultsCsv && entryCsvQuery.isPending));
+
+  const groups = canCollapseSingle || singleCollapsePending ? collapsedGroups : fullGroups;
   const combinedUnit = useMemo(() => {
     if (path === "results.csv") return null;
-    if (singleUnit && (path === detail.entryFile || unitOwnsPath(singleUnit, path))) return singleUnit;
+    if (canCollapseSingle && singleUnit && (path === detail.entryFile || unitOwnsPath(singleUnit, path))) {
+      return singleUnit;
+    }
     const matched = units.find((unit) => unitOwnsPath(unit, path));
     return matched && matched.attempts.length > 0 ? matched : null;
-  }, [path, singleUnit, detail.entryFile, units]);
+  }, [path, canCollapseSingle, singleUnit, detail.entryFile, units]);
 
   const file = useQuery({
     queryKey: ["analyses", identity.userId, analysisId, "file", path],
     queryFn: ({ signal }) => fetchAnalysisFile(analysisId, path, signal),
-    enabled: combinedUnit === null,
+    enabled: combinedUnit === null && !(path === detail.entryFile && singleCollapsePending),
   });
   useEffect(
     /** Scroll only after the cited report has rendered, including repeat fragment clicks. */
@@ -587,6 +696,7 @@ export function AnalysisReport({ analysisId, detail, opened, onOpen, lead }: {
     <div className="flex flex-col gap-4 md:flex-row">
       <nav aria-label="Analysis files" className="shrink-0 font-mono text-[12px] md:w-60">
         {groups.map((group) => {
+          /** Render one file or task entry in the analysis sidebar. */
           const item = (entry: NavFile, active = entry.path === path) => (
             <li key={entry.path}>
               <button
@@ -613,7 +723,11 @@ export function AnalysisReport({ analysisId, detail, opened, onOpen, lead }: {
                 {group.files.map((entry) =>
                   item(
                     entry,
-                    entry.path === path || (singleUnit !== null && entry.path === detail.entryFile && unitOwnsPath(singleUnit, path)),
+                    entry.path === path ||
+                      (canCollapseSingle &&
+                        singleUnit !== null &&
+                        entry.path === detail.entryFile &&
+                        unitOwnsPath(singleUnit, path)),
                   ),
                 )}
               </ul>
@@ -635,10 +749,10 @@ export function AnalysisReport({ analysisId, detail, opened, onOpen, lead }: {
         {lead}
         {combinedUnit ? (
           <CombinedTaskReport
+            key={combinedUnit.path}
             analysisId={analysisId}
             unit={combinedUnit}
             hasResultsCsv={hasResultsCsv}
-            isSingleTask={singleUnit !== null}
             citationPaths={citationPaths}
             headingPrefix={headingPrefix}
             opened={opened}
