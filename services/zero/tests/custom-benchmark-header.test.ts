@@ -162,3 +162,30 @@ test('benchmarkFlags matches custom_benchmark_reads rules across roles and lifec
     {canEdit: false, canShare: false, canLaunch: false, canPublish: false, locked: false},
   );
 });
+
+test('community returns only live public benchmarks in publication order', /** Read only current public rows. */ async () => {
+  const {db, delegate} = replica();
+  const rows = [
+    ['33333333-3333-4333-8333-333333333333', 'public', 1500, null, null],
+    ['44444444-4444-4444-8444-444444444444', 'public', 2500, null, null],
+    ['55555555-5555-4555-8555-555555555555', 'public', 3500, 100, null],
+    ['66666666-6666-4666-8666-666666666666', 'public', 4500, null, 100],
+    ['77777777-7777-4777-8777-777777777777', 'private', null, null, null],
+  ] as const;
+  for (const [id, visibility, publishedAt, archivedAt, deletionAt] of rows) {
+    db.prepare('INSERT INTO "customBenchmarks" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, 'owner-1', id, '', visibility, publishedAt, '[]', '[]', '[]', 'v1', '[]', 0, 0, deletionAt, archivedAt, 1, 1);
+    db.prepare('INSERT INTO "customBenchmarkKeys" VALUES (?, ?)').run(id, 'bench:open');
+  }
+  db.prepare('INSERT INTO "customBenchmarkShares" VALUES (?, ?, ?)').run(rows[0][0], 'viewer-1', 1);
+  db.prepare('INSERT INTO "customBenchmarkShares" VALUES (?, ?, ?)').run(rows[0][0], 'other', 1);
+  db.prepare('INSERT INTO "customBenchmarkUnapprovedCounts" VALUES (?, ?, ?)').run(rows[0][0], 'user:viewer-1', 1);
+  db.prepare('INSERT INTO "customBenchmarkUnapprovedCounts" VALUES (?, ?, ?)').run(rows[0][0], 'user:other', 2);
+  const query = mustGetQuery(queries, 'customBenchmarks.community');
+  const result = await delegate.run(query.fn({args: {}, ctx: {userId: 'viewer-1', keys: ['audience:signed_in', 'bench:open', 'user:viewer-1']}}) as any) as any[];
+  assert.deepEqual(result.map(/** Select each returned id. */ row => row.benchmarkId), [rows[1][0], rows[0][0]]);
+  assert.deepEqual([...result[1].viewerShare].map(/** Select the share owner. */ (share: any) => share.userId), ['viewer-1']);
+  assert.deepEqual([...result[1].unapprovedCounts].map(/** Select the count key. */ (count: any) => count.key), ['user:viewer-1']);
+  const denied = await delegate.run(query.fn({args: {}, ctx: {userId: 'stranger', keys: ['audience:signed_in']}}) as any) as any[];
+  assert.deepEqual(denied, []);
+});

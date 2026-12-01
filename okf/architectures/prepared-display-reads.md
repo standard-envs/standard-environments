@@ -189,6 +189,8 @@ stores nothing: no grant, no epoch, no lock a writer waits on. Every replicated 
 is filtered to the answered list, and Zero asks again at its retransform interval
 (5 s), so a revocation lands within that interval plus replication lag.
 
+The Community page uses `useZeroCommunityBenchmarks` for the live published list; its complete empty list is an answer (`zero-display-sync.md`).
+
 Zero replicates a column allowlist for metadata and prepared displays. Since 2026-10-28
 `web/src/lib/zero-reads.tsx` also exposes `useZeroBoardParts`, one Analyze board's parts,
 and since 2026-10-31 `useZeroCampaign`, `useZeroCampaignTasks` and `useZeroCampaignCards`, a campaign's row, its tiles and the Campaigns tab's cards (the row carrying `firedAt` since 2026-11-01, and `customBenchmarkId` beside a nullable `datasetId` since 2026-11-06)

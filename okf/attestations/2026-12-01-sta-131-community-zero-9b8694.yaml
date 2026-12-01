@@ -1,0 +1,70 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-131"
+  at: "2026-12-01T22:15:01.256131Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Community list, search, Zero query and viewer-scoped mapping sections against their hooks, query and callers; the rest of each note was not re-read."
+  details: "Community reads one live Zero list with REST search and unavailable fallback."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-131"
+  at: "2026-12-01T22:15:01.256131Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Community list, search, Zero query and viewer-scoped mapping sections against their hooks, query and callers; the rest of each note was not re-read."
+  details: "Community reads one live Zero list with REST search and unavailable fallback."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-131"
+  at: "2026-12-01T22:15:01.256131Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Community list, search, Zero query and viewer-scoped mapping sections against their hooks, query and callers; the rest of each note was not re-read."
+  details: "Community reads one live Zero list with REST search and unavailable fallback."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-131"
+  at: "2026-12-01T22:15:01.256131Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Community list, search, Zero query and viewer-scoped mapping sections against their hooks, query and callers; the rest of each note was not re-read."
+  details: "Community reads one live Zero list with REST search and unavailable fallback."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-131"
+  at: "2026-12-01T22:15:01.256131Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Community list, search, Zero query and viewer-scoped mapping sections against their hooks, query and callers; the rest of each note was not re-read."
+  details: "Community reads one live Zero list with REST search and unavailable fallback."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-131"
+  at: "2026-12-01T22:15:01.256131Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Community list, search, Zero query and viewer-scoped mapping sections against their hooks, query and callers; the rest of each note was not re-read."
+  details: "Community reads one live Zero list with REST search and unavailable fallback."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-131"
+  at: "2026-12-01T22:15:54.376324Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependency notes for Community list, live subject, and the changed hooks; did not reread the notes. Their dependent facts are unchanged."
+  details: "Community list read mechanism changed; these dependency-only notes do not describe that read."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-131"
+  at: "2026-12-01T22:15:54.376324Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependency notes for Community list, live subject, and the changed hooks; did not reread the notes. Their dependent facts are unchanged."
+  details: "Community list read mechanism changed; these dependency-only notes do not describe that read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-131"
+  at: "2026-12-01T22:15:54.376324Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependency notes for Community list, live subject, and the changed hooks; did not reread the notes. Their dependent facts are unchanged."
+  details: "Community list read mechanism changed; these dependency-only notes do not describe that read."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-131"
+  at: "2026-12-01T22:15:54.376324Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependency notes for Community list, live subject, and the changed hooks; did not reread the notes. Their dependent facts are unchanged."
+  details: "Community list read mechanism changed; these dependency-only notes do not describe that read."

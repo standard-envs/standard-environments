@@ -421,10 +421,7 @@ publishing stay, and Unpublish brings Share back. A locked owner sees a band say
 its fields or tasks now, loses Edit, Archive and the member table's reorder and remove, and the fork and
 Add to benchmark pickers leave a locked benchmark out. A reader without Edit can
 still select members and launch runs, because `can_launch` is true; it counts an Edit grant only where the
-grant takes effect (a writing role), so a lab account's Edit grant offers no launcher, as before publishing. An open Community list re-reads when
-any published benchmark changes or is unpublished: migration `cbcb6d8445ff` adds triggers on
-`custom_benchmarks` that send the open live subject `community` for a row that is or was public, and a member
-write stamps `updated_at`, so card counts follow too. Community benchmarks count nowhere in the Library or the
+grant takes effect (a writing role), so a lab account's Edit grant offers no launcher, as before publishing. An open Community list reads published, live benchmarks through the shared Zero list and updates when their rows change. Domain and Capability filter the rows locally. Search uses the REST list to preserve PostgreSQL `ILIKE` behavior, then intersects those results with the live Zero list. When Zero cannot answer, the existing REST list and `community` live subject provide the fallback. Migration `cbcb6d8445ff` sends that subject when a row is or was public, and a member write stamps `updated_at`, so card counts follow too. Community benchmarks count nowhere in the Library or the
 landing site's benchmark number.
 
 ### The public site's listing

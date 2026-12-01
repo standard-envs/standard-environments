@@ -440,7 +440,7 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'campaigns.get', args: {campaignId: taskId}}, {name: 'campaigns.viewport', args: {campaignIds: [taskId, deniedId]}},
     {name: 'campaigns.tasks', args: {campaignId: taskId}}, {name: 'campaigns.comparison', args: {campaignId: taskId}},
     {name: 'people.names', args: {userIds: [ACCOUNT]}},
-    {name: 'customBenchmarks.get', args: {benchmarkId}}];
+    {name: 'customBenchmarks.get', args: {benchmarkId}}, {name: 'customBenchmarks.community', args: {}}];
   assert.deepEqual(asked.map(query => query.name).sort(), Object.keys(KEYED_QUERIES).sort());
   // The own list opens by the viewer's own key alone, which no share moves; the viewer's counter,
   // profile, keys and repositories, and the account names, open by no key.

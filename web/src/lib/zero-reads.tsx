@@ -376,6 +376,18 @@ export function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schem
   return useZeroRowsHeld(id, open, pick, enabled, options).rows;
 }
 
+/** Open the shared published benchmark list in the replica. */
+const openCommunityBenchmarks = (zero: Zero<Schema>) => zero.materialize(queries.customBenchmarks.community({}), { ttl: 60 }) as FileView;
+/** Copy the related viewer rows while the replica view is live. */
+const pickCommunityBenchmark = (row: ZeroCustomBenchmark): ZeroCustomBenchmark => ({
+  ...row, viewerShare: [...(row.viewerShare ?? [])], unapprovedCounts: [...(row.unapprovedCounts ?? [])],
+});
+/** Read all published benchmarks once, with a complete empty list as an answer. */
+export function useZeroCommunityBenchmarks(enabled: boolean) {
+  return useZeroRows("community", openCommunityBenchmarks, pickCommunityBenchmark, enabled,
+    { emptyIsAnswer: true, read: "customBenchmarks.community" });
+}
+
 /** `useZeroRows`' answer, and whether its rows are held by `keepWhilePending` while this id waits rather than this id's complete answer. */
 function useZeroRowsHeld<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, options: ZeroRowsOptions): { rows: Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; held: boolean } {
   // Review finding (`keepWhilePending` holds a silent replica's old window) stands for held rows: they are rows shown, which the spec

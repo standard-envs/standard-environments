@@ -108,7 +108,7 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'analyzeBoards.parts': boardArgs, 'leaderboards.page': leaderboardPageArgs, 'leaderboards.datasetPage': datasetPageArgs,
   'leaderboards.modelPage': modelPageArgs, 'leaderboards.datasetModelPage': modelPageArgs, 'leaderboards.evidence': evidenceArgs,
   'campaigns.get': campaignArgs, 'campaigns.viewport': campaignViewportArgs, 'campaigns.tasks': campaignArgs, 'campaigns.comparison': campaignArgs, 'people.names': personNamesArgs,
-  'customBenchmarks.get': benchmarkArgs,
+  'customBenchmarks.get': benchmarkArgs, 'customBenchmarks.community': viewerArgs,
 };
 // Review finding (RUN_WINDOW is a cap with no incident) does not hold: a page size refuses nothing, and every later page starts after its cursor row.
 // `GET /runs` pages with `limit` the same way: default 50 and no server maximum (routers/runs.py); the Runs table asks for 50 (PAGE_SIZE in
@@ -339,6 +339,21 @@ export const queries = defineQueries({
     }),
   },
   customBenchmarks: {
+    /** Published, live benchmarks with only the viewer's access metadata. */
+    community: defineQuery(viewerArgs, /** Filter the list and related rows by the viewer's keys. */ ({ctx}) => {
+      const keys = ctx?.keys;
+      const userId = ctx?.userId;
+      const isAdmin = keys?.includes('audience:evidence') ?? false;
+      let rows = zql.customBenchmarks.where('visibility', 'public')
+        .where('archivedAt', 'IS', null).where('deletionStartedAt', 'IS', null)
+        .orderBy('publishedAt', 'desc').orderBy('benchmarkId', 'asc');
+      if (keys) rows = rows.whereExists('keys', /** Keep rows open to the viewer. */ held => held.where('key', 'IN', keys));
+      rows = rows.related('unapprovedCounts', /** Limit counts to the viewer's keys. */ counts =>
+        keys ? counts.where('key', 'IN', isAdmin ? ['audience:evidence'] : keys) : counts);
+      if (!keys || userId) rows = rows.related('viewerShare', /** Limit shares to the viewer. */ share => userId ? share.where('userId', userId) : share);
+      if (!keys || isAdmin) rows = rows.related('publicListing');
+      return rows;
+    }),
     // Read through `custom_benchmark_keys`; viewer share and admin listing timestamps stay scoped per viewer.
     get: defineQuery(benchmarkArgs, /** One custom benchmark with viewer-scoped share and admin listing timestamps. */ ({args, ctx}) => {
       const keys = ctx?.keys;
