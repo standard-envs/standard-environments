@@ -548,6 +548,8 @@ from test_terraform_roots import (
                 "function false { :; }; false || ",
             )
         ),
+        # Review note: no repo rule caps this module's length, and these rows extend
+        # the matrix their test names; moving them out is a refactor of its own.
         # A `then` or `do` body after a condition that fails never runs, and a group
         # closed on a later line keeps the status of its last command.
         *(
@@ -627,6 +629,17 @@ from test_terraform_roots import (
                 # A `${x:+...}` operand expands only while `x` is set.
                 ('unset x; echo "${x:+$(', ')}"'),
                 ("unset x; echo ${x:+$(true; ", ")}"),
+                # -e stops the rest of a compound at a failure in it, and the step
+                # once its close shows it ran alone, outside `&&`, `||` and `!`.
+                ("{ false; ", "; }"),
+                ("if true; then false; ", "; fi"),
+                ("{ { false; :; }; ", "; }"),
+                ("{ false; { :; } || :; ", "; }"),
+                ("true | { false; ", "; }"),
+                ("{ false; ", "; } | cat"),
+                ("{ false; ", "; } &"),
+                ("for a in b; do false; ", "; done"),
+                ("true | { false; :; }; ", ""),
             )
         ),
         # The root is the apply's own argument, not another command's in its pipeline.
@@ -770,6 +783,15 @@ from test_terraform_roots import (
         "apply-substituted-in-uncalled-function-body",
         "apply-in-substitution-of-alternate-expansion-of-unset-variable",
         "apply-after-command-in-substitution-of-alternate-expansion",
+        "apply-in-group-after-false-under-errexit",
+        "apply-in-taken-branch-after-false-under-errexit",
+        "apply-after-inner-group-ending-false-under-errexit",
+        "apply-after-false-and-inner-or-list-under-errexit",
+        "apply-in-piped-group-after-false-under-errexit",
+        "apply-in-group-piped-on-after-false-under-errexit",
+        "apply-in-background-group-after-false-under-errexit",
+        "apply-in-loop-after-false-under-errexit",
+        "apply-after-piped-group-failing-before-its-end-under-errexit",
         "root-only-in-another-command-of-the-apply-pipeline",
     ],
 )
@@ -1010,6 +1032,16 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         # A group in a later pipeline stage is a compound, so its failure is inside.
         "true | { false; } || "
         'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # A leading redirection is a prefix word, and a backtick's text a script.
+        '2>/dev/null terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        'echo `echo $(terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan)`',
+        # Bash ignores -e in a compound joined to `||` or negated.
+        "|\n          { false; "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan; } || :',
+        "|\n          ! { :; false; "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan; }',
+        "|\n          { { false; :; } || :; "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan; }',
     ],
     ids=[
         "after-and",
@@ -1099,6 +1131,11 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         "in-substitution-after-quoted-expansion",
         "on-line-after-arithmetic-holding-quoted-paren",
         "after-or-after-piped-group-ending-false-under-errexit",
+        "after-leading-redirection",
+        "in-substitution-inside-backticks",
+        "in-group-after-false-joined-to-or-under-errexit",
+        "in-negated-group-after-false-under-errexit",
+        "after-inner-group-joined-to-or-under-errexit",
     ],
 )
 def test_an_apply_joined_to_another_command_applies(tmp_path: Path, run: str) -> None:
