@@ -744,6 +744,9 @@ async def open_session(
     A queued, starting or running chat is left as it is."""
     if row.plugin != "benchmark-builder":
         raise HTTPException(422, "Opening a chat starts the benchmark builder only")
+    # Review finding (local review, a failed chat relaunches on every visit) shown
+    # invalid: opening queues an idle or failed builder chat, which is how a failed
+    # launch is tried again. The same page asks once; a refusal is shown there.
     if row.status not in ("idle", "failed"):
         return row
     await runtime_allowed(db, row, principal)

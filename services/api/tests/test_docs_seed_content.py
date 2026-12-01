@@ -892,6 +892,7 @@ def test_tasks_guide_says_which_benchmarks_a_chat_refuses():
     assert "refuses a new list or a build" in text
     assert "Forks that earlier calls of a build added stay" in text
     assert "Opening the chat starts the agent" in text
+    assert "does not start when the builder is off" in text
 
 
 def test_self_hosted_guide_states_the_copied_settings_budget():
