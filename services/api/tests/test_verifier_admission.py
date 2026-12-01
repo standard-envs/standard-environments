@@ -3,7 +3,7 @@
 from contextlib import asynccontextmanager
 from functools import partial
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
@@ -59,6 +59,8 @@ async def test_compose_refusal_precedes_image_resolution(
 
     monkeypatch.setattr(sandbox, "admission_view", view)
     monkeypatch.setattr(sandbox, "validate_task_compose", validate)
+    inspect_sources = Mock(return_value=None)
+    monkeypatch.setattr(sandbox, "_admission_sources", inspect_sources)
     monkeypatch.setattr(sandbox, "preflight_reasons", lambda *_a, **_kw: [])
     monkeypatch.setattr(
         sandbox, "_require_generated_validation", AsyncMock(return_value={task_id})
@@ -75,6 +77,7 @@ async def test_compose_refusal_precedes_image_resolution(
             await sandbox.resolve_run_group_sandboxes(selection, tasks=[task], **kwargs)
         else:
             await sandbox.resolve_sandbox(selection, task=task, **kwargs)
+    inspect_sources.assert_not_called()
 
 
 @pytest.mark.parametrize("draft", [False, True])
