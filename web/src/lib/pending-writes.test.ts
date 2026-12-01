@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { addPendingWrite, applyPending, clearPendingWrites, expiredWrites, PENDING_WRITE_MS, pendingWrites, usePendingWrites, useWriteExpired } from "./pending-writes";
+import { addPendingWrite, applyPending, clearPendingWrites, expiredWrites, PENDING_WRITE_MS, pendingWrites, usePendingWrites, useWriteExpired, writeConfirmed } from "./pending-writes";
 
 beforeEach(/** Start each test with no pending writes. */ () => clearPendingWrites());
 afterEach(/** Restore real timers. */ () => { vi.useRealTimers(); });
@@ -114,6 +114,19 @@ it("does not supersede on a replica change before the one shot ends", /** Baseli
   expect(result.current).toBe(true);
   rerender({ replica: { firstName: "Later" } });
   expect(result.current).toBe(false);
+});
+
+it("records confirmed presence when an expired add matches", /** A later remove can trust an expired add's seen row. */ () => {
+  vi.useFakeTimers();
+  addPendingWrite("repos", {
+    subject: "source:x",
+    kind: "add",
+    apply: /** Keep the shown rows. */ (rows) => rows,
+    matches: /** The replica shows the added source. */ (replica) => replica === "seen",
+  });
+  act(/** End its one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
+  renderHook(/** Render the expiry flag for the added source. */ () => useWriteExpired("repos", "seen"));
+  expect(writeConfirmed("repos", "source:x")).toBe(true);
 });
 
 it("waits for a defined replica before taking the expiry baseline", /** An absent row cannot be a supersession baseline. */ () => {

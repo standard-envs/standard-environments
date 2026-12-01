@@ -112,25 +112,25 @@ export function useRevokeApiKey(userId: string, current?: readonly ApiKey[]) {
   });
 }
 
-/** One replica profile row's call-record switch, or undefined when no row is held. */
-function recordSwitch(zero: unknown): boolean | undefined {
-  return zero && typeof zero === "object" && "userId" in zero
-    ? (zero as ZeroViewerProfile).recordGatewayCalls
-    : undefined;
+/** Whether a real replica profile row's call-record switch differs from the one shown before. */
+export function recordSupersedes(previous: unknown, replica: unknown): boolean {
+  if (!previous || typeof previous !== "object" || !replica || typeof replica !== "object") return false;
+  return (previous as ZeroViewerProfile).recordGatewayCalls !== (replica as ZeroViewerProfile).recordGatewayCalls;
 }
 
 /** Whether the signed-in user's gateway calls are kept as call records. */
 export function useRecordGatewayCalls(userId: string) {
   const zero = useZeroViewerProfile(!!userId);
-  const held = recordSwitch(zero);
-  const expired = useWriteExpired(recordWriteKey(userId), zero);
+  const row = zero && typeof zero === "object" && "userId" in zero ? (zero as ZeroViewerProfile) : undefined;
+  const held = row?.recordGatewayCalls;
+  const expired = useWriteExpired(recordWriteKey(userId), row);
   const rest = useQuery({
     queryKey: apiKeyKeys.recordCalls(userId),
     queryFn: /** REST answers when the profile row is absent. */ ({ signal }) => fetchRecordGatewayCalls(signal),
     enabled: !!userId && (held === undefined || expired) && zero !== ZERO_PENDING,
   });
   const fromZero = held !== undefined;
-  const writes = usePendingWrites<boolean | undefined>(recordWriteKey(userId), zero);
+  const writes = usePendingWrites<boolean | undefined>(recordWriteKey(userId), row);
   const data = expired ? applyPending(rest.data ?? held, writes) : applyPending(held ?? rest.data, writes);
   return { ...rest, ...(expired ? rest : zeroQueryStatus(fromZero, rest, zero === ZERO_PENDING)), data };
 }
@@ -150,8 +150,7 @@ export function useSaveRecordGatewayCalls(userId: string) {
         apply: /** The saved switch, whatever row is shown. */ () => record,
         matches: /** Whether the profile row shows this switch. */ (replica) => !!replica && typeof replica === "object"
           && (replica as ZeroViewerProfile).recordGatewayCalls === record,
-        supersedes: /** A later profile row, even with the switch unchanged, ends the fallback. */ (previous, replica) =>
-          previous !== replica && !!replica && typeof replica === "object",
+        supersedes: /** A later row whose switch changed, not an unrelated profile change. */ recordSupersedes,
       });
       await queryClient.cancelQueries({ queryKey: apiKeyKeys.recordCalls(userId) });
       if (accepted) queryClient.setQueryData(apiKeyKeys.recordCalls(userId), record);

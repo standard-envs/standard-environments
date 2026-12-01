@@ -21,7 +21,7 @@ vi.mock("@/lib/zero-reads", async (importOriginal) => ({
   useZeroKeyPrefix: /** The prefix the token mint answered with. */ () => replica.prefix,
 }));
 
-import { apiKeysWriteKey, recordWriteKey, useApiKeys, useCreateApiKey, useRecordGatewayCalls, useRevokeApiKey, useSaveRecordGatewayCalls } from "./api-keys-hooks";
+import { apiKeysWriteKey, recordSupersedes, recordWriteKey, useApiKeys, useCreateApiKey, useRecordGatewayCalls, useRevokeApiKey, useSaveRecordGatewayCalls } from "./api-keys-hooks";
 import { profileKeys, profileSupersedes, profileWriteKey, useProfile, useWriteProfile } from "./profile-hooks";
 
 /** The query client each test can write a save answer into. */
@@ -159,7 +159,12 @@ it("asks REST again when a profile save outlives its one shot", /** A cached sav
   vi.useRealTimers();
 });
 
-it("ends an expired call-record save on a newer profile row", /** A later row ends the stale switch. */ async () => {
+it("ignores a profile change that leaves the call-record switch alone", /** A name change is not a newer switch. */ () => {
+  expect(recordSupersedes(PROFILE, { ...PROFILE, firstName: "Alice B" })).toBe(false);
+  expect(recordSupersedes(PROFILE, { ...PROFILE, recordGatewayCalls: true })).toBe(true);
+});
+
+it("keeps the saved call-record switch over an unrelated profile change", /** Only a switch change ends the fallback. */ async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   replica.profile = PROFILE;
   const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => Response.json({ record: init?.method === "PUT" }));
@@ -172,7 +177,7 @@ it("ends an expired call-record save on a newer profile row", /** A later row en
   act(/** End its one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
   replica.profile = { ...PROFILE, firstName: "Alice B" };
   read.rerender();
-  await waitFor(() => expect(read.result.current.data).toBe(false));
+  expect(read.result.current.data).toBe(true);
   vi.useRealTimers();
 });
 

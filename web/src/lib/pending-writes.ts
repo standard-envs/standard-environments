@@ -37,6 +37,14 @@ export function nextWriteSequence(): number {
   return nextSequence;
 }
 
+/** Remember that the replica showed this add's subject, so a later remove can trust its absence. */
+function confirmWrite(key: string, write: PendingWrite<unknown>): void {
+  if (write.kind !== "add" || !write.subject) return;
+  const held = confirmed.get(key) ?? new Map<string, boolean>();
+  held.set(write.subject, true);
+  confirmed.set(key, held);
+}
+
 /** Tell every hook that a pending or expired set changed. */
 function emit(): void {
   for (const listener of listeners) listener();
@@ -111,11 +119,7 @@ export function usePendingWrites<T>(key: string, replica: unknown): readonly Pen
   useEffect(/** Drop a write once the replica shows its commit. */ () => {
     for (const write of list) {
       if (!write.matches(replica)) continue;
-      if (write.kind === "add" && write.subject) {
-        const held = confirmed.get(key) ?? new Map<string, boolean>();
-        held.set(write.subject, true);
-        confirmed.set(key, held);
-      }
+      confirmWrite(key, write as PendingWrite<unknown>);
       forget(key, write as PendingWrite<unknown>);
     }
   }, [key, replica, list]);
@@ -169,7 +173,7 @@ export function useWriteExpired(key: string, replica: unknown): boolean {
   );
   useEffect(/** Drop each expired write the replica now confirms or a later replica answer supersedes. */ () => {
     const left = list.filter(/** An expired write still waiting for its commit. */ (write) => {
-      if (write.matches(replica)) return false;
+      if (write.matches(replica)) { confirmWrite(key, write); return false; }
       if (!expiryBaseline.has(write)) { if (replica !== undefined) expiryBaseline.set(write, replica); return true; }
       return !write.supersedes?.(expiryBaseline.get(write), replica);
     });
