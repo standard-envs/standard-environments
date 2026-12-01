@@ -53,9 +53,7 @@ async def test_disconnect_makes_existing_and_new_streams_unsafe_until_reconnect(
 async def test_unsafe_retiring_stream_continues_receiving_after_reconnect():
     """A gap removes the drain guarantee, not the old stream's event delivery."""
     wakes = LiveWakes()
-    with wakes.subscribe(
-        frozenset({"job:a"}), user_id="alice", stream_id="old"
-    ) as old:
+    with wakes.subscribe(frozenset({"job:a"}), user_id="alice", stream_id="old") as old:
         wakes.receive(None, 0, LIVE_CHANNEL, retirement("alice", "old"))
         wakes.notify("job:a")
         assert old.take()[0] == []
@@ -365,3 +363,54 @@ async def test_retirement_drains_batched_public_and_private_changes(monkeypatch)
     assert await asyncio.wait_for(pending, 0.5) == 'data: ["docs"]\n\n'
     assert await asyncio.wait_for(anext(frames), 0.5) == "event: end\ndata: {}\n\n"
     await frames.aclose()
+
+
+@pytest.mark.asyncio
+async def test_idle_stream_emits_end_on_retirement_marker(monkeypatch):
+    """An unchanged drain-capable stream emits end on its retirement marker."""
+    import asyncio
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_api.routers import live as router
+
+    wakes = LiveWakes()
+    monkeypatch.setattr(router, "live_wakes", wakes)
+    subjects = frozenset({"docs"})
+    monkeypatch.setattr(router, "readable_subjects", AsyncMock(return_value=subjects))
+    monkeypatch.setattr(
+        router, "refresh_privileged_subjects", AsyncMock(return_value=subjects)
+    )
+
+    @asynccontextmanager
+    async def factory():
+        """Supply an unused mock session."""
+        yield SimpleNamespace()
+
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(sessionmaker=factory)),
+        headers={},
+        is_disconnected=AsyncMock(return_value=False),
+    )
+    response = await router.stream_changes(
+        request, SimpleNamespace(user_id="alice"), s=["docs"], drain=True
+    )
+    frames = aiter(response.body_iterator)
+    try:
+        stream_id = (
+            (await asyncio.wait_for(anext(frames), 0.5)).split("data: ")[1].strip()
+        )
+        assert (
+            await asyncio.wait_for(anext(frames), 0.5)
+            == 'event: ready\ndata: ["docs"]\n\n'
+        )
+        pending = asyncio.create_task(anext(frames))
+        await asyncio.sleep(0)
+        assert not pending.done()
+        wakes.receive(None, 0, LIVE_CHANNEL, retirement("alice", stream_id))
+        assert await asyncio.wait_for(pending, 0.5) == "event: end\ndata: {}\n\n"
+        with pytest.raises(StopAsyncIteration):
+            await asyncio.wait_for(anext(frames), 0.5)
+    finally:
+        await frames.aclose()
