@@ -15,12 +15,12 @@ metadata() {
 project="$(curl -fsS -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/project/project-id)"
 token="$(curl -fsS -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token | jq -er .access_token)"
 secret="$(metadata ge-zero-env-secret)"
-trap 'rm -f "$config_dir/zero.env.new" "$config_dir/.env.new" "$config_dir/active-slot.new"' EXIT
+trap 'rm -f "$config_dir/zero.env.new.$$" "$config_dir/.env.new.$$" "$config_dir/active-slot.new.$$"' EXIT
 curl -fsS -H "Authorization: Bearer $token" "https://secretmanager.googleapis.com/v1/projects/$project/secrets/$secret/versions/latest:access" \
-  | jq -er .payload.data | base64 --decode >"$config_dir/zero.env.new"
-test -s "$config_dir/zero.env.new"
-chmod 0600 "$config_dir/zero.env.new"
-mv "$config_dir/zero.env.new" "$config_dir/zero.env"
+  | jq -er .payload.data | base64 --decode >"$config_dir/zero.env.new.$$"
+test -s "$config_dir/zero.env.new.$$"
+chmod 0600 "$config_dir/zero.env.new.$$"
+mv "$config_dir/zero.env.new.$$" "$config_dir/zero.env"
 printf '%s' "$token" | docker login -u oauth2accesstoken --password-stdin "$(metadata ge-zero-registry)"
 
 exec 9>"$lock_file"
@@ -33,15 +33,13 @@ case "$slot" in
   *)
     legacy="$(sed -n 's/^GE_ZERO_IMAGE=//p' "$config_dir/.env" 2>/dev/null | head -n 1)"
     slot="blue"
-    docker stop ge-zero-zero-1 >/dev/null 2>&1 || true
-    docker rm -f ge-zero-zero-1 >/dev/null 2>&1 || true
-    rm -rf "$data_dir/replica.db" "$data_dir/replica.db-"* "$data_dir/published.fingerprint"
+    "$release_bin" --retire-legacy
     if [ -n "$legacy" ]; then
-      printf 'GE_ZERO_BLUE_IMAGE=%s\nGE_ZERO_GREEN_IMAGE=%s\n' "$legacy" "$legacy" >"$config_dir/.env.new"
-      mv "$config_dir/.env.new" "$config_dir/.env"
+      printf 'GE_ZERO_BLUE_IMAGE=%s\nGE_ZERO_GREEN_IMAGE=%s\n' "$legacy" "$legacy" >"$config_dir/.env.new.$$"
+      mv "$config_dir/.env.new.$$" "$config_dir/.env"
     fi
-    printf '%s\n' "$slot" >"$config_dir/active-slot.new"
-    mv "$config_dir/active-slot.new" "$config_dir/active-slot"
+    printf '%s\n' "$slot" >"$config_dir/active-slot.new.$$"
+    mv "$config_dir/active-slot.new.$$" "$config_dir/active-slot"
     ;;
 esac
 
