@@ -27,8 +27,7 @@ KEPT = re.compile(r'^\s*deletion_policy\s*=\s*"ABANDON"', re.MULTILINE)
 #: A line opening a heredoc (`<<EOT` or `<<-EOT`), whose body is data, not attributes.
 HEREDOC = re.compile(r"<<-?\s*([A-Za-z_][\w-]*)\s*$")
 #: A step command that applies Terraform: `terraform [-chdir=...] apply`, or the apply
-#: script without its read-only `--check`, after any keyword, `case WORD in` or case
-#: pattern (`a)`) that APPLY_LEAD reads, or a `NAME=value` assignment.
+#: script without its read-only `--check`, past what APPLY_LEAD reads.
 APPLY = re.compile(
     r"\s*(?:terraform(?:\s+-chdir=\S+)?\s+apply\b"
     r"|\S*terraform_apply_root\.sh\b(?!.*--check))"
@@ -148,6 +147,8 @@ FUNCTION_HEAD = re.compile(
 )
 #: The builtins whose status the scan knows: `false` fails, `true` and `:` succeed.
 KNOWN_STATUS = frozenset({"false", "true", ":"})
+#: The compounds a `done` closes.
+LOOPS = frozenset({"for", "while", "until", "select"})
 #: The word a closed subshell is read as in its pipeline: fails, runs or unknown.
 SUBSHELL_STATUS: dict[str, bool | None] = {"\0F": True, "\0T": False, "\0U": None}
 #: A function head naming one of those builtins, whose status is unknown after it.
@@ -276,6 +277,9 @@ class _Scope:
     defining: str | None
     # Its `(` in the current command's text, None once a command in it ended.
     start: int | None
+    # The compounds open at its `(`, and the line after a failure -e ends it at.
+    depth: int = 0
+    stop: int | None = None
 
 
 def _close(frames: list[_Frame]) -> _Frame:
@@ -404,6 +408,9 @@ def _outcome(
     while stages[k][1]:
         k -= 1
     negated = NEGATED.match(code, stages[k][0])
+    # A `!` before a compound inverts its close, not the first command in it.
+    opens = negated and (code[negated.end() :].split() or [""])[0] in COMPOUND_DEPTH
+    inverts = bool(negated) and not opens
     statuses = [
         _status(code, start, start == stages[-1][0], failed, substituted, known)
         for start in [negated.end() if negated else stages[k][0]]
@@ -415,7 +422,7 @@ def _outcome(
     if pipefail and len(statuses) > 1:
         status = True if True in statuses else (None if None in statuses else False)
     # `! true` and `! false | false` fail, `! false` succeeds, and `! cmd` is unknown.
-    return None if status is None else status is not bool(negated)
+    return None if status is None else status is not inverts
 
 
 def _status(
@@ -736,15 +743,18 @@ def _bodies(
         elif word in COMPOUND_DEPTH and word not in CLOSERS:
             kind = "()" if function else word
             frame.bodies.append((kind, word in ("if", "{"), mode))
-            function = False
+            # A compound inside it runs plain, as the inner `{` of `true | { {`.
+            function, mode = False, ""
         # A branch is known to run after a condition known to succeed, or an `elif`
         # or `else` after every earlier condition is known to fail.
         elif top[0] == "if" and word in ("then", "elif", "else"):
             ran = top[1] and succeeded if word == "then" else top[1] or taken
             frame.bodies[-1] = ("if", ran, top[2])
         elif word in CLOSERS and frame.bodies:
-            kind, ran, _ = frame.closed = frame.bodies.pop()
+            kind, ran, mode = frame.closed = frame.bodies.pop()
             closer = False if kind == "()" else (failed if ran else None)
+            # `!` inverts the compound's status as it closes: `! { true; false; }`.
+            closer = closer if closer is None or mode != "!" else not closer
     return closer
 
 
@@ -779,12 +789,14 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
     # Each open subshell's scope, and each closed one's span, own pipefail and the
     # builtins known in it, as in `(false() { :; }; false) || apply`.
     scopes: list[_Scope] = []
-    spans: list[tuple[int, int, bool, frozenset[str]]] = []
+    spans: list[tuple[int, int, bool, frozenset[str], int, int | None]] = []
     # The line a `set -e` shell exits before, after a failed command.
     exited: int | None = None
-    # A failure -e met inside a compound, judged when it closes: the line after it,
-    # and the depth of compounds open there.
-    deferred: tuple[int, int] | None = None
+    # Failures -e met in compounds, judged at their close (`&&` or `||` voids them): the
+    # line after each, its depth, and where its skip ends (None: the shell exits).
+    deferred: list[tuple[int, int, int | None]] = []
+    # The operator that ended the previous command ("" at the start).
+    prior = ""
 
     def status_text(source: str | None = None) -> str:
         """The current command's text (or *source*, laid out as `code`), rejoined
@@ -825,16 +837,17 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
                 errexit, pipefail = options(words[0], errexit, pipefail, seen | {name})
         return errexit, pipefail
 
-    def masked(closer: bool | None, leads: bool) -> str:
+    def masked(closer: bool | None, leads: bool, ignored: bool) -> str:
         """`code` with each closed subshell read under its own options and replaced,
-        at the same length, by a word with that status."""
+        at the same length, by a word with that status, failed where -e ended it."""
         shown = code
-        for start, end, inner_pipefail, inner_known in spans:
+        for start, end, inner_pipefail, inner_known, _, stop in spans:
             inner = shown[start : end - 1]
             first = leads and not start
             status = _outcome(
                 inner, first, closer, substituted, inner_known, inner_pipefail
             )
+            status = True if stop is not None and not ignored else status
             word = next(w for w, s in SUBSHELL_STATUS.items() if s is status)
             shown = shown[:start] + word.ljust(end - start) + shown[end:]
         return shown
@@ -873,8 +886,10 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
         """End the current command at *operator* (`;` is "", a newline "\\n"): keep it,
         then take its status, its `set -e` change and whether -e exits on it."""
         nonlocal failed, succeeded, known, errexit, pipefail, exited, defining, exempt
-        nonlocal scopes, spans, deferred
+        nonlocal scopes, spans, deferred, prior
         words = _leading(code, frames[0].start_pattern)
+        # The status the previous command left, which `&&` and `||` run on.
+        before = (failed, succeeded)
         nested = len(frames) > 1
         # A definition runs only outside a function body, and a head after the first
         # is in its body, as in `f() { false() { :; }; }`.
@@ -882,16 +897,46 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
         # Until a command ends in its outermost `$(...)`, `code` starts with the outer
         # command, as in `if x=$(a; b)`, whose leading words open its compounds.
         outer = head is None and not (nested and frames[1].split)
+        # Whether the body an `elif`, `else` or case pattern here ends was known to run.
+        ending = (frames[0].bodies or [("", True, "")])[-1][1]
         kept, cleared, closer = _guard(frames, code, failed, succeeded, not outer)
         # A substitution's own compounds are tracked on its frame, from its own text.
         if nested and head is None:
             subwords = _leading(command_text(), False)
             closer = _bodies(frames[-1], subwords, succeeded, False, failed)
+        # Bash ignores -e in a subshell joined to `&&` or `||`, negated or a condition;
+        # elsewhere one -e stopped skips the rest of it, as in `(false; apply)`.
+        current = command_text()
+        negation = NEGATED.match(current, _last_pipeline(current, leads)[1])
+        ignored = bool(operator in ("&&", "||") or negation or frames[0].condition)
+        stopped = [
+            (start, end, depth, stop)
+            for start, end, _, _, depth, stop in spans
+            if stop is not None and not ignored
+        ]
+        offset = len(kept) - len(code)
+        for start, end, _, stop in stopped if not frames[0].depth else []:
+            lines[stop:] = [_skip(line) for line in lines[stop:]]
+            kept = (
+                kept[: offset + start]
+                + " " * (end - 1 - start)
+                + kept[offset + end - 1 :]
+            )
         lines.extend([hidden(kept)] if code.strip() else [])
-        if deferred and frames[0].depth < deferred[1]:
-            closer = settle(deferred[0], closer, operator)
+        for _, _, depth, stop in stopped if frames[0].depth else []:
+            deferred.append((stop, depth, len(lines)))
+        # A failure in a branch not known to run ends with it, as a later one may run.
+        branch = bool(code.strip()) and (leads or words[:1] in (["elif"], ["else"]))
+        if branch and not ending:
+            depth, end = frames[0].depth, len(lines) - 1
+            deferred = [
+                (at, d, end if d == depth and stop is None else stop)
+                for at, d, stop in deferred
+            ]
+        if any(depth > frames[0].depth for _, depth, _ in deferred):
+            closer = settle(closer, operator)
         if (code.strip() or operator != "\n") and not kept.lstrip().startswith("||"):
-            text = command_text(masked(closer, leads))
+            text = command_text(masked(closer, leads, ignored))
             status = _outcome(text, leads, closer, substituted, known, pipefail)
             failed, succeeded = status is True, status is False
             # A compound ending on such a failure ends exempt (`{ false && :; }`), but
@@ -901,6 +946,7 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
             whole = stage == start and frames[0].closed[2] != "|"
             closes = bool(set(words) & CLOSERS) and whole
             exempt = bool(exempt if closes else negated) or operator in ("&&", "||")
+            exempt = exempt or (closes and frames[0].closed[2] == "!")
             # A definition in a substitution runs in a child shell, not this one.
             heads = [] if nested else [word for word in words if word.startswith("()")]
             if outside and heads:
@@ -919,38 +965,65 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
             if len(frames) == 1 and all(k != "()" for k, *_ in frames[0].bodies):
                 errexit, pipefail = _set_options(text, leads, errexit, pipefail)
                 errexit, pipefail = options(name, errexit, pipefail)
+            # An `exit` known to run, outside a subshell, pipeline or function body,
+            # ends the step whatever -e is, as in `exit 0; apply`.
+            certain = prior in ("", "\n") or {"&&": before[1], "||": before[0]}.get(
+                prior, False
+            )
+            if (
+                runs[:1] == ["exit"]
+                and "exit" not in own
+                and certain
+                and not nested
+                and not frames[0].parens
+                and len(_stages(text, 0)) == 1
+                and all(k != "()" and r and m != "|" for k, r, m in frames[0].bodies)
+                and exited is None
+            ):
+                exited = len(lines)
             if operator in ("", "\n") and errexit and failed and exited is None:
                 exited = len(lines) if _exits(frames, kept, exempt) else None
                 # In a compound, -e stops the step only as its close shows: bash ignores
                 # it in one joined to `&&` or `||`, as in `{ false; apply; } || :`.
                 apart = nested or exempt or frames[0].parens or frames[0].condition
-                if exited is None and not (deferred or apart) and frames[0].depth:
-                    deferred = (len(lines), frames[0].depth)
+                scope = scopes[-1] if scopes and not nested else None
+                if scope and not (exempt or frames[0].condition) and scope.stop is None:
+                    at_level = frames[0].depth == scope.depth
+                    scope.stop = len(lines) if at_level else None
+                held = any(end is None for *_, end in deferred)
+                if exited is None and not (held or apart) and frames[0].depth:
+                    deferred.append((len(lines), frames[0].depth, None))
         failed, succeeded = failed and not cleared, succeeded or cleared
         for scope in scopes:
             scope.start = None
         spans, frames[0].closed = [], ("", False, "")
+        prior = operator
         ended()
 
-    def settle(at: int, closer: bool | None, operator: str) -> bool | None:
-        """Judge the failure before line *at* as its compound closes, and return the
-        compound's status: a piped or background one ends only its own subshell."""
+    def settle(closer: bool | None, operator: str) -> bool | None:
+        """Judge the failures held in the compound that closed, and return its status:
+        a piped or background one ends only its own subshell."""
         nonlocal deferred, exited
         kind, ran, mode = frames[0].closed
         stages = _stages(command_text(), 0)[1:]
-        deferred = None
+        depth = frames[0].depth
+        inner = [entry for entry in deferred if entry[1] > depth]
+        deferred = [entry for entry in deferred if entry[1] <= depth]
         if operator in ("&&", "||") or mode == "!" or kind == "()":
             return closer
-        if mode == "|" or stages or not ran:
-            # Whether or not the shell goes on, nothing after the failure in it runs.
-            lines[at:-1] = [_skip(line) for line in lines[at:-1]]
-            # One known to run in a pipeline fails, unless sent to the background.
-            piped = mode == "|" or any(p for _, p in stages)
-            return True if ran and piped and all(p for _, p in stages) else closer
-        if frames[0].depth:
-            deferred = (at, frames[0].depth)
-        else:
-            exited = at
+        for at, _, end in inner:
+            if end is None and (mode == "|" or stages or not ran):
+                # Whether or not the shell goes on, nothing after the failure runs.
+                end = len(lines) - 1
+                # One known to run in a pipeline fails, unless sent to the background.
+                piped = mode == "|" or any(p for _, p in stages)
+                closer = True if ran and piped and all(p for _, p in stages) else closer
+            if depth:
+                deferred.append((at, depth, end))
+            elif end is None:
+                exited = at
+            else:
+                lines[at:end] = [_skip(line) for line in lines[at:end]]
         return closer
 
     def hidden(kept: str) -> str:
@@ -1089,6 +1162,9 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
             frame.pattern = False
         elif ch == "(" and not frame.pattern:
             frame.parens += 1
+            # The line's own `{` or `if` before it counts, as in `{ (false; true); }`.
+            words = _leading(code, frame.start_pattern)
+            depth = frame.depth + sum(COMPOUND_DEPTH.get(w, 0) for w in words)
             if len(frames) == 1:
                 scopes.append(
                     _Scope(
@@ -1099,6 +1175,7 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
                         dict(calls),
                         defining,
                         len(code),
+                        max(0, depth),
                     )
                 )
         elif ch == ")" and frame.parens:
@@ -1107,7 +1184,8 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
                 scope = scopes.pop()
                 # A function head's empty `()` is no subshell.
                 if scope.start is None or code[scope.start + 1 :].strip():
-                    spans.append((scope.start or 0, len(code) + 1, pipefail, known))
+                    span = (scope.start or 0, len(code) + 1, pipefail, known)
+                    spans.append((*span, scope.depth, scope.stop))
                 errexit, pipefail, known = scope.errexit, scope.pipefail, scope.known
                 own, calls, defining = scope.own, scope.calls, scope.defining
         # Inside an open `case`, an unpaired `)` ends a pattern, not the substitution.
@@ -1376,25 +1454,32 @@ def _applies_listing(lines: list[str], roots: list[str]) -> bool:
     piped or by its `done <` from the file it wrote, applies the root it reads."""
     for k, line in enumerate(lines):
         listed = LISTED.search(line)
-        if not listed:
+        # A skipped line (`|| ...`) writes and pipes no listing.
+        if not listed or line.lstrip().startswith("||"):
             continue
         out, piped, body = listed.group(1), line[listed.end() :], k + 1
         # A line ending in `|` continues on the next, which then opens the loop.
         if out is None and not piped.strip() and body < len(lines):
             piped, body = lines[body], body + 1
-        # A piped listing feeds the loop it opens; a written one, a later loop.
-        opener = _read_loop(piped) if out is None else None
+        # A piped listing feeds the loop it goes into; a written one, a later loop.
+        first = _leading(piped, False)[:1] == ["while"]
+        opener = _read_loop(piped) if out is None and first else None
         if out is None and not opener:
             continue
         inside, applies, names = out is None, False, _read_names(opener, roots)
+        nested = 0
         for later in lines[body:]:
             if not inside:
-                opener = _read_loop(later) if out is not None else None
+                runs = out is not None and not later.lstrip().startswith("||")
+                opener = _read_loop(later) if runs else None
                 inside, names = opener is not None, _read_names(opener, roots)
                 continue
             done = DONE.match(later)
-            if done is None:
+            # A loop opened in the read loop ends at its own `done`.
+            if done is None or nested:
                 applies |= bool(_apply_root_names(later) & names)
+                opens = sum(word in LOOPS for word in _leading(later, False))
+                nested += opens - (done is not None)
             elif applies and done.group(1) == out:
                 return True
             else:
@@ -1655,8 +1740,9 @@ def _applies(applies: dict[str, str | None], job: str, path: str) -> bool:
 
 def deployed(repo: Path = REPO_ROOT) -> list[str]:
     """The roots Deploy's terraform job applies, in registry order."""
+    entries = _entries(repo)
     return [
-        entry["path"] for entry in _entries(repo) if entry.get("job") == TERRAFORM_JOB
+        e["path"] for e in entries if e.get("job") == TERRAFORM_JOB and e.get("path")
     ]
 
 

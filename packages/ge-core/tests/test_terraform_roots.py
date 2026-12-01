@@ -92,6 +92,18 @@ def test_an_unregistered_root_is_refused(tmp_path: Path) -> None:
     ]
 
 
+def test_an_entry_without_a_path_is_refused_beside_a_deploy(tmp_path: Path) -> None:
+    """A terraform-job entry naming no path is refused as no root, not a crash, and
+    the listing leaves it out."""
+    registry = REGISTRY_TWO + '\n[[roots]]\njob = "terraform"\n'
+    repo = _write(_repo(tmp_path, registry), {".github/workflows/deploy.yml": DEPLOY})
+
+    assert _roots().problems(repo) == [
+        " is in infra/terraform-roots.toml but is not a Terraform root"
+    ]
+    assert _roots().deployed(repo) == ["infra/app"]
+
+
 def test_an_entry_for_a_missing_root_is_refused(tmp_path: Path) -> None:
     """A registry entry whose path is not a root is refused."""
     registry = REGISTRY_TWO + '\n[[roots]]\npath = "infra/gone"\njob = "terraform"\n'

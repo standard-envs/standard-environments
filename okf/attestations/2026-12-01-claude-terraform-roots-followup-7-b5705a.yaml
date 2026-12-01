@@ -5,3 +5,10 @@
   status: pass
   method: "reread against code"
   details: "Reread the shell-scanner paragraph against scripts/terraform_roots.py after #3109 round 5: _word_end holds a case inside a substitution open to its esac, a nested quote inside a quoted ${...} keeps its operand optional, a subshell's span keeps the builtins known inside it, and a called function's body set commands change -e and pipefail in order."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup-7"
+  at: "2026-12-01T13:09:40.831211Z"
+  kind: reread
+  status: pass
+  method: "reread against code"
+  details: "Reread the shell-scanner and listing paragraph against scripts/terraform_roots.py after #3109 round 5 and the pre-push review: a failure ends only its branch, held failures wait for the outermost compound, a compound inside a piped group runs plain, ! inverts a compound's close, a subshell -e stopped ends failed, a sure exit ends the step, and the listing must be unskipped, piped straight into while, with nested loops ending at their own done."

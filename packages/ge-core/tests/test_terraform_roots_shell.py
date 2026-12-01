@@ -646,6 +646,16 @@ from test_terraform_roots import (
                 ("(false() { :; }; false) || ", ""),
                 # A function's `set` takes effect when it is called.
                 ("f() { set -o pipefail; }; f; false | true && ", ""),
+                # A failure ends only its own branch, and the rest of that branch.
+                ('if [ -n "$Z" ]; then false; ', "; else :; fi"),
+                ("case $Z in a) false; ", ";; *) :;; esac"),
+                # A group in a piped one runs plain; `||` ignores -e in all of it.
+                ("true | { { false; :; }; } || ", ""),
+                # -e ends a subshell at a failure in it, and `exit` ends the step.
+                ("(false; ", ")"),
+                ("(false; true); ", ""),
+                ("exit 0; ", ""),
+                ("{ exit 0; }; ", ""),
             )
         ),
         # The root is the apply's own argument, not another command's in its pipeline.
@@ -655,6 +665,14 @@ from test_terraform_roots import (
                 'scripts/terraform_apply_root.sh "$root" < /dev/null',
                 'echo scripts/terraform_apply_root.sh "$root" | terraform apply',
             ),
+        ),
+        # A skipped listing writes nothing, and a pipe feeds only the command after it.
+        ("terraform", DEPLOY.replace("          uv run", "          true || uv run")),
+        (
+            "terraform",
+            DEPLOY.replace(
+                "deploy > roots.txt\n          while", "deploy | head -1 | while"
+            ).replace("done < roots.txt", "done"),
         ),
     ],
     ids=[
@@ -801,7 +819,16 @@ from test_terraform_roots import (
         "apply-after-command-in-substitution-in-nested-quote-of-alternate-expansion",
         "apply-after-or-after-subshell-ending-false-it-redefined",
         "apply-after-and-after-pipeline-under-pipefail-set-by-called-function",
+        "apply-after-false-in-branch-that-may-not-run",
+        "apply-after-false-in-case-clause",
+        "apply-after-or-on-piped-group-whose-inner-group-recovered",
+        "apply-in-subshell-after-false-under-errexit",
+        "apply-after-subshell-false-ended-under-errexit",
+        "apply-after-exit",
+        "apply-after-group-that-exits",
         "root-only-in-another-command-of-the-apply-pipeline",
+        "listing-in-skipped-command",
+        "listing-piped-through-another-command",
     ],
 )
 def test_a_job_whose_apply_steps_were_removed_applies_nothing(
@@ -1057,6 +1084,17 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
         "f() { set +e; }; f; false; "
         'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        'if [ -n "$Z" ]; then false; else '
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan; fi',
+        "case $Z in a) false;; *) "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan;; esac',
+        "|\n          { true | { false; "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan; }; } || :',
+        "|\n          ! { true; false; }; "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        "|\n          (false; "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan) || :',
+        'true || exit 0; terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
     ],
     ids=[
         "after-and",
@@ -1154,6 +1192,12 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         "in-case-in-substitution",
         "after-and-after-subshell-ending-false-it-redefined",
         "after-false-once-called-function-turned-errexit-off",
+        "in-else-after-false-in-branch-that-may-not-run",
+        "in-later-case-pattern-after-false-in-earlier-one",
+        "in-piped-group-after-false-in-group-joined-to-or-under-errexit",
+        "after-negated-group-whose-last-command-fails",
+        "in-subshell-joined-to-or-after-false",
+        "after-exit-skipped-by-or",
     ],
 )
 def test_an_apply_joined_to_another_command_applies(tmp_path: Path, run: str) -> None:
@@ -1260,9 +1304,36 @@ def test_the_nearest_shell_setting_decides_whether_a_failure_stops_the_apply(
 
 
 @pytest.mark.parametrize(
+    ("shell", "applies"),
+    [(None, True), ("bash", False)],
+    ids=["default-shell-without-pipefail", "bash-shell-with-pipefail"],
+)
+def test_a_shell_with_pipefail_stops_the_apply_after_a_failing_pipeline(
+    tmp_path: Path, shell: str | None, applies: bool
+) -> None:
+    """GitHub's `bash` shell runs with pipefail as well as -e, so `false | true; apply`
+    stops before the apply there, while the default shell applies."""
+    deploy = DEPLOY.replace("other", "app").replace(
+        "      - run: terraform",
+        (f"      - shell: {shell}\n        " if shell else "      - ")
+        + "run: false | true; terraform",
+    )
+    registry = REGISTRY_TWO.replace('job = "terraform"', 'job = "gateway"')
+    repo = _write(_repo(tmp_path, registry), {".github/workflows/deploy.yml": deploy})
+
+    assert _roots().problems(repo) == (
+        [] if applies else ["infra/app names job gateway, which does not apply it"]
+    )
+
+
+@pytest.mark.parametrize(
     "pipe",
-    ["deploy | while read -r root; do", "deploy |\n          while read -r root; do"],
-    ids=["same-line", "next-line"],
+    [
+        "deploy | while read -r root; do",
+        "deploy |\n          while read -r root; do",
+        "deploy | while read -r root; do\n            for f in a b; do echo $f; done",
+    ],
+    ids=["same-line", "next-line", "inner-loop-before-apply"],
 )
 def test_a_listing_piped_into_the_apply_loop_applies_each_root(
     tmp_path: Path, pipe: str
