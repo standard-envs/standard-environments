@@ -350,8 +350,11 @@ On every merge (not a rollback, and not while `DEPLOY_PAUSED` is `true`) the `te
   `infra/` that the registry names neither as a root nor as a module, an entry whose path holds
   no `.tf` files, a path the registry names more than once (as two roots, or a root and a
   module), or a root that names both a job and an exemption, neither, or a job other than
-  `terraform` or `gateway`. The check reads only the registry and the directory listing,
-  never a `.tf` file or a workflow, so a new root or module is added to the registry by hand;
+  `terraform` or `gateway`. It also fails when the registry gives the `gateway` job other than
+  exactly one root, or one outside `infra/litellm/` (`deploy_decide.py`'s `GATEWAY`), since that
+  job applies one root and runs only when that tree changes. The check reads only the registry
+  and the directory listing, never a `.tf` file or a workflow, so a new root or module is added
+  to the registry by hand;
 - skips a merge from before `infra/terraform-roots.toml` existed, since Deploy runs main's
   workflow on that merge's checkout, which lacks the job's scripts, and the registry's own merge
   applies every root after it;

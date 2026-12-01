@@ -509,10 +509,11 @@ def _gateway_registry(repo: Path, root: str) -> None:
 
 
 def _inputs(repo: Path, tmp_path: Path, commit: str) -> subprocess.CompletedProcess:
-    """Run the inputs step in *repo* for *commit*, with this revision's helper copied
+    """Run the inputs step in *repo* for *commit*, with this revision's helpers copied
     into the working tree as the job's checkout holds it."""
     (repo / "scripts").mkdir(exist_ok=True)
-    shutil.copy(ROOT / "scripts" / "terraform_roots.py", repo / "scripts")
+    for script in ("terraform_roots.py", "deploy_decide.py"):
+        shutil.copy(ROOT / "scripts" / script, repo / "scripts")
     step = next(
         s for s in _workflow()["jobs"]["gateway"]["steps"] if s.get("id") == "inputs"
     )

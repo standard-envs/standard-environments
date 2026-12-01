@@ -13,6 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 import yaml
@@ -26,14 +27,16 @@ UNNAMED = "{} has .tf files that " + REGISTRY + " names neither as a root nor a 
 
 
 def _roots():
-    """Load scripts/terraform_roots.py by path."""
+    """Load scripts/terraform_roots.py by path, with scripts/ importable for its
+    deploy_decide import."""
     spec = importlib.util.spec_from_file_location(
         "terraform_roots", ROOT / "scripts" / "terraform_roots.py"
     )
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
+    with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+        spec.loader.exec_module(module)
     return module
 
 
@@ -47,7 +50,8 @@ def _write(base: Path, files: dict[str, str]) -> Path:
 
 
 MODULE = '\n[[modules]]\npath = "infra/modules/db"\n'
-REGISTRY_TWO = (
+GATEWAY_ROOT = '\n[[roots]]\npath = "infra/litellm/gcp"\njob = "gateway"\n'
+REGISTRY_BASE = (
     """
 [[roots]]
 path = "infra/app"
@@ -57,16 +61,18 @@ job = "terraform"
 path = "infra/app/bootstrap"
 exempt = "one-time state bucket on local state"
 """
+    + GATEWAY_ROOT
     + MODULE
 )
 
 
-def _repo(tmp_path: Path, registry: str = REGISTRY_TWO, **extra: str) -> Path:
-    """A repo with one module, one applied root and one exempt root."""
+def _repo(tmp_path: Path, registry: str = REGISTRY_BASE, **extra: str) -> Path:
+    """A repo with one module, one root for each job and one exempt root."""
     files = {
         "infra/terraform-roots.toml": registry,
         "infra/app/main.tf": 'module "db" {\n  source = "../modules/db"\n}\n',
         "infra/app/bootstrap/main.tf": 'resource "x" "y" {}\n',
+        "infra/litellm/gcp/main.tf": 'resource "x" "g" {}\n',
         "infra/modules/db/main.tf": 'resource "x" "z" {}\n',
     }
     files.update(extra)
@@ -119,7 +125,7 @@ def test_a_commented_module_source_hides_no_root(tmp_path: Path) -> None:
 
 def test_an_unregistered_module_is_refused(tmp_path: Path) -> None:
     """A module the registry does not name is refused, as a root is."""
-    repo = _repo(tmp_path, REGISTRY_TWO.removesuffix(MODULE))
+    repo = _repo(tmp_path, REGISTRY_BASE.removesuffix(MODULE))
 
     assert _roots().problems(repo) == [UNNAMED.format("infra/modules/db")]
 
@@ -134,7 +140,7 @@ def test_an_unregistered_module_is_refused(tmp_path: Path) -> None:
 )
 def test_an_entry_naming_no_directory_is_refused(tmp_path: Path, entry: str) -> None:
     """A root or module entry whose path holds no .tf files is refused."""
-    repo = _repo(tmp_path, f"{REGISTRY_TWO}\n{entry}\n")
+    repo = _repo(tmp_path, f"{REGISTRY_BASE}\n{entry}\n")
 
     assert _roots().problems(repo) == [
         f"infra/gone is in {REGISTRY} but has no .tf files"
@@ -152,7 +158,7 @@ def test_an_entry_naming_no_directory_is_refused(tmp_path: Path, entry: str) -> 
 def test_a_path_named_twice_is_refused(tmp_path: Path, entry: str, path: str) -> None:
     """Review finding 2026-12-01: a path named twice, as two roots or a root and a
     module, passed `check`, so Deploy applied it twice or applied a module as a root."""
-    repo = _repo(tmp_path, f"{REGISTRY_TWO}\n{entry}\n")
+    repo = _repo(tmp_path, f"{REGISTRY_BASE}\n{entry}\n")
 
     assert _roots().problems(repo) == [f"{path} is in {REGISTRY} more than once"]
 
@@ -165,7 +171,7 @@ def test_a_path_named_twice_is_refused(tmp_path: Path, entry: str, path: str) ->
         ('exempt = "  "', "names neither a job nor exempt with its reason"),
         ('job = "nightly"', f"names job nightly, which takes no roots from {REGISTRY}"),
         ('job = "build"', f"names job build, which takes no roots from {REGISTRY}"),
-        ('job = "gateway"', None),
+        ('job = "terraform"', None),
     ],
 )
 def test_each_entry_is_applied_by_a_deploy_job_or_exempt_with_a_reason(
@@ -176,7 +182,7 @@ def test_each_entry_is_applied_by_a_deploy_job_or_exempt_with_a_reason(
     registry = (
         f'[[roots]]\npath = "infra/app"\n{entry}\n\n'
         '[[roots]]\npath = "infra/app/bootstrap"\nexempt = "one-time"\n'
-        f"{MODULE}"
+        f"{GATEWAY_ROOT}{MODULE}"
     )
 
     assert _roots().problems(_repo(tmp_path, registry)) == (
@@ -184,11 +190,8 @@ def test_each_entry_is_applied_by_a_deploy_job_or_exempt_with_a_reason(
     )
 
 
-NOT_ONE = (
-    "::error title=Terraform root not deployed::"
-    + REGISTRY
-    + " gives job gateway {} roots; it applies exactly one\n"
-)
+ONE_ROOT = REGISTRY + " gives job gateway {} roots; it applies exactly one"
+NOT_ONE = "::error title=Terraform root not deployed::" + ONE_ROOT + "\n"
 
 
 @pytest.mark.parametrize(
@@ -212,12 +215,46 @@ def test_one_refuses_a_job_without_exactly_one_root(
     gateways = "".join(
         f'\n[[roots]]\npath = "infra/gw{i}"\njob = "gateway"\n' for i in range(count)
     )
-    repo = _write(tmp_path, {REGISTRY: REGISTRY_TWO + gateways})
+    repo = _write(tmp_path, {REGISTRY: REGISTRY_BASE.replace(GATEWAY_ROOT, gateways)})
 
     done = _roots().main(["deploy", "--job", "gateway", "--one", "--repo", str(repo)])
 
     printed = capsys.readouterr()
     assert (done, printed.out, printed.err) == (code, out, err)
+
+
+LITELLM_EXEMPT = '\n[[roots]]\npath = "infra/litellm/gcp"\nexempt = "moved"\n'
+
+
+@pytest.mark.parametrize(
+    ("gateways", "extra", "problem"),
+    [
+        (LITELLM_EXEMPT, None, ONE_ROOT.format(0)),
+        (
+            GATEWAY_ROOT + '\n[[roots]]\npath = "infra/litellm/aws"\njob = "gateway"\n',
+            "infra/litellm/aws",
+            ONE_ROOT.format(2),
+        ),
+        (
+            LITELLM_EXEMPT + '\n[[roots]]\npath = "infra/gateway"\njob = "gateway"\n',
+            "infra/gateway",
+            "infra/gateway names job gateway, which runs only on a change under "
+            "infra/litellm/",
+        ),
+    ],
+    ids=["none", "two", "outside-its-tree"],
+)
+def test_check_refuses_gateway_roots_the_gateway_job_cannot_apply(
+    tmp_path: Path, gateways: str, extra: str | None, problem: str
+) -> None:
+    """Review 2026-12-01: the gateway job applies one root, and only when infra/litellm/
+    changes, so `check` on every merge refuses none, two, or one outside that tree."""
+    files = {f"{extra}/main.tf": 'resource "x" "w" {}\n'} if extra else {}
+    repo = _repo(tmp_path, REGISTRY_BASE.replace(GATEWAY_ROOT, gateways), **files)
+
+    found = _roots().problems(repo)
+
+    assert found == [problem]
 
 
 # -- check-plan, on `terraform show -json` of a saved plan -----------------------
@@ -656,7 +693,8 @@ def test_the_loop_applies_each_root_deploy_prints_in_registry_order(
     )
     repo = _write(tmp_path / "repo", {"infra/terraform-roots.toml": registry})
     (repo / "scripts").mkdir()
-    shutil.copy(ROOT / "scripts" / "terraform_roots.py", repo / "scripts")
+    for script in ("terraform_roots.py", "deploy_decide.py"):
+        shutil.copy(ROOT / "scripts" / script, repo / "scripts")
     calls = tmp_path / "calls"
     stubs = {
         repo / "scripts" / "terraform_apply_root.sh": f'echo "$1" >> {calls}\n',

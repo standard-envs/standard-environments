@@ -10,6 +10,8 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+from deploy_decide import GATEWAY
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = "infra/terraform-roots.toml"
 #: The deploy.yml jobs that apply the roots the registry gives them.
@@ -29,6 +31,11 @@ def _tf_dirs(repo: Path) -> set[str]:
 def _registry(repo: Path) -> dict[str, Any]:
     """The registry's `[[roots]]` and `[[modules]]` tables, read from *repo*."""
     return tomllib.loads((repo / REGISTRY).read_text())
+
+
+def _one_root(job: str, count: int) -> str:
+    """Why *job*, which applies exactly one root, cannot take *count* of them."""
+    return f"{REGISTRY} gives job {job} {count} roots; it applies exactly one"
 
 
 def problems(repo: Path = REPO_ROOT) -> list[str]:
@@ -64,6 +71,17 @@ def problems(repo: Path = REPO_ROOT) -> list[str]:
             found.append(
                 f"{path} names job {job}, which takes no roots from {REGISTRY}"
             )
+    gateway = [
+        entry.get("path", "") for entry in roots if entry.get("job") == "gateway"
+    ]
+    if len(gateway) != 1:
+        found.append(_one_root("gateway", len(gateway)))
+    trigger = " or ".join(GATEWAY)
+    found += [
+        f"{path} names job gateway, which runs only on a change under {trigger}"
+        for path in gateway
+        if not f"{path}/".startswith(GATEWAY)
+    ]
     return found
 
 
@@ -143,8 +161,8 @@ def main(argv: list[str] | None = None) -> int:
         roots = deployed(args.repo, args.job)
         if args.one and len(roots) != 1:
             print(
-                f"::error title=Terraform root not deployed::{REGISTRY} gives job "
-                f"{args.job} {len(roots)} roots; it applies exactly one",
+                "::error title=Terraform root not deployed::"
+                + _one_root(args.job, len(roots)),
                 file=sys.stderr,
             )
             return 1
