@@ -24,7 +24,7 @@ from ge_api.services.metric_registry import STORED_METRICS
 
 logger = logging.getLogger(__name__)
 
-#: A board's per-configuration cells over its counted trials, before the reward-key rule.
+#: A board's per-configuration cells over counted trials, before the reward-key rule.
 STORED = q._filled(q.RAW, q.MEMBERS_FROM_ARRAYS) + q.STORED_CELLS
 
 

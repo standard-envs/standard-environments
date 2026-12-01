@@ -1,0 +1,20 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-110-board-parts-cleanup"
+  at: "2026-12-01T04:51:54.265727Z"
+  kind: reread
+  status: pass
+  method: "Searched the whole note for GRADER_PREFIXES, CRITERIA_ROWS, criteria_passed/scored/pass, criterion_pass_fraction, criterion_all_pass, judge:, Rubric, SPANS' mixed, ONLY_JUDGE, the task_corr part and the stats-part skip, and read each passage found against metric_registry.py, analyze_queries.py, analyze_stats.py, analyze_cells.py, analyze_parts.py, analyze-board.ts, board-model.ts and migration 20261201_sta110_board_cleanup.py. Passages naming none of them were not re-read."
+  details: "STA-110 follow-up: the grader-key rule covers only reward:<dimension>; no judge criterion, criteria count or Rubric row is computed or stored; the stats-part skip is gone; the migration deleting the stored parts, fields and rows is named."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-110-board-parts-cleanup"
+  at: "2026-12-01T04:51:55.383467Z"
+  kind: reread
+  status: pass
+  method: "Read the trial_metric_values passage (the list of projected keys) against score_projection._metric_values and metric_registry.extract_metrics; searched the rest of the note for criteria_, criterion_pass and judge: and found no other passage naming them."
+  details: "STA-110 follow-up: trial_metric_values no longer lists the criterion pass fraction or the criteria_* keys."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/sta-110-board-parts-cleanup"
+  at: "2026-12-01T04:51:56.577329Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-outcome-classification.md changed. Searched the body for criteria_, criterion_pass, criterion_all, judge:, Rubric, GRADER_PREFIXES, CRITERIA_ROWS, metric_row, REWARD_PREFIX and trial_metric_values; no hit. The note was not otherwise read."

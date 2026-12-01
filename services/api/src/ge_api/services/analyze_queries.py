@@ -45,8 +45,8 @@ MEMBERS_FROM_ARRAYS = """m(config, trial_id) AS (
   SELECT * FROM unnest(CAST(:configs AS text[]), CAST(:trials AS uuid[])))"""
 
 
-#: Each `RAW` branch's limit to the keys bound as `:keys`; an unkeyed read fills each
-#: with nothing.
+#: The slot limiting each `RAW` branch to the keys bound as `:keys`; an unkeyed read
+#: fills each slot with an empty string.
 _ONLY = {
     "{ONLY_REWARD}": " AND 'reward' = ANY(CAST(:keys AS text[]))",
     "{ONLY_FAILURE}": " AND 'agent_failure' = ANY(CAST(:keys AS text[]))",
@@ -67,11 +67,11 @@ def _filled(body: str, members: str, keyed: bool = False) -> str:
     )
 
 
-#: The board-wide part: a reward dimension's key kept or dropped by every run group's
-#: coverage, then the per-task cells of what is kept.
+#: The board-wide part: which reward-dimension keys the run groups' task coverage keeps,
+#: then the per-task cells of the kept keys.
 SPANS = """
-, -- A reward dimension's key stays only when a run group has it on two or more tasks, or
--- on every task the board covers; one graded on a single case compares no run groups.
+, -- A reward dimension's key stays only when a run group has it on two or more tasks,
+-- or on every task the board covers; one graded on one case compares no run groups.
 -- Review finding (PR 1251, count covered tasks from all outcomes) does not hold: void
 -- and platform-failed attempts never enter a board's trials, so each task the board
 -- lists has a `raw` row and this count is the task list's.

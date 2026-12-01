@@ -925,7 +925,7 @@ async def test_a_task_some_compared_run_groups_only_failed_stays_in_their_failur
     board = await _rebuilt(session, benchmark)
     assert board["compared"]["tasks"] == 3
     failed_only = f"{tasks[3].org}/{tasks[3].name}"
-    by_key = {}
+    by_key: dict[str, dict[str, int]] = {}
     for r in board["task_field"]:
         by_key.setdefault(r["key"], {})[r["task"]] = r["n"]
     assert failed_only not in by_key["reward"] and len(by_key["reward"]) == 3

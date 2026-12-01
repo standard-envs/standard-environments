@@ -794,7 +794,7 @@ def _reward_row(dimension: str) -> MetricRow:
 
 
 def metric_row(key: str) -> MetricRow | None:
-    """The row describing one stored key, a recorded reward dimension's included."""
+    """The row describing one stored key, including a recorded reward dimension."""
     if key.startswith(REWARD_PREFIX):
         return (
             _reward_row(key[len(REWARD_PREFIX) :])
