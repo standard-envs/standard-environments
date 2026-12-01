@@ -106,6 +106,17 @@ it("keeps a removal over a replica that has not shown the connect", /** A pre-co
   expect(result.current).toHaveLength(0);
 });
 
+it("confirms a removal after a connect the replica already showed", /** Presence already seen is not needed again after the delete. */ () => {
+  markRepoWrite("alice", PAGE_SOURCE, "add");
+  const { result, rerender } = renderHook(/** Render the add override for a replica snapshot. */ ({ rows }) => usePendingWrites<RepoSource[] | undefined>(repoSourcesWriteKey("alice"), rows), {
+    initialProps: { rows: [SOURCE] as ZeroRepoSource[] },
+  });
+  expect(result.current).toHaveLength(0);
+  markRepoWrite("alice", PAGE_SOURCE, "remove");
+  rerender({ rows: [] });
+  expect(result.current).toHaveLength(0);
+});
+
 it("confirms a removal at once when no connect preceded it", /** A normal removal sees the row absent. */ () => {
   markRepoWrite("alice", PAGE_SOURCE, "remove");
   const { result } = renderHook(/** Render the removal override for a replica snapshot. */ ({ rows }) => usePendingWrites<RepoSource[] | undefined>(repoSourcesWriteKey("alice"), rows), {

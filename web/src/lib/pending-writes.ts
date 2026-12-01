@@ -25,7 +25,8 @@ const timers = new Map<PendingWrite<unknown>, ReturnType<typeof setTimeout>>();
 const expired = new Map<string, PendingWrite<unknown>[]>();
 const watermarks = new Map<string, Map<string, number>>();
 const kinds = new Map<string, Map<string, string>>();
-const firstReplica = new WeakMap<object, unknown>();
+const expiryBaseline = new WeakMap<object, unknown>();
+const confirmed = new Map<string, Map<string, boolean>>();
 const listeners = new Set<() => void>();
 const EMPTY: readonly PendingWrite<never>[] = [];
 let nextSequence = 0;
@@ -83,6 +84,7 @@ export function addPendingWrite<T>(key: string, write: PendingWrite<T>): boolean
     const held = kinds.get(key) ?? new Map<string, string>();
     held.set(subject, stored.kind);
     kinds.set(key, held);
+    if (stored.kind === "add") confirmed.get(key)?.delete(subject);
   }
   const kept = (pending.get(key) ?? []).filter(/** Drop the write this subject replaces. */ (old) => {
     if (!subject || old.subject !== subject) return true;
@@ -108,8 +110,13 @@ export function usePendingWrites<T>(key: string, replica: unknown): readonly Pen
   );
   useEffect(/** Drop a write once the replica shows its commit. */ () => {
     for (const write of list) {
-      if (!firstReplica.has(write)) firstReplica.set(write, replica);
-      if (write.matches(replica)) forget(key, write as PendingWrite<unknown>);
+      if (!write.matches(replica)) continue;
+      if (write.kind === "add" && write.subject) {
+        const held = confirmed.get(key) ?? new Map<string, boolean>();
+        held.set(write.subject, true);
+        confirmed.set(key, held);
+      }
+      forget(key, write as PendingWrite<unknown>);
     }
   }, [key, replica, list]);
   return list;
@@ -123,6 +130,11 @@ export function pendingWrites<T>(key: string): readonly PendingWrite<T>[] {
 /** The kind of the latest write for a subject, so a remove can tell whether a connect preceded it. */
 export function lastWriteKind(key: string, subject: string): string | undefined {
   return kinds.get(key)?.get(subject);
+}
+
+/** Whether the replica already showed this subject's latest connect, so its absence is evidence. */
+export function writeConfirmed(key: string, subject: string): boolean {
+  return confirmed.get(key)?.get(subject) === true;
 }
 
 /** The expired writes for a key, without a React subscription, for tests and debugging. */
@@ -143,6 +155,7 @@ export function clearPendingWrites(key?: string): void {
     expired.delete(target);
     watermarks.delete(target);
     kinds.delete(target);
+    confirmed.delete(target);
   }
   emit();
 }
@@ -157,8 +170,8 @@ export function useWriteExpired(key: string, replica: unknown): boolean {
   useEffect(/** Drop each expired write the replica now confirms or a later replica answer supersedes. */ () => {
     const left = list.filter(/** An expired write still waiting for its commit. */ (write) => {
       if (write.matches(replica)) return false;
-      if (!firstReplica.has(write)) { firstReplica.set(write, replica); return true; }
-      return !write.supersedes?.(firstReplica.get(write), replica);
+      if (!expiryBaseline.has(write)) { expiryBaseline.set(write, replica); return true; }
+      return !write.supersedes?.(expiryBaseline.get(write), replica);
     });
     if (left.length !== list.length) { setExpired(key, left); emit(); }
   }, [key, list, replica]);

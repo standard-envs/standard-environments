@@ -40,6 +40,16 @@ function profileFromZero(row: ZeroViewerProfile, owner: ProfileOwner): Profile {
   };
 }
 
+/** Whether a changed replica row differs in a profile field, not only in an attached switch. */
+export function profileSupersedes(previous: unknown, replica: unknown): boolean {
+  if (!previous || typeof previous !== "object" || !replica || typeof replica !== "object") return false;
+  const before = previous as ZeroViewerProfile;
+  const after = replica as ZeroViewerProfile;
+  return before.firstName !== after.firstName || before.lastName !== after.lastName
+    || before.githubUsername !== after.githubUsername || before.linkedinUrl !== after.linkedinUrl
+    || before.websiteUrl !== after.websiteUrl || before.profileComplete !== after.profileComplete;
+}
+
 /** The signed-in account's own profile: the replica answers it, REST only when it cannot. */
 export function useProfile(userId: string, owner: ProfileOwner) {
   const zero = useZeroViewerProfile(!!userId, "viewer.profile");
@@ -81,8 +91,7 @@ export function useWriteProfile(userId: string) {
             && row.githubUsername === profile.githubUsername && row.linkedinUrl === profile.linkedinUrl
             && row.websiteUrl === profile.websiteUrl && row.profileComplete === profile.profileComplete;
         },
-        supersedes: /** A replica row that changed after this answer, even to another tab's values. */ (previous, replica) =>
-          previous !== replica && !!replica && typeof replica === "object",
+        supersedes: /** A replica profile whose fields changed after this answer, even to another tab's values. */ profileSupersedes,
       });
       if (accepted) queryClient.setQueryData(profileKeys.own(userId), profile);
       // Names shown elsewhere (Owner column, People, leaderboard credits) are now stale.

@@ -24,7 +24,7 @@ import {
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { addPendingWrite, applyPending, lastWriteKind, usePendingWrites, useWriteExpired } from "@/lib/pending-writes";
+import { addPendingWrite, applyPending, lastWriteKind, usePendingWrites, useWriteExpired, writeConfirmed } from "@/lib/pending-writes";
 import { zeroQueryStatus } from "@/lib/zero-query";
 import { useZeroRepoSources, type ZeroRepoSource } from "@/lib/zero-reads";
 import { formatRelative } from "@/lib/utils";
@@ -51,7 +51,7 @@ export function markRepoWrite(
 ): void {
   const key = repoSourcesWriteKey(userId);
   const subject = `source:${source.source_id}`;
-  const afterAdd = kind === "remove" && lastWriteKind(key, subject) === "add";
+  const afterAdd = kind === "remove" && lastWriteKind(key, subject) === "add" && !writeConfirmed(key, subject);
   const seen = { value: false };
   addPendingWrite<RepoSource[] | undefined>(key, {
     subject,

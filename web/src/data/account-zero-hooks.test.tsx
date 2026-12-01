@@ -22,7 +22,7 @@ vi.mock("@/lib/zero-reads", async (importOriginal) => ({
 }));
 
 import { apiKeysWriteKey, recordWriteKey, useApiKeys, useCreateApiKey, useRecordGatewayCalls, useRevokeApiKey, useSaveRecordGatewayCalls } from "./api-keys-hooks";
-import { profileWriteKey, useProfile, useWriteProfile } from "./profile-hooks";
+import { profileSupersedes, profileWriteKey, useProfile, useWriteProfile } from "./profile-hooks";
 
 /** The query client each test can write a save answer into. */
 let client: QueryClient;
@@ -57,6 +57,14 @@ it("answers the profile from the replica row with no REST read", /** The replica
   await waitFor(() => expect(result.current.data?.profileComplete).toBe(true));
   expect(result.current.data).toMatchObject({ firstName: "Alice", email: "alice@example.test", role: "contributor" });
   expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it("ignores a replica change that leaves the profile fields alone", /** A toggled switch is not a newer profile. */ () => {
+  const row: ZeroViewerProfile = { userId: "alice", firstName: "Ada", lastName: "Lovelace", githubUsername: "ada",
+    linkedinUrl: null, websiteUrl: null, profileComplete: true, recordGatewayCalls: false };
+  expect(profileSupersedes(row, { ...row, recordGatewayCalls: true })).toBe(false);
+  expect(profileSupersedes(row, { ...row, firstName: "Grace" })).toBe(true);
+  expect(profileSupersedes(undefined, row)).toBe(false);
 });
 
 it("reads the profile over REST when the replica holds no row", /** No replica row falls back to REST. */ async () => {
