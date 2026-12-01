@@ -220,3 +220,18 @@ def test_transient_wal_symlink_before_copy_is_refused(
         assert query(workspace) is False
     finally:
         conn_wal.close()
+
+
+def test_duckdb_data_file_ignores_sibling_wal_symlink(tmp_path: Path) -> None:
+    """Bare data files ignore unrelated sibling ``.wal`` symlinks."""
+    workspace = tmp_path / "workspace"
+    outside = tmp_path / "outside.wal"
+    outside.write_bytes(b"outside")
+    workspace.mkdir()
+    (workspace / "data.csv").write_text("v\nok\n", encoding="utf-8")
+    (workspace / "data.csv.wal").symlink_to(outside)
+
+    assert (
+        rk.db_query_matches("data.csv", "SELECT v FROM data", expected="ok")(workspace)
+        is True
+    )

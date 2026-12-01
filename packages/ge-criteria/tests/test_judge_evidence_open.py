@@ -186,3 +186,26 @@ def test_open_root_dir_refuses_ancestor_symlink_swap_after_resolve(
         _evidence.open_root_dir(root),
     ):
         pass
+
+
+@pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0,
+    reason="root bypasses directory 0o111 permission checks",
+)
+def test_open_root_dir_succeeds_through_execute_only_ancestor(tmp_path: Path) -> None:
+    """Intermediate 0o111 search-only ancestor dirs still allow opening workspace."""
+    from ge_criteria import _evidence
+
+    locked_parent = tmp_path / "xonly"
+    ws = locked_parent / "workspace"
+    ws.mkdir(parents=True)
+    (ws / "note.txt").write_text("ok", encoding="utf-8")
+    os.chmod(locked_parent, 0o111)
+    try:
+        with (
+            _evidence.open_root_dir(ws) as (_resolved, root_fd),
+            _evidence.open_regular(ws / "note.txt", root=ws, root_fd=root_fd) as handle,
+        ):
+            assert handle.read() == b"ok"
+    finally:
+        os.chmod(locked_parent, 0o755)

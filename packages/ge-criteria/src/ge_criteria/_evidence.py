@@ -187,6 +187,9 @@ def _relative_to_root(path: Path, resolved_root: Path, raw_root: Path) -> Path:
             root_stat.st_ino,
         ):
             return Path(*parts[idx:])
+    # Review (correctness), shown invalid: external aliases outside root (e.g.
+    # /tmp/alias -> workspace/sub) rely on an unpinned prefix, so anchored opens
+    # intentionally refuse them.
     raise NotRegularFileError("path escapes its allowed artifact root")
 
 
@@ -219,11 +222,19 @@ def open_root_dir(root: Path) -> Iterator[tuple[Path, int]]:
         raise NotRegularFileError("benchmark reference paths are not evidence")
     dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
     dir_nofollow = dir_flags | getattr(os, "O_NOFOLLOW", 0)
-    root_fd = os.open(resolved_root.anchor, dir_flags)
+    search_only = getattr(os, "O_PATH", getattr(os, "O_SEARCH", os.O_RDONLY))
+    search_flags = search_only | getattr(os, "O_DIRECTORY", 0)
+    segments = resolved_root.parts[1:]
+    root_fd = os.open(resolved_root.anchor, search_flags if segments else dir_nofollow)
     try:
-        for seg in resolved_root.parts[1:]:
+        for idx, seg in enumerate(segments):
+            step_flags = (
+                dir_nofollow
+                if idx == len(segments) - 1
+                else search_flags | getattr(os, "O_NOFOLLOW", 0)
+            )
             try:
-                next_fd = os.open(seg, dir_nofollow, dir_fd=root_fd)
+                next_fd = os.open(seg, step_flags, dir_fd=root_fd)
             except OSError as exc:
                 if exc.errno in (errno.ELOOP, errno.ENOTDIR):
                     raise NotRegularFileError(
