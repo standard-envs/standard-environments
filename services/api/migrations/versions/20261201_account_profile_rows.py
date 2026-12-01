@@ -8,6 +8,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
+from ge_api.profile_schemas import profile_complete
+
 revision: str = "a7c3f1d9b2e4"
 down_revision: str | Sequence[str] | None = "5d81c3f9a2b7"
 branch_labels: str | Sequence[str] | None = None
@@ -82,14 +84,29 @@ def upgrade() -> None:
     op.execute(_COMPLETE)
     op.execute(_SYNC)
     op.execute(_TRIGGER)
-    op.execute(
-        "INSERT INTO account_profile_rows (user_id, first_name, last_name,"
-        " github_username, linkedin_url, website_url, profile_complete,"
-        " record_gateway_calls) SELECT user_id, first_name, last_name,"
-        " github_username, linkedin_url, website_url,"
-        " account_profile_complete(first_name, last_name, linkedin_url),"
-        " record_gateway_calls FROM users"
-    )
+    connection = op.get_bind()
+    rows = connection.execute(
+        sa.text(
+            "SELECT user_id, first_name, last_name, github_username, linkedin_url,"
+            " website_url, record_gateway_calls FROM users"
+        )
+    ).mappings()
+    for row in rows:
+        connection.execute(
+            sa.text(
+                "INSERT INTO account_profile_rows (user_id, first_name, last_name,"
+                " github_username, linkedin_url, website_url, profile_complete,"
+                " record_gateway_calls) VALUES (:user_id, :first_name, :last_name,"
+                " :github_username, :linkedin_url, :website_url, :profile_complete,"
+                " :record_gateway_calls)"
+            ),
+            {
+                **row,
+                "profile_complete": profile_complete(
+                    row["first_name"], row["last_name"], row["linkedin_url"]
+                ),
+            },
+        )
 
 
 def downgrade() -> None:
