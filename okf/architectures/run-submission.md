@@ -2670,6 +2670,10 @@ nothing, and an asked id resolves to its family only when the caller can see tha
 (`visibility.visible_to`), so a hidden id reads nothing. The batch reads each family's
 runs once however many of its versions were asked for, then pages them per asked id. Every run row carries `task_version`, and the expansion table's Version column shows it
 (`v3`) with no mark for the row's own version. Plain `GET /runs?task_id=` still reads one version.
+`GET /trials?task_id=&all_versions=true` (2026-11-30, STA-114) reads the trials of the same
+family through the same `family_task_ids` join, and `trial_visible_to` still filters each trial.
+Each `TrialRead` row names its `task_version` (a returned fork's is its parent's). The task
+page's Runs section is the caller. Plain `GET /trials?task_id=` still reads one version.
 
 Two of these statements pin their plan with `plan_as` (`ge_api/db/plan_mode.py`,
 2026-11-17), so a connection's sixth run no longer moves them to a slower plan. The

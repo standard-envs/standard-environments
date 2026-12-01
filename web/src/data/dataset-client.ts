@@ -1640,6 +1640,8 @@ export interface TaskRun {
   readonly trialId: string;
   readonly agent: string;
   readonly model: string | null;
+  /** The task version it ran on; null when no API row names a corpus run's task (TrialRead.task_version). */
+  readonly taskVersion?: number | null;
   /** Null is a void trial. It is drawn as a dash, never as a failing 0.00. */
   readonly reward: number | null;
   /** The dimension `reward` was read from; not `reward` when the verifier wrote none (TrialRead.reward_dimension). */
@@ -1691,6 +1693,14 @@ function millisBetween(startedAt: string | null, finishedAt: string | null) {
   return Date.parse(finishedAt) - Date.parse(startedAt);
 }
 
+/** Orders runs newest start first, as the API does; a run that has not started sorts last. */
+function newestFirst(a: TaskRun, b: TaskRun) {
+  if (a.startedAt === b.startedAt) return 0;
+  if (a.startedAt === null) return 1;
+  if (b.startedAt === null) return -1;
+  return Date.parse(b.startedAt) - Date.parse(a.startedAt);
+}
+
 /** Reads one API-only page for manual sharing selection. */
 export function fetchTaskRuns(
   taskId: string,
@@ -1712,16 +1722,38 @@ export async function fetchTaskRuns(
   page?: { offset: number },
 ): Promise<TaskRuns | TaskRunsPage> {
   const offset = page ? z.number().int().nonnegative().parse(page.offset) : 0;
+  // The task page reads every version of the task; the paged sharing read stays on one.
+  const family = page ? "" : "&all_versions=true";
+  const wire = trialPageWireSchema.parse(
+    await datasetJson(
+      `/trials?task_id=${encodeURIComponent(taskId)}${family}&limit=50&offset=${offset}`,
+      signal,
+    ),
+  );
+  if (
+    page &&
+    (wire.offset !== offset ||
+      wire.limit > 50 ||
+      wire.items.length > wire.limit ||
+      wire.items.some((trial) => trial.task_id !== taskId))
+  ) {
+    throw new Error("Invalid task trial page");
+  }
+  // A corpus run joins by the task ids and digests of the family rows this one read returned.
+  const taskIds = new Set([taskId, ...wire.items.map((trial) => trial.task_id)]);
+  const digests = new Set([taskDigest, ...wire.items.map((trial) => trial.task_digest)]);
+  const versions = new Map(wire.items.map((trial) => [trial.task_id, trial.task_version]));
   const corpus: TaskRun[] = (page ? [] : listCorpusTrials())
     .filter(
       (entry) =>
-        (entry.taskId !== null && entry.taskId === taskId) ||
-        (taskDigest !== null && entry.taskDigest === taskDigest),
+        (entry.taskId !== null && taskIds.has(entry.taskId)) ||
+        (entry.taskDigest !== null && digests.has(entry.taskDigest)),
     )
     .map((entry) => ({
       trialId: entry.id,
       agent: entry.agent,
       model: entry.model,
+      taskVersion: entry.taskId === null ? null : (versions.get(entry.taskId) ?? null),
       reward: entry.reward,
       stepCount: entry.stepCount,
       toolCallCount: entry.toolCallCount,
@@ -1737,21 +1769,6 @@ export async function fetchTaskRuns(
       href: `/bench/${entry.id}`,
     }));
 
-  const wire = trialPageWireSchema.parse(
-    await datasetJson(
-      `/trials?task_id=${encodeURIComponent(taskId)}&limit=50&offset=${offset}`,
-      signal,
-    ),
-  );
-  if (
-    page &&
-    (wire.offset !== offset ||
-      wire.limit > 50 ||
-      wire.items.length > wire.limit ||
-      wire.items.some((trial) => trial.task_id !== taskId))
-  ) {
-    throw new Error("Invalid task trial page");
-  }
   const seen = new Set(corpus.map((run) => run.trialId));
   const api: TaskRun[] = wire.items
     .filter((trial) => !seen.has(trial.trial_id))
@@ -1759,6 +1776,7 @@ export async function fetchTaskRuns(
       trialId: trial.trial_id,
       agent: trial.agent_name,
       model: trial.model_name,
+      taskVersion: trial.task_version,
       reward: trial.reward,
       rewardDimension: trial.reward_dimension,
       solved: trial.solved,
@@ -1781,7 +1799,7 @@ export async function fetchTaskRuns(
       href: `/trials/${trial.trial_id}`,
     }));
 
-  const items = [...corpus, ...api].sort((a, b) => a.agent.localeCompare(b.agent));
+  const items = [...corpus, ...api].sort(newestFirst);
   return page
     ? { items, total: wire.total, limit: wire.limit, offset: wire.offset }
     : { items };

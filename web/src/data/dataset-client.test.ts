@@ -52,10 +52,26 @@ vi.mock("./real", () => ({
       costUsd: 1.28,
       exceptionType: null,
     },
+    {
+      id: "6d1f3ba2-8c4e-4e2f-8a3b-4d5c6e7f8091",
+      taskId: "3568d7a9-5c2e-4f1b-9a6d-2b7e8c1d4f03",
+      taskDigest: null,
+      agent: "claude-code",
+      model: "claude-sonnet-5",
+      reward: 1,
+      stepCount: 9,
+      toolCallCount: 12,
+      startedAt: "2026-08-01T12:00:00Z",
+      finishedAt: "2026-08-01T12:01:00Z",
+      costUsd: 0.5,
+      exceptionType: null,
+    },
   ],
 }));
 
 const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+/** An earlier version of `TASK_ID`'s task, which the stubbed corpus holds a trial for. */
+const EARLIER_VERSION_TASK_ID = "3568d7a9-5c2e-4f1b-9a6d-2b7e8c1d4f03";
 /** A task the stubbed corpus holds no trial for. */
 const UNCOVERED_TASK_ID = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
 const DIGEST = `sha256:${"a".repeat(64)}`;
@@ -1512,6 +1528,52 @@ describe("fetchTaskRuns", () => {
       canAnalyze: true,
       href: "/trials/9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
     });
+  });
+
+  /** A task's runs read as one history across versions, as the API's family scope lists them. */
+  it("reads every version of the task, newest first, naming each run's version", async () => {
+    const row = (trialId: string, taskId: string, version: number, startedAt: string | null) => ({
+      trial_id: trialId,
+      task_id: taskId,
+      task_version: version,
+      agent_name: "codex",
+      model_name: "gpt-6.1-sol",
+      exception_type: null,
+      started_at: startedAt,
+      finished_at: startedAt,
+      cost_usd: 0.4,
+      reward: 1,
+      reward_dimension: "reward",
+    });
+    const fetch = vi.fn().mockResolvedValue(
+      trialsPage([
+        row("9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f", TASK_ID, 2, "2026-11-20T12:00:00Z"),
+        row("7875f342-8b96-4d95-9e99-d9273939aa23", EARLIER_VERSION_TASK_ID, 1, "2026-10-01T12:00:00Z"),
+        row("2c1d7e0a-4b6f-4a3d-8e5c-1f9a0b7d6c42", EARLIER_VERSION_TASK_ID, 1, null),
+      ]),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    const runs = await fetchTaskRuns(TASK_ID, DIGEST);
+
+    expect(fetch.mock.calls[0][0]).toContain(`/trials?task_id=${TASK_ID}&all_versions=true&limit=50&offset=0`);
+    // The corpus trial of the earlier version joins because the same read returned a run on it.
+    expect(runs.items.map((run) => [run.trialId, run.taskVersion])).toEqual([
+      ["9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f", 2],
+      ["7875f342-8b96-4d95-9e99-d9273939aa23", 1],
+      [CORPUS_TRIAL_ID, 2],
+      ["6d1f3ba2-8c4e-4e2f-8a3b-4d5c6e7f8091", 1],
+      ["2c1d7e0a-4b6f-4a3d-8e5c-1f9a0b7d6c42", 1],
+    ]);
+  });
+
+  /** The earlier version's corpus trial is not this version's run when the read names no run on it. */
+  it("leaves a corpus trial of another version out when no row of the family names it", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(trialsPage([])));
+
+    const runs = await fetchTaskRuns(TASK_ID, null);
+
+    expect(runs.items.map((run) => run.trialId)).toEqual([CORPUS_TRIAL_ID]);
   });
 
   /** The dataset client keeps a listed trial's leaderboard reason. */

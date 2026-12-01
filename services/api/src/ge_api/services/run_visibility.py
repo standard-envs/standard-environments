@@ -482,6 +482,24 @@ def returned_fork_ids(
     )
 
 
+def family_task_ids(
+    principal: Principal | None,
+    task_id: UUID,
+    column: sa.SQLColumnExpression[UUID | None],
+) -> sa.ColumnElement[bool]:
+    """Whether *column* is a version of *task_id*'s task or a fork returned to it; a
+    task the reader cannot see names no family, so it matches nothing."""
+    named = (
+        sa.select(Task.org, Task.name)
+        .where(Task.task_id == task_id, visible_to(principal))
+        .subquery()
+    )
+    return sa.or_(
+        column.in_(task_versions(named.c.org, named.c.name)),
+        column.in_(returned_fork_ids(named.c.org, named.c.name)),
+    )
+
+
 def pinned_version_of(ran: Any, pinned: Any) -> sa.ColumnElement[bool]:
     """Whether the `Task` row *pinned* is *ran*'s task at the same version or a newer
     one: a dataset pinning *pinned* counts runs of *ran*."""

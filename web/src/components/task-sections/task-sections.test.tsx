@@ -420,6 +420,19 @@ describe("TaskRunsSection", () => {
     expect(datasetApi.fetchTaskRuns).toHaveBeenCalledWith(TASK_ID, DIGEST, expect.anything());
   });
 
+  it("labels each run with the task version it ran on and counts every version in the header", async () => {
+    const [first, second] = runs().items;
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({
+      items: [{ ...first, taskVersion: 2 }, { ...second, taskVersion: 1 }, { ...second, trialId: "no-version-trial", taskVersion: null }],
+    });
+    show(<TaskRunsSection task={task()} devUserId={USER} />);
+
+    expect(await screen.findByText("v2")).toBeInTheDocument();
+    expect(screen.getByText("v1")).toBeInTheDocument();
+    expect(screen.queryByText("v0")).toBeNull();
+    expect(screen.getByText(/^3 runs/)).toBeInTheDocument();
+  });
+
   it("states who can see runs and routes to the runs surface when there are none", async () => {
     vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(NO_RUNS);
     show(<TaskRunsSection task={task()} devUserId={USER} />);
