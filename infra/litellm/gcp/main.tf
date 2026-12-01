@@ -242,7 +242,8 @@ resource "google_cloud_run_v2_service" "gateway" {
       max_instance_count = var.max_instances
     }
 
-    # Cloud Run returns these in this order; another order reads as a change on every plan.
+    # Cloud Run returns these in this order (config, callbacks, cloudsql since 2026-12-01);
+    # another order reads as a change on every plan.
     volumes {
       name = "config"
       secret {
@@ -255,12 +256,6 @@ resource "google_cloud_run_v2_service" "gateway" {
           version = google_secret_manager_secret_version.header_filter.version
           path    = "strip_provider_headers.py"
         }
-      }
-    }
-    volumes {
-      name = "cloudsql"
-      cloud_sql_instance {
-        instances = [google_sql_database_instance.litellm.connection_name]
       }
     }
     volumes {
@@ -281,6 +276,12 @@ resource "google_cloud_run_v2_service" "gateway" {
         }
       }
     }
+    volumes {
+      name = "cloudsql"
+      cloud_sql_instance {
+        instances = [google_sql_database_instance.litellm.connection_name]
+      }
+    }
 
     containers {
       image = var.litellm_image
@@ -298,13 +299,14 @@ resource "google_cloud_run_v2_service" "gateway" {
         name       = "config"
         mount_path = "/config"
       }
-      volume_mounts {
-        name       = "cloudsql"
-        mount_path = "/cloudsql"
-      }
+      # In the order Cloud Run returns them, as the volumes above (2026-12-01).
       volume_mounts {
         name       = "callbacks"
         mount_path = "/callbacks"
+      }
+      volume_mounts {
+        name       = "cloudsql"
+        mount_path = "/cloudsql"
       }
       dynamic "env" {
         for_each = {
