@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
+import os
 import re
+import shlex
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -103,6 +108,118 @@ def _startup_heredoc(path: str) -> str:
     return match.group(2)
 
 
+def _run_docker_key_fragment(
+    tmp_path: Path, keyring: Path, *, served: bytes, expected: bytes
+) -> subprocess.CompletedProcess[str]:
+    """Run startup.sh's install_docker_key with a curl stub serving *served*."""
+    text = (ROOT / "infra" / "main-vm" / "startup.sh").read_text()
+    match = re.search(
+        r"^install_docker_key\(\) \{\n.*?^\}\n", text, re.MULTILINE | re.DOTALL
+    )
+    assert match, "startup.sh no longer defines install_docker_key"
+    payload = tmp_path / "served-key"
+    payload.write_bytes(served)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    curl = bin_dir / "curl"
+    curl.write_text(
+        "#!/bin/sh\n"
+        "while [ $# -gt 0 ]; do\n"
+        '  if [ "$1" = "-o" ]; then\n'
+        "    shift\n"
+        f'    cp {shlex.quote(str(payload))} "$1"\n'
+        "    exit 0\n"
+        "  fi\n"
+        "  shift\n"
+        "done\n"
+        "exit 1\n"
+    )
+    curl.chmod(0o755)
+    if sys.platform == "darwin":
+        # macOS's sha256sum has no --check; shasum is the GNU-compatible checker.
+        shim = bin_dir / "sha256sum"
+        shim.write_text('#!/bin/sh\nexec shasum -a 256 "$@"\n')
+        shim.chmod(0o755)
+    script = (
+        "set -euo pipefail\n"
+        f"DOCKER_KEYRING_DIR={shlex.quote(str(keyring))}\n"
+        f"DOCKER_GPG_SHA256={hashlib.sha256(expected).hexdigest()}\n"
+        f"{match.group(0)}"
+        "install_docker_key\n"
+    )
+    return subprocess.run(
+        ["bash", "-c", script],
+        env=dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}"),
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_startup_refuses_a_docker_key_with_the_wrong_bytes(tmp_path: Path) -> None:
+    """The key must verify before apt trusts it: wrong bytes never install."""
+    keyring = tmp_path / "keyrings"
+    keyring.mkdir()
+    result = _run_docker_key_fragment(
+        tmp_path, keyring, served=b"tampered", expected=b"release key"
+    )
+    assert result.returncode != 0
+    assert not (keyring / "docker.asc").exists()
+    assert not (keyring / "docker.asc.download").exists()
+
+
+def test_startup_installs_a_docker_key_whose_bytes_match(tmp_path: Path) -> None:
+    """A matching checksum installs the downloaded key and removes the temp copy."""
+    keyring = tmp_path / "keyrings"
+    keyring.mkdir()
+    result = _run_docker_key_fragment(
+        tmp_path, keyring, served=b"release key", expected=b"release key"
+    )
+    assert result.returncode == 0, result.stderr
+    assert (keyring / "docker.asc").read_bytes() == b"release key"
+    assert not (keyring / "docker.asc.download").exists()
+
+
+DOCKER_RELEASE_KEY = Path(__file__).resolve().parent / "data" / "docker-release-key.asc"
+
+
+def test_startup_pin_matches_the_docker_release_key() -> None:
+    """The constant is the SHA-256 of the committed Docker release key."""
+    digest = hashlib.sha256(DOCKER_RELEASE_KEY.read_bytes()).hexdigest()
+    text = (ROOT / "infra" / "main-vm" / "startup.sh").read_text()
+    assert digest == "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570"
+    assert f"readonly DOCKER_GPG_SHA256={digest}" in text
+    assert "2026-11-30" in text
+
+
+@pytest.mark.skipif(shutil.which("gpg") is None, reason="requires gpg")
+def test_the_docker_release_key_has_the_pinned_fingerprint() -> None:
+    """The committed key's primary fingerprint matches the comment."""
+    result = subprocess.run(
+        ["gpg", "--show-keys", "--with-colons", str(DOCKER_RELEASE_KEY)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "fpr:::::::::9DC858229FC7DD38854AE2D88D81803C0EBFCD88:" in result.stdout
+
+
+@pytest.mark.skipif(
+    sys.platform != "linux" or os.geteuid() != 0 or shutil.which("nft") is None,
+    reason="requires Linux root and nft",
+)
+def test_the_web_egress_ruleset_is_valid_nft_syntax() -> None:
+    """The ruleset parses before the boot script replaces the running table."""
+    result = subprocess.run(
+        ["nft", "--check", "-f", "-"],
+        input=_startup_heredoc("/etc/ge/web-egress.nft"),
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+
 def test_the_public_web_container_cannot_fetch_the_vm_token() -> None:
     """PR 525 review: web shares the host network, so without this any code running
     in it could take the runtime account's token from metadata and read the vault."""
@@ -112,10 +229,14 @@ def test_the_public_web_container_cannot_fetch_the_vm_token() -> None:
     assert web["security_opt"] == ["no-new-privileges:true"]
 
     ruleset = _startup_heredoc("/etc/ge/web-egress.nft")
-    assert (
-        f"meta skuid {uid} ip daddr 169.254.169.254 "
-        "tcp dport != 53 reject with tcp reset" in ruleset
-    )
+    for family, address in (
+        ("ip", "169.254.169.254"),
+        ("ip6", "fd20:ce::254"),
+    ):
+        assert (
+            f"meta skuid {uid} {family} daddr {address} "
+            "tcp dport != 53 reject with tcp reset" in ruleset
+        )
     unit = _startup_heredoc("/etc/systemd/system/ge-web-egress.service")
     assert "Before=docker.service" in unit
     assert "ExecStart=/usr/sbin/nft -f /etc/ge/web-egress.nft" in unit
