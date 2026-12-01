@@ -213,7 +213,22 @@ function analyzeLayout(
     tasks: [],
   };
   const groupOwn = new Map<string, NavFile[]>();
-  const unitBuckets = new Map<string, { group: string; unitKey: string; summaryPath: string | null; attempts: TaskAttemptFile[] }>();
+  type UnitBucket = { group: string; unitKey: string; summaryPath: string | null; attempts: TaskAttemptFile[] };
+  const unitBuckets = new Map<string, UnitBucket>();
+  const bucketsByGroup = new Map<string, UnitBucket[]>();
+
+  /** Return the bucket for a group and unit key, indexing it under its group in O(1). */
+  const bucketFor = (group: string, unitKey: string): UnitBucket => {
+    const id = `${group}/${unitKey}`;
+    const existing = unitBuckets.get(id);
+    if (existing) return existing;
+    const created: UnitBucket = { group, unitKey, summaryPath: null, attempts: [] };
+    unitBuckets.set(id, created);
+    const list = bucketsByGroup.get(group);
+    if (list) list.push(created);
+    else bucketsByGroup.set(group, [created]);
+    return created;
+  };
 
   for (const path of paths) {
     const match = /^sections\/([^/]+)\/(.+\.md)$/.exec(path);
@@ -221,25 +236,25 @@ function analyzeLayout(
     const [, group, rest] = match;
     if (!rest.startsWith("tasks/")) {
       const label = rest === "summary.md" ? "Summary" : rest === "analysis.md" ? "Analysis" : rest.replace(/\.md$/, "");
-      groupOwn.set(group, [...(groupOwn.get(group) ?? []), { path, label }]);
+      const own = groupOwn.get(group);
+      if (own) own.push({ path, label });
+      else groupOwn.set(group, [{ path, label }]);
       continue;
     }
     const multi = /^tasks\/(.+)\/(summary|attempt-(\d+))\.md$/.exec(rest);
     if (multi) {
       const [, unitKey, kind, num] = multi;
-      const id = `${group}/${unitKey}`;
-      const bucket = unitBuckets.get(id) ?? { group, unitKey, summaryPath: null, attempts: [] };
+      const bucket = bucketFor(group, unitKey);
       if (kind === "summary") bucket.summaryPath = path;
       else bucket.attempts.push({ number: Number(num), path });
-      unitBuckets.set(id, bucket);
     } else {
       const unitKey = rest.replace(/^tasks\//, "").replace(/\.md$/, "");
-      const id = `${group}/${unitKey}`;
-      unitBuckets.set(id, { group, unitKey, summaryPath: path, attempts: [] });
+      const bucket = bucketFor(group, unitKey);
+      bucket.summaryPath = path;
     }
   }
 
-  const sectionNames = new Set([...groupOwn.keys(), ...[...unitBuckets.values()].map((b) => b.group)]);
+  const sectionNames = new Set([...groupOwn.keys(), ...bucketsByGroup.keys()]);
   const allUnits: TaskUnit[] = [];
   const sectionGroups: NavGroup[] = [...sectionNames]
     .sort((left, right) => left.localeCompare(right))
@@ -247,8 +262,7 @@ function analyzeLayout(
       const ownFiles = (groupOwn.get(group) ?? []).sort((left, right) =>
         left.label === "Summary" ? -1 : right.label === "Summary" ? 1 : 0,
       );
-      const tasks: TaskUnit[] = [...unitBuckets.values()]
-        .filter((bucket) => bucket.group === group)
+      const tasks: TaskUnit[] = (bucketsByGroup.get(group) ?? [])
         .map((bucket) => {
           const attempts = [...bucket.attempts].sort((a, b) => a.number - b.number);
           const canonical = bucket.summaryPath ?? attempts[0].path;
@@ -337,6 +351,7 @@ function ResultsTable({ text, comparison }: { text: string; comparison: boolean 
 
 /** Tight summary table for one task unit built from its matched results.csv rows. */
 function CompactTaskSummaryTable({ rows }: { rows: readonly Record<string, string>[] }) {
+  const [limit, setLimit] = useState(RESULT_PAGE);
   const ordered = useMemo(
     () =>
       rows
@@ -345,49 +360,64 @@ function CompactTaskSummaryTable({ rows }: { rows: readonly Record<string, strin
     [rows],
   );
   if (ordered.length === 0) return null;
+  const mounted = ordered.slice(0, limit);
   const multi = ordered.length > 1;
   const hasPassRule = ordered.some(({ row }) => Boolean(row.pass_rule?.trim()));
   const hasErrors = ordered.some(({ row }) => Boolean(row.error_type?.trim() || row.failure_mode?.trim()));
   return (
-    <div className="mb-6 overflow-x-auto rounded-lg border border-border">
-      <table aria-label="Run summary" className="w-full text-left text-sm">
-        <thead className="text-faint">
-          <tr>
-            {multi ? <th className="px-3 py-1.5 font-normal">Attempt</th> : null}
-            <th className="px-3 py-1.5 font-normal">Task</th>
-            <th className="px-3 py-1.5 font-normal">Configuration</th>
-            <th className="px-3 py-1.5 font-normal">Outcome</th>
-            <th className="px-3 py-1.5 font-normal">Reward</th>
-            <th className="px-3 py-1.5 font-normal">Passed</th>
-            {hasPassRule ? <th className="px-3 py-1.5 font-normal">Pass rule</th> : null}
-            <th className="px-3 py-1.5 font-normal">Analyst score</th>
-            <th className="px-3 py-1.5 font-normal">Grader</th>
-            <th className="px-3 py-1.5 font-normal">Worst failure</th>
-            {hasErrors ? <th className="px-3 py-1.5 font-normal">Error</th> : null}
-          </tr>
-        </thead>
-        <tbody>
-          {ordered.map(({ row, attemptNumber, index }) => {
-            const tier = row.worst_tier?.trim();
-            const errorText = [row.error_type?.trim(), row.failure_mode?.trim()].filter(Boolean).join(" · ");
-            return (
-              <tr key={`${row.trial_id || ""}-${attemptNumber}-${index}`} className="border-t border-border-soft">
-                {multi ? <td className="px-3 py-1.5 tabular-nums">{attemptNumber}</td> : null}
-                <td className="px-3 py-1.5 font-medium">{row.task_name || "—"}</td>
-                <td className="px-3 py-1.5">{row.configuration || "—"}</td>
-                <td className="px-3 py-1.5">{row.outcome || "—"}</td>
-                <td className="px-3 py-1.5 tabular-nums">{cell("reward", row.reward)}</td>
-                <td className="px-3 py-1.5">{renderPassed(row.passed)}</td>
-                {hasPassRule ? <td className="px-3 py-1.5">{row.pass_rule?.trim() || "—"}</td> : null}
-                <td className="px-3 py-1.5 tabular-nums">{cell("own_score", row.own_score)}</td>
-                <td className="px-3 py-1.5">{formatGraderCell(row)}</td>
-                <td className="px-3 py-1.5">{tier ? `Tier ${tier}` : "—"}</td>
-                {hasErrors ? <td className="px-3 py-1.5">{errorText || "—"}</td> : null}
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+    <div className="mb-6">
+      <div className="overflow-x-auto rounded-lg border border-border">
+        <table aria-label="Run summary" className="w-full text-left text-sm">
+          <thead className="text-faint">
+            <tr>
+              {multi ? <th className="px-3 py-1.5 font-normal">Attempt</th> : null}
+              <th className="px-3 py-1.5 font-normal">Task</th>
+              <th className="px-3 py-1.5 font-normal">Configuration</th>
+              <th className="px-3 py-1.5 font-normal">Outcome</th>
+              <th className="px-3 py-1.5 font-normal">Reward</th>
+              <th className="px-3 py-1.5 font-normal">Passed</th>
+              {hasPassRule ? <th className="px-3 py-1.5 font-normal">Pass rule</th> : null}
+              <th className="px-3 py-1.5 font-normal">Analyst score</th>
+              <th className="px-3 py-1.5 font-normal">Grader</th>
+              <th className="px-3 py-1.5 font-normal">Worst failure</th>
+              {hasErrors ? <th className="px-3 py-1.5 font-normal">Error</th> : null}
+            </tr>
+          </thead>
+          <tbody>
+            {mounted.map(({ row, attemptNumber, index }) => {
+              const tier = row.worst_tier?.trim();
+              const errorText = [row.error_type?.trim(), row.failure_mode?.trim()].filter(Boolean).join(" · ");
+              return (
+                <tr key={`${row.trial_id || ""}-${attemptNumber}-${index}`} className="border-t border-border-soft">
+                  {multi ? <td className="px-3 py-1.5 tabular-nums">{attemptNumber}</td> : null}
+                  <td className="px-3 py-1.5 font-medium">{row.task_name || "—"}</td>
+                  <td className="px-3 py-1.5">{row.configuration || "—"}</td>
+                  <td className="px-3 py-1.5">{row.outcome || "—"}</td>
+                  <td className="px-3 py-1.5 tabular-nums">{cell("reward", row.reward)}</td>
+                  <td className="px-3 py-1.5">{renderPassed(row.passed)}</td>
+                  {hasPassRule ? <td className="px-3 py-1.5">{row.pass_rule?.trim() || "—"}</td> : null}
+                  <td className="px-3 py-1.5 tabular-nums">{cell("own_score", row.own_score)}</td>
+                  <td className="px-3 py-1.5">{formatGraderCell(row)}</td>
+                  <td className="px-3 py-1.5">{tier ? `Tier ${tier}` : "—"}</td>
+                  {hasErrors ? <td className="px-3 py-1.5">{errorText || "—"}</td> : null}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {ordered.length > mounted.length ? (
+        <div className="mt-2">
+          <Button
+            type="button"
+            variant="default"
+            size="sm"
+            onClick={() => setLimit((n) => n + RESULT_PAGE)}
+          >
+            {`Show ${Math.min(RESULT_PAGE, ordered.length - mounted.length)} more of ${ordered.length}`}
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -523,32 +553,30 @@ function CombinedTaskReport({
 
   const openedContent = opened?.path ? byPath.get(opened.path)?.content : undefined;
   useEffect(() => {
-    if (!opened?.path || lastScrolledRef.current === opened) return;
+    if (!opened?.path || !openedContent || lastScrolledRef.current === opened) return;
     const sectionIndex = sectionPaths.indexOf(opened.path);
     if (sectionIndex === -1) return;
     if (opened.fragment) {
-      if (!openedContent) return;
       const targetId = `${headingPrefix}s${sectionIndex}-${opened.fragment}`;
       const heading = Array.from(containerRef.current?.querySelectorAll("[id]") ?? []).find(
         (node) => node.id === targetId,
       );
       if (heading) {
         lastScrolledRef.current = opened;
-        heading.scrollIntoView({ block: "start" });
+        heading.scrollIntoView?.({ block: "start" });
         return;
       }
     }
-    if (opened.path === unit.summaryPath) return;
     const anchor = Array.from(containerRef.current?.querySelectorAll("[data-attempt-path]") ?? []).find(
       (node) => node.getAttribute("data-attempt-path") === opened.path,
     );
     if (anchor) {
       lastScrolledRef.current = opened;
-      anchor.scrollIntoView({ block: "start" });
+      anchor.scrollIntoView?.({ block: "start" });
     }
-  }, [opened, openedContent, sectionPaths, headingPrefix, unit.summaryPath]);
+  }, [opened, openedContent, sectionPaths, headingPrefix]);
 
-  const remainingAttempts = Math.max(0, unit.attempts.length - Math.min(attemptLimit, unit.attempts.length));
+  const remainingAttempts = unit.attempts.length - visibleAttempts.length;
   return (
     <div ref={containerRef} className="paper paper-report report rounded-xl border px-6 py-6">
       {hasResultsCsv && csvEntry?.isError ? (
@@ -588,7 +616,7 @@ function CombinedTaskReport({
             size="sm"
             onClick={() => setAttemptLimit((limit) => limit + ATTEMPT_PAGE)}
           >
-            {`Show ${Math.min(ATTEMPT_PAGE, remainingAttempts)} more attempts (${remainingAttempts} remaining)`}
+            {`Show ${Math.min(ATTEMPT_PAGE, remainingAttempts)} more ${Math.min(ATTEMPT_PAGE, remainingAttempts) === 1 ? "attempt" : "attempts"} (${remainingAttempts} remaining)`}
           </Button>
         </div>
       ) : null}

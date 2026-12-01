@@ -1040,10 +1040,10 @@ describe("AnalysisView", () => {
 
     expect(await screen.findByRole("heading", { name: "Body for attempt-7.md" })).toBeInTheDocument();
     expect(fetched).not.toContain(`${base}/attempt-6.md`);
-    expect(scrollSpy).toHaveBeenCalledTimes(1);
+    expect(scrollSpy).toHaveBeenCalledTimes(2);
 
-    await user.click(screen.getByRole("button", { name: "Show 2 more attempts (2 remaining)" }));
+    await user.click(screen.getByRole("button", { name: "Show 1 more attempt (1 remaining)" }));
     expect(await screen.findByRole("heading", { name: "Body for attempt-6.md" })).toBeInTheDocument();
-    expect(scrollSpy).toHaveBeenCalledTimes(1);
+    expect(scrollSpy).toHaveBeenCalledTimes(2);
   });
 });

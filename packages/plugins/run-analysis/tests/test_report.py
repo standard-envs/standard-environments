@@ -370,7 +370,15 @@ def test_single_task_summary_uses_one_compact_table_without_zero_only_rows(api, 
     job_id = next(key.split("/")[2] for key in WORLD if key.startswith("/jobs/36b2c522"))
     assert ra_fetch.main(["--job", job_id, "--out", str(out), "--json"]) == 0
     index = ra_common.load_index(out)
-    write_analysis(out, index, TASK_PASSED_ONCE, block_for(index, TASK_PASSED_ONCE))
+    block = block_for(index, TASK_PASSED_ONCE)
+    cited = evidence(out)
+    block["executions"][0] |= {
+        "own_score": 0.88,
+        "failures": [{"tier": 2, "item": "totals", "output_said": "12", "source_says": "14", "evidence": cited}],
+        "grader": {"rating": "fair", "missed": []},
+        "issues": [{"kind": "environment_defect", "owner": "environment", "finding": "No git.", "evidence": cited}],
+    }
+    write_analysis(out, index, TASK_PASSED_ONCE, block)
 
     code, _ = report("finish", out, capsys)
 
@@ -383,6 +391,10 @@ def test_single_task_summary_uses_one_compact_table_without_zero_only_rows(api, 
     assert "| Issues by owner, one per task and kind | Count |" not in summary
     assert "| Attempts | 1 ran · 1 scored · 1 passed |" in summary
     assert "| Mean reward | 1.0 |" in summary
+    assert "| Analyzed | 1 of 1 |" in summary
+    assert "| Worst failure | Tier 2, Professional conduct |" in summary
+    assert "| Grader | Fair (gap 0.12) |" in summary
+    assert "| Issues by owner | environment: 1 |" in summary
 
 
 def test_single_task_compact_summary_records_errors_and_unanalyzed_state(api, out, capsys):
@@ -414,6 +426,9 @@ def test_single_task_compact_summary_records_errors_and_unanalyzed_state(api, ou
     analyzed_summary = (out / "SUMMARY.md").read_text()
     assert error_type and f"| Error types | {error_type}: 1 |" in analyzed_summary
     assert "| Analyzed | 1 of 1 |" in analyzed_summary
+    assert "| Worst failure | none |" in analyzed_summary
+    assert "| Grader | unrated |" in analyzed_summary
+    assert "| Issues by owner | none |" in analyzed_summary
 
 
 def test_csv_is_byte_identical_across_runs_and_complete_only_with_all_three_levels(analyzed, out, capsys):
