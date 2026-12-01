@@ -2992,48 +2992,71 @@ async def test_running_poll_refreshes_live_preview_with_job_scrubber(
     ]
 
 
-async def test_running_poll_skips_preview_when_bound_secret_is_missing(
-    session, users, runner, worker_settings, tmp_path
+async def test_running_poll_serves_shape_scrubbed_preview_after_revocation(
+    monkeypatch,
 ) -> None:
-    from ge_api.services.credentials import register_credential, revoke_credential
-    from ge_core.adapters.local_secrets import LocalFileSecretStore
+    """A revoked, deleted key does not hide the running preview or escape it."""
+    from unittest.mock import AsyncMock, Mock
 
-    opaque = "opaque-live-value-V7p4rN2xQ9mK6wT3"
-    store_ = LocalFileSecretStore(tmp_path / "secrets")
-    credential = await register_credential(
-        session,
-        store_,
-        user_id="dev-contributor",
-        provider=CredentialProvider.ANTHROPIC,
-        kind=CredentialKind.API_KEY,
-        label="preview",
-        secret=opaque,
-        salt="test-salt",
+    from ge_api.services.job_log_redaction import JobLogRedactionMissing
+    from ge_core.ports.secrets import SecretNotFound
+    from ge_worker import service as worker_service
+
+    # Review #3108: STA-115 keeps previews available after deletion; an opaque
+    # value without a recognized shape cannot be matched once its vault copy is gone.
+    token = "sk-test-live-poll-secret-123456789"
+    credential_id, job_id = uuid4(), uuid4()
+    session = AsyncMock()
+    session.get.return_value = SimpleNamespace(
+        user_id="dev-contributor", secret_ref="deleted-ref"
     )
-    watcher = RecordingTrialWatcher(sample=opaque)
-    service = make_service(
-        session,
-        runner,
-        worker_settings,
-        secrets=store_,
-        trial_watcher=watcher,
+    context = AsyncMock()
+    context.__aenter__.return_value = session
+    secrets = SimpleNamespace(get=AsyncMock(side_effect=SecretNotFound("deleted-ref")))
+    monkeypatch.setattr(worker_service, "live_secrets", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        worker_service,
+        "load_job_log_redaction_materials",
+        AsyncMock(side_effect=JobLogRedactionMissing("capture deleted")),
     )
-    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await launch_next(service, session)
-    assert job is not None
-    await _bind(session, job, credential)
-    await revoke_credential(
-        session,
-        credential_id=credential.credential_id,
-        user_id="dev-contributor",
+    watcher = RecordingTrialWatcher(sample=token)
+    service = JobService.__new__(JobService)
+    service._sessionmaker = Mock(return_value=context)
+    service._services = SimpleNamespace(secrets=secrets)
+    service._settings = SimpleNamespace(max_running_jobs=1)
+    service._trial_watcher = watcher
+    service._preview_tasks, service._preview_outputs, service._preview_waits = (
+        {},
+        {},
+        {},
     )
-    await store_.delete(credential.secret_ref)  # the route's delete after the commit
+    service._retire_when_not_live = AsyncMock()
+    service._runner_status = AsyncMock(
+        return_value=RunHandle(job_id=job_id, status=RunStatus.RUNNING)
+    )
+    job = SimpleNamespace(
+        job_id=job_id,
+        output_dir="/work/output",
+        submitted_by="dev-contributor",
+        credential_for=Mock(return_value=credential_id),
+        gateway_route=None,
+        environment="local",
+        cancel_requested_at=None,
+        terminal_status=None,
+        external_ref=None,
+        last_error=None,
+    )
 
     outcome = await service.poll(session, job)
-    await _drain_live_previews(service)
+    await asyncio.gather(
+        *service._preview_tasks.values(), *service._preview_waits.values()
+    )
 
     assert outcome.status is RunStatus.RUNNING
-    assert watcher.calls == []
+    assert watcher.calls == [
+        (Path(job.output_dir), job_id, "[redacted:openai-api-key]")
+    ]
+    secrets.get.assert_awaited_once_with("deleted-ref")
 
 
 async def test_worker_retires_its_preview_when_another_worker_finishes_job(
