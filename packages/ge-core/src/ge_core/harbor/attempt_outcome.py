@@ -135,11 +135,6 @@ def bounded_message(text: str) -> str:
     return text[:head] + _ELISION + text[-(MAX_MESSAGE_CHARS - head - len(_ELISION)) :]
 
 
-def exception_message_whitespace_pattern() -> str:
-    """PostgreSQL regex for one run of the whitespace `exception_message` collapses."""
-    return "[" + "".join(sorted(EXCEPTION_MESSAGE_WHITESPACE, key=ord)) + "]+"
-
-
 def exception_message(info: object) -> str:
     """The message in Harbor's exception record *info*, whitespace collapsed; empty when
     Harbor recorded none."""

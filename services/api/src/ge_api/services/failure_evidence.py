@@ -11,10 +11,15 @@ import sqlalchemy as sa
 from ge_api.db.tables import Trial
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
+    EXCEPTION_MESSAGE_WHITESPACE,
     MAX_MESSAGE_CHARS,
     exception_detail,
-    exception_message_whitespace_pattern,
 )
+
+
+def _whitespace_pattern() -> str:
+    """PostgreSQL regex for one run of the whitespace `exception_message` collapses."""
+    return "[" + "".join(sorted(EXCEPTION_MESSAGE_WHITESPACE, key=ord)) + "]+"
 
 
 # Review note: this bound moved with the helper from runs.py; it was not added here.
@@ -28,7 +33,7 @@ def _bounded_exception_message_sql(
     """Collapse whitespace, trim, and keep head/tail `MAX_MESSAGE_CHARS` slices in
     SQL so `exception_detail` matches without pulling raw oversized payloads."""
     normalized = sa.func.btrim(
-        sa.func.regexp_replace(expr, exception_message_whitespace_pattern(), " ", "g")
+        sa.func.regexp_replace(expr, _whitespace_pattern(), " ", "g")
     )
     return sa.case(
         (
