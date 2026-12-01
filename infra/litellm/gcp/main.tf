@@ -309,6 +309,12 @@ resource "google_cloud_run_v2_service" "gateway" {
         name  = "LITELLM_LOG"
         value = "INFO"
       }
+      # LiteLLM 1.109.0's v2 migration resolver drops `?host=` from the database URL and
+      # dials localhost:5432; the v1 resolver's Prisma keeps the socket (2026-11-30).
+      env {
+        name  = "USE_V2_MIGRATION_RESOLVER"
+        value = "false"
+      }
       env {
         name  = "PYTHONPATH"
         value = "/callbacks"

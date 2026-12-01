@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -280,3 +281,17 @@ def test_with_no_gateway_apply_on_record_the_answer_is_empty(
 
     assert done.returncode == 0, done.stderr
     assert done.stdout == ""
+
+
+GATEWAY_TF = ROOT / "infra" / "litellm" / "gcp" / "main.tf"
+
+
+def test_the_socket_database_url_starts_on_the_v1_migration_resolver() -> None:
+    """LiteLLM's v2 migration resolver drops `?host=` from the database URL and dials
+    localhost:5432, so the gateway's socket URL needs the v1 resolver (2026-11-30)."""
+    terraform = GATEWAY_TF.read_text()
+
+    assert "@localhost/litellm?host=/cloudsql/" in terraform
+    assert re.search(
+        r'name\s*=\s*"USE_V2_MIGRATION_RESOLVER"\s*\n\s*value\s*=\s*"false"', terraform
+    )
