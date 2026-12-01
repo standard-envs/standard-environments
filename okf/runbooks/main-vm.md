@@ -278,7 +278,7 @@ re-mints every client.
   custom domain. It serves the landing page (the 6-card feature showcase, bespoke environments
   band and folded early-access form that posts to the contact endpoint, no signup), `/about/`, the blog under `/blog/` once a post is published,
   `/benchmarks/` (the listed benchmark, read over a signed-out socket to `ZERO_ORIGIN`, a
-  `wrangler.jsonc` var; its Analysis See more Ranked and By task tiles switch among Input, Output, Cached and Reasoning tokens and Cost), `/contact/`, `/security-policy/` and `/terms/` (the terms of service, linked from every footer; its contact address is the Worker's `CONTACT_TO`, read through `landing/src/lib/brand.ts`). The header shows the brand mark on its dark tile in both themes; the blog
+  `wrangler.jsonc` var; its Analysis See more Ranked and By task tiles switch among Input, Output, Cached and Reasoning tokens and Cost), `/contact/`, `/security-policy/` and `/terms/` (the terms of service, linked from every footer except its own page; its contact address is the Worker's `CONTACT_TO`, read through `landing/src/lib/brand.ts`). The header shows the brand mark on its dark tile in both themes; the blog
   features the agent illustration and keeps its RSS feed available without displaying RSS links. Its script answers
   `POST /api/contact`, which verifies Turnstile and sends one email over SMTP through the
   `dave@standardenvs.com` Google mailbox, whose alias `info@` is the sender and inbox
