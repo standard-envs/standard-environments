@@ -44,14 +44,14 @@ function profileFromZero(row: ZeroViewerProfile, owner: ProfileOwner): Profile {
 }
 
 /** The profile fields a save writes: the form's five and the completion flag the API derives. */
-const PROFILE_WRITE_FIELDS = [...PROFILE_FIELDS.map((field) => field.key), "profileComplete"] as const;
+const PROFILE_WRITE_FIELDS = [...PROFILE_FIELDS.map(/** The form field's key. */ (field) => field.key), "profileComplete"] as const;
 
 /** Whether two profile-shaped values agree on every field a save writes. */
 function sameProfileFields(
   left: Pick<Profile, (typeof PROFILE_WRITE_FIELDS)[number]>,
   right: Pick<Profile, (typeof PROFILE_WRITE_FIELDS)[number]>,
 ): boolean {
-  return PROFILE_WRITE_FIELDS.every((field) => left[field] === right[field]);
+  return PROFILE_WRITE_FIELDS.every(/** Whether this field agrees. */ (field) => left[field] === right[field]);
 }
 
 /** Whether a changed replica row differs in a profile field, not only in an attached switch. */

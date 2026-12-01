@@ -34,7 +34,7 @@ it("confirms a pending write through its own callback", /** A consumer learns it
     matches: /** The replica holds two. */ (replica) => replica === 2,
     onMatched: matched,
   });
-  renderHook(() => usePendingWrites<number>("probe", 2));
+  renderHook(/** Render the pending-write view for a matching replica. */ () => usePendingWrites<number>("probe", 2));
   expect(matched).toHaveBeenCalledTimes(1);
 });
 
@@ -136,7 +136,7 @@ it("confirms an expired write through its own callback", /** An expired write st
     onMatched: matched,
   });
   act(/** End its one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
-  renderHook(() => useWriteExpired("probe", 2));
+  renderHook(/** Render the expiry view for a matching replica. */ () => useWriteExpired("probe", 2));
   expect(matched).toHaveBeenCalledTimes(1);
 });
 
@@ -147,7 +147,7 @@ it("clears a matched write's watermark on a global reset", /** A completed write
     apply: /** Keep the shown value. */ (value: number) => value,
     matches: /** The replica holds one. */ () => true,
   });
-  renderHook(() => usePendingWrites<number>("probe", 1));
+  renderHook(/** Render the pending-write view for the matched write. */ () => usePendingWrites<number>("probe", 1));
   expect(pendingWrites("probe")).toHaveLength(0);
   clearPendingWrites();
   addPendingWrite("probe", {
