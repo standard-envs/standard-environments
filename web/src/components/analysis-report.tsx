@@ -255,7 +255,7 @@ export function AnalysisReport({ analysisId, detail, opened, onOpen, lead }: {
         {lead}
         {combinedUnit ? (
           <CombinedTaskReport
-            key={combinedUnit.path}
+            key={`${analysisId}:${combinedUnit.path}`}
             analysisId={analysisId}
             entryFile={detail.entryFile}
             unit={combinedUnit}

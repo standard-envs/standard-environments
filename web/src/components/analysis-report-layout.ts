@@ -1,7 +1,8 @@
 import type { ManifestEntry } from "@/data/dataset-client";
 import { csvRecords } from "@/lib/csv";
 
-/** Rows mounted at a time: a published CSV is untrusted and may hold huge row counts. */
+/** Rows mounted at a time (security review 2026-12-01, PR #3085; pre-existing CSV table bound):
+ *  a published CSV is untrusted and may hold huge row counts that freeze the browser DOM. */
 export const RESULT_PAGE = 500;
 
 export interface NavFile {

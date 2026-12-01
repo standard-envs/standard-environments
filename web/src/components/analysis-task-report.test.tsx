@@ -68,7 +68,7 @@ function singleJobDetail(files: readonly ManifestEntry[]): analysesApi.AnalysisD
 /** Stateful wrapper driving AnalysisReport's opened-file selection inside QueryClientProvider. */
 function ReportHarness({ detail }: { detail: analysesApi.AnalysisDetail }) {
   const [opened, setOpened] = useState<OpenedFile | null>(null);
-  return <AnalysisReport analysisId={ANALYSIS_ID} detail={detail} opened={opened} onOpen={setOpened} />;
+  return <AnalysisReport analysisId={detail.analysisId} detail={detail} opened={opened} onOpen={setOpened} />;
 }
 
 /** Render AnalysisReport over *detail* and mock fetchAnalysisFile from *fixtures* or *handler*. */
@@ -423,5 +423,34 @@ describe("CombinedTaskReport and single-task layout", () => {
     expect(screen.queryByRole("heading", { name: "Deferred multibyte attempt" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Load attempt 1" }));
     expect(await screen.findByRole("heading", { name: "Deferred multibyte attempt" })).toBeInTheDocument();
+  });
+
+  it("paginates the compact Run summary table at 500 rows and resets state when analysisId changes", async () => {
+    const user = userEvent.setup();
+    const base = "sections/coding_software_maintenance/tasks/alpha/codex-sol-11111111";
+    const summaryPath = `${base}/summary.md`;
+    const attemptPath = `${base}/attempt-1.md`;
+    const rowLines = Array.from(
+      { length: 505 },
+      (_, i) => `org/alpha,codex,${i + 1},scored,1.0,True,${summaryPath},${attemptPath}`,
+    );
+    const bigCsv = `task_name,configuration,attempt_number,outcome,reward,passed,analysis_path,attempt_path\n${rowLines.join("\n")}\n`;
+    const detail = singleJobDetail([file("SUMMARY.md"), file("results.csv"), file(summaryPath), file(attemptPath)]);
+    const { rerender } = renderReport(detail, {
+      "SUMMARY.md": "# Run analysis: org/alpha",
+      "results.csv": bigCsv,
+      [summaryPath]: "## Summary prose",
+      [attemptPath]: "## Attempt prose",
+    });
+
+    const table = await screen.findByRole("table", { name: "Run summary" });
+    expect(within(table).getAllByRole("row")).toHaveLength(501);
+    await user.click(screen.getByRole("button", { name: "Show 5 more of 505" }));
+    expect(within(table).getAllByRole("row")).toHaveLength(506);
+
+    const nextDetail = { ...detail, analysisId: "9c1e3f7b-2d4e-5f6a-0b8c-7d6e5f4a3b21" };
+    rerender(<ReportHarness detail={nextDetail} />);
+    const resetTable = await screen.findByRole("table", { name: "Run summary" });
+    expect(within(resetTable).getAllByRole("row")).toHaveLength(501);
   });
 });
