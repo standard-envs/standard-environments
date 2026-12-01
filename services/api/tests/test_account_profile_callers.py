@@ -1,0 +1,113 @@
+"""Every write path to an account's profile fields also writes its projection row."""
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from ge_api.cli import _ensure_user
+from ge_api.profile_schemas import ProfileWrite
+from ge_api.routers.settings import write_gateway_calls
+from ge_api.schemas import GatewayCallsSetting
+from ge_api.services.identity import _create_identity, apply_workos_profile
+from ge_api.services.profile import save_profile
+from ge_api.services.workos_users import WorkOSUser
+
+LINKEDIN = "https://www.linkedin.com/in/ada"
+
+
+async def test_save_profile_writes_all_five_saved_fields() -> None:
+    """The saved names and links reach the projection through the caller's session."""
+    session = AsyncMock()
+    session.scalar.side_effect = ["Ada Lovelace", "user-1"]
+    profile = ProfileWrite(
+        first_name="Ada",
+        last_name="Lovelace",
+        github_username="ada",
+        linkedin_url=LINKEDIN,
+        website_url="https://ada.example",
+    )
+
+    with (
+        patch("ge_api.services.profile.write_account_profile", AsyncMock()) as write,
+        patch("ge_api.services.profile.read_profile", AsyncMock()),
+    ):
+        await save_profile(session, "user-1", profile)
+
+    write.assert_awaited_once_with(
+        session,
+        "user-1",
+        first_name=profile.first_name,
+        last_name=profile.last_name,
+        github_username=profile.github_username,
+        linkedin_url=profile.linkedin_url,
+        website_url=profile.website_url,
+    )
+
+
+async def test_a_workos_name_fill_writes_the_stored_names_and_link() -> None:
+    """A fill that changed a name writes the names and link `users` now holds."""
+    session = AsyncMock()
+    session.scalar.return_value = False
+    written, stored = MagicMock(), MagicMock()
+    written.scalars.return_value.all.return_value = ["Ada Lovelace"]
+    stored.one.return_value = ("Ada", "Lovelace", LINKEDIN)
+    session.execute.side_effect = [written, stored]
+    workos = WorkOSUser(id="w", email="a@b.c", first_name="Ada", last_name="Lovelace")
+
+    with patch("ge_api.services.identity.write_account_profile", AsyncMock()) as write:
+        changed = await apply_workos_profile(
+            session, "user-1", workos, token_email="a@b.c", lookup_email=None
+        )
+
+    assert changed
+    write.assert_awaited_once_with(
+        session,
+        "user-1",
+        first_name="Ada",
+        last_name="Lovelace",
+        linkedin_url=LINKEDIN,
+    )
+
+
+async def test_the_record_switch_writes_its_row_before_the_commit() -> None:
+    """The projection joins the commit that saves the switch, so a replica sees both."""
+    order: list[str] = []
+    session = AsyncMock()
+    session.scalar.return_value = "user-1"
+    session.commit.side_effect = lambda: order.append("commit")
+    write = AsyncMock(side_effect=lambda *_a, **_k: order.append("write"))
+
+    with patch("ge_api.routers.settings.write_account_profile", write):
+        await write_gateway_calls(
+            SimpleNamespace(user_id="user-1"),  # type: ignore[arg-type]
+            session,
+            GatewayCallsSetting(record=False),
+        )
+
+    write.assert_awaited_once_with(session, "user-1", record_gateway_calls=False)
+    assert order == ["write", "commit"]
+
+
+async def test_a_new_identity_gets_its_projection_row() -> None:
+    """The account a first sign-in creates has its empty projection row."""
+    session = MagicMock()
+    session.flush = AsyncMock()
+
+    with patch(
+        "ge_api.services.identity.ensure_account_profile", AsyncMock()
+    ) as ensure:
+        user = await _create_identity(session, "oidc:x", "subject", "a@b.c")
+
+    ensure.assert_awaited_once_with(session, user.user_id)
+
+
+async def test_the_cli_user_gets_its_projection_row() -> None:
+    """The owner row the CLI creates has its empty projection row."""
+    session = MagicMock()
+    session.scalar = AsyncMock(return_value=None)
+    session.flush = AsyncMock()
+    ensure = AsyncMock()
+
+    with patch("ge_api.services.account_profile.ensure_account_profile", ensure):
+        await _ensure_user(session, "dev-admin")
+
+    ensure.assert_awaited_once_with(session, "dev-admin")
