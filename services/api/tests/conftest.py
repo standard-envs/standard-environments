@@ -44,6 +44,15 @@ def _ready_local_docker(monkeypatch) -> None:
     monkeypatch.setattr("ge_api.services.run_group_lanes.require_local_docker", ready)
 
 
+@pytest.fixture(autouse=True)
+def _fresh_log_admission(monkeypatch) -> None:
+    """A prior test's log read cannot rate-limit this one."""
+    from ge_api.routers import jobs
+    from ge_api.services.job_logs import LogReadAdmission
+
+    monkeypatch.setattr(jobs, "LOG_READS", LogReadAdmission())
+
+
 @pytest.fixture
 def give_compaction_setting(monkeypatch):
     """A function that puts a compaction setting on one registry row, entered the

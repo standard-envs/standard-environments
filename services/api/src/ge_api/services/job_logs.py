@@ -20,7 +20,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.async_tasks import await_without_cancelling
-from ge_api.db.tables import JobProviderPhase, JobSubmission, UserCredential
+from ge_api.db.tables import JobProviderPhase, JobSubmission, Trial, UserCredential
 from ge_api.services.credentials import live_secrets
 from ge_api.services.job_log_redaction import (
     JobLogRedactionMissing,
@@ -122,21 +122,21 @@ async def credential_scrubber(
         # transcripts, grading details, logs, or artifacts.
         captured = None
     by_pattern = job.log_redaction_by_pattern
-    if captured is not None and not by_pattern:
-        return scrubber_for_materials(captured)
-    ids = {
-        bound_id for role in CredentialRole if (bound_id := job.credential_for(role))
-    }
     materials = list(captured or [])
-    if job.gateway_route is not None:
-        if job.gateway_route.job_id == job.job_id:
-            materials.extend(await _vault_material(store, job.gateway_route.secret_ref))
-        else:
+    gateway_route = getattr(job, "gateway_route", None)
+    if gateway_route is not None:
+        if gateway_route.job_id != job.job_id:
             logger.warning(
                 "gateway route job mismatch for %s: %s",
                 job.job_id,
-                job.gateway_route.job_id,
+                gateway_route.job_id,
             )
+        materials.extend(await _vault_material(store, gateway_route.secret_ref))
+    if captured is not None and not by_pattern:
+        return scrubber_for_materials(materials)
+    ids = {
+        bound_id for role in CredentialRole if (bound_id := job.credential_for(role))
+    }
     for credential_id in ids:
         credential = await session.get(UserCredential, credential_id)
         if credential is None or (
@@ -160,6 +160,25 @@ async def run_scrubber(
     return await build_run_scrubber(session, secrets, job_id)
 
 
+async def _missing_source_scrubber(
+    session: AsyncSession, store: SecretStore, job: JobSubmission
+) -> tuple[Scrubber, str]:
+    """Missing-source fallback: source and grading owners' live/revoked
+    keys plus shapes."""
+    owners = {job.submitted_by} if job.submitted_by else set()
+    retry_of_trial_id = getattr(job, "retry_of_trial_id", None)
+    if retry_of_trial_id is not None:
+        trial = await session.get(Trial, retry_of_trial_id)
+        if trial is not None and trial.submitted_by:
+            owners.add(trial.submitted_by)
+    materials: list[str] = []
+    for owner in sorted(owners):
+        materials.extend(
+            await live_secrets(session, store, user_id=owner, include_revoked=True)
+        )
+    return scrubber_for_materials(materials)
+
+
 async def build_run_scrubber_with_fingerprint(
     session: AsyncSession,
     secrets: SecretStore,
@@ -177,20 +196,63 @@ async def build_run_scrubber_with_fingerprint(
     job = await session.get(JobSubmission, job_id, populate_existing=True)
     if job is None:
         return None
+    return await _build_run_scrubber(
+        session, secrets, job, job_id, build_scrubber=build_scrubber
+    )
+
+
+async def build_run_scrubber_for_job(
+    session: AsyncSession,
+    secrets: SecretStore,
+    job: JobSubmission,
+    *,
+    build_scrubber: Callable[
+        [AsyncSession, SecretStore, JobSubmission],
+        Coroutine[Any, Any, tuple[Scrubber, str]],
+    ] = credential_scrubber,
+) -> Scrubber | None:
+    """Build a loaded job's scrubber with source join; None when it cannot be built."""
+    result = await _build_run_scrubber(
+        session, secrets, job, job.job_id, build_scrubber=build_scrubber
+    )
+    return None if result is None else result[0]
+
+
+async def _build_run_scrubber(
+    session: AsyncSession,
+    secrets: SecretStore,
+    job: JobSubmission,
+    job_id: UUID,
+    *,
+    build_scrubber: Callable[
+        [AsyncSession, SecretStore, JobSubmission],
+        Coroutine[Any, Any, tuple[Scrubber, str]],
+    ] = credential_scrubber,
+) -> tuple[Scrubber, str] | None:
+    """Build the source-joined scrubber from one loaded job row."""
     # A regrade serves files its source agent run wrote, that run's live keys too.
     jobs: list[JobSubmission] = [job]
-    if job.source_agent_job_id not in (None, job_id):
+    fallback: tuple[Scrubber, str] | None = None
+    source_agent_job_id = getattr(job, "source_agent_job_id", None)
+    if source_agent_job_id not in (None, job_id):
         source_job = await session.get(
-            JobSubmission, job.source_agent_job_id, populate_existing=True
+            JobSubmission, source_agent_job_id, populate_existing=True
         )
         if source_job is not None:
             jobs.append(source_job)
         else:
             logger.warning(
                 "source agent job %s missing for regrade %s",
-                job.source_agent_job_id,
+                source_agent_job_id,
                 job_id,
             )
+            try:
+                fallback = await _missing_source_scrubber(session, secrets, job)
+            except Exception as error:  # noqa: BLE001 -- vault or database outage
+                logger.warning(
+                    "no exact scrubber for run %s: %s", job_id, type(error).__name__
+                )
+                return None
     built: list[Scrubber] = []
     fingerprints: list[str] = []
     for row in jobs:
@@ -203,6 +265,9 @@ async def build_run_scrubber_with_fingerprint(
             return None
         built.append(scrubber)
         fingerprints.append(fingerprint)
+    if fallback is not None:
+        built.append(fallback[0])
+        fingerprints.append(fallback[1])
     if len(built) == 1:
         return built[0], fingerprints[0]
     return Scrubber.combine(built), digest_bytes(json.dumps(fingerprints).encode())
