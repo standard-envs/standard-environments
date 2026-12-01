@@ -112,15 +112,15 @@ def _query_duckdb(path: Path, sql: str) -> list[Row]:
             ".json": "read_json_auto",
             ".jsonl": "read_json_auto",
         }[suffix]
-        # Review (database check), shown invalid: the rows load into memory because a
-        # lazy view leaves the file open to rubric SQL, which could write it; the size
-        # is measured in the PR, and a cap needs an incident (Code rule 12).
         # The name is a bound parameter with its glob characters escaped, so it adds
         # no SQL and reads one file; the rows load once, then every file is locked out.
         conn.execute(
             f"CREATE TABLE data AS SELECT * FROM {reader}(?)",
             [_glob_literal(str(path))],
         )
+        # Review (database check), shown invalid: the rows load into memory because a
+        # lazy view leaves the file open to rubric SQL, which could write it; the size
+        # is measured in the PR, and a cap needs an incident (Code rule 12).
         conn.execute("SET enable_external_access=false")
     else:
         # A view stored in the agent's database must not read files outside it.
