@@ -1,0 +1,70 @@
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "agent9/sta-115-followup-tests"
+  at: "2026-12-01T09:05:59.177832Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Verified git diff on services/worker/src/ge_worker/service.py is strictly a 5-line to 2-line docstring compression with zero runtime or architectural change."
+  details: "Docstring compression in service.py per Code rule 2; no behavior change."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "agent9/sta-115-followup-tests"
+  at: "2026-12-01T09:05:59.177832Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Verified git diff on services/worker/src/ge_worker/service.py is strictly a 5-line to 2-line docstring compression with zero runtime or architectural change."
+  details: "Docstring compression in service.py per Code rule 2; no behavior change."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "agent9/sta-115-followup-tests"
+  at: "2026-12-01T09:05:59.177832Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Verified git diff on services/worker/src/ge_worker/service.py is strictly a 5-line to 2-line docstring compression with zero runtime or architectural change."
+  details: "Docstring compression in service.py per Code rule 2; no behavior change."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agent9/sta-115-followup-tests"
+  at: "2026-12-01T09:05:59.177832Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Verified git diff on services/worker/src/ge_worker/service.py is strictly a 5-line to 2-line docstring compression with zero runtime or architectural change."
+  details: "Docstring compression in service.py per Code rule 2; no behavior change."
+- note: "okf/architectures/live-events.md"
+  by: "agent9/sta-115-followup-tests"
+  at: "2026-12-01T09:05:59.177832Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Verified git diff on services/worker/src/ge_worker/service.py is strictly a 5-line to 2-line docstring compression with zero runtime or architectural change."
+  details: "Docstring compression in service.py per Code rule 2; no behavior change."
+- note: "okf/architectures/platform-gateway.md"
+  by: "agent9/sta-115-followup-tests"
+  at: "2026-12-01T09:05:59.177832Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Verified git diff on services/worker/src/ge_worker/service.py is strictly a 5-line to 2-line docstring compression with zero runtime or architectural change."
+  details: "Docstring compression in service.py per Code rule 2; no behavior change."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent9/sta-115-followup-tests"
+  at: "2026-12-01T09:05:59.177832Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Verified git diff on services/worker/src/ge_worker/service.py is strictly a 5-line to 2-line docstring compression with zero runtime or architectural change."
+  details: "Docstring compression in service.py per Code rule 2; no behavior change."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/sta-115-followup-tests"
+  at: "2026-12-01T09:05:59.177832Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Verified git diff on services/worker/src/ge_worker/service.py is strictly a 5-line to 2-line docstring compression with zero runtime or architectural change."
+  details: "Docstring compression in service.py per Code rule 2; no behavior change."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent9/sta-115-followup-tests"
+  at: "2026-12-01T09:05:59.177832Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Verified git diff on services/worker/src/ge_worker/service.py is strictly a 5-line to 2-line docstring compression with zero runtime or architectural change."
+  details: "Docstring compression in service.py per Code rule 2; no behavior change."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent9/sta-115-followup-tests"
+  at: "2026-12-01T09:05:59.177832Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Verified git diff on services/worker/src/ge_worker/service.py is strictly a 5-line to 2-line docstring compression with zero runtime or architectural change."
+  details: "Docstring compression in service.py per Code rule 2; no behavior change."
