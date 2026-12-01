@@ -200,14 +200,19 @@ class RunGroupNotFound(RuntimeError):
     """A run group or publication the caller cannot see."""
 
 
+def group_viewer_owns(group: RunGroup, principal: Principal | None) -> bool:
+    """Whether *principal* submitted *group*, or is an admin on a shared one."""
+    return principal is not None and (
+        group.submitted_by == principal.user_id
+        or (principal.is_admin and not group.owner_only)
+    )
+
+
 def can_read_run_group(
     group: RunGroup | None, principal: Principal
 ) -> TypeIs[RunGroup]:
     """A run group exists and its submitter, or an admin, is asking."""
-    return group is not None and (
-        group.submitted_by == principal.user_id
-        or (principal.is_admin and not group.owner_only)
-    )
+    return group is not None and group_viewer_owns(group, principal)
 
 
 async def can_see_run_group(
@@ -2077,6 +2082,27 @@ async def fail_fast_queued_run_group_siblings(
     )
 
 
+async def group_skill_overlay(
+    session: AsyncSession, group_id: UUID
+) -> RunSkillOverlayRead | None:
+    """The frozen skill overlay of one group's initial child job, if any."""
+    config = await session.scalar(
+        sa.select(JobSubmission.harbor_job_config)
+        .join(
+            RunGroupAttemptInitialJob,
+            RunGroupAttemptInitialJob.job_id == JobSubmission.job_id,
+        )
+        .join(
+            RunGroupAttemptSlot,
+            RunGroupAttemptSlot.slot_id == RunGroupAttemptInitialJob.slot_id,
+        )
+        .where(RunGroupAttemptSlot.group_id == group_id)
+        .order_by(RunGroupAttemptSlot.target_ordinal, RunGroupAttemptInitialJob.job_id)
+        .limit(1)
+    )
+    return skill_overlay_read(config or {})
+
+
 async def _run_group_reads(
     session: AsyncSession,
     groups: tuple[RunGroup, ...],
@@ -2833,7 +2859,11 @@ async def _calculated_reads(
             ),
             root_error_trial_id=root_error_trials.get(group.group_id),
             targets=targets_by_group[group.group_id],
-            skill_overlay=overlay_by_group.get(group.group_id),
+            skill_overlay=(
+                overlay_by_group.get(group.group_id)
+                if group_viewer_owns(group, principal)
+                else None
+            ),
             children=[child.read for child in by_group[group.group_id]],
             progress=_progress(
                 [child.read for child in by_group[group.group_id]],

@@ -613,6 +613,39 @@ it("names the prompts each sibling of a prompt comparison ran", async () => {
   );
 });
 
+it("does not guess image's skills when a comparison overlay is withheld or un-synced", async () => {
+  const comparison_id = "5b1d3c9e-8f2a-4c7b-9e1d-2a3b4c5d6e7f";
+  const targets = [{ harness: "codex", model_name: "openai/gpt-5.4-mini" }];
+  const summary: Record<string, unknown> = {
+    ...groupWire({ comparison_id, targets, skill_overlay: null }),
+  };
+  delete summary.children;
+  delete summary.harbor_aggregates;
+  delete summary.skill_overlay;
+  replica.rows = [
+    { groupId: GROUP_ID, summary: { ...summary, has_nonterminal_child: false, has_analyzable_slots: false } },
+    {
+      groupId: "6c2e4d0f-9a3b-4d8c-8f2e-3b4c5d6e7f80",
+      summary: {
+        ...summary,
+        group_id: "6c2e4d0f-9a3b-4d8c-8f2e-3b4c5d6e7f80",
+        submitted_by: "other-owner",
+        has_nonterminal_child: false,
+        has_analyzable_slots: false,
+      },
+    },
+  ];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(new Response(JSON.stringify({ items: [], total: 0, limit: 50, offset: 0 }), { status: 200, headers: { "content-type": "application/json" } })),
+  );
+  renderTable();
+
+  const badges = await screen.findAllByText(`comparison ${comparison_id.slice(0, 8)}`, { exact: false });
+  expect(badges).toHaveLength(2);
+  expect(screen.queryByText("prompts: image's skills")).toBeNull();
+});
+
 it("presents graded cohort counts with the exact visible comparison inputs", async () => {
   const taskSetDigest = `sha256:${"b".repeat(64)}`;
   const fingerprintDigest = `sha256:${"c".repeat(64)}`;

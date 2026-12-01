@@ -40,6 +40,8 @@ from ge_api.services.run_groups import (
     _run_group_reads,
     canonical_run_group_digest,
     evidence_readable_group_ids,
+    group_skill_overlay,
+    group_viewer_owns,
     stockout_read,
 )
 from ge_api.services.worker_wakes import worker_wakes
@@ -54,11 +56,11 @@ SUMMARY_SUBJECT = "queue:run-group-summaries"
 #: One pass costs up to 676 ms over a 32 ms link (2026-11-06), and 5 s was the old
 #: list timer, so a group recalculates at most this often through a run.
 SPACING_SECONDS = 5
-#: Up to 170 KB a group, so these stay out of the row a list would publish.
-DETAIL_FIELDS = frozenset({"children", "harbor_aggregates"})
+#: Large or owner-only fields kept out of the Zero-synced `summary` column.
+DETAIL_FIELDS = frozenset({"children", "harbor_aggregates", "skill_overlay"})
 #: Bump when what `_run_group_reads`, `_parts` or `_collapsed_facts` computes changes
 #: with no change to the read model, so worker start refills every stored row.
-CALCULATION_VERSION = 6
+CALCULATION_VERSION = 7
 #: The summary key a campaign group's newer task versions are stored under.
 NEWER_VERSIONS = "newer_version_task_ids"
 
@@ -235,6 +237,10 @@ async def refresh_group(session: AsyncSession, group_id: UUID) -> bool:
     group = await session.get(RunGroup, group_id, populate_existing=True)
     if group is not None:
         [read] = await _run_group_reads(session, (group,))
+        if read.skill_overlay is None:
+            overlay = await group_skill_overlay(session, group.group_id)
+            if overlay is not None:
+                read = read.model_copy(update={"skill_overlay": overlay})
         await store_run_group(
             session, group, read, shared_trial_data_visible=read.trial_data_visible
         )
@@ -394,6 +400,26 @@ def _joined(*extra: Any) -> sa.Select[Any]:
     )
 
 
+def _viewer_read(
+    group: RunGroup,
+    read: RunGroupRead,
+    *,
+    principal: Principal | None,
+    can_read_trials: bool,
+) -> RunGroupRead:
+    """Apply per-viewer trial withholding and owner-only skill-overlay redaction."""
+    if (
+        principal is not None
+        and group.submitted_by != principal.user_id
+        and read.trial_data_visible
+        and not can_read_trials
+    ):
+        read = withhold_trial_derived_data(read)
+    if not group_viewer_owns(group, principal) and read.skill_overlay is not None:
+        read = read.model_copy(update={"skill_overlay": None})
+    return read
+
+
 async def _reads(
     session: AsyncSession,
     rows: Sequence[sa.Row[Any]],
@@ -409,9 +435,10 @@ async def _reads(
         group, stored, now = row[0], row[1], row[2]
         read = _stored_read(group.group_id, stored, now)
         owner = principal is not None and group.submitted_by == principal.user_id
+        owns_overlay = group_viewer_owns(group, principal)
         can_read_trials = principal is not None and row[3]
         if read is None or (owner and not read.trial_data_visible):
-            (owner_missing if owner else missing).append(group)
+            (owner_missing if owns_overlay else missing).append(group)
         # Review finding (partial per-reader sums leak) shown invalid: this recomputes
         # the whole group, and `_run_group_reads` masks every field if one contributor
         # is unreadable; per-viewer Zero projections remain a T83 follow-up.
@@ -433,14 +460,13 @@ async def _reads(
     # Stored and recalculated non-owner reads get one mask: either may answer for the
     # shared audience, which can open trials this reader cannot (`row[3]`).
     return [
-        withhold_trial_derived_data(read)
-        if principal is not None
-        and row[0].submitted_by != principal.user_id
-        and read.trial_data_visible
-        and not row[3]
-        else read
+        _viewer_read(
+            row[0],
+            reads[row[0].group_id],
+            principal=principal,
+            can_read_trials=bool(row[3]),
+        )
         for row in rows
-        for read in (reads[row[0].group_id],)
     ]
 
 

@@ -1,0 +1,50 @@
+- note: "okf/architectures/run-submission.md"
+  by: "gemini/sta-78-hide-run-group-skill-overlay"
+  at: "2026-12-01T04:57:17.428243Z"
+  kind: reread
+  status: pass
+  method: "Read Stored run group rows, Skill overlays, and Run group lists sections against run_groups.py (group_viewer_owns, _run_group_reads, _calculated_reads), run_group_summaries.py (DETAIL_FIELDS, CALCULATION_VERSION, refresh_group, _reads, _viewer_read), and run-groups-table.tsx; test_run_group_skill_overlay_visibility.py (13 passed) and run-groups-table.test.tsx (98 passed) failed before the fix and pass after. The remaining sections were not re-read."
+  details: "Records owner-only gating of RunGroupRead.skill_overlay via group_viewer_owns, moving skill_overlay into DETAIL_FIELDS (CALCULATION_VERSION 7) out of Zero-synced summary, and guarding the comparison fallback in run-groups-table.tsx."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "gemini/sta-78-hide-run-group-skill-overlay"
+  at: "2026-12-01T04:57:17.428243Z"
+  kind: reread
+  status: pass
+  method: "Read Stored run group rows, Skill overlays, and Run group lists sections against run_groups.py (group_viewer_owns, _run_group_reads, _calculated_reads), run_group_summaries.py (DETAIL_FIELDS, CALCULATION_VERSION, refresh_group, _reads, _viewer_read), and run-groups-table.tsx; test_run_group_skill_overlay_visibility.py (13 passed) and run-groups-table.test.tsx (98 passed) failed before the fix and pass after. The remaining sections were not re-read."
+  details: "Records owner-only gating of RunGroupRead.skill_overlay via group_viewer_owns, moving skill_overlay into DETAIL_FIELDS (CALCULATION_VERSION 7) out of Zero-synced summary, and guarding the comparison fallback in run-groups-table.tsx."
+- note: "okf/architectures/campaigns.md"
+  by: "gemini/sta-78-hide-run-group-skill-overlay"
+  at: "2026-12-01T04:57:19.576143Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all six notes for skill_overlay, RunGroupRead, run_group_summaries, DETAIL_FIELDS, CALCULATION_VERSION, can_read_run_group, and image's skills. Hits in task-qa.md:479 (MCP tool source=skill_overlay) and worker-loop.md:398,472 (runner materialisation and summary consumer queue) do not describe RunGroupRead.skill_overlay visibility or summary field layout; the other four notes had zero body matches. The remaining text was not read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "gemini/sta-78-hide-run-group-skill-overlay"
+  at: "2026-12-01T04:57:19.576143Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all six notes for skill_overlay, RunGroupRead, run_group_summaries, DETAIL_FIELDS, CALCULATION_VERSION, can_read_run_group, and image's skills. Hits in task-qa.md:479 (MCP tool source=skill_overlay) and worker-loop.md:398,472 (runner materialisation and summary consumer queue) do not describe RunGroupRead.skill_overlay visibility or summary field layout; the other four notes had zero body matches. The remaining text was not read."
+- note: "okf/architectures/task-qa.md"
+  by: "gemini/sta-78-hide-run-group-skill-overlay"
+  at: "2026-12-01T04:57:19.576143Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all six notes for skill_overlay, RunGroupRead, run_group_summaries, DETAIL_FIELDS, CALCULATION_VERSION, can_read_run_group, and image's skills. Hits in task-qa.md:479 (MCP tool source=skill_overlay) and worker-loop.md:398,472 (runner materialisation and summary consumer queue) do not describe RunGroupRead.skill_overlay visibility or summary field layout; the other four notes had zero body matches. The remaining text was not read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "gemini/sta-78-hide-run-group-skill-overlay"
+  at: "2026-12-01T04:57:19.576143Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all six notes for skill_overlay, RunGroupRead, run_group_summaries, DETAIL_FIELDS, CALCULATION_VERSION, can_read_run_group, and image's skills. Hits in task-qa.md:479 (MCP tool source=skill_overlay) and worker-loop.md:398,472 (runner materialisation and summary consumer queue) do not describe RunGroupRead.skill_overlay visibility or summary field layout; the other four notes had zero body matches. The remaining text was not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "gemini/sta-78-hide-run-group-skill-overlay"
+  at: "2026-12-01T04:57:19.576143Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all six notes for skill_overlay, RunGroupRead, run_group_summaries, DETAIL_FIELDS, CALCULATION_VERSION, can_read_run_group, and image's skills. Hits in task-qa.md:479 (MCP tool source=skill_overlay) and worker-loop.md:398,472 (runner materialisation and summary consumer queue) do not describe RunGroupRead.skill_overlay visibility or summary field layout; the other four notes had zero body matches. The remaining text was not read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "gemini/sta-78-hide-run-group-skill-overlay"
+  at: "2026-12-01T04:57:19.576143Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all six notes for skill_overlay, RunGroupRead, run_group_summaries, DETAIL_FIELDS, CALCULATION_VERSION, can_read_run_group, and image's skills. Hits in task-qa.md:479 (MCP tool source=skill_overlay) and worker-loop.md:398,472 (runner materialisation and summary consumer queue) do not describe RunGroupRead.skill_overlay visibility or summary field layout; the other four notes had zero body matches. The remaining text was not read."
