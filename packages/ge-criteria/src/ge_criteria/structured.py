@@ -14,6 +14,7 @@ are exactly what structured-output grading needs:
 
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
 from typing import Any
@@ -29,18 +30,20 @@ class StructuredError(ValueError):
     """Raised when a document cannot be parsed or a rubric is malformed."""
 
 
-def _load_json(
-    workspace: Path, path: str, resolver: Resolver = resolve_artifact
-) -> Any:
+def _load_json(workspace: Path, path: str, resolver: Resolver | None = None) -> Any:
     """Parse *path* as JSON, found by *resolver* (the agent's output by default)."""
-    target = resolver(workspace, path)
-    text = target.read_text(encoding="utf-8-sig", errors="replace")
-    try:
-        if target.suffix.lower() in {".jsonl", ".ndjson"}:
-            return [json.loads(line) for line in text.splitlines() if line.strip()]
-        return json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise StructuredError(f"{path} is not valid JSON: {exc}") from exc
+    resolve = resolve_artifact if resolver is None else resolver
+    with resolve(workspace, path) as artifact:
+        suffix = artifact.suffix.lower()
+        try:
+            with io.TextIOWrapper(
+                artifact.stream(), encoding="utf-8-sig", errors="replace"
+            ) as text:
+                if suffix in {".jsonl", ".ndjson"}:
+                    return [json.loads(line) for line in text if line.strip()]
+                return json.load(text)
+        except json.JSONDecodeError as exc:
+            raise StructuredError(f"{path} is not valid JSON: {exc}") from exc
 
 
 @criterion(description="{path} is valid JSON", shared=True)
@@ -262,7 +265,8 @@ def ical_event_matches(
     """
     from icalendar import Calendar
 
-    raw = resolve_artifact(workspace, path).read_bytes()
+    with resolve_artifact(workspace, path) as artifact:
+        raw = artifact.read_bytes()
     calendar = Calendar.from_ical(raw)
 
     for component in calendar.walk("VEVENT"):

@@ -86,7 +86,7 @@ Since Harbor 0.24 (RewardKit 0.2.1), each criteria Python file or judge TOML is 
 
 Ingest (`parse_reward_details`) keys each criterion by its `id`. Harbor's RewardKit 0.1.8 writes `id` only when a criterion sets one and always writes `name`, so a criterion without an `id` is stored under its `name` and one with neither is skipped.
 
-A programmatic criterion whose agent artifact is missing is written with `value: 0` and `raw: false`. So is one whose artifact is a symbolic link, resolves outside the workspace, sits under `tests/reference` or is not a regular file (`resolve_artifact` in `_sheets.py`, rules in `_evidence.py`).
+A programmatic criterion whose agent artifact is missing is written with `value: 0` and `raw: false`. So is one whose artifact is a symbolic link, resolves outside the workspace, sits under `tests/reference` or is not a regular file (`resolve_artifact` in `_sheets.py`, rules in `_evidence.py`). `resolve_artifact` opens the verified file once through `_evidence.open_regular` (`O_NOFOLLOW` + `fstat` `S_ISREG` anchored via `dir_fd` from `root`, shared with `verifier._probe_file`) and passes that open `OpenedArtifact` (streaming bytes via `stream()`, or chunk-copying verified files into a `0700` `tempfile.TemporaryDirectory(prefix="ge-criteria-")` in the OS/`TMPDIR` temp folder removed on exit for `.xls` conversion, PDF rasterization, and SQLite/DuckDB queries) to each reader so path swaps cannot hijack reads (STA-147).
 
 A criterion that carries an `error` fails its whole dimension (`_score_error`): the dimension is written as `errored`, never as `scored`, and is left out of `reward.json`.
 

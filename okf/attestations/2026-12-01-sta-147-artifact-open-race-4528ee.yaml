@@ -1,0 +1,7 @@
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "gemini/sta-147-artifact-open-race"
+  at: "2026-12-01T08:27:44.557491Z"
+  kind: reread
+  status: pass
+  method: "Read the reward-details.json artifact-refusal paragraph in ctrf-test-results.md against ge_criteria/_evidence.py, _sheets.py, database.py, documents.py, images.py, structured.py, verifier.py, tests/test_artifact_open_race.py, and tests/test_judge_evidence_open.py. Remaining sections were not re-read."
+  details: "Documented O_NOFOLLOW + dir_fd open_regular, OpenedArtifact.stream(), and private TemporaryDirectory staging for .xls, pdf rasterization, sqlite, and duckdb (STA-147)."

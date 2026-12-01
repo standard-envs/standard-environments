@@ -19,6 +19,7 @@ verifier genuinely shares a network with the database; it will not work under
 from __future__ import annotations
 
 import csv
+import io
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -26,8 +27,15 @@ from typing import Any
 from rewardkit import criterion
 
 from ._compare import compare, is_empty
+from ._evidence import OpenedArtifact, private_temp_dir
 from ._missing import missing_artifact_fails
-from ._sheets import resolve_artifact, resolve_reference
+from ._sheets import (
+    MissingArtifact,
+    RefusedArtifact,
+    open_verified_artifact,
+    resolve_artifact,
+    resolve_reference,
+)
 
 Row = tuple[Any, ...]
 
@@ -36,6 +44,7 @@ _DUCKDB_SUFFIXES = frozenset({".duckdb", ".ddb"})
 # duckdb reads these directly, which is what makes it the right default for
 # "here is a dump, query it" without an import step.
 _DUCKDB_FILE_SUFFIXES = frozenset({".parquet", ".csv", ".tsv", ".json", ".jsonl"})
+_SQLITE_HOT_JOURNAL_MAGIC = b"\xd9\xd5\x05\xf9\x20\xa1\x63\xd7"
 
 
 class DatabaseError(ValueError):
@@ -61,6 +70,140 @@ def _infer_engine(target: str) -> str:
     )
 
 
+class _StaleDatabaseGeneration(Exception):
+    """Raised when a WAL-bearing database pathname moved to a new inode."""
+
+
+def _verify_db_generation(workspace: Path, artifact: OpenedArtifact) -> None:
+    """Ensure *artifact.path* still identifies the opened database inode."""
+    db_id = artifact.stat_key()[:2]
+    try:
+        with open_verified_artifact(workspace, artifact.path, artifact.name) as current:
+            if current.stat_key()[:2] != db_id:
+                raise _StaleDatabaseGeneration()
+    except MissingArtifact as exc:
+        raise _StaleDatabaseGeneration() from exc
+
+
+def _stat_wal_key(
+    workspace: Path, artifact: OpenedArtifact, wal_path: Path
+) -> tuple[int, int, int, int, int] | None:
+    """Return verified WAL sidecar stat key if present, or ``None``."""
+    try:
+        wal_path.lstat()
+    except FileNotFoundError:
+        return None
+    _verify_db_generation(workspace, artifact)
+    try:
+        with open_verified_artifact(workspace, wal_path, wal_path.name) as wal_artifact:
+            key = wal_artifact.stat_key()
+    except RefusedArtifact:
+        raise
+    except MissingArtifact:
+        return None
+    _verify_db_generation(workspace, artifact)
+    return key
+
+
+class _WalChanged(Exception):
+    """Raised when a WAL sidecar changes mid-copy so staging retries cleanly."""
+
+
+def _copy_wal_sidecar(
+    workspace: Path, artifact: OpenedArtifact, copy: Path, suffix: str
+) -> tuple[int, int, int, int, int] | None:
+    """Copy a verified regular WAL sidecar in chunks, returning its stat key."""
+    wal_path = artifact.path.with_name(f"{artifact.name}{suffix}")
+    try:
+        wal_path.lstat()
+    except FileNotFoundError:
+        return None
+    _verify_db_generation(workspace, artifact)
+    try:
+        with open_verified_artifact(workspace, wal_path, wal_path.name) as wal_artifact:
+            before = wal_artifact.stat_key()
+            wal_artifact.temp_copy(copy.parent, filename=f"{copy.name}{suffix}")
+            after = wal_artifact.stat_key()
+            _verify_db_generation(workspace, artifact)
+            if before != after:
+                raise _WalChanged()
+            return after
+    except RefusedArtifact:
+        raise
+    except MissingArtifact:
+        return None
+
+
+def _check_rollback_journal(workspace: Path, artifact: OpenedArtifact) -> None:
+    """Refuse symlinked or hot SQLite rollback journals requiring recovery."""
+    journal_path = artifact.path.with_name(f"{artifact.name}-journal")
+    try:
+        journal_path.lstat()
+    except FileNotFoundError:
+        return
+    _verify_db_generation(workspace, artifact)
+    try:
+        with open_verified_artifact(workspace, journal_path, journal_path.name) as jr:
+            header = jr.stream().read(len(_SQLITE_HOT_JOURNAL_MAGIC))
+    except RefusedArtifact:
+        raise
+    except MissingArtifact:
+        return
+    if header == _SQLITE_HOT_JOURNAL_MAGIC:
+        raise DatabaseError(
+            f"{artifact.name} has an active rollback journal requiring recovery"
+        )
+
+
+def _stage_database(
+    workspace: Path,
+    artifact: OpenedArtifact,
+    temp_dir: Path,
+    wal_suffix: str | None,
+) -> Path:
+    """Copy verified DB and optional WAL sidecar in chunks as a consistent pair."""
+    wal_path = (
+        artifact.path.with_name(f"{artifact.name}{wal_suffix}")
+        if wal_suffix is not None
+        else None
+    )
+    # Review (compliance check), shown invalid: single retry checks once for snapshot
+    # stability rather than spinning forever on continuous writes (no numeric cap);
+    # follow-up El3A on STA-166 tracks the paired generation retry evaluation.
+    for _retrying in (False, True):
+        db_before = artifact.stat_key()
+        if wal_suffix == "-wal":
+            _check_rollback_journal(workspace, artifact)
+        wal_before = (
+            _stat_wal_key(workspace, artifact, wal_path)
+            if wal_path is not None
+            else None
+        )
+        staged_name = (
+            artifact.name
+            if wal_suffix == ".wal"
+            and artifact.suffix.lower() not in _DUCKDB_FILE_SUFFIXES
+            else None
+        )
+        copy = artifact.temp_copy(temp_dir, filename=staged_name)
+        wal_during: tuple[int, int, int, int, int] | None = None
+        wal_after: tuple[int, int, int, int, int] | None = None
+        if wal_suffix is not None and wal_path is not None:
+            wal_copy = copy.with_name(f"{copy.name}{wal_suffix}")
+            wal_copy.unlink(missing_ok=True)
+            try:
+                wal_during = _copy_wal_sidecar(workspace, artifact, copy, wal_suffix)
+            except _WalChanged:
+                continue
+            if wal_suffix == "-wal":
+                _check_rollback_journal(workspace, artifact)
+            wal_after = _stat_wal_key(workspace, artifact, wal_path)
+        db_after = artifact.stat_key()
+        if db_after == db_before and wal_during == wal_before == wal_after:
+            return copy
+    raise DatabaseError(f"{artifact.name} changed continuously while staging snapshot")
+
+
 def _query(workspace: Path, target: str, sql: str, engine: str) -> list[Row]:
     """Run *sql* against *target* and return rows as tuples."""
     if engine == "auto":
@@ -69,16 +212,37 @@ def _query(workspace: Path, target: str, sql: str, engine: str) -> list[Row]:
     if engine == "postgres":
         return _query_postgres(target, sql)
 
-    path = resolve_artifact(workspace, target)
+    if engine not in {"sqlite", "duckdb"}:
+        raise DatabaseError(
+            f"unknown engine {engine!r}; expected sqlite, duckdb, postgres, or auto"
+        )
 
-    if engine == "sqlite":
-        return _query_sqlite(path, sql)
-    if engine == "duckdb":
-        return _query_duckdb(path, sql)
-
-    raise DatabaseError(
-        f"unknown engine {engine!r}; expected sqlite, duckdb, postgres, or auto"
-    )
+    # Stage the verified open bytes inside a private folder outside workspace so
+    # path-only DB engines read an isolated copy and clean up immediately.
+    for retrying in (False, True):
+        with (
+            resolve_artifact(workspace, target) as artifact,
+            private_temp_dir() as temp_dir,
+        ):
+            wal_suffix: str | None = (
+                "-wal"
+                if engine == "sqlite"
+                else (
+                    None if artifact.suffix.lower() in _DUCKDB_FILE_SUFFIXES else ".wal"
+                )
+            )
+            try:
+                copy = _stage_database(workspace, artifact, temp_dir, wal_suffix)
+            except _StaleDatabaseGeneration:
+                if retrying:
+                    raise DatabaseError(
+                        f"{artifact.name} changed generation repeatedly while staging"
+                    ) from None
+                continue
+            if engine == "sqlite":
+                return _query_sqlite(copy, sql)
+            return _query_duckdb(copy, sql)
+    raise AssertionError("unreachable")
 
 
 def _glob_literal(text: str) -> str:
@@ -278,12 +442,16 @@ def db_query_matches_csv(
     """
     actual = _as_rows(_query(workspace, target, query, engine), ordered)
 
-    expected_file = resolve_reference(workspace, expected_csv)
-    with expected_file.open(newline="", encoding="utf-8-sig") as fh:
-        reader = list(csv.reader(fh))
-    if has_header and reader:
-        reader = reader[1:]
-    expected = _as_rows([tuple(row) for row in reader], ordered)
+    with (
+        resolve_reference(workspace, expected_csv) as expected_artifact,
+        io.TextIOWrapper(
+            expected_artifact.stream(), encoding="utf-8-sig", newline=""
+        ) as text,
+    ):
+        rows = csv.reader(text)
+        if has_header:
+            next(rows, None)
+        expected = _as_rows([tuple(row) for row in rows], ordered)
 
     if mode == "all":
         return actual == expected

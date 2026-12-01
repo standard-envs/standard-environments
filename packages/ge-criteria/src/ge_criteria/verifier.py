@@ -48,6 +48,7 @@ from rewardkit.runner import (
 
 from ge_criteria import _evidence
 from ge_criteria._scrub import load_redaction_values, scrub_value
+from ge_criteria._sheets import xls_conversion_cache
 
 MAX_JUDGE_ATTEMPTS = 3
 OVERALL_JUDGE_DEADLINE_SECONDS = 570.0
@@ -241,28 +242,20 @@ def _validate_evidence_path(path: Path, allowed_root: Path) -> EvidenceProbe | N
 
 
 def _probe_file(path: Path, allowed_root: Path) -> EvidenceProbe:
-    invalid = _validate_evidence_path(path, allowed_root)
-    if invalid is not None:
-        return invalid
+    """Open regular *path* under *allowed_root* once to report presence."""
     try:
-        # A FIFO opened read-only blocks until an attacker supplies a writer;
-        # devices and sockets likewise are not inert evidence bytes.  Reject
-        # every non-regular inode before open, then repeat the check on the
-        # descriptor so a path swap cannot turn a reviewed file into a special
-        # file unnoticed. O_NONBLOCK closes the remaining FIFO race window.
-        metadata = path.lstat()
-        if not stat.S_ISREG(metadata.st_mode):
-            return _unreadable_evidence(path, "path is not a regular file")
-        flags = (
-            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-        )
-        descriptor = os.open(path, flags)
-        with os.fdopen(descriptor, "rb") as handle:
-            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-                return _unreadable_evidence(path, "path is not a regular file")
-            return EvidenceProbe(
-                EvidenceState.PRESENT if handle.read(1) else EvidenceState.EMPTY
-            )
+        with _evidence.open_root_dir(allowed_root) as (_resolved, root_fd):
+            invalid = _validate_evidence_path(path, allowed_root)
+            if invalid is not None:
+                return invalid
+            with _evidence.open_regular(
+                path, root=allowed_root, root_fd=root_fd
+            ) as handle:
+                return EvidenceProbe(
+                    EvidenceState.PRESENT if handle.read(1) else EvidenceState.EMPTY
+                )
+    except _evidence.NotRegularFileError as exc:
+        return _unreadable_evidence(path, str(exc))
     except OSError as exc:
         return EvidenceProbe(
             EvidenceState.UNREADABLE,
@@ -515,6 +508,7 @@ async def _run_all_resilient(
     on_progress: Callable[[list[RewardExecution], set[str]], None],
     programmatic_timeout: float = OVERALL_JUDGE_DEADLINE_SECONDS,
 ) -> list[RewardExecution]:
+    """Run programmatic and judged dimensions with per-dimension isolation."""
     # Harbor gives the complete verifier 600 seconds.  Judge retries share one
     # 570-second budget beginning here, so discovery/programmatic work cannot
     # accidentally be followed by another full 570 seconds per dimension.
@@ -548,14 +542,15 @@ async def _run_all_resilient(
         on_progress(list(completed_programmatic.values()), pending)
         return result
 
-    executions = list(
-        await asyncio.gather(
-            *(
-                execute_programmatic(index, reward)
-                for index, reward in enumerate(programmatic)
+    with xls_conversion_cache():
+        executions = list(
+            await asyncio.gather(
+                *(
+                    execute_programmatic(index, reward)
+                    for index, reward in enumerate(programmatic)
+                )
             )
         )
-    )
     completed: dict[int, RewardExecution] = {}
     if not programmatic:
         on_progress([], {reward.name for reward in judged})
