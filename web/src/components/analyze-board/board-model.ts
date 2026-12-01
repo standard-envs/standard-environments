@@ -12,8 +12,6 @@ const STANDARD_RULE = ": the complete ones, or with fewer than three, the leadin
 export const INFO: Record<string, [label: string | null, what: string | null, why: string]> = {
   total_tokens: ["Total tokens", "Input plus output tokens, cached input included, as the leaderboard counts them.", "One number for how much text a run group moved, to set against its cost."],
   reward: ["Mean reward","The grader's 0 to 1 score, averaged over attempts on a task and then over tasks.", "The headline: how much of each task the run group gets right."],
-  criterion_pass_fraction: [null, null, "Partial credit across the task's criteria; separates near misses from complete failures."],
-  criterion_all_pass: [null, null, "The strict bar: a task counts only when every criterion holds."],
   agent_failure: ["Agent failure rate", "Each task's share of counted trials that failed for a reason attributed to the agent, not the platform, averaged over tasks. The tooltip also gives the attempt-level rate, over every counted attempt.", "A run group that crashes or times out wastes the whole trial, whatever it would have scored."],
   tool_errors: [null, null, "Errors cost turns and tokens; a high count usually means the agent misuses its tools."],
   tool_error_rate: [null, null, "Errors relative to calls, so long and short runs compare fairly."],
@@ -22,13 +20,9 @@ export const INFO: Record<string, [label: string | null, what: string | null, wh
   cost_usd: [null, null, "What a run costs; read against reward to get cost per point of quality."],
   cost_per_tenth: ["Cost per 0.1 reward", "A run group's mean cost per trial divided by its mean reward in tenths, from the stored frontier row.", "What a tenth of a point of quality costs, the figure to compare at a fixed budget."],
   input_tokens: [null, null, "Context the agent reads each turn; the main driver of price for long agentic runs."],
-  uncached_input_tokens: [null, null, "Uncached input is billed at full price; it explains most cost gaps between run groups with similar totals."],
   cached_tokens: [null, null, "Cached input is billed at a fraction of the price; more caching means cheaper long runs."],
   output_tokens: [null, null, "What the model writes, reasoning included; output is the most expensive token class."],
   reasoning_tokens: [null, null, "Thinking spent before acting; shows how much of the output budget goes to reasoning."],
-  thinking_share: [null, null, "Whether a higher effort setting actually buys more thinking, and how much of the bill it is."],
-  cache_hit_rate: [null, null, "High hit rates keep long runs affordable; a drop often means the agent rewrites its context."],
-  cache_write_tokens: [null, null, "Writes are priced apart from reads; heavy writing with few reads wastes money."],
   wall_seconds: [null, null, "How long a person or pipeline waits for one trial."],
   agent_execution_seconds: [null, null, "The agent's own working time, without setup and grading."],
   setup_seconds: [null, null, "Platform overhead before the agent starts; it should be similar for every run group."],
@@ -49,36 +43,19 @@ export const INFO: Record<string, [label: string | null, what: string | null, wh
   pass1: ["Pass rate at the line", "Share of attempts per task scoring at or above the chosen line, averaged over tasks. One attempt per task gets an exact Clopper-Pearson interval; repeated attempts get a bootstrap over tasks.", "Turns a fractional score into the yes or no a team acts on, with an interval that is honest at ten tasks."],
   cover: ["Coverage curve (Cover@τ)", "For each line τ from 0 to 1, the share of tasks whose mean reward reaches τ.", "Shows the whole distribution at once: a curve that stays high to the right solves tasks fully, not just partly."],
   pass_at_k: ["pass@k and pass^k", "pass@k: chance that at least one of k attempts reaches the line (unbiased estimator). pass^k: chance that all k do.", "pass@k is the ceiling with retries; pass^k is what you can rely on every time. The gap between them is luck."],
-  retry_gain: ["Retry gain", "pass@k minus pass@1 at the chosen line, k up to 5.", "How much rerunning a failed task helps; large gains mean results depend on retries."],
-  luck: ["Luck dependence", "pass@1 minus pass^k: how much of the single-run score fails to hold on every run.", "A high value means a single run's score is partly luck."],
-  consistency: ["Outcome consistency", "Mean over tasks of (2p − 1)², where p is the share of attempts passing the line. 1 means every task always passes or always fails. Blank where each task ran once.", "Teams need to know whether a run group behaves the same way twice."],
-  mixed_share: ["Mixed-task share", "Share of tasks where some attempts pass the line and some fail.", "Tasks the run group only sometimes solves; reruns change their result."],
-  stable_share: ["Stable solve share", "Share of tasks whose mean reward over all attempts is at least 0.85. Blank where each task ran once.", "Tasks the run group solves reliably, not just once."],
-  run_sd: ["Run-to-run spread", "Mean standard deviation of reward across attempts on the same task.", "Noise in one run group's score; the floor below which differences are not real."],
-  best_minus_mean: ["Best minus mean", "Mean over tasks of the best attempt's reward minus the mean attempt's.", "What a best-of-k pipeline could gain over a single run."],
-  cvar20: ["Tail risk (CVaR 20%)", "Mean reward of the worst 20% of attempts.", "How bad the bad runs are; a high mean can hide a dangerous tail."],
-  resource_consistency: ["Resource consistency", "exp(−mean coefficient of variation) of cost, wall time and tool calls across attempts on the same task. 1 means identical every time.", "Predictable cost and time matter for budgeting and pipelines."],
-  action_consistency: ["Action-mix consistency", "1 minus the mean Jensen-Shannon divergence between the tool mixes (read, search, edit, run, other) of attempts on the same task.", "Whether the agent works the same way each time, even when the score matches."],
-  icc: ["Intraclass correlation", "Share of reward variance explained by which task it is rather than by run-to-run noise (one-way random effects).", "High ICC means scores are driven by tasks, so more tasks beat more reruns."],
-  effective_attempts: ["Effective attempts per task", "k / (1 + (k − 1)·ICC): how many independent attempts the reruns are worth.", "Tells you whether another rerun adds information or just repeats it."],
   ability: ["Rasch ability", "Ability θ from a fractional-response Rasch model: P(score) = sigmoid(θ − difficulty), fitted over every run group and task, ±1.96 standard errors.", "Puts run groups on one scale that accounts for which tasks each one ran, so partial coverage compares fairly."],
   omnibus: ["Omnibus tests", `Friedman rank test and repeated-measures ANOVA across the compared run groups on the tasks they all share${STANDARD_RULE}. Kendall's W is the effect size.`, "One test of whether any run group differs, before any pairwise claim; it controls false positives across many models."],
   gap: ["Paired gap on shared tasks", "Mean per-task difference between two run groups, 95% paired t interval, Holm-adjusted p (paired t, or the exact sign test when every difference is equal), and the smallest gap a paired t test detects at 80% power (Miller 2024).", "Pairing removes task difficulty; the adjusted p and the detectable gap say whether a difference is real or noise."],
-  tests: ["Significance tests", "Paired t, Wilcoxon signed-rank, sign test, McNemar on passing the 0.5 line, paired t interval, Holm adjustment over all pairs of compared run groups, minimum detectable effect, normalized gain.", "Different tests make different assumptions; agreement across them is what makes a claim safe to publish."],
   ranks: ["Rank intervals and tiers", "Each run group's rank in 4,000 bootstrap resamples of tasks (2.5th to 97.5th percentile), and tiers of run groups not significantly different from the tier leader after Holm adjustment.", "Ranks look precise but are not; the interval shows which places in a leaderboard are actually earned."],
   judge_dumbbell: ["Two graders, side by side", "Per run group: its mean reward from each of two graders, on the cases both graded, paired across this benchmark's groups by each task's case.", "Where two graders agree, either can stand in for the other; a long line marks a run group they score differently."],
   judge_stats: ["Grader agreement", "Pearson, Spearman and Kendall correlations between two graders' rewards, across run groups and across individual cases, and their mean absolute gap.", "Rank agreement says whether the two graders would order run groups the same way."],
   judge_cases: ["Two graders, case by case", "Each point is one run group on one case.", "Shows where one grader is more generous or harsher than the other."],
-  length_bias: ["Length bias", "Rank correlation, inside each task, between a trial's output tokens and its reward, in this group; the p-value treats each task as one cluster.", "Whether longer runs score higher or lower than shorter runs of the same task."],
   discrimination: ["Task discrimination", "Item-rest correlation: how well a task's scores across run groups agree with their scores on all other tasks. Saturated tasks (field mean ≥ 0.9 or ≤ 0.1, or almost no spread) and tasks every run group scored alike have none. Grey bars are not significant for this many run groups (Benjamini-Hochberg across tasks).", "Low-discrimination and saturated tasks add noise or nothing to a ranking."],
   difficulty: ["Task difficulty and discrimination", "Each task's field mean reward (lower is harder) against its discrimination. Only outliers are named.", "The best tasks are moderately hard and discriminating; the corners show tasks to fix or drop."],
-  task_corr: ["Task correlation", "Pearson correlation of task scores across the compared run groups, one score per run group. Pairs at 0.9 or above are marked as possible duplicates only when significant for this many run groups; with few run groups, unrelated pairs reach that by chance, and the card says how many.", "Near-duplicate tasks count the same signal twice and overstate certainty."],
   round_total: ["Per round", "Each task's mean usage over its counted attempts, summed over the tasks a run group covered: what one pass over the benchmark used. Retried attempts are left out.", "What one pass over the benchmark costs each run group, in money and in tokens."],
   retried_total: ["Retries per round", "What the attempts a retry replaced spent, divided over each task's counted runs and summed over the tasks a run group covered: spend on top of Per round.", "Separates what replaced attempts cost from what the counted work cost."],
-  shared_totals: ["Shared-task totals", "Two run groups' per-round usage of their counted attempts, summed over only the tasks both have a value on, with their difference and ratio.", "Compares cost and tokens on the same work, so a run group that covered more tasks is not charged for them."],
   cost_frontier: ["Reward against cost", "Each run group's mean reward against its mean cost per trial, on a log scale. The dashed step joins the complete run groups no cheaper complete run group outscores; a hollow point covered fewer tasks and is not ranked.", "Names the run groups worth considering at each budget; a point under the step is beaten on both."],
   time_frontier: ["Reward against waiting time", "Each run group's mean reward against its median task wall time, on a log scale. The dashed step joins the complete run groups no faster complete run group outscores; a hollow point covered fewer tasks and is not ranked.", "Names the run groups worth considering when waiting is the constraint."],
-  token_split: ["Where the tokens go", "Tokens per trial split into uncached input, cached input and output, each the median across tasks, drawn as shares of their sum.", "Cached input is billed at a fraction of the price, so the split explains most price gaps between run groups with similar totals."],
   time_split: ["Where the time goes", "Mean time per trial in environment setup, agent setup, the agent working and grading, drawn as shares of the first three; grading runs after the agent finishes, outside wall time, and is shown as its own span.", "Separates the agent's own working time from the platform's overhead."],
   trial_outcomes: ["Trial outcomes", "Counted attempts, including those a retry replaced, by how they ended: scored, scored with no answer, failed by the agent or by the system, unscored, or void.", "A failed or void trial is wasted whatever it would have scored; who failed says whether to fix the agent or the platform."],
   tool_mix: ["Tool mix", "Each run group's tool calls split into reading, searching, editing, running and the rest, averaged per trial.", "Shows how a run group works: how much it reads before editing, and whether it runs code to check itself."],
@@ -86,11 +63,7 @@ export const INFO: Record<string, [label: string | null, what: string | null, wh
 };
 
 /** Which way is better for statistics that are not registry metrics. */
-export const DIRECTION: Record<string, "higher" | "lower" | "neutral"> = {
-  pass1: "higher", retry_gain: "neutral", luck: "lower", consistency: "higher", mixed_share: "lower", stable_share: "higher",
-  run_sd: "lower", best_minus_mean: "lower", cvar20: "higher", resource_consistency: "higher", action_consistency: "higher", icc: "higher",
-  effective_attempts: "neutral", agent_failure: "lower",
-};
+const DIRECTION: Record<string, "higher" | "lower" | "neutral"> = { pass1: "higher", agent_failure: "lower" };
 
 /** Reasoning efforts from least to most, for labels and for ordering a model's rows. */
 export const EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"];
@@ -169,15 +142,12 @@ export interface Model {
   flat: (key: string) => boolean;
   pair: (key: string, a: string, b: string) => Board["pairs"][number] | undefined;
   frontier: (id: string) => Board["frontier"][number] | undefined;
-  repeat: (key: string, id: string) => Board["repeats"][number] | undefined;
   statPair: (a: string, b: string) => Board["stats"]["pairs"][number] | undefined;
   /** A task's name as an axis prints it: the parts every task shares left out. */
   taskShort: (task: string) => string;
   /** A task's full name, as a tooltip or a sentence prints it. */
   taskName: (task: string) => string;
   has: (key: string) => boolean;
-  /** How many of the board's tasks hold a value of a measure. */
-  taskCount: (key: string) => number;
   /** Run groups by mean reward, then the rest in stored order. */
   order: string[];
 }
@@ -201,9 +171,8 @@ export function buildModel(d: Board): Model {
   const cfg = Object.fromEntries(d.configurations.map((c) => [c.key, c]));
   const ids = d.configurations.map((c) => c.key);
   const cellIdx = new Map<string, Map<string, Cell>>(), peaks = new Map<string, number>(), floors = new Map<string, number>();
-  const counts = new Map<string, number>(), keyTasks = new Map<string, Set<string>>();
+  const counts = new Map<string, number>();
   for (const c of d.cells) {
-    keyTasks.set(c.key, (keyTasks.get(c.key) ?? new Set()).add(c.task));
     peaks.set(c.key, Math.max(peaks.get(c.key) ?? -Infinity, c.hi ?? c.mean));
     floors.set(c.key, Math.min(floors.get(c.key) ?? Infinity, c.lo ?? c.mean));
     counts.set(c.key, (counts.get(c.key) ?? 0) + 1);
@@ -218,7 +187,6 @@ export function buildModel(d: Board): Model {
   const mfIdx = index(d.metric_field, (r) => r.key);
   const pairIdx = index(d.pairs, (r) => `${r.key}|${r.a}|${r.b}`);
   const frontierIdx = index(d.frontier, (r) => r.config);
-  const repIdx = index(d.repeats, (r) => `${r.key}|${r.config}`);
   const spIdx = index(d.stats.pairs, (r) => `${r.a}|${r.b}`);
   // Every scored task, from the stored task list, so run groups outside the compared set have their
   // tasks too; each shows its name, or `org/name` where two orgs' tasks share one.
@@ -265,46 +233,29 @@ export function buildModel(d: Board): Model {
     flat: (key) => (counts.get(key) ?? 0) >= 2 && peaks.get(key) === floors.get(key),
     pair: (key, a, b) => pairIdx.get(`${key}|${a}|${b}`),
     frontier: (id) => frontierIdx.get(id),
-    repeat: (key, id) => repIdx.get(`${key}|${id}`),
     statPair: (a, b) => spIdx.get(`${a}|${b}`),
     taskShort: (t) => { const name = shown(t); return suffix && name.endsWith(suffix) ? name.slice(0, -suffix.length) : name; },
     taskName: full,
     has: (key) => ids.some((id) => cfgIdx.has(`${key}|${id}`)),
-    taskCount: (key) => keyTasks.get(key)?.size ?? 0,
     order: [...ids].sort((a, b) => reward(b) - reward(a)),
   };
 }
 
-/** A grader's key under the grader's own name: `reward:recall` is "recall", `judge:x/y` is "Judge: x y". */
-export function graderName(key: string): string | null {
-  const own = /^(reward|judge):(.+)$/.exec(key);
-  return own ? `${own[1] === "judge" ? "Judge: " : ""}${own[2].replace(/[_/]/g, " ")}` : null;
-}
-
-/** A metric's label, unit and direction from the registry, or the board's own entry. A grader's
-    key above 1 anywhere on the board is a count with no better direction, otherwise a score. */
+/** A metric's label, unit and direction from the registry, or the board's own entry. */
 export function meta(m: Model, key: string): { label: string; unit: string; direction: "higher" | "lower" | "neutral" } {
-  const r = m.reg[key], i = INFO[key], own = graderName(key);
+  const r = m.reg[key], i = INFO[key];
   if (r) return { label: r.label, unit: r.unit, direction: r.direction };
-  // The field holds the compared run groups only, so the cells speak for a group with none.
-  if (own) return Math.max(m.metricField(key)?.hi ?? 0, m.peak(key)) > 1 ? { label: own, unit: "count", direction: "neutral" } : { label: own, unit: "fraction", direction: "higher" };
   return { label: i?.[0] ?? key, unit: "fraction", direction: DIRECTION[key] ?? "higher" };
 }
-
-/** What a grader criterion (`judge:` key) is, since no registry row describes one. */
-const JUDGE_INFO = ["A criterion the grader scored on each case, averaged per task and then over the run group's tasks.",
-  "Shows which run groups the grader rates higher on this one criterion."] as const;
 
 /** The label, method and reason shown in a chart's (i) and tooltip. */
 export function whatWhy(m: Model, key: string): { label: string; what: string; why: string } {
   const i = INFO[key], r = m.reg[key];
-  // A grader's criterion has no registry row; its cells and run-group rows are plain means.
-  const j = key.startsWith("judge:") ? JUDGE_INFO : undefined;
-  const text = r?.method || i?.[1] || j?.[0] || "";
+  const text = r?.method || i?.[1] || "";
   // A model board compares every group with attempts, so its help drops Standard's rule for choosing run groups.
   const what = m.d.group.kind === "model"
     ? text.replace(STANDARD_RULE, "").replaceAll("compared run groups", setName(m, "")) : text;
-  return { label: meta(m, key).label, what: say(m, what), why: say(m, i?.[2] ?? j?.[1] ?? "") };
+  return { label: meta(m, key).label, what: say(m, what), why: say(m, i?.[2] ?? "") };
 }
 
 /** A board row's selection and Export id: a model group's key (two groups of one model share a

@@ -7,7 +7,7 @@ import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { CARDS, SECTORS, type Card } from "./board-cards";
 import type { Built, View } from "./board-charts";
-import { boardRowId, buildModel, distinguish, EFFORTS, fmt, graderName, meta, modelShort, say, whatWhy, type Model } from "./board-model";
+import { boardRowId, buildModel, distinguish, EFFORTS, fmt, meta, modelShort, say, whatWhy, type Model } from "./board-model";
 import { PALETTE, readTheme, type Theme } from "./board-theme";
 import { ChartKey, chip } from "./board-ui";
 import { EChart, type ChartHub } from "./echart";
@@ -129,22 +129,10 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = fa
 }
 
 
-/** A card's measure picker: measures every task records first, then each grader's own measures with
-    how many tasks record them, behind a fold when there are many (RandomBench offered 55, 2026-11-03). */
+/** A card's measure picker: one chip per measure the card offers. */
 export function MetricChips({ v, list, metric, choose }: { v: View; list: string[]; metric: string; choose: (k: string) => void }) {
-  const all = v.m.tasks.length;
-  const some = list.filter((k) => graderName(k) !== null && v.m.taskCount(k) < all);
-  const wide = list.filter((k) => !some.includes(k));
-  /** One measure's chip, with its task count when only some tasks record it. */
-  const one = (k: string) => <button key={k} type="button" aria-pressed={metric === k} title={whatWhy(v.m, k).why} className={chip(metric === k)} onClick={() => choose(k)}>
-    {whatWhy(v.m, k).label}{some.includes(k) ? <span className="ml-1 text-muted">{v.m.taskCount(k)}/{all}</span> : null}</button>;
-  const graders = <div role="group" aria-label="Grader measures" className="flex flex-wrap gap-1">{some.map(one)}</div>;
-  return <div className="space-y-1">
-    {wide.length ? <div role="group" aria-label="Metric" className="flex flex-wrap gap-1">{wide.map(one)}</div> : null}
-    {some.length ? some.length > 8
-      ? <details open={some.includes(metric)} className="text-xs"><summary className="cursor-pointer text-muted">{some.length} measures only some tasks&apos; graders record</summary><div className="mt-1">{graders}</div></details>
-      : <div className="space-y-1"><div className="text-xs text-muted">Recorded by some tasks&apos; graders</div>{graders}</div> : null}
-  </div>;
+  return <div role="group" aria-label="Metric" className="flex flex-wrap gap-1">{list.map((k) =>
+    <button key={k} type="button" aria-pressed={metric === k} title={whatWhy(v.m, k).why} className={chip(metric === k)} onClick={() => choose(k)}>{whatWhy(v.m, k).label}</button>)}</div>;
 }
 
 /** Whether the half-width card at *i* has no neighbour in its two-column row: the cards before it since the

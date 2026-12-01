@@ -1,0 +1,28 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-110-analytics-removals"
+  at: "2026-12-01T03:18:45.301124Z"
+  kind: reread
+  status: pass
+  method: "Searched the whole note for every removed card title, statistic, stored field and helper (task_corr, length_bias, JUDGED, repeat and tail measures, pass-line consistency fields, paired-test columns, usage.shared, repeats, STATS_FIELDS, Plain, Sum of medians, the 13 card titles) and read each passage found against analyze_statistics.py, analyze_stats.py, analyze_parts.py, board-cards.tsx, board-charts.ts, board-model.ts and analyze-board.ts; a two-build run on origin/main's eleven parity fixtures showed every kept key equal. Passages naming no removed part were not re-read."
+  details: "STA-110 (2026-11-30): the statistics, stored-parts, timing, parity, web-board and hide-or-relabel passages drop the 13 removed cards and the statistics only they read; a history paragraph lists what was removed, and the task_corr part's assemble skip is stated."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-110-analytics-removals"
+  at: "2026-12-01T03:18:46.572974Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: campaigns.md is named because analyze-board.md changed, docs-authoring.md because docs_seed/analyze.json changed, zero-display-sync.md because analyze_stats.py changed. Searched each body for the removed card titles, task_corr, length_bias, the repeat, tail and paired-test fields, usage.shared, repeats, STATS_FIELDS and analyze.json; no hit describes the changed code. These notes were not otherwise read."
+  details: "Attestation only: STA-110 removes 13 Analyze board cards, their statistics and the guide text naming them; no claim in these notes moves."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-110-analytics-removals"
+  at: "2026-12-01T03:18:46.572974Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: campaigns.md is named because analyze-board.md changed, docs-authoring.md because docs_seed/analyze.json changed, zero-display-sync.md because analyze_stats.py changed. Searched each body for the removed card titles, task_corr, length_bias, the repeat, tail and paired-test fields, usage.shared, repeats, STATS_FIELDS and analyze.json; no hit describes the changed code. These notes were not otherwise read."
+  details: "Attestation only: STA-110 removes 13 Analyze board cards, their statistics and the guide text naming them; no claim in these notes moves."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-110-analytics-removals"
+  at: "2026-12-01T03:18:46.572974Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: campaigns.md is named because analyze-board.md changed, docs-authoring.md because docs_seed/analyze.json changed, zero-display-sync.md because analyze_stats.py changed. Searched each body for the removed card titles, task_corr, length_bias, the repeat, tail and paired-test fields, usage.shared, repeats, STATS_FIELDS and analyze.json; no hit describes the changed code. These notes were not otherwise read."
+  details: "Attestation only: STA-110 removes 13 Analyze board cards, their statistics and the guide text naming them; no claim in these notes moves."

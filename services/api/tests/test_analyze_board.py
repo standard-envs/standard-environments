@@ -1857,22 +1857,15 @@ async def test_a_board_read_from_its_parts_is_the_document_its_refresh_built(
     benchmark, _, _ = await _scored(session, THREE)
     await drain_score_queue(session)
     [stored] = await _boards(session, benchmark)
-    assert stored.document["cells"] and stored.document["stats"]["task_corr"]
-    matrix = await session.scalar(
-        sa.select(AnalyzeBoardPart.content).where(
-            AnalyzeBoardPart.board_id == stored.board_id,
-            AnalyzeBoardPart.part == '["stats", "task_corr"]',
-        )
-    )
-    assert set(matrix) == {"tasks", "r"} and len(matrix["r"]) == 9
+    assert stored.document["cells"] and stored.document["stats"]["tasks"]
+    names = await _parts(session, stored.board_id)
+    assert not [name for name in names if json.loads(name)[0] == "stats"]
     assert _sorted(stored.document) == _sorted(built[stored.board_id])
 
 
-async def test_the_parts_downgrade_rebuilds_the_document_with_its_matrix_as_rows(
-    session, users
-):
+async def test_the_parts_downgrade_rebuilds_the_document_its_parts_hold(session, users):
     """The downgrade's SQL rebuilds each board as the older release stored it: the
-    document the parts assemble to, the correlation matrix expanded to pair rows."""
+    document the parts assemble to."""
     benchmark, _, _ = await _scored(session, THREE)
     await drain_score_queue(session)
     [stored] = await _boards(session, benchmark)
@@ -1888,7 +1881,6 @@ async def test_the_parts_downgrade_rebuilds_the_document_with_its_matrix_as_rows
         )
     )
     rebuilt = await session.scalar(sa.text("SELECT document FROM rebuilt"))
-    assert len(rebuilt["stats"]["task_corr"]) == 9
     assert rebuilt == stored.document
 
 
@@ -1945,6 +1937,18 @@ def test_the_web_parts_fixture_is_what_the_api_splits_its_board_into():
         {"part": p.part, "digest": p.digest, "content": p.content}
         for p in analyze_parts.split(document)
     ]
+
+
+def test_a_stored_correlation_matrix_part_assembles_into_no_document():
+    """A board stored before STA-110 keeps its `["stats", "task_corr"]` part until its
+    next refresh; the read leaves it out, and a split writes no stats part."""
+    board = {"stats": {"tiers": {"c0": 1}}, "configs": []}
+    stored = [
+        (analyze_parts.BOARD_PART, board),
+        ('["stats", "task_corr"]', {"tasks": ["t1", "t2"], "r": [1, 0.5, 0.5, 1]}),
+    ]
+    assert analyze_parts.assemble(stored) == board
+    assert [p.part for p in analyze_parts.split(board)] == [analyze_parts.BOARD_PART]
 
 
 def test_a_run_groups_key_follows_its_digest_and_widens_only_on_a_clash():
@@ -3210,8 +3214,9 @@ def test_a_task_whose_retry_spent_nothing_on_a_measure_still_counts_as_retried()
     assert rounds["cost_usd"]["retried_tasks"] == 1
 
 
-def test_usage_totals_sum_each_run_groups_tasks_and_pair_only_shared_ones():
-    """A round sums a run group's own task means; a pair sums the tasks both ran."""
+def test_usage_totals_sum_each_run_groups_tasks_and_store_no_pair_sums():
+    """A round sums a run group's own task means. The pair sums that only the removed
+    Shared-task totals card drew are not stored (STA-110)."""
     from ge_api.services.analyze_stats import usage_totals
 
     cells = [_usage_cell("a", t, "cost_usd", 1.0) for t in ("o/A", "o/B", "o/C")]
@@ -3221,21 +3226,12 @@ def test_usage_totals_sum_each_run_groups_tasks_and_pair_only_shared_ones():
         (r["config"], r["key"]): (r["total"], r["tasks"]) for r in usage["rounds"]
     }
     assert rounds == {("a", "cost_usd"): (3.0, 3), ("b", "cost_usd"): (6.0, 3)}
-    assert usage["shared"] == [
-        {
-            "a": "a",
-            "b": "b",
-            "key": "cost_usd",
-            "tasks": 2,
-            "a_total": 2.0,
-            "b_total": 4.0,
-        }
-    ]
+    assert set(usage) == {"rounds"}
 
 
-def test_usage_totals_drop_a_task_one_run_group_lacks_and_total_input_with_output():
-    """A measure missing on one task drops that task from the pair's sums for both run
-    groups, and total tokens is input plus output on the tasks that have both."""
+def test_usage_totals_total_input_with_output_on_the_tasks_that_have_both():
+    """Total tokens is input plus output on the tasks that have both, so a task missing
+    output tokens leaves the run group's total."""
     from ge_api.services.analyze_stats import usage_totals
 
     keys = ("input_tokens", "output_tokens")
@@ -3251,19 +3247,7 @@ def test_usage_totals_drop_a_task_one_run_group_lacks_and_total_input_with_outpu
         if (c["config"], c["task"], c["key"]) != ("b", "o/B", "output_tokens")
     ]
     usage = usage_totals(cells, ["a", "b"])
-    shared = {r["key"]: r for r in usage["shared"]}
-    assert (shared["input_tokens"]["tasks"], shared["input_tokens"]["a_total"]) == (
-        2,
-        20.0,
-    )
-    assert (shared["output_tokens"]["tasks"], shared["output_tokens"]["a_total"]) == (
-        1,
-        10.0,
-    )
-    assert (shared["total_tokens"]["tasks"], shared["total_tokens"]["b_total"]) == (
-        1,
-        20.0,
-    )
     rounds = {(r["config"], r["key"]): r for r in usage["rounds"]}
     assert rounds[("a", "total_tokens")]["total"] == 40.0
     assert rounds[("b", "total_tokens")]["tasks"] == 1
+    assert rounds[("b", "total_tokens")]["total"] == 20.0

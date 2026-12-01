@@ -134,10 +134,10 @@ it("hands its actions only the first run groups of a longer selection, up to the
   render(<QueryClientProvider client={client}><AnalyzeBoard source={SOURCE} userId="owner" selected={[row(B), row(A)]} select={vi.fn()} limit={1} actions={actions} /></QueryClientProvider>);
   await screen.findByRole("region", { name: "Lineup" });
   expect(actions).toHaveBeenLastCalledWith([expect.objectContaining({ id: B.id })], expect.any(String));
-  expect(screen.getAllByRole("img", { name: "Ranked, with 95% intervals" })).toHaveLength(1);
-  // No judge pairing stored, so its pairing charts stay hidden; the group's own length bias stays.
+  expect(screen.getAllByRole("img", { name: "Rasch ability" })).toHaveLength(1);
+  // No judge pairing stored, so its pairing charts stay hidden; the group's own judge checks stay.
   expect(screen.queryByRole("img", { name: "Two graders, side by side" })).toBeNull();
-  expect(screen.getByRole("img", { name: "Length bias" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: /Not measurable yet/ })).toBeTruthy();
 });
 
 it("adds and removes run groups through the page's selection, by run group row id", async () => {
@@ -178,19 +178,19 @@ function drawn(title: string) {
 it("draws only the lineup on every chart while it is smaller than the board, and every run group otherwise", async () => {
   serve();
   mount([row(A)]);
-  await screen.findByRole("img", { name: "Ranked, with 95% intervals" });
-  expect(drawn("Ranked, with 95% intervals")).toEqual({ rows: 1, pressed: "Lineup" });
+  await screen.findByRole("img", { name: "Rasch ability" });
+  expect(drawn("Rasch ability")).toEqual({ rows: 1, pressed: "Lineup" });
   expect(drawn("Pass rate at the line")).toEqual({ rows: 1, pressed: "Lineup" });
   cleanup();
   serve();
   mount([row(A), row(B)]);
-  await screen.findByRole("img", { name: "Ranked, with 95% intervals" });
-  expect(drawn("Ranked, with 95% intervals")).toEqual({ rows: 2, pressed: "All" });
+  await screen.findByRole("img", { name: "Rasch ability" });
+  expect(drawn("Rasch ability")).toEqual({ rows: 2, pressed: "All" });
   cleanup();
   serve();
   mount([]);
-  await screen.findByRole("img", { name: "Ranked, with 95% intervals" });
-  expect(drawn("Ranked, with 95% intervals")).toEqual({ rows: 2, pressed: "All" });
+  await screen.findByRole("img", { name: "Rasch ability" });
+  expect(drawn("Rasch ability")).toEqual({ rows: 2, pressed: "All" });
 });
 
 it("keeps a chart's own All or Lineup choice when the lineup changes, while the other charts follow it", async () => {
@@ -199,12 +199,12 @@ it("keeps a chart's own All or Lineup choice when the lineup changes, while the 
   /** The board for *selected* rows, re-rendered in place so each card keeps its state. */
   const board = (selected: string[]) => <QueryClientProvider client={client}><AnalyzeBoard source={SOURCE} userId="owner" selected={selected} select={vi.fn()} limit={20} /></QueryClientProvider>;
   const view = render(board([row(A)]));
-  const ranked = (await screen.findByRole("img", { name: "Ranked, with 95% intervals" })).closest("article")!;
+  const ranked = (await screen.findByRole("img", { name: "Rasch ability" })).closest("article")!;
   fireEvent.click(within(ranked).getByRole("button", { name: "All" }));
-  expect(drawn("Ranked, with 95% intervals")).toEqual({ rows: 2, pressed: "All" });
+  expect(drawn("Rasch ability")).toEqual({ rows: 2, pressed: "All" });
   expect(drawn("Pass rate at the line")).toEqual({ rows: 1, pressed: "Lineup" });
   view.rerender(board([row(B)]));
-  expect(drawn("Ranked, with 95% intervals")).toEqual({ rows: 2, pressed: "All" });
+  expect(drawn("Rasch ability")).toEqual({ rows: 2, pressed: "All" });
   expect(drawn("Pass rate at the line")).toEqual({ rows: 1, pressed: "Lineup" });
 });
 
@@ -214,7 +214,7 @@ it("says a chart set to Lineup is the exception once the lineup is cleared, sinc
   /** The board for *selected* rows, re-rendered in place so each card keeps its state. */
   const board = (selected: string[]) => <QueryClientProvider client={client}><AnalyzeBoard source={SOURCE} userId="owner" selected={selected} select={vi.fn()} limit={20} /></QueryClientProvider>;
   const view = render(board([row(A)]));
-  const ranked = (await screen.findByRole("img", { name: "Ranked, with 95% intervals" })).closest("article")!;
+  const ranked = (await screen.findByRole("img", { name: "Rasch ability" })).closest("article")!;
   fireEvent.click(within(ranked).getByRole("button", { name: "Lineup" }));
   view.rerender(board([]));
   expect(screen.getByText(/No run group chosen: every chart shows every run group, except one set to Lineup\./)).toBeTruthy();
@@ -480,27 +480,23 @@ it("names a model board's rows by their model, and calls them model groups", asy
 });
 
 it("draws every run group on a card that draws only the lineup when no lineup is chosen", async () => {
-  // Shaped as `usage_totals` stores it: each run group's round, and each pair's sums over the tasks both ran.
+  // Shaped as `usage_totals` stores it: each run group's round.
   const usage = { rounds: [{ config: "c0", key: "cost_usd", total: 0.75, tasks: 3, retried: 0, retried_tasks: 0 },
-    { config: "c1", key: "cost_usd", total: 0.5, tasks: 3, retried: 0, retried_tasks: 0 }],
-    shared: [{ a: "c0", b: "c1", key: "cost_usd", tasks: 3, a_total: 0.75, b_total: 0.5 }] };
+    { config: "c1", key: "cost_usd", total: 0.5, tasks: 3, retried: 0, retried_tasks: 0 }] };
   serve({ board: { ...stored, usage } });
   mount([]);
-  const tests = (await screen.findByRole("heading", { name: /Every paired test/ })).closest("article")!;
-  expect(within(tests).getByRole("button", { name: "All" }).getAttribute("aria-pressed")).toBe("true");
-  expect(within(tests).getByText(`${labelFor(A)} vs ${labelFor(B)}`)).toBeTruthy();
-  const totals = screen.getByRole("heading", { name: /Shared-task totals/ }).closest("article")!;
-  expect(within(totals).queryByText(/Add two run groups/)).toBeNull();
-  expect(within(totals).getByText(`${labelFor(A)} vs ${labelFor(B)}`)).toBeTruthy();
-  fireEvent.click(within(totals).getByRole("button", { name: "Lineup" }));
-  expect(within(totals).getByText("Add two run groups to compare their totals.")).toBeTruthy();
+  await screen.findByRole("img", { name: "Gap on shared tasks" });
+  expect(drawn("Gap on shared tasks")).toEqual({ rows: 2, pressed: "All" });
+  const gap = screen.getByRole("img", { name: "Gap on shared tasks" }).closest("article")!;
+  fireEvent.click(within(gap).getByRole("button", { name: "Lineup" }));
+  expect(drawn("Gap on shared tasks")).toEqual({ rows: NaN, pressed: "Lineup" });
   // Neither run group retried an attempt, so the retries card is left out.
   expect(screen.queryByRole("heading", { name: /Retries per round/ })).toBeNull();
 });
 
 it("shows what retried attempts spent beside Per round once a run group retried one", async () => {
   const usage = { rounds: [{ config: "c0", key: "cost_usd", total: 0.75, tasks: 3, retried: 0.25, retried_tasks: 1 },
-    { config: "c1", key: "cost_usd", total: 0.5, tasks: 3, retried: 0, retried_tasks: 0 }], shared: [] };
+    { config: "c1", key: "cost_usd", total: 0.5, tasks: 3, retried: 0, retried_tasks: 0 }] };
   serve({ board: { ...stored, usage } });
   mount([]);
   const card = (await screen.findByRole("heading", { name: /Retries per round/ })).closest("article")!;
@@ -509,13 +505,30 @@ it("shows what retried attempts spent beside Per round once a run group retried 
   expect(round.textContent).toMatch(/counted attempts/);
 });
 
+it("draws none of the cards STA-110 removed, and keeps Time's By task", async () => {
+  serve();
+  mount([]);
+  await screen.findByRole("region", { name: "Lineup" });
+  /** The card titles in the sector named *name*, each without its (i) button. */
+  const titles = (name: string) => within(screen.getByRole("region", { name })).queryAllByRole("heading", { level: 3 }).map((h) => h.firstChild?.textContent);
+  const removed: Record<string, string[]> = {
+    "Cost and tokens": ["Shared-task totals", "Ranked", "By task", "Where the tokens go"],
+    "Outcome and quality": ["Ranked, with 95% intervals", "By task", "How even across tasks"],
+    "Consistency and reruns": ["Reliability measures", "Same task, rerun"],
+    "Head to head and significance": ["Every paired test"],
+    "Grader agreement": ["Length bias"],
+    Tasks: ["Every task, every run group", "Task correlation"],
+  };
+  for (const [sector, gone] of Object.entries(removed)) expect(titles(sector).filter((t) => gone.includes(t ?? ""))).toEqual([]);
+  expect(titles("Time and speed")).toContain("By task");
+});
+
 it("leaves out the rerun cards on a board where no run group reran a task", async () => {
   // The stored board ran each task once in both run groups.
   serve();
   mount([]);
   const section = await screen.findByRole("region", { name: "Consistency and reruns" });
   expect(within(section).queryByText("pass@k and pass^k")).toBeNull();
-  expect(within(section).queryByText("Same task, rerun")).toBeNull();
   expect(within(section).getByText("Trial outcomes")).toBeTruthy();
 });
 
@@ -541,7 +554,7 @@ it("collapses the lineup without losing its picker, actions, selection or chart 
   const checkbox = screen.getByRole("checkbox", { name: labelFor(A) });
   const name = screen.getByRole("textbox", { name: "Export name" }) as HTMLInputElement;
   fireEvent.change(name, { target: { value: "Keep this export" } });
-  const ranked = screen.getByRole("img", { name: "Ranked, with 95% intervals" }).closest("article")!;
+  const ranked = screen.getByRole("img", { name: "Rasch ability" }).closest("article")!;
   fireEvent.click(within(ranked).getByRole("button", { name: "All" }));
   const requests = urls(fetchMock);
   collapse.focus();
@@ -563,7 +576,7 @@ it("collapses the lineup without losing its picker, actions, selection or chart 
   expect((screen.getByRole("checkbox", { name: labelFor(A) }) as HTMLInputElement).checked).toBe(true);
   expect(screen.getByRole("textbox", { name: "Export name" })).toBe(name);
   expect(name.value).toBe("Keep this export");
-  expect(drawn("Ranked, with 95% intervals")).toEqual({ rows: 2, pressed: "All" });
+  expect(drawn("Rasch ability")).toEqual({ rows: 2, pressed: "All" });
   expect(select).not.toHaveBeenCalled();
   expect(urls(fetchMock)).toEqual(requests);
 });

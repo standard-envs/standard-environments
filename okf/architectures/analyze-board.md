@@ -66,7 +66,6 @@ covers:
   - "services/api/tests/test_analyze_board_public.py"
   - "services/api/tests/test_analyze_statistics.py"
   - "services/api/tests/test_analyze_statistics_parity.py"
-  - "services/api/tests/test_analyze_statistics_plain.py"
   - "services/api/tests/analyze_statistics_support.py"
   - "services/api/tests/fixtures/analyze_statistics_golden.json"
   - "scripts/time_group_statistics.py"
@@ -727,9 +726,7 @@ $525.19 (the leaderboard no longer adds them); the query takes 85 to 334 ms on i
 `retried` the same way (`analyze-board.ts`), as their totals summed retries in. The
 worker's start-up pass (`project_queued`) marks every stored board whose `board` part lacks
 a section `BOARD_SECTIONS` names, holds a usage round without a field
-`USAGE_ROUND_FIELDS` names, or holds statistics without a field `STATS_FIELDS` names
-(`task_corr_marks`, which every statistics pass writes since the 2026-11-03 significance
-change), or is a group board whose stored page lacks `task_keys` (2026-11-27, 23 group
+`USAGE_ROUND_FIELDS` names, or is a group board whose stored page lacks `task_keys` (2026-11-27, 23 group
 pages on production, scanned in 1.6 ms), or is a custom or dataset group board whose
 stored page lacks `saved_order` (added 2026-11-27; no earlier build wrote it, so each is
 rebuilt once), and asks its owner's rebuild, in one commit
@@ -788,33 +785,30 @@ the covered tasks (`task`, the `org/name` key every cell and statistic uses, wit
 `org`, `name` and `case`), and `stats`: per-configuration means, pass rates at 0.3, 0.5
 and 0.7, pass@k and pass^k when tasks repeat, paired comparisons with Holm-adjusted p,
 an omnibus test (the card's verdict says whether the Friedman test and the ANOVA agree, or that one could not be computed, and
-names up to three pairs that hold after the Holm adjustment, or says none does), rank intervals and tiers, task discrimination and correlation, a Rasch
-fit and length bias (2026-11-03: within each task, output tokens and reward both ranked, from five
-ranked trials (counted after same-length tasks drop out), the p-value clustered by task). Also from 2026-11-03: a task's discrimination is stored as none when
+names up to three pairs that hold after the Holm adjustment, or says none does), rank intervals and tiers, task discrimination and a Rasch
+fit. Since 2026-11-03 a task's discrimination is stored as none when
 it is saturated or its scores do not vary (sd under 1e-9) and carries `discrimination_significant`
-(Benjamini-Hochberg across tasks over `_correlation_p`); `task_corr_marks` lists the pairs at r >= 0.9
-that the same test holds significant and the number of such pairs chance alone would give.
-`_correlation_p` counts every ordering of the groups exactly up to seven groups (5,040 orderings; 24,531
-pairs took 0.79 s); with more it takes the t test on r, raised to the share of orderings that leave a tied
+(Benjamini-Hochberg across tasks over `_correlation_p`).
+`_correlation_p` counts every ordering of the groups exactly up to seven groups (5,040 orderings); with
+more it takes the t test on r, raised to the share of orderings that leave a tied
 row unchanged, doubled for a symmetric row that one ordering mirrors (r = -1), as the test is two-sided.
-Above seven groups the chance count comes from 999 seeded orderings, which an expected count tolerates
-(0.2 s for 254 tasks of 8 groups, 2 s for 600 tasks of 14; the smooth t tail put two one-hot rows of
-eight at 0.001 against the orderings' 1/8). Since 2026-11-17 `_pairs_correlation_p` counts the duplicate-task
-pairs together: `_pair_shares` takes one matrix product of the standardised task rows per slab of orderings,
-which gives every pair's r at once, where each pair's row was gathered for every ordering. The exact and the
-seeded counts both use it, and p, `chance` and the marks come out the same, byte for byte on the parity
-fixtures (10 groups by 330 tasks, Apple M5 Max: `_duplicate_marks` 0.49 s, now 0.10 s). The seeded count
-no longer computes the hits share, which only the exact count reads. The rank intervals' 4,000 resamples
-are likewise drawn as one array from the fixed seed and ranked along an axis, which gives the stream and
-ranks the one-resample loop gave (`_field` 0.098 s, now 0.018 s). A plain t test reads two five-group rows scored 1, 1, 0, 0, 0 alike as p = 0, where 12 of
-the 120 orderings give that pattern (RandomBench, 2026-11-03: 0 of 9,453 pairs marked, against 199 under
-the t test); a sample of 999 orderings, tried first, could never mark a real duplicate across hundreds of
-pairs, since its smallest p is 0.001. A pair whose differences are all equal and non-zero (spread under
+A plain t test reads two five-group rows scored 1, 1, 0, 0, 0 alike as p = 0, where 12 of
+the 120 orderings give that pattern. The rank intervals' 4,000 resamples
+are drawn as one array from the fixed seed and ranked along an axis, which gives the stream and
+ranks the one-resample loop gave (`_field` 0.098 s, now 0.018 s). A pair whose differences are all equal and non-zero (spread under
 1e-9, so float noise counts) stores `p_t` none and joins its Holm family, the tiers and the comparison
 verdicts (`comparison_verdicts._measure_rows`) with its exact sign test p (`family_p`: 2 / 2**n), so it
-decides from six tasks up, and the Gap card's explanation names that test; `cvar20_flat` flags a one-valued tail; `irt_ability` carries each group's
-`tasks`, the scored tasks that place it; and length bias takes rho, its p and its trial count `n` over the tasks
-whose trials differ in length, so the card's "n trials in k tasks" describes one sample.
+decides from six tasks up, and the Gap card's explanation names that test; `irt_ability` carries each group's
+`tasks`, the scored tasks that place it.
+STA-110 (2026-11-30) removed these statistics with the board cards they fed: the task correlation
+matrix (`task_corr`) and its duplicate-pair marks (`task_corr_marks`, built by `_pairs_correlation_p`,
+`_pair_shares` and `_duplicate_marks`), length bias (`length_bias`, and the `JUDGED` trial query that fed
+it), `stable_solve`, each configuration's repeat and tail measures (`run_sd`, `best_minus_mean`, `icc`,
+`effective_attempts`, `stable_share`, `cvar20`, `cvar20_flat`, `action_consistency`,
+`resource_consistency`), the `consistency`, `mixed_share`, `luck` and `retry_gain` of each configuration's
+`pass` lines, and the Wilcoxon, McNemar and normalized-gain columns of `pairs`. It also removed the board's
+`repeats` section and `usage.shared`, the per-pair shared-task totals. On origin/main's eleven parity
+fixtures, both builds wrote the same value for every key the new one keeps.
 On a model setup's board (2026-11-02), `compared_set` receives every model group with
 attempts, complete or not, as its complete set. Its field statistics therefore compare all of
 those groups over the tasks every one of them has a reward on, as a Standard board compares its
@@ -926,8 +920,6 @@ The board build adds three sections to the document, and the status read adds on
   35,018 cells against 118,043 unkeyed, in 4.5 to 6.4 s against 10.9 to 16.7 s, with the part
   equal both ways on three passes. A row is shown under `analyze_cells.public_keys`, the
   `config_keys` prefix rule over a sha256 of the same input, never under its config key.
-- **`stats.length_bias`** now ranks only trials a judge graded (`analyze_queries.JUDGED`: a
-  trial with a scored criterion of a judge kind). Each point carries its configuration.
 - **`stats.judging`**, added per viewer by the status read (`analyze_judging.board_judging`),
   as `regrades` is. It reads every `trial_grades` row of the board's runs the viewer may read,
   counted and additional, and names each grade's judge by its grading job's `REWARDKIT_JUDGE`,
@@ -959,9 +951,7 @@ stored values for the `TOOL_CLASSES` rows and the environment-setup derivation t
 
 The web board opens each per-task card on a table: tasks ranked by how far the compared run
 groups differ there (a ratio for a measure spanning ten times or more), with search and Show
-all, and the chart behind a switch. The Tasks section's discrimination, duplicate-pair and
-grid cards do the same, and the correlation heatmap draws only tasks in a pair at the
-duplicate line.
+all, and the chart behind a switch. The Tasks section's discrimination card does the same.
 
 ## Stored as parts
 
@@ -976,9 +966,10 @@ publication delete cascades to. The parts are:
 - `["cells", <run group>, <task>]` and `["task_field", <task>]`: the rows one scored
   trial can change. The board-wide part keeps an empty list for each, so a section with
   no rows still assembles as one.
-- `["tasks"]`, the task list, and `["stats", "task_corr"]`, the task correlation matrix
-  stored as its task list and row-major values (`{tasks, r}`), which expand back to the
-  same `{a, b, r}` rows.
+- `["tasks"]`, the task list. Until 2026-11-30 (STA-110) a `["stats", "task_corr"]` part held
+  the task correlation matrix. A board stored before then keeps that part until its next store
+  or the stacked STA-110 follow-up's migration deletes it; `assemble` (`analyze_parts.py`) and the web's
+  `assembleBoard` skip every `["stats", …]` part, so it never overwrites `stats`.
 - `["board"]`: everything else, configurations, statistics and pairs included.
 
 Leaderboard evidence lives beside those document parts as `["pageEvidence", <page_id>,
@@ -1729,10 +1720,8 @@ differ from it by a millisecond or two. The judge step stores its board through 
   not the in-memory work after them).
 - `descriptive_ms`, `statistics_ms`, `sectors_ms`, `clean_ms`: the descriptive SQL and the
   reads after it, the statistics and sectors threads (timed from outside, so the hand-off
-  counts), and the recursive clean of the document. Since 2026-11-17 that clean skips a `Plain` list.
-  `task_corr` (108,900 task pairs on a 330-task board) is one: it is built from the correlation matrix
-  as Python floats, none for NaN or infinity, so there is nothing to clean. Walking it took 0.095 s, in
-  `group_statistics` and again in the document's own clean, which took 142 to 188 ms in all.
+  counts), and the recursive clean of the document. From 2026-11-17 the clean skipped the `Plain`
+  task correlation list; both went with the task correlation card on 2026-11-30 (STA-110).
 - `page_ms`, `parts_ms`, `inputs_ms`, `keys_ms`: `_keep_page`, `store_parts`, `store_inputs`,
   `store_board_keys` (the board's stored keys, Delivery through Zero).
 - `setup_wait_ms`: the wait for `lock_setup`.
@@ -1771,13 +1760,15 @@ node gate (`scripts/run_zero_tests.py`) uses with its own scheme list, and
 on the seeded fixtures of `services/api/tests/analyze_statistics_support.py`. With `--dump DIR` it
 writes each output as JSON with repr floats, and `--module PATH` loads another revision's
 `analyze_statistics.py`, so two revisions compare byte for byte. `test_analyze_statistics_parity.py`
-holds eleven fixtures to digests recorded before the 2026-11-17 rewrites (floats to nine digits, the
-marks and `chance` exactly). The Rasch fit's `irt_ability` and `irt_difficulty` are compared by a
+holds eleven fixtures to digests recorded before the 2026-11-17 rewrites (floats to nine digits).
+STA-110 (2026-11-30) re-recorded them without the removed fields. The three-attempt fixture's rewards
+changed too, since the removed extra measures had drawn from its random stream; run on the old
+fixtures, both builds wrote the same value for every kept key. The Rasch fit's `irt_ability` and `irt_difficulty` are compared by a
 relative tolerance instead, since L-BFGS-B stops at its default tolerance and lands on different
 digits per platform (a Linux run moved `irt_difficulty` on one fixture). `IRT_RTOL` is 1e-9, about
 60 times the largest Mac-to-Linux gap measured on 2026-11-17 (1.6e-11), and `gap` prints the
-largest difference on the machine that runs it. `test_analyze_statistics_plain.py` holds the `Plain` list, and
-`cli/tests/test_time_group_statistics.py` holds the script.
+largest difference on the machine that runs it. `cli/tests/test_time_group_statistics.py` holds the
+script.
 
 ## Delivery through Zero
 
@@ -1915,27 +1906,19 @@ its counted attempts; until 2026-11-02 it added retried spend too, which made Ra
 Model group 1 read $171.60 over 254 tasks against $0.608 a trial. Retries per round ranks,
 on a linear axis, what the attempts a retry replaced spent for one round (`retried`), its
 tooltip naming the tasks that had one and the share it adds to the round; it shows only on
-a board where some run group retried. Shared-task totals sums the counted attempts too.
-Shared-task totals is a table of the drawn run groups' pairs, or a lone lineup run
-group against every other. Each row gives the tasks both
-measured, both totals, their difference and their ratio; a ratio over a zero is "not computable".
-A pair with no task both ran that has a value is counted under the table ("18 pairs have no
-task both ran with a value"), a summary that opens to name them; on RandomBench, 18 of the 28
-pairs of its 8 run groups have no cost row (computed read-only from its stored cells, 2026-11-01).
+a board where some run group retried.
 Money, tokens and time draw on a log axis; a count does when every drawn value is above 0 and
 the largest is ten or more times the smallest (`logScale`), so RandomBench's turns, 11 to 1,411
 per trial, draw as dots and skills used, 0 to 3, as bars; Failure signals follows the same rule.
 By task counts the field's bands among its drawn values, so a lineup under ten times against a
 wider field still gets the log axis (48 stored run group lines of turns did not).
-Wall time per trial and Length bias's output tokens are log axes too; a trial with no output tokens
-is left off Length bias's axis and counted under the chart. Where the tokens go and Where the time goes draw each part as
-its share of the run group's total, with that total printed at the bar's end (Where the time goes
+Wall time per trial is a log axis too. Where the time goes draws each part as
+its share of the run group's total, with that total printed at the bar's end (it
 shares only setup, agent setup and the agent working, each out of the three together, not out of wall time; grading
 runs after the agent finishes, so it follows the bar as its own span, 2026-11-03), so a
-run group whose trials ran 290M tokens or 5.6 hours no longer flattens the rest. A token part is
-its median across tasks, and medians do not add up to a median total, so the hover names its bar's end
-"Sum of medians"; on RandomBench that sum is within 6% of the median per-task total. The time
-parts are means, so their end is the total. A part a run group did not record is unknown, not
+run group whose trials ran 5.6 hours no longer flattens the rest. Its parts are means, so their end is
+the total. The token split, whose median parts summed to a "Sum of medians", went with its card on
+2026-11-30 (STA-110). A part a run group did not record is unknown, not
 zero: its bar shares out the parts it has, its hover reads "not recorded", and a note under the
 chart names it (on RandomBench, environment setup for three run groups). A part measured on fewer
 tasks than the run group's other parts is a different sample, and the note names it with both
@@ -1966,8 +1949,7 @@ run groups but not others names the missing ones under it ("No value here for: �
 so does a card that draws none of them. A Ranked row of a run group scored on only some tasks
 prints no coverage note beside its value; its hover card's subtitle carries "(n/N tasks)". One whose
 measure covers fewer tasks than it was scored on (368 stored rows of complete run groups, mostly cost and
-grader criteria, 2026-11-01) prints "recorded on n of N tasks" (`board-charts.shortOf`, from `covered_tasks`). The shared table's count column reads "Tasks
-both measured": the tasks where both run groups have a value for the measure.
+grader criteria, 2026-11-01) prints "recorded on n of N tasks" (`board-charts.shortOf`, from `covered_tasks`).
 Every run group keeps one colour on every card, set by its place on the board, so joining
 or leaving the lineup never repaints it. The lineup adds weight instead: its members are
 drawn heavier and labelled, and stacked bars dim the rest.
@@ -1977,21 +1959,16 @@ holds them all, so narrowing the lineup to one run group shows that run group on
 Pressing All or Lineup on a card keeps that card's choice as the lineup changes; the other
 cards keep following the lineup. With no lineup chosen, the lineup bar says every chart
 shows every run group "except one set to Lineup", which then asks for a run group. The cards that otherwise draw only the lineup (Coverage
-curve, the four By task cards, pass@k, Gap on shared tasks, Every test and Shared-task
-totals, `widens`) have the switch too: under All their lineup is every run group, so a viewer
-who has chosen no lineup sees them drawn instead of "Add a run group". A long task chart
-(the task heatmap, discrimination and correlation) shows 30 tasks at a time with a slider,
-where RandomBench's 254 tasks drew a 7,780 px heatmap. Long lists under a card (measures
+curve, the two By task cards, pass@k and Gap on shared tasks, `widens`) have the switch too: under All their lineup is every run group, so a viewer
+who has chosen no lineup sees them drawn instead of "Add a run group". The discrimination chart
+shows 30 tasks at a time with a slider, since RandomBench's 254 tasks drew a 7,780 px task heatmap. Long lists under a card (measures
 holding one value, saturated tasks) open from a one-line count. Rank intervals say "tied"
-where run groups share a stored rank, whose chance of first counts the ties, and Task
-correlation says how many run groups each r rests on, since with four, chance alone gives
-5% of unrelated pairs an r of 0.9 or more.
-The quality cards list reward, the registry's Quality rows (each grader's reward dimensions
-under its own names), then every stored `judge:` criterion, labelled from its key
-(`judge:x/y` reads "Judge: x y"). The Rubric rows come last: criteria passed, all criteria
-passed, and each criteria dimension's passed, scored and pass rate. A key graded on one
-task, such as a code review's per-finding check, is not stored, so it is not offered (the
-measure rule above). The page's code names no grader criterion or
+where run groups share a stored rank, whose chance of first counts the ties.
+Since 2026-11-30 (STA-110) one picker offers reward: the Each run group in each sector card's
+(`sec-grid`), which lists the sector measures (`analyze_sectors.KEYS`). No picker offers a
+grader's reward dimensions, a `judge:` criterion or the Rubric rows. Failure signals offers the failure rate and the registry's
+Reliability rows, Time and speed's By task offers the registry's timed Efficiency rows, Behaviour's
+cards offer its Behaviour rows, and Per round and Retries per round offer the round usage. The page's code names no grader criterion or
 benchmark; the measures it names itself (reward, cost, time, pass@k and the like) are ones
 every run records. An every-effort preset groups run groups that agree on
 model, provider, harness and harness version and differ in effort, and is offered only
@@ -2000,8 +1977,7 @@ harness, then the provider, the version and the full model name, by the same `di
 rule as the board's labels. The Grader agreement cards read the benchmark's stored
 `pairs`: each lists every two graders of a case as `a vs b`, and the side-by-side chart
 draws only this board's run groups, matched by row id, since the pairing spans the
-benchmark's groups; each takes its run group's colour. Length bias plots
-reward against each trial's output tokens on an axis drawn from its values, and states its within-task statistic. Export writes the lineup's run groups from the
+benchmark's groups; each takes its run group's colour. Export writes the lineup's run groups from the
 trials the board lists for each (`trial_ids`), read again after a recalculation
 (`computed_at`). On a model board each row is read under its group (`group:<key>`) and
 its configuration carries the group's name (`model_group`), so two groups of one model
@@ -2021,13 +1997,8 @@ the line's series id, so a part's entry toggles it whatever its name. Tasks run 
 their field median, and one without a field median by the median of the lineup's own values; a
 lineup of one run group runs by that run group's own values instead, the tasks it did not
 measure last. A task neither the field nor the lineup measured is left off. Output speed is
-drawn in the Time and speed sector. The task
-heatmap of a group with no graded trials says so instead of drawing an empty grid; with no
-compared set it has no field mean, so it orders tasks by their mean across the run groups
-that ran them (a task the field leaves out sits the same way), and its caption says so. Run group names head its columns, since a grid of
-hundreds of tasks runs thousands of pixels.
-A grader criterion counts as a count, with no better direction, when any run group's cell
-holds a value above 1, complete or not. Each chart gives screen readers its data, or the
+drawn in the Time and speed sector.
+Each chart gives screen readers its data, or the
 reason it has none, under its card title (ECharts `aria`), and a grader-pair card's (i)
 explains the card, since the pair it shows has no description of its own. A grader
 criterion (`judge:` key) has no registry row, so its (i) says it is the grader's score per
@@ -2220,10 +2191,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   user's owner-only run), applied to the board's and the judge pairing's ids together.
   The run rule matters for a run with one private job, whose other jobs' trials stay
   readable.
-- **pass@k and Same task, rerun are left out where nothing reran.** pass@k needs a run group
-  that reran every task and the rerun card one that reran any; on a board with none (every
-  RandomBench model group ran each task once, 2026-11-02) the card would only say so, and the
-  sector's text already names that condition. Every lane's boards alike.
+- **pass@k is left out where nothing reran.** It needs a run group that reran every task; on a
+  board with none (every RandomBench model group ran each task once, 2026-11-02) the card would
+  only say so, and where one did, its subtitle says only run groups that reran every task are
+  drawn. Every lane's boards alike.
 - **A model setup's board shows no judge pairing.** The pairing is built per
   configuration over all its runs, and model groups of one model share a configuration.
   It would land on one of those groups arbitrarily and cover runs the group's rules leave
@@ -2236,8 +2207,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   count of hidden versions stays hidden. This matches the
   trial-set read, which omits such tasks' identities. Its values still count.
 - **The field statistics compare one set of run groups on the tasks they all share.**
-  Omnibus tests, the Holm family, rank intervals and tiers, task discrimination and
-  correlation, and the field's bands and medians run over the compared set
+  Omnibus tests, the Holm family, rank intervals and tiers, task discrimination, and the
+  field's bands and medians run over the compared set
   (`compared_set` in `analyze_statistics.py`): the complete run groups when three or more exist;
   otherwise the run groups ordered by tasks covered, taking the leading three or more whose count
   times shared tasks is largest (at least two shared tasks); with no such set, the complete ones as
@@ -2264,44 +2235,34 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   bands and median come from the compared set's shared tasks, so a task outside it, or a group
   with no compared set, shows its lines without them. Where the lineup draws a task with no field
   median (outside the set, or a measure the set did not record there, as RandomBench's
-  read_edit_ratio on 6 shared tasks), the caption says those run by the lineup's own median; the heatmap draws every run group,
-  so its caption reads them all, whatever the lineup holds.
+  read_edit_ratio on 6 shared tasks), the caption says those run by the lineup's own median.
 - **A measure with one value everywhere is not offered.** Where a measure has two or more cells
   and every cell holds one value, the measure buttons of Ranked, By task and Failure signals
   leave it out, and the card names it with its value under the chart ("the same value wherever
   measured"); a card whose every measure is such keeps its title and that note. A model group's lone row
-  counts the same way, so a single cell is the only case kept. The headline reward is always
-  offered, so its cards stay when every run group scored alike. On
-  RandomBench (2026-11-01) that is cache write tokens (0), models used (1), a grader's
-  `max_score` (100), `passed` (0) and `scorer_internal_errors` (0), its gates (1) and two judge
-  criteria every run group passed. Reliability measures offers only measures with a value for
-  some run group at the chosen line; Failure signals says how many of all run groups record
-  its measure. This applies to every lane alike.
+  counts the same way, so a single cell is the only case kept. On RandomBench (2026-11-01)
+  one such Behaviour measure is models used (1). Failure signals says how many of all run groups
+  record its measure. This applies to every lane alike.
 - **A recorded zero cannot sit on a log axis**, so a log ranking leaves it off and names
   it under the chart in its own unit ("$0, self-hosted" for cost, "0 s" for time), as
   the cost frontier does for a $0 run group; a "By task" log chart names each configuration's zeros the same way
   ("$0 on 2 tasks"). Each chart states its own reason; the card adds none.
-- **Task correlation says when none is defined.** Where every compared configuration
-  scored each task the same, the stored correlations are blank and the card says so.
 - **A task with no discrimination is named under the discrimination card**,
   not dropped (saturated, scored alike by every compared group, or ranked against other tasks that
   do not vary); where every task is one,
   the card says no task discriminates. A discrimination bar that is not significant for the
-  group count is drawn grey, never hidden, as are the difficulty dots and the "may duplicate" dots
-  (the card states how many pairs are significant and how many chance alone gives).
+  group count is drawn grey, never hidden, as are the difficulty dots.
 - **Pairs and ranks say what they rest on (2026-11-03).** A paired test of equal non-zero
   differences shows "all differences equal" instead of a p, a gap on fewer than five tasks shows its
-  n, a Rasch ability placed on fewer than five tasks shows "(n = k)" the same way, a one-valued CVaR tail
-  reads "worst 20% all equal", Trial outcomes counts attempts including those a retry replaced, and
+  n, a Rasch ability placed on fewer than five tasks shows "(n = k)" the same way, Trial outcomes counts attempts including those a retry replaced, and
   Failure signals add the attempt-level agent-failure rate beside the task average, over the attempts the stored
   measure counts (void and system failures left out, `analyze_queries.py`).
-- **A fraction ranking starts at zero** unless a value drawn falls below it, as an
-  intraclass correlation can. On the Ranked card, a fraction or reward measure (registry unit
-  `reward`) whose stored and drawn values all lie in 0 to 1 has its interval drawn, printed and
-  shown in the tooltip from 0 to 1 at most, since the mean of such values stays in that range. A
-  Student t bound below 0 or above 1 is cut there. A findings count or a negative intraclass
-  correlation keeps its computed interval. The frontier's reward whisker and tooltip are held
-  to 0–1 the same way.
+- **A fraction ranking starts at zero** unless a value drawn falls below it. On a ranking, a
+  fraction or reward measure (registry unit `reward`) whose stored and drawn values all lie in
+  0 to 1 has its interval drawn, printed and shown in the tooltip from 0 to 1 at most, since the
+  mean of such values stays in that range. A Student t bound below 0 or above 1 is cut there;
+  any other measure keeps its computed interval. The frontier's reward whisker and tooltip are
+  held to 0–1 the same way.
 - **Two judged configurations with one model and effort are labelled with their agent.**
   The judge chart pairs each criterion with the key's recall on that criterion's cases.
 - **A value built from only some of its sources (`complete = false`) is left out.** The
@@ -2336,8 +2297,6 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
 - **A task family whose scored versions name different cases (or some none) has no
   case**, so the judge pairing leaves it out. A version with only failed or void attempts
   adds no value to pair, so its case is not counted.
-- **Outcome consistency and stable solve share are blank for a configuration that ran
-  each task once.** Neither can be measured from one attempt.
 - **Per-configuration intervals on the charts are drawn only from five tasks up.**
   Below that, a tooltip says "too few tasks".
 - **The board shows the group's current revision.** Choosing an older leaderboard

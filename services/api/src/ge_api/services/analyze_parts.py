@@ -31,9 +31,6 @@ SPLIT: dict[str, tuple[str, ...]] = {
     "task_field": ("task",),
     "tool_names": ("config",),
 }
-#: The stats entries stored apart, since the task correlation matrix changes on every
-#: score.
-STATS_APART = ("task_corr",)
 #: The board-wide sections stored apart from the rest, which change less often.
 APART = ("tasks",)
 REST = "board"
@@ -82,39 +79,6 @@ SCORED: ContextVar[Mapping[UUID, Sequence[tuple[str, str, Sequence[str]]]] | Non
 HELD: ContextVar[set[UUID] | None] = ContextVar("analyze_held", default=None)
 
 
-def _matrix(pairs: list[Any]) -> Any:
-    """A full pair matrix in row-major order as its tasks and values (0.8 MB on APEX,
-    against 6.8 MB as rows), or the rows unchanged when they are not one."""
-    tasks = list(dict.fromkeys(pair["a"] for pair in pairs))
-    n = len(tasks)
-    if len(pairs) != n * n or any(
-        pair.keys() != {"a", "b", "r"} or (pair["a"], pair["b"]) != _at(tasks, k)
-        for k, pair in enumerate(pairs)
-    ):
-        return pairs
-    return {"tasks": tasks, "r": [pair["r"] for pair in pairs]}
-
-
-def _at(tasks: list[str], k: int) -> tuple[str, str]:
-    """The (row, column) tasks of the *k*th value of a row-major matrix over *tasks*."""
-    row, column = divmod(k, len(tasks))
-    return tasks[row], tasks[column]
-
-
-def _pairs(stored: Any) -> Any:
-    """The pair rows a stored matrix holds, or stored rows as they are."""
-    if not isinstance(stored, dict):
-        return stored
-    return [
-        {"a": a, "b": b, "r": r}
-        for (a, b), r in zip(
-            (_at(stored["tasks"], k) for k in range(len(stored["r"]))),
-            stored["r"],
-            strict=True,
-        )
-    ]
-
-
 def split(document: dict[str, Any]) -> list[Part]:
     """*document* as parts, which `assemble` turns back into an equal document."""
     rest = dict(document)
@@ -131,12 +95,6 @@ def split(document: dict[str, Any]) -> list[Part]:
     for section in APART:
         if section in rest:
             parts.append(Part(_name(section), rest.pop(section)))
-    if isinstance(rest.get("stats"), dict):
-        stats = dict(rest["stats"])
-        for entry in STATS_APART:
-            if entry in stats:
-                parts.append(Part(_name("stats", entry), _matrix(stats.pop(entry))))
-        rest["stats"] = stats
     parts.append(Part(_name(REST), rest))
     return parts
 
@@ -146,23 +104,22 @@ def assemble(parts: Iterable[tuple[str, Any]]) -> dict[str, Any]:
     section's rows in part-name order."""
     document: dict[str, Any] = {}
     split_rows: dict[str, list[tuple[str, list[Any]]]] = {}
-    apart: dict[str, Any] = {}
     for name, content in parts:
         if name == MARK:
             continue
-        section, *keys = json.loads(name)
+        section = json.loads(name)[0]
         if section == REST:
             document.update(content)
         elif section in SPLIT:
             split_rows.setdefault(section, []).append((name, content))
-        elif section == "stats":
-            apart[keys[0]] = _pairs(content)
-        else:
+        elif section != "stats":
+            # A pre-STA-110 `["stats", "task_corr"]` part stays until the board's next
+            # store or the STA-110 follow-up migration; it never overwrites `stats`.
+            # Review finding (local review, no migration deletes it) does not hold: the
+            # stacked follow-up PR carries that delete and merges once this one deploys.
             document[section] = content
     for section, named in split_rows.items():
         document[section] = [row for _, rows in sorted(named) for row in rows]
-    if apart:
-        document["stats"] = {**document.get("stats", {}), **apart}
     return document
 
 
