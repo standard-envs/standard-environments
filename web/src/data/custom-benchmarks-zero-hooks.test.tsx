@@ -387,3 +387,51 @@ it("does not trigger fallback REST refetch if the hook unmounts while cancelQuer
 
   expect(fetchSummary).toHaveBeenCalledTimes(1);
 });
+
+it("unblocks all mounted useBehindForksSummary observers sharing a deduplicated post-Zero fetch", /** Verify two mounted observers leaving Zero together both receive the shared REST settlement. */ async () => {
+  const benchmarkId = "5d0c1e2f-0000-4000-8000-00000000c0de";
+  const fetchSummary = vi
+    .spyOn(customBenchmarksApi, "fetchBehindForksSummary")
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce(false);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: 30_000 } },
+  });
+  /** Provide shared query cache wrapper for multi-observer fallback test. */
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  }
+
+  zeroBenchmarkMock.value = undefined;
+  const hook = renderHook(
+    /** Render two `useBehindForksSummary` observers for the same benchmark. */
+    () => ({
+      first: useBehindForksSummary("owner-1", benchmarkId, true),
+      second: useBehindForksSummary("owner-1", benchmarkId, true),
+    }),
+    { wrapper: Wrapper },
+  );
+  await waitFor(/** Wait for initial shared REST fill on both observers. */ () => {
+    expect(hook.result.current.first.data).toBe(true);
+    expect(hook.result.current.second.data).toBe(true);
+  });
+
+  zeroBenchmarkMock.value = zeroCustomBenchmark({
+    benchmarkId,
+    ownerId: "owner-1",
+    behindForks: { ownerId: "owner-1", hasUpdates: false },
+  });
+  hook.rerender();
+  expect(hook.result.current.first.data).toBe(false);
+  expect(hook.result.current.second.data).toBe(false);
+
+  zeroBenchmarkMock.value = { zeroReadRevokedAt: Date.now() };
+  hook.rerender();
+  await waitFor(/** Wait for both observers to settle from the deduplicated fresh REST fetch. */ () => {
+    expect(hook.result.current.first.data).toBe(false);
+    expect(hook.result.current.first.isPending).toBe(false);
+    expect(hook.result.current.second.data).toBe(false);
+    expect(hook.result.current.second.isPending).toBe(false);
+  });
+  expect(fetchSummary).toHaveBeenCalledTimes(2);
+});

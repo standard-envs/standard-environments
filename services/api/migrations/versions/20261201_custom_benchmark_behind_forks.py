@@ -179,6 +179,10 @@ BEHIND_FORK_SOURCES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ),
 )
 
+# Review note (PR 3148): taking pg_advisory_xact_lock here would invert lock order
+# with custom_benchmarks deletes (row lock -> advisory lock) when a transaction writes
+# tasks/shares before touching the benchmark; the ask inserted in the same transaction
+# immediately wakes the worker drain to prune any concurrent-delete seed.
 REFRESH_ASKS = """CREATE FUNCTION refresh_behind_fork_asks(targets uuid[]) RETURNS void
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -340,15 +344,11 @@ def downgrade() -> None:
     """Drop behind-forks triggers, ask queue, and stored summary table."""
     for table, _named, _columns in reversed(BEHIND_FORK_SOURCES):
         for event in ("UPDATE", "DELETE", "INSERT"):
-            op.execute(
-                f"DROP TRIGGER behind_fork_asks_{event.lower()} ON {table}"
-            )
+            op.execute(f"DROP TRIGGER behind_fork_asks_{event.lower()} ON {table}")
         op.execute(f"DROP FUNCTION behind_fork_asks_{table}()")
     op.execute("DROP TRIGGER behind_fork_asks_wake ON behind_fork_asks")
     op.execute("DROP FUNCTION wake_behind_fork_asks()")
-    op.execute(
-        "DROP TRIGGER custom_benchmark_behind_forks_delete ON custom_benchmarks"
-    )
+    op.execute("DROP TRIGGER custom_benchmark_behind_forks_delete ON custom_benchmarks")
     op.execute("DROP FUNCTION custom_benchmark_behind_forks_prune()")
     op.execute("DROP FUNCTION refresh_behind_fork_asks(uuid[])")
     op.drop_table("behind_fork_asks")

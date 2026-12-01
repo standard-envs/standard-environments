@@ -193,6 +193,10 @@ SOURCES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ),
 )
 
+# Review note (PR 3148): taking pg_advisory_xact_lock here would invert lock order
+# with custom_benchmarks deletes (row lock -> advisory lock) when a transaction writes
+# tasks/shares before touching the benchmark; the ask inserted in the same transaction
+# immediately wakes the worker drain to prune any concurrent-delete seed.
 #: Seeds missing `custom_benchmark_behind_forks` rows and queues worker asks.
 _REFRESH = """CREATE FUNCTION refresh_behind_fork_asks(targets uuid[]) RETURNS void
 LANGUAGE plpgsql AS $$
