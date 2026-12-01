@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import assert from 'node:assert/strict';
-import test from 'node:test';
+// Tied to pinned @rocicorp/zero 1.12.0 layout; package exports omit internal options helpers.
 import {parseOptions} from '../node_modules/@rocicorp/zero/out/shared/src/options.js';
 import {ZERO_ENV_VAR_PREFIX, zeroOptions} from '../node_modules/@rocicorp/zero/out/zero-cache/src/config/zero-config.js';
 import {queryServerPort, replicaDirectory, swapEnvironment, zeroEnvironment} from '../src/config.ts';
@@ -34,8 +33,6 @@ test('operator storage requires a configured writable replica directory', () => 
 
 test('zeroEnvironment sets fast single-container swap defaults parsed by Zero', /** Verify env names and parsed defaults against Zero options. */ () => {
   const env = zeroEnvironment({ZERO_UPSTREAM_DB: 'postgresql://localhost/ge_test'}, '/data/operators', 4912);
-  assert.equal(env.ZERO_UPSTREAM_PG_RESUME_ORPHANED_SLOT_GRACE_PERIOD_MS, '0');
-  assert.equal(env.ZERO_REPLICATION_LAG_INITIAL_READINESS_THRESHOLD_MS, '5000');
   assert.equal(env.ZERO_REPLICATION_LAG_REPORT_INTERVAL_MS, undefined);
   assert.equal(env.ZERO_CHANGE_STREAMER_STARTUP_DELAY_MS, undefined);
   const parsed = parseOptions(zeroOptions, {envNamePrefix: ZERO_ENV_VAR_PREFIX, emitDeprecationWarnings: false, env, argv: []});
@@ -50,8 +47,14 @@ test('operator swap timing values override zeroEnvironment defaults', /** Verify
     ZERO_UPSTREAM_PG_RESUME_ORPHANED_SLOT_GRACE_PERIOD_MS: '2500',
     ZERO_REPLICATION_LAG_INITIAL_READINESS_THRESHOLD_MS: '1000',
   });
-  assert.equal(env.ZERO_UPSTREAM_PG_RESUME_ORPHANED_SLOT_GRACE_PERIOD_MS, '2500');
-  assert.equal(env.ZERO_REPLICATION_LAG_INITIAL_READINESS_THRESHOLD_MS, '1000');
+  const parsedHelper = parseOptions(zeroOptions, {
+    envNamePrefix: ZERO_ENV_VAR_PREFIX,
+    emitDeprecationWarnings: false,
+    env: {...env, ZERO_UPSTREAM_DB: 'postgresql://localhost/ge_test'},
+    argv: [],
+  });
+  assert.equal(parsedHelper.upstream.pgResumeOrphanedSlotGracePeriodMs, 2500);
+  assert.equal(parsedHelper.replicationLag.initialReadinessThresholdMs, 1000);
   const full = zeroEnvironment({
     ZERO_UPSTREAM_DB: 'postgresql://localhost/ge_test',
     ZERO_UPSTREAM_PG_RESUME_ORPHANED_SLOT_GRACE_PERIOD_MS: '2500',

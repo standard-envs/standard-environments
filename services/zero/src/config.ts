@@ -52,13 +52,18 @@ export function transportEnvironment(environment: NodeJS.ProcessEnv = process.en
 /** zero-cache's two auth timers, which no Zero child starts with, whatever the operator's environment holds. */
 const AUTH_INTERVALS = ['ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS', 'ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS'];
 
+// 2026-12-01 STA-165: 1,205 ms measured startup lag on ge-dev-zero; caps lag a just-started replica may serve.
+const STARTUP_LAG_READINESS_THRESHOLD_MS = '5000';
+
 /** Resume the lone Recreate replica immediately and count its startup lag report as ready unless overridden. */
 export function swapEnvironment(environment: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  // An empty operator value falls back to Zero's defaults, matching transportEnvironment.
+  // 0 ms grace assumes one Recreate container; a multi-replica setup needs the upstream default.
   return {
     ZERO_UPSTREAM_PG_RESUME_ORPHANED_SLOT_GRACE_PERIOD_MS:
       environment.ZERO_UPSTREAM_PG_RESUME_ORPHANED_SLOT_GRACE_PERIOD_MS ?? '0',
     ZERO_REPLICATION_LAG_INITIAL_READINESS_THRESHOLD_MS:
-      environment.ZERO_REPLICATION_LAG_INITIAL_READINESS_THRESHOLD_MS ?? '5000',
+      environment.ZERO_REPLICATION_LAG_INITIAL_READINESS_THRESHOLD_MS ?? STARTUP_LAG_READINESS_THRESHOLD_MS,
   };
 }
 
