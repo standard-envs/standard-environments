@@ -18,7 +18,7 @@ import type {PatchOperationInternal} from '../node_modules/@rocicorp/zero/out/re
 import {AUTH_RECHECK_SECONDS} from '../src/auth-recheck.ts';
 import {MUTATE_PATH, QUERY_PATH} from '../src/config.ts';
 import {stopChildren} from '../src/processes.ts';
-import {applyAuthEventsProofPatch} from './auth-events-patch.ts';
+import {applyAuthEventsProofPatch, AUTH_EVENTS_PROOF_ZERO_VERSION} from './auth-events-patch.ts';
 import {assertBeforeDeadline, assertExpiryCloseTiming, assertExpiryWithheldAfter, assertOpenBeforeDeadline, assertWindow, assertWithheldAfter, assertWithheldAfterBoth, decodeDownstream, windowCount} from './auth-events-checks.ts';
 import {cleanup} from './auth-events-cleanup.ts';
 
@@ -68,7 +68,7 @@ async function main(): Promise<void> {
   const eventDriven = process.env.GE_ZERO_EVENT_PROOF === '1';
   const count = windowCount(eventDriven, process.env.GE_ZERO_PROOF_FOCUS, process.env.GE_ZERO_PROOF_WINDOWS);
   const zeroPackage = JSON.parse(await readFile(new URL('../node_modules/@rocicorp/zero/package.json', import.meta.url), 'utf8')) as {version: string};
-  assert.equal(zeroPackage.version, '1.11.5');
+  assert.equal(zeroPackage.version, AUTH_EVENTS_PROOF_ZERO_VERSION);
   if (!eventDriven) assert.ok(!(await readFile(new URL('../node_modules/@rocicorp/zero/out/zero-cache/src/services/view-syncer/view-syncer.js', import.meta.url), 'utf8')).startsWith('//# ge-auth-events-proof:'), 'restore the original package with npm ci before recording a baseline');
   assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(databaseURL.hostname));
   assert.equal(databaseURL.pathname, '/ge_test_zero_events');

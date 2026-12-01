@@ -570,6 +570,16 @@ zero-cache refuses a client newer than itself. A hand rollback runs it after the
 skips it when the release names no Zero image: the task then stops with an error and the
 Zero VM keeps its image, as Deploy's own rollback leaves it.
 
+For STA-112, merge the 1.12 web and cache release first. In its Deploy logs, verify
+that Zero's new digest was running before the main VM released, then verify live
+sync in a signed-in session. The separate landing PR can merge after those checks.
+Zero 1.12 served a 1.11.5 landing client in the rehearsal. Before rolling the cache
+back to 1.11.5 after both PRs ship, restore the 1.11.5 landing build and roll back
+the main VM. Zero resets client groups that used 1.12 aggregates, `groupBy`, `distinct`
+or JSON path filters when the cache goes back to 1.11.5, discarding their unsent
+mutations. The web and landing Zero clients use read-only queries and send writes
+through the API. [Zero 1.12 release notes](https://zero.rocicorp.dev/docs/release-notes/1.12#breaking-changes)
+
 `set-release.sh` keeps its response and token files in a private folder under
 `~/.cache/ge-ops/`, removed on exit (a killed run's files are cleared by the next run: by the owner pid in their names, or once they are a day old), and writes `release.json` only if its generation is still the one it read,
 so a Mac release and a merge's never overwrite each other (the loser exits with

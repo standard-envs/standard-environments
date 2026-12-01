@@ -417,21 +417,14 @@ def test_plugin_run_corepack_checks_downloaded_pnpm_integrity(
 
 
 def test_the_zero_client_and_zero_cache_are_one_version() -> None:
-    """Web's and landing's Zero clients, zero-cache and its base image move together:
-    zero-cache refuses a client whose sync protocol is newer than its own (2026-10-26,
-    #1195)."""
+    """Web, zero-cache and its image share a pin. Landing can lag during the
+    STA-112 rollout because it deploys independently."""
     pins = {
         "web/package.json": _node_manifest_pins(ROOT / "web/package.json", ZERO),
-        "landing/package.json": _node_manifest_pins(
-            ROOT / "landing/package.json", ZERO
-        ),
         "services/zero/package.json": _node_manifest_pins(
             ROOT / "services/zero/package.json", ZERO
         ),
         "web/pnpm-lock.yaml": _node_locked_versions(ROOT / "web/pnpm-lock.yaml", ZERO),
-        "landing/pnpm-lock.yaml": _node_locked_versions(
-            ROOT / "landing/pnpm-lock.yaml", ZERO
-        ),
         "services/zero/package-lock.json": _node_locked_versions(
             ROOT / "services/zero/package-lock.json", ZERO
         ),
@@ -442,7 +435,15 @@ def test_the_zero_client_and_zero_cache_are_one_version() -> None:
         ),
     }
     assert all(pins.values()), pins
-    assert len({v for versions in pins.values() for v in versions}) == 1, pins
+    cache_versions = {version for versions in pins.values() for version in versions}
+    assert len(cache_versions) == 1, pins
+
+    landing_pins = _node_manifest_pins(ROOT / "landing/package.json", ZERO)
+    landing_locks = _node_locked_versions(ROOT / "landing/pnpm-lock.yaml", ZERO)
+    assert landing_pins and landing_locks, (landing_pins, landing_locks)
+    landing_versions = set(landing_pins + landing_locks)
+    assert len(landing_versions) == 1, landing_versions
+    assert Version(next(iter(landing_versions))) <= Version(next(iter(cache_versions)))
 
 
 def _zero_dependabot_updates() -> list[dict]:

@@ -31,6 +31,8 @@ FROM pg_replication_slots
 WHERE slot_type = 'logical';
 ```
 
+Zero 1.12 defaults to one slot per replication manager. A sequential 1.11.5 → 1.12.0 → 1.11.5 rehearsal on local Postgres 18.6 with one manager resumed the existing slot, and each version delivered committed updates. On 2026-11-30 Cloud SQL reported `max_replication_slots=10`, `max_wal_senders=10` and one active logical slot. Check those settings and the occupied slots before the cutover. Carry the existing slot and replica through the release. [Zero 1.12 release notes](https://zero.rocicorp.dev/docs/release-notes/1.12#rmv2-replication-manager-slots)
+
 An inactive Zero slot or rising retained/backlog bytes calls for inspecting the VM service and upstream connection. Treat 1 GiB retained bytes as a warning alongside the WAL capacity alert; record successive samples to distinguish catch-up from a stalled consumer. This rollout has no dedicated automatic logical-slot lag alarm, and accepting that pilot monitoring boundary is part of enablement review.
 
 A long open write transaction also raises retained bytes while Zero stays caught up: the slot's `restart_lsn` cannot pass the start of a transaction still open, though `confirmed_flush_lsn` keeps advancing as other transactions commit. When retained bytes rise but Zero keeps up, check Cloud SQL's `vacuum/oldest_transaction_age` first: on 2026-11-26 a 14,042-task dataset publish held one transaction open for 139 minutes.
