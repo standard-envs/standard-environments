@@ -1,5 +1,4 @@
 // The landing page, 404 page and shared assets survive the move into Astro.
-// Test and hook callbacks (test, before) take no docstring: the test title, or the hook, says what they do.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
