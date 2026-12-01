@@ -22,6 +22,8 @@ SECRET_VERSION = re.compile(
 )
 #: The one policy that leaves a replaced version mountable: DISABLE strands it too.
 KEPT = re.compile(r'^\s*deletion_policy\s*=\s*"ABANDON"', re.MULTILINE)
+#: A line opening a heredoc (`<<EOT` or `<<-EOT`), whose body is data, not attributes.
+HEREDOC = re.compile(r"<<-?\s*([A-Za-z_]\w*)\s*$")
 #: `TF_ROOT=<anything>/infra/<root>` as a step writes it to $GITHUB_ENV.
 EXPORTED_ROOT = re.compile(r"TF_ROOT=\S*?(infra/[\w./-]*\w)")
 
@@ -80,13 +82,30 @@ def _block(text: str, start: int) -> str:
     return text[start:]
 
 
+def _own_lines(body: str) -> str:
+    """The lines of a block body at its own depth, without nested objects, lists or
+    heredocs, so only the resource's own attributes are read."""
+    kept: list[str] = []
+    depth, heredoc = 0, None
+    for line in body.splitlines():
+        if heredoc:
+            heredoc = None if line.strip() == heredoc else heredoc
+            continue
+        if depth == 0:
+            kept.append(line)
+        depth += sum(map(line.count, "{[(")) - sum(map(line.count, "}])"))
+        opened = HEREDOC.search(line)
+        heredoc = opened.group(1) if opened else None
+    return "\n".join(kept)
+
+
 def _destroyed_secret_versions(repo: Path, directory: str) -> list[str]:
     """Each secret version in *directory* that an apply replacing it would destroy."""
     found = []
     for tf in sorted((repo / directory).glob("*.tf")):
         text = tf.read_text()
         for match in SECRET_VERSION.finditer(text):
-            if not KEPT.search(_block(text, match.end())):
+            if not KEPT.search(_own_lines(_block(text, match.end()))):
                 where = tf.relative_to(repo).as_posix()
                 name = f"google_secret_manager_secret_version.{match.group(1)}"
                 found.append(

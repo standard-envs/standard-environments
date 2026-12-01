@@ -124,3 +124,10 @@
   status: pass
   method: "Re-read section 1's ABANDON and guard paragraphs after rebasing onto PRs 3040 and 3043, against gateway_plan_guard.py and deploy.yml's gateway job."
   details: "No text change: the guard paragraph sits beside 3040's archived-tree sentence and still matches judge()."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/deploy-every-terraform-root-162f26"
+  at: "2026-12-01T01:22:31.619858Z"
+  kind: reread
+  status: pass
+  method: "Re-read the terraform job's check list and Deploy's table row against terraform_roots.py _own_lines and deploy.yml's apply needs."
+  details: "The scan counts only a version's own top-level deletion_policy; the release job now needs the terraform job and runs after it whatever its result."

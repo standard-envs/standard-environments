@@ -212,6 +212,37 @@ def test_a_secret_version_an_apply_would_destroy_is_refused(tmp_path: Path) -> N
     ]
 
 
+@pytest.mark.parametrize(
+    "data",
+    [
+        'jsonencode({\n    deletion_policy = "ABANDON"\n  })',
+        '<<EOT\ndeletion_policy = "ABANDON"\nEOT',
+    ],
+)
+def test_only_the_versions_own_policy_keeps_it(tmp_path: Path, data: str) -> None:
+    """A `deletion_policy` line inside secret_data's object or heredoc passed the scan,
+    though the resource itself kept the default DELETE."""
+    unsafe = (
+        'resource "google_secret_manager_secret_version" "pw" {\n'
+        f'  secret      = "a"\n  secret_data = {data}\n}}\n'
+    )
+    repo = _repo(tmp_path, **{"infra/app/secrets.tf": unsafe})
+
+    assert _roots().problems(repo) == [
+        "infra/app/secrets.tf: google_secret_manager_secret_version.pw strands a "
+        'revision mounting it when replaced; set deletion_policy = "ABANDON"'
+    ]
+
+
+def test_the_release_waits_for_the_terraform_apply() -> None:
+    """The release reads the main VM's metadata (ge-zero-instance) that the terraform
+    job writes, so it starts only once that job ends, whatever its result."""
+    apply = yaml.safe_load(WORKFLOW.read_text())["jobs"]["apply"]
+
+    assert "terraform" in apply["needs"]
+    assert apply["if"].startswith("always()")
+
+
 def test_check_exits_red_with_an_annotation(tmp_path: Path) -> None:
     """`check` exits 1 and prints an error annotation per problem."""
     repo = _repo(tmp_path, **{"infra/new/main.tf": 'resource "x" "n" {}\n'})
@@ -308,8 +339,12 @@ def test_a_non_empty_plan_is_applied_and_checked_by_a_fresh_plan(
 
     assert done.returncode == 0, done.stdout + done.stderr
     assert calls == ["mint", "init", "plan", "mint", "apply", "mint", "plan"]
-    init = (tmp_path / "calls").read_text().splitlines()[1]
-    assert "-backend-config=bucket=proj-1-tfstate" in init
+    lines = (tmp_path / "calls").read_text().splitlines()
+    assert "-backend-config=bucket=proj-1-tfstate" in lines[1]
+    # The apply takes the saved plan the first plan wrote, never a fresh one.
+    saved = next(arg for arg in lines[2].split() if arg.startswith("-out="))
+    assert lines[4].split()[-1] == saved.removeprefix("-out=")
+    assert "-out=" not in lines[6]
 
 
 def test_each_token_is_masked_in_the_log(tmp_path: Path) -> None:

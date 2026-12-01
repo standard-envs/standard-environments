@@ -112,7 +112,9 @@ jobs:
           echo "payload=$payload" >> "$GITHUB_OUTPUT"
 
   apply:
-    needs: [pending, build]
+    # After the terraform job, whatever its result: a release reads the main VM metadata,
+    # such as ge-zero-instance, that the job writes.
+    needs: [pending, build, terraform]
     # One release at a time. A waiting release is replaced by the next arrival, which may be
     # an older merge; the release healer then releases the tip (okf/runbooks/main-vm.md).
     concurrency:
