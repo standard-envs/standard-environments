@@ -355,6 +355,55 @@ from test_terraform_roots import (
                 'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan;; esac',
             ),
         ),
+        # Bash skips what `&&` joins after `false`, and what an `||` opens.
+        (
+            "gateway",
+            DEPLOY.replace(
+                'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+                'false && terraform -chdir="$TF_ROOT" apply '
+                "-input=false gateway.tfplan; true",
+            ),
+        ),
+        (
+            "gateway",
+            DEPLOY.replace(
+                'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+                'true || while true; do terraform -chdir="$TF_ROOT" apply '
+                "-input=false gateway.tfplan; break; done",
+            ),
+        ),
+        (
+            "gateway",
+            DEPLOY.replace(
+                'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+                'true || case x in x) terraform -chdir="$TF_ROOT" apply '
+                "-input=false gateway.tfplan;; esac",
+            ),
+        ),
+        (
+            "terraform",
+            DEPLOY.replace(
+                'scripts/terraform_apply_root.sh "$root" < /dev/null',
+                "true || x=$(\n              "
+                'scripts/terraform_apply_root.sh "$root" < /dev/null\n            )',
+            ),
+        ),
+        # An unquoted `~` in `IFS` expands to a home directory, which may hold `/`.
+        (
+            "terraform",
+            DEPLOY.replace("read -r root;", "IFS=~ read -ra roots;").replace(
+                '"$root" <', '"${roots[0]}" <'
+            ),
+        ),
+        # A `$(...)` case word is read whole, so the `if` after its pattern counts.
+        (
+            "gateway",
+            DEPLOY.replace(
+                'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+                "true || case $(printf x) in x) if true; then echo x; fi; "
+                'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan;; esac',
+            ),
+        ),
         # A quoted `)` is part of the pattern, so the pattern ends at the next one.
         (
             "gateway",
@@ -425,6 +474,12 @@ from test_terraform_roots import (
         "apply-in-group-after-or-on-next-line",
         "apply-in-subshell-after-or",
         "apply-in-case-pattern-if-after-or",
+        "apply-after-and-after-false",
+        "apply-in-loop-after-or",
+        "apply-in-case-after-or",
+        "apply-in-substitution-after-or",
+        "array-read-tilde-ifs",
+        "apply-in-case-with-substituted-word-after-or",
         "apply-in-quoted-paren-pattern-if-after-or",
     ],
 )
@@ -489,6 +544,11 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
         "|\n          true || case x in x) : ;; esac > $(echo /dev/null); "
         'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # `false` fails, so the `||` after it runs.
+        'false || terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # The `||` holds only until the loop it opens closes.
+        "true || while false; do x; done; "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
     ],
     ids=[
         "after-and",
@@ -503,6 +563,8 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         "after-grouped-test",
         "after-spaced-esac-with-redirect-after-or",
         "after-spaced-esac-with-unquoted-redirect-after-or",
+        "after-or-after-false",
+        "after-loop-after-or",
     ],
 )
 def test_an_apply_joined_to_another_command_applies(tmp_path: Path, run: str) -> None:
@@ -559,6 +621,8 @@ def test_a_listing_piped_into_the_apply_loop_applies_each_root(
         ("while read -r -n 4096 root; do", "$root"),
         ("while read -r -n 10 root; do", "$root"),
         ("while read -r -a first -a second; do", "${second[0]}"),
+        # `FOO=read` is an assignment, so the `read` after it is the command.
+        ("while FOO=read read -r root; do", "$root"),
     ],
     ids=[
         "first-read",
@@ -573,6 +637,7 @@ def test_a_listing_piped_into_the_apply_loop_applies_each_root(
         "read-count-longer-than-roots",
         "read-count-just-longer-than-roots",
         "last-array-read",
+        "read-in-assignment-before-read",
     ],
 )
 def test_the_loops_read_sets_its_root(

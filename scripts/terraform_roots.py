@@ -44,16 +44,22 @@ VARIABLE_ROOT = re.compile(
     r"\$(?:\{(?P<braced>[A-Za-z_]\w*(?:\[[^]}]*\])?)\}|(?P<bare>[A-Za-z_]\w*))"
     r"(?(quote)\")(?=[\s;&|)<>]|$)"
 )
-#: A `while ... read` loop's opener with the rest of its line after the first `read`,
-#: and its `done` with the file it reads, if any.
-READ_LOOP = re.compile(r"\bwhile\b(?P<prefix>.*?)\bread\b(?P<args>.*)")
 #: One word a command's prefix holds: a `NAME=word` assignment, or a redirection
 #: such as `2>/dev/null`, `<&0` or `> log`.
-PREFIX_WORD = re.compile(
+PREFIX_TEXT = (
     r"(?<!\S)(?:(?P<name>[A-Za-z_]\w*)=(?P<value>(?:'[^']*'|\"[^\"]*\"|\\.|[^\s'\"\\])*)"
     r"|(?P<redirect>\d*(?:<<<|&>>|&>|>>|<>|>\||<&|>&|<|>)\s*"
     r"(?:'[^']*'|\"[^\"]*\"|\\.|[^\s'\"\\;&|()<>])+))"
 )
+PREFIX_WORD = re.compile(PREFIX_TEXT)
+#: A `while ... read` loop's opener: the prefix words before its `read` command, so
+#: `FOO=read` is no `read`, and the rest of its line.
+READ_LOOP = re.compile(
+    rf"\bwhile\s+(?P<prefix>(?:{PREFIX_TEXT}\s+)*)read(?![^\s;&|()<>])(?P<args>.*)"
+)
+#: An unquoted `~` after an assignment's `=` or a `:`, which bash expands to a home
+#: directory; each quoted part is a NUL here.
+TILDE_PREFIX = re.compile(r"(?:^|:)~")
 #: The parts of a word that never expand: single quotes, `$'...'` and escapes.
 LITERAL_PART = re.compile(r"\$'(?:\\.|[^'\\])*'|'[^']*'|\\.")
 #: A `$` that starts an expansion, or a backtick; any other `$` is literal.
@@ -124,8 +130,8 @@ LEADING_WORD = re.compile(r"\s*(\|\||[^\s;&|()<>]+)")
 CASE_PATTERN = re.compile(
     r"(?!\s*esac(?![^\s;&|()<>]))\s*\(?(?:'[^']*'|\"[^\"]*\"|\\.|[^)'\"\\])*\)"
 )
-#: The `WORD in` after `case`, before its first pattern.
-CASE_HEAD = re.compile(r"\s*(?:'[^']*'|\"[^\"]*\"|[^\s;&|()<>])+\s+in(?![^\s;&|()<>])")
+#: The `in` after a `case` word, before its first pattern.
+CASE_IN = re.compile(r"\s+in(?![^\s;&|()<>])")
 #: An HCL heredoc opener inside an expression, its body starting on the next line.
 HCL_HEREDOC = re.compile(r"<<-?([A-Za-z_][\w-]*)[ \t]*(?=\n)")
 #: `TF_ROOT=<anything>/infra/<root>` as a step writes it to $GITHUB_ENV.
@@ -183,11 +189,11 @@ class _Frame:
     braces: int = 0
     # Inside `[[ ... ]]`, whose `&&` and `||` join tests, not commands.
     conditional: bool = False
-    # Compounds open in a command that runs only when an `||`'s left side fails,
-    # the `parens` depth an `||` subshell opened at (-1 for none), and its command's.
+    # Compounds open in a command bash skips, the subshells and substitutions open
+    # where such a command opened more (-1 for none), and those open at its start.
     held: int = 0
-    held_parens: int = -1
-    start_parens: int = 0
+    held_open: int = -1
+    start_open: int = 0
     # Whether the current command began where a case pattern goes.
     start_pattern: bool = False
 
@@ -198,6 +204,32 @@ def _close(frames: list[_Frame]) -> _Frame:
     closed = frames.pop()
     frames[-1].heredocs += closed.heredocs
     return closed
+
+
+def _word_end(code: str, i: int) -> int:
+    """Where the shell word at *i* ends, its quotes, escapes and `$(...)`,
+    `${...}` or backtick substitutions included."""
+    depth, quote = 0, None
+    while i < len(code):
+        ch = code[i]
+        if ch == "\\" and quote != "'":
+            i += 2
+            continue
+        if quote:
+            quote = None if ch == quote else quote
+        elif ch in "'\"`":
+            quote = ch
+        elif code.startswith(("$(", "${"), i):
+            depth, i = depth + 1, i + 2
+            continue
+        elif depth and ch in "({":
+            depth += 1
+        elif depth and ch in ")}":
+            depth -= 1
+        elif not depth and (ch.isspace() or ch in ";&|()<>"):
+            return i
+        i += 1
+    return i
 
 
 def _depth(code: str, pattern: bool) -> int:
@@ -215,24 +247,28 @@ def _depth(code: str, pattern: bool) -> int:
         if word[1] in COMPOUND_DEPTH:
             depth += COMPOUND_DEPTH[word[1]]
             # `case WORD in` comes before the first pattern.
-            if word[1] == "case" and (head := CASE_HEAD.match(code, i)):
-                i, pattern = head.end(), True
+            if word[1] == "case":
+                start = len(code) - len(code[i:].lstrip())
+                end = _word_end(code, start)
+                if end > start and (head := CASE_IN.match(code, end)):
+                    i, pattern = head.end(), True
         elif word[1] != "||" and word[1] not in COMMAND_KEYWORDS:
             return depth
 
 
-def _guard(frame: _Frame, code: str) -> str:
-    """A command as the scan keeps it: in a compound an `||` command opened it runs only
-    when the left side fails, so it keeps an `||` in front, where no apply matches."""
-    lead = code.lstrip().startswith("||")
-    held = frame.held > 0 or 0 <= frame.held_parens < frame.start_parens
+def _guard(frames: list[_Frame], code: str) -> str:
+    """A command as the scan keeps it: bash skips what a skipped command opens, as in
+    `true || { ...; }`, so it keeps an `||` in front, where no apply matches."""
+    frame, lead = frames[0], code.lstrip().startswith("||")
+    opened = len(frames) - 1 + sum(f.parens for f in frames)
+    held = frame.held > 0 or 0 <= frame.held_open < frame.start_open
     if held or lead:
         frame.held = max(0, frame.held + _depth(code, frame.start_pattern))
-        if frame.held_parens < 0 and frame.parens > frame.start_parens:
-            frame.held_parens = frame.start_parens
-    if frame.parens <= frame.held_parens:
-        frame.held_parens = -1
-    frame.start_parens, frame.start_pattern = frame.parens, frame.pattern
+        if frame.held_open < 0 and opened > frame.start_open:
+            frame.held_open = frame.start_open
+    if opened <= frame.held_open:
+        frame.held_open = -1
+    frame.start_open, frame.start_pattern = opened, frame.pattern
     return "|| " + code if held and not lead else code
 
 
@@ -246,6 +282,8 @@ def _commands(run: str) -> list[str]:
     # Where `code` ends on an escaped character or a closed substitution, whose next
     # character continues the same word, so a `#` there starts no comment.
     glued = -1
+    # Whether the last command run in the current list failed.
+    failed = False
     while i < n:
         ch, frame = run[i], frames[-1]
         quote = frame.quote
@@ -255,7 +293,7 @@ def _commands(run: str) -> list[str]:
             # A newline right after `||` keeps its list going, so the `||` stays.
             pending = code if code.strip() == "||" else ""
             if not pending:
-                kept = _guard(frames[0], code)
+                kept = _guard(frames, code)
                 lines += [kept] if code.strip() else []
             code, i, glued = pending, i + 1, -1
             for heredoc in frame.heredocs:
@@ -393,16 +431,21 @@ def _commands(run: str) -> list[str]:
             and (ch == ";" or run.startswith(("&&", "||"), i))
             and not (frame.conditional and ch != ";")
         ):
-            kept = _guard(frames[0], code)
+            kept = _guard(frames, code)
             lines += [kept] if code.strip() else []
-            # Bash runs what `||` joins only when the command before fails, so it
-            # keeps the `||` in front, where no apply matches.
-            code, glued = ("|| " if run.startswith("||", i) else ""), -1
+            # Bash runs what `&&` joins after a success and `||` after a failure; only
+            # `false` is known to fail, and a skipped command keeps the status it found.
+            failed = (
+                failed if kept.lstrip().startswith("||") else code.split() == ["false"]
+            )
+            operator = "" if ch == ";" else run[i : i + 2]
+            skipped = (operator == "||") != failed if operator else False
+            code, glued = ("|| " if skipped else ""), -1
             i += 1 if ch == ";" else 2
             continue
         code += ch
         i += 1
-    return lines + ([_guard(frames[0], code)] if code.strip() else [])
+    return lines + ([_guard(frames, code)] if code.strip() else [])
 
 
 def _read_prefix(prefix: str) -> tuple[str | None, list[str]]:
@@ -418,7 +461,9 @@ def _read_prefix(prefix: str) -> tuple[str | None, list[str]]:
             redirections.insert(0, word["redirect"])
         elif word["name"] == "IFS" and not assigned:
             value, assigned = word["value"], True
-            expands = EXPANSION.search(LITERAL_PART.sub("", value))
+            expands = EXPANSION.search(LITERAL_PART.sub("", value)) or (
+                TILDE_PREFIX.search(WORD_QUOTING.sub("\0", value))
+            )
             split = None if expands else WORD_QUOTING.sub(_unquote, value)
         end = len(prefix[: word.start()].rstrip())
     return (split if assigned else " \t\n"), redirections
