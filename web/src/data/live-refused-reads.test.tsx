@@ -22,6 +22,7 @@ import {
   fetchRunGroupRetryState,
   fetchRunGroups,
 } from "./run-groups-client";
+import { qaRequest } from "./task-qa-client";
 import {
   fetchTrialAnalysis,
   fetchTrialAnalysisAttempt,
@@ -45,6 +46,7 @@ const reads: [string, number, () => Promise<unknown>][] = [
   ["plugin sources", 403, () => fetchSources("plugin-1")],
   ["bench trial record", 403, () => fetchTrialRecord("trial-1")],
   ["trial set observability", 403, () => fetchTrialSetObservability("group-1", ["trial-1"], new AbortController().signal)],
+  ["Task QA", 403, () => qaRequest("/sessions")],
   ["trial detail", 403, () => fetchApiTrial("11111111-1111-4111-8111-111111111111", "dev-contributor")],
   ["job logs", 403, () => fetchJobLogs("job-1")],
   ["judge catalog", 403, () => fetchJudgeCatalog()],

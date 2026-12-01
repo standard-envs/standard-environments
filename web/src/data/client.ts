@@ -910,6 +910,7 @@ export interface TaskListFilters {
   readonly forked?: boolean;
 }
 
+/** One page of the task list; a failed read throws `ApiRequestError` with its HTTP status. */
 export async function fetchTaskList(
   offset = 0,
   limit = 50,
