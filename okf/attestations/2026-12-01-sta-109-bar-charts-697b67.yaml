@@ -25,3 +25,10 @@
   status: pass
   method: "After the first stamp, searched the whole note again for grid, legend, field median, log axis and interaction, and read each hit against board-sectors.tsx and board-charts.ts; the Sector tab's hover-definition passage named the removed run group grid and now does not. Passages naming none of them were not re-read."
   details: "STA-109: the sector-name hover passage no longer lists the run group grid."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-109-bar-charts"
+  at: "2026-12-01T09:15:06.877310Z"
+  kind: reread
+  status: pass
+  method: "After the local review's measure-order finding, read the composition card's measure switch passage against board-cards.tsx sec-mix list (sorted by INFO) and analyze_sectors.py's cell loop, which skips a key with no values. Passages naming neither were not re-read."
+  details: "STA-109: the measure switch orders stored sector keys by INFO, so reward leads even when a run group's first cell is cost."

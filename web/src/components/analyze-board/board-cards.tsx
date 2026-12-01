@@ -6,7 +6,7 @@ import {
   pairName, rankChart, ranked, retriedTotals, roundTotals, scopeIds, spread, stacked, taskDifficulty, taskQuality, type Built, type View,
 } from "./board-charts";
 import { CoverBars, PassBars, TaskBars } from "./board-bars";
-import { bad, failedBy, fewN, fmt, meta, pIs, say, setName, whatWhy, type Model } from "./board-model";
+import { bad, failedBy, fewN, fmt, INFO, meta, pIs, say, setName, whatWhy, type Model } from "./board-model";
 import { JudgesCompared, TaskTable, ToolTable, WeakTasks } from "./board-tables";
 import { TD, TH } from "./board-ui";
 import { mixAxes, SectorBalanced, SectorGate, SectorMarks, SectorMix, SectorRanks } from "./board-sectors";
@@ -204,8 +204,12 @@ export const CARDS: Card[] = [
   { sector: "sectors", id: "sec-gate", wide: true, title: "Sectors", show: (v) => !v.m.d.sectors?.gate.ok, sub: () => "Why this board shows no sector figures.",
     why: ["Note.", "A sector figure on a few tasks is noise, so the section needs enough labelled tasks."], table: (v) => <SectorGate v={v} /> },
   { sector: "sectors", id: "sec-mix", wide: true, title: "What the benchmark is made of", scope: true, show: (v) => !!v.m.d.sectors?.gate.ok && mixAxes(v).length > 0,
-    // The measures the build stored sector cells for (`analyze_sectors.KEYS`), in its order.
-    list: (v) => [...new Set(v.m.d.sectors?.axes.flatMap((a) => a.cells.map((c) => c.key)) ?? [])],
+    // The measures the build stored sector cells for, in the board's measure order (`INFO`), reward first: cells skip
+    // a measure a run group lacks on a term, so their own order could open the switch on cost.
+    list: (v) => {
+      const order = Object.keys(INFO);
+      return [...new Set(v.m.d.sectors?.axes.flatMap((a) => a.cells.map((c) => c.key)) ?? [])].sort((a, b) => order.indexOf(a) - order.indexOf(b));
+    },
     table: (v, c, _judge, draw) => <SectorMix v={v} scope={c.scope} metric={c.metric} draw={draw} /> },
   { sector: "sectors", id: "sec-marks", wide: true, title: "Strong and weak sectors", show: (v) => !!v.m.d.sectors?.gate.ok,
     sub: () => "Sectors where a run group's reward differs from its own other tasks, past a Benjamini-Hochberg correction over the sectors it was tested on.",

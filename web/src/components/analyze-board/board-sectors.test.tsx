@@ -508,6 +508,15 @@ it("registers one sector card for the composition and the term bars, shown only 
   expect(screen.getByRole("img", { name: "Bars" }).getAttribute("data-rows")).toBe("2");
 });
 
+it("opens the composition card's measure switch on reward when the first cell the build stored is another measure", () => {
+  const v = view();
+  const a = v.m.order[0];
+  // The first run group has cost but no reward on the first sector, so its cost cell is written first.
+  const axes = v.m.d.sectors!.axes.map((x, i) => i ? x : { ...x, cells: [{ config: a, term: "s1", key: "cost_usd", mean: 0.9, n_tasks: 20, sd: null }, ...x.cells.filter((c) => !(c.config === a && c.term === "s1"))] });
+  const card = CARDS.find((c) => c.id === "sec-mix")!;
+  expect(card.list!({ ...v, m: buildModel({ ...v.m.d, sectors: { ...v.m.d.sectors!, axes } } as Board) }, null)).toEqual(["reward", "cost_usd"]);
+});
+
 it("says what a sector means on hover of its name in every card that names sectors", () => {
   const v = view();
   render(<SectorMarks v={v} />);
