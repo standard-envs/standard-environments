@@ -12,3 +12,10 @@
   status: pass
   method: "Read the added runbook and TM-33 against the WorkOS identity lifecycle and API-key audit, GE operator cancellation, the main-VM logs and cutover controls, provider key procedures, runner trust, Temporal operations, relay containment and Aikido guidance. Other threat-model rows were outside the review."
   details: "Documented incident ownership, containment, evidence, customer notification, recovery and the open security policy decision."
+- note: "okf/runbooks/incident-response.md"
+  by: "codex/sta-103"
+  at: "2026-12-01T07:09:41.511912Z"
+  kind: reread
+  status: pass
+  method: "Read the People routes, users CLI, principal active-state check and protected identity endpoint. They establish the existing actions and the limits of the fallback. The rest of the incident runbook was outside this reread."
+  details: "Clarified the remaining account-suspension procedure gap and the protected request used to verify containment."
