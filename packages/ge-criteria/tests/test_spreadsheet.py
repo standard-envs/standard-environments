@@ -235,3 +235,184 @@ def test_unknown_mode_raises(workspace):
 def test_formatting_check_on_csv_raises(workspace):
     with pytest.raises(SheetError, match="require an Excel file"):
         rk.sheet_bold("sales.csv", "A1")(workspace)
+
+
+def test_html_xls_stages_verified_companion_files(tmp_path):
+    """Frame-backed HTML .xls stages one-level verified companion files safely."""
+    ws = tmp_path / "workspace"
+    comp = ws / "report_files"
+    comp.mkdir(parents=True)
+    (ws / "report.xls").write_text(
+        '<html><frameset><frame src="report_files/tabstrip.htm" name="frTabs">'
+        "</frameset><table></table></html>",
+        encoding="utf-8",
+    )
+    (comp / "tabstrip.htm").write_text(
+        "<html><body><table><tr>"
+        '<td><a href="sheet001.htm">Summary</a></td>'
+        '<td><a href="sheet002.htm">Details</a></td>'
+        "</tr></table></body></html>",
+        encoding="utf-8",
+    )
+    (comp / "sheet001.htm").write_text("<table><tr><td>s1</td></tr></table>")
+    (comp / "sheet002.htm").write_text("<table><tr><td>sheet2-ok</td></tr></table>")
+
+    assert (
+        rk.sheet_cell_matches(
+            "report.xls", "A1", sheet="Details", expected="sheet2-ok"
+        )(ws)
+        is True
+    )
+
+
+def test_html_xls_refuses_symlinked_and_non_regular_companion_entries(tmp_path):
+    """Symlinked companion folders/files and subdirectories are refused."""
+    from ge_criteria._sheets import RefusedArtifact, load_grid
+
+    ws = tmp_path / "workspace"
+    outside = tmp_path / "outside"
+    ws.mkdir()
+    outside.mkdir()
+    (outside / "tabstrip.htm").write_text(
+        '<table><tr><td><a href="sheet001.htm">Details</a></td></tr></table>',
+        encoding="utf-8",
+    )
+    (outside / "sheet001.htm").write_text("<table><tr><td>leaked</td></tr></table>")
+    xls = ws / "report.xls"
+    xls.write_text(
+        '<html><frameset><frame src="report_files/tabstrip.htm" name="frTabs">'
+        "</frameset><table></table></html>",
+        encoding="utf-8",
+    )
+
+    comp = ws / "report_files"
+    comp.symlink_to(outside)
+    with pytest.raises(RefusedArtifact):
+        load_grid(ws, "report.xls")
+    comp.unlink()
+
+    comp.mkdir()
+    (comp / "tabstrip.htm").write_text(
+        '<table><tr><td><a href="sheet001.htm">Details</a></td></tr></table>',
+        encoding="utf-8",
+    )
+    (comp / "sheet001.htm").symlink_to(outside / "sheet001.htm")
+    with pytest.raises(RefusedArtifact):
+        load_grid(ws, "report.xls")
+    (comp / "sheet001.htm").unlink()
+
+    (comp / "sheet001.htm").write_text("<table><tr><td>ok</td></tr></table>")
+    (comp / "nested").mkdir()
+    with pytest.raises(RefusedArtifact):
+        load_grid(ws, "report.xls")
+
+
+def test_xls_cache_skips_temp_dir_when_no_xls_runs(tmp_path, monkeypatch):
+    """Non-XLS verifier runs never allocate the XLS cache temp directory."""
+    import asyncio
+
+    from rewardkit import Reward
+
+    from ge_criteria import _sheets, verifier
+
+    ws = tmp_path / "workspace"
+    ws.mkdir()
+    (ws / "data.csv").write_text("col\nok\n", encoding="utf-8")
+
+    def forbid_temp_dir():
+        """Fail if XLS cache tries to allocate a temp folder eagerly."""
+        raise PermissionError("temp dir should not be created without .xls")
+
+    monkeypatch.setattr(_sheets, "private_temp_dir", forbid_temp_dir)
+
+    def check_csv() -> bool:
+        """Check cell A2 of a workspace CSV artifact."""
+        return rk.sheet_cell_matches("data.csv", "A2", expected="ok")(ws)
+
+    check_csv._criterion_name = "csv-cell"
+    executions = asyncio.run(
+        verifier._run_all_resilient(
+            [Reward(criteria=[check_csv], name="csv-only")],
+            max_concurrent_programmatic=1,
+            max_concurrent_llm=1,
+            max_concurrent_agent=1,
+            judge_attempt_timeout=None,
+            on_progress=lambda _done, _pending: None,
+        )
+    )
+    assert len(executions) == 1
+    assert executions[0].error is None
+    assert [s.value for s in executions[0].reward.scores] == [1.0]
+
+
+def test_xls_cache_is_lock_free_and_skips_stale_conversion(tmp_path, monkeypatch):
+    """Cache avoids threading locks and does not store shifted conversions."""
+    from ge_criteria import _sheets
+
+    assert not hasattr(_sheets, "threading")
+    ws = tmp_path / "workspace"
+    ws.mkdir()
+    xls = ws / "book.xls"
+    xls.write_text("<table><tr><td>v1</td></tr></table>", encoding="utf-8")
+
+    real_convert = _sheets._convert_xls_to
+    real_stat_key = _sheets.OpenedArtifact.stat_key
+    shifted = False
+    convert_calls = 0
+
+    def shift_during_convert(artifact, temp_dir, destination, *, workspace=None):
+        """Modify stat_key after first conversion completes so cache skip triggers."""
+        nonlocal shifted, convert_calls
+        convert_calls += 1
+        out = real_convert(artifact, temp_dir, destination, workspace=workspace)
+        if convert_calls == 1:
+            shifted = True
+            xls.write_text("<table><tr><td>v2</td></tr></table>", encoding="utf-8")
+        return out
+
+    monkeypatch.setattr(_sheets, "_convert_xls_to", shift_during_convert)
+    real_stat = real_stat_key
+
+    def fake_shifted_key(self):
+        """Return shifted stat_key once after convert #1 to exercise LQKp guard."""
+        nonlocal shifted
+        key = real_stat(self)
+        if shifted:
+            shifted = False
+            return (key[0], key[1], key[2], key[3] + 1, key[4])
+        return key
+
+    monkeypatch.setattr(_sheets.OpenedArtifact, "stat_key", fake_shifted_key)
+    with _sheets.xls_conversion_cache():
+        assert rk.sheet_cell_matches("book.xls", "A1", expected="v1")(ws) is True
+        # Because stat_key shifted during convert #1, cache was not populated:
+        assert rk.sheet_cell_matches("book.xls", "A1", expected="v2")(ws) is True
+        assert convert_calls == 2
+        # Stable conversion #2 IS cached cleanly on repeat read:
+        assert rk.sheet_cell_matches("book.xls", "A1", expected="v2")(ws) is True
+        assert convert_calls == 2
+
+
+def test_csv_cp1252_fallback_rewinds_stream_between_decode_attempts(
+    tmp_path, monkeypatch
+):
+    """Non-UTF-8 CSV rewinds stream cleanly before falling back to cp1252."""
+    from ge_criteria import _sheets
+
+    ws = tmp_path / "workspace"
+    ws.mkdir()
+    # 0x93/0x94 are smart quotes only in cp1252 (not UTF-8 or latin-1 C1).
+    (ws / "legacy.csv").write_bytes(b"note\n\x93smart\x94\n")
+
+    start_offsets = []
+    real_stream = _sheets.OpenedArtifact.stream
+
+    def spy_stream(self):
+        """Record stream offset after rewind for each decode attempt."""
+        borrowed = real_stream(self)
+        start_offsets.append(borrowed.tell())
+        return borrowed
+
+    monkeypatch.setattr(_sheets.OpenedArtifact, "stream", spy_stream)
+    assert rk.sheet_cell_matches("legacy.csv", "A2", expected="“smart”")(ws) is True
+    assert start_offsets == [0, 0, 0]

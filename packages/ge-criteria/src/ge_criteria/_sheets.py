@@ -21,10 +21,10 @@ import contextvars
 import csv
 import errno
 import io
+import os
 import re
 import shutil
-import threading
-import uuid
+import tempfile
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -34,7 +34,9 @@ from ._evidence import (
     NotRegularFileError,
     OpenedArtifact,
     artifact_refusal,
+    open_directory,
     open_regular,
+    open_regular_at,
     open_root_dir,
     private_temp_dir,
 )
@@ -187,13 +189,16 @@ def resolve_reference(workspace: Path, path: str) -> OpenedArtifact:
 def open_verified_artifact(workspace: Path, target: Path, label: str) -> OpenedArtifact:
     """Validate and open an existing workspace path with ``O_NOFOLLOW`` + ``fstat``."""
     try:
-        with open_root_dir(workspace) as (_resolved_root, root_fd):
+        with open_root_dir(workspace) as (resolved_root, root_fd):
             reason = artifact_refusal(target, workspace)
             if reason is not None:
                 raise RefusedArtifact(f"agent artifact {label!r} refused: {reason}")
             # Pin workspace fd before validation so root swaps cannot redirect open.
             return OpenedArtifact(
-                target, open_regular(target, root=workspace, root_fd=root_fd)
+                target,
+                open_regular(
+                    target, root=workspace, root_fd=root_fd, resolved_root=resolved_root
+                ),
             )
     except NotRegularFileError as exc:
         raise RefusedArtifact(f"agent artifact {label!r} refused: {exc}") from exc
@@ -234,7 +239,7 @@ def load_grid(workspace: Path, path: str, sheet: str | None = None) -> Grid:
             return _load_delimited(
                 artifact, delimiter="\t" if suffix == ".tsv" else ","
             )
-        return _load_excel_values(artifact, sheet)
+        return _load_excel_values(workspace, artifact, sheet)
 
 
 def _load_delimited(artifact: OpenedArtifact, delimiter: str) -> Grid:
@@ -277,11 +282,13 @@ def _coerce(value: str) -> Any:
         return value
 
 
-def _load_excel_values(artifact: OpenedArtifact, sheet: str | None) -> Grid:
+def _load_excel_values(
+    workspace: Path, artifact: OpenedArtifact, sheet: str | None
+) -> Grid:
     """Read evaluated cell values from an Excel *artifact* stream into a ``Grid``."""
     from openpyxl import load_workbook
 
-    with _xlsx_stream(artifact) as stream:
+    with _xlsx_stream(artifact, workspace) as stream:
         workbook = load_workbook(stream, data_only=True, read_only=True)
         try:
             worksheet = _pick_sheet(workbook, sheet, artifact.name)
@@ -307,7 +314,7 @@ def load_workbook_styled(workspace: Path, path: str, sheet: str | None = None):
                 f"formatting checks require an Excel file, got {artifact.suffix!r}"
             )
 
-        with _xlsx_stream(artifact) as stream:
+        with _xlsx_stream(artifact, workspace) as stream:
             workbook = load_workbook(stream, data_only=False, read_only=False)
             return workbook, _pick_sheet(workbook, sheet, artifact.name)
 
@@ -331,88 +338,149 @@ def _pick_sheet(workbook: Any, sheet: str | None, filename: str):
     return workbook.worksheets[0]
 
 
-_XLS_CACHE: contextvars.ContextVar[
-    tuple[
-        threading.Lock,
-        Path,
-        dict[tuple[int, int, int, int, int], Path],
-        dict[tuple[int, int, int, int, int], threading.Event],
-    ]
-    | None
-] = contextvars.ContextVar("ge_criteria_xls_cache", default=None)
+@dataclass
+class _XlsCacheState:
+    """Lock-free run cache state allocating a temp folder on first ``.xls`` miss."""
+
+    entries: dict[tuple[int, int, int, int, int], Path] = field(default_factory=dict)
+    meta: dict[str, Path] = field(default_factory=dict)
+    stacks: list[contextlib.ExitStack] = field(default_factory=list)
+
+
+_XLS_CACHE: contextvars.ContextVar[_XlsCacheState | None] = contextvars.ContextVar(
+    "ge_criteria_xls_cache", default=None
+)
 
 
 @contextlib.contextmanager
 def xls_conversion_cache() -> Iterator[None]:
-    """Scope a single-flight on-disk ``.xls``-to-``.xlsx`` cache to one run."""
+    """Scope a lock-free on-disk ``.xls``-to-``.xlsx`` cache to one run."""
     if _XLS_CACHE.get() is not None:
         yield
         return
-    with private_temp_dir() as cache_dir:
-        token = _XLS_CACHE.set((threading.Lock(), cache_dir, {}, {}))
-        try:
-            yield
-        finally:
-            _XLS_CACHE.reset(token)
+    state = _XlsCacheState()
+    token = _XLS_CACHE.set(state)
+    try:
+        yield
+    finally:
+        _XLS_CACHE.reset(token)
+        while state.stacks:
+            state.stacks.pop().close()
+
+
+def _lazy_cache_dir(state: _XlsCacheState) -> Path:
+    """Create the shared cache directory lazily without locks on first ``.xls``."""
+    existing = state.meta.get("dir")
+    if existing is not None:
+        return existing
+    stack = contextlib.ExitStack()
+    candidate = stack.enter_context(private_temp_dir())
+    chosen = state.meta.setdefault("dir", candidate)
+    if chosen is candidate:
+        state.stacks.append(stack)
+    else:
+        stack.close()
+    return chosen
+
+
+def _stage_xls_companions(workspace: Path, xls_path: Path, temp_dir: Path) -> None:
+    """Copy one-level verified ``<stem>_files`` regular entries into *temp_dir*."""
+    companion_dir = xls_path.with_name(f"{xls_path.stem}_files")
+    try:
+        with (
+            open_root_dir(workspace) as (resolved_root, root_fd),
+            open_directory(
+                companion_dir,
+                root=workspace,
+                root_fd=root_fd,
+                resolved_root=resolved_root,
+            ) as (comp_fd, comp_resolved),
+        ):
+            staged_dir = temp_dir / companion_dir.name
+            staged_dir.mkdir(mode=0o700)
+            for name in sorted(os.listdir(comp_fd)):
+                with open_regular_at(comp_fd, name, comp_resolved) as handle:
+                    OpenedArtifact(companion_dir / name, handle).temp_copy(
+                        staged_dir, filename=name
+                    )
+    except FileNotFoundError:
+        return
+    except NotRegularFileError as exc:
+        raise RefusedArtifact(
+            f"agent artifact {companion_dir.name!r} refused: {exc}"
+        ) from exc
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise RefusedArtifact(
+                f"agent artifact {companion_dir.name!r} refused: "
+                "symbolic links are not allowed"
+            ) from exc
+        raise
 
 
 def _convert_xls_to(
-    artifact: OpenedArtifact, temp_dir: Path, destination: Path
+    artifact: OpenedArtifact,
+    temp_dir: Path,
+    destination: Path,
+    *,
+    workspace: Path | None = None,
 ) -> Path:
-    """Convert *artifact* from verified bytes inside *temp_dir* to *destination*."""
+    """Convert *artifact* (and optional ``_files`` dir) inside *temp_dir*."""
     from xls2xlsx import XLS2XLSX
 
     source = artifact.temp_copy(temp_dir, filename="source.xls")
+    if workspace is not None:
+        _stage_xls_companions(workspace, artifact.path, temp_dir)
     XLS2XLSX(str(source), dirname=str(temp_dir)).to_xlsx(str(destination))
     return destination
 
 
 @contextlib.contextmanager
-def _xlsx_stream(artifact: OpenedArtifact) -> Iterator[BinaryIO]:
+def _xlsx_stream(
+    artifact: OpenedArtifact, workspace: Path | None = None
+) -> Iterator[BinaryIO]:
     """Yield a readable workbook stream, converting ``.xls`` in a private temp dir."""
     if artifact.suffix.lower() != ".xls":
         yield artifact.stream()
         return
 
-    active = _XLS_CACHE.get()
-    if active is None:
+    state = _XLS_CACHE.get()
+    if state is None:
         with private_temp_dir() as temp_dir:
-            converted = _convert_xls_to(artifact, temp_dir, temp_dir / "converted.xlsx")
+            converted = _convert_xls_to(
+                artifact, temp_dir, temp_dir / "converted.xlsx", workspace=workspace
+            )
             with converted.open("rb") as handle:
                 yield handle
         return
 
-    lock, cache_dir, cache, inflight = active
     cache_key = artifact.stat_key()
-    owned_event: threading.Event | None = None
-    while True:
-        with lock:
-            cached = cache.get(cache_key)
-            if cached is not None:
-                break
-            wait_event = inflight.get(cache_key)
-            if wait_event is None:
-                owned_event = threading.Event()
-                inflight[cache_key] = owned_event
-                break
-        wait_event.wait()
-
-    if cached is None and owned_event is not None:
+    cached = state.entries.get(cache_key)
+    if cached is not None:
         try:
-            work_dir = cache_dir / f"work-{uuid.uuid4().hex}"
-            work_dir.mkdir(mode=0o700)
-            try:
-                dest = cache_dir / f"cached-{uuid.uuid4().hex}.xlsx"
-                _convert_xls_to(artifact, work_dir, dest)
-            finally:
-                shutil.rmtree(work_dir, ignore_errors=True)
-            with lock:
-                cache[cache_key] = dest
-                cached = dest
-        finally:
-            with lock:
-                inflight.pop(cache_key, None)
-            owned_event.set()
-    assert cached is not None
-    with cached.open("rb") as handle:
-        yield handle
+            with cached.open("rb") as handle:
+                yield handle
+            return
+        except FileNotFoundError:
+            pass
+
+    cache_dir = _lazy_cache_dir(state)
+    work_dir = Path(tempfile.mkdtemp(dir=cache_dir, prefix="work-"))
+    try:
+        staged = _convert_xls_to(
+            artifact, work_dir, work_dir / "converted.xlsx", workspace=workspace
+        )
+        if artifact.stat_key() == cache_key:
+            slot = cache_dir / (
+                f"{cache_key[0]}-{cache_key[1]}-{cache_key[2]}-"
+                f"{cache_key[3]}-{cache_key[4]}.xlsx"
+            )
+            os.replace(staged, slot)
+            state.entries[cache_key] = slot
+            target = slot
+        else:
+            target = staged
+        with target.open("rb") as handle:
+            yield handle
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)

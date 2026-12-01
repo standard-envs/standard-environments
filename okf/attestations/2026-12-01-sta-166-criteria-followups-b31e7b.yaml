@@ -1,0 +1,7 @@
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "gemini/sta-166-criteria-followups"
+  at: "2026-12-01T17:46:40.238663Z"
+  kind: reread
+  status: pass
+  method: "Re-read ctrf-test-results.md reward-details.json artifact-refusal paragraph against _evidence.py (open_directory/open_regular_at, reused resolved_root, O_PATH/O_SEARCH, private_temp_dir docstring), _sheets.py (one-level _files companion staging and lock-free lazy xls cache), database.py (WAL-less DB generation verify and zero-retry fail-closed staging), and verifier.py. Remaining sections were not re-read."
+  details: "Added anchored one-level _files companion staging, lock-free lazy xls cache, WAL-less DB generation check, and zero-retry DatabaseError staging (STA-166)."

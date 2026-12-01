@@ -165,7 +165,13 @@ class OpenedArtifact:
         self.close()
 
 
-def _relative_to_root(path: Path, resolved_root: Path, raw_root: Path) -> Path:
+def _relative_to_root(
+    path: Path,
+    resolved_root: Path,
+    raw_root: Path,
+    *,
+    root_fd: int | None = None,
+) -> Path:
     """Compute *path* relative to *root* while preserving ``..`` after symlinks."""
     raw_abs = path.absolute()
     raw_root_abs = raw_root.absolute()
@@ -175,7 +181,7 @@ def _relative_to_root(path: Path, resolved_root: Path, raw_root: Path) -> Path:
     # inode before any '..' so '..' runs against dir_fd after symlinks.
     parts = raw_abs.parts
     dotdot = parts.index("..") if ".." in parts else len(parts)
-    root_stat = os.stat(resolved_root)
+    root_stat = os.fstat(root_fd) if root_fd is not None else os.stat(resolved_root)
     for idx in range(dotdot, 0, -1):
         prefix = Path(*parts[:idx])
         try:
@@ -191,6 +197,18 @@ def _relative_to_root(path: Path, resolved_root: Path, raw_root: Path) -> Path:
     # /tmp/alias -> workspace/sub) rely on an unpinned prefix, so anchored opens
     # intentionally refuse them.
     raise NotRegularFileError("path escapes its allowed artifact root")
+
+
+def _dir_open_flags() -> tuple[int, int, int]:
+    """Return ``(dir_nofollow, search_only_flags, search_nofollow)`` flags."""
+    dir_flag = getattr(os, "O_DIRECTORY", 0)
+    nofollow_flag = getattr(os, "O_NOFOLLOW", 0)
+    search_only = getattr(os, "O_PATH", getattr(os, "O_SEARCH", os.O_RDONLY))
+    return (
+        os.O_RDONLY | dir_flag | nofollow_flag,
+        search_only | dir_flag,
+        search_only | dir_flag | nofollow_flag,
+    )
 
 
 def _open_leaf_from_fd(leaf: str, dir_fd: int, flags: int) -> BinaryIO:
@@ -220,19 +238,12 @@ def open_root_dir(root: Path) -> Iterator[tuple[Path, int]]:
     resolved_root = root.resolve(strict=True)
     if is_reference_path(resolved_root):
         raise NotRegularFileError("benchmark reference paths are not evidence")
-    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-    dir_nofollow = dir_flags | getattr(os, "O_NOFOLLOW", 0)
-    search_only = getattr(os, "O_PATH", getattr(os, "O_SEARCH", os.O_RDONLY))
-    search_flags = search_only | getattr(os, "O_DIRECTORY", 0)
+    dir_nofollow, search_flags, search_nofollow = _dir_open_flags()
     segments = resolved_root.parts[1:]
     root_fd = os.open(resolved_root.anchor, search_flags if segments else dir_nofollow)
     try:
         for idx, seg in enumerate(segments):
-            step_flags = (
-                dir_nofollow
-                if idx == len(segments) - 1
-                else search_flags | getattr(os, "O_NOFOLLOW", 0)
-            )
+            step_flags = dir_nofollow if idx == len(segments) - 1 else search_nofollow
             try:
                 next_fd = os.open(seg, step_flags, dir_fd=root_fd)
             except OSError as exc:
@@ -255,22 +266,30 @@ def open_root_dir(root: Path) -> Iterator[tuple[Path, int]]:
         os.close(root_fd)
 
 
-def _open_anchored(
-    path: Path, root: Path, flags: int, *, root_fd: int | None = None
-) -> BinaryIO:
-    """Walk *path* from pinned *root* via ``dir_fd`` with ``O_NOFOLLOW`` per step."""
+@contextlib.contextmanager
+def _walk_to_parent(
+    path: Path,
+    root: Path,
+    *,
+    root_fd: int | None = None,
+    resolved_root: Path | None = None,
+) -> Iterator[tuple[int, str, Path, list[str]]]:
+    """Walk *path* from pinned *root* via ``dir_fd`` to ``(parent_fd, leaf)``."""
     with contextlib.ExitStack() as stack:
         if root_fd is None:
-            resolved_root, pinned_fd = stack.enter_context(open_root_dir(root))
+            resolved, pinned_fd = stack.enter_context(open_root_dir(root))
         else:
-            resolved_root = root.resolve(strict=False)
+            resolved = (
+                resolved_root
+                if resolved_root is not None
+                else root.resolve(strict=False)
+            )
             pinned_fd = root_fd
-        rel_path = _relative_to_root(path, resolved_root, root)
+        rel_path = _relative_to_root(path, resolved, root, root_fd=pinned_fd)
         if not rel_path.parts:
             raise NotRegularFileError("path is not a regular file")
 
-        dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-        dir_nofollow = dir_flags | getattr(os, "O_NOFOLLOW", 0)
+        _dir_nofollow, _search_flags, search_nofollow = _dir_open_flags()
         fd_stack: list[tuple[int, str | None]] = [(os.dup(pinned_fd), None)]
         pending: list[str | tuple[str, tuple[int, int]]] = list(rel_path.parts)
         active_symlinks: set[tuple[int, int]] = set()
@@ -294,7 +313,7 @@ def _open_anchored(
                     continue
                 cur_fd = fd_stack[-1][0]
                 try:
-                    next_fd = os.open(seg, dir_nofollow, dir_fd=cur_fd)
+                    next_fd = os.open(seg, search_nofollow, dir_fd=cur_fd)
                 except OSError as exc:
                     if exc.errno not in (errno.ELOOP, errno.ENOTDIR, errno.EMLINK):
                         raise
@@ -319,7 +338,7 @@ def _open_anchored(
                     end_marker: tuple[str, tuple[int, int]] = ("_END_SYMLINK", link_id)
                     if target.is_absolute():
                         rel_target = _relative_to_root(
-                            target, resolved_root, resolved_root
+                            target, resolved, resolved, root_fd=pinned_fd
                         ).parts
                         while len(fd_stack) > 1:
                             popped_fd, _ = fd_stack.pop()
@@ -330,7 +349,7 @@ def _open_anchored(
                     continue
                 fd_stack.append((next_fd, seg))
                 rel_names = [name for _, name in fd_stack[1:] if name is not None]
-                if is_reference_path(resolved_root.joinpath(*rel_names)):
+                if is_reference_path(resolved.joinpath(*rel_names)):
                     raise NotRegularFileError(
                         "benchmark reference paths are not evidence"
                     )
@@ -339,23 +358,76 @@ def _open_anchored(
             if not isinstance(leaf, str) or leaf in ("", ".", ".."):
                 raise NotRegularFileError("path is not a regular file")
             rel_names = [name for _, name in fd_stack[1:] if name is not None]
-            if is_reference_path(resolved_root.joinpath(*rel_names, leaf)):
+            if is_reference_path(resolved.joinpath(*rel_names, leaf)):
                 raise NotRegularFileError("benchmark reference paths are not evidence")
-            return _open_leaf_from_fd(leaf, fd_stack[-1][0], flags)
+            yield fd_stack[-1][0], leaf, resolved, rel_names
         finally:
             for fd, _ in reversed(fd_stack):
                 os.close(fd)
 
 
-def open_regular(path: Path, *, root: Path, root_fd: int | None = None) -> BinaryIO:
+def open_regular(
+    path: Path,
+    *,
+    root: Path,
+    root_fd: int | None = None,
+    resolved_root: Path | None = None,
+) -> BinaryIO:
     """Open *path* under *root* with ``O_NOFOLLOW`` and ``fstat`` ``S_ISREG``."""
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    return _open_anchored(path, root, flags, root_fd=root_fd)
+    with _walk_to_parent(path, root, root_fd=root_fd, resolved_root=resolved_root) as (
+        parent_fd,
+        leaf,
+        _resolved,
+        _rel_names,
+    ):
+        return _open_leaf_from_fd(leaf, parent_fd, flags)
+
+
+@contextlib.contextmanager
+def open_directory(
+    path: Path,
+    *,
+    root: Path,
+    root_fd: int | None = None,
+    resolved_root: Path | None = None,
+) -> Iterator[tuple[int, Path]]:
+    """Open regular directory *path* under *root* without following a leaf link."""
+    dir_nofollow, _search_flags, _search_nofollow = _dir_open_flags()
+    with _walk_to_parent(path, root, root_fd=root_fd, resolved_root=resolved_root) as (
+        parent_fd,
+        leaf,
+        resolved,
+        rel_names,
+    ):
+        meta = os.lstat(leaf, dir_fd=parent_fd)
+        if stat.S_ISLNK(meta.st_mode) or not stat.S_ISDIR(meta.st_mode):
+            raise NotRegularFileError("path is not a regular directory")
+        try:
+            dir_fd = os.open(leaf, dir_nofollow, dir_fd=parent_fd)
+        except OSError as exc:
+            if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                raise NotRegularFileError("path is not a regular directory") from exc
+            raise
+        try:
+            if not stat.S_ISDIR(os.fstat(dir_fd).st_mode):
+                raise NotRegularFileError("path is not a regular directory")
+            yield dir_fd, resolved.joinpath(*rel_names, leaf)
+        finally:
+            os.close(dir_fd)
+
+
+def open_regular_at(dir_fd: int, name: str, resolved_parent: Path) -> BinaryIO:
+    """Open regular *name* directly inside pinned *dir_fd* with ``O_NOFOLLOW``."""
+    if is_reference_path(resolved_parent / name):
+        raise NotRegularFileError("benchmark reference paths are not evidence")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    return _open_leaf_from_fd(name, dir_fd, flags)
 
 
 @contextlib.contextmanager
 def private_temp_dir() -> Iterator[Path]:
-    """Yield a private temporary folder outside any workspace and remove it on exit."""
+    """Yield a mode-0700 temporary directory under Python's temp root and delete it."""
     with tempfile.TemporaryDirectory(prefix="ge-criteria-") as temp_dir:
         os.chmod(temp_dir, 0o700)
         yield Path(temp_dir)

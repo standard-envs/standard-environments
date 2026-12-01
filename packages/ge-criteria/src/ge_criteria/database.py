@@ -70,55 +70,50 @@ def _infer_engine(target: str) -> str:
     )
 
 
-class _StaleDatabaseGeneration(Exception):
-    """Raised when a WAL-bearing database pathname moved to a new inode."""
-
-
 def _verify_db_generation(workspace: Path, artifact: OpenedArtifact) -> None:
     """Ensure *artifact.path* still identifies the opened database inode."""
     db_id = artifact.stat_key()[:2]
     try:
         with open_verified_artifact(workspace, artifact.path, artifact.name) as current:
             if current.stat_key()[:2] != db_id:
-                raise _StaleDatabaseGeneration()
+                raise DatabaseError(f"{artifact.name} changed while staging snapshot")
+    except RefusedArtifact:
+        raise
     except MissingArtifact as exc:
-        raise _StaleDatabaseGeneration() from exc
+        raise DatabaseError(f"{artifact.name} changed while staging snapshot") from exc
 
 
 def _stat_wal_key(
     workspace: Path, artifact: OpenedArtifact, wal_path: Path
 ) -> tuple[int, int, int, int, int] | None:
     """Return verified WAL sidecar stat key if present, or ``None``."""
+    _verify_db_generation(workspace, artifact)
     try:
         wal_path.lstat()
     except FileNotFoundError:
         return None
-    _verify_db_generation(workspace, artifact)
     try:
         with open_verified_artifact(workspace, wal_path, wal_path.name) as wal_artifact:
             key = wal_artifact.stat_key()
     except RefusedArtifact:
         raise
     except MissingArtifact:
+        _verify_db_generation(workspace, artifact)
         return None
     _verify_db_generation(workspace, artifact)
     return key
-
-
-class _WalChanged(Exception):
-    """Raised when a WAL sidecar changes mid-copy so staging retries cleanly."""
 
 
 def _copy_wal_sidecar(
     workspace: Path, artifact: OpenedArtifact, copy: Path, suffix: str
 ) -> tuple[int, int, int, int, int] | None:
     """Copy a verified regular WAL sidecar in chunks, returning its stat key."""
+    _verify_db_generation(workspace, artifact)
     wal_path = artifact.path.with_name(f"{artifact.name}{suffix}")
     try:
         wal_path.lstat()
     except FileNotFoundError:
         return None
-    _verify_db_generation(workspace, artifact)
     try:
         with open_verified_artifact(workspace, wal_path, wal_path.name) as wal_artifact:
             before = wal_artifact.stat_key()
@@ -126,11 +121,12 @@ def _copy_wal_sidecar(
             after = wal_artifact.stat_key()
             _verify_db_generation(workspace, artifact)
             if before != after:
-                raise _WalChanged()
+                raise DatabaseError(f"{artifact.name} changed while staging snapshot")
             return after
     except RefusedArtifact:
         raise
     except MissingArtifact:
+        _verify_db_generation(workspace, artifact)
         return None
 
 
@@ -167,41 +163,31 @@ def _stage_database(
         if wal_suffix is not None
         else None
     )
-    # Review (compliance check), shown invalid: single retry checks once for snapshot
-    # stability rather than spinning forever on continuous writes (no numeric cap);
-    # follow-up El3A on STA-166 tracks the paired generation retry evaluation.
-    for _retrying in (False, True):
-        db_before = artifact.stat_key()
+    db_before = artifact.stat_key()
+    if wal_suffix == "-wal":
+        _check_rollback_journal(workspace, artifact)
+    wal_before = (
+        _stat_wal_key(workspace, artifact, wal_path) if wal_path is not None else None
+    )
+    staged_name = (
+        artifact.name
+        if wal_suffix == ".wal" and artifact.suffix.lower() not in _DUCKDB_FILE_SUFFIXES
+        else None
+    )
+    copy = artifact.temp_copy(temp_dir, filename=staged_name)
+    wal_during: tuple[int, int, int, int, int] | None = None
+    wal_after: tuple[int, int, int, int, int] | None = None
+    if wal_suffix is not None and wal_path is not None:
+        wal_copy = copy.with_name(f"{copy.name}{wal_suffix}")
+        wal_copy.unlink(missing_ok=True)
+        wal_during = _copy_wal_sidecar(workspace, artifact, copy, wal_suffix)
         if wal_suffix == "-wal":
             _check_rollback_journal(workspace, artifact)
-        wal_before = (
-            _stat_wal_key(workspace, artifact, wal_path)
-            if wal_path is not None
-            else None
-        )
-        staged_name = (
-            artifact.name
-            if wal_suffix == ".wal"
-            and artifact.suffix.lower() not in _DUCKDB_FILE_SUFFIXES
-            else None
-        )
-        copy = artifact.temp_copy(temp_dir, filename=staged_name)
-        wal_during: tuple[int, int, int, int, int] | None = None
-        wal_after: tuple[int, int, int, int, int] | None = None
-        if wal_suffix is not None and wal_path is not None:
-            wal_copy = copy.with_name(f"{copy.name}{wal_suffix}")
-            wal_copy.unlink(missing_ok=True)
-            try:
-                wal_during = _copy_wal_sidecar(workspace, artifact, copy, wal_suffix)
-            except _WalChanged:
-                continue
-            if wal_suffix == "-wal":
-                _check_rollback_journal(workspace, artifact)
-            wal_after = _stat_wal_key(workspace, artifact, wal_path)
-        db_after = artifact.stat_key()
-        if db_after == db_before and wal_during == wal_before == wal_after:
-            return copy
-    raise DatabaseError(f"{artifact.name} changed continuously while staging snapshot")
+        wal_after = _stat_wal_key(workspace, artifact, wal_path)
+    db_after = artifact.stat_key()
+    if db_after != db_before or wal_during != wal_before or wal_after != wal_before:
+        raise DatabaseError(f"{artifact.name} changed while staging snapshot")
+    return copy
 
 
 def _query(workspace: Path, target: str, sql: str, engine: str) -> list[Row]:
@@ -219,30 +205,19 @@ def _query(workspace: Path, target: str, sql: str, engine: str) -> list[Row]:
 
     # Stage the verified open bytes inside a private folder outside workspace so
     # path-only DB engines read an isolated copy and clean up immediately.
-    for retrying in (False, True):
-        with (
-            resolve_artifact(workspace, target) as artifact,
-            private_temp_dir() as temp_dir,
-        ):
-            wal_suffix: str | None = (
-                "-wal"
-                if engine == "sqlite"
-                else (
-                    None if artifact.suffix.lower() in _DUCKDB_FILE_SUFFIXES else ".wal"
-                )
-            )
-            try:
-                copy = _stage_database(workspace, artifact, temp_dir, wal_suffix)
-            except _StaleDatabaseGeneration:
-                if retrying:
-                    raise DatabaseError(
-                        f"{artifact.name} changed generation repeatedly while staging"
-                    ) from None
-                continue
-            if engine == "sqlite":
-                return _query_sqlite(copy, sql)
-            return _query_duckdb(copy, sql)
-    raise AssertionError("unreachable")
+    with (
+        resolve_artifact(workspace, target) as artifact,
+        private_temp_dir() as temp_dir,
+    ):
+        wal_suffix: str | None = (
+            "-wal"
+            if engine == "sqlite"
+            else (None if artifact.suffix.lower() in _DUCKDB_FILE_SUFFIXES else ".wal")
+        )
+        copy = _stage_database(workspace, artifact, temp_dir, wal_suffix)
+        if engine == "sqlite":
+            return _query_sqlite(copy, sql)
+        return _query_duckdb(copy, sql)
 
 
 def _glob_literal(text: str) -> str:
