@@ -1,0 +1,49 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/dave/prepush-admit-deleted-module"
+  at: "2026-12-01T17:17:23.987855Z"
+  kind: reread
+  status: pass
+  method: "Re-read the rename-admission paragraph of pre-push-reviews.md and the version-2 manifest paragraph of agent-and-review.md against scripts/run_touched_tests.py (_gone_unread, deleted_unread in _touched_surfaces, execute_groups, _diff_changes, _importers_of_deleted, _import_names) and the new tests in cli/tests/test_prepush_scope.py. The rest of both runbooks was not re-read."
+  details: "The pre-push gate now admits a Python module the push deletes outright when git records it as D, no tracked Python file still imports its old dotted name and no tracked non-Markdown file names its path or dotted name; both runbooks say so, and a rename's or copy's old side and legacy manifests stay refused."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/dave/prepush-admit-deleted-module"
+  at: "2026-12-01T17:17:23.987855Z"
+  kind: reread
+  status: pass
+  method: "Re-read the rename-admission paragraph of pre-push-reviews.md and the version-2 manifest paragraph of agent-and-review.md against scripts/run_touched_tests.py (_gone_unread, deleted_unread in _touched_surfaces, execute_groups, _diff_changes, _importers_of_deleted, _import_names) and the new tests in cli/tests/test_prepush_scope.py. The rest of both runbooks was not re-read."
+  details: "The pre-push gate now admits a Python module the push deletes outright when git records it as D, no tracked Python file still imports its old dotted name and no tracked non-Markdown file names its path or dotted name; both runbooks say so, and a rename's or copy's old side and legacy manifests stay refused."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/dave/prepush-admit-deleted-module"
+  at: "2026-12-01T17:22:29.722347Z"
+  kind: reread
+  status: pass
+  method: "Re-read the rename-admission paragraph of pre-push-reviews.md and the version-2 manifest paragraph of agent-and-review.md against scripts/run_touched_tests.py (_gone_unread, _stray_import_names, _importers_of_deleted, deleted_unread in _touched_surfaces, execute_groups, _diff_changes) and the new tests in cli/tests/test_prepush_scope.py, after the first-push review's fixes. The rest of both runbooks was not re-read."
+  details: "The pre-push gate now admits a Python module the push deletes outright when git records it as D, no tracked Python file anywhere still imports its old dotted name and no tracked non-Markdown file names its path or dotted name as a whole word; both runbooks say so, and a rename's or copy's old side and legacy manifests stay refused."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/dave/prepush-admit-deleted-module"
+  at: "2026-12-01T17:22:29.722347Z"
+  kind: reread
+  status: pass
+  method: "Re-read the rename-admission paragraph of pre-push-reviews.md and the version-2 manifest paragraph of agent-and-review.md against scripts/run_touched_tests.py (_gone_unread, _stray_import_names, _importers_of_deleted, deleted_unread in _touched_surfaces, execute_groups, _diff_changes) and the new tests in cli/tests/test_prepush_scope.py, after the first-push review's fixes. The rest of both runbooks was not re-read."
+  details: "The pre-push gate now admits a Python module the push deletes outright when git records it as D, no tracked Python file anywhere still imports its old dotted name and no tracked non-Markdown file names its path or dotted name as a whole word; both runbooks say so, and a rename's or copy's old side and legacy manifests stay refused."
+- note: "okf/architectures/live-events.md"
+  by: "claude/dave/prepush-admit-deleted-module"
+  at: "2026-12-01T17:30:32.573671Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the two-file diff (git diff, 2 insertions and 3 deletions, whitespace and line wrapping only). The note itself was not read: nothing it describes changed."
+  details: "ruff format only: one blank line added before a comment in services/api/src/ge_api/services/live_changes.py and one with-statement rejoined on a line in services/api/tests/test_live_drain.py; no name, value or behaviour changed."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "Claude (Fable 5.2)"
+  at: "2026-12-01T18:08:18.917888Z"
+  kind: reread
+  status: pass
+  method: "Reread the deleted-module paragraph against _gone_unread in scripts/run_touched_tests.py after the review-round change: needles are the file name and dotted names, the pathspec excludes *.md and okf/attestations, and only exit 1 admits."
+  details: "PR 3132 review round 1: the name search uses the file name instead of the full path, leaves out okf/attestations, and the paragraph says a failed search admits nothing."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "Claude (Fable 5.2)"
+  at: "2026-12-01T18:28:31.161945Z"
+  kind: reread
+  status: pass
+  method: "Reread the deleted-module paragraph against _gone_unread and _package_map in scripts/run_touched_tests.py after review round 2: a path with no dotted package name returns False before the search, and the search has no needle for a name built at run time."
+  details: "PR 3132 review round 2: the paragraph adds that a module outside any package is never admitted and that a run-time-built module name is not seen."

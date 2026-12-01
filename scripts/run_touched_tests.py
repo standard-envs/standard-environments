@@ -780,12 +780,13 @@ def _module_present(tree: str, path: str) -> bool:
 @functools.cache
 def _package_map(tree: str) -> dict[str, str]:
     """Each tracked module file with its dotted name, for resolving relative imports."""
-    return {
-        path: name
-        for name, paths in _module_files(tree).items()
-        for path in paths
-        if "." in name
-    }
+    named: dict[str, str] = {}
+    for name, paths in _module_files(tree).items():
+        for path in paths:
+            # A top-level package's `__init__.py` has only a bare name; a dotted wins.
+            if "." in name or path not in named:
+                named[path] = name
+    return named
 
 
 @functools.cache
@@ -1255,15 +1256,59 @@ def _pytest_plugin_readers(path: str) -> list[str]:
     return list(dict.fromkeys(readers))
 
 
-def _importers_of_deleted(tree: str, path: str) -> set[str]:
-    """The files still importing a module *path* deleted, by the name it had."""
+@functools.cache
+def _stray_import_names(tree: str) -> dict[str, frozenset[str]]:
+    """Each tracked Python file `_import_names` leaves out (`infra/`, `images/` and
+    the like) with the dotted names it imports."""
+    scanned = _import_names(tree)
+    package = _package_map(tree)
+    return {
+        path: frozenset(_imports_for(_read(tree, path), _package(package, path)))
+        for path in _tracked_python_files(tree)
+        if path not in scanned
+    }
+
+
+def _importers_of_deleted(tree: str, path: str, *, stray: bool = False) -> set[str]:
+    """The files still importing a module *path* deleted, by the name it had; *stray*
+    also reads the tracked Python outside the test roots and `scripts/`."""
     gone = _dotted_names(path, tree)
+    imports = _import_names(tree) | (_stray_import_names(tree) if stray else {})
     return {
         file
-        for file, imported in _import_names(tree).items()
+        for file, imported in imports.items()
         for name in imported
         if any(name == old or name.startswith(f"{old}.") for old in gone)
     }
+
+
+def _gone_unread(tree: str, path: str) -> bool:
+    """Whether Python module *path* left *tree* with nothing to break: no tracked Python
+    file imports its old name, and none but Markdown or an attestation names it."""
+    if not path.endswith(".py") or Path(tree, path).exists():
+        return False
+    if _importers_of_deleted(tree, path, stray=True):
+        return False
+    names = [name for name in _dotted_names(path, tree) if "." in name]
+    # A module outside any package has only a bare name, too short to search for.
+    if not names:
+        return False
+    # The file name finds every path form, `cd pkg && python name.py` included; a name
+    # built at run time is not seen, since its quoted stem also matches table names.
+    needles = [Path(path).name, *names]
+    named = subprocess.run(
+        [
+            # Whole words only, so `pkg.foo` is not found inside `pkg.foo_bar`.
+            *("git", "-C", tree, "grep", "-l", "-I", "-F", "-w"),
+            *(part for needle in needles for part in ("-e", needle)),
+            # Notes and attestations record what a module was; neither runs it.
+            *("--", ".", ":(exclude)*.md", ":(exclude)okf/attestations"),
+        ],
+        check=False,
+        capture_output=True,
+    )
+    # git grep exits 1 for no match; anything else (a match, an error) keeps it refused.
+    return named.returncode == 1
 
 
 def import_readers(path: str) -> list[str]:
@@ -1492,6 +1537,14 @@ def _touched_surfaces(
             or import_readers(path)
         )
 
+    # Git's own `D` record: the old side of a rename or copy carries `R` or `C`.
+    deleted = {change[1] for change in changes if change[0] == "D" and len(change) == 2}
+
+    def deleted_unread(path: str) -> bool:
+        """Whether the push's record lists *path* as deleted and nothing still imports
+        or names it; a legacy manifest records no status, so it admits none."""
+        return path in deleted and _gone_unread(str(Path.cwd()), path)
+
     python_roots: list[str] = []
     web = False
     unknown: list[str] = []
@@ -1576,7 +1629,8 @@ def _touched_surfaces(
             python_roots.extend(launchers)
             python_roots.extend(plugin_readers(path))
             python_roots.extend(map_readers(path))
-            if not admitted(path):
+            # A module deleted with everything that read it has no test left to select.
+            if not admitted(path) and not deleted_unread(path):
                 unknown.append(path)
         else:
             unknown.append(path)
@@ -1981,10 +2035,11 @@ def execute_groups(
             _working_directory(tree),
             project_environment(tree),
         ):
-            renames = tuple(
-                change for change in group.changes if change[0].startswith("R")
+            # Renames for rename admission, deletions for a module gone with its readers
+            recorded = tuple(
+                change for change in group.changes if change[0].startswith(("R", "D"))
             )
-            execute_current(group.paths, renames, group.base)
+            execute_current(group.paths, recorded, group.base)
 
 
 def main() -> int:

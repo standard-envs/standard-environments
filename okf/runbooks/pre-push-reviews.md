@@ -471,6 +471,21 @@ use its present destination's confirmed reader, but generic fallbacks, copies,
 true deletions, test/document destinations and unlinked replacements supply no
 such proof. Exact Git path spellings preserve case-only renames on case-insensitive
 filesystems while retaining old-name import readers.
+A Python module the push deletes outright is admitted with no reader (2026-12-01) when the
+push's own record gives the path Git's `D` status, no tracked Python
+file anywhere in the repo still imports its old dotted name,
+and no tracked file names its file name or that dotted name as a whole word
+(`_gone_unread` in `scripts/run_touched_tests.py`). The search skips Markdown and
+`okf/attestations/`, which describe a module without running it, and a search that errors
+admits nothing. Searching the file name catches a command that reaches the file by any
+path, `cd services/api && python src/pkg/name.py` included; the cost is that a module
+sharing its file name with one still named stays refused. Before that a module deleted together
+with its only tests could not be pushed through the hook at all, since no test can import
+a file that is gone. One that something still imports or names stays refused, as does the
+old side of a rename or copy, and any path of a legacy manifest, which records no status.
+A module outside any package is never admitted, because its bare name is too short to
+search for. A module loaded by a name built at run time
+(`importlib.import_module(f"{package}.{name}")`) is not seen, so its deletion is admitted.
 
 Push with `--no-verify` only when another session holds the gate lock, Git rule 10
 exempts the change (docs, rules files, prompt text), or a cmux team lane meets Agents

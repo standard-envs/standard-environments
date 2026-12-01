@@ -322,6 +322,7 @@ def _rename_manifest(
     renamed_test: bool = False,
     destination: str = "services/api/src/ge_api/current_ü.py",
     stale_import: bool = False,
+    kept: dict[str, str] | None = None,
 ) -> tuple[Path, str, str, str]:
     """Collect a real source change as the pushed manifest records it."""
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
@@ -338,6 +339,8 @@ def _rename_manifest(
             old: content,
             "services/api/src/ge_api/__init__.py": "",
             reader: "from ge_api.legacy_ü import VALUE_1\n" + test_body,
+            # Files the push leaves as they are.
+            **(kept or {}),
         },
     )
     subprocess.run(
@@ -421,19 +424,110 @@ def test_rename_manifest_executes_only_the_updated_reader(
         )
 
 
-@pytest.mark.parametrize("operation", ["rename", "delete", "copy"])
-def test_unmapped_rename_or_deletion_still_blocks(
+@pytest.mark.parametrize("operation", ["rename", "copy"])
+def test_unmapped_rename_or_copy_still_blocks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str
 ) -> None:
-    """An unlinked replacement or true deletion keeps admission fail-closed."""
-    manifest, old, new, _reader = _rename_manifest(
+    """An unlinked replacement keeps admission fail-closed."""
+    manifest, _old, new, _reader = _rename_manifest(
         tmp_path, monkeypatch, operation=operation, linked=False
     )
     selected = _capture_rename_gate(monkeypatch)
     paths, groups = gate.read_manifest(manifest)
     with pytest.raises(ValueError, match="unmapped code") as failure:
         gate.execute_groups(paths, groups, gate=True)
-    assert (old if operation == "delete" else new) in str(failure.value)
+    assert new in str(failure.value)
+    assert selected == []
+
+
+def test_a_module_deleted_with_its_readers_is_admitted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing imports or names the gone module but a note, so the push goes on."""
+    manifest, old, _new, _reader = _rename_manifest(
+        tmp_path,
+        monkeypatch,
+        operation="delete",
+        linked=False,
+        kept={
+            "docs/history.md": "`ge_api.legacy_ü` wrote the floors.\n",
+            "infra/sibling.sh": "python -m ge_api.legacy_ü_two\n",
+            "okf/attestations/old.yaml": 'details: "Read legacy_ü.py."\n',
+        },
+    )
+    selected = _capture_rename_gate(monkeypatch)
+    paths, groups = gate.read_manifest(manifest)
+    gate.execute_groups(paths, groups, gate=True)
+    assert [chosen for chosen, _kwargs in selected] == [paths]
+    assert old in paths
+    # The same push with no status record, as a legacy manifest gives it, is refused.
+    with pytest.raises(ValueError, match="unmapped code"):
+        gate.execute_gate(paths, base=groups[0].base)
+
+
+def test_a_deleted_module_stays_refused_when_the_name_search_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A name search that errors proves nothing, so the deletion is still refused."""
+    manifest, old, _new, _reader = _rename_manifest(
+        tmp_path, monkeypatch, operation="delete", linked=False
+    )
+    selected = _capture_rename_gate(monkeypatch)
+    run = subprocess.run
+
+    def failing_grep(argv: list[str], **kwargs: object) -> object:
+        """Fail `git grep` as a broken repository would; run every other command."""
+        if "grep" in argv:
+            return subprocess.CompletedProcess(argv, 128, b"", b"fatal: bad index")
+        return run(argv, **kwargs)
+
+    monkeypatch.setattr(gate.subprocess, "run", failing_grep)
+    paths, groups = gate.read_manifest(manifest)
+    with pytest.raises(ValueError, match="unmapped code") as failure:
+        gate.execute_groups(paths, groups, gate=True)
+    assert old in str(failure.value)
+    assert selected == []
+
+
+def test_a_deleted_module_outside_any_package_stays_refused(tmp_path: Path) -> None:
+    """A bare top-level name is too short to search for, so only a packaged module
+    with nothing left naming it is admitted."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    _commit(tmp_path, {"services/api/src/ge_api/__init__.py": ""})
+    assert not gate._gone_unread(str(tmp_path), "services/api/src/solo_ü.py")
+    assert gate._gone_unread(str(tmp_path), "services/api/src/ge_api/gone_ü.py")
+
+
+@pytest.mark.parametrize(
+    "survivor,text",
+    [
+        ("services/api/src/ge_api/user.py", "from ge_api import legacy_ü\n"),
+        ("services/api/src/ge_api/sibling.py", "from . import legacy_ü\n"),
+        ("services/api/src/ge_api/__init__.py", "from . import legacy_ü\n"),
+        ("infra/tool.py", "from ge_api import legacy_ü\n"),
+        ("infra/start.sh", "python -m ge_api.legacy_ü\n"),
+        ("infra/run.sh", "python services/api/src/ge_api/legacy_ü.py\n"),
+        ("infra/cd.sh", "cd services/api && python src/ge_api/legacy_ü.py\n"),
+        ("infra/here.sh", "cd services/api/src/ge_api && python legacy_ü.py\n"),
+    ],
+)
+def test_a_deleted_module_something_still_names_blocks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, survivor: str, text: str
+) -> None:
+    """A source no test reaches still imports it, or a script still names it."""
+    manifest, old, _new, _reader = _rename_manifest(
+        tmp_path,
+        monkeypatch,
+        operation="delete",
+        linked=False,
+        kept={survivor: text},
+    )
+    selected = _capture_rename_gate(monkeypatch)
+    paths, groups = gate.read_manifest(manifest)
+    with pytest.raises(ValueError, match="unmapped code") as failure:
+        gate.execute_groups(paths, groups, gate=True)
+    assert old in str(failure.value)
+    assert survivor not in str(failure.value)
     assert selected == []
 
 
