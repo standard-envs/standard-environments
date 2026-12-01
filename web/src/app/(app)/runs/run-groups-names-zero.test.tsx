@@ -59,5 +59,5 @@ it("names a group's owner from a connected replica with no names request", async
   act(() => names.listener!([{ userId: "owner-account", displayName: "Grace Hopper", role: "contributor" }], "complete"));
 
   expect(await screen.findByText("Grace Hopper")).toBeVisible();
-  expect(fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.includes("/identity/names"))).toEqual([]);
+  expect(fetch.mock.calls.map(/** One requested address. */ ([url]) => String(url)).filter(/** A names request. */ (url) => url.includes("/identity/names"))).toEqual([]);
 });

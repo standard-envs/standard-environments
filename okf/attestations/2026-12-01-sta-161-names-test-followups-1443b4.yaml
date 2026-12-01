@@ -1,0 +1,12 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-161-names-test-followups"
+  at: "2026-12-01T13:06:18.092371Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md changed: its names section now lists test_zero_publication.py among that read's tests. Searched both notes for people.names, PersonName, person names, test_zero_publication, handler.test and publication.test: no match; they cite zero-display-sync.md as a source or link. Neither note was re-read against code."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-161-names-test-followups"
+  at: "2026-12-01T13:06:18.092371Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md changed: its names section now lists test_zero_publication.py among that read's tests. Searched both notes for people.names, PersonName, person names, test_zero_publication, handler.test and publication.test: no match; they cite zero-display-sync.md as a source or link. Neither note was re-read against code."

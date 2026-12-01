@@ -515,11 +515,11 @@ test('the viewer generation query reads the signed-in account\'s own counter row
 /** Any signed-in account may read any account's name and role, as `GET /identity/names` answers (2026-10-07). */
 test('the person names query reads the asked account ids for any signed-in account, and for no one else', async () => {
   // An id is whatever text the identity provider gave, and no count of them is refused.
-  const asked = ['dev-admin', 'user_01J8ZK', ...Array.from({length: 101}, (_, i) => `account-${i}`)];
+  const asked = ['dev-admin', 'user_01J8ZK', ...Array.from({length: 101}, /** One made-up account id. */ (_, i) => `account-${i}`)];
   const {asts} = await runsAsts([{name: 'people.names', args: {userIds: asked}}], ['audience:public']);
   assert.equal(asts.length, 1);
   assert.equal(asts[0].table, 'users');
-  assert.deepEqual(conjuncts(asts[0].where).map(condition => [condition.left?.name, condition.op, condition.right?.value]), [['user_id', 'IN', asked]]);
+  assert.deepEqual(conjuncts(asts[0].where).map(/** One filter as name, operator and value. */ condition => [condition.left?.name, condition.op, condition.right?.value]), [['user_id', 'IN', asked]]);
   const ask = /** The status of one names request with *args*, by *viewer* holding *token*. */ async (args: unknown, token = TOKEN, viewer = access()) =>
     (await handleRequest(request('people.names', args, token), viewer)).status;
   for (const args of [{}, {userIds: []}, {userIds: ['']}, {userIds: [7]}, {userIds: 'dev-admin'}, {userIds: ['dev-admin'], role: 'admin'}]) {
