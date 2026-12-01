@@ -30,6 +30,8 @@ class _Rows:
 class _Session:
     """Capture SQLAlchemy statements without connecting to a database."""
 
+    # The mock checks keyword scoping. STA-68 records read-only PostgreSQL parity
+    # for exact run counts and ranking under operator and contributor visibility.
     def __init__(self) -> None:
         """Initialize the captured statement list."""
         self.statements: list[sa.Executable] = []
