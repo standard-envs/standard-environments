@@ -85,15 +85,20 @@ def gateway_decision(
         """Whether `newer` has `older` in its history (or is it)."""
         ancestry = ["git", "merge-base", "--is-ancestor", older, newer]
         done = subprocess.run(ancestry, cwd=cwd, check=False)
-        # Exit 1 is "not an ancestor"; above it (an unknown commit) is an error.
-        if done.returncode > 1:
+        # Exit 1 is "not an ancestor"; any other status (an unknown commit, a signal)
+        # is an error.
+        if done.returncode not in (0, 1):
             raise subprocess.CalledProcessError(done.returncode, ancestry)
         return done.returncode == 0
 
-    # With full history, a failed commit git cannot place is off main (a rewrite), so
-    # nothing orders it against head; retrying head is the one way out of that record.
+    # Main is linear, so a failed commit git cannot order against head is off main (a
+    # rewrite, its object perhaps still here); retrying head is the one way out of it.
     known = ["git", "cat-file", "-e", f"{failed}^{{commit}}"]
-    if failed and subprocess.run(known, cwd=cwd, check=False).returncode != 0:
+    placed = bool(failed) and (
+        subprocess.run(known, cwd=cwd, check=False).returncode == 0
+        and (contains(head, failed) or contains(failed, head))
+    )
+    if failed and not placed:
         # A head older than the last success would still undo that success.
         if since and contains(since, head) and not contains(head, since):
             return False, f"the gateway apply at {since} already carries {head}"

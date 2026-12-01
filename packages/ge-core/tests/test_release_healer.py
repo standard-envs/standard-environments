@@ -12,6 +12,7 @@ from typing import Any
 from unittest.mock import patch
 
 import yaml
+from test_deploy_workflow_script import _commit, _git, _repo
 
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURE = Path(__file__).parent / "fixtures" / "release_healer" / "runs-2026-10-19.json"
@@ -639,6 +640,27 @@ def test_a_failed_gateway_read_does_not_count_as_owing(tmp_path: Path, capsys) -
 
     assert healer.gateway_owes(healer.REPO, tmp_path, HEALTHY) is False
     assert "gateway check failed" in capsys.readouterr().out
+
+
+def test_the_gateway_owes_a_fetched_tip_that_changes_it(tmp_path: Path) -> None:
+    """The successful read: a tip fetched from origin that changes infra/litellm/ since
+    the last gateway apply is owed, and one that changes only other code is not."""
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    since = _git(_repo(origin), "rev-parse", "HEAD")
+    checkout = tmp_path / "checkout"
+    _git(tmp_path, "clone", "-q", str(origin), str(checkout))
+    script = checkout / "infra" / "main-vm" / "last-release.sh"
+    script.parent.mkdir(parents=True)
+    script.write_text(
+        f'#!/usr/bin/env bash\n[ "$1" = gateway-sha ] && echo {since}\nexit 0\n'
+    )
+    script.chmod(0o755)
+    api = _commit(origin, "services/api/src/ge_api/main.py")
+    gateway = _commit(origin, "infra/litellm/config.yaml")
+
+    assert healer.gateway_owes(healer.REPO, checkout, gateway) is True
+    assert healer.gateway_owes(healer.REPO, checkout, api) is False
 
 
 def test_a_missing_release_script_does_not_end_the_tick(tmp_path: Path, capsys) -> None:

@@ -312,6 +312,46 @@ def test_an_unknown_failed_attempt_never_reapplies_a_head_older_than_the_last_su
     assert retried[0] is True
 
 
+def test_a_rewritten_away_failed_commit_still_in_the_checkout_is_retried(
+    repo: Path,
+) -> None:
+    """A reused checkout keeps a force-pushed-away commit's object, so finding it is not
+    placing it: off main, it orders nothing, and the head is retried."""
+    mod = _load()
+    base = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "-b", "rewritten")
+    failed = _commit(repo, "infra/litellm/config.yaml")
+    _git(repo, "checkout", "-q", "main")
+    head = _commit(repo, "services/api/src/ge_api/main.py")
+
+    assert mod.gateway_decision(base, head, failed=failed, cwd=repo) == (
+        True,
+        f"the newest gateway apply attempt, at {failed}, did not succeed",
+    )
+
+
+def test_a_signaled_ancestry_check_stops_the_decision(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A killed `git merge-base` returns a negative status, which read as "not an
+    ancestor" would order the commits wrongly and could skip a retry."""
+    mod = _load()
+    failed = _commit(repo, "infra/litellm/config.yaml")
+    head = _commit(repo, "services/api/src/ge_api/main.py")
+    run = subprocess.run
+
+    def killed(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        """Run git, but end every ancestry check as if a signal killed it."""
+        if "merge-base" in args:
+            return subprocess.CompletedProcess(args, -9)
+        return run(args, **kwargs)  # type: ignore[call-overload,no-any-return]
+
+    monkeypatch.setattr(mod.subprocess, "run", killed)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        mod.gateway_decision("", head, failed=failed, cwd=repo)
+
+
 def test_a_head_git_cannot_place_stops_the_decision(repo: Path) -> None:
     """Only the failed record's commit may be unknown; an unknown head is an error."""
     mod = _load()
@@ -323,7 +363,7 @@ def test_a_head_git_cannot_place_stops_the_decision(repo: Path) -> None:
 
 def test_the_whole_root_plan_shows_its_own_failure(tmp_path: Path) -> None:
     """The whole-root plan's own output and error reach the run's log beside its
-    warning, and the step still succeeds, so a failed plan shows why but never blocks."""
+    warning, and the step still succeeds: a failed plan shows why, never blocks."""
     plan = _workflow()["jobs"]["gateway"]["steps"]
     run = next(s["run"] for s in plan if s.get("id") == "plan")
     start = run.index("if ! terraform")
