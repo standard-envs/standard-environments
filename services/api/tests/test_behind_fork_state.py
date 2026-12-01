@@ -175,13 +175,13 @@ async def test_refresh_behind_forks_orders_locks_handles_active_inactive_and_del
         "u-raced": SimpleNamespace(user_id="u-raced", role="admin", is_active=True),
     }
 
-    executed: list[tuple[str, dict[str, object] | None]] = []
+    executed: list[tuple[object, dict[str, object] | None]] = []
 
     async def fake_execute(
         stmt: object, params: dict[str, object] | None = None
     ) -> None:
         """Record SQL statements and bound parameters in execution order."""
-        executed.append((str(stmt), params))
+        executed.append((stmt, params))
 
     async def fake_get(model: type, key: object) -> object | None:
         """Return mocked benchmark or user rows."""
@@ -211,8 +211,8 @@ async def test_refresh_behind_forks_orders_locks_handles_active_inactive_and_del
 
     locked_ids = [
         params["id"]
-        for sql, params in executed
-        if "pg_advisory_xact_lock" in sql and params is not None
+        for stmt, params in executed
+        if "pg_advisory_xact_lock" in str(stmt) and params is not None
     ]
     assert locked_ids == [str(b_deleted), str(b_inactive), str(b_active), str(b_raced)]
     assert calls == [
@@ -220,17 +220,29 @@ async def test_refresh_behind_forks_orders_locks_handles_active_inactive_and_del
         (Principal(user_id="u-raced", role=Role.ADMIN), b_raced),
     ]
     deletes = [
-        sql for sql, _ in executed if "DELETE FROM custom_benchmark_behind_forks" in sql
+        str(stmt)
+        for stmt, _ in executed
+        if "DELETE FROM custom_benchmark_behind_forks" in str(stmt)
     ]
     upserts = [
-        sql for sql, _ in executed if "INSERT INTO custom_benchmark_behind_forks" in sql
+        stmt
+        for stmt, _ in executed
+        if "INSERT INTO custom_benchmark_behind_forks" in str(stmt)
     ]
     assert len(deletes) == 2  # b_deleted and b_raced
     assert len(upserts) == 2  # b_inactive (False) and b_active (True)
-    for upsert in upserts:
-        assert "FROM custom_benchmarks" in upsert
-        assert "ON CONFLICT (benchmark_id) DO UPDATE" in upsert
-        assert "IS DISTINCT FROM" in upsert
+    stored_flags: dict[UUID, bool] = {}
+    for stmt in upserts:
+        compiled = stmt.compile()  # type: ignore[attr-defined]
+        sql_text = str(compiled)
+        assert "FROM custom_benchmarks" in sql_text
+        assert "ON CONFLICT (benchmark_id) DO UPDATE" in sql_text
+        assert "IS DISTINCT FROM" in sql_text
+        params_vals = list(compiled.params.values())
+        bench_param = next(v for v in params_vals if isinstance(v, UUID))
+        flag_param = next(v for v in params_vals if isinstance(v, bool))
+        stored_flags[bench_param] = flag_param
+    assert stored_flags == {b_inactive: False, b_active: True}
 
 
 @pytest.mark.asyncio

@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { useZeroCustomBenchmark } from "@/lib/zero-reads";
+import { isZeroRevoked, useZeroCustomBenchmark } from "@/lib/zero-reads";
 
 import { fetchBehindForksSummary } from "./custom-benchmarks-client";
 
@@ -17,11 +17,6 @@ export const behindForksKeys = {
     benchmarkId: string,
   ) => ["custom-benchmarks", devUserId, benchmarkId, "behind-forks", "summary"] as const,
 };
-
-/** Check whether a Zero display answer is a revocation marker rather than a row. */
-function isZeroRevoked(value: unknown): value is { zeroReadRevokedAt: number } {
-  return typeof value === "object" && value !== null && "zeroReadRevokedAt" in value;
-}
 
 let nextSummaryFallbackOrder = 0;
 
@@ -43,7 +38,7 @@ export function useBehindForksSummary(devUserId: string, benchmarkId: string, en
     readonly hadZero: boolean;
     readonly revokedAt: number;
     readonly boundaryOrder: number;
-  }>(() => ({
+  }>(/** Initialize fallback boundary from initial Zero and revocation state. */ () => ({
     key: scopeKey,
     hadZero: hasZero,
     revokedAt: zeroRevokedAt,
@@ -83,6 +78,7 @@ export function useBehindForksSummary(devUserId: string, benchmarkId: string, en
     queryKey: behindForksKeys.summary(devUserId, benchmarkId),
     enabled: restEnabled,
     retry: false,
+    /** Fetch behind-forks summary over REST and record monotonic settlement order. */
     queryFn: async ({ signal }) => {
       const order = ++nextSummaryFallbackOrder;
       inFlightOrderRef.current = order;
@@ -125,8 +121,9 @@ export function useBehindForksSummary(devUserId: string, benchmarkId: string, en
       status: "success" as const,
     };
   }
+  const freshData = settled?.key === scopeKey && settled.kind === "data" && settledOrder > boundaryOrder;
   const freshError = query.isError && settled?.key === scopeKey && settled.kind === "error" && settledOrder > boundaryOrder;
-  const staleAfterZero = boundaryOrder > 0 && settledOrder <= boundaryOrder;
+  const staleAfterZero = boundaryOrder > 0 && !freshData;
   if (zeroPending || (staleAfterZero && !freshError)) {
     return {
       ...query,

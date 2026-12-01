@@ -257,3 +257,40 @@ it("hides stale cached REST summary and forces a fresh fetch when Zero disconnec
   await waitFor(/** Wait for fresh REST answer to replace pending state. */ () => expect(hook.result.current.data).toBe(false));
   expect(hook.result.current.isPending).toBe(false);
 });
+
+it("keeps pre-Zero cached REST summary hidden when a post-revocation refresh fails", /** Verify a failed post-revocation fetch surfaces the error without restoring pre-Zero cached data. */ async () => {
+  const benchmarkId = "5d0c1e2f-0000-4000-8000-00000000c0de";
+  const fetchSummary = vi
+    .spyOn(customBenchmarksApi, "fetchBehindForksSummary")
+    .mockResolvedValueOnce(true)
+    .mockRejectedValueOnce(new Error("summary failed"));
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: 30_000 } },
+  });
+  /** Provide query cache wrapper with 30s staleTime for failed fallback test. */
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  }
+
+  zeroBenchmarkMock.value = undefined;
+  const hook = renderHook(
+    /** Render `useBehindForksSummary` across REST -> Zero -> failed revoked fallback. */
+    () => useBehindForksSummary("owner-1", benchmarkId, true),
+    { wrapper: Wrapper },
+  );
+  await waitFor(/** Wait for initial REST cache fill. */ () => expect(hook.result.current.data).toBe(true));
+
+  zeroBenchmarkMock.value = zeroCustomBenchmark({
+    benchmarkId,
+    ownerId: "owner-1",
+    behindForks: { ownerId: "owner-1", hasUpdates: false },
+  });
+  hook.rerender();
+  expect(hook.result.current.data).toBe(false);
+
+  zeroBenchmarkMock.value = { zeroReadRevokedAt: Date.now() };
+  hook.rerender();
+  await waitFor(/** Wait for failed post-revocation REST refresh to surface error. */ () => expect(hook.result.current.isError).toBe(true));
+  expect(fetchSummary).toHaveBeenCalledTimes(2);
+  expect(hook.result.current.data).toBeUndefined();
+});

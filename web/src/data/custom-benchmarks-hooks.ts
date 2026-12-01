@@ -7,7 +7,7 @@ import { benchmarkFlags, isAdminRole } from "../../../services/zero/src/benchmar
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { useZeroCustomBenchmark, type ZeroCustomBenchmark } from "@/lib/zero-reads";
+import { isZeroRevoked, useZeroCustomBenchmark, type ZeroCustomBenchmark } from "@/lib/zero-reads";
 
 import { behindForksKeys, useBehindForksSummary } from "./behind-forks-hooks";
 import {
@@ -55,11 +55,6 @@ export function useTaxonomyRegistry() {
     refetch: /** No-op refetch for callers expecting a query result shape. */ () =>
       Promise.resolve({ data: BUNDLED_TAXONOMY_REGISTRY }),
   };
-}
-
-/** Check whether a Zero display answer is a revocation marker rather than a row. */
-function isZeroRevoked(value: unknown): value is { zeroReadRevokedAt: number } {
-  return typeof value === "object" && value !== null && "zeroReadRevokedAt" in value;
 }
 
 /** Map a replicated custom benchmark row into `CustomBenchmark` using viewer flags and name cache. */
