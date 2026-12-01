@@ -6,7 +6,7 @@ import tarfile
 
 import pytest
 
-from ge_core.bounded_tar import MAX_TAR_HEADER_CHAIN
+from ge_core.bounded_tar import MAX_TAR_HEADER_BYTES, MAX_TAR_HEADER_CHAIN
 from ge_core.harness_package import manifest, pack, safe_path, unpack
 
 
@@ -166,6 +166,24 @@ def test_extended_tar_header_chain_is_refused():
     )
     with pytest.raises(ValueError, match="more than 8 tar headers"):
         unpack(gzip.compress(data))
+
+
+def test_a_member_header_over_the_byte_cap_is_refused():
+    """tarfile holds one member's PAX header whole, so its bytes are capped."""
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w", format=tarfile.PAX_FORMAT) as archive:
+        entry = tarfile.TarInfo("source.py")
+        entry.pax_headers = {"comment": "x" * (MAX_TAR_HEADER_BYTES + 1)}
+        archive.addfile(entry, io.BytesIO(b""))
+    with pytest.raises(ValueError, match="tar headers pass"):
+        unpack(gzip.compress(data.getvalue()))
+
+
+def test_global_pax_headers_over_the_byte_cap_are_refused():
+    """Global PAX metadata accumulates across the stream, not per member."""
+    header = tarfile.TarInfo.create_pax_global_header({"comment": "x" * 600_000})
+    with pytest.raises(ValueError, match="tar headers pass"):
+        unpack(gzip.compress(header * 2 + b"\0" * 1024))
 
 
 def test_sparse_tar_member_is_refused():
