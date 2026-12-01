@@ -1,5 +1,4 @@
 // Index, topic pages, feed, article and lab-note pages, built from fixture content.
-// Test and hook callbacks (test, it, afterEach) take no docstring: the test title, or the hook, says what they do.
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
@@ -342,6 +341,13 @@ describe("the first article", () => {
     assert.match(readBuilt(site.out, "blog/index.html"), /href="\/blog\/evaluation-refinement-loops\/"/);
     assert.match(readBuilt(site.out, "blog/rss.xml"), /https:\/\/standardenvs\.com\/blog\/evaluation-refinement-loops\//);
     assert.match(readBuilt(site.out, "index.html"), /href="\/blog\/"/);
+  });
+
+  /** Checks the article dates its benchmark figure and points to the homepage count with a button-styled link. */
+  test("dates its benchmark figure and sends the reader to the homepage count through a button link", () => {
+    const page = readBuilt(site.out, "blog/evaluation-refinement-loops/index.html");
+    assert.match(page, /258 open-source benchmarks as of Oct 30, 2026[^<]*The <a class="button" href="\/">homepage<\/a> shows the current benchmark count\./);
+    assert.doesNotMatch(page, /<a href="\/">homepage<\/a>/);
   });
 
   test("lists every built /_astro/ file under the drafts gate, for the Worker to keep when the draft is shared", () => {
