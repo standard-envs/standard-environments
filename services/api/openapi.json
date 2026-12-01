@@ -1184,7 +1184,7 @@
         "type": "object"
       },
       "AnalysisDetailRead": {
-        "description": "One analysis with its target's benchmark; its files page at /files.",
+        "description": "One analysis with its target context; its files page at /files.",
         "properties": {
           "agent": {
             "anyOf": [
@@ -1453,8 +1453,53 @@
             "$ref": "#/components/schemas/AnalysisStatus",
             "default": "ready"
           },
+          "target_agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Agent"
+          },
           "target_kind": {
             "$ref": "#/components/schemas/AnalysisTarget"
+          },
+          "target_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Model"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          },
+          "task_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Name"
           },
           "trial_ids": {
             "items": {
