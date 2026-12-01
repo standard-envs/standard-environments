@@ -816,3 +816,7 @@ test("every built page with a footer other than the terms page links to the term
     assert.match(readBuilt(site.out, file), /href="\/terms\/"/, `${file} footer does not link to /terms/`);
   }
 });
+
+test("the terms page footer links the security policy, like the other footers", () => {
+  assert.match(readBuilt(site.out, "terms/index.html"), /href="\/security-policy\/"/, "the terms page footer does not link the security policy");
+});
