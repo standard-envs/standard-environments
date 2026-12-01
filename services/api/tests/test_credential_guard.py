@@ -22,11 +22,22 @@ SIGN_IN = json.dumps(
 )
 
 
-def test_the_guard_covers_the_real_claude_folder(
+def test_the_guard_covers_the_real_claude_and_codex_folders(
     credential_guard: CredentialGuard,
 ) -> None:
-    """The real `~/.claude` is guarded with no test pointing the guard at it."""
-    assert f"{Path.home() / '.claude'}{os.sep}" in credential_guard.dirs
+    """Each real file the import reads is refused with no test pointing the guard at
+    it; the hook is called directly, so nothing is opened."""
+    home = Path.home()
+    files = [
+        home / ".claude" / ".credentials.json",
+        home / ".codex-platform" / "auth.json",
+        home / ".codex" / "auth.json",
+    ]
+    for path in files:
+        with pytest.raises(RealCredentialRead):
+            credential_guard.audit("open", (str(path), "r", 0))
+
+    assert credential_guard.take() == [str(path) for path in files]
 
 
 def test_a_test_reaching_a_real_credential_source_fails_before_the_read(

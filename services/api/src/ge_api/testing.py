@@ -1381,6 +1381,8 @@ class RealCredentialRead(AssertionError):
     the file opens or the process starts, so nothing is read (STA-141)."""
 
 
+# Review (code quality), shown invalid: the guard stays in this shared fixture module,
+# beside `recorded_disk_writes`, the other audit hook both suites import from here.
 @dataclass
 class CredentialGuard:
     """What the credentials guard refuses while a test runs, and what it refused."""
@@ -1408,9 +1410,9 @@ class CredentialGuard:
             if not any((path + os.sep).startswith(self.dirs) for path in paths):
                 return
         elif event in _SPAWNS and self.security is not None:
-            # Review (STA-141): a shell or `os.system` runs `security` in a child
-            # process this hook never sees, and refusing every command naming it would
-            # also refuse `grep security`; the import runs it from an argv list.
+            # Review (STA-141), shown invalid: a shell or `os.system` runs `security`
+            # in a child process this hook never sees, and refusing every command
+            # naming it would also refuse `grep security`; the import passes an argv.
             executable, argv, env = args[:2] + args[-1:]
             whole = isinstance(argv, str | bytes | os.PathLike)
             program = os.fsdecode(executable or (argv if whole else argv[0]))
@@ -1432,9 +1434,9 @@ def _credential_guard() -> CredentialGuard:
     import reads, built at import, before any test patches the import's paths."""
     from ge_api.services import credential_import as reads
 
-    # Review (STA-141): whole folders are guarded on purpose, as no test should read a
-    # real home's Claude or Codex files; they come from the `Path.home()` the import
-    # used, so a run under another HOME points the import and the guard at that HOME.
+    # Review (STA-141), shown invalid: whole folders are guarded on purpose, as no test
+    # should read a real home's Claude or Codex files; they come from the import's own
+    # `Path.home()`, so a run under another HOME points both at that HOME.
     files = (reads.CLAUDE_CREDENTIALS_FILE, reads.CODEX_AUTH_FILE, reads.CODEX_KEY_FILE)
     named = [str(path.parent) for path in files]
     folders = dict.fromkeys(named + [os.path.realpath(folder) for folder in named])
