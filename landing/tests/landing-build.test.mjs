@@ -844,3 +844,11 @@ test("every internal link on the terms page points at a page that was built", ()
     assert.ok(readBuilt(site.out, built), `${path} is linked from the terms page but was not built`);
   }
 });
+
+test("the terms page takes its mailing address from the brand constant, written once", () => {
+  const terms = readFileSync(new URL("../src/pages/terms.astro", import.meta.url), "utf8");
+  const brand = readFileSync(new URL("../src/lib/brand.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(terms, /407 Lincoln Rd\./, "terms.astro hardcodes the mailing address instead of MAILING_ADDRESS");
+  assert.match(terms, /import \{[^}]*\bMAILING_ADDRESS\b[^}]*\} from "\.\.\/lib\/brand"/, "terms.astro does not import MAILING_ADDRESS from brand");
+  assert.match(brand, /export const MAILING_ADDRESS = "407 Lincoln Rd\., Suite 6H PMB 1161, Miami Beach, FL 33139";/, "brand.ts does not define MAILING_ADDRESS");
+});

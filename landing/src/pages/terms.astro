@@ -1,5 +1,5 @@
 ---
-import { CONTACT_EMAIL, SITE_NAME } from "../lib/brand";
+import { CONTACT_EMAIL, MAILING_ADDRESS, SITE_NAME } from "../lib/brand";
 /** Terms page: how the platform may be used, with its contact address read from the Worker's CONTACT_TO. */
 import Header from "../components/Header.astro";
 import Base from "../layouts/Base.astro";
@@ -53,7 +53,7 @@ import "../styles/blog.css";
       <p>If you send us ideas or feedback, we may use them without paying you or owing you credit.</p>
 
       <h2>Copyright complaints</h2>
-      <p>To report material you believe infringes your rights, write to Standard Environments LLC, 407 Lincoln Rd., Suite 6H PMB 1161, Miami Beach, FL 33139, with the details the law requires.</p>
+      <p>To report material you believe infringes your rights, write to Standard Environments LLC, {MAILING_ADDRESS}, with the details the law requires.</p>
 
       <h2>Suspension and termination</h2>
       <p>You may stop using the platform at any time. We may suspend or end access that breaks these terms. The sections on your content, fees, liability and disputes continue after that.</p>
@@ -63,7 +63,7 @@ import "../styles/blog.css";
       <p>Disputes are resolved by binding arbitration on an individual basis. You waive any right to bring or join a class action or other representative proceeding.</p>
 
       <h2>Contact us</h2>
-      <p>Questions about these terms go to <a class="button" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> or to 407 Lincoln Rd., Suite 6H PMB 1161, Miami Beach, FL 33139. You can also use the <a class="button" href="/contact/">contact page</a>.</p>
+      <p>Questions about these terms go to <a class="button" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> or to {MAILING_ADDRESS}. You can also use the <a class="button" href="/contact/">contact page</a>.</p>
     </div>
   </main>
   {/* Footer links get their button styling from the shared `.footer a` rule in landing.css, so this footer adds no styles. */}
