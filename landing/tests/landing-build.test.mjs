@@ -54,6 +54,15 @@ test("the built page ships an empty as-of line, which the Worker fills with the 
   assert.match(filled, /<p[^>]*\bdata-as-of\b[^>]*>As of Nov 28, 2026<\/p>/);
 });
 
+/** Checks the empty as-of line carries the class the built stylesheet hides while empty, so a missing date leaves no gap. */
+test("the built stylesheet hides the as-of line while it is empty", () => {
+  const html = readBuilt(site.out, "index.html");
+  const slot = parseHTML(html).document.querySelector("[data-as-of]");
+  assert.ok(slot.classList.contains("countsAsOf"), "the as-of line lost the class its hiding rule selects");
+  assert.equal(slot.textContent, "", "the built as-of line is not empty");
+  assert.match(readAssets(site.out, ".css") + html, /\.countsAsOf:empty\s*\{\s*display:\s*none/, "no built rule hides the empty as-of line");
+});
+
 test("the early-access form stays folded behind its heading until asked for", () => {
   const html = readBuilt(site.out, "index.html");
   assert.match(html, /<details[^>]*data-access-fold[^>]*>\s*<summary[^>]*>\s*<h2 id="access-title">Get early access\.<\/h2>[\s\S]*?<\/summary>[\s\S]*?data-contact-form/, "the heading does not open the form");
