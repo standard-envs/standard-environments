@@ -985,6 +985,24 @@ describe("fetchDatasetLeaderboard", () => {
     expect(fetch.mock.calls[0]?.[0]).toContain("round_number=3");
   });
 
+  it("preserves building=true when parsing leaderboard and snapshot wire responses", async () => {
+    const buildingWire = {
+      items: [], total: 0, limit: 20, offset: 0,
+      dataset_id: "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11", task_count: 0,
+      nearest_incomplete_round: null, incomplete_round_total: 0, incomplete_round_offset: 0,
+      scores_updating: false, scores_stale: false, building: true, generated_at: null,
+    };
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(json(buildingWire))
+      .mockResolvedValueOnce(json({ ...buildingWire, limit: MAX_INLINE_COMPLETED_ROUNDS }));
+    vi.stubGlobal("fetch", fetch);
+
+    const page = await fetchDatasetLeaderboard("6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11");
+    const snapshot = await fetchAllDatasetLeaderboard("6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11");
+    expect(page?.building).toBe(true);
+    expect(snapshot?.building).toBe(true);
+  });
+
   it("returns undefined without fetching for the derived corpus", async () => {
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);

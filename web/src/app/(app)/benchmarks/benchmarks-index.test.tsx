@@ -10,6 +10,7 @@ import * as analysesApi from "@/data/analyses-client";
 import * as clientApi from "@/data/client";
 import type { JudgeSourceCatalog } from "@/data/client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
+import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
 import * as datasetApi from "@/data/dataset-client";
 import * as modelGroupsApi from "@/data/leaderboard-model-groups";
@@ -588,6 +589,36 @@ describe("BenchmarksPage", () => {
     await waitFor(() => expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent("476/480 tasks complete · 4 remaining"));
     expect(screen.queryByRole("button", { name: "Retry progress" })).not.toBeInTheDocument();
     expect(progress).toHaveBeenCalledTimes(3);
+  });
+
+  it("shows Building without requesting progress and refreshes when the dataset's live subject fires", async () => {
+    installFakeEventSource();
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+    const building: datasetApi.DatasetLeaderboardPage = {
+      total: 0, limit: 1000, offset: 0, taskCount: 0, items: [],
+      incompleteRoundTotal: 0, incompleteRoundOffset: 0, nearestIncompleteRound: null,
+      building: true,
+    };
+    const built: datasetApi.DatasetLeaderboardPage = {
+      ...building, taskCount: 480, building: false,
+    };
+    const snapshot = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue(building);
+    const progress = vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue(built);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    render(<LiveQueryProvider client={client}><BenchmarksPage /></LiveQueryProvider>);
+    await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
+    expect(await screen.findByText(BUILDING_PAGE)).toBeInTheDocument();
+    expect(screen.queryByText("No completed benchmark rounds yet.")).not.toBeInTheDocument();
+    expect(progress).not.toHaveBeenCalled();
+
+    const subject = `leaderboard:${APEX_AGENTS.id}`;
+    await waitFor(() => expect(streamSubjects()).toContain(subject));
+    snapshot.mockResolvedValue(built);
+    await act(async () => { emitChange([subject]); });
+    expect(await screen.findByText("No completed benchmark rounds yet.")).toBeInTheDocument();
+    expect(screen.queryByText(BUILDING_PAGE)).not.toBeInTheDocument();
+    expect(progress).toHaveBeenCalledTimes(1);
   });
 
   it.each([

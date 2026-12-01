@@ -1,5 +1,6 @@
 "use client";
 
+import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import { LeaderboardGrouping } from "@/components/leaderboard-model-groups";
 import { effortLabel } from "@/lib/effort-label";
 
@@ -347,6 +348,9 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   }
   if (!page) {
     return <p className="mb-4 py-3 text-faint">Leaderboard unavailable.</p>;
+  }
+  if (page.building) {
+    return <p role="status" className="mb-4 py-3 text-faint">{BUILDING_PAGE}</p>;
   }
   const shown = page.items.length;
   return (

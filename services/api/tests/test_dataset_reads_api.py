@@ -93,7 +93,6 @@ from ge_api.testing import (
     recorded_disk_writes,
     seed_dev_users,
     statement_log,
-    status_read_first,
     worker_sessions,
 )
 from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
@@ -814,17 +813,14 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
     assert window.json()["limit"] == 1
     assert window.json()["offset"] == 1
     assert [item["round_number"] for item in window.json()["items"]] == [2]
-    leaderboard_statements = [
+    assert not any("complete_community_rounds" in statement for statement in statements)
+    assert not any("numbered_stored_trials" in statement for statement in statements)
+    stored_reads = [
         statement
         for statement in statements
-        if "complete_community_rounds" in statement
+        if "stored_dataset_round_rows" in statement and " LIMIT " in statement
     ]
-    assert len(leaderboard_statements) == 1
-    assert " LIMIT " in leaderboard_statements[0]
-    assert (
-        "ORDER BY missing_task_window.missing_task_ordinal" in leaderboard_statements[0]
-    )
-    assert sum("numbered_stored_trials" in statement for statement in statements) == 1
+    assert stored_reads
 
     past_end = await client.get(f"{url}?limit=1&offset=3", headers=as_user(READER))
     assert past_end.status_code == 200, past_end.text
@@ -1176,10 +1172,10 @@ async def test_incomplete_round_excludes_owner_visible_nonpublic_tasks(
     assert response.json()["nearest_incomplete_round"] is None
 
 
-async def test_incomplete_round_is_not_offered_to_a_visitor_who_cannot_open_its_gap(
+async def test_incomplete_round_is_shared_between_visitor_and_member(
     client, session, two_publications, visitors
 ) -> None:
-    """A listed task is open to members only, so a visitor is not offered its round."""
+    """Every reader gets the same shared stored board over public tasks (STA-135)."""
     memberships = list(
         await session.scalars(
             sa.select(CanonicalDatasetTask)
@@ -1203,8 +1199,8 @@ async def test_incomplete_round_is_not_offered_to_a_visitor_who_cannot_open_its_
     visitor = await client.get(url)
     member = await client.get(url, headers=as_user(READER))
 
-    assert visitor.status_code == 200, visitor.text
-    assert visitor.json()["nearest_incomplete_round"] is None
+    assert visitor.status_code == member.status_code == 200
+    assert visitor.json() == member.json()
     assert member.json()["nearest_incomplete_round"]["covered_task_count"] == 2
 
 
@@ -1787,7 +1783,6 @@ async def test_leaderboard_serializes_reads_for_one_principal(monkeypatch) -> No
 
     async def leaderboard(
         _session,
-        seen_principal,
         _dataset_id,
         *,
         limit,
@@ -1795,10 +1790,11 @@ async def test_leaderboard_serializes_reads_for_one_principal(monkeypatch) -> No
         incomplete_offset,
         missing_limit,
         missing_offset,
+        section="all",
         held_round=None,
     ):
         nonlocal calls, active, maximum_active
-        assert seen_principal == principal
+        assert section == "all"
         assert held_round is None
         assert (limit, offset, incomplete_offset, missing_limit, missing_offset) == (
             20,
@@ -1822,10 +1818,12 @@ async def test_leaderboard_serializes_reads_for_one_principal(monkeypatch) -> No
             incomplete_round_offset=0,
             scores_updating=False,
             scores_stale=False,
+            building=False,
+            stored_at=None,
         )
 
     monkeypatch.setattr(datasets_router, "publication_exists", exists)
-    monkeypatch.setattr(datasets_router, "dataset_leaderboard", leaderboard)
+    monkeypatch.setattr(datasets_router, "stored_dataset_leaderboard", leaderboard)
     principal = Principal(user_id=f"leaderboard-{uuid4()}", role=Role.CONTRIBUTOR)
     settings = SimpleNamespace(max_page_size=100)
     dataset_id = uuid4()
@@ -3364,6 +3362,7 @@ async def test_leaderboard_lists_a_round_with_frozen_model_parameters(
             **trial.evaluation_config,
             "model_parameters": parameters,
         }
+        trial.evaluation_config_digest = round_identity_digest(trial.evaluation_config)
     await session.flush()
     listed = (await client.get(url, headers=as_user(READER))).json()["items"]
 
@@ -3395,6 +3394,7 @@ async def test_leaderboard_lists_a_round_with_frozen_model_parameters(
             **trial.evaluation_config,
             "model_load_settings": load_settings,
         }
+        trial.evaluation_config_digest = round_identity_digest(trial.evaluation_config)
     await session.flush()
     response = await client.get(url, headers=as_user(READER))
     body = response.json()
@@ -5818,39 +5818,70 @@ async def test_dataset_leaderboard_reads_its_status_before_its_scores(
             headers=as_user(READER),
         )
     assert response.status_code == 200, response.text
-    assert status_read_first(statements)
+    status_idx = next(
+        i
+        for i, statement in enumerate(statements)
+        if "score_refresh_queue" in statement
+    )
+    rows_idx = next(
+        i
+        for i, statement in enumerate(statements)
+        if "stored_dataset_round_rows" in statement
+    )
+    assert status_idx < rows_idx
+    assert not any(
+        "complete_community_rounds" in statement
+        or "numbered_stored_trials" in statement
+        for statement in statements
+    )
 
 
 async def test_dataset_leaderboard_status_ignores_hidden_member_tasks(
     client, session, two_publications
 ) -> None:
-    """A member task its author made private never sets the public page's status, so
-    a visitor cannot learn whether that hidden family is being projected."""
+    """A member task its author made private answers Building until rebuild, then
+    serves the rebuilt board without letting hidden-family queue rows set updating."""
+    dataset = two_publications["alpha"]
+    await _complete_round(
+        session,
+        dataset,
+        seed="hidden-member",
+        finished_at=datetime(2026, 9, 20, tzinfo=UTC),
+    )
+    await drain_score_queue(session)
     session.info["score_projector"] = False
     members = list(
         await session.scalars(
             sa.select(CanonicalDatasetTask).where(
-                CanonicalDatasetTask.dataset_id == two_publications["alpha"]
+                CanonicalDatasetTask.dataset_id == dataset
             )
         )
     )
     hidden = await session.get(Task, members[0].task_id)
     hidden.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+    revoked = await client.get(
+        f"/datasets/{dataset}/leaderboard", headers=as_user(READER)
+    )
+    assert revoked.status_code == 200, revoked.text
+    assert revoked.json()["building"] is True
+    assert revoked.json()["items"] == []
     await drain_score_queue(session)
     session.add(ScoreRefreshQueue(task_org=hidden.org, task_name=hidden.name))
     await session.flush()
     response = await client.get(
-        f"/datasets/{two_publications['alpha']}/leaderboard", headers=as_user(READER)
+        f"/datasets/{dataset}/leaderboard", headers=as_user(READER)
     )
     assert response.status_code == 200, response.text
+    assert response.json()["building"] is False
     assert response.json()["scores_updating"] is False
 
 
 async def test_a_purged_member_leaves_the_stored_leaderboard_at_once(
     client, session, two_publications
 ) -> None:
-    """A purge takes the run off the page when it commits, not when its family next
-    projects, so a failed projection cannot keep a deleted score on show."""
+    """A purge takes the run off the stored board as Building when it commits, not
+    only after the rebuild lands, so a failed projection cannot keep a deleted score."""
     dataset = two_publications["alpha"]
     trials = await _complete_round(
         session,
@@ -5870,6 +5901,12 @@ async def test_a_purged_member_leaves_the_stored_leaderboard_at_once(
         .values(purged_at=datetime(2026, 10, 1, tzinfo=UTC))
     )
     await session.commit()
+    after_purge = await client.get(url, headers=as_user(READER))
+    assert after_purge.status_code == 200, after_purge.text
+    assert after_purge.json()["building"] is True
+    assert after_purge.json()["items"] == []
+    await drain_score_queue(session)
     after = await client.get(url, headers=as_user(READER))
     assert after.status_code == 200, after.text
+    assert after.json()["building"] is False
     assert after.json()["items"] == []

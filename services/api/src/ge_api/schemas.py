@@ -4898,6 +4898,9 @@ class DatasetLeaderboardPage(Page[DatasetLeaderboardRow]):
     scores_stale: bool = Field(
         default=False, description="A dataset task's last score update failed."
     )
+    building: bool = Field(
+        default=False, description="The dataset's stored board is still building."
+    )
 
 
 class SelfHostedReasoningRead(BaseModel):

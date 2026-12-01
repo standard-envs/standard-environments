@@ -9139,6 +9139,12 @@
       "DatasetLeaderboardPage": {
         "description": "A bounded leaderboard read and its server generation time.",
         "properties": {
+          "building": {
+            "default": false,
+            "description": "The dataset's stored board is still building.",
+            "title": "Building",
+            "type": "boolean"
+          },
           "dataset_id": {
             "format": "uuid",
             "title": "Dataset Id",
@@ -43063,7 +43069,7 @@
     },
     "/datasets/{dataset_id}/leaderboard": {
       "get": {
-        "description": "Public complete rounds plus the nearest communal round this viewer can open;\na sent round key reads that round at its current place while still incomplete.",
+        "description": "Public complete rounds plus the nearest communal incomplete round; a sent round\nkey reads that round at its current place while still incomplete.",
         "operationId": "getDatasetLeaderboard",
         "parameters": [
           {

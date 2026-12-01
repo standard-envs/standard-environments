@@ -639,14 +639,14 @@ export function useDatasetLeaderboard(
       JSON.stringify(previousQuery?.queryKey.slice(0, -1)) === JSON.stringify(progressPage) ? previous : undefined,
     queryFn: async ({ signal }) => {
       const page = await datasetApi.fetchDatasetLeaderboard(datasetId, signal, { ...query, section: "progress" });
-      if (page && !page.nearestIncompleteRound && (query.incompleteOffset ?? 0) > 0) {
+      if (page && !page.building && !page.nearestIncompleteRound && (query.incompleteOffset ?? 0) > 0) {
         const offset = Math.max(0, page.incompleteRoundTotal - 1);
         if (offset !== query.incompleteOffset) return (await datasetApi.fetchDatasetLeaderboard(datasetId, signal,
           { ...query, section: "progress", incompleteOffset: offset, missingOffset: 0 })) ?? null;
       }
       return page ?? null;
     },
-    enabled: enabled && allCompleted && !!completed.data,
+    enabled: enabled && allCompleted && !!completed.data && !completed.data.building,
     refetchOnWindowFocus: false,
     retry: (failures, error) => firstLoadRetries(queryClient, progressKey, failures, error),
   });
@@ -656,19 +656,31 @@ export function useDatasetLeaderboard(
   /** Refresh both sections, retaining the completed query result and caller refetch options. */
   const refetch: typeof completed.refetch = async (options) => {
     const result = await completed.refetch(options);
-    if (allCompleted && result.data) await progress.refetch(options);
+    if (allCompleted && result.data && !result.data.building) await progress.refetch(options);
     return result;
   };
   return {
     ...completed,
     refetch,
     isFetching: completed.isFetching || (allCompleted && progress.isFetching),
-    data: allCompleted && completed.data && progress.data ? {
-      ...completed.data,
-      nearestIncompleteRound: progress.data.nearestIncompleteRound,
-      incompleteRoundTotal: progress.data.incompleteRoundTotal,
-      incompleteRoundOffset: progress.data.incompleteRoundOffset,
-    } : completed.data,
+    data: allCompleted && completed.data && progress.data ? (
+      progress.data.building ? {
+        ...completed.data,
+        items: [],
+        total: 0,
+        nearestIncompleteRound: null,
+        incompleteRoundTotal: 0,
+        incompleteRoundOffset: 0,
+        scoresUpdating: false,
+        scoresStale: false,
+        building: true,
+      } : {
+        ...completed.data,
+        nearestIncompleteRound: progress.data.nearestIncompleteRound,
+        incompleteRoundTotal: progress.data.incompleteRoundTotal,
+        incompleteRoundOffset: progress.data.incompleteRoundOffset,
+      }
+    ) : completed.data,
     progressError: allCompleted ? progress.error : null,
     progressPending: allCompleted && progress.isPending,
     // True while the progress read shows the page cached under the other `heldRound` key until its own read answers.

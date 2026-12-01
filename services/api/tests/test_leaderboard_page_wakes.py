@@ -56,7 +56,6 @@ from ge_api.services import (
 from ge_api.services.analyses import place_round
 from ge_api.services.analyze_parts import SCORE, marks_of
 from ge_api.services.analyze_rebuild import rebuild_all_marked
-from ge_api.services.analyze_stats import backfill_dataset_headers
 from ge_api.services.completed_rounds import (
     register_completed_rounds,
     rekey_recent_trials,
@@ -68,7 +67,10 @@ from ge_api.services.evaluation_config import (
 )
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.reasoning_effort_backfill import backfill_reasoning_efforts
-from ge_api.services.stored_dataset_rounds import build_dataset_rounds
+from ge_api.services.stored_dataset_rounds import (
+    build_dataset_rounds,
+    create_dataset_headers,
+)
 from ge_api.services.workos_users import WorkOSUser
 from ge_api.testing import as_user, drain_score_queue
 from ge_core.models.market import CredentialSource
@@ -167,12 +169,10 @@ async def _woken(session: AsyncSession, heard) -> list[str]:
 
 
 async def _unbuild(session: AsyncSession, engine) -> None:
-    """Replace the stored rounds with the unbuilt, unmarked headers the worker's start
-    pass leaves, whose pages are computed on request."""
+    """Replace the stored rounds with unbuilt, unmarked headers (pre-build state)."""
     await session.execute(sa.delete(StoredDatasetRounds))
+    assert await create_dataset_headers(session) >= 2
     await session.commit()
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
-    assert await backfill_dataset_headers(sessions) >= 2
 
 
 @pytest.fixture(params=["stored rounds", "no built header"])

@@ -1888,11 +1888,18 @@ once). `dataset_rounds(dataset_id, readable)` builds the dataset leaderboard's u
 complete, incomplete and total rounds over the full round key (configuration digest,
 round pool, round number), with the dataset's member count read in the same statement;
 `dataset_leaderboard` pages it, and the completion panel reads the rounds through
-`dataset_leaderboard` too (2026-11-23). A leaderboard read now sends four statements, not five, and one of them scores;
-a dataset with no members sends one and scores nothing.
+`dataset_leaderboard` too (2026-11-23). Since 2026-12-01 (STA-135), both public dataset
+leaderboard GET routes read from `stored_dataset_rounds` / `stored_dataset_round_rows`
+(`stored_dataset_leaderboard`) instead of calling `dataset_leaderboard`, answering
+`building: true` when unbuilt or definition-marked (affecting both REST routes and the
+Benchmarks Library view on every lane), and `dataset_leaderboard` stays for the completion
+panel action and parity tests; a live `dataset_leaderboard` call still sends four
+statements (one when a dataset has no members).
 
-Incomplete progress is separate and actionable: every viewer gets the communal
-rounds, and a round is offered only when every missing task is visible to that viewer.
+Incomplete progress is separate and actionable: every viewer receives the same shared
+communal rounds built over public tasks (`public_task_clause()`), with `missing_tasks`
+also filtered by `public_task_clause()` on read so a newly private or rejected task never
+leaks before the rebuild lands.
 An ineligible attempt leaves its task missing instead of hiding the entire
 configuration, so a later eligible score can fill that scored-round position. The
 response gives the exact number and selected offset of reachable incomplete rounds;

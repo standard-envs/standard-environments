@@ -278,13 +278,15 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   its own commit or in the score drain. The drain projects one family per commit
   (`_project_families` in `score_projection`), so it sends one wake for each family it
   projects. `mark_family_boards` passes the dataset boards it
-  marked to `notify_leaderboard_pages`, which keeps the headers among them. The page then
-  re-reads its closest incomplete round, which the API computes from the projected rows. A
+  marked to `notify_leaderboard_pages`, which keeps the headers among them. Since
+  2026-12-01 (STA-135), both dataset leaderboard GET routes read exclusively from
+  `stored_dataset_rounds` and `stored_dataset_round_rows` (never scoring trials live), so
+  a mid-run wake serves the stored rows with `scores_updating: true` until the run-end
+  rebuild updates the stored rows and sends the next `leaderboard:<dataset id>` wake. A
   run only its runner counts marks no header and wakes no page. A projection savepoint that
   rolls back drops the wake with its mark. Each event goes through the cache wrapper, which clears
   the persistent benchmark cache, re-reads the active reads under that dataset's
-  `leaderboard` key and tells the account's other tabs to do the same; the API recomputes
-  the leaderboard for each open viewer on every re-read.
+  `leaderboard` key and tells the account's other tabs to do the same.
 - The endpoint list re-reads when an endpoint's stored status or probe changes. The shared
   one-minute reconcile records silent relay lapses after `RELAY_LIVE`, so the status
   trigger emits `endpoints:<user>` even when no CloseProxy arrives. If a bound Ping or

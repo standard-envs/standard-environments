@@ -226,9 +226,11 @@ async def test_a_publish_of_a_dataset_with_no_header_makes_it_marked(session, us
     assert header.stored_at is None and await _marks(session, dataset, owed=True)
 
 
-async def test_the_start_pass_makes_unbuilt_headers_in_one_statement(session, users):
-    """Two headerless datasets get a header each from one insert, with their own board
-    ids, no mark, no row and no queue row; a second pass makes none."""
+async def test_the_start_pass_makes_and_marks_unbuilt_headers_in_one_batch(
+    session, users
+):
+    """Two headerless datasets get a header and an owed data mark in one batched pass,
+    with no rows and no queue row; a second pass marks none."""
     one = await _publication(session, name="start-a", seed="a", task_count=1)
     two = await _publication(session, name="start-b", seed="b", task_count=1)
     assert [await _header(session, one), await _header(session, two)] == [None, None]
@@ -240,11 +242,14 @@ async def test_the_start_pass_makes_unbuilt_headers_in_one_statement(session, us
     writes = [
         s for s in statements if s.lstrip().upper().startswith(("INSERT", "UPDATE"))
     ]
-    assert len(writes) == 1 and "stored_dataset_rounds" in writes[0]
+    assert len(writes) == 2
+    assert "stored_dataset_rounds" in writes[0] and "analyze_board_parts" in writes[1]
     headers = [await _header(session, dataset) for dataset in (one, two)]
     assert all(h.stored_at is None and not h.trial_ids for h in headers)
     assert len({h.board_id for h in headers}) == 2
-    assert await marks_of(session, [h.board_id for h in headers]) == {}
+    assert set(await marks_of(session, [h.board_id for h in headers], owed=True)) == {
+        h.board_id for h in headers
+    }
     assert [await _rows(session, dataset) for dataset in (one, two)] == [0, 0]
     assert list(await session.scalars(sa.select(ScoreRefreshQueue))) == []
 
@@ -252,8 +257,8 @@ async def test_the_start_pass_makes_unbuilt_headers_in_one_statement(session, us
 
 
 async def test_the_first_event_on_a_placeholder_marks_and_builds_it(session, users):
-    """A placeholder stays unbuilt until a run reaches its dataset: the drain marks it,
-    one rebuild builds it, and the next start pass finds the header already made."""
+    """The start-up backfill creates and marks an unbuilt header, one rebuild builds it,
+    and the next start pass skips the built header."""
     dataset, members, _ = await _dataset(session)
     # Draining the members' queue rows makes a header; delete it to stand in for a
     # dataset published before headers existed.
@@ -261,7 +266,7 @@ async def test_the_first_event_on_a_placeholder_marks_and_builds_it(session, use
     await session.execute(sa.delete(StoredDatasetRounds))
     assert await backfill_dataset_headers(_sessions(session)) == 1
     placeholder = await _header(session, dataset)
-    assert placeholder.stored_at is None and await _marks(session, dataset) == {}
+    assert placeholder.stored_at is None and await _marks(session, dataset, owed=True)
     trials = [trial for trial, _ in await _round(session, members)]
 
     await drain_score_queue(session, rebuild=False)
@@ -427,9 +432,9 @@ async def test_a_trial_with_a_nan_cost_stops_at_the_projection_for_every_board(
     assert len((await _header(session, dataset)).trial_ids) > len(kept[0])
 
 
-async def test_the_start_up_pass_makes_placeholders_and_marks_nothing(session, users):
-    """The start-up pass gives each headerless dataset its placeholder with no mark and
-    no build, and the next start finds them made and changes none."""
+async def test_the_start_up_pass_makes_and_marks_unbuilt_headers(session, users):
+    """The start-up pass gives each headerless dataset an unbuilt header marked owed,
+    and the next start keeps those headers and asks nothing twice."""
     one = await _publication(session, name="boot-a", seed="a", task_count=1)
     two = await _publication(session, name="boot-b", seed="b", task_count=1)
 
@@ -437,7 +442,9 @@ async def test_the_start_up_pass_makes_placeholders_and_marks_nothing(session, u
 
     headers = [await _header(session, dataset) for dataset in (one, two)]
     assert all(h is not None and h.stored_at is None for h in headers)
-    assert await marks_of(session, [h.board_id for h in headers]) == {}
+    assert set(await marks_of(session, [h.board_id for h in headers], owed=True)) == {
+        h.board_id for h in headers
+    }
     await project_queued(_sessions(session))
     assert [(await _header(session, d)).board_id for d in (one, two)] == [
         h.board_id for h in headers
