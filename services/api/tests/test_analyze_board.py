@@ -1784,15 +1784,9 @@ def test_the_web_parts_fixture_is_what_the_api_splits_its_board_into():
     ]
 
 
-def test_a_stored_correlation_matrix_part_assembles_into_no_document():
-    """A board stored before STA-110 keeps its `["stats", "task_corr"]` part until its
-    next refresh; the read leaves it out, and a split writes no stats part."""
+def test_a_split_keeps_a_boards_stats_in_its_board_part():
+    """A board's `stats` travel in its board part; no stats entry is stored apart."""
     board = {"stats": {"tiers": {"c0": 1}}, "configs": []}
-    stored = [
-        (analyze_parts.BOARD_PART, board),
-        ('["stats", "task_corr"]', {"tasks": ["t1", "t2"], "r": [1, 0.5, 0.5, 1]}),
-    ]
-    assert analyze_parts.assemble(stored) == board
     assert [p.part for p in analyze_parts.split(board)] == [analyze_parts.BOARD_PART]
 
 

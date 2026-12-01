@@ -806,7 +806,10 @@ it), `stable_solve`, each configuration's repeat and tail measures (`run_sd`, `b
 `resource_consistency`), the `consistency`, `mixed_share`, `luck` and `retry_gain` of each configuration's
 `pass` lines, and the Wilcoxon, McNemar and normalized-gain columns of `pairs`. It also removed the board's
 `repeats` section and `usage.shared`, the per-pair shared-task totals. On origin/main's eleven parity
-fixtures, both builds wrote the same value for every key the new one keeps.
+fixtures, both builds wrote the same value for every key the new one keeps. The STA-110
+migration (`20261201_sta110_board_cleanup`) deleted these fields from every stored
+`["board"]` part and re-digested each changed part by md5. The app digests by sha256, so a
+board's next store rewrites each such part once.
 On a model setup's board (2026-11-02), `compared_set` receives every model group with
 attempts, complete or not, as its complete set. Its field statistics therefore compare all of
 those groups over the tasks every one of them has a reward on, as a Standard board compares its
@@ -839,9 +842,9 @@ because `DIMENSIONS` reads them to name each case's graders for Grader agreement
 2026-11-30 (STA-110) the rule also covered the `criteria_passed:`, `criteria_scored:` and
 `criteria_pass:` dimensions and each `judge:` criterion, and a `Rubric` group held
 `criterion_pass_fraction` and `criterion_all_pass`. No card read them, so the projector and
-the board compute and store none. Rows stored before then stay until the STA-110 migration
-PR deletes them. `BASE` reads a stored row only for a registry key or a `reward:*` dimension,
-so none of them reaches a cell meanwhile.
+the board compute and store none. The STA-110 migration deleted the stored ones
+from the `cells` and `task_field` parts, from the `["board"]` part's `configs`, `metrics` and
+`metric_field` rows, and from `analyze_board_cells` and `trial_metric_values`.
 Wherever the board prints a p-value inline beside another number, it is written `p = x`, or `p < 0.001` below the printed precision.
 For example, the omnibus card shows `χ² = 13.839, p = 0.031`, never a dot that reads as times.
 
@@ -969,9 +972,8 @@ publication delete cascades to. The parts are:
   trial can change. The board-wide part keeps an empty list for each, so a section with
   no rows still assembles as one.
 - `["tasks"]`, the task list. Until 2026-11-30 (STA-110) a `["stats", "task_corr"]` part held
-  the task correlation matrix. A board stored before then keeps that part until its next store
-  or the stacked STA-110 follow-up's migration deletes it; `assemble` (`analyze_parts.py`) and the web's
-  `assembleBoard` skip every `["stats", …]` part, so it never overwrites `stats`.
+  the task correlation matrix. The STA-110 migration deleted every such part, so
+  `assemble` (`analyze_parts.py`) and the web's `assembleBoard` read no `["stats", …]` part.
 - `["board"]`: everything else, configurations, statistics and pairs included.
 
 Leaderboard evidence lives beside those document parts as `["pageEvidence", <page_id>,
