@@ -83,7 +83,8 @@ test('the owner account tables publish only the columns the browser reads, and n
   assert.deepEqual(columns('account_profile_rows'), ['first_name', 'github_username', 'last_name', 'linkedin_url', 'profile_complete', 'record_gateway_calls', 'user_id', 'website_url']);
   assert.deepEqual(columns('repo_sources'), ['created_at', 'default_branch', 'full_name', 'github_repo_id', 'installation_id', 'manifest_path', 'owner_id', 'source_id']);
   assert.deepEqual(columns('repo_benchmarks'), ['benchmark_id', 'import_id', 'manifest_path', 'source_id']);
-  for (const table of ['api_keys', 'account_profile_rows', 'repo_sources', 'repo_benchmarks']) {
+  assert.deepEqual(columns('custom_benchmarks'), ['archived_at', 'benchmark_id']);
+  for (const table of ['api_keys', 'account_profile_rows', 'repo_sources', 'repo_benchmarks', 'custom_benchmarks']) {
     for (const column of columns(table)) assert.doesNotMatch(column, /hash|salt|secret|token|email/);
   }
 });

@@ -3,6 +3,8 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 
+import { buttonVariants } from "@/components/ui/button";
+
 import { useProfile } from "@/data/profile-hooks";
 import { useIdentity } from "@/lib/identity";
 
@@ -19,7 +21,7 @@ export function ProfileGate({ children }: { children: ReactNode }) {
       {incomplete ? (
         <div role="status" className="border-b border-border-soft bg-elev px-6 py-2 text-[13px]">
           Add your first and last name in{" "}
-          <Link href={settingsSectionHref("profile")} className="underline">Settings → Profile</Link>{" "}
+          <Link href={settingsSectionHref("profile")} className={buttonVariants({ size: "sm" })}>Settings → Profile</Link>{" "}
           to contribute. You can view everything without them.
         </div>
       ) : null}

@@ -366,6 +366,9 @@ export const queries = defineQueries({
     // REST list's 200 had no recorded incident (Code rule 12).
     own: defineQuery(viewerArgs, ({ctx}) => zql.repoSources.where('ownerId', ctx.userId)
       .orderBy('createdAt', 'desc').orderBy('sourceId', 'desc')
-      .related('benchmarks', /** A repository's eval sets by manifest path. */ links => links.orderBy('manifestPath', 'asc'))),
+      .related('benchmarks', /** A repository's live eval-set links by manifest path. */ links => links
+        .whereExists('benchmark', /** The linked benchmark is not archived; an archived one frees its set. */
+          benchmark => benchmark.where('archivedAt', 'IS', null))
+        .orderBy('manifestPath', 'asc'))),
   },
 });

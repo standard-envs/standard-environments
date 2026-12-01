@@ -13,15 +13,18 @@ down_revision: str | Sequence[str] | None = "d2f7a9c4e6b1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-#: The profile's own rule, mirrored from `profile_complete` in `profile_schemas.py`, so
-#: the stored flag needs no read-time join; writers validate the names before storing.
+#: `profile_complete` as `profile_schemas.py` applies it: both names, no control characters,
+#: and a LinkedIn `/in/` link (any host case, optional port, no backslash).
 _COMPLETE = """CREATE FUNCTION account_profile_complete(first_name text, last_name text,
     linkedin_url text) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
     SELECT coalesce(
         btrim(first_name) <> '' AND char_length(first_name) <= 80
         AND btrim(last_name) <> '' AND char_length(last_name) <= 80
-        AND (linkedin_url IS NULL OR linkedin_url ~*
-            '^https://([a-z0-9-]+\\.)*linkedin\\.com/in/[^/]+/?$'),
+        AND first_name ~ '^[^[:cntrl:]]+$' AND last_name ~ '^[^[:cntrl:]]+$'
+        AND (linkedin_url IS NULL OR (
+            linkedin_url ~* '^https://([a-z0-9-]+\\.)*linkedin\\.com(:[0-9]+)?/in/[^/]+/?$'
+            AND linkedin_url ~ '^[^[:cntrl:]]+$'
+            AND strpos(linkedin_url, chr(92)) = 0)),
         false)
 $$;"""
 _SYNC = """CREATE FUNCTION account_profile_row_sync() RETURNS trigger

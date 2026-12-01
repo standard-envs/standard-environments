@@ -182,6 +182,13 @@
       ]
     },
     {
+      "table": "custom_benchmarks",
+      "columns": [
+        "archived_at",
+        "benchmark_id"
+      ]
+    },
+    {
       "table": "improvement_issues",
       "columns": [
         "dismissed_at",
