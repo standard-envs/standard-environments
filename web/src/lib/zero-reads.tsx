@@ -175,6 +175,17 @@ export function useZeroKeyPrefix(): string | undefined {
   return useContext(ZeroReadKeyPrefixContext);
 }
 
+/** The first time this replica row object was seen; a fresh object marks a delivered update. */
+const replicaSeenAt = new WeakMap<object, number>();
+/** Whether a REST answer written after the replica last showed a row should show instead: a write's
+ * answer stays visible until the same commit reaches the replica. */
+export function useRestAheadOfZero(fromZero: boolean, restUpdatedAt: number, row: unknown): boolean {
+  if (!fromZero || !row || typeof row !== "object") return false;
+  const at = replicaSeenAt.get(row) ?? Date.now();
+  replicaSeenAt.set(row, at);
+  return restUpdatedAt > at;
+}
+
 type DisplayView = { addListener(listener: (row: unknown, resultType?: string) => void): () => void; destroy(): void };
 
 // Review (viewer-key follow-up), shown invalid: the key is only compared with itself, and a read with no id is disabled before it keys a snapshot,

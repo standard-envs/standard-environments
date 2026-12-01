@@ -10,7 +10,7 @@ import {
 } from "./profile-client";
 
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { useZeroViewerProfile, type ZeroViewerProfile } from "@/lib/zero-reads";
+import { useRestAheadOfZero, useZeroViewerProfile, type ZeroViewerProfile } from "@/lib/zero-reads";
 
 export const profileKeys = {
   own: (userId: string) => ["profile", userId] as const,
@@ -46,7 +46,9 @@ export function useProfile(userId: string, owner: ProfileOwner) {
     enabled: !!userId && row === undefined && zero !== ZERO_PENDING,
   });
   const fromZero = row !== undefined;
-  const data = row ? profileFromZero(row, owner) : rest.data;
+  // A save's answer stays shown until its commit reaches the replica.
+  const restAhead = useRestAheadOfZero(fromZero, rest.dataUpdatedAt, row);
+  const data = row && !restAhead ? profileFromZero(row, owner) : rest.data;
   const pending = !fromZero && rest.isPending;
   return {
     ...rest,

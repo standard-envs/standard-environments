@@ -22,7 +22,8 @@ _COMPLETE = """CREATE FUNCTION account_profile_complete(first_name text, last_na
         AND btrim(last_name) <> '' AND char_length(last_name) <= 80
         AND first_name ~ '^[^[:cntrl:]]+$' AND last_name ~ '^[^[:cntrl:]]+$'
         AND (linkedin_url IS NULL OR (
-            linkedin_url ~* '^https://([a-z0-9-]+\\.)*linkedin\\.com(:[0-9]+)?/in/[^/]+/?$'
+            split_part(split_part(linkedin_url, '?', 1), '#', 1)
+            ~* '^https://([a-z0-9-]+\.)*linkedin\.com(:[0-9]+)?/in/[^/]+/?$'
             AND linkedin_url ~ '^[^[:cntrl:]]+$'
             AND strpos(linkedin_url, chr(92)) = 0)),
         false)

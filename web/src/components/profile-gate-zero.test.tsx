@@ -8,7 +8,10 @@ import type { ZeroViewerProfile } from "@/lib/zero-reads";
 /** The replica's profile row for this test. */
 const replica = vi.hoisted(() => ({ row: undefined as ZeroViewerProfile | undefined }));
 
-vi.mock("@/lib/zero-reads", () => ({ useZeroViewerProfile: /** The row this test holds. */ () => replica.row }));
+vi.mock("@/lib/zero-reads", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
+  useZeroViewerProfile: /** The row this test holds. */ () => replica.row,
+}));
 
 import { IdentityProvider } from "@/lib/identity";
 

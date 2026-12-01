@@ -12,18 +12,21 @@ const replica = vi.hoisted(() => ({
   prefix: "ge-sk-" as string | undefined,
 }));
 
-vi.mock("@/lib/zero-reads", () => ({
+vi.mock("@/lib/zero-reads", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
   useZeroViewerProfile: /** The row this test holds. */ () => replica.profile,
   useZeroApiKeys: /** The keys this test holds. */ () => replica.keys,
   useZeroKeyPrefix: /** The prefix the token mint answered with. */ () => replica.prefix,
 }));
 
-import { useApiKeys, useRecordGatewayCalls } from "./api-keys-hooks";
-import { useProfile } from "./profile-hooks";
+import { apiKeyKeys, useApiKeys, useRecordGatewayCalls } from "./api-keys-hooks";
+import { profileKeys, useProfile } from "./profile-hooks";
 
+/** The query client each test can write a save answer into. */
+let client: QueryClient;
 /** A fresh query client around each hook render. */
 function wrapper({ children }: { children: ReactNode }) {
-  return <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{children}</QueryClientProvider>;
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }
 
 const OWNER = { displayName: "Alice", email: "alice@example.test", role: "contributor" } as const;
@@ -36,6 +39,7 @@ const profileWire = { first_name: "Alice", last_name: "A", github_username: null
   display_name: "Alice A", email: "alice@example.test", role: "contributor", profile_complete: true };
 
 beforeEach(() => {
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   replica.profile = undefined;
   replica.keys = undefined;
   replica.prefix = "ge-sk-";
@@ -77,4 +81,31 @@ it("answers the call-record switch from the same replica profile row", async () 
   const { result } = renderHook(() => useRecordGatewayCalls("alice"), { wrapper });
   await waitFor(() => expect(result.current.data).toBe(false));
   expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it("shows a profile save's answer until the replica row catches up", async () => {
+  replica.profile = PROFILE;
+  vi.stubGlobal("fetch", vi.fn());
+  const { result } = renderHook(() => useProfile("alice", OWNER), { wrapper });
+  await waitFor(() => expect(result.current.data?.firstName).toBe("Alice"));
+  client.setQueryData(profileKeys.own("alice"), { ...result.current.data, firstName: "Saved" });
+  await waitFor(() => expect(result.current.data?.firstName).toBe("Saved"));
+});
+
+it("shows a created key until the replica catches up, and keeps the replica's prefix", async () => {
+  replica.keys = [KEY];
+  vi.stubGlobal("fetch", vi.fn());
+  const { result } = renderHook(() => useApiKeys("alice"), { wrapper });
+  await waitFor(() => expect(result.current.data).toHaveLength(1));
+  client.setQueryData(apiKeyKeys.own("alice"), [{ ...result.current.data![0], prefix: "newkey", startsWith: "ge-sk-newkey" }]);
+  await waitFor(() => expect(result.current.data?.[0]?.prefix).toBe("newkey"));
+});
+
+it("shows a saved call-record switch until the replica row catches up", async () => {
+  replica.profile = PROFILE;
+  vi.stubGlobal("fetch", vi.fn());
+  const { result } = renderHook(() => useRecordGatewayCalls("alice"), { wrapper });
+  await waitFor(() => expect(result.current.data).toBe(false));
+  client.setQueryData(apiKeyKeys.recordCalls("alice"), true);
+  await waitFor(() => expect(result.current.data).toBe(true));
 });

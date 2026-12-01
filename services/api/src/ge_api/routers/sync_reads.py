@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, HTTPException, Request, Response
 
-from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession
+from ge_api.deps import ApiConfig, CoreServices, DbSession, SessionUser
 from ge_api.performance import record_user
 from ge_api.services.sync_reads import (
     SyncAuthorizationRequest,
@@ -17,7 +17,7 @@ router = APIRouter(prefix="/sync", tags=["sync"])
 
 @router.post("/token")
 async def token(
-    principal: CurrentUser,
+    principal: SessionUser,
     settings: ApiConfig,
     response: Response,
     session: DbSession,

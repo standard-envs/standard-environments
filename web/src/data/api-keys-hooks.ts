@@ -10,7 +10,7 @@ import {
 } from "./api-keys-client";
 
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { useZeroApiKeys, useZeroKeyPrefix, useZeroViewerProfile, type ZeroApiKey, type ZeroViewerProfile } from "@/lib/zero-reads";
+import { useRestAheadOfZero, useZeroApiKeys, useZeroKeyPrefix, useZeroViewerProfile, type ZeroApiKey, type ZeroViewerProfile } from "@/lib/zero-reads";
 
 export const apiKeyKeys = {
   own: (userId: string) => ["api-keys", userId] as const,
@@ -46,7 +46,9 @@ export function useApiKeys(userId: string) {
     enabled: !!userId && rows === undefined && zero !== ZERO_PENDING,
   });
   const fromZero = rows !== undefined;
-  const data = rows ? rows.map(/** One key row in the page's shape. */ (row) => apiKeyFromZero(row, keyPrefix)) : rest.data;
+  // A create or revoke answer stays shown until its commit reaches the replica.
+  const restAhead = useRestAheadOfZero(fromZero, rest.dataUpdatedAt, rows);
+  const data = rows && !restAhead ? rows.map(/** One key row in the page's shape. */ (row) => apiKeyFromZero(row, keyPrefix)) : rest.data;
   const pending = !fromZero && rest.isPending;
   return {
     ...rest,
@@ -103,7 +105,9 @@ export function useRecordGatewayCalls(userId: string) {
     enabled: !!userId && held === undefined && zero !== ZERO_PENDING,
   });
   const fromZero = held !== undefined;
-  const data = fromZero ? held : rest.data;
+  // A saved switch stays shown until its commit reaches the replica.
+  const restAhead = useRestAheadOfZero(fromZero, rest.dataUpdatedAt, zero);
+  const data = fromZero && !restAhead ? held : rest.data;
   const pending = !fromZero && rest.isPending;
   return {
     ...rest,
