@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import ConfigurationObservedEfforts
+from ge_api.db.tables import CampaignFollowAsk, ConfigurationObservedEfforts
 from ge_api.services.evaluation_config import PROVIDER_DEFAULT
 from ge_core.harbor.launch_options import provider_row_for_harness
 
@@ -87,6 +87,12 @@ async def record_observed_efforts(
     await session.execute(
         statement.on_conflict_do_update(
             index_elements=[_TABLE.config_digest], set_={"efforts": _UNION}
+        )
+    )
+    # The follow worker marks comparisons after this score writer releases its locks.
+    await session.execute(
+        sa.insert(CampaignFollowAsk).values(
+            job_ids=[], campaign_ids=[], comparison_configs=[digest]
         )
     )
     return True

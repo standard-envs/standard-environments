@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Collection
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -174,11 +175,15 @@ async def build_campaign_comparison(
     )
 
 
-def _touched_pools(
-    job_ids: Collection[UUID], families: Collection[tuple[str, str]]
-) -> tuple[sa.ColumnElement[bool], sa.ColumnElement[bool]]:
-    """Match a score to campaigns by credited benchmark or Library task family."""
-    jobs = sa.select(sa.func.unnest(uuid_array(job_ids)).label("job_id"))
+def comparison_campaign_targets(
+    job_ids: sa.ColumnElement[Any], families: Collection[tuple[str, str]]
+) -> sa.Select[tuple[UUID]]:
+    """Find comparisons reached by projected evidence or a whole-family change."""
+    outcomes = sa.exists().where(TrialOutcome.job_id == JobSubmission.job_id)
+    jobs = sa.select(JobSubmission.job_id).where(
+        JobSubmission.job_id == sa.any_(job_ids),
+        sa.or_(JobSubmission.purged_at.is_not(None), outcomes),
+    )
     roots = sa.union(
         jobs,
         sa.select(JobSubmission.source_agent_job_id).where(
@@ -233,9 +238,10 @@ def _touched_pools(
         .join(Task, Task.task_id == CampaignTask.task_id)
         .where(names)
     )
-    return (
-        Campaign.dataset_id.in_(library),
+    return sa.select(Campaign.campaign_id).where(
+        Campaign.status != "starting",
         sa.or_(
+            Campaign.dataset_id.in_(library),
             Campaign.custom_benchmark_id.in_(groups),
             Campaign.campaign_id.in_(pinned),
         ),
@@ -246,16 +252,38 @@ async def mark_campaign_comparisons(
     session: AsyncSession,
     *,
     campaigns: Collection[UUID] = (),
+    benchmarks: Collection[UUID] = (),
+    configs: Collection[str] = (),
     jobs: Collection[UUID] = (),
     families: Collection[tuple[str, str]] = (),
     withdrawing: bool = False,
+    discover_pools: bool = True,
 ) -> None:
     """Coalesce affected campaigns into pending rows and wake the worker at commit."""
-    if not (campaigns or jobs or families):
+    discover = discover_pools and bool(jobs or families)
+    if not (campaigns or benchmarks or configs or discover):
         return
     targets = [Campaign.campaign_id == sa.any_(uuid_array(campaigns))]
-    if jobs or families:
-        targets.extend(_touched_pools(jobs, families))
+    if benchmarks:
+        targets.append(Campaign.custom_benchmark_id == sa.any_(uuid_array(benchmarks)))
+    if configs:
+        # A pending build may have read the old label before publishing its payload.
+        matching = [
+            CampaignComparison.payload["rows"].contains([{"config_digest": digest}])
+            for digest in sorted(configs)
+        ]
+        targets.append(
+            sa.exists().where(
+                CampaignComparison.campaign_id == Campaign.campaign_id,
+                sa.or_(CampaignComparison.pending, *matching),
+            )
+        )
+    if discover:
+        targets.append(
+            Campaign.campaign_id.in_(
+                comparison_campaign_targets(uuid_array(jobs), families)
+            )
+        )
     marked = insert(CampaignComparison).from_select(
         ["campaign_id"],
         sa.select(Campaign.campaign_id)

@@ -12,12 +12,18 @@ from sqlalchemy.dialects import postgresql
 
 from ge_api.routers.campaigns import read_campaign_comparison_route
 from ge_api.schemas import CampaignComparisonRead
-from ge_api.services import campaign_comparison
+from ge_api.services import (
+    benchmark_publishing,
+    campaign_cells,
+    campaign_comparison,
+    score_projection,
+)
 from ge_api.services.campaign_comparison import (
     build_campaign_comparison,
     drain_campaign_comparisons,
     mark_campaign_comparisons,
 )
+from ge_api.services.effective_effort import record_observed_efforts
 from ge_core.ports.identity import Principal, Role
 
 CAMPAIGN_ID = UUID(int=1)
@@ -148,3 +154,58 @@ async def test_community_build_uses_shared_groups_and_keeps_the_newest_grade():
     assert "scored_group.owner_only IS true" in str(pool)
     assert "run_group_task_revisions" in str(pool)
     assert not any(name.startswith("submitted_by") for name in pool.params)
+
+
+async def test_republication_rebuilds_by_source_even_after_all_pins_change(monkeypatch):
+    """Republishing queues historical campaigns regardless of their pinned tasks."""
+    benchmark = SimpleNamespace(
+        visibility="private", archived_at=None, deletion_started_at=None
+    )
+    monkeypatch.setattr(
+        benchmark_publishing, "load_owned", AsyncMock(return_value=benchmark)
+    )
+    monkeypatch.setattr(benchmark_publishing, "require_approved_members", AsyncMock())
+    monkeypatch.setattr(benchmark_publishing, "publication_changed", AsyncMock())
+    session = AsyncMock()
+
+    await benchmark_publishing.set_published(
+        session,
+        Principal(user_id="operator", role=Role.ADMIN),
+        UUID(int=9),
+        published=True,
+    )
+
+    session.execute.assert_awaited_once()
+    statement = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    assert "campaigns.custom_benchmark_id = ANY" in str(statement)
+    assert "CASE WHEN true THEN NULL" in str(statement)
+    assert [UUID(int=9)] in statement.params.values()
+
+
+async def test_recount_after_adopting_a_trial_queues_the_comparison(monkeypatch):
+    """Adopting an outside trial changes standings before the campaign completes."""
+    monkeypatch.setattr(score_projection, "project_before_locks", AsyncMock())
+    monkeypatch.setattr(campaign_cells, "lock_campaigns", AsyncMock())
+    session = AsyncMock()
+    session.execute.return_value.all = Mock(return_value=[])
+
+    await campaign_cells.recount_campaigns(
+        session, {CAMPAIGN_ID}, comparison_changed={CAMPAIGN_ID}
+    )
+
+    assert session.execute.await_count == 2
+    assert "INSERT INTO campaign_comparisons" in str(session.execute.await_args.args[0])
+
+
+async def test_new_observed_level_marks_comparisons_using_its_digest():
+    """A new level refreshes labels even if the score was on another benchmark."""
+    session = AsyncMock()
+    session.scalar.return_value = None
+    digest = "sha256:" + "a" * 64
+
+    assert await record_observed_efforts(session, digest, ("high",)) is True
+
+    assert session.execute.await_count == 2
+    statement = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    assert "INSERT INTO campaign_follow_asks" in str(statement)
+    assert statement.params["comparison_configs"] == [digest]

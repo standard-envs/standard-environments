@@ -327,7 +327,8 @@ migration `6b8e2a41c9f0`, after user-runs revision `8494e917aa03`, installs the
 worker's `users` function and update trigger described below.
 
 A campaign comparison (STA-134) marks one pending generation per campaign when its
-score pool, start or pinned tasks change. Each marking transaction wakes
+score pool, start, pinned tasks, carried trials, source publication, or observed levels change.
+Each marking transaction wakes
 `queue:campaign-follows`. That worker builds the shared snapshot and stores it only
 while the generation still matches. Zero delivers the stored payload. The campaign's
 GET can read it or answer Building without issuing a mark.

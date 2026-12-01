@@ -68,3 +68,17 @@
   status: unknown
   method: "Dependency-only: Searched the changed table exports, schemas, campaign guide seed and live-events note for these dependencies. The added comparison model and existing guide section affect none of their contracts. Full notes and unrelated schemas or guide blocks were not reread."
   details: "Only campaign comparison behavior changed."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T04:54:24.115037Z"
+  kind: reread
+  status: pass
+  method: "Reread the campaign comparison section against score follow, republish, carry, label asks and web reconnect behavior. Read the campaign paragraph in live-events against the retained worker queue."
+  details: "Comparison rebuilds now cover republishing, carry adoption, and new observed levels. The no-work campaign follow stays one query."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T04:54:24.115037Z"
+  kind: reread
+  status: pass
+  method: "Reread the campaign comparison section against score follow, republish, carry, label asks and web reconnect behavior. Read the campaign paragraph in live-events against the retained worker queue."
+  details: "Comparison rebuilds now cover republishing, carry adoption, and new observed levels. The no-work campaign follow stays one query."

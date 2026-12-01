@@ -28,6 +28,7 @@ const zero = vi.hoisted(() => ({
   campaign: undefined as unknown,
   tiles: undefined as unknown,
   comparison: undefined as unknown,
+  connected: true,
   groups: undefined as unknown,
   saving: undefined as Promise<void> | undefined,
 }));
@@ -40,6 +41,7 @@ vi.mock("@/lib/zero-reads", () => ({
   useZeroCampaign: () => zero.campaign,
   useZeroCampaignTasks: () => zero.tiles,
   useZeroCampaignComparison: () => zero.comparison,
+  useZeroConnected: () => zero.connected,
   useZeroOwnRunGroupList: (source: unknown, enabled: boolean) => {
     groupLists(source, enabled);
     return enabled ? zero.groups : undefined;
@@ -247,6 +249,7 @@ beforeEach(() => {
   zero.campaign = undefined;
   zero.tiles = undefined;
   zero.comparison = undefined;
+  zero.connected = true;
   zero.groups = undefined;
   zero.saving = undefined;
   groupLists.mockClear();
@@ -282,6 +285,38 @@ describe("campaign standings", () => {
     expect(await screen.findByText("1st of 2 on these 1 tasks")).toBeInTheDocument();
     expect(screen.queryByText("Building")).toBeNull();
     expect(campaignsApi.fetchCampaignComparison).not.toHaveBeenCalled();
+  });
+
+  it("reads the stored standings if Zero disconnects while the comparison is Building", async () => {
+    zero.comparison = [{ payload: null }];
+    const { rerender, client } = renderBoard(campaign(), [finished(0, 1)], [run("other", 1, 0.5)]);
+    expect(await screen.findByText("Building")).toBeInTheDocument();
+
+    zero.connected = false;
+    rerender(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("1st of 2 on these 1 tasks")).toBeInTheDocument();
+    expect(campaignsApi.fetchCampaignComparison).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears the REST comparison error when Zero supplies a snapshot", async () => {
+    const { rerender, client } = renderBoard(campaign(), [finished(0, 1)], [], {
+      comparisonError: new Error("comparison unavailable"),
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("comparison unavailable");
+
+    zero.comparison = [{ payload: { rows: [], outside_trials: 0 } }];
+    rerender(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("reads third of nine and a difference for the tenth row (AE4)", async () => {

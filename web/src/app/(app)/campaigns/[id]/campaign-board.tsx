@@ -23,7 +23,7 @@ import { campaignBenchmarkName, campaignSource } from "@/lib/campaign-target";
 import { useIdentity } from "@/lib/identity";
 import { useMarkContent } from "@/lib/page-reads";
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { useZeroCampaign, useZeroCampaignComparison, useZeroCampaignTasks, useZeroReadClient } from "@/lib/zero-reads";
+import { useZeroCampaign, useZeroCampaignComparison, useZeroCampaignTasks, useZeroConnected, useZeroReadClient } from "@/lib/zero-reads";
 
 import { CampaignJoin } from "./campaign-join";
 
@@ -153,7 +153,7 @@ export function CampaignBoard({
   // Review finding shown invalid: stored tiles carry no notice while a connected replica warms
   // up, since that view is moments old and the notice would flash on every load. A join claims
   // at most the count the form showed, and a claim skips taken tasks.
-  const paused = !replica || (liveTiles !== undefined && liveTiles !== ZERO_PENDING && !live);
+  const connected = useZeroConnected();
   const storedTiles = useCampaignTasks(identity.userId, campaignId, !live && liveTiles !== ZERO_PENDING);
   const liveStatus = liveCampaign && "status" in liveCampaign ? liveCampaign.status : undefined;
   const storedStatus = stored.data?.status;
@@ -162,15 +162,19 @@ export function CampaignBoard({
     if (storedStatus === "filling" && liveStatus === "open") void reread({ cancelRefetch: false });
   }, [liveStatus, storedStatus, reread]);
   const liveComparison = useZeroCampaignComparison(campaignId, true);
+  const pendingWhileOffline = Array.isArray(liveComparison) && liveComparison[0]?.payload == null && !connected;
+  const paused = !replica || pendingWhileOffline || (liveTiles !== undefined && liveTiles !== ZERO_PENDING && !live);
+  const comparisonUsesRest = liveComparison === undefined || pendingWhileOffline;
   const comparison = useCampaignComparison(
-    identity.userId, campaignId, liveStatus ?? storedStatus, liveComparison === undefined && revoked === undefined,
+    identity.userId, campaignId, liveStatus ?? storedStatus, comparisonUsesRest && revoked === undefined,
   );
   const comparisonData = useMemo(() => {
-    if (liveComparison === undefined) return comparison.data;
+    if (pendingWhileOffline && (comparison.isFetching || comparison.isError)) return null;
+    if (comparisonUsesRest) return comparison.data;
     if (!Array.isArray(liveComparison)) return undefined;
     const payload = liveComparison[0]?.payload;
     return payload == null ? null : campaignComparisonFromWire(payload);
-  }, [liveComparison, comparison.data]);
+  }, [liveComparison, comparison.data, comparison.isFetching, comparison.isError, pendingWhileOffline, comparisonUsesRest]);
   const tiles = useMemo(() => (live ? liveTiles : (storedTiles.data ?? [])), [live, liveTiles, storedTiles.data]);
   const tilesLoaded = live || storedTiles.data !== undefined;
   const rows = comparisonData?.rows;
@@ -264,7 +268,7 @@ export function CampaignBoard({
             />
           </section>
           <div className="flex min-w-0 flex-col gap-2 lg:col-span-2">
-            {liveComparison === undefined && comparison.error && !rows ? null : (
+            {comparisonUsesRest && comparison.error && !rows ? null : (
               <CampaignStandings
                 standing={standing}
                 provisional={provisional}
@@ -281,7 +285,7 @@ export function CampaignBoard({
                 ) : null}
               </CampaignStandings>
             )}
-            {comparison.error ? (
+            {comparisonUsesRest && comparison.error ? (
               <p role="alert" className="font-mono text-[11px] text-err">{comparison.error.message}</p>
             ) : null}
           </div>

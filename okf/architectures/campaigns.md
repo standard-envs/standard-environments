@@ -166,11 +166,18 @@ A reservation still `starting` expires 15 minutes after its creation. A claim st
   slot counts on a pinned tile of the same task at that version or later. The newest
   graded version per setup and tile supplies its mean.
 
-Campaign starts, pin changes, and score projection changes that reach the campaign's
-pool mark the row in the input commit. The campaign follow worker builds the pending
-generation after commit, with the existing forced custom plan for the aggregate query.
-The worker discards a build if another mark arrived while it ran. Access withdrawals clear the saved payload in
-their own commit. An unfinished or failed build stays pending. At startup the worker marks readable campaigns that have no comparison row.
+Campaign starts, pin changes, and projected evidence mark the comparisons they affect
+in the input commit. The campaign follow query also finds comparison ids, so a job with no
+campaign work still pays one read. A join, expiry, or repair that carries an outside trial
+marks its comparison after recounting the campaign. Republishing marks the benchmark's
+historical campaigns by benchmark id, even if their pinned tasks differ from its members.
+New observed reasoning levels queue the digest. The follow worker marks comparisons
+that include it or are still being built.
+
+The campaign follow worker builds the pending generation after commit, with the existing
+forced custom plan. It discards a build if another mark arrived while it ran. Access
+withdrawals and republishing clear the saved payload in their own commit. A failed build
+stays pending. At startup the worker marks readable campaigns missing their first snapshot.
 
 A Community campaign's standings use the groups and evidence every signed-in reader
 can see. Previously the comparison could include a reader's own owner-only runs,
@@ -185,7 +192,7 @@ signed-in reader. This applies to Community campaigns in every status and on eve
 unreadable campaigns. The GET keeps its existing admission slots. Zero publishes the
 same payload through the campaign's stored key.
 Standings show Building until the first result arrives, then rank the live tiles with
-`campaignStanding`. A stored REST read serves the same snapshot when Zero is unavailable.
+`campaignStanding`. When Zero disconnects during Building, REST reads the stored snapshot.
 Neither read runs the aggregate or asks the worker to build.
 
 ## Joining

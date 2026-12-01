@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from typing import Any
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -133,6 +134,10 @@ async def finish_ask(session: AsyncSession, ask_id: int) -> list[int]:
     if row is None:
         return []
     ask, planned_families = row
+    if ask.comparison_configs:
+        await mark_campaign_comparisons(session, configs=ask.comparison_configs)
+        await session.delete(ask)
+        return []
     families = set(zip(ask.family_orgs, ask.family_names, strict=True))
     # The drain already holds score-family locks. A replay must fence a newer grade
     # before it reads eligibility and takes its campaign and tile locks.
@@ -160,6 +165,7 @@ async def finish_ask(session: AsyncSession, ask_id: int) -> list[int]:
     # Review finding shown invalid: no *extra* is kept. It locks FOR UPDATE only for its
     # caller's later lock in that same transaction (`custom_benchmarks`), and this
     # transaction has no such caller; its recount then takes the drain's own order.
+    comparison_campaigns: set[UUID] = set()
     moved = (
         await follow_jobs(
             session,
@@ -170,6 +176,7 @@ async def finish_ask(session: AsyncSession, ask_id: int) -> list[int]:
             # *extra*, `withdrawing` uses the same key-share-then-recount lock order.
             withdrawing=bool(families),
             unfenced_return=unfenced_return,
+            comparison_campaigns=comparison_campaigns,
         )
         if ask.job_ids or families
         else set()
@@ -177,7 +184,13 @@ async def finish_ask(session: AsyncSession, ask_id: int) -> list[int]:
     campaigns = moved | set(ask.campaign_ids)
     if campaigns:
         await recount_campaigns(session, campaigns, ask_for_publish=False)
-        await mark_campaign_comparisons(session, campaigns=campaigns)
+    await mark_campaign_comparisons(
+        session,
+        campaigns=campaigns | comparison_campaigns,
+        jobs=ask.job_ids,
+        families=families,
+        discover_pools=False,
+    )
     due = list(
         await session.scalars(
             sa.select(Campaign.campaign_id)

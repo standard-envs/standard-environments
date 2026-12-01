@@ -817,6 +817,7 @@ async def follow_jobs(
     *,
     withdrawing: bool = False,
     unfenced_return: sa.ColumnElement[bool] | None = None,
+    comparison_campaigns: set[UUID] | None = None,
 ) -> set[UUID]:
     """Recompute the cells these jobs or task families touch, locking campaigns before
     tiles; *extra* campaigns take FOR UPDATE, others FOR KEY SHARE until recount."""
@@ -923,7 +924,13 @@ async def follow_jobs(
         ),
     ).subquery()
     ordinary, candidates, setup_campaigns = await follow_score_candidates(
-        session, touched, setup_carries, jobs, families, unfenced_return=unfenced_return
+        session,
+        touched,
+        setup_carries,
+        jobs,
+        families,
+        unfenced_return=unfenced_return,
+        comparison_campaigns=comparison_campaigns,
     )
     if not (ordinary or candidates):
         if extra:
@@ -1170,6 +1177,7 @@ async def recount_campaigns(
     *,
     settle: bool = True,
     ask_for_publish: bool = True,
+    comparison_changed: Collection[UUID] = (),
 ) -> None:
     """Recount and settle campaigns, then ask to publish those complete.
     A racing miss is the sweep's to repair."""
@@ -1301,6 +1309,10 @@ async def recount_campaigns(
         for _, campaign_id, status, published_at in results:
             if status == "complete" and published_at is None:
                 session.add(CampaignFollowAsk(job_ids=[], campaign_ids=[campaign_id]))
+    if comparison_changed:
+        from ge_api.services.campaign_comparison import mark_campaign_comparisons
+
+        await mark_campaign_comparisons(session, campaigns=comparison_changed)
 
 
 # Review finding (fold *withdrawing* and *adding* into one mode) shown invalid: they
@@ -1320,12 +1332,19 @@ async def follow_queued_jobs(
     if not job_ids and not extra and not families:
         return False
     campaigns: set[UUID] = set()
+    comparison_campaigns: set[UUID] = set()
     added = False
+    follow_failed = False
     try:
         if job_ids or families:
             async with session.begin_nested():
                 campaigns = await follow_jobs(
-                    session, job_ids, extra, families, withdrawing=withdrawing
+                    session,
+                    job_ids,
+                    extra,
+                    families,
+                    withdrawing=withdrawing,
+                    comparison_campaigns=comparison_campaigns,
                 )
         if campaigns or extra:
             async with session.begin_nested():
@@ -1347,6 +1366,7 @@ async def follow_queued_jobs(
         # With no jobs, families or moved campaigns, only *extra*'s lock can fail, and
         # its caller takes those campaigns FOR UPDATE again, so no ask is needed.
         asked = bool(job_ids or families or campaigns)
+        follow_failed = asked
         logger.warning(
             "campaign cells failed for %d jobs type=%s asked=%s",
             len(job_ids),
@@ -1367,9 +1387,10 @@ async def follow_queued_jobs(
 
     await mark_campaign_comparisons(
         session,
-        campaigns=campaigns | set(extra),
+        campaigns=campaigns | comparison_campaigns | set(extra),
         jobs=job_ids,
         families=families,
         withdrawing=withdrawing,
+        discover_pools=follow_failed,
     )
     return added

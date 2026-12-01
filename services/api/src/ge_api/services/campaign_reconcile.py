@@ -356,7 +356,7 @@ async def reconcile_campaigns(session: AsyncSession) -> int:
         )
     )
     if due := set(ids):
-        await recount_campaigns(session, due)
+        await recount_campaigns(session, due, comparison_changed=refollowed | adopted)
     await session.commit()
     published = await _publish(session, now)
     # Review finding shown invalid: `recounted` counts every filling or open campaign on

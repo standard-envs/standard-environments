@@ -225,3 +225,6 @@ class CampaignFollowAsk(Base):
     family_names: Mapped[list[str]] = mapped_column(
         ARRAY(sa.Text), nullable=False, server_default="{}"
     )
+    comparison_configs: Mapped[list[str]] = mapped_column(
+        ARRAY(sa.Text), nullable=False, server_default="{}"
+    )

@@ -4,7 +4,7 @@ from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 
 revision: str = "a3b7d01f9e26"
 down_revision: str | Sequence[str] | None = "c4a8e1f6b2d7"
@@ -13,7 +13,13 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    """Create the stored comparison and its pending fields."""
+    """Create stored comparisons and let the follow queue carry label changes."""
+    op.add_column(
+        "campaign_follow_asks",
+        sa.Column(
+            "comparison_configs", ARRAY(sa.Text()), server_default="{}", nullable=False
+        ),
+    )
     op.create_table(
         "campaign_comparisons",
         sa.Column(
@@ -32,3 +38,4 @@ def upgrade() -> None:
 def downgrade() -> None:
     """Remove stored comparisons and any pending builds."""
     op.drop_table("campaign_comparisons")
+    op.drop_column("campaign_follow_asks", "comparison_configs")

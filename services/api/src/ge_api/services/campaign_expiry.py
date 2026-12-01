@@ -115,11 +115,16 @@ async def _expire_claims(
         .values(**open_cell(now))
     )
     await follow_new_versions(session, [(campaign_id, task_id) for task_id in expired])
-    if status in LIVE_STATUSES:
+    adopted = (
         await adopt_scored(session, {campaign_id}, ordinals=list(expired.values()))
+        if status in LIVE_STATUSES
+        else set()
+    )
     # Expiry writes campaign and tile rows only. It queues no scores or settlement
     # jobs for recount to lock after the campaign key share.
-    await recount_campaigns(session, {campaign_id}, settle=settle)
+    await recount_campaigns(
+        session, {campaign_id}, settle=settle, comparison_changed=adopted
+    )
 
 
 async def expire_due_campaigns(

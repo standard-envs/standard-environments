@@ -1580,8 +1580,9 @@ async def follow_score_candidates(
     families: Collection[tuple[str, str]],
     *,
     unfenced_return: sa.ColumnElement[bool] | None = None,
+    comparison_campaigns: set[UUID] | None = None,
 ) -> tuple[set[tuple[UUID, UUID]], dict[tuple[UUID, UUID], int | None], set[UUID]]:
-    """Read follow keys and the stable ordinals of Community outside-score tiles."""
+    """Read follow keys and include affected comparison ids when requested."""
     score_rows = sa.union_all(
         *_outside_score_reads(_event_score_tiles(jobs, families))
     ).subquery()
@@ -1596,7 +1597,7 @@ async def follow_score_candidates(
         score_rows.c.source_name,
     )
     no_score = tuple(sa.cast(sa.null(), column.type) for column in detail)
-    merged = sa.union_all(
+    arms = [
         sa.select(
             score_rows.c.campaign_id,
             score_rows.c.tile_id,
@@ -1610,7 +1611,16 @@ async def follow_score_candidates(
             sa.literal("ordinary"),
         ),
         setup_carries.add_columns(*no_score, sa.literal("setup")),
-    ).subquery()
+    ]
+    if comparison_campaigns is not None:
+        from ge_api.services.campaign_comparison import comparison_campaign_targets
+
+        arms.append(
+            comparison_campaign_targets(jobs, families).add_columns(
+                sa.cast(sa.null(), sa.Uuid), *no_score, sa.literal("comparison")
+            )
+        )
+    merged = sa.union_all(*arms).subquery()
     fields: tuple[sa.ColumnElement[Any] | type[Campaign], ...] = (
         Campaign,
         merged.c.tile_id,
@@ -1646,6 +1656,10 @@ async def follow_score_candidates(
         (row[0].campaign_id, row.tile_id) for row in rows if row.kind == "ordinary"
     }
     setup_campaigns = {row[0].campaign_id for row in rows if row.kind == "setup"}
+    if comparison_campaigns is not None:
+        comparison_campaigns.update(
+            row[0].campaign_id for row in rows if row.kind == "comparison"
+        )
     scores = [row for row in rows if row.kind == "outside"]
     ordinals = {(row[0].campaign_id, row.tile_id): row.tile_ordinal for row in scores}
     winners = _pick_outside_scores([row[: 2 + len(detail)] for row in scores])
@@ -2129,8 +2143,8 @@ async def join_campaign(
     # The restore also locks a partly scored tile it leaves open, so it always commits.
     await session.commit()
     await project_before_locks(session)
-    if await adopt_scored(session, {campaign_id}):
-        await recount_campaigns(session, {campaign_id})
+    if adopted := await adopt_scored(session, {campaign_id}):
+        await recount_campaigns(session, adopted, comparison_changed=adopted)
         await session.commit()
     result, _ = await _claim_launch_bind(
         session, join, principal, launch, campaign.setup
