@@ -148,6 +148,32 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
     assert _roots().problems(repo) == []
 
 
+#: The gateway job since PR 3040: no TF_ROOT in its env, set by a step that plans the
+#: merge's own archived tree.
+EXPORTING = """
+jobs:
+  gateway:
+    steps:
+      - run: echo "TF_ROOT=$RUNNER_TEMP/target/infra/app" >> "$GITHUB_ENV"
+"""
+
+
+@pytest.mark.parametrize(
+    ("root", "problems"),
+    [("app", []), ("other", ["infra/app names job gateway, which does not apply it"])],
+)
+def test_a_job_that_exports_its_root_at_run_time_applies_that_root(
+    tmp_path: Path, root: str, problems: list[str]
+) -> None:
+    """Rebased onto PR 3040, whose gateway job exports TF_ROOT to $GITHUB_ENV, the
+    check said the job applied nothing; it now reads the root the step exports."""
+    registry = REGISTRY_TWO.replace('job = "terraform"', 'job = "gateway"')
+    repo = _repo(tmp_path, registry)
+    _write(repo, {".github/workflows/deploy.yml": EXPORTING.replace("app", root)})
+
+    assert _roots().problems(repo) == problems
+
+
 def test_a_secret_version_inside_a_module_is_checked_too(tmp_path: Path) -> None:
     """Review finding 2026-11-30: only roots were scanned, so a module's version could
     lack ABANDON and pass."""

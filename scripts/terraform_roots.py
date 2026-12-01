@@ -7,6 +7,7 @@ import argparse
 import re
 import tomllib
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -21,6 +22,8 @@ SECRET_VERSION = re.compile(
 )
 #: The one policy that leaves a replaced version mountable: DISABLE strands it too.
 KEPT = re.compile(r'^\s*deletion_policy\s*=\s*"ABANDON"', re.MULTILINE)
+#: `TF_ROOT=<anything>/infra/<root>` as a step writes it to $GITHUB_ENV.
+EXPORTED_ROOT = re.compile(r"TF_ROOT=\S*?(infra/[\w./-]*\w)")
 
 
 def _tf_dirs(repo: Path) -> set[str]:
@@ -46,10 +49,20 @@ def _applied_roots(repo: Path) -> dict[str, str | None] | None:
     if not workflow.exists():
         return None
     jobs = yaml.safe_load(workflow.read_text())["jobs"]
-    return {
-        name: ((spec or {}).get("env") or {}).get("TF_ROOT")
-        for name, spec in jobs.items()
-    }
+    return {name: _job_root(spec or {}) for name, spec in jobs.items()}
+
+
+def _job_root(spec: dict[str, Any]) -> str | None:
+    """A job's TF_ROOT as a repo path: set in its env, or exported to $GITHUB_ENV by a
+    step that plans an archived copy (the gateway job, since PR 3040)."""
+    root = (spec.get("env") or {}).get("TF_ROOT")
+    if root:
+        return str(root)
+    for step in spec.get("steps") or []:
+        exported = EXPORTED_ROOT.search(step.get("run") or "")
+        if exported:
+            return exported.group(1)
+    return None
 
 
 def _entries(repo: Path) -> list[dict[str, str]]:

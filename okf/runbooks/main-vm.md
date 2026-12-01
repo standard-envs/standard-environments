@@ -339,7 +339,9 @@ On every merge (not a rollback, and not while `DEPLOY_PAUSED` is `true`) the `te
 - fails red when `scripts/terraform_roots.py check` finds a root under `infra/` that the registry
   does not name (a directory of `.tf` files no other directory uses as a module), an entry that
   is not a root, names neither a job nor an exemption reason, or names a job that does not
-  apply it (only `terraform`, or a job whose `TF_ROOT` is that root, does), or a
+  apply it (only `terraform`, or a job whose `TF_ROOT` is that root, does: set in the job's
+  `env`, or written to `$GITHUB_ENV` by a step, as the gateway job does for its archived
+  copy of the merge's `infra/litellm/gcp`), or a
   `google_secret_manager_secret_version` in a root or module without `deletion_policy = "ABANDON"`, which an apply
   replacing it would destroy (or, with `DISABLE`, disable) while a running revision still
   mounts it (2026-11-30: the gateway's first apply destroyed the config and callback versions

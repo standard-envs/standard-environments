@@ -110,3 +110,17 @@
   status: pass
   method: "Re-read section 1's guard paragraph against _abandons in gateway_plan_guard.py."
   details: "A state-only update is admitted only when it leaves deletion_policy on ABANDON; one lowering it goes by hand."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/deploy-every-terraform-root-162f26"
+  at: "2026-12-01T01:18:05.447140Z"
+  kind: reread
+  status: pass
+  method: "Re-read the terraform job's check list against terraform_roots.py _job_root and _applies after rebasing onto PR 3040."
+  details: "A job's TF_ROOT is read from its env or from a step writing it to $GITHUB_ENV, as the gateway job now does for its archived infra/litellm/gcp."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/deploy-every-terraform-root-162f26"
+  at: "2026-12-01T01:18:06.885805Z"
+  kind: reread
+  status: pass
+  method: "Re-read section 1's ABANDON and guard paragraphs after rebasing onto PRs 3040 and 3043, against gateway_plan_guard.py and deploy.yml's gateway job."
+  details: "No text change: the guard paragraph sits beside 3040's archived-tree sentence and still matches judge()."
