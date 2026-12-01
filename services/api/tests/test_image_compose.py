@@ -44,6 +44,7 @@ from ge_api.services.image_compose import (
     ComposeResult,
     compose_build_spec,
     compose_image,
+    fetch_git_component,
     record_composition,
     render_dockerfile,
     render_env_file,
@@ -62,10 +63,13 @@ from ge_api.services.image_spec import (
     COMPOSED_REPOSITORY,
     SPEC_SCHEMA,
     TAG_HEX_LENGTH,
+    McpSource,
+    ResolvedMcp,
     SpecError,
     canonical_json,
     directory_digest,
     load_spec_document,
+    parse_git_entry,
     resolve_catalog_component,
     resolve_spec,
 )
@@ -735,6 +739,50 @@ def test_a_git_source_must_pin_a_full_commit(tmp_path: Path) -> None:
         )
 
 
+def test_a_git_repo_that_starts_with_a_dash_is_refused() -> None:
+    """The repo reaches `git remote add` as an argv value, where `-` is an option."""
+    with pytest.raises(SpecError, match="starts with '-'"):
+        parse_git_entry({"repo": "-upload-pack=evil", "commit": "a" * 40}, "t")
+
+
+@pytest.mark.parametrize("subdir", ["/etc", "../etc", "a/../b", "a\\b", "a//b"])
+def test_a_git_subdir_must_be_a_relative_path(subdir: str) -> None:
+    """A subdir is joined onto the checkout, and an absolute path replaces it."""
+    with pytest.raises(SpecError, match="relative path"):
+        parse_git_entry(
+            {
+                "repo": "https://github.com/someone/mcp",
+                "commit": "a" * 40,
+                "subdir": subdir,
+            },
+            "t",
+        )
+
+
+def test_a_relative_git_subdir_is_kept() -> None:
+    """The validated subdir is what `fetch_git_component` joins onto the clone."""
+    source = parse_git_entry(
+        {
+            "repo": "https://github.com/someone/mcp",
+            "commit": "a" * 40,
+            "subdir": "servers/echo",
+        },
+        "t",
+    )
+    assert source.subdir == "servers/echo"
+
+
+async def test_fetching_a_git_repo_that_starts_with_a_dash_is_refused(
+    tmp_path: Path,
+) -> None:
+    """The clone helper refuses the option-shaped repo before it runs git."""
+    source = McpSource(
+        kind=McpSourceKind.GIT, repo="-upload-pack=evil", commit="a" * 40
+    )
+    with pytest.raises(ComposeError, match="starts with '-'"):
+        await fetch_git_component(source, tmp_path / "checkout")
+
+
 def test_a_system_package_that_is_not_a_package_name_is_refused(
     tmp_path: Path,
 ) -> None:
@@ -861,6 +909,20 @@ def test_the_env_file_quotes_values_for_sourcing() -> None:
 
     assert "CLOCK_STATE_ROOT='/.ge_state/clock'" in rendered
     assert "export CLOCK_STATE_ROOT" in rendered
+
+
+def test_an_env_key_that_is_not_an_identifier_is_refused() -> None:
+    """The env file is sourced, so a key is shell syntax unless it is a name."""
+    mcp = _resolve("two-mcp.toml").mcps[0]
+    injected = ResolvedMcp(
+        name=mcp.name,
+        version=mcp.version,
+        source=mcp.source,
+        run=mcp.run,
+        env=(("BAD; touch /tmp/pwn", "value"),),
+    )
+    with pytest.raises(ComposeError, match="env key"):
+        render_env_file(injected)
 
 
 def test_the_roots_file_declares_the_components_state(tmp_path: Path) -> None:

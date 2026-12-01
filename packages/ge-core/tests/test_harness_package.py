@@ -1,10 +1,12 @@
 """Portable harness package safety and identity."""
 
+import gzip
 import io
 import tarfile
 
 import pytest
 
+from ge_core.bounded_tar import MAX_TAR_HEADER_CHAIN
 from ge_core.harness_package import manifest, pack, safe_path, unpack
 
 
@@ -151,6 +153,29 @@ def test_unpack_does_not_require_temporary_disk(monkeypatch):
     data = pack({"main.py": b"print(1)"})
     monkeypatch.setattr(tempfile, "TemporaryFile", refuse_disk)
     assert unpack(data) == {"main.py": b"print(1)"}
+
+
+def test_extended_tar_header_chain_is_refused():
+    """tarfile holds each PAX or GNU header whole, so one member's chain is bounded."""
+    long_name = tarfile.TarInfo("d/" + "n" * 150).tobuf(tarfile.GNU_FORMAT)
+    member = long_name[-tarfile.BLOCKSIZE :]
+    data = (
+        long_name[: -tarfile.BLOCKSIZE] * (MAX_TAR_HEADER_CHAIN + 1)
+        + member
+        + b"\0" * 1024
+    )
+    with pytest.raises(ValueError, match="more than 8 tar headers"):
+        unpack(gzip.compress(data))
+
+
+def test_sparse_tar_member_is_refused():
+    """tarfile reads an old-GNU sparse map without bound; no harness needs one."""
+    entry = tarfile.TarInfo("sparse.bin")
+    entry.type = tarfile.GNUTYPE_SPARSE
+    entry.size = 0
+    data = entry.tobuf(tarfile.GNU_FORMAT) + b"\0" * 1024
+    with pytest.raises(ValueError, match="sparse"):
+        unpack(gzip.compress(data))
 
 
 def test_small_pax_headers_share_one_expansion_budget(monkeypatch):
