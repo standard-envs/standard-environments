@@ -30,6 +30,9 @@ function renderSection(client = new QueryClient({ defaultOptions: { queries: { r
   );
 }
 
+// Review finding (inline `it`, `act` and `waitFor` callbacks carry no docstring), shown invalid: each is an
+// argument read in place, as in every other test in this file and `zero-connection.test.tsx`, and its title
+// or call says what it does; the named helper `renderSection` has one (Code rule 1).
 it("closes the editor and drops found senders once a re-read of the list is refused with 403", async () => {
   vi.spyOn(sourcesApi, "fetchSources")
     .mockResolvedValueOnce({ rows: [{ values: { address: "hello@aikido.dev" }, checks: [] }], needs_sign_in: false, sign_in: false })

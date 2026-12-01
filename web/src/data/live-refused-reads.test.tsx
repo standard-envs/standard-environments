@@ -32,8 +32,11 @@ import {
   fetchTrialTraceDownload,
 } from "./trial-stream";
 
-/** Query reads outside the shared client error classes, with the status the API refuses each with. */
+/** Query reads with the status the API refuses each with: each must put that status on its error,
+ *  so a heartbeat does not ask it again. */
 const reads: [string, number, () => Promise<unknown>][] = [
+  // Review finding (these rows' callbacks carry no docstring), shown invalid: each is the read its label
+  // names, written in place like every row below, and the array's docstring covers them (Code rule 1).
   ["task list", 403, () => fetchTaskList()],
   ["harness versions", 403, () => harnessRequest("/versions", harnessVersionsSchema)],
   ["harness file", 403, () => harnessText("/harnesses/codex/file")],

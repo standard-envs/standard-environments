@@ -88,3 +88,10 @@
   status: pass
   method: "Reread the failed re-read bullet under Rules this sets for users against PluginSourcesSection after review round 3, and the admin dependency on both plugin_sources.py routes; the rest of the note was not re-read."
   details: "Both plugin sources reads share the Admin check, so a 403 on either now closes the editor and resets the other read (dropOnRefusal)."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-160-clear-cache-on-403"
+  at: "2026-12-01T19:29:01.354543Z"
+  kind: reread
+  status: pass
+  method: "Reread the failed re-read bullet under Rules this sets for users against live-refused-reads.test.tsx (its reads array and it.each body) after review round 4; the rest of the note was not re-read."
+  details: "The registry is now described by the behavior it checks: each listed read puts the refusal status on its error and is not asked again on a heartbeat."

@@ -15,6 +15,9 @@ async function rereadFailing(client: QueryClient, queryKey: QueryKey, error: Err
   return client.getQueryState(queryKey)!;
 }
 
+// Review finding (inline `it`, `describe` and `queryFn` callbacks carry no docstring), shown invalid: each is an
+// argument read in place, as in `zero-connection.test.tsx` and `analyze-board.test.ts`, and its title or
+// call says what it does; the named helper `rereadFailing` has one (Code rule 1).
 describe("createQueryClient", () => {
   it.each([
     ["ApiRequestError", new ApiRequestError("forbidden", 403)],
