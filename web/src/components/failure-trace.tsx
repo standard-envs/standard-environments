@@ -6,7 +6,7 @@ import {
   failureReasonSentence,
   referenceFailureMeaning,
 } from "@/data/failure-reasons";
-import { fetchTrialFileDownload } from "@/data/trial-stream";
+import { fetchTrialFileDownload, fetchTrialFiles } from "@/data/trial-stream";
 import { cn } from "@/lib/utils";
 
 /**
@@ -60,16 +60,26 @@ export function FailureTrace({
           <Download
             label="Download verifier log"
             fetchFile={async () => {
-              /** Read the failed trial's own verifier log; no step is guessed. */
+              /** Read the failed trial's verifier log, discovering a step folder. */
               // The run folder is job-relative: the trial's own directory prefixes it.
-              // Step scope is not inferred from free text; the trial's log is the one
-              // this trace can name without guessing a folder.
               const trial = await fetchApiTrial(trialId, devUserId);
               if (!trial.trial_name) throw new Error("no trial folder");
-              return fetchTrialFileDownload(
-                trialId,
-                `${trial.trial_name}/verifier/test-stdout.txt`,
-              );
+              const root = `${trial.trial_name}/verifier/test-stdout.txt`;
+              try {
+                return await fetchTrialFileDownload(trialId, root);
+              } catch (error) {
+                const steps = await fetchTrialFiles(trialId, "steps");
+                for (const step of steps.directories) {
+                  const listing = await fetchTrialFiles(trialId, `steps/${step}`);
+                  if (listing.directories.includes("verifier")) {
+                    return fetchTrialFileDownload(
+                      trialId,
+                      `${trial.trial_name}/steps/${step}/verifier/test-stdout.txt`,
+                    );
+                  }
+                }
+                throw error;
+              }
             }}
           />
         </div>

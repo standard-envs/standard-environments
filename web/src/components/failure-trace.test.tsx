@@ -11,12 +11,16 @@ vi.mock("@/data/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/data/client")>()),
   fetchApiTrial: vi.fn(),
 }));
-vi.mock("@/data/trial-stream", () => ({ fetchTrialFileDownload: vi.fn() }));
+vi.mock("@/data/trial-stream", () => ({
+  fetchTrialFileDownload: vi.fn(),
+  fetchTrialFiles: vi.fn(),
+}));
 vi.mock("@/lib/download", () => ({ saveBlob: vi.fn() }));
 
 beforeEach(() => {
   vi.mocked(client.fetchApiTrial).mockReset();
   vi.mocked(trialStream.fetchTrialFileDownload).mockReset();
+  vi.mocked(trialStream.fetchTrialFiles).mockReset();
   vi.mocked(saveBlob).mockReset();
 });
 
@@ -57,9 +61,8 @@ it("downloads the grader's stored stdout from the failed trial's run folder", as
   expect(saveBlob).toHaveBeenCalledWith(file.filename, file.blob);
 });
 
-/** A step-named message still reads the trial's own verifier log, not a guessed step. */
-/** A step-named message still reads the trial root log, never a guessed step. */
-it("uses the trial verifier log when the message names a step", async () => {
+/** A step-only log is found from the run folder listing, not guessed from text. */
+it("finds a failed step's verifier log from the folder listing", async () => {
   const file = {
     filename: "verifier-test-stdout.txt",
     blob: new Blob(["step refused"]),
@@ -69,9 +72,20 @@ it("uses the trial verifier log when the message names a step", async () => {
   } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
   vi.mocked(trialStream.fetchTrialFileDownload).mockImplementation(
     async (_trialId, path) => {
-      if (path.includes("/verifier/test-stdout.txt")) return file;
+      if (path.includes("/steps/tests:unit/verifier/test-stdout.txt")) return file;
       throw new Error("404");
     },
+  );
+  vi.mocked(trialStream.fetchTrialFiles).mockImplementation(
+    async (_trialId, directory) => ({
+      files: [],
+      truncated: false,
+      directories: directory.includes("tests:unit")
+        ? ["verifier"]
+        : directory.includes("steps")
+          ? ["tests:unit"]
+          : [],
+    }),
   );
   render(
     <FailureTrace
@@ -91,7 +105,7 @@ it("uses the trial verifier log when the message names a step", async () => {
   await waitFor(() =>
     expect(trialStream.fetchTrialFileDownload).toHaveBeenLastCalledWith(
       TRIAL,
-      `${TRIAL_FOLDER}/verifier/test-stdout.txt`,
+      `${TRIAL_FOLDER}/steps/tests:unit/verifier/test-stdout.txt`,
     ),
   );
   expect(saveBlob).toHaveBeenCalledWith(file.filename, file.blob);
