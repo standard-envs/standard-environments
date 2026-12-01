@@ -19,8 +19,8 @@ MODULE_SOURCE = re.compile(r'^\s*source\s*=\s*"(\.\.?/[^"]+)"', re.MULTILINE)
 SECRET_VERSION = re.compile(
     r'^resource\s+"google_secret_manager_secret_version"\s+"([^"]+)"\s*\{', re.MULTILINE
 )
-#: Policies that keep a replaced version, so a revision still mounting it can start.
-KEPT = re.compile(r'^\s*deletion_policy\s*=\s*"(ABANDON|DISABLE)"', re.MULTILINE)
+#: The one policy that leaves a replaced version mountable: DISABLE strands it too.
+KEPT = re.compile(r'^\s*deletion_policy\s*=\s*"ABANDON"', re.MULTILINE)
 
 
 def find_roots(repo: Path) -> set[str]:
@@ -59,7 +59,7 @@ def _destroyed_secret_versions(repo: Path, root: str) -> list[str]:
                 where = tf.relative_to(repo).as_posix()
                 name = f"google_secret_manager_secret_version.{match.group(1)}"
                 found.append(
-                    f"{where}: {name} would be destroyed on replacement; "
+                    f"{where}: {name} strands a revision mounting it when replaced; "
                     'set deletion_policy = "ABANDON"'
                 )
     return found

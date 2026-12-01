@@ -63,10 +63,18 @@ An edit to `infra/litellm/config.yaml` creates a config secret version and chang
 the gateway service template to that version. Apply rolls a new revision so
 LiteLLM loads the changed configuration at startup.
 
-Every secret version in this root sets `deletion_policy = "ABANDON"`, so an apply that
-replaces one leaves the old version enabled for the revision still serving with it
-(2026-11-30: the first Deploy apply destroyed the versions the serving revision mounted).
-Deploy's `terraform` job refuses a secret version in any root without it.
+Every secret version in this root sets `deletion_policy = "ABANDON"` (2026-11-30).
+The apply of 3535a75 replaced config version 8 and callbacks versions 4 and 5 and
+destroyed them before its new revision was Ready. That revision then failed to start,
+so traffic stayed on the old revision, which mounted the destroyed versions and could
+not start another instance. Terraform now only forgets a replaced version, which stays
+enabled in Secret Manager for any revision still mounting it; destroy one by hand
+(`gcloud secrets versions destroy`) once no revision mounts it. `DISABLE` would strand
+the revision too, since a disabled version cannot be mounted, and Deploy's `terraform`
+job refuses a secret version in any root without `ABANDON`. Terraform destroys a
+replaced version with the policy in its state, not the one being applied, so a hand
+apply that replaces a version whose state still holds `DELETE` applies the policy alone
+first (`-target` that version).
 
 A merge that changes anything under `infra/litellm/` is applied by Deploy's `gateway`
 job (2026-11-30); before that no workflow applied this root, and the callbacks secret
@@ -80,7 +88,10 @@ under `$RUNNER_TEMP`, which the job deletes when it ends. It plans only
 the `apply` job does, and plans the merge's own `infra/litellm/` files, taken with `git archive`, with the
 Terraform that merge's `mise.toml` pins, since its root requires that exact version.
 `scripts/gateway_plan_guard.py` admits the plan only when every change is a new
-version of a secret the service mounts or an in-place update of the service. Any
+version of a secret the service mounts, a change to such a version that only
+Terraform's state holds (its `deletion_policy`, with nothing else changed or unknown),
+or an in-place update of the service. It admits a replaced version only when the state
+already holds `ABANDON` for it. Any
 other change (a provider key, the database, a bucket, a replaced service) fails the
 job, and you apply it by hand with the commands above. Each apply is a GitHub
 Deployment with task `gateway-release`. The job diffs its commit against the last

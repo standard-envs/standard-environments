@@ -127,11 +127,17 @@ def test_a_secret_version_an_apply_would_destroy_is_refused(tmp_path: Path) -> N
         'resource "google_secret_manager_secret_version" "key" {\n'
         '  secret          = "b"\n  deletion_policy = "ABANDON"\n}\n'
     )
-    repo = _repo(tmp_path, **{"infra/app/secrets.tf": deleting + kept})
+    # A disabled version cannot be mounted either, so DISABLE strands the revision too.
+    disabled = (
+        'resource "google_secret_manager_secret_version" "url" {\n'
+        '  secret          = "c"\n  deletion_policy = "DISABLE"\n}\n'
+    )
+    repo = _repo(tmp_path, **{"infra/app/secrets.tf": deleting + kept + disabled})
 
     assert _roots().problems(repo) == [
-        "infra/app/secrets.tf: google_secret_manager_secret_version.config would be "
-        'destroyed on replacement; set deletion_policy = "ABANDON"'
+        f"infra/app/secrets.tf: google_secret_manager_secret_version.{name} strands a "
+        'revision mounting it when replaced; set deletion_policy = "ABANDON"'
+        for name in ("config", "url")
     ]
 
 

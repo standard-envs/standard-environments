@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import importlib.util
 import io
 import json
@@ -43,8 +44,9 @@ def _service(actions: list[str]) -> dict[str, Any]:
 
 
 def _version(name: str, secret: str, actions: list[str]) -> dict[str, Any]:
-    """A secret version's change, its secret named by full path as the plan does."""
-    values = {"secret": PROJECT + secret}
+    """A secret version's change, its secret named by full path as the plan does,
+    and abandoned rather than destroyed as `main.tf` declares it."""
+    values = {"secret": PROJECT + secret, "deletion_policy": "ABANDON"}
     return {
         "address": f"google_secret_manager_secret_version.{name}",
         "type": "google_secret_manager_secret_version",
@@ -108,6 +110,7 @@ def test_a_plan_that_changes_nothing_applies_nothing(
     [
         _version("openrouter_api_key", "ge-litellm-poc-openrouter-api-key", ["create"]),
         _version("database_url", "ge-litellm-poc-database-url", ["delete", "create"]),
+        _version("database_url", "ge-litellm-poc-database-url", ["update"]),
         _other("google_sql_database_instance.litellm", ["update"]),
         _other("google_storage_bucket.call_records", ["delete"]),
         _service(["delete", "create"]),
@@ -122,6 +125,43 @@ def test_any_other_change_is_refused_with_the_runbook(
     assert (code, out) == (1, "")
     assert change["address"] in err
     assert "okf/runbooks/platform-gateway-cloud-run.md" in err
+
+
+def test_abandoning_a_mounted_version_is_applied(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A new `deletion_policy` on a mounted version only rewrites the state, so Deploy
+    applies it; any other in-place change to that version still goes by hand."""
+    abandon = _version("config", "ge-litellm-poc-config", ["update"])
+    secret = abandon["change"]["before"]
+    abandon["change"]["before"] = {**secret, "deletion_policy": "DELETE"}
+    abandon["change"]["after"] = {**secret, "deletion_policy": "ABANDON"}
+    disabled = copy.deepcopy(abandon)
+    disabled["change"]["after"]["enabled"] = False
+    unchanged = copy.deepcopy(abandon)
+    unchanged["change"]["after"]["deletion_policy"] = "DELETE"
+    rest = [c for c in STALE_CALLBACK if c["address"] != abandon["address"]]
+
+    assert _run(rest + [abandon], capsys)[:2] == (0, "apply=true")
+    for refused in (disabled, unchanged):
+        code, _, err = _run(rest + [refused], capsys)
+        assert code == 1 and abandon["address"] in err
+
+
+def test_a_replace_while_the_state_still_destroys_is_refused(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Terraform destroys a replaced version with the policy in its state, so a replace
+    of a version still on DELETE (the 2026-11-30 apply) goes by hand."""
+    plan = copy.deepcopy(STALE_CALLBACK)
+    plan[1]["change"]["before"] = {
+        **plan[1]["change"]["before"],
+        "deletion_policy": "DELETE",
+    }
+
+    code, _, err = _run(plan, capsys)
+
+    assert code == 1 and plan[1]["address"] in err
 
 
 def test_a_plan_without_the_service_is_refused(

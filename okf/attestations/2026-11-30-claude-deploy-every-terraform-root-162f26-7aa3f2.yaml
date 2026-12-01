@@ -69,3 +69,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because gcp-control-plane.md changed one sentence (review the plan before merging, as Deploy applies on merge); searched this note for apply and control-plane and found no passage on who applies the root. Did not reread the note."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/deploy-every-terraform-root"
+  at: "2026-12-01T00:14:29.541332Z"
+  kind: reread
+  status: pass
+  method: "Read the two paragraphs after the config-edit paragraph (ABANDON, and the gateway job and its guard) against infra/litellm/gcp/main.tf's ten secret versions, scripts/gateway_plan_guard.py (_state_only, _kept) and its tests, and a read-only plan diff of infra/litellm/gcp with and without the edit. Did not reread the rest of the note."
+  details: "Secret versions are ABANDON; the guard admits a deletion_policy-only update of a mounted version and a replace only when state holds ABANDON; DISABLE is refused like DELETE."

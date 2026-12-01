@@ -1,5 +1,5 @@
-"""Admit a gateway plan Deploy may apply: new versions of the secrets the gateway
-service mounts as files, and any in-place update of that service's revision."""
+"""Admit a gateway plan Deploy may apply: new or state-only changes to the secret
+versions the gateway mounts, and any in-place update of the service's revision."""
 
 from __future__ import annotations
 
@@ -11,8 +11,12 @@ from typing import Any
 SECRET_VERSION = "google_secret_manager_secret_version"
 #: Terraform replaces a version whose data changed; a new file is a create.
 VERSION_ACTIONS = (["create"], ["delete", "create"], ["create", "delete"])
+#: The policy a replaced version must hold in state, so a replace never destroys it.
+KEPT = "ABANDON"
 #: What a plan shows for a resource it leaves alone or a data source it reads.
 UNCHANGED = (["no-op"], ["read"])
+#: Fields only Terraform's state holds: changing one calls no API.
+STATE_ONLY = frozenset({"deletion_policy"})
 
 
 def mounted_secrets(service: dict[str, Any]) -> set[str]:
@@ -30,6 +34,27 @@ def _secret_id(change: dict[str, Any]) -> str:
     """The short secret id a version belongs to, from `projects/<p>/secrets/<id>`."""
     values = change["change"]["after"] or change["change"]["before"] or {}
     return str(values.get("secret", "")).rsplit("/secrets/", 1)[-1]
+
+
+def _state_only(change: dict[str, Any]) -> bool:
+    """Whether an in-place update changes nothing but fields Terraform keeps in its
+    own state, so applying it rewrites the state and leaves the resource alone."""
+    before = change["change"].get("before") or {}
+    after = change["change"].get("after") or {}
+    if any((change["change"].get("after_unknown") or {}).values()):
+        return False
+    fields = (before.keys() | after.keys()) - STATE_ONLY
+    if any(before.get(field) != after.get(field) for field in fields):
+        return False
+    return any(before.get(field) != after.get(field) for field in STATE_ONLY)
+
+
+def _kept(change: dict[str, Any]) -> bool:
+    """Whether a replace leaves the old version alone: Terraform destroys with the
+    policy in state, so a version still on DELETE would strand its revision."""
+    if "delete" not in change["change"]["actions"]:
+        return True
+    return (change["change"]["before"] or {}).get("deletion_policy") == KEPT
 
 
 def judge(plan: dict[str, Any], service: str) -> tuple[bool, list[str]]:
@@ -54,8 +79,11 @@ def judge(plan: dict[str, Any], service: str) -> tuple[bool, list[str]]:
             continue
         if (
             change["type"] == SECRET_VERSION
-            and actions in VERSION_ACTIONS
             and _secret_id(change) in mounted
+            and (
+                (actions in VERSION_ACTIONS and _kept(change))
+                or (actions == ["update"] and _state_only(change))
+            )
         ):
             continue
         refused.append(f"{change['address']} ({'/'.join(actions)})")
