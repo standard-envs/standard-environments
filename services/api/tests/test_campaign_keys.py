@@ -545,16 +545,19 @@ async def _sources(isolated_engine) -> tuple[UUID, UUID, list[Task], Task]:
     return dataset_id, benchmark_id, members, hidden
 
 
-@pytest.mark.parametrize(
-    "table",
-    [table for kind, table, _id, _columns in stored.SOURCES if kind == stored.SOURCE],
-)
-async def test_a_campaign_started_while_its_source_closes_holds_no_key(
-    isolated_engine, table: str
-) -> None:
-    """A write that closes a campaign's rule before the campaign is stored, committed
-    after its start, takes the key the start stored: its commit finds the campaign."""
-    dataset_id, benchmark_id, members, hidden = await _sources(isolated_engine)
+#: Every table whose write can close a campaign's rule from outside the campaign row.
+CLOSERS = [
+    table for kind, table, _id, _columns in stored.SOURCES if kind == stored.SOURCE
+]
+#: The one of them whose rows a start holds, so a start waits for a write to it.
+HELD = "tasks"
+
+
+def _closing(
+    table: str, dataset_id: UUID, benchmark_id: UUID, members: list[Task], hidden: Task
+) -> tuple[type, object, dict[str, object], dict[str, UUID]]:
+    """The write to *table* that closes a campaign's rule, as a row, a filter and its
+    values, with the source a campaign that reads it is started on."""
     first = sa.and_(
         CanonicalDatasetTask.dataset_id == dataset_id,
         CanonicalDatasetTask.ordinal == 0,
@@ -577,45 +580,62 @@ async def test_a_campaign_started_while_its_source_closes_holds_no_key(
         if table == "custom_benchmarks"
         else {"dataset_id": dataset_id}
     )
+    return row, where, values, source
+
+
+@pytest.mark.parametrize("table", CLOSERS)
+async def test_a_campaign_started_while_its_source_closes_holds_no_key(
+    isolated_engine, table: str
+) -> None:
+    """A write that closes a campaign's rule before the campaign is stored leaves it no
+    key: its commit finds the campaign and takes the key, or the start waits for it."""
+    row, where, values, source = _closing(table, *await _sources(isolated_engine))
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    opened, pending = None, None
     async with factory() as closing, factory() as starting, factory() as observer:
         try:
             await _set(closing, row, where, **values)
             campaign_id = await asyncio.wait_for(
                 _campaign(starting, "filling", **source), 5
             )
-            await asyncio.wait_for(starting.commit(), 5)
-            opened = await _keys(observer, campaign_id)
-            await observer.rollback()
+            pid = await starting.scalar(sa.text("SELECT pg_backend_pid()"))
+            pending = asyncio.create_task(starting.commit())
+            if table == HELD:
+                await _wait_locked(observer, pid, pending)
+            else:
+                await asyncio.wait_for(pending, 5)
+                opened = await _keys(observer, campaign_id)
+                await observer.rollback()
             await asyncio.wait_for(closing.commit(), 5)
+            await asyncio.wait_for(pending, 5)
 
             keys = await _keys(observer, campaign_id)
         finally:
-            await _finish(None, closing, starting)
+            await _finish(pending, closing, starting)
 
-    # The start read its source as it was committed, so its key is the one to take.
-    assert opened == {SIGNED_IN}
+    # A start that did not wait read its source as it was committed and took a key.
+    assert opened == (None if table == HELD else {SIGNED_IN})
     assert keys == set()
 
 
+@pytest.mark.parametrize("table", CLOSERS)
 async def test_a_start_commits_after_a_closing_writer_that_settled_and_stores_no_key(
-    isolated_engine,
+    isolated_engine, table: str
 ) -> None:
-    """A start on a dataset whose member a settled writer hid commits only after that
-    writer, so it reads the member hidden and stores no key."""
-    dataset_id, _benchmark_id, members, _hidden = await _sources(isolated_engine)
+    """A start on a source that a settled writer closed commits only after that writer,
+    so it reads the source closed and stores no key."""
+    row, where, values, source = _closing(table, *await _sources(isolated_engine))
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     pending = None
     async with factory() as closing, factory() as starting, factory() as observer:
         try:
-            own = Task.task_id == members[0].task_id
-            await _set(closing, Task, own, visibility=PRIVATE)
-            # The hide has found no campaign and holds the dataset, as in its commit.
+            await _set(closing, row, where, **values)
+            # The write has found no campaign and holds its source, as in its commit.
             await closing.execute(
                 sa.text("SET CONSTRAINTS campaign_keys_settle IMMEDIATE")
             )
             campaign_id = await asyncio.wait_for(
-                _campaign(starting, "filling", dataset_id=dataset_id), 5
+                _campaign(starting, "filling", **source), 5
             )
             pid = await starting.scalar(sa.text("SELECT pg_backend_pid()"))
             pending = asyncio.create_task(starting.commit())
@@ -626,6 +646,53 @@ async def test_a_start_commits_after_a_closing_writer_that_settled_and_stores_no
             keys = await _keys(observer, campaign_id)
         finally:
             await _finish(pending, closing, starting)
+
+    assert keys == set()
+
+
+async def test_a_start_waits_for_a_hide_that_settled_before_its_member_was_linked(
+    isolated_engine,
+) -> None:
+    """A start on a dataset that linked a member after that member's hide settled
+    commits only after the hide, so it reads the member hidden and stores no key."""
+    _dataset_id, _benchmark_id, members, _hidden = await _sources(isolated_engine)
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    member, pending = members[0], None
+    async with (
+        factory() as hiding,
+        factory() as publishing,
+        factory() as starting,
+        factory() as observer,
+    ):
+        try:
+            own = Task.task_id == member.task_id
+            await _set(hiding, Task, own, visibility=PRIVATE)
+            # The hide has resolved the member's datasets, as inside its commit.
+            await hiding.execute(
+                sa.text("SET CONSTRAINTS campaign_keys_settle IMMEDIATE")
+            )
+            later, _tasks = await _dataset(publishing, "later", CURATED)
+            await _set(
+                publishing,
+                CanonicalDatasetTask,
+                CanonicalDatasetTask.dataset_id == later,
+                task_id=member.task_id,
+                task_digest=member.digest,
+                app_identities=[],
+            )
+            await asyncio.wait_for(publishing.commit(), 5)
+            campaign_id = await asyncio.wait_for(
+                _campaign(starting, "filling", dataset_id=later), 5
+            )
+            pid = await starting.scalar(sa.text("SELECT pg_backend_pid()"))
+            pending = asyncio.create_task(starting.commit())
+            await _wait_locked(observer, pid, pending)
+            await hiding.commit()
+            await asyncio.wait_for(pending, 5)
+
+            keys = await _keys(observer, campaign_id)
+        finally:
+            await _finish(pending, hiding, publishing, starting)
 
     assert keys == set()
 

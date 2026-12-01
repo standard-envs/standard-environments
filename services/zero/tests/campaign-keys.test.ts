@@ -6,7 +6,11 @@ import {queries} from '../src/queries.ts';
 import {schema} from '../src/schema.ts';
 
 /** A log context that drops SQLite query logs. */
-const silent: any = new Proxy(function () {}, {get: (_target, name) => (name === 'withContext' ? () => silent : () => undefined), apply: () => undefined});
+const silent: any = new Proxy(/** The callable the proxy stands in for. */ function () {}, {
+  get: /** `withContext` gives this context again; every other log method drops its line. */ (_target, name) =>
+    (name === 'withContext' ? /** This same context. */ () => silent : /** Drop the line. */ () => undefined),
+  apply: /** A direct call logs nothing. */ () => undefined,
+});
 /** A campaign the rule serves, one it does not (no key row), and one whose key no account holds. */
 const OPEN = 'abcdef00-0000-4000-8000-000000000021';
 const CLOSED = 'abcdef00-0000-4000-8000-000000000022';

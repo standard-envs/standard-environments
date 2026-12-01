@@ -82,6 +82,11 @@ BEGIN
         DELETE FROM campaign_key_pending WHERE txid = NEW.txid RETURNING id, source)
     SELECT array_agg(id) FILTER (WHERE NOT source), array_agg(id) FILTER (WHERE source)
         INTO named, moved FROM taken;
+    PERFORM 1 FROM tasks t WHERE t.task_id IN (
+            SELECT m.task_id FROM campaigns c
+                JOIN canonical_dataset_tasks m ON m.dataset_id = c.dataset_id
+                WHERE c.campaign_id = ANY(named))
+        ORDER BY t.task_id FOR SHARE;
     SELECT array_agg(reached.id) INTO moved FROM (
         SELECT p.dataset_id AS id FROM canonical_dataset_publications p
             WHERE p.dataset_id = ANY(moved)

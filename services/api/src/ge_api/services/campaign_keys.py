@@ -78,8 +78,8 @@ LANGUAGE sql AS $$
 $$"""
 
 
-#: At commit: locks the datasets and benchmarks the queued ids reach, so a campaign
-#: stored since is committed or waits here, then finds, locks and rewrites each one.
+#: At commit: holds a queued campaign's member tasks against their writers, locks the
+#: datasets and benchmarks the queued ids reach, then finds and rewrites each campaign.
 _SETTLE = """CREATE FUNCTION settle_campaign_keys() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -95,6 +95,11 @@ BEGIN
         DELETE FROM campaign_key_pending WHERE txid = NEW.txid RETURNING id, source)
     SELECT array_agg(id) FILTER (WHERE NOT source), array_agg(id) FILTER (WHERE source)
         INTO named, moved FROM taken;
+    PERFORM 1 FROM tasks t WHERE t.task_id IN (
+            SELECT m.task_id FROM campaigns c
+                JOIN canonical_dataset_tasks m ON m.dataset_id = c.dataset_id
+                WHERE c.campaign_id = ANY(named))
+        ORDER BY t.task_id FOR SHARE;
     SELECT array_agg(reached.id) INTO moved FROM (
         SELECT p.dataset_id AS id FROM canonical_dataset_publications p
             WHERE p.dataset_id = ANY(moved)
