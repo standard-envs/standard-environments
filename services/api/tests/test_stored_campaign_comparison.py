@@ -6,12 +6,13 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 from uuid import UUID
 
 import pytest
+import sqlalchemy as sa
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from sqlalchemy.dialects import postgresql
 
 from ge_api.db.base import uuid_array
-from ge_api.db.tables import JobSubmission
+from ge_api.db.tables import Campaign, JobSubmission
 from ge_api.routers.campaigns import read_campaign_comparison_route
 from ge_api.schemas import CampaignComparisonRead
 from ge_api.services import (
@@ -31,6 +32,7 @@ from ge_api.services.campaign_comparison import (
     seed_campaign_comparisons,
 )
 from ge_api.services.effective_effort import record_observed_efforts
+from ge_api.services.visibility import campaign_readable
 from ge_core.ports.identity import Principal, Role
 
 CAMPAIGN_ID = UUID(int=1)
@@ -63,7 +65,15 @@ async def test_comparison_answers_from_the_stored_row_only(stored, expected_stat
             assert reply.model_dump() == {"rows": [], "outside_trials": 7}
 
     session.execute.assert_awaited_once()
-    assert "campaign_comparisons" in str(session.execute.await_args.args[0])
+    dialect = postgresql.dialect()
+    query = session.execute.await_args.args[0].compile(dialect=dialect)
+    readable_campaign = sa.select(Campaign.campaign_id).where(
+        Campaign.campaign_id == CAMPAIGN_ID, campaign_readable()
+    )
+    expected = readable_campaign.compile(dialect=dialect)
+    assert "campaign_comparisons" in str(query)
+    assert str(query).split("\nWHERE ", 1)[1] == str(expected).split("\nWHERE ", 1)[1]
+    assert query.params == expected.params
 
 
 async def test_campaign_inputs_coalesce_and_withdraw_in_the_marking_commit():
