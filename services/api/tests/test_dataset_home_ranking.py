@@ -19,6 +19,7 @@ from ge_api.db.tables import (
     RunListKey,
     RunListRow,
     RunListState,
+    User,
 )
 from ge_api.services import dataset_reads, run_visibility
 from ge_api.services.run_list_rows import SHAPE
@@ -105,6 +106,20 @@ def _contains(statement: object, expression: object) -> bool:
         getattr(node, "compare", lambda other: False)(expression)
         for node in _walk(statement)
     )
+
+
+def _viewer_rank_key_array() -> ColumnElement[list[str]]:
+    """Build the expected stored-preference lookup with its typed fallback."""
+    viewer_id = sa.bindparam(
+        "catalog_rank_viewer_id", type_=User.user_id.type, required=True
+    )
+    fallback = sa.bindparam(
+        "catalog_rank_fallback_keys", type_=sa.ARRAY(sa.Text), required=True
+    )
+    stored = (
+        sa.select(User.permissions).where(User.user_id == viewer_id).scalar_subquery()
+    )
+    return sa.func.coalesce(stored, fallback)
 
 
 class _Session:
@@ -653,6 +668,7 @@ async def test_home_and_run_list_share_fallback_keys(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Both callers derive keys from the same defaults when the account is absent."""
+    dataset_reads._unfiltered_publication_rank.cache_clear()
     principal = Principal(user_id="missing-reader", role=Role.CONTRIBUTOR)
     defaults = [
         "audience:public",
@@ -675,20 +691,29 @@ async def test_home_and_run_list_share_fallback_keys(
     read_session = Mock()
     read_session.execute = AsyncMock(return_value=_Rows([]))
     await dataset_reads.list_publications(read_session, principal, limit=1, offset=0)
+    statement = read_session.execute.await_args.args[0]
     params = read_session.execute.await_args.args[1]
+    assert _contains(
+        statement,
+        RunListKey.key == sa.any_(_viewer_rank_key_array()),
+    )
     assert params["catalog_rank_viewer_id"] == principal.user_id
     assert params["catalog_rank_fallback_keys"] == defaults
 
 
 @pytest.mark.asyncio
-async def test_unfiltered_home_ranking_reuses_only_a_parameterized_select() -> None:
-    """Reuse the ranking graph while binding each viewer and reading fresh rows."""
-    principals = (
-        Principal(user_id="rank-viewer-alpha", role=Role.CONTRIBUTOR),
-        Principal(user_id="rank-viewer-bravo", role=Role.CONTRIBUTOR),
-    )
-    dataset_ids = (uuid4(), uuid4(), uuid4())
-    counts = (3, 11, 5)
+async def test_unfiltered_home_ranking_reuses_one_select_per_audience(
+    request: pytest.FixtureRequest,
+) -> None:
+    """Reuse each access shape across interleaved publication listings."""
+    dataset_reads._unfiltered_publication_rank.cache_clear()
+    request.addfinalizer(dataset_reads._unfiltered_publication_rank.cache_clear)
+    reader = Principal(user_id="rank-viewer-alpha", role=Role.CONTRIBUTOR)
+    other_reader = Principal(user_id="rank-viewer-bravo", role=Role.CONTRIBUTOR)
+    operator = Principal(user_id="rank-operator", role=Role.ADMIN)
+    audiences = (None, reader, operator, other_reader, reader, None, operator)
+    dataset_ids = tuple(uuid4() for _ in audiences)
+    counts = (3, 11, 5, 7, 2, 13, 17)
     result_rows: list[_Rows] = []
     for dataset_id, count in zip(dataset_ids, counts, strict=True):
         result_rows.extend(
@@ -697,8 +722,8 @@ async def test_unfiltered_home_ranking_reuses_only_a_parameterized_select() -> N
                 _Rows(
                     [
                         (
-                            Mock(dataset_id=dataset_id),
-                            Mock(dataset_id=dataset_id),
+                            _Publication(dataset_id, f"publication-{dataset_id}"),
+                            _Dataset(),
                         )
                     ]
                 ),
@@ -709,35 +734,66 @@ async def test_unfiltered_home_ranking_reuses_only_a_parameterized_select() -> N
 
     listings = [
         await dataset_reads.list_publications(session, principal, limit=1, offset=0)
-        for principal in (principals[0], principals[1], principals[0])
+        for principal in audiences
     ]
     calls = session.execute.await_args_list
     ranking_calls = calls[::2]
     statements = [call.args[0] for call in ranking_calls]
 
     assert isinstance(statements[0], sa.sql.Select)
-    assert statements[0] is statements[1] is statements[2]
+    assert statements[0] is statements[5]
+    assert statements[1] is statements[3] is statements[4]
+    assert statements[2] is statements[6]
+    assert len({id(statement) for statement in statements}) == 3
+
+    public_fresh = _named(statements[0], CTE, "catalog_ranked_jobs").element.selects[0]
+    signed_in_fresh = _named(statements[1], CTE, "catalog_ranked_jobs").element.selects[
+        0
+    ]
+    evidence_fresh = _named(statements[2], CTE, "catalog_ranked_jobs").element.selects[
+        0
+    ]
+    public_fallback = sa.bindparam(
+        "catalog_rank_fallback_keys", type_=sa.ARRAY(sa.Text), required=True
+    )
+    assert _contains(
+        public_fresh.whereclause,
+        RunListKey.key == sa.any_(public_fallback),
+    )
+    assert not _contains(public_fresh.whereclause, User.permissions)
+    assert _contains(
+        signed_in_fresh.whereclause,
+        RunListKey.key == sa.any_(_viewer_rank_key_array()),
+    )
+    assert _contains(
+        evidence_fresh.whereclause,
+        JobSubmission.submitted_by
+        == sa.bindparam(
+            "catalog_rank_viewer_id", type_=User.user_id.type, required=True
+        ),
+    )
+    assert not _contains(evidence_fresh.whereclause, RunListKey.key)
 
     assert [listing.rows[0].publication.dataset_id for listing in listings] == list(
         dataset_ids
     )
     assert [listing.rows[0].scored_run_count for listing in listings] == list(counts)
 
-    expected_params = [
-        {
-            "catalog_rank_viewer_id": principal.user_id,
-            "catalog_rank_fallback_keys": run_visibility.fallback_run_keys(principal),
+    expected_params = []
+    for principal in audiences:
+        params = {
+            "catalog_rank_fallback_keys": run_visibility.fallback_run_keys(principal)
         }
-        for principal in (principals[0], principals[1], principals[0])
-    ]
+        if principal is not None:
+            params["catalog_rank_viewer_id"] = principal.user_id
+        expected_params.append(params)
     actual_params = [call.args[1] for call in ranking_calls]
     assert actual_params == expected_params
-    assert actual_params[0] is not actual_params[1]
-    assert actual_params[0] is not actual_params[2]
+    assert len({id(params) for params in actual_params}) == len(audiences)
 
     binds = [
         node
-        for node in _walk(statements[0])
+        for node in _walk(statements[1])
         if isinstance(node, sa.sql.elements.BindParameter)
     ]
     bind_by_name = {bind.key: bind for bind in binds}
@@ -747,9 +803,9 @@ async def test_unfiltered_home_ranking_reuses_only_a_parameterized_select() -> N
         assert bind.value is None
         assert bind.callable is None
 
-    compiled_defaults = statements[0].compile().params
-    expression_data = repr((statements[0], compiled_defaults, [b.value for b in binds]))
-    for principal in principals:
+    compiled_defaults = statements[1].compile().params
+    expression_data = repr((statements[1], compiled_defaults, [b.value for b in binds]))
+    for principal in (reader, other_reader, operator):
         assert principal.user_id not in expression_data
         assert f"user:{principal.user_id}" not in expression_data
     for dataset_id in dataset_ids:
