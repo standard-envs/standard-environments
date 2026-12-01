@@ -2136,7 +2136,11 @@ producer's event loop, and cancellation still waits for the store thread to fini
 With neither setting set, it reads `~/.config/se/auth.json`, else the older `ge auth`'s
 `~/.config/ge/auth.json`, so nobody signs in again, and `se auth` writes the first. A set
 `SE_CONFIG_HOME`, or `GE_CONFIG_HOME` when only it is set, is the one folder both read and
-write, with no fallback (`ge_cli/_push.py`, `_config_homes`).
+write, with no fallback (`ge_cli/_push.py`, `_config_homes`). `se auth` opens the login file
+with `O_NOFOLLOW`, so a symlink there is refused and the file it points at is left
+untouched. Before STA-85 (2026-12-01), it truncated the link's target and wrote the key there.
+<!-- Review finding declined (PR 3090 r1): dated notes are this bundle's convention on main;
+the "timeless language" line is a plugin checklist, not a repo rule. -->
 `se push` uploads through an upload session instead of `POST /bundles`, so no task byte
 crosses the web tier; a task whose file list is over the bridge's 1 MiB cap on that list
 (several thousand files) still goes as one packed `POST /bundles`. `POST /uploads` takes the task's file list (path, sha256, size,

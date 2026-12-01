@@ -157,6 +157,49 @@ def test_auth_refused_key_is_not_saved(tmp_path, monkeypatch):
     assert not _push.config_path().exists()
 
 
+def test_auth_refuses_a_login_path_that_is_a_symlink(tmp_path, monkeypatch):
+    """A symlink at the login path is refused: the file it points at keeps its text
+    and mode, and the key never reaches it (STA-85)."""
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    target = tmp_path / "elsewhere.txt"
+    target.write_text("someone else's file\n")
+    target.chmod(0o644)
+    _push.config_path().parent.mkdir(parents=True)
+    _push.config_path().symlink_to(target)
+    mock_platform(
+        monkeypatch,
+        lambda request: httpx.Response(200, json={"user_id": "dev-contributor"}),
+        user=None,
+    )
+
+    result = runner.invoke(app, ["auth", "--url", URL, "--key-stdin"], input=KEY)
+
+    assert result.exit_code == 1
+    assert "symlink" in result.output and KEY not in result.output
+    assert target.read_text() == "someone else's file\n"
+    assert stat.S_IMODE(target.stat().st_mode) == 0o644
+    assert _push.config_path().is_symlink()
+
+
+def test_auth_reports_a_login_folder_it_cannot_write(tmp_path, monkeypatch):
+    """A config home that is a file ends `se auth` with an error line naming the
+    problem, not a traceback."""
+    home = tmp_path / "config"
+    home.write_text("")
+    monkeypatch.setenv("SE_CONFIG_HOME", str(home))
+    mock_platform(
+        monkeypatch,
+        lambda request: httpx.Response(200, json={"user_id": "dev-contributor"}),
+        user=None,
+    )
+
+    result = runner.invoke(app, ["auth", "--url", URL, "--key-stdin"], input=KEY)
+
+    assert result.exit_code == 1
+    assert "error:" in result.output and KEY not in result.output
+    assert not isinstance(result.exception, OSError)
+
+
 @pytest.fixture
 def home(tmp_path, monkeypatch) -> Path:
     """A home folder with neither config-home setting, as on a contributor's machine."""
