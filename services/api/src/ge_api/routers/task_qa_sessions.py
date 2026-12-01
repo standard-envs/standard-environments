@@ -52,6 +52,7 @@ from ge_api.services.task_qa import (
     create_session,
     existing_message,
     failed_turn_errors,
+    open_session,
     owned_session,
     session_for,
     session_switch,
@@ -495,6 +496,15 @@ async def send_message(
         discovery=discovery,
     )
     return _turn(await submit_message(db, principal, row, body, context=context))
+
+
+@router.post("/sessions/{session_id}/open")
+async def open_conversation(
+    session_id: UUID, principal: ChatUser, db: DbSession
+) -> dict[str, Any]:
+    """Queue a builder chat's runtime when its page opens, before a message."""
+    row = await session_for(db, principal, session_id, lock=True)
+    return _session(await open_session(db, principal, row))
 
 
 @router.post("/sessions/{session_id}/interrupt")

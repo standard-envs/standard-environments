@@ -42,11 +42,14 @@ function Harness({ objective }: { objective?: string }) {
 /** Render the conversation with its saved session and a single available task. */
 function mount(objective?: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
-    <QueryClientProvider client={client}>
-      <Harness objective={objective} />
-    </QueryClientProvider>,
-  );
+  return {
+    ...render(
+      <QueryClientProvider client={client}>
+        <Harness objective={objective} />
+      </QueryClientProvider>,
+    ),
+    client,
+  };
 }
 
 /** Capture only the observer attached to the conversation layout element. */
@@ -463,6 +466,101 @@ it("does not label a plugin conversation as Task QA", /** Distinguish plugin cha
   row = { ...row, plugin: "benchmark-builder", plugin_title: "Benchmark builder", evidence: false };
   const view = mount();
   await waitFor(/** Wait until the saved plugin identity is loaded. */ () => expect(view.container.querySelector("[data-task-qa-layout]")).not.toHaveAttribute("data-docs-target"));
+});
+
+/** Opening a builder chat asks once for its runtime; a later event does not ask again. */
+it("starts a builder chat once when it opens", async () => {
+  row = { ...row, plugin: "benchmark-builder", plugin_title: "Benchmark builder", evidence: false, status: "idle" };
+  let emit!: Parameters<typeof qa.qaStream>[2];
+  vi.mocked(qa.qaStream).mockImplementation((_id, _cursor, onEvent, onConnection) => {
+    emit = onEvent;
+    onConnection?.(true);
+    return vi.fn();
+  });
+  mount();
+  await screen.findByRole("textbox", { name: "Message Benchmark builder" });
+  const opens = () => vi.mocked(qa.qaRequest).mock.calls.filter(
+    ([path, method]) => path === "/sessions/session/open" && method === "POST",
+  );
+  const reads = () => vi.mocked(qa.qaRequest).mock.calls.filter(
+    ([path, method]) => path === "/sessions/session" && method === "GET",
+  ).length;
+  await waitFor(() => expect(opens()).toHaveLength(1));
+  const before = reads();
+  act(() => emit({ sequence: 4, turn_id: null, kind: "checkpoint", payload: {} }));
+  await waitFor(() => expect(reads()).toBeGreaterThan(before));
+  expect(opens()).toHaveLength(1);
+});
+
+/** A successful open replaces the saved failure; the page must not keep showing it. */
+it("drops a failed builder chat's warning after it starts", async () => {
+  row = {
+    ...row,
+    plugin: "benchmark-builder",
+    plugin_title: "Benchmark builder",
+    evidence: false,
+    status: "failed",
+    error: "launch failed",
+  };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body) => {
+    if (path === "/sessions/session/open" && method === "POST") {
+      return { ...row, status: "queued", error: null };
+    }
+    return previous(path, method, body);
+  });
+  mount();
+  await screen.findByRole("textbox", { name: "Message Benchmark builder" });
+  await waitFor(() => expect(screen.queryByText("launch failed")).not.toBeInTheDocument());
+});
+
+/** A late open response must not cover a failure read while it was in flight. */
+it("keeps a newer launch failure when the open response arrives late", async () => {
+  row = {
+    ...row,
+    plugin: "benchmark-builder",
+    plugin_title: "Benchmark builder",
+    evidence: false,
+    status: "failed",
+    error: "launch failed",
+  };
+  let finish!: (saved: typeof row) => void;
+  const pending = new Promise<typeof row>((resolve) => { finish = resolve; });
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body) => {
+    if (path === "/sessions/session/open" && method === "POST") return pending;
+    return previous(path, method, body);
+  });
+  const { client } = mount();
+  expect(await screen.findByRole("alert")).toHaveTextContent("launch failed");
+  client.setQueryData(["task-qa", "admin", "session"], (current: typeof row | undefined) =>
+    current ? { ...current, status: "failed", error: "setup refused" } : current);
+  finish({ ...row, status: "queued", error: null });
+  expect(await screen.findByRole("alert")).toHaveTextContent("setup refused");
+});
+
+/** A refused open is the reason the page shows, which the guide promises. */
+it("shows why a builder chat did not start", async () => {
+  row = { ...row, plugin: "benchmark-builder", plugin_title: "Benchmark builder", evidence: false, status: "idle" };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body) => {
+    if (path === "/sessions/session/open" && method === "POST") {
+      throw new Error("Benchmark builder is disabled or restricted to admins");
+    }
+    return previous(path, method, body);
+  });
+  mount();
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Benchmark builder is disabled or restricted to admins",
+  );
+});
+
+/** Task QA keeps its own rule: opening the chat starts nothing. */
+it("does not start a Task QA chat when it opens", async () => {
+  row = { ...row, plugin: "task-qa", plugin_title: "Task QA" };
+  mount();
+  await screen.findByRole("textbox", { name: "Message Task QA" });
+  expect(vi.mocked(qa.qaRequest).mock.calls.some(([path]) => String(path).endsWith("/open"))).toBe(false);
 });
 
 it("keeps Task QA context for the default saved plugin", /** Preserve the target when the API supplies the default plugin title. */ async () => {

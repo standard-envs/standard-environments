@@ -221,8 +221,20 @@ benchmark, and its forks take the next name (`-fork-2`), since the earlier forks
 user; `packages/plugins/benchmark-builder/se.toml` makes the set editable and runnable from the Prompts
 tab.
 
+## Starting
+
+Opening the chat queues the runtime when the conversation is idle or failed
+(`POST /task-qa/sessions/{id}/open`, one call when the conversation mounts). A queued,
+starting or running chat is left as it is, and the launch switch still refuses. The open
+writes no chat event; the page shows a refusal. The page does not ask again if the
+runtime later goes idle; the next message starts it. Creating the chat still queues it
+at create. Task QA does not use this open.
+
 ## Rules users see
 
+- Opening the chat starts the agent, so the first message does not wait for it to start.
+  A chat that is already running is left running. If it later goes idle while the page
+  stays open, the next message starts it again.
 - A chat message creates a private benchmark and its forks only after the user says in words that
   the list is what they want; any other reply gets a revised list. There is no confirm button.
 - Grep cannot find a task with no generated metadata, including a new version of a public task until

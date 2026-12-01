@@ -27,6 +27,7 @@ import { queryView, useMarkContent } from "@/lib/page-reads";
 import { promptWorkspaceKeys } from "@/data/prompt-workspaces-hooks";
 import { API_BASE_URL } from "@/lib/api-base";
 import { BenchmarkPicksCard } from "./benchmark-picks-card";
+import { BUILDER } from "./builder";
 import { EvidencePicker } from "./evidence-picker";
 import { ComparisonVerdicts } from "@/components/measured-verdicts";
 import { Refinement, refinementObjectiveError, type RefinementHandle } from "./refinement";
@@ -219,6 +220,23 @@ export function Conversation({
     ["queued", "running"].includes(turn.status),
   );
   const ready = Boolean(row);
+  const openedChat = useRef(false);
+  /** Queue a builder chat once on mount; this page does not ask again after a later idle. */
+  useEffect(() => {
+    if (openedChat.current || !row || row.plugin !== BUILDER.name) return;
+    openedChat.current = true;
+    const openedStatus = row.status;
+    const openedError = row.error;
+    void qaRequest<QaSession>(`/sessions/${sessionId}/open`, "POST").then((saved) => {
+      // A newer read wins. This response is the state from when the chat opened.
+      client.setQueryData<QaSession>(["task-qa", identity.userId, sessionId], (current) =>
+        !current || current.status !== openedStatus || current.error !== openedError
+          ? current
+          : { ...current, status: saved.status, error: saved.error });
+    }).catch((cause: unknown) => {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    });
+  }, [client, identity.userId, row, sessionId]);
 
   /** Record where revision *id*'s card renders, or forget it when its place unmounts. */
   const registerSlot = useCallback((id: string, element: HTMLElement | null) => {

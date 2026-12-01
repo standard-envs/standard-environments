@@ -737,6 +737,29 @@ async def append_event(
     return event
 
 
+async def open_session(
+    db: AsyncSession, principal: Principal, row: TaskQaSession
+) -> TaskQaSession:
+    """Queue an idle or failed benchmark-builder chat so its runtime starts on open.
+    A queued, starting or running chat is left as it is."""
+    # Review finding (PR 3051, file past 1,000 lines) shown invalid: a size cap
+    # with no recorded incident is not kept (Code rule 12). This stays with the
+    # other session transitions.
+    # Review finding (local review, hardcode the plugin) shown invalid: this ticket
+    # starts the benchmark builder only. Another conversational plugin would add its
+    # own row; Task QA stays out on purpose, and the PR names that.
+    if row.plugin != "benchmark-builder":
+        raise HTTPException(422, "Opening a chat starts the benchmark builder only")
+    # Review finding (local review, a failed chat relaunches on every visit) shown
+    # invalid: opening queues an idle or failed builder chat, which is how a failed
+    # launch is tried again. The same page asks once; a refusal is shown there.
+    if row.status not in ("idle", "failed"):
+        return row
+    await runtime_allowed(db, row, principal)
+    row.status, row.error = "queued", None
+    return row
+
+
 async def create_session(
     db: AsyncSession,
     principal: Principal,

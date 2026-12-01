@@ -366,6 +366,7 @@
     {"method":"GET","path":"/task-qa/sessions/{session_id}/export","tag":"task-qa","summary":"Export","kind":"page-read","files":["src/data/task-qa-client.ts"]},
     {"method":"POST","path":"/task-qa/sessions/{session_id}/interrupt","tag":"task-qa","summary":"Interrupt","kind":"write","files":["src/data/task-qa-client.ts"]},
     {"method":"POST","path":"/task-qa/sessions/{session_id}/messages","tag":"task-qa","summary":"Send Message","kind":"write","files":["src/data/task-qa-client.ts"]},
+    {"method":"POST","path":"/task-qa/sessions/{session_id}/open","tag":"task-qa","summary":"Open Conversation","kind":"write","files":["src/data/task-qa-client.ts"]},
     {"method":"GET","path":"/task-qa/sessions/{session_id}/prompts","tag":"task-qa","summary":"Prompts","kind":"page-read","files":["src/data/task-qa-client.ts"]},
     {"method":"POST","path":"/task-qa/sessions/{session_id}/proposals/{proposal_id}/approve","tag":"task-qa","summary":"Approve","kind":"write","files":["src/data/task-qa-client.ts"]},
     {"method":"POST","path":"/task-qa/sessions/{session_id}/proposals/{proposal_id}/experiment","tag":"task-qa","summary":"Experiment","kind":"write","files":["src/data/task-qa-client.ts"]},
