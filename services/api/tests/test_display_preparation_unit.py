@@ -475,3 +475,94 @@ async def test_save_trial_display_too_large_replaces_existing_ready_projection(
     assert root_rows[0].metadata_document is None
     assert root_rows[0].chunk_count == 0
     assert root_rows[0].total_bytes == 0
+
+
+async def test_save_trial_display_reads_agent_tree_when_refused_regrade_has_none(
+    monkeypatch, tmp_path
+):
+    """A grader that refused before copying the agent's files leaves no transcript in
+    its own tree; the saved transcript comes from the agent phase's tree instead."""
+    trial_id = uuid4()
+    job_id = uuid4()
+    grader_dir = tmp_path / "grader-trial"
+    grader_dir.mkdir()
+    agent_dir = tmp_path / "agent-trial"
+    (agent_dir / "agent").mkdir(parents=True)
+    (agent_dir / "agent" / "trajectory.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "ATIF-v1.7",
+                "agent": {"name": "codex"},
+                "steps": [{"step_id": 1, "source": "agent", "message": "final answer"}],
+            }
+        )
+    )
+    trees = {
+        None: ResolvedTrialArtifacts(
+            trial_id=trial_id,
+            trial_dir=grader_dir,
+            job_dir=tmp_path,
+            agent_name="codex",
+        ),
+        "agent": ResolvedTrialArtifacts(
+            trial_id=trial_id, trial_dir=agent_dir, job_dir=tmp_path, agent_name="codex"
+        ),
+    }
+    fake_trial = SimpleNamespace(
+        trial_id=trial_id,
+        job_id=job_id,
+        finished_at=datetime.now(UTC),
+        artifacts_digest=None,
+        harbor_payload=None,
+    )
+    fake_job = SimpleNamespace(
+        job_id=job_id, source_agent_job_id=None, submitted_by=RUNNER, output_dir=None
+    )
+
+    async def fake_locate(_session, _trial, *, phase=None, **_kwargs):
+        """The grader tree by default, the agent phase's tree when asked for it."""
+        return trees[phase]
+
+    monkeypatch.setattr(
+        trial_display, "finished_trial", AsyncMock(return_value=(fake_trial, fake_job))
+    )
+    monkeypatch.setattr(trial_display, "trial_is_finished", lambda *_args: True)
+    monkeypatch.setattr(
+        trial_display,
+        "build_run_scrubber_with_fingerprint",
+        AsyncMock(return_value=(Scrubber(), "fp")),
+    )
+    monkeypatch.setattr(trial_display, "locate_trial_artifacts", fake_locate)
+
+    inserted_chunks: list[dict] = []
+
+    async def fake_scalar(stmt):
+        """Return generation 1 for DisplayProjectionJob and 0 for stored_bytes."""
+        return 1 if "display_projection_jobs" in str(stmt) else 0
+
+    async def fake_execute(stmt, params=None):
+        """Capture inserted TrialDisplayChunk rows."""
+        if "INSERT INTO trial_display_chunks" in str(stmt) and params:
+            inserted_chunks.extend(params)
+
+    added: list[object] = []
+    session = SimpleNamespace(
+        get=AsyncMock(return_value=None),
+        scalar=AsyncMock(side_effect=fake_scalar),
+        scalars=AsyncMock(return_value=[]),
+        execute=AsyncMock(side_effect=fake_execute),
+        add=MagicMock(side_effect=added.append),
+        flush=AsyncMock(),
+        commit=AsyncMock(),
+        close=AsyncMock(),
+    )
+
+    await trial_display.save_trial_display(session, trial_id, object())
+    root = [
+        row
+        for row in added
+        if isinstance(row, TrialDisplayProjection)
+        and row.artifact_path == trial_display.DEFAULT_ARTIFACT
+    ]
+    assert [row.state for row in root] == ["ready"]
+    assert "final answer" in "".join(str(chunk["content"]) for chunk in inserted_chunks)

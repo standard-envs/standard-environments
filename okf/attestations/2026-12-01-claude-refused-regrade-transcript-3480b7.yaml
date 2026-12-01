@@ -1,0 +1,7 @@
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/refused-regrade-transcript"
+  at: "2026-12-01T18:42:14.213924Z"
+  kind: reread
+  status: pass
+  method: "Re-read the note against save_trial_display, _trajectory_paths and locate_trial_artifacts in trial_display.py and trial_artifacts.py; did not re-read the web display hooks."
+  details: "save_trial_display falls back to the agent-phase tree when the trial's own tree holds no agent trajectory."

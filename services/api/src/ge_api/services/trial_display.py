@@ -33,6 +33,7 @@ from ge_api.services.trace_metrics import (
 )
 from ge_api.services.transcript_projection import run_in_projection_slot
 from ge_api.services.trial_artifacts import (
+    AGENT_PHASE,
     ResolvedTrialArtifacts,
     locate_trial_artifacts,
     projection_eligible,
@@ -377,6 +378,17 @@ async def read_chunks(
     return response
 
 
+def _trajectory_paths(resolved: ResolvedTrialArtifacts) -> list[str]:
+    """The agent trajectory files *resolved*'s trial tree holds."""
+    from ge_api.services.trial_artifacts import list_artifacts
+
+    return [
+        item.name
+        for item in list_artifacts(resolved)
+        if item.kind == "agent-trajectory"
+    ]
+
+
 async def save_trial_display(
     session: AsyncSession,
     trial_id: UUID,
@@ -427,8 +439,6 @@ async def save_trial_display(
             return
         raise OSError("retained_artifacts_unavailable")
     try:
-        from ge_api.services.trial_artifacts import list_artifacts
-
         existing_paths = list(
             await session.scalars(
                 sa.select(TrialDisplayProjection.artifact_path).where(
@@ -439,13 +449,23 @@ async def save_trial_display(
         )
         # Release the connection before queuing for a slot, as each extraction does.
         await session.close()
-        paths = await run_in_projection_slot(
-            lambda: [
-                item.name
-                for item in list_artifacts(resolved)
-                if item.kind == "agent-trajectory"
-            ]
-        )
+        paths = await run_in_projection_slot(partial(_trajectory_paths, resolved))
+        if not paths:
+            # A grader that refused before copying the agent's files (a regrade of a
+            # record missing a collected artifact) keeps the transcript only there.
+            agent_tree = await locate_trial_artifacts(
+                session,
+                trial,
+                storage=storage,
+                lane_output_storage=lane_output_storage,
+                phase=AGENT_PHASE,
+            )
+            if agent_tree is not None:
+                await resolved.aclose()
+                resolved = agent_tree
+                paths = await run_in_projection_slot(
+                    partial(_trajectory_paths, resolved)
+                )
         paths = list(
             dict.fromkeys(
                 [

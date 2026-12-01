@@ -78,7 +78,10 @@ pending preparation work; non-purge source updates mark existing `ready` rows `p
 without deleting their metadata or chunks while enqueuing replacement preparation (so Zero
 and REST stay in sync), and `save_trial_display` preserves existing saved transcripts rather
 than overwriting them with `trajectory_absent_or_refused` (only explicit `display_limit`
-bounds publish `unavailable`).
+bounds publish `unavailable`). The saved transcript comes from the trial's own tree; when
+that tree holds no agent trajectory (a grader that refused a regrade before copying the
+agent's files, STA-170), `save_trial_display` reads the agent-phase tree instead
+(`locate_trial_artifacts(..., phase=AGENT_PHASE)`).
 
 The consumer subscribes to `queue:display-preparation` on the worker's existing
 `ge_live_changes` listener before its first queue read. Queue inserts, deletions and
