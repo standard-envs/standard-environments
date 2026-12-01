@@ -56,25 +56,27 @@ def _dropped(column: str) -> str:
     )
 
 
-#: Each split part holding a dropped key, without those rows: a part left with no rows
-#: is deleted and the rest re-digested by md5, as `20261028_analyze_board_parts` did.
+#: Split parts with a dropped key lose those rows unless a rebuild rewrote them since;
+#: an emptied one is deleted, the rest md5-digested (`20261028_analyze_board_parts`).
 SPLIT_ROWS = f"""
 WITH rows AS (
-  SELECT p.board_id, p.part, r.value, r.ordinality,
+  SELECT p.board_id, p.part, p.digest, r.value, r.ordinality,
          {_dropped("r.value->>'key'")} AS dropped
     FROM analyze_board_parts p, jsonb_array_elements(p.value) WITH ORDINALITY r
    WHERE (p.part::jsonb)->>0 IN ('cells', 'task_field')),
 kept AS (
-  SELECT board_id, part,
+  SELECT board_id, part, digest,
          coalesce(jsonb_agg(value ORDER BY ordinality)
                     FILTER (WHERE dropped IS NOT TRUE), '[]') AS value
-    FROM rows GROUP BY board_id, part HAVING bool_or(dropped)),
+    FROM rows GROUP BY board_id, part, digest HAVING bool_or(dropped)),
 emptied AS (
   DELETE FROM analyze_board_parts p USING kept k
-   WHERE p.board_id = k.board_id AND p.part = k.part AND k.value = '[]'::jsonb)
+   WHERE p.board_id = k.board_id AND p.part = k.part AND p.digest = k.digest
+     AND k.value = '[]'::jsonb)
 UPDATE analyze_board_parts p SET value = k.value, digest = md5(k.value::text)
   FROM kept k
- WHERE p.board_id = k.board_id AND p.part = k.part AND k.value <> '[]'::jsonb
+ WHERE p.board_id = k.board_id AND p.part = k.part AND p.digest = k.digest
+   AND k.value <> '[]'::jsonb
 """
 
 
