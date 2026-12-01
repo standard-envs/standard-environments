@@ -42,6 +42,9 @@ start_image() {
   # A failed pull stops the swap unless the image is here, as a restore's is in a registry outage.
   GE_ZERO_IMAGE="$1" compose pull || docker image inspect "$1" >/dev/null 2>&1 || return
   # Twice: on 2026-12-01 one exit, which Docker restarted, rolled back a good image.
+  # Review (PR 3123), shown invalid: Code rule 12 keeps that date here. A swap ending after Deploy's
+  # 600 s is no new state: one wait could already (10m start period), and every forward release
+  # runs the new Zero beside the old worker until the main VM moves.
   wait_healthy "$1" || wait_healthy "$1" || return
   printf 'GE_ZERO_IMAGE=%s\n' "$1" >"$config_dir/.env.new" && mv "$config_dir/.env.new" "$config_dir/.env"
 }
