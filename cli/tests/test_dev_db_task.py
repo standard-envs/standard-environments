@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import os
+import runpy
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 #: Stands in for `psql` and `uv`: logs the folder, the call and the migration URL it was
@@ -62,3 +66,33 @@ def test_dev_db_seeds_the_database_it_migrated_after_migrating_it(
     migrated = runs[0][-1]
     assert migrated.startswith("postgresql+asyncpg://ge:ge@localhost:5432/ge_test_dev_")
     assert done.stdout.strip().splitlines()[-1] == f"GE_API_DATABASE_URL={migrated}"
+
+
+@pytest.mark.parametrize(
+    ("configured", "dotenv", "expected"),
+    [
+        (None, "", "local"),
+        (None, "ge_environment_name=staging\n", None),
+        ("prod", "GE_ENVIRONMENT_NAME=staging\n", "prod"),
+        ("", "", ""),
+    ],
+)
+def test_dev_launch_only_supplies_local_when_the_label_is_unset(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    configured: str | None,
+    dotenv: str,
+    expected: str | None,
+) -> None:
+    """Keep explicit environment and dotenv values, including a refused empty value."""
+    monkeypatch.chdir(tmp_path)
+    environment = {} if configured is None else {"GE_ENVIRONMENT_NAME": configured}
+    monkeypatch.setattr(os, "environ", environment)
+    (tmp_path / ".env").write_text(dotenv)
+    monkeypatch.setattr(sys, "argv", ["dev_launch.py", "command", "argument"])
+
+    execvp = Mock()
+    monkeypatch.setattr(os, "execvp", execvp)
+    runpy.run_path(str(ROOT / "scripts/dev_launch.py"), run_name="__main__")
+    execvp.assert_called_once_with("command", ["command", "argument"])
+    assert environment.get("GE_ENVIRONMENT_NAME") == expected

@@ -51,6 +51,7 @@ def _selects_live_dotenv(markexpr: str) -> bool:
 
 
 def _configure_dotenv_isolation(config: pytest.Config) -> None:
+    """Isolate hermetic settings and opt test fixtures into development identity."""
     from ge_api.settings import ApiSettings
     from ge_core.config import Settings
     from ge_worker.settings import WorkerSettings
@@ -64,6 +65,8 @@ def _configure_dotenv_isolation(config: pytest.Config) -> None:
         return
     patch = pytest.MonkeyPatch()
     config.add_cleanup(patch.undo)
+    if "GE_ENVIRONMENT_NAME" not in os.environ:
+        patch.setenv("GE_ENVIRONMENT_NAME", "local")
     for settings in defaults:
         patch.setitem(settings.model_config, "env_file", None)
 

@@ -1014,11 +1014,15 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def dev_header_is_local_only(self) -> Settings:
-        if (
-            not self.is_local_environment
-            and self.identity.backend is IdentityBackend.DEV_HEADER
+        """Require a deliberate local opt-in for trusted development headers."""
+        if self.identity.backend is IdentityBackend.DEV_HEADER and (
+            "environment_name" not in self.model_fields_set
+            or not self.is_local_environment
         ):
-            raise ValueError("dev_header identity is local-only")
+            raise ValueError(
+                "dev_header identity is local-only and requires "
+                "explicit GE_ENVIRONMENT_NAME=local"
+            )
         return self
 
     @model_validator(mode="after")

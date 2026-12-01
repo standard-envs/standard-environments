@@ -71,7 +71,8 @@ credentials outside the temporary data directory. Keep the test's temporary
 
 ## Authentication mode
 
-The dev-header instructions below apply only to local development. With
+Dev-header authentication requires an explicit `GE_ENVIRONMENT_NAME=local`.
+Keep it in the copied `.env` block or supply it to direct launch commands. With
 `GE_IDENTITY__BACKEND=oidc`, `next.config.ts` embeds the auth mode at build time
 and browser clients use the authenticated `/api/ge` bridge. Rebuild after changing
 the mode; a browser dev-identity switch cannot select a WorkOS account. Follow the
@@ -221,7 +222,7 @@ On a database with no publication, `dev:zero` creates it through
 export GE_API_ZERO_SIGNING_SECRET="$(openssl rand -hex 32)"
 # the API, with the Isolated block in .env: Zero on
 mkdir -p logs
-GE_API_ZERO_ENABLED=true \
+GE_ENVIRONMENT_NAME=local GE_API_ZERO_ENABLED=true \
   GE_API_CORS_ORIGINS='["http://localhost:3090","http://127.0.0.1:3090"]' \
   nohup perl -MPOSIX -e 'fork and exit; setsid() > 0 or die "setsid: $!"; exec @ARGV' \
   uv run uvicorn ge_api.main:app --host 127.0.0.1 --port 8020 \

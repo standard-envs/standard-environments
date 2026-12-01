@@ -422,7 +422,8 @@ remove the named Compose setting.
 Use the [isolated development stack runbook](isolated-worktree-dev-stack.md)
 for environment, database, and port selection before starting services. The worker
 entrypoint reads settings from the environment, not `--concurrency` or
-`--log-level` command-line flags:
+`--log-level` command-line flags. With the dev-header backend, set
+`GE_ENVIRONMENT_NAME=local` in the checkout's `.env` or use `mise run worker`.
 
 ```bash
 uv run python -m ge_worker.main

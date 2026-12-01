@@ -60,11 +60,12 @@ def hermetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.fixture
 def local_settings(hermetic: Path) -> Settings:
-    return Settings(data_dir=hermetic)
+    """Exercise ordinary defaults after an explicit local opt-in."""
+    return Settings(data_dir=hermetic, environment_name="local")
 
 
 def test_defaults_are_fully_local(local_settings: Settings) -> None:
-    """A fresh checkout must run with no environment variables set."""
+    """An explicit local stack can use the ordinary local backends."""
     assert local_settings.is_local
     assert local_settings.storage.backend is StorageBackend.LOCAL
     assert local_settings.identity.backend is IdentityBackend.DEV_HEADER
@@ -76,6 +77,28 @@ def test_defaults_are_fully_local(local_settings: Settings) -> None:
 def test_nonlocal_environment_refuses_dev_header_identity(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="dev_header identity is local-only"):
         Settings(data_dir=tmp_path, environment_name="production")
+
+
+def test_unset_environment_refuses_dev_header_identity(hermetic: Path) -> None:
+    """The logging default cannot authorize development header authentication."""
+    with pytest.raises(ValueError, match="explicit GE_ENVIRONMENT_NAME=local"):
+        Settings(data_dir=hermetic, identity={"backend": "dev_header"})
+
+
+def test_explicit_local_environment_allows_dev_header_identity(
+    hermetic: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The opt-in works through the same environment source as real launches."""
+    monkeypatch.setenv("GE_ENVIRONMENT_NAME", "LOCAL")
+    settings = Settings(data_dir=hermetic, identity={"backend": "dev_header"})
+    assert settings.identity.backend is IdentityBackend.DEV_HEADER
+
+
+def test_oidc_does_not_require_the_dev_environment_opt_in(hermetic: Path) -> None:
+    """An OIDC stack can keep the default logging and deployment label."""
+    settings = Settings(data_dir=hermetic, identity={"backend": "oidc"})
+    assert settings.identity.backend is IdentityBackend.OIDC
+    assert settings.deployment == "local"
 
 
 def test_local_environment_can_use_remote_infrastructure(tmp_path: Path) -> None:

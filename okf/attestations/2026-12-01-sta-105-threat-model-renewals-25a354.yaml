@@ -1,0 +1,77 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-105"
+  at: "2026-12-01T07:05:43.885784Z"
+  kind: reread
+  status: pass
+  method: "Read the explicit Settings field gate, local launchers and bridge. For TM-02\u201308 read visibility, KMS envelopes, credential claim/revoke, role delivery, Batch evidence, source rendering and layer links. For TM-09\u201316 read endpoint pinning, route snapshots, Restless gating, evidence outcomes, purge audit, concurrency, log budgets and provider reconciliation. For TM-17\u201326 read the runner contract, dataset admission, conditional CAS writes, Batch firewall, Cloud SQL backups, alert policy, purge preview, review receipts, relay limits and judge-only regrade. Read review-runner container options for TM-37 and matched the deploy-only resolver to TM-30. Inspected source controls. Live settings, renewals and owner assignments remain pending."
+  details: "Revised the explicit-local identity guard and refreshed dates for source-reviewed mitigations."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "codex/sta-105"
+  at: "2026-12-01T07:05:45.775456Z"
+  kind: reread
+  status: pass
+  method: "Read the development launch paths against Settings, the local defaults in mise, .env.local.example and the existing WorkOS helper. Scope is the labels and authentication configuration documented in the edited passages."
+  details: "Documented the explicit local identity opt-in for developer launches."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-105"
+  at: "2026-12-01T07:05:45.775456Z"
+  kind: reread
+  status: pass
+  method: "Read the development launch paths against Settings, the local defaults in mise, .env.local.example and the existing WorkOS helper. Scope is the labels and authentication configuration documented in the edited passages."
+  details: "Documented the explicit local identity opt-in for developer launches."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-105"
+  at: "2026-12-01T07:05:45.775456Z"
+  kind: reread
+  status: pass
+  method: "Read the development launch paths against Settings, the local defaults in mise, .env.local.example and the existing WorkOS helper. Scope is the labels and authentication configuration documented in the edited passages."
+  details: "Documented the explicit local identity opt-in for developer launches."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-105"
+  at: "2026-12-01T07:05:48.418934Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the hosted VM, Pants, live-events, Harbor update, WorkOS setup and nightly dump notes for GE_ENVIRONMENT_NAME, dotenv, the changed mise tasks and pytest collection setup. Hosted scope remains OIDC and WorkOS provisioning already supplies explicit local. Other sections were outside this read."
+  details: "Checked helper and environment changes for references in dependent notes."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "codex/sta-105"
+  at: "2026-12-01T07:05:48.418934Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the hosted VM, Pants, live-events, Harbor update, WorkOS setup and nightly dump notes for GE_ENVIRONMENT_NAME, dotenv, the changed mise tasks and pytest collection setup. Hosted scope remains OIDC and WorkOS provisioning already supplies explicit local. Other sections were outside this read."
+  details: "Checked helper and environment changes for references in dependent notes."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-105"
+  at: "2026-12-01T07:05:48.418934Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the hosted VM, Pants, live-events, Harbor update, WorkOS setup and nightly dump notes for GE_ENVIRONMENT_NAME, dotenv, the changed mise tasks and pytest collection setup. Hosted scope remains OIDC and WorkOS provisioning already supplies explicit local. Other sections were outside this read."
+  details: "Checked helper and environment changes for references in dependent notes."
+- note: "okf/runbooks/harbor-update.md"
+  by: "codex/sta-105"
+  at: "2026-12-01T07:05:48.418934Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the hosted VM, Pants, live-events, Harbor update, WorkOS setup and nightly dump notes for GE_ENVIRONMENT_NAME, dotenv, the changed mise tasks and pytest collection setup. Hosted scope remains OIDC and WorkOS provisioning already supplies explicit local. Other sections were outside this read."
+  details: "Checked helper and environment changes for references in dependent notes."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/sta-105"
+  at: "2026-12-01T07:05:48.418934Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the hosted VM, Pants, live-events, Harbor update, WorkOS setup and nightly dump notes for GE_ENVIRONMENT_NAME, dotenv, the changed mise tasks and pytest collection setup. Hosted scope remains OIDC and WorkOS provisioning already supplies explicit local. Other sections were outside this read."
+  details: "Checked helper and environment changes for references in dependent notes."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "codex/sta-105"
+  at: "2026-12-01T07:05:48.418934Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the hosted VM, Pants, live-events, Harbor update, WorkOS setup and nightly dump notes for GE_ENVIRONMENT_NAME, dotenv, the changed mise tasks and pytest collection setup. Hosted scope remains OIDC and WorkOS provisioning already supplies explicit local. Other sections were outside this read."
+  details: "Checked helper and environment changes for references in dependent notes."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-105"
+  at: "2026-12-01T09:31:37.164331Z"
+  kind: reread
+  status: pass
+  method: "Read the newly merged TM-03 mitigation against credential_scrubber in job_logs.py, save_trial_display and the revoked-key transcript and log regressions. Preserved the separate principal-approved residual and did not reread unrelated rows."
+  details: "Resolve the main rebase by retaining STA-115 behavior and STA-105 engineering review date."

@@ -225,9 +225,10 @@ Each task logs to `logs/<service>-<date>.log` as well as the terminal.
 | `mise run litellm` | Local LiteLLM gateway on `:4000` |
 
 In the shared and isolated modes the API trusts an `X-Dev-User` header, so any caller who can reach it can
-act as any user, including the built-in `dev-admin`. Settings refuse that mode
-unless `GE_ENVIRONMENT_NAME` is `local` (the default), but nothing checks the bind
-address: keep the API on loopback, as `mise run dev` does. To run a second stack from a git worktree beside the main one, use the
+act as any user, including the built-in `dev-admin`. This mode requires an explicit
+`GE_ENVIRONMENT_NAME=local`. Keep that line in the block you copy to `.env`. The
+local mise launchers supply it when unset. Keep the API bound to loopback as
+`mise run dev` does. To run a second stack from a git worktree beside the main one, use the
 [isolated worktree runbook](okf/runbooks/isolated-worktree-dev-stack.md).
 
 ## Testing
