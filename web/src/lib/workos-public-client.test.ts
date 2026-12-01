@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 const cookieJar = vi.hoisted(() => new Map<string, string>());
-const requestHeaders = vi.hoisted(() => ({ current: new Headers() }));
+const requestHeaders = vi.hoisted(/** Hold the proxy's forwarded request headers. */ () => ({ current: new Headers() }));
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn() }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
@@ -22,7 +22,7 @@ vi.mock("next/headers", () => ({
     getAll: () => Array.from(cookieJar, ([name, value]) => ({ name, value })),
     delete: (name: string | { name: string }) => cookieJar.delete(typeof name === "string" ? name : name.name),
   }),
-  headers: async () => requestHeaders.current,
+  headers: /** Return the current proxy headers. */ async () => requestHeaders.current,
 }));
 
 afterEach(() => {
@@ -33,14 +33,14 @@ afterEach(() => {
   vi.resetModules();
 });
 
-it("refreshes an expiring live request through the pinned AuthKit proxy and route", async () => {
+it("refreshes an expiring live request through the pinned AuthKit proxy and route", /** Check the live bridge receives the refreshed token. */ async () => {
   const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const jwks = { keys: [{ ...publicKey.export({ format: "jwk" }), kid: "synthetic-key", alg: "RS256", use: "sig" }] };
-  const server = createServer((_request, response) => {
+  const server = createServer(/** Serve the synthetic signing key. */ (_request, response) => {
     response.setHeader("content-type", "application/json");
     response.end(JSON.stringify(jwks));
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>(/** Listen only on a free loopback port. */ (resolve) => server.listen(0, "127.0.0.1", resolve));
   try {
     vi.stubEnv("GE_IDENTITY__BACKEND", "oidc");
     vi.stubEnv("WORKOS_API_HOSTNAME", "127.0.0.1");
@@ -63,7 +63,7 @@ it("refreshes an expiring live request through the pinned AuthKit proxy and rout
     const newToken = token(now + 600);
     const user = { object: "user", id: "user_synthetic", email: "developer@example.test", email_verified: true,
       first_name: null, last_name: null, profile_picture_url: null, created_at: "2026-10-01T00:00:00Z", updated_at: "2026-10-01T00:00:00Z" };
-    const fetchMock = vi.fn<typeof fetch>(async (input) => String(input).includes("/live/stream")
+    const fetchMock = vi.fn<typeof fetch>(/** Return the synthetic token or stream. */ async (input) => String(input).includes("/live/stream")
       ? new Response("event: ready\ndata: []\n\n", { headers: { "content-type": "text/event-stream" } })
       : Response.json({ access_token: newToken, refresh_token: "synthetic-next-refresh", authentication_method: "OAuth", user }));
     vi.stubGlobal("fetch", fetchMock);
@@ -75,16 +75,16 @@ it("refreshes an expiring live request through the pinned AuthKit proxy and rout
     if (!proxied) throw new Error("AuthKit proxy returned no response");
     const session = proxied.headers.get("x-middleware-request-x-workos-session");
     expect(session).toBeTruthy();
-    expect(proxied.headers.getSetCookie().some((cookie) => cookie.startsWith("wos-session="))).toBe(true);
+    expect(proxied.headers.getSetCookie().some(/** Find the refreshed session cookie. */ (cookie) => cookie.startsWith("wos-session="))).toBe(true);
     requestHeaders.current = new Headers({ "x-workos-middleware": "true", "x-workos-session": session! });
     const { GET } = await import("@/app/api/ge/[...path]/route");
     const response = await GET(request, { params: Promise.resolve({ path: ["live", "stream"] }) });
     expect(response.status).toBe(200);
-    const upstream = fetchMock.mock.calls.find(([input]) => String(input).includes("/live/stream"));
+    const upstream = fetchMock.mock.calls.find(/** Find the forwarded live request. */ ([input]) => String(input).includes("/live/stream"));
     expect(new Headers(upstream?.[1]?.headers).get("authorization")).toBe(`Bearer ${newToken}`);
     await response.body?.cancel();
   } finally {
-    await new Promise((resolve) => server.close(resolve));
+    await new Promise(/** Wait for the loopback server to close. */ (resolve) => server.close(resolve));
   }
 });
 

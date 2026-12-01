@@ -66,19 +66,19 @@ describe("authenticated API bridge", () => {
     await disconnected;
   });
 
-  it("announces expiry once before the live credential is aborted", async () => {
+  it("announces expiry once before the live credential is aborted", /** Check the notice precedes the credential deadline. */ async () => {
     vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-05T12:00:00Z"));
     const expiry = Math.floor(Date.now() / 1000) + 60;
     let stream!: ReadableStreamDefaultController<Uint8Array>;
-    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
-      const body = new ReadableStream<Uint8Array>({ start(controller) { stream = controller; } });
-      init!.signal!.addEventListener("abort", () => stream.error(init!.signal!.reason), { once: true });
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(/** Supply an abortable live stream. */ async (_url, init) => {
+      const body = new ReadableStream<Uint8Array>({ /** Retain the stream controller. */ start(controller) { stream = controller; } });
+      init!.signal!.addEventListener("abort", /** Forward the credential deadline. */ () => stream.error(init!.signal!.reason), { once: true });
       return new Response(body, { headers: { "content-type": "text/event-stream" } });
     });
     const response = await forwardAuthenticatedRequest(new Request("https://ge.test/api/ge/live/stream"), ["live", "stream"], configuration, tokenExpiringAt(expiry), fetcher);
     const reader = response.body!.getReader();
     const received = vi.fn();
-    const frame = reader.read().then((result) => { received(); return result; });
+    const frame = reader.read().then(/** Record receipt before returning the frame. */ (result) => { received(); return result; });
     await vi.advanceTimersByTimeAsync(59_999);
     expect(received).toHaveBeenCalledOnce();
     expect(new TextDecoder().decode((await frame).value)).toContain("event: expiring\n");
@@ -116,11 +116,11 @@ describe("authenticated API bridge", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("places the expiry notice between SSE frames even when the upstream splits one", async () => {
+  it("places the expiry notice between SSE frames even when the upstream splits one", /** Check a notice cannot split an upstream frame. */ async () => {
     vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-05T12:00:00Z"));
     let stream!: ReadableStreamDefaultController<Uint8Array>;
-    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => new Response(new ReadableStream({
-      start(controller) { stream = controller; },
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(/** Supply a controllable live stream. */ async () => new Response(new ReadableStream({
+      /** Retain the stream controller. */ start(controller) { stream = controller; },
     }), { headers: { "content-type": "text/event-stream" } }));
     const response = await forwardAuthenticatedRequest(new Request("https://ge.test/api/ge/live/stream"), ["live", "stream"], configuration, tokenExpiringAt(Math.floor(Date.now() / 1000) + 60), fetcher);
     const reader = response.body!.getReader();
@@ -133,11 +133,11 @@ describe("authenticated API bridge", () => {
     await reader.cancel();
   });
 
-  it("keeps a frame arriving after an idle expiry notice intact", async () => {
+  it("keeps a frame arriving after an idle expiry notice intact", /** Check an idle notice precedes the next full frame. */ async () => {
     vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-05T12:00:00Z"));
     let stream!: ReadableStreamDefaultController<Uint8Array>;
-    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => new Response(new ReadableStream({
-      start(controller) { stream = controller; },
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(/** Supply a controllable live stream. */ async () => new Response(new ReadableStream({
+      /** Retain the stream controller. */ start(controller) { stream = controller; },
     }), { headers: { "content-type": "text/event-stream" } }));
     const response = await forwardAuthenticatedRequest(new Request("https://ge.test/api/ge/live/stream"), ["live", "stream"], configuration, tokenExpiringAt(Math.floor(Date.now() / 1000) + 60), fetcher);
     const reader = response.body!.getReader();
@@ -150,11 +150,11 @@ describe("authenticated API bridge", () => {
     await reader.cancel();
   });
 
-  it("delivers a frame split across four upstream chunks", async () => {
+  it("delivers a frame split across four upstream chunks", /** Check partial chunks are read until a frame is complete. */ async () => {
     vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-05T12:00:00Z"));
     let stream!: ReadableStreamDefaultController<Uint8Array>;
-    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => new Response(new ReadableStream({
-      start(controller) { stream = controller; },
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(/** Supply a controllable live stream. */ async () => new Response(new ReadableStream({
+      /** Retain the stream controller. */ start(controller) { stream = controller; },
     }), { headers: { "content-type": "text/event-stream" } }));
     const response = await forwardAuthenticatedRequest(new Request("https://ge.test/api/ge/live/stream"), ["live", "stream"], configuration, tokenExpiringAt(Math.floor(Date.now() / 1000) + 60), fetcher);
     const reader = response.body!.getReader();

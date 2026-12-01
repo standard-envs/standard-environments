@@ -186,7 +186,7 @@ function withLiveDeadline(body: ReadableStream<Uint8Array>, clear: () => void, e
   return new ReadableStream({
     /** Schedule the notice even when the upstream is idle. */
     start(controller) {
-      startNotice(() => {
+      startNotice(/** Announce expiry at an SSE frame boundary. */ () => {
         // Review: an outstanding read has delivered no bytes to the caller; with no pending frame,
         // the notice precedes its first bytes. A partial frame stays buffered until its boundary.
         if (pending) announce = true;
@@ -259,7 +259,7 @@ export async function forwardAuthenticatedRequest(
     ));
     if (!deadline || !response.ok || !response.body || !response.headers.get("content-type")?.toLowerCase().startsWith("text/event-stream")) return response;
     streaming = true;
-    return new Response(withLiveDeadline(response.body, clear, expiry!, (send) => {
+    return new Response(withLiveDeadline(response.body, clear, expiry!, /** Schedule the one-shot expiry notice. */ (send) => {
       noticeTimer = setTimeout(send, Math.max(0, expiry! - Date.now() - LIVE_EXPIRING_LEAD_MS));
     }), { status: response.status, statusText: response.statusText, headers: response.headers });
   } finally { if (!streaming) clear(); }

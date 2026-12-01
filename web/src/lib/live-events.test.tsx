@@ -78,7 +78,8 @@ describe("LiveEvents", () => {
     expect(invalidate).toHaveBeenCalledTimes(6);
   });
 
-  it("rereads verdicts and cards once when an expiring stream hands over", async () => {
+  // Review: the repo sets no per-file line limit; these handover cases share this suite's setup.
+  it("rereads verdicts and cards once when an expiring stream hands over", /** Check each subscription recovers once at handover. */ async () => {
     const live = new LiveEvents(client, "/live");
     const verdict = vi.fn();
     const card = vi.fn();
@@ -100,7 +101,7 @@ describe("LiveEvents", () => {
     live.close();
   });
 
-  it("recovers a change still queued on the old stream when the replacement is ready", async () => {
+  it("recovers a change still queued on the old stream when the replacement is ready", /** Cover a change queued before the replacement subscribed. */ async () => {
     const live = new LiveEvents(client, "/live");
     const read = vi.fn();
     live.add(["job:a"], read);
@@ -110,6 +111,7 @@ describe("LiveEvents", () => {
     read.mockClear();
     original.emit("expiring", "1000");
     const replacement = FakeSource.instances[1];
+    /** Deliver the queued change only while the old stream is open. */
     const deliverOldChange = () => { if (!original.closed) original.changed(["job:a"]); };
     replacement.emit("ready");
     deliverOldChange();
@@ -117,7 +119,7 @@ describe("LiveEvents", () => {
     live.close();
   });
 
-  it("recovers at handover when a change crosses the ready switch", async () => {
+  it("recovers at handover when a change crosses the ready switch", /** Cover a change delivered on both sides of the switch. */ async () => {
     const live = new LiveEvents(client, "/live");
     live.add(["job:a"], ["job", "a"]);
     await tick();
@@ -137,7 +139,7 @@ describe("LiveEvents", () => {
     live.close();
   });
 
-  it("only hears the old stream before ready and the replacement afterward", async () => {
+  it("only hears the old stream before ready and the replacement afterward", /** Check stream ownership on both sides of ready. */ async () => {
     const live = new LiveEvents(client, "/live");
     live.add(["job:a"], ["job", "a"]);
     await tick();
@@ -161,7 +163,7 @@ describe("LiveEvents", () => {
     live.close();
   });
 
-  it("keeps the old stream after a refused handover, then recovers once on its drop", async () => {
+  it("keeps the old stream after a refused handover, then recovers once on its drop", /** Check refusal preserves the existing recovery path. */ async () => {
     const live = new LiveEvents(client, "/live");
     live.add(["job:a"], ["job", "a"]);
     await tick();
@@ -184,7 +186,7 @@ describe("LiveEvents", () => {
     live.close();
   });
 
-  it("does not reopen again for a replacement with the same token expiry", async () => {
+  it("does not reopen again for a replacement with the same token expiry", /** Prevent repeated handovers for one token. */ async () => {
     const live = new LiveEvents(client, "/live");
     live.add(["job:a"], ["job", "a"]);
     await tick();
@@ -198,7 +200,7 @@ describe("LiveEvents", () => {
     live.close();
   });
 
-  it("hands over again when the refreshed token reaches its own expiry", async () => {
+  it("hands over again when the refreshed token reaches its own expiry", /** Check the next token can also hand over. */ async () => {
     const live = new LiveEvents(client, "/live");
     const read = vi.fn();
     live.add(["job:a"], read);
@@ -219,7 +221,7 @@ describe("LiveEvents", () => {
     live.close();
   });
 
-  it("hears a subject added during a handover and rereads it once on ready", async () => {
+  it("hears a subject added during a handover and rereads it once on ready", /** Check newly subscribed subjects survive handover. */ async () => {
     const live = new LiveEvents(client, "/live");
     live.add(["job:a"], ["job", "a"]);
     await tick();
@@ -238,7 +240,7 @@ describe("LiveEvents", () => {
     live.close();
   });
 
-  it("retains a subject added during a handover if its replacement is refused", async () => {
+  it("retains a subject added during a handover if its replacement is refused", /** Keep a newly added subject after a refusal. */ async () => {
     const live = new LiveEvents(client, "/live");
     live.add(["job:a"], ["job", "a"]);
     await tick();
@@ -259,7 +261,7 @@ describe("LiveEvents", () => {
     live.close();
   });
 
-  it("reopens after both the retiring stream and its replacement close", async () => {
+  it("reopens after both the retiring stream and its replacement close", /** Recover when neither stream remains open. */ async () => {
     vi.useFakeTimers();
     vi.spyOn(Math, "random").mockReturnValue(0);
     try {

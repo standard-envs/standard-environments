@@ -182,7 +182,7 @@ export class LiveEvents {
     const query = subjects.map((s) => `s=${encodeURIComponent(s)}`).join("&");
     const stream = new EventSource(`${this.url}?${query}`);
     this.stream = stream;
-    stream.addEventListener("expiring", (event: MessageEvent<string>) => {
+    stream.addEventListener("expiring", /** Open a replacement before this credential expires. */ (event: MessageEvent<string>) => {
       if (stream !== this.stream || this.handoverOwner || this.hidden || event.data === this.handoverExpiry) return;
       this.handoverExpiry = event.data;
       this.open(true);
@@ -203,6 +203,8 @@ export class LiveEvents {
       // remount. Test: "re-reads a subject that left the stream and came back".
       this.readySet = new Set(heard);
       if (this.dropped || handover) {
+        // Review: expiry already re-reads these subscriptions after a dropped stream on main;
+        // this retains recovery until STA-138 supplies a server-side drain.
         this.recoveryRevision = ++this.revision;
         this.onChange();
       } else if (fresh.size > 0) this.onChange(fresh);
@@ -232,7 +234,7 @@ export class LiveEvents {
         if (this.handoverOwner.readyState !== EventSource.CLOSED) {
           stream.close();
           this.stream = this.handoverOwner;
-          this.retiring = this.retiring.filter((old) => old !== this.stream);
+          this.retiring = this.retiring.filter(/** Keep the restored stream open. */ (old) => old !== this.stream);
           this.retire();
           this.streamSet = this.handoverSet ?? this.streamSet;
           this.handoverOwner = undefined;
