@@ -18,6 +18,8 @@ export default async function SignIn({ searchParams }: { searchParams: Promise<{
       <p className="mt-2 text-sm text-muted">
         Access is by invitation. Use the email your invite went to, or the Google or GitHub account with that email.
       </p>
+      {/* Review note (rejected): the Terms link keeps the neutral default variant, not Continue's accent primary,
+          so it reads as a link to the agreement, not a second primary action (UI rule 1: it is still a button). */}
       <p className="mt-3 text-sm text-muted">
         By signing in you agree to the{" "}
         <a href={TERMS_URL} className={cn(buttonVariants({ variant: "default", size: "sm" }), "align-middle")}>
