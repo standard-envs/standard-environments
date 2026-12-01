@@ -345,16 +345,17 @@ On every merge (not a rollback, and not while `DEPLOY_PAUSED` is `true`) the `te
   `env`, or written to `$GITHUB_ENV` by a step, as the gateway job does for its archived
   copy of the merge's `infra/litellm/gcp`; either job counts only while the job and a step of
   it, neither turned off with `if: false` or `${{ false }}` in any spacing, have a
-  line outside a shell heredoc body (opened only by an
-  unquoted `<<` before any comment and closed only by its exact marker line, `<<-` stripping tabs) and before any trailing `#` comment, continuations
-  joined, whose command is `terraform [-chdir=...] apply` or `scripts/terraform_apply_root.sh`
+  command outside a shell heredoc body (opened only by an
+  unquoted `<<` before any comment and closed only by a line that is exactly its whole marker word, `<<-` stripping tabs and an unquoted marker's body joining backslash-newlines first) and before any trailing `#` comment, continuations
+  and quoted strings that span lines joined into one command,
+  that is `terraform [-chdir=...] apply` or `scripts/terraform_apply_root.sh`
   without `--check`; the `terraform` job counts only while one step pipes
   `terraform_roots.py deploy` into a `while ... read` loop on that line or, after a trailing `|`, the next, or writes it to a file a later
-  loop's `done <` reads, and that loop gives the script a `$variable` root), or a
+  loop's `done <` reads, and that loop gives the script the variable its `read` sets as the root), or a
   `google_secret_manager_secret_version` in a root or module without its own top-level
   `deletion_policy = "ABANDON"` (one inside `secret_data`'s object, a heredoc or a `#`, `//`
   or `/* */` comment does not count, and comment markers inside strings, strings nested in a
-  `${...}` or `%{...}` template (whose comments hide no brace), or heredocs are
+  `${...}` or `%{...}` template (whose comments and heredocs hide no brace), or heredocs are
   text), which an apply
   replacing it would destroy (or, with `DISABLE`, disable) while a running revision still
   mounts it (2026-11-30: the gateway's first apply destroyed the config and callback versions

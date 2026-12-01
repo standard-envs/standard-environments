@@ -222,6 +222,29 @@ jobs:
                 1,
             ).replace("done < roots.txt", "done < roots.txt\n          EOF"),
         ),
+        # The loop reads `root` but applies another variable.
+        ("terraform", DEPLOY.replace('root.sh "$root"', 'root.sh "$other"')),
+        # `<<END-MARKER` closes only on `END-MARKER`, so an `END` line is still body.
+        (
+            "gateway",
+            DEPLOY.replace(
+                '      - run: terraform -chdir="$TF_ROOT" apply -input=false '
+                "gateway.tfplan",
+                "      - run: |\n          cat <<END-MARKER > later.sh\n          END\n"
+                '          terraform -chdir="$TF_ROOT" apply gateway.tfplan\n'
+                "          END-MARKER",
+            ),
+        ),
+        # An apply line inside a quoted string that spans lines is text.
+        (
+            "gateway",
+            DEPLOY.replace(
+                '      - run: terraform -chdir="$TF_ROOT" apply -input=false '
+                "gateway.tfplan",
+                '      - run: |\n          echo "later:\n'
+                '          terraform -chdir=$TF_ROOT apply gateway.tfplan\n          "',
+            ),
+        ),
     ],
     ids=[
         "check-only",
@@ -240,6 +263,9 @@ jobs:
         "job-off",
         "step-off-unspaced",
         "in-heredoc-indented-marker",
+        "applies-another-variable",
+        "hyphenated-heredoc-marker",
+        "in-multiline-string",
     ],
 )
 def test_a_job_whose_apply_steps_were_removed_applies_nothing(
@@ -299,8 +325,21 @@ def test_a_listing_piped_into_the_apply_loop_applies_each_root(
         "echo 'a <<-EOF'",
         "true  # writes <<EOF later",
         "cat <<-EOF > notes\n          \tnote\n          \tEOF",
+        "cat <<END-MARKER > notes\n          note\n          END-MARKER",
+        # A quoted heredoc keeps its backslash-newline, so the next line closes it.
+        "cat <<'EOF' > notes\n          note \\\n          EOF",
+        # An unquoted one joins them, so the first `EOF` is body and the second closes.
+        "cat <<EOF > notes\n          note \\\n          EOF\n          EOF",
     ],
-    ids=["double-quoted", "single-quoted", "in-comment", "tab-indented-close"],
+    ids=[
+        "double-quoted",
+        "single-quoted",
+        "in-comment",
+        "tab-indented-close",
+        "hyphenated-marker",
+        "quoted-body-ends-in-backslash",
+        "unquoted-body-continues",
+    ],
 )
 def test_a_heredoc_marker_inside_quotes_or_a_comment_hides_no_apply(
     tmp_path: Path, line: str
@@ -443,6 +482,11 @@ def test_a_comment_marker_inside_a_string_or_comment_hides_no_policy(
         'pattern = "${format(/* } */ "%s/*", "project")}"',
         'pattern = "${format( // } "/*\n    "%s", "project")}"',
         'pattern = "${format( # } "/*\n    "%s", "project")}"',
+        # A heredoc in an interpolation: its `}` and `"/*` are body text.
+        'pattern = "${<<EOT\n}"/*\nEOT\n}"',
+        # Escaped template openers are literal text, so their braces open nothing.
+        'pattern = "$${ /* }"',
+        'pattern = "%%{ # } */"',
     ],
     ids=[
         "join",
@@ -452,6 +496,9 @@ def test_a_comment_marker_inside_a_string_or_comment_hides_no_policy(
         "brace-in-comment",
         "brace-in-slash-comment",
         "brace-in-hash-comment",
+        "heredoc-in-interpolation",
+        "escaped-dollar",
+        "escaped-percent",
     ],
 )
 def test_a_string_inside_an_interpolation_hides_no_later_resource(

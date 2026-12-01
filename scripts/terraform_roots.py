@@ -35,12 +35,19 @@ OFF = {"false", "${{false}}"}
 #: The terraform job's registry listing and its output: a file, or (no group) a pipe.
 LISTED = re.compile(r"terraform_roots\.py deploy\s*(?:>\s*(\S+)|\|)")
 #: The apply script given a shell variable as its root, as a loop over a listing does.
-VARIABLE_ROOT = re.compile(r'terraform_apply_root\.sh\s+"?\$')
-#: A `while ... read` loop's opener, and its `done` with the file it reads, if any.
-READ_LOOP = re.compile(r"\bwhile\b.*\bread\b")
+VARIABLE_ROOT = re.compile(r'terraform_apply_root\.sh\s+"?\$\{?([A-Za-z_]\w*)')
+#: A `while ... read` loop's opener with the words after `read`, and its `done` with
+#: the file it reads, if any.
+READ_LOOP = re.compile(r"\bwhile\b.*\bread\b([^;|&]*)")
+READ_NAME = re.compile(r"(?<!\S)[A-Za-z_]\w*(?!\S)")
 DONE = re.compile(r"^\s*done\b\s*(?:<\s*(\S+))?")
-#: A shell heredoc opener (`<<EOF`, `<<-'EOF'`), not a `<<<` here-string.
-SHELL_HEREDOC = re.compile(r"(?<!<)<<(-?)(?!<)\s*(['\"]?)(\w+)\2")
+#: A shell heredoc opener (`<<EOF`, `<<-'END-X'`), not a `<<<` here-string: its whole
+#: delimiter word, quoted (body kept as written) or bare (backslash-newlines joined).
+SHELL_HEREDOC = re.compile(
+    r"(?<!<)<<(-?)(?!<)\s*(?:'([^']*)'|\"([^\"]*)\"|([^\s<>|;&()'\"]+))"
+)
+#: An HCL heredoc opener inside an expression, its body starting on the next line.
+HCL_HEREDOC = re.compile(r"<<-?([A-Za-z_]\w*)[ \t]*(?=\n)")
 #: `TF_ROOT=<anything>/infra/<root>` as a step writes it to $GITHUB_ENV.
 EXPORTED_ROOT = re.compile(r"TF_ROOT=\S*?(infra/[\w./-]*\w)")
 
@@ -77,46 +84,64 @@ def _applied_roots(repo: Path) -> dict[str, str | None] | None:
 
 
 def _commands(run: str) -> list[str]:
-    """A step's shell lines with continuations joined, without comment lines or
-    heredoc bodies, which are data the step writes rather than commands it runs."""
+    """A step's shell commands, one per line once continuations and quotes spanning
+    lines are joined, without comments or heredoc bodies, which are data."""
     lines: list[str] = []
-    heredoc: tuple[str, bool] | None = None
-    for line in run.replace("\\\n", " ").splitlines():
-        if heredoc is not None:
-            # Bash ends `<<EOF` only on an exact `EOF` line; `<<-` strips only tabs.
-            marker, tabs = heredoc
-            heredoc = (
-                None if (line.lstrip("\t") if tabs else line) == marker else heredoc
-            )
+    code, quote, i, n = "", None, 0, len(run)
+    heredoc: tuple[str, bool, bool] | None = None
+    while i < n:
+        ch = run[i]
+        if ch == "\n" and quote is None:
+            lines += [code] if code.strip() else []
+            code, i = "", _heredoc_end(run, i + 1, *heredoc) if heredoc else i + 1
+            heredoc = None
             continue
-        code, heredoc = _shell_code(line)
-        if code.strip():
-            lines.append(code)
-    return lines
-
-
-def _shell_code(line: str) -> tuple[str, tuple[str, bool] | None]:
-    """A shell line up to its comment, and the delimiter of the heredoc it opens with
-    an unquoted `<<` (and whether `<<-` strips its tabs); quoted `#` or `<<` is text."""
-    quote, i, heredoc = None, 0, None
-    while i < len(line):
-        ch = line[i]
+        if ch == "\\" and quote != "'":
+            # Bash drops a backslash-newline outside single quotes, joining the lines.
+            code += " " if run.startswith("\n", i + 1) else run[i : i + 2]
+            i += 2
+            continue
         if quote:
             quote = None if ch == quote else quote
-            i += 2 if ch == "\\" and quote == '"' else 1
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "#" and (not code or code[-1].isspace()):
+            end = run.find("\n", i)
+            i = n if end < 0 else end
             continue
-        if ch == "#" and (i == 0 or line[i - 1].isspace()):
-            return line[:i], heredoc
-        opened = SHELL_HEREDOC.match(line, i) if ch == "<" and not heredoc else None
-        heredoc = (opened.group(3), bool(opened.group(1))) if opened else heredoc
-        quote = ch if ch in "'\"" else None
-        i += 2 if ch == "\\" else 1
-    return line, heredoc
+        elif ch == "<" and heredoc is None and (opened := SHELL_HEREDOC.match(run, i)):
+            marker = opened.group(2) or opened.group(3) or opened.group(4)
+            heredoc = (marker, bool(opened.group(1)), opened.group(4) is None)
+        code += ch
+        i += 1
+    return lines + ([code] if code.strip() else [])
+
+
+def _heredoc_end(run: str, i: int, marker: str, tabs: bool, quoted: bool) -> int:
+    """The index after the exact marker line (`<<-` strips tabs) closing a heredoc whose
+    body starts at *i*; an unquoted body joins backslash-newlines before that test."""
+    line = ""
+    while i < len(run):
+        end = run.find("\n", i)
+        end = len(run) if end < 0 else end
+        line, i = line + run[i:end], end + 1
+        if not quoted and (len(line) - len(line.rstrip("\\"))) % 2:
+            line = line[:-1]
+            continue
+        if (line.lstrip("\t") if tabs else line) == marker:
+            return i
+        line = ""
+    return len(run)
+
+
+def _read_names(opener: re.Match[str] | None) -> set[str]:
+    """The variables a `while ... read` opener assigns, without its options."""
+    return set(READ_NAME.findall(opener.group(1))) if opener else set()
 
 
 def _applies_listing(lines: list[str]) -> bool:
     """Whether a step applies each listed root: a `while read` loop fed the listing,
-    piped or by its `done <` from the file it wrote, applies a variable root."""
+    piped or by its `done <` from the file it wrote, applies the root it reads."""
     for k, line in enumerate(lines):
         listed = LISTED.search(line)
         if not listed:
@@ -126,16 +151,19 @@ def _applies_listing(lines: list[str]) -> bool:
         if out is None and not piped.strip() and body < len(lines):
             piped, body = lines[body], body + 1
         # A piped listing feeds the loop it opens; a written one, a later loop.
-        if out is None and not READ_LOOP.search(piped):
+        opener = READ_LOOP.search(piped) if out is None else None
+        if out is None and not opener:
             continue
-        inside, applies = out is None, False
+        inside, applies, names = out is None, False, _read_names(opener)
         for later in lines[body:]:
             if not inside:
-                inside = out is not None and bool(READ_LOOP.search(later))
+                opener = READ_LOOP.search(later) if out is not None else None
+                inside, names = opener is not None, _read_names(opener)
                 continue
             done = DONE.match(later)
             if done is None:
-                applies |= bool(APPLY.search(later) and VARIABLE_ROOT.search(later))
+                root = VARIABLE_ROOT.search(later)
+                applies |= bool(APPLY.search(later) and root and root[1] in names)
             elif applies and done.group(1) == out:
                 return True
             else:
@@ -193,7 +221,7 @@ def _block(text: str, start: int) -> str:
 
 def _string_end(text: str, i: int) -> int:
     """The index after the quoted string opening at `text[i]`, stepping over `${...}`
-    and `%{...}` templates and the strings and comments in them."""
+    and `%{...}` templates and the strings, heredocs and comments in them."""
     n = len(text)
     i += 1
     while i < n and text[i] not in '"\n':
@@ -204,6 +232,13 @@ def _string_end(text: str, i: int) -> int:
             while i < n and depth:
                 if text[i] == '"':
                     i = _string_end(text, i)
+                    continue
+                opened = HCL_HEREDOC.match(text, i)
+                if opened:
+                    marker = re.escape(opened[1])
+                    ending = re.compile(rf"^[ \t]*{marker}[ \t]*$", re.M)
+                    found = ending.search(text, opened.end() + 1)
+                    i = n if found is None else found.end()
                     continue
                 if text.startswith("/*", i):
                     close = text.find("*/", i + 2)
