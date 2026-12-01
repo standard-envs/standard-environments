@@ -669,6 +669,202 @@ async def test_only_a_vault_or_capture_outage_stops_building_a_run_scrubber(
 
 
 @pytest.mark.anyio
+async def test_a_mismatched_gateway_route_still_masks_its_secret(monkeypatch):
+    """STA-154: a route row bound to another job still masks its own key."""
+    from ge_api.db.tables import JobSubmission
+    from ge_api.services import job_logs
+
+    secret = "OpaqueRoute7xZ9N2pQ6rT4uV8wA1bC5dE3fG0hJ2kL9mN7"
+    capture = "OpaqueCapture7xZ9N2pQ6rT4uV8wA1bC5dE3fG0hJ2kL9mN7"
+    job = SimpleNamespace(
+        job_id=uuid4(),
+        submitted_by="owner",
+        gateway_route=SimpleNamespace(job_id=uuid4(), secret_ref="route-ref"),
+        log_redaction_by_pattern=False,
+        credential_for=lambda role: None,
+    )
+
+    async def get(model, key, **_options):
+        """Return the job for its id, else nothing."""
+        return job if model is JobSubmission else None
+
+    async def vault(ref):
+        """Return the route's stored secret."""
+        return secret
+
+    monkeypatch.setattr(
+        job_logs,
+        "load_job_log_redaction_materials",
+        AsyncMock(return_value=[capture]),
+    )
+    scrubber, _ = await job_logs.credential_scrubber(
+        SimpleNamespace(get=get), SimpleNamespace(get=vault), job
+    )
+    masked = scrubber(f"capture {capture} route {secret}")
+    assert capture not in masked
+    assert secret not in masked
+
+
+@pytest.mark.anyio
+async def test_a_missing_regrade_source_job_falls_back_to_submitter_keys(monkeypatch):
+    """STA-154: a missing source agent run still masks the submitter's revoked key."""
+    from ge_api.db.tables import JobSubmission, Trial
+    from ge_api.services import job_logs
+
+    source_secret = "OpaqueSource7xZ9N2pQ6rT4uV8wA1bC5dE3fG0hJ2kL9mN7"
+    grader_secret = "OpaqueGrader7xZ9N2pQ6rT4uV8wA1bC5dE3fG0hJ2kL9mN7"
+    capture_secret = "OpaqueCapture7xZ9N2pQ6rT4uV8wA1bC5dE3fG0hJ2kL9mN7"
+    source_id, trial_id = uuid4(), uuid4()
+    job = SimpleNamespace(
+        job_id=uuid4(),
+        submitted_by="grader",
+        gateway_route=None,
+        log_redaction_by_pattern=False,
+        source_agent_job_id=source_id,
+        retry_of_trial_id=trial_id,
+        credential_for=lambda role: None,
+    )
+    trial = SimpleNamespace(submitted_by="source-owner")
+
+    async def get(model, key, **_options):
+        """Return the regrade job or its surviving trial, else nothing."""
+        if model is JobSubmission and key == job.job_id:
+            return job
+        if model is Trial and key == trial_id:
+            return trial
+        return None
+
+    async def live(_session, _store, *, user_id, include_revoked):
+        """Return each owner's revoked key."""
+        assert include_revoked is True
+        return {
+            "source-owner": [source_secret],
+            "grader": [grader_secret],
+        }.get(user_id, [])
+
+    monkeypatch.setattr(
+        job_logs,
+        "load_job_log_redaction_materials",
+        AsyncMock(return_value=[capture_secret]),
+    )
+    monkeypatch.setattr(job_logs, "live_secrets", AsyncMock(side_effect=live))
+    built = await job_logs.build_run_scrubber_with_fingerprint(
+        SimpleNamespace(get=get), SimpleNamespace(get=AsyncMock()), job.job_id
+    )
+    assert built is not None
+    masked = built[0](
+        f"capture {capture_secret} source {source_secret} grader {grader_secret}"
+    )
+    assert capture_secret not in masked
+    assert source_secret not in masked
+    assert grader_secret not in masked
+
+
+@pytest.mark.anyio
+async def test_job_logs_route_masks_a_regrade_source_credential(tmp_path, monkeypatch):
+    """STA-154: /jobs/{id}/logs joins a regrade's source run, not just its own keys."""
+    from ge_api.db.tables import JobSubmission
+    from ge_api.services import job_logs
+
+    source_secret = "OpaqueSource7xZ9N2pQ6rT4uV8wA1bC5dE3fG0hJ2kL9mN7"
+    source_id, job_id = uuid4(), uuid4()
+    (tmp_path / "harbor.log").write_text(f"source output {source_secret}")
+    source = SimpleNamespace(
+        job_id=source_id,
+        submitted_by="source-owner",
+        source_agent_job_id=None,
+        gateway_route=None,
+        log_redaction_by_pattern=True,
+        credential_for=lambda role: None,
+    )
+    job = SimpleNamespace(
+        job_id=job_id,
+        submitted_by="grader",
+        source_agent_job_id=source_id,
+        gateway_route=None,
+        log_redaction_by_pattern=True,
+        credential_for=lambda role: None,
+        harbor_job_config={},
+        status="failed",
+        environment="docker",
+        output_dir=str(tmp_path),
+    )
+
+    async def get(model, key, **_options):
+        """Return the regrade job or its source job by id."""
+        if model is not JobSubmission:
+            return None
+        if key == job_id:
+            return job
+        return source if key == source_id else None
+
+    async def live(_session, _store, *, user_id, include_revoked):
+        """Return the source owner's revoked key."""
+        return [source_secret] if user_id == "source-owner" else []
+
+    monkeypatch.setattr(job_logs, "live_secrets", AsyncMock(side_effect=live))
+    from ge_api.routers.jobs import get_job_logs
+
+    logs = await get_job_logs(
+        SimpleNamespace(user_id="grader", is_admin=False),
+        SimpleNamespace(get=get, scalars=AsyncMock(return_value=[])),
+        SimpleNamespace(
+            settings=None, secrets=SimpleNamespace(get=AsyncMock()), storage=None
+        ),
+        job_id,
+    )
+    assert logs[0].status == "available"
+    assert "source output" in (logs[0].content or "")
+    assert source_secret not in (logs[0].content or "")
+
+
+@pytest.mark.anyio
+async def test_a_missing_source_fallback_outage_returns_unavailable(
+    tmp_path, monkeypatch
+):
+    """STA-154: a failed fallback returns unavailable and never reads the log."""
+    from ge_api.db.tables import JobSubmission
+    from ge_api.routers.jobs import get_job_logs
+    from ge_api.services import job_logs
+
+    source_secret = "OpaqueSource7xZ9N2pQ6rT4uV8wA1bC5dE3fG0hJ2kL9mN7"
+    source_id, job_id = uuid4(), uuid4()
+    (tmp_path / "harbor.log").write_text(f"source output {source_secret}")
+    job = SimpleNamespace(
+        job_id=job_id,
+        submitted_by="grader",
+        source_agent_job_id=source_id,
+        gateway_route=None,
+        log_redaction_by_pattern=True,
+        credential_for=lambda role: None,
+        harbor_job_config={},
+        status="failed",
+        environment="docker",
+        output_dir=str(tmp_path),
+    )
+
+    async def get(model, key, **_options):
+        """Return the regrade job and no source job."""
+        return job if model is JobSubmission and key == job_id else None
+
+    async def outage(_session, _store, *, user_id, include_revoked):
+        """Fail like an unreachable vault."""
+        raise OSError("vault down")
+
+    monkeypatch.setattr(job_logs, "live_secrets", AsyncMock(side_effect=outage))
+    logs = await get_job_logs(
+        SimpleNamespace(user_id="grader", is_admin=False),
+        SimpleNamespace(get=get, scalars=AsyncMock(return_value=[])),
+        SimpleNamespace(
+            settings=None, secrets=SimpleNamespace(get=AsyncMock()), storage=None
+        ),
+        job_id,
+    )
+    assert [log.status for log in logs] == ["unavailable"]
+    assert logs[0].content is None
+
+
+@pytest.mark.anyio
 async def test_null_submitter_still_masks_bound_vault_credentials(monkeypatch):
     """A run whose submitter is NULL still masks any live bound vault credentials."""
     from ge_api.db.tables import JobSubmission

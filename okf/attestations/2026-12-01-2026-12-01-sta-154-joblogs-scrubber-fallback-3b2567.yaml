@@ -1,0 +1,56 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "deepseek/sta-154-joblogs-scrubber-fallback"
+  at: "2026-12-01T10:29:17.511861Z"
+  kind: reread
+  status: pass
+  method: "Read the TM-03 row against job_logs.py's route handling and _missing_source_scrubber and the two new mocked tests; the rest of the note was not re-read."
+  details: "Records mismatched-route masking and the missing-source fallback, with the withhold choice still open."
+- note: "okf/architectures/security-threat-model.md"
+  by: "deepseek/sta-154-joblogs-scrubber-fallback"
+  at: "2026-12-01T10:44:09.158335Z"
+  kind: reread
+  status: pass
+  method: "Read the TM-03 row against job_logs.py's captured+route materials, the source-owner fallback in _missing_source_scrubber, the route's build_run_scrubber_for_job call, and the three new mocked tests; the rest of the note was not re-read."
+  details: "Records mismatched-route masking, the source/grading-owner fallback, and that the withhold choice remains open."
+- note: "okf/architectures/run-submission.md"
+  by: "deepseek/sta-154-joblogs-scrubber-fallback"
+  at: "2026-12-01T10:47:02.521958Z"
+  kind: reread
+  status: pass
+  method: "Read the regrade scrubber paragraph against job_logs.py's source join, mismatched-route material, missing-source fallback, and the route's build_run_scrubber_for_job call, with the new mocked tests; the rest of the note was not re-read."
+  details: "Records the source join for /jobs/{id}/logs, mismatched-route masking, and the missing-source fallback with the withhold choice open."
+- note: "okf/architectures/campaigns.md"
+  by: "deepseek/sta-154-joblogs-scrubber-fallback"
+  at: "2026-12-01T10:47:04.319070Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for job logs, run scrubber, regrade source and gateway route references; its text does not describe the STA-154 scrubber path. The rest was not read."
+  details: "Named only through its dependency on run-submission.md."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "deepseek/sta-154-joblogs-scrubber-fallback"
+  at: "2026-12-01T10:47:06.121222Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for job logs, run scrubber, regrade source and gateway route references; its text does not describe the STA-154 scrubber path. The rest was not read."
+  details: "Named only through its dependency on run-submission.md."
+- note: "okf/architectures/task-qa.md"
+  by: "deepseek/sta-154-joblogs-scrubber-fallback"
+  at: "2026-12-01T10:47:07.859427Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for job logs, run scrubber, regrade source and gateway route references; its text does not describe the STA-154 scrubber path. The rest was not read."
+  details: "Named only through its dependency on run-submission.md."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "deepseek/sta-154-joblogs-scrubber-fallback"
+  at: "2026-12-01T10:47:09.609821Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for job logs, run scrubber, regrade source and gateway route references; its text does not describe the STA-154 scrubber path. The rest was not read."
+  details: "Named only through its dependency on run-submission.md."
+- note: "okf/runbooks/worker-loop.md"
+  by: "deepseek/sta-154-joblogs-scrubber-fallback"
+  at: "2026-12-01T10:47:11.533687Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for job logs, run scrubber, regrade source and gateway route references; its text does not describe the STA-154 scrubber path. The rest was not read."
+  details: "Named only through its dependency on run-submission.md."

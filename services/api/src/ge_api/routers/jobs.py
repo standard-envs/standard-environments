@@ -69,6 +69,7 @@ from ge_api.services.job_logs import (
     LOG_READS,
     JobLogRead,
     LogReadBusy,
+    build_run_scrubber_for_job,
     credential_scrubber,
     read_job_logs,
 )
@@ -113,6 +114,7 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.model_gateway import ModelTarget
 from ge_core.ports.runner import RunStatus
+from ge_core.scrubber import Scrubber
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
@@ -661,10 +663,21 @@ async def get_job_logs(
             )
         )
         try:
-            scrub_log, fingerprint = await credential_scrubber(
-                session, services.secrets, job
-            )
+            scrub_log: Scrubber | None
+            if getattr(job, "source_agent_job_id", None) is None:
+                scrub_log, _fingerprint = await credential_scrubber(
+                    session, services.secrets, job
+                )
+            else:
+                scrub_log = await build_run_scrubber_for_job(
+                    session, services.secrets, job
+                )
         except Exception:
+            logging.getLogger(__name__).warning(
+                "Job log credentials unavailable job=%s", job_id
+            )
+            return [JobLogRead(phase="execution", status="unavailable")]
+        if scrub_log is None:
             logging.getLogger(__name__).warning(
                 "Job log credentials unavailable job=%s", job_id
             )
