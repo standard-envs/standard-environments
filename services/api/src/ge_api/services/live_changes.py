@@ -4,6 +4,7 @@ only the subjects it subscribed to and may read."""
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator
@@ -42,6 +43,7 @@ BATCH_SECONDS = 1
 
 logger = logging.getLogger(__name__)
 LANE_READINESS_SUBJECT = "lane_readiness"
+RETIRE_PREFIX = "__live_retire__:"
 
 #: `sync` and `rest` follow read rules; `comparison` admits a public owner UUID or
 #: that UUID addressed to this account, and the other rules name their audiences.
@@ -426,6 +428,8 @@ class LiveStream:
     changed: set[str] = field(default_factory=set)
     resync: bool = False
     heartbeat: bool = False
+    retiring: bool = False
+    safe_to_end: bool = True
 
     def take(self) -> tuple[list[str], bool, bool]:
         """Return and clear changed subjects, resync and timer heartbeat intent."""
@@ -444,11 +448,17 @@ class LiveWakes:
         self._by_subject: dict[str, set[LiveStream]] = {}
         self._streams: set[LiveStream] = set()
         self._timer: asyncio.Task[None] | None = None
+        self._by_stream: dict[tuple[str, str], LiveStream] = {}
+        self._connected = True
 
     @contextmanager
-    def subscribe(self, subjects: frozenset[str]) -> Iterator[LiveStream]:
+    def subscribe(
+        self, subjects: frozenset[str], *, user_id: str = "", stream_id: str = ""
+    ) -> Iterator[LiveStream]:
         """Register one open stream; the timer runs only while a stream is open."""
-        stream = LiveStream(subjects)
+        stream = LiveStream(subjects, safe_to_end=self._connected)
+        if stream_id:
+            self._by_stream[user_id, stream_id] = stream
         self._streams.add(stream)
         for subject in subjects:
             self._by_subject.setdefault(subject, set()).add(stream)
@@ -457,6 +467,8 @@ class LiveWakes:
             yield stream
         finally:
             self._streams.discard(stream)
+            if stream_id:
+                self._by_stream.pop((user_id, stream_id), None)
             for subject in stream.subjects:
                 listening = self._by_subject[subject]
                 listening.discard(stream)
@@ -479,13 +491,23 @@ class LiveWakes:
     def notify(self, subject: str) -> None:
         """Mark the subject changed on every stream that subscribed to it."""
         for stream in self._by_subject.get(subject, ()):
+            if stream.retiring:
+                continue
             stream.changed.add(subject)
             stream.wake.set()
 
     def resync(self) -> None:
         """Tell every open stream to re-read everything: notices may have been lost."""
+        self._connected = True
         for stream in self._streams:
             stream.resync = True
+            stream.wake.set()
+
+    def disconnect(self) -> None:
+        """Disqualify streams spanning a listener gap from proving a complete drain."""
+        self._connected = False
+        for stream in self._streams:
+            stream.safe_to_end = False
             stream.wake.set()
 
     def wake_all(self) -> None:
@@ -504,7 +526,19 @@ class LiveWakes:
     def receive(
         self, _connection: Any, _process_id: int, _channel: str, payload: str
     ) -> None:
-        """Wake the streams of the subject an asyncpg notification names."""
+        """Apply ordered retirement markers and wake subjects named by other notices."""
+        # PostgreSQL sends committed notices to one listener in commit order;
+        # streams spanning a listener disconnect cannot claim a complete drain.
+        if payload.startswith(RETIRE_PREFIX):
+            try:
+                user_id, stream_id = json.loads(payload[len(RETIRE_PREFIX) :])
+                stream = self._by_stream.get((user_id, stream_id))
+            except (ValueError, TypeError):
+                return
+            if stream is not None:
+                stream.retiring = True
+                stream.wake.set()
+            return
         self.notify(payload)
 
 
