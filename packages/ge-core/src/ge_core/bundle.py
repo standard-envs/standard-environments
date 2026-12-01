@@ -374,8 +374,9 @@ def managed_task_reference_digest(value: str, bundle_root: Path) -> str | None:
 def resolve_task_path(
     value: Path | str, bundle_root: Path, *, task_bundle_root: Path | None = None
 ) -> Path:
-    """Where a task reference lives on this execution host; a legacy row's path
-    is already a host path and is returned unchanged."""
+    """Resolve CAS and managed legacy references under the launch root when supplied.
+    Preserve unmanaged host paths and resolve local wrappers under `bundle_root`.
+    """
     text = str(value)
     if task_bundle_root is not None and (
         digest := managed_task_reference_digest(text, bundle_root)
@@ -400,8 +401,9 @@ def resolve_task_references(
     *,
     task_bundle_root: Path | None = None,
 ) -> dict[str, object]:
-    """A copy of a Harbor job config whose task references and skill overlay entries
-    are host paths under *bundle_root*; what the local lane hands Harbor."""
+    """Copy a Harbor config with local paths for its task and skill references.
+    Managed tasks may use a private launch root. Skills use the shared bundle root.
+    """
     resolved = dict(config)
     tasks = config.get("tasks")
     if isinstance(tasks, list):

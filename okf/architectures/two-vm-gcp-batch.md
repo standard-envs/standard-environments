@@ -319,7 +319,9 @@ SN-U11 (2026-10-01) the worker keeps no phase tree at all: ingest reads the
 shipped manifests from the bucket (below).
 Submission applies ingestion's existing task-wide Compose validation to legacy
 stored bundles before image mapping or publication, preserving role-specific
-egress and dedicated-verifier permissions. Named-recipe discovery uses the same
+egress and dedicated-verifier permissions. The worker checks the pinned task
+again before Batch creates a VM for a new phase. Image, worker capacity and
+provider quota holds do not repeat that check. Named-recipe discovery uses the same
 bounded YAML parser before traversing service build options.
 Compose validation runs in a worker thread, drained before its view closes on
 cancellation. Source approval and the runtime backfill's task.toml reads run in worker
@@ -977,6 +979,16 @@ When publication verification is configured, mutable runner tags and retained di
 A preparation wait releases both a recorded reservation retained for a cancelled quota retry and an unrecorded deterministic reservation recovered after a crash between reserve and create. After releasing a retained hold, it clears the skip-quota and old capacity-acquired state so resume acquires a new reservation. A timed-out recorded release stays durable and is retried before new placement; unresolved cleanup retains reservation accounting and creates no replacement. An unavailable reservation client also retains the recorded hold and its placement grant, even after `reserve_first` is disabled; preparation resume performs no allocation quota probes while cleanup is unresolved. Cancellation keeps the named hold for a later cleanup attempt when the client is restored. Accepted intended jobs are adopted before cleanup, and confirmed deletion clears old grant metadata before capacity is reacquired. The worker durably reacquires a shared VM slot before an idle phase resumes; the adapter carries that marker through placement copies and clears it on another no-allocation image or confirmed quota wait. Accepted intended jobs still bypass preparation and retain their live reservation.
 
 Ordinary non-quota advances persist the cancelled phase's recorded reservation until deletion is confirmed, then place or adopt the target. An unavailable client, timed-out delete or missing zone keeps the target pending without a preparation pause or placement-clock credit, including when reserve-first is disabled. Cancellation and the original placement deadline still settle the job and retain any unconfirmed named hold for later cleanup.
+
+If admission or the owner checkpoint rejects a replacement before create intent is
+recorded, the create path releases its new reservation through the provider operation
+used by terminal cleanup. The cancelled phase's record can still name the old Batch job.
+The release finishes before task cancellation propagates. An unconfirmed release is
+logged while the original refusal or cancellation settles, and reconciliation can release
+the reservation once the worker no longer owns the job.
+After the owner checkpoint, the create path checks the placement deadline before
+recording intent. When the budget is spent, the placement-expiry path releases the
+replacement hold.
 
 A queued agent or grader with an unused reservation releases it during a quota wait. The runner records an advance intent before requesting Batch cancellation. When Batch reports RUNNING, the job keeps its reservation and the runner waits for the outcome of the request. Success and failure settle normally unless a budget expiry was already recorded. A recorded expiry still settles as a retryable capacity failure. If the runner's quota-release request ends the attempt as CANCELLED before expiry, the runner releases the reservation and resumes placement. Once Compute confirms deletion, the waiting phase keeps its quota deadline but holds no Batch job, reservation or VM slot. It waits even when different quotas block different candidates. Existing sibling wakes and held-head recovery check eligibility and take a fresh reservation for the next attempt. A same-candidate quota-check retry can still use the bypass label. Recovery can adopt an older retry that was already created against its prior hold.
 

@@ -163,6 +163,7 @@ from ge_core.runner_images import (
     RunnerImageRequest,
     RunnerPreparationPending,
     RunnerPreparationSlot,
+    admit_before_create,
     build_request,
     checkpoint_runner_preparation,
     compatible_publication,
@@ -173,6 +174,7 @@ from ge_core.runner_images import (
 from ge_core.runner_publications import RunnerPublicationConfigurationError
 from ge_core.task_resources import compose_demand
 from ge_core.task_tree import ManifestPath
+from ge_core.thread_work import joined
 
 logger = logging.getLogger(__name__)
 
@@ -2394,9 +2396,7 @@ class GcpBatchRunner:
                 RunStatus.RUNNING,
             )
         if self._budget_expired(typed):
-            if hold is not None:
-                await self._release_reservation(hold.name, zone=hold.zone)
-            return await self._expire_budget(typed, observer)
+            return await self._expire_budget(typed, observer, hold=hold)
         return None
 
     @staticmethod
@@ -2502,19 +2502,48 @@ class GcpBatchRunner:
         if hold is not None:
             request = replace(request, zone=hold.zone, reservation=hold.name)
         record = typed.live()
-        # fobSz: a hold this record already tracks keeps its true time. fpFEU:
-        # one `find()` just recovered carries Compute's own creation time too.
-        acquired_at = (
-            record.capacity_acquired_at
-            if hold is not None
-            and record.reservation == hold.name
-            and record.capacity_acquired_at is not None
-            else (
-                hold.created_at
-                if hold is not None and hold.created_at is not None
-                else (self._clock() if hold is not None else None)
+        try:
+            await admit_before_create()
+            # fobSz: a hold this record already tracks keeps its true time. fpFEU:
+            # one `find()` just recovered carries Compute's own creation time too.
+            acquired_at = (
+                record.capacity_acquired_at
+                if hold is not None
+                and record.reservation == hold.name
+                and record.capacity_acquired_at is not None
+                else (
+                    hold.created_at
+                    if hold is not None and hold.created_at is not None
+                    else (self._clock() if hold is not None else None)
+                )
             )
-        )
+            # Check the owner and cancellation before recording create intent.
+            await checkpoint_runner_preparation(
+                typed.model_dump_json(),
+                preparing=record.runner_preparation_held_at is not None,
+            )
+        except (Exception, asyncio.CancelledError):
+            # On a hop the record can still name the old job. Terminal cleanup
+            # releases recorded holds, so release the new, unrecorded one here.
+            if hold is not None and hold.name != record.reservation:
+                release = asyncio.create_task(
+                    self._release_reservation(hold.name, zone=hold.zone)
+                )
+                with contextlib.suppress(Exception, asyncio.CancelledError):
+                    await joined(release)
+                if release.cancelled():
+                    logger.warning(
+                        "replacement reservation %s release cancelled", hold.name
+                    )
+                elif (error := release.exception()) is not None:
+                    logger.warning(
+                        "replacement reservation %s release failed",
+                        hold.name,
+                        exc_info=error,
+                    )
+            raise
+        if self._budget_expired(typed):
+            return await self._expire_budget(typed, observer, hold=hold)
         # Durable intent before the external create: a crash in between must
         # adopt this exact job on the next poll, never create a twin elsewhere.
         previous = typed.advance_pending
@@ -2526,10 +2555,6 @@ class GcpBatchRunner:
             skip_quota_check=skip_quota_check,
             release_for_quota=previous is not None and previous.release_for_quota,
             capacity_acquired_at=acquired_at,
-        )
-        await checkpoint_runner_preparation(
-            typed.model_dump_json(),
-            preparing=typed.live().runner_preparation_held_at is not None,
         )
         typed = typed.model_copy(update={"advance_pending": intent})
         await self._write_handle(typed)
@@ -3688,10 +3713,19 @@ class GcpBatchRunner:
         return await self._place(typed, observer)
 
     async def _expire_budget(
-        self, typed: GcpBatchHandle, observer: PlacementObserver | None
+        self,
+        typed: GcpBatchHandle,
+        observer: PlacementObserver | None,
+        *,
+        hold: ReservationHold | None = None,
     ) -> RunHandle:
-        """R21: cancel any live job, release, delete the secret, fail retryably."""
+        """R21: release holds and settle expiry after any live job stops."""
         record = typed.live()
+        if hold is not None and (hold.name, hold.zone) != (
+            record.reservation,
+            record.zone,
+        ):
+            await self._release_reservation(hold.name, zone=hold.zone)
         if record.job_name is not None and record.state in LIVE_STATES:
             # A live job is cancelled first and terminalized only once Batch
             # reports it stopped; releasing under a running VM would strand it.

@@ -7544,6 +7544,196 @@ async def test_a_hop_waiting_on_its_runner_image_joins_the_held_sweep(tmp_path):
     assert handle.placement_held is False
 
 
+async def _cancelled_placement_for_hop(tmp_path):
+    """Leave a cancelled job ready to reserve a replacement in the next region."""
+    h = _two_regions(tmp_path, ALL_TWO_REGION_ZONES)
+    observer = RecordingObserver()
+    handle = await h.launch(h.spec(), observer=observer)
+    first = _typed(handle).agent
+    assert first.job_name is not None and first.reservation is not None
+    h.batch.set_state(first.job_name, SCHEDULED, at=h.now)
+    observer.current_answer = 1
+    handle = await h.runner.status(handle, observer=observer)
+    assert first.job_name in h.batch.cancelled
+    h.batch.set_state(first.job_name, CANCELLED)
+    return h, observer, handle
+
+
+@pytest.mark.parametrize(
+    "cancel_during_admission", [False, True], ids=["refused", "cancelled"]
+)
+async def test_a_stopped_replacement_releases_its_reservation(
+    tmp_path, cancel_during_admission
+):
+    """A refusal or cancellation before create leaves no reservation to bill."""
+    from ge_core.runner_images import (
+        RunnerPreparationFailed,
+        runner_launch_preparation,
+    )
+
+    h, observer, handle = await _cancelled_placement_for_hop(tmp_path)
+    reservations = h.reservations
+    first = _typed(handle).agent
+    admission_entered = asyncio.Event()
+    cancellation_committed = asyncio.Event()
+
+    async def prepare():
+        """The runner image and VM slot are ready."""
+
+    async def admit():
+        """Stop after the replacement has obtained its own hold."""
+        assert list(reservations.held.values()) == [("us-central1-a", "e2-standard-4")]
+        assert first.reservation not in reservations.held
+        if not cancel_during_admission:
+            raise RunnerPreparationFailed("refused replacement inputs")
+        admission_entered.set()
+        await cancellation_committed.wait()
+
+    async def cancel_owner():
+        """Commit owner cancellation while admission is waiting."""
+        await admission_entered.wait()
+        observer.cancel = True
+        cancellation_committed.set()
+
+    async def checkpoint(_external_ref, _preparing):
+        """Mirror the worker's owner fence at the pre-intent checkpoint."""
+        if observer.cancel:
+            raise RuntimeError("owner cancelled during admission")
+
+    async with asyncio.TaskGroup() as tasks:
+        if cancel_during_admission:
+            tasks.create_task(cancel_owner())
+            error = pytest.raises(
+                RuntimeError, match="owner cancelled during admission"
+            )
+        else:
+            error = pytest.raises(
+                RunnerPreparationFailed, match="refused replacement inputs"
+            )
+        with (
+            runner_launch_preparation(prepare, admit=admit, checkpoint=checkpoint),
+            error,
+        ):
+            await h.runner.status(handle, observer=observer)
+
+    assert (
+        await h.runner.cancel(handle, observer=observer)
+    ).status is RunStatus.CANCELLED
+    assert len(h.batch.requests) == 1
+    assert reservations.held == {}
+
+
+async def test_replacement_release_timeout_preserves_the_refusal(tmp_path, caplog):
+    """An unconfirmed release leaves the original refusal for terminal cleanup."""
+    from ge_core.runner_images import (
+        RunnerPreparationFailed,
+        runner_launch_preparation,
+    )
+
+    h, observer, handle = await _cancelled_placement_for_hop(tmp_path)
+    reservations = h.reservations
+
+    async def prepare():
+        """The runner image and VM slot are ready."""
+
+    async def refuse():
+        """Refuse after reserve and fail only the replacement hold's release."""
+        assert list(reservations.held.values()) == [("us-central1-a", "e2-standard-4")]
+        reservations.release_errors.append(TimeoutError("replacement delete timed out"))
+        raise RunnerPreparationFailed("refused replacement inputs")
+
+    with (
+        runner_launch_preparation(prepare, admit=refuse),
+        pytest.raises(RunnerPreparationFailed, match="refused replacement inputs"),
+    ):
+        await h.runner.status(handle, observer=observer)
+
+    assert "replacement delete timed out" in caplog.text
+    [pending] = reservations.held
+    cancelled = await h.runner.cancel(handle, observer=observer)
+    assert cancelled.status is RunStatus.CANCELLED
+    report = await h.runner.reconcile([], [handle.job_id])
+    assert report.released_reservations == [pending]
+    assert reservations.held == {} and len(h.batch.requests) == 1
+
+
+async def test_cancelled_replacement_poll_joins_the_hold_release(tmp_path, monkeypatch):
+    """Cancellation waits for the unrecorded hold release even when repeated."""
+    from ge_core.runner_images import runner_launch_preparation
+
+    h, observer, handle = await _cancelled_placement_for_hop(tmp_path)
+    reservations = h.reservations
+    original_release = reservations.release
+    first = _typed(handle).agent
+    admitting = asyncio.Event()
+    releasing = asyncio.Event()
+    allow_release = asyncio.Event()
+
+    async def prepare():
+        """The runner image and VM slot are ready."""
+
+    async def admit():
+        """Hold admission open with a real replacement reservation in hand."""
+        assert list(reservations.held.values()) == [("us-central1-a", "e2-standard-4")]
+        admitting.set()
+        await asyncio.Future()
+
+    async def release(name, *, zone):
+        """Delay the new hold's deletion until the test repeats cancellation."""
+        if name != first.reservation:
+            releasing.set()
+            await allow_release.wait()
+        await original_release(name, zone=zone)
+
+    monkeypatch.setattr(reservations, "release", release)
+    with runner_launch_preparation(prepare, admit=admit):
+        poll = asyncio.create_task(h.runner.status(handle, observer=observer))
+        await admitting.wait()
+        poll.cancel("poll stopped")
+        release_started = asyncio.create_task(releasing.wait())
+        try:
+            await asyncio.wait(
+                (poll, release_started), return_when=asyncio.FIRST_COMPLETED
+            )
+            assert releasing.is_set()
+            poll.cancel("poll stopped again")
+            await asyncio.sleep(0)
+            assert not poll.done()
+        finally:
+            allow_release.set()
+            release_started.cancel()
+            await asyncio.gather(release_started, return_exceptions=True)
+            with pytest.raises(asyncio.CancelledError, match="^poll stopped$"):
+                await poll
+
+    assert reservations.held == {} and len(h.batch.requests) == 1
+
+
+async def test_replacement_admission_cannot_outlast_its_placement_deadline(tmp_path):
+    """A deadline that expires during admission prevents a replacement create."""
+    from ge_core.runner_images import runner_launch_preparation
+
+    h, observer, handle = await _cancelled_placement_for_hop(tmp_path)
+    reservations = h.reservations
+
+    async def prepare():
+        """The runner image and VM slot are ready."""
+
+    async def admit():
+        """Spend the remaining placement time after acquiring the new hold."""
+        assert list(reservations.held.values()) == [("us-central1-a", "e2-standard-4")]
+        h.now += timedelta(seconds=h.settings.placement_total_seconds + 1)
+
+    with runner_launch_preparation(prepare, admit=admit):
+        expired = await h.runner.status(handle, observer=observer)
+
+    assert len(h.batch.requests) == 1
+    assert expired.status is RunStatus.FAILED
+    assert expired.failure_reason == "capacity_unavailable"
+    assert expired.failure_retryable is True
+    assert reservations.held == {}
+
+
 async def test_preparation_cannot_revive_an_expired_placement_budget(tmp_path):
     """Capacity already spent before the image hold remains a terminal refusal."""
     from ge_core.runner_images import runner_launch_preparation

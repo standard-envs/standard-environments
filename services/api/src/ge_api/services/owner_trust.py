@@ -161,6 +161,8 @@ async def privileged_verifier_approved(
     On-demand versions can use existing trust receipts. Prebuilt versions use review."""
     if session is None or task_id is None or archive_digest is None:
         return False
+    # Bind the receipt to the exact version and its current contributor so a
+    # changed digest or contributor cannot inherit past approval.
     owner_trusted = sa.exists().where(
         TaskOwnerTrust.task_id == Task.task_id,
         TaskOwnerTrust.digest == Task.digest,

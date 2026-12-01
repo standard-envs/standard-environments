@@ -254,6 +254,8 @@ from ge_core.adapters.model_catalogs import (
     build_model_catalog_service,
 )
 from ge_core.bundle import (
+    MAX_BUNDLE_DECOMPRESSED_BYTES,
+    MAX_TREE_ENTRIES,
     SKILL_OVERLAY_CONFIG_KEY,
     admission_view,
     evict_bundles,
@@ -282,6 +284,7 @@ from ge_core.harbor.attempt_outcome import (
     SOURCE_EVIDENCE_INVALID,
     TIMEOUT_ZERO_KEY,
 )
+from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.harbor.local_image_staging import LocalImageUnavailable
 from ge_core.harbor.regrade_policy import (
@@ -290,7 +293,10 @@ from ge_core.harbor.regrade_policy import (
 from ge_core.harbor.task_env import required_host_vars
 from ge_core.harbor.trajectory_metrics import checked_cache_writes
 from ge_core.lanes import RUNNER_IMAGE_LANES, VM_LANES, finish_queue_for
-from ge_core.layer_manifest import LayerManifestError
+from ge_core.layer_manifest import (
+    MAX_LAYER_MANIFEST_BYTES,
+    LayerManifestError,
+)
 from ge_core.live.watcher import TrialWatcher
 from ge_core.live_trajectory import LiveStreamState
 from ge_core.models.credential import (
@@ -369,6 +375,7 @@ from ge_core.task_judge import (
     UnroutableTaskJudge,
 )
 from ge_core.task_tree import ManifestPath
+from ge_core.thread_work import joined, shielded_thread
 from ge_worker import store
 from ge_worker.cli_model_listing import (
     ListingDeps,
@@ -2905,24 +2912,35 @@ class JobService:
                 return job
             await self._require_launch_owner(session, job, run_id, lock=False)
             runner = await self._prepared_launch_runner(job, session)
-            # Policy identity can await, so read stop intent again after it:
-            # nothing awaits between this read and the submit.
+            # Policy identity can await, so recheck stop intent before handoff.
             if await self._stopped_before_launch(session, job):
                 return job
             # Batch can still park an unstarted trial on its next status look.
             # Local Docker has no reservation and continues once submit begins.
-            # Entering submit gives the runner the inputs. Cancellation may
-            # leave its setup thread running, so only restore cleanup after a
-            # failed return and affirmative proof that the runtime is inactive.
+            # Submit owns these inputs until setup settles and the runtime is
+            # proven inactive, or terminal cleanup takes over.
             submitted_inputs = unstarted_inputs.pop_all()
+            submit = self._with_observer(job, runner, runner.submit, spec)
+            submitted = (
+                asyncio.create_task(submit) if task_bundle_root is not None else None
+            )
             try:
-                handle = await self._with_observer(job, runner, runner.submit, spec)
-            except Exception:
+                handle = (
+                    await joined(submitted) if submitted is not None else await submit
+                )
+            except (Exception, asyncio.CancelledError):
                 if (
-                    task_bundle_root is not None
-                    and await self._runtime_state(job) is RuntimeState.INACTIVE
+                    submitted is not None
+                    and not submitted.cancelled()
+                    and submitted.exception() is not None
                 ):
-                    unstarted_inputs.push_async_callback(submitted_inputs.aclose)
+
+                    async def discard_failed_inputs() -> None:
+                        """Close the detached stack after proving shutdown."""
+                        if await self._runtime_state(job) is RuntimeState.INACTIVE:
+                            await submitted_inputs.aclose()
+
+                    await joined(asyncio.create_task(discard_failed_inputs()))
                 raise
         except store.StaleRun:
             raise
@@ -5834,7 +5852,12 @@ class JobService:
         )
 
     async def _approve_job_verifier(
-        self, session: AsyncSession, job: JobSubmission, archive_digest: str | None
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        archive_digest: str | None,
+        *,
+        private_task: Path | None = None,
     ) -> bool:
         """Resolve a retained job's exact subject before granting verifier authority."""
         if archive_digest is None:
@@ -5851,7 +5874,30 @@ class JobService:
             )
             if draft_run is not None:
                 return False
-        return await privileged_verifier_approved(session, task_id, archive_digest)
+        if task_id is None:
+            return False
+        if await privileged_verifier_approved(session, task_id, archive_digest):
+            return True
+        # The restore command changes the address, so reproduce its full manifest.
+        storage = self._services.storage if private_task is not None else None
+        if storage is None or private_task is None:
+            return False
+        try:
+            # Local restores check both gzip signature bytes. Batch's admission_view
+            # checks the leading manifest byte independently.
+            if await storage.get_prefix(archive_digest, 2) != b"\x1f\x8b":
+                return False
+            # The encoder sorts path strings for both this digest and a layered put.
+            restored_digest = await shielded_thread(
+                strict_tree_digest,
+                private_task,
+                max_bytes=MAX_BUNDLE_DECOMPRESSED_BYTES,
+                max_entries=MAX_TREE_ENTRIES,
+                max_manifest_bytes=MAX_LAYER_MANIFEST_BYTES,
+            )
+        except (OSError, ValueError):
+            return False
+        return await privileged_verifier_approved(session, task_id, restored_digest)
 
     async def _require_job_compose(
         self,
@@ -5878,12 +5924,18 @@ class JobService:
                             root, job.environment, approve_verifier=approve_verifier
                         )
             else:
+                bundle_root = self._services.settings.bundle_root
+                local_root = resolve_task_path(
+                    path, bundle_root, task_bundle_root=task_bundle_root
+                )
+                if task_bundle_root is not None and managed_task_reference_digest(
+                    path, bundle_root
+                ):
+                    approve_verifier = functools.partial(
+                        approve_verifier, private_task=local_root
+                    )
                 await require_task_compose(
-                    resolve_task_path(
-                        path,
-                        self._services.settings.bundle_root,
-                        task_bundle_root=task_bundle_root,
-                    ),
+                    local_root,
                     job.environment,
                     approve_verifier=approve_verifier,
                 )
@@ -6367,7 +6419,6 @@ class JobService:
                 async def prepare_next_phase() -> None:
                     """A phase boundary gates capacity; live VMs are always observed."""
                     try:
-                        await self._require_job_compose(session, job)
                         delay = await self._prepare_runner_image(session, job)
                     except ValueError as exc:
                         raise RunnerPreparationFailed(str(exc)) from exc
@@ -6375,6 +6426,13 @@ class JobService:
                         raise RunnerPreparationPending()
                     if not await self._reacquire_prepared_vm_slot(session, job):
                         raise RunnerPreparationPending()
+
+                async def admit_next_phase() -> None:
+                    """Keep permanent archive failures on the phase cleanup path."""
+                    try:
+                        await self._require_job_compose(session, job)
+                    except ValueError as exc:
+                        raise RunnerPreparationFailed(str(exc)) from exc
 
                 async def checkpoint_phase(external_ref: str, preparing: bool) -> None:
                     """Keep cross-host recovery ahead of local handle writes."""
@@ -6384,7 +6442,9 @@ class JobService:
 
                 try:
                     with runner_launch_preparation(
-                        prepare_next_phase, checkpoint=checkpoint_phase
+                        prepare_next_phase,
+                        checkpoint=checkpoint_phase,
+                        admit=admit_next_phase,
                     ):
                         current = await self._runner_status(
                             job, handle, session=session

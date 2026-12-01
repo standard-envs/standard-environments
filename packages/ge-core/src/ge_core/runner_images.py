@@ -115,6 +115,9 @@ PROBE_REASONS = tuple(f"{provider}_probe_failed:" for provider in RUNNER_MODULES
 _LAUNCH_PREPARATION: ContextVar[Callable[[], Awaitable[None]] | None] = ContextVar(
     "runner_launch_preparation", default=None
 )
+_PHASE_ADMISSION: ContextVar[Callable[[], Awaitable[None]] | None] = ContextVar(
+    "runner_phase_admission", default=None
+)
 
 _PREPARATION_CHECKPOINT: ContextVar[Callable[[str, bool], Awaitable[None]] | None] = (
     ContextVar("runner_preparation_checkpoint", default=None)
@@ -166,13 +169,16 @@ def runner_launch_preparation(
     prepare: Callable[[], Awaitable[None]],
     *,
     checkpoint: Callable[[str, bool], Awaitable[None]] | None = None,
+    admit: Callable[[], Awaitable[None]] | None = None,
 ) -> Iterator[None]:
     """Bind preparation only to new phase launches in this status invocation."""
     token = _LAUNCH_PREPARATION.set(prepare)
     checkpoint_token = _PREPARATION_CHECKPOINT.set(checkpoint)
+    admission_token = _PHASE_ADMISSION.set(admit)
     try:
         yield
     finally:
+        _PHASE_ADMISSION.reset(admission_token)
         _LAUNCH_PREPARATION.reset(token)
         _PREPARATION_CHECKPOINT.reset(checkpoint_token)
 
@@ -182,6 +188,13 @@ async def prepare_before_launch() -> None:
     prepare = _LAUNCH_PREPARATION.get()
     if prepare is not None:
         await prepare()
+
+
+async def admit_before_create() -> None:
+    """Check a new VM's inputs after preparation and placement are ready."""
+    admit = _PHASE_ADMISSION.get()
+    if admit is not None:
+        await admit()
 
 
 async def checkpoint_runner_preparation(external_ref: str, *, preparing: bool) -> None:

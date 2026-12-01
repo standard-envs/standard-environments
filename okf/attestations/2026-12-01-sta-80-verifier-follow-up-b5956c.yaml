@@ -1,0 +1,140 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T16:07:37.729199Z"
+  kind: reread
+  status: pass
+  method: "Read the launch admission and cleanup passages against JobService claim, poll, and GcpBatchRunner._create. Checked mocked held polls, restored archive matching, and runtime proof after cancelled setup. The other sections were not reread."
+  details: "Batch validates before phase creation after holds clear. Local launches match restored legacy bundles by the canonical manifest digest and reclaim failed cancelled attempts only after setup settles and runtime inactivity is proven."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T16:07:37.729199Z"
+  kind: reread
+  status: pass
+  method: "Read the launch admission and cleanup passages against JobService claim, poll, and GcpBatchRunner._create. Checked mocked held polls, restored archive matching, and runtime proof after cancelled setup. The other sections were not reread."
+  details: "Batch validates before phase creation after holds clear. Local launches match restored legacy bundles by the canonical manifest digest and reclaim failed cancelled attempts only after setup settles and runtime inactivity is proven."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T16:07:37.729199Z"
+  kind: reread
+  status: pass
+  method: "Read the launch admission and cleanup passages against JobService claim, poll, and GcpBatchRunner._create. Checked mocked held polls, restored archive matching, and runtime proof after cancelled setup. The other sections were not reread."
+  details: "Batch validates before phase creation after holds clear. Local launches match restored legacy bundles by the canonical manifest digest and reclaim failed cancelled attempts only after setup settles and runtime inactivity is proven."
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T16:07:39.496360Z"
+  kind: reread
+  status: pass
+  method: "Read Runner preparation and phase separation against GcpBatchRunner._create and the worker poll callback. The remaining sections were not reread."
+  details: "The extra admission check moved to the VM create path. Distinct VM phases and preparation image selection are preserved."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T16:07:41.150223Z"
+  kind: reread
+  status: pass
+  method: "Read Stage 6 admission and runner handoff against ge_worker service and GcpBatchRunner._create. The remaining stages were not reread."
+  details: "Phase creation now calls the worker admission check after hold decisions. Queueing, handle persistence and ingest are preserved."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T16:07:42.854741Z"
+  kind: reread
+  status: pass
+  method: "Read the task source and Compose admission passages against bundle.resolve_task_path, resolve_task_references and the worker JobSpec. The remaining sections were not reread."
+  details: "Resolver docstrings describe the existing per-launch task root and shared skill root."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T16:07:44.510074Z"
+  kind: reread
+  status: pass
+  method: "Read TM-27 staging and launch permissions, and the version-write guard table, against bundles.parse_bundle and canonical import. The remaining sections were not reread."
+  details: "The staging note records the shared canonical dry-run parser. Version authorization and the published threat controls keep their existing rules."
+- note: "okf/architectures/task-orgs.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T16:07:44.510074Z"
+  kind: reread
+  status: pass
+  method: "Read TM-27 staging and launch permissions, and the version-write guard table, against bundles.parse_bundle and canonical import. The remaining sections were not reread."
+  details: "The staging note records the shared canonical dry-run parser. Version authorization and the published threat controls keep their existing rules."
+- note: "okf/architectures/source-image-approval.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T16:07:46.131273Z"
+  kind: reread
+  status: pass
+  method: "Read the exact-version owner trust paragraph against privileged_verifier_approved and its mocked SQL predicate test. The remaining sections were not reread."
+  details: "The SQL note records the existing exact task, digest and current-owner assertions."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T19:06:19.990747Z"
+  kind: reread
+  status: pass
+  method: "Read the Batch create-time guard and legacy tarball passages against the worker poll callback and the red-then-green fixture. The other sections were not reread."
+  details: "The create-time guard retains the prior permanent preparation classification for invalid archived input. Compose refusals still settle as environment configuration failures."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T19:06:19.990747Z"
+  kind: reread
+  status: pass
+  method: "Read the Batch create-time guard and legacy tarball passages against the worker poll callback and the red-then-green fixture. The other sections were not reread."
+  details: "The create-time guard retains the prior permanent preparation classification for invalid archived input. Compose refusals still settle as environment configuration failures."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T19:20:06.450018Z"
+  kind: reread
+  status: pass
+  method: "Read the ordinary advance and reservation paragraphs against GcpBatchRunner._complete_advance, _create, and _release. Compared the failing-first and passing fake-provider hop. The other sections were not reread."
+  details: "A replacement refused before create releases its new, unrecorded hold through the reservation release operation shared with terminal cleanup."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T19:42:12.159904Z"
+  kind: reread
+  status: pass
+  method: "Read the replacement cleanup paragraph against GcpBatchRunner._create and JobService._checkpoint_runner_preparation, and exercised the refused and concurrent-cancellation cases with the fake provider. The other sections were not reread."
+  details: "The pre-intent owner checkpoint rejects cancellation without launching a VM and now shares admission failure cleanup for the unrecorded hold."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T19:42:13.760557Z"
+  kind: reread
+  status: pass
+  method: "Read the retained launch and Compose admission passages against _approve_job_verifier, strict_tree_digest and the canonical encoder. Verified encoding on the existing worker thread in the restored-archive cases. The other sections were not reread."
+  details: "The bounded build, canonical sort, serialization and hash now run in one shielded thread. The restore digest and approval semantics are unchanged."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T19:42:13.760557Z"
+  kind: reread
+  status: pass
+  method: "Read the retained launch and Compose admission passages against _approve_job_verifier, strict_tree_digest and the canonical encoder. Verified encoding on the existing worker thread in the restored-archive cases. The other sections were not reread."
+  details: "The bounded build, canonical sort, serialization and hash now run in one shielded thread. The restore digest and approval semantics are unchanged."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T20:15:28.481988Z"
+  kind: reread
+  status: pass
+  method: "Read the replacement release and reconciliation passages against _create, the joined helper and reconcile, then ran the mocked provider-timeout and repeated-cancellation cases. The rest of the note was not reread."
+  details: "A pre-intent replacement release drains before task cancellation propagates. A failed delete is logged and the original refusal or cancellation propagates; existing reconcile reclaims the hold once its known owner is inactive."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T20:33:36.238308Z"
+  kind: reread
+  status: pass
+  method: "Reread the merged verifier admission and separate campaign queue passages against JobService._require_job_compose, admission_view, serve_asks in campaign_follow_asks, and the isolation test. The rest of the note was not reread."
+  details: "The verifier admission rule and independent campaign comparison queue coexist after rebasing onto f111adc87. The probe note distinguishes Batch manifest reads from the local gzip check."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T20:56:31.966160Z"
+  kind: reread
+  status: pass
+  method: "Reread the launch input and related admission paragraphs against the worker failed-submit branch, the joined helper and both forced-cancellation cases. The rest of the notes was not reread."
+  details: "Cancellation drains the runtime proof and detached attempt cleanup after a settled submit failure. Active or uncertain inputs remain under terminal cleanup, and resolver docstrings retain all task and skill root rules."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T20:56:31.966160Z"
+  kind: reread
+  status: pass
+  method: "Reread the launch input and related admission paragraphs against the worker failed-submit branch, the joined helper and both forced-cancellation cases. The rest of the notes was not reread."
+  details: "Cancellation drains the runtime proof and detached attempt cleanup after a settled submit failure. Active or uncertain inputs remain under terminal cleanup, and resolver docstrings retain all task and skill root rules."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T21:27:19.986205Z"
+  kind: reread
+  status: pass
+  method: "Read the placement budget and replacement release passages against _create, _gate_before_create, and _expire_budget. Compared the fake replacement hop before and after the fix. The rest of the note was not reread."
+  details: "Rechecking the existing placement deadline after the owner checkpoint prevents an expired replacement from recording intent. The shared expiry path releases the unrecorded hold and retains the existing retryable capacity outcome."

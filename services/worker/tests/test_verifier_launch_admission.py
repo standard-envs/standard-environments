@@ -2,22 +2,27 @@
 
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
+from threading import get_ident
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 
-from ge_api.db.tables import DraftRevisionRun, ValidityGateRun
+from ge_api.db.tables import DraftRevisionRun, Task, ValidityGateRun
 from ge_api.services import sandbox, trial_analysis
+from ge_api.services.bundle_restore import restore_layered_bundles
+from ge_api.services.bundles import harbor_content_digest
 from ge_api.services.jobs import prepare_task_job
 from ge_api.services.sandbox import TaskComposeRunRefused
+from ge_core import layer_manifest
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import materialise_bundle, resolve_task_references, task_reference
+from ge_core.gcp_batch.testing import Harness
 from ge_core.harbor.compose_networks import VerifierApprovalRequired
-from ge_core.ports.runner import RunHandle
-from ge_core.runner_images import prepare_before_launch
+from ge_core.ports.runner import PlacementObserver, RunHandle, SettledPlacement
+from ge_core.runner_images import admit_before_create, prepare_before_launch
 from ge_worker import service as worker
 
 
@@ -153,10 +158,19 @@ async def test_analysis_retry_materialises_its_saved_archive_for_launch(
     assert observed == ["# saved analysis\n"]
 
 
-@pytest.mark.parametrize("environment", ["docker", "gke", "gcpbatch"])
+@pytest.mark.parametrize(
+    ("environment", "restore"),
+    [
+        ("docker", False),
+        ("gke", False),
+        ("gcpbatch", False),
+        ("docker", True),
+        ("gke", True),
+    ],
+)
 @pytest.mark.parametrize("exact_archive", [False, True])
 async def test_worker_bundle_approval_matches_the_archive(
-    tmp_path, environment, exact_archive
+    tmp_path, monkeypatch, environment, restore, exact_archive
 ):
     """Both worker paths run real Compose admission against the pinned archive."""
     storage = LocalFileStorage(tmp_path / "store")
@@ -170,11 +184,35 @@ async def test_worker_bundle_approval_matches_the_archive(
     (source / "tests" / "docker-compose.yaml").write_text(
         "services:\n  main:\n    cgroup: host\n"
     )
-    stored = await storage.put_dir_layered(source)
+    script = source / "tests" / "check.sh"
+    script.write_text("#!/bin/sh\ntrue\n")
+    stored = await (
+        storage.put_dir(source) if restore else storage.put_dir_layered(source)
+    )
+    task_id = uuid4()
+    approved_digest = stored.digest if exact_archive else "sha256:" + "b" * 64
+    if restore:
+        task = Task(
+            task_id=task_id,
+            archive_digest=stored.digest,
+            digest=harbor_content_digest(source),
+        )
+        report = await restore_layered_bundles(
+            AsyncMock(scalars=AsyncMock(return_value=[task])), storage
+        )
+        assert report.restored == {stored.digest: task.archive_digest}
+        assert task.archive_digest != stored.digest
+        approved_digest = task.archive_digest
+        if not exact_archive:
+            # File modes are part of the layered address but not the Harbor digest.
+            script.chmod(0o755)
+            assert harbor_content_digest(source) == task.digest
+            approved_digest = (await storage.put_dir_layered(source)).digest
+            assert approved_digest != task.archive_digest
     ref = task_reference(stored.digest)
     job = SimpleNamespace(
         job_id=uuid4(),
-        task_id=uuid4(),
+        task_id=task_id,
         kind=worker.HARBOR_RUN_KIND,
         environment=environment,
         harbor_job_config={"tasks": [{"path": ref}]},
@@ -185,7 +223,6 @@ async def test_worker_bundle_approval_matches_the_archive(
         storage=storage,
         settings=SimpleNamespace(bundle_root=cache, runner_work_dir=tmp_path / "runs"),
     )
-    approved_digest = stored.digest if exact_archive else "sha256:" + "b" * 64
 
     async def lookup(query):
         """Approve the one exact stored subject and digest."""
@@ -197,12 +234,23 @@ async def test_worker_bundle_approval_matches_the_archive(
     session = AsyncMock(
         get=AsyncMock(return_value=None), scalar=AsyncMock(side_effect=lookup)
     )
+    encoding_threads = []
+    loop_thread = get_ident()
+    original_encode = layer_manifest._encode
+
+    def record_encoding(entries, *, version):
+        """Record which thread serializes the admission manifest."""
+        encoding_threads.append(get_ident())
+        return original_encode(entries, version=version)
+
     async with AsyncExitStack() as inputs:
         root = service._fresh_launch_task_root(job, inputs)
         if root is not None:
             await prepare_task_job(
                 job, storage=storage, bundle_root=cache, task_bundle_root=root
             )
+        if restore:
+            monkeypatch.setattr(layer_manifest, "_encode", record_encoding)
         if exact_archive:
             await service._require_job_compose(session, job, task_bundle_root=root)
         else:
@@ -210,7 +258,9 @@ async def test_worker_bundle_approval_matches_the_archive(
                 TaskComposeRunRefused, match="requires reviewer approval"
             ):
                 await service._require_job_compose(session, job, task_bundle_root=root)
-    session.scalar.assert_awaited_once()
+    assert session.scalar.await_count == (2 if restore else 1)
+    if restore:
+        assert encoding_threads and loop_thread not in encoding_threads
 
 
 @pytest.mark.parametrize("environment", ["docker", "gke", "gcpbatch"])
@@ -307,16 +357,20 @@ async def test_batch_phase_cancels_a_compose_refusal(
             else cancelled
         )
     )
-    prepare_image = AsyncMock()
+    prepare_image = AsyncMock(return_value=None)
     monkeypatch.setattr(sandbox, "validate_task_compose", validate)
     monkeypatch.setattr(service, "_require_job_compose", check)
     monkeypatch.setattr(service, "_prepare_runner_image", prepare_image)
+    monkeypatch.setattr(
+        service, "_reacquire_prepared_vm_slot", AsyncMock(return_value=True)
+    )
     monkeypatch.setattr(service, "_relock_owned", AsyncMock(return_value=job))
     monkeypatch.setattr(service, "_runner_cancel", runner_cancel)
 
     async def status(*_args, **_kwargs):
         """Run the next-phase hook before the runner could create a VM."""
         await prepare_before_launch()
+        await admit_before_create()
         pytest.fail("Batch continued to phase launch without verifier approval")
 
     monkeypatch.setattr(service, "_runner_status", status)
@@ -333,12 +387,126 @@ async def test_batch_phase_cancels_a_compose_refusal(
         await service.poll(session, job, finish=False)
 
     runner_cancel.assert_awaited_once()
-    prepare_image.assert_not_awaited()
+    prepare_image.assert_awaited_once()
     assert job.terminal_status is worker.RunStatus.FAILED
     assert job.terminal_error.startswith("gcpbatch refused task:")
     assert str(refusal) in job.terminal_error
     assert job.failure_retryable is False
     assert job.failure_reason == "environment_configuration"
+
+
+async def test_batch_phase_settles_a_legacy_archive_refusal(monkeypatch):
+    """A retained tarball that cannot be admitted fails instead of retrying forever."""
+    digest = "sha256:" + "a" * 64
+    job = worker.JobSubmission(
+        job_id=uuid4(),
+        kind=worker.HARBOR_RUN_KIND,
+        environment="gcpbatch",
+        status=worker.RunStatus.RUNNING,
+        external_ref="held",
+        workflow_run_id="owner",
+        harbor_job_config={"tasks": [{"path": task_reference(digest)}]},
+    )
+    service = object.__new__(worker.JobService)
+    storage = SimpleNamespace(get_prefix=AsyncMock(return_value=b"\x1f"))
+    service._services = SimpleNamespace(storage=storage)
+    cancelled = RunHandle(job_id=job.job_id, status=worker.RunStatus.CANCELLED)
+    runner_cancel = AsyncMock(return_value=cancelled)
+    monkeypatch.setattr(service, "_prepare_runner_image", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        service, "_reacquire_prepared_vm_slot", AsyncMock(return_value=True)
+    )
+    monkeypatch.setattr(service, "_relock_owned", AsyncMock(return_value=job))
+    monkeypatch.setattr(service, "_runner_cancel", runner_cancel)
+
+    async def status(*_args, **_kwargs):
+        """Reach the real archive check without creating a Batch VM."""
+        await prepare_before_launch()
+        await admit_before_create()
+        pytest.fail("Batch reached VM creation with a legacy archive")
+
+    monkeypatch.setattr(service, "_runner_status", status)
+
+    await service.poll(AsyncMock(), job, finish=False)
+
+    storage.get_prefix.assert_awaited_once_with(digest, 1)
+    runner_cancel.assert_awaited_once()
+    assert job.terminal_status is worker.RunStatus.FAILED
+    assert "legacy tarball bundle" in job.terminal_error
+    assert job.failure_reason == "runner_image_preparation_failed"
+    assert job.failure_retryable is False
+
+
+@pytest.mark.parametrize("hold", ["image", "worker_capacity", "provider_quota"])
+async def test_a_batch_phase_checks_compose_only_when_creating_a_vm(
+    monkeypatch, tmp_path, hold
+):
+    """Held polls skip bundle reads, and create sees a fresh admission decision."""
+    harness = Harness(tmp_path)
+    spec = harness.spec()
+    handle = await harness.runner.submit(spec)
+    job = worker.JobSubmission(
+        job_id=spec.job_id,
+        kind=worker.HARBOR_RUN_KIND,
+        environment="gcpbatch",
+        status=worker.RunStatus.RUNNING,
+        external_ref=handle.external_ref,
+        workflow_run_id="owner",
+    )
+    service = object.__new__(worker.JobService)
+    observer = AsyncMock(spec=PlacementObserver)
+    observer.cancel_requested.return_value = False
+    observer.group_cancelled_at.return_value = None
+    observer.group_paused_at.return_value = None
+    observer.current_placement.return_value = None
+    observer.attempt_ended.return_value = None
+    waiting = True
+
+    async def image(_session, _job):
+        """Defer the runner image only during the image hold."""
+        return 1 if waiting and hold == "image" else None
+
+    async def slot(_session, _job):
+        """Keep the worker slot unavailable during its capacity hold."""
+        return not (waiting and hold == "worker_capacity")
+
+    async def status(_job, handle, *, session):
+        """Advance the fake-provider runner under the worker's callbacks."""
+        return await harness.runner.status(handle, observer=observer)
+
+    async def placement(*_args, **_kwargs):
+        """Report zero eligible quota until the provider hold clears."""
+        if waiting and hold == "provider_quota":
+            return SettledPlacement(0, quota_paced={"wave_size": 0})
+        return None
+
+    async def validate(_session, _job):
+        """Check admission runs before the adapter requests a Batch job."""
+        assert not harness.batch.requests
+
+    observer.attempt_started.side_effect = placement
+    validate_compose = AsyncMock(side_effect=validate)
+    monkeypatch.setattr(service, "_require_job_compose", validate_compose)
+    monkeypatch.setattr(service, "_prepare_runner_image", image)
+    monkeypatch.setattr(service, "_reacquire_prepared_vm_slot", slot)
+    monkeypatch.setattr(service, "_runner_status", status)
+    monkeypatch.setattr(service, "_checkpoint_runner_preparation", AsyncMock())
+    monkeypatch.setattr(service, "_record_provider_metadata", AsyncMock())
+    monkeypatch.setattr(service, "_schedule_live_preview", lambda _job: None)
+
+    session = AsyncMock()
+    for _ in range(2):
+        assert (
+            await service.poll(session, job, finish=False)
+        ).status is worker.RunStatus.RUNNING
+        assert not harness.batch.requests
+    validate_compose.assert_not_awaited()
+
+    waiting = False
+    await service.poll(session, job, finish=False)
+
+    validate_compose.assert_awaited_once_with(session, job)
+    assert len(harness.batch.requests) == 1
 
 
 @pytest.mark.parametrize(
