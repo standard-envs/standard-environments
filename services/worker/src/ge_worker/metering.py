@@ -103,17 +103,26 @@ async def _launch_rates(
     if not has_priced_parts(shape):
         return None, None
     on = started_at.astimezone(BILL_DAY).date()
-    prices = [
-        PriceRow(p.price_id, p.sku, p.region, p.unit, p.unit_price, p.effective_from)
-        # Oldest recorded first: `_price_for` gives a same-day tie to the later row.
-        for p in await session.scalars(
+    rows = list(
+        await session.scalars(
             sa.select(ComputePrice)
+            .distinct(ComputePrice.sku)
             .where(
                 ComputePrice.region.is_not_distinct_from(shape.region),
                 ComputePrice.effective_from <= on,
             )
-            .order_by(ComputePrice.recorded_at)
+            .order_by(
+                ComputePrice.sku,
+                ComputePrice.effective_from.desc(),
+                ComputePrice.recorded_at.desc(),
+            )
         )
+    )
+    # Oldest recorded first: `_price_for` gives a same-day tie to the later row.
+    rows.sort(key=lambda row: row.recorded_at)
+    prices = [
+        PriceRow(p.price_id, p.sku, p.region, p.unit, p.unit_price, p.effective_from)
+        for p in rows
     ]
     cost_rate = rate_micros(shape, prices, on)
     if cost_rate is None:
@@ -182,6 +191,10 @@ async def _record_estimate(
         attempt.lane, Decimal(attempt.cost_micros_per_second), seconds
     )
     start_month = month_of(attempt.started_at.astimezone(BILL_DAY))
+    # Review note (PR 3162): deliberately skips IMPORT_LOCK, which ge-billing holds up
+    # to 5 min and close_month holds across BigQuery; blocking record_close would stall
+    # job terminal acks behind billing. close_month and month_lines never read estimate
+    # rows, and no reader filters kind='estimate' by booked_month.
     closed = set(
         await session.scalars(
             sa.select(ComputeMonthClose.invoice_month).where(
@@ -201,6 +214,15 @@ async def _record_estimate(
 
 async def record_launch(session: AsyncSession, launch: Launch) -> None:
     """Insert *launch* with its fixed per-second rates unless already recorded."""
+    if (
+        await session.scalar(
+            sa.select(ComputeUsageAttempt.attempt_id).where(
+                ComputeUsageAttempt.attempt_key == launch.attempt_key
+            )
+        )
+        is not None
+    ):
+        return
     vcpus, memory_mib = launch.vcpus, launch.memory_mib
     if vcpus is None and launch.machine_type:
         shape = machine_shape(launch.machine_type)

@@ -243,6 +243,28 @@ async def test_record_launch_stores_fixed_cost_and_charge_rates() -> None:
     assert params["charge_micros_per_second"] == Decimal("1120")
 
 
+async def test_record_launch_skips_existing_key_and_uses_distinct_on_sku() -> None:
+    """Duplicate launches skip price reads; new launches select DISTINCT ON sku."""
+    existing = _attempt_orm(cost_rate=Decimal("560"))
+    dup_session = _FakeSession(
+        prices=BASE_PRICES, attempts={existing.attempt_key: existing}
+    )
+    await record_launch(dup_session, _batch_launch())  # type: ignore[arg-type]
+    assert dup_session.inserts == []
+    assert not any("compute_prices" in s for s in dup_session.selects)
+    assert not any("compute_markups" in s for s in dup_session.selects)
+
+    fresh = _FakeSession(prices=BASE_PRICES)
+    await record_launch(fresh, _batch_launch())  # type: ignore[arg-type]
+    price_sqls = [s for s in fresh.selects if "FROM compute_prices" in s]
+    assert len(price_sqls) == 1
+    assert "SELECT DISTINCT ON (compute_prices.sku)" in price_sqls[0]
+    assert (
+        "ORDER BY compute_prices.sku, compute_prices.effective_from DESC"
+        in (price_sqls[0])
+    )
+
+
 async def test_record_launch_leaves_rates_null_when_unpriced_or_unknown() -> None:
     """An unpriced shape keeps both rates NULL; an unknown family skips price reads."""
     missing_region = _FakeSession(prices=BASE_PRICES)
@@ -263,7 +285,9 @@ async def test_record_launch_leaves_rates_null_when_unpriced_or_unknown() -> Non
     _, _, params = unknown.inserts[0]
     assert params["cost_micros_per_second"] is None
     assert params["charge_micros_per_second"] is None
-    assert unknown.selects == []
+    assert not any(
+        "compute_prices" in s or "compute_markups" in s for s in unknown.selects
+    )
 
 
 async def test_record_close_writes_pre_markup_estimate_with_60s_minimum() -> None:
