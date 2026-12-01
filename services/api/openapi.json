@@ -49867,21 +49867,9 @@
     },
     "/repo-sources": {
       "get": {
-        "description": "Only the caller's own, newest *limit* first; `full_name` keeps those of that\n`owner/name`, ignoring case, as `se push --repo` asks.",
+        "description": "Only the caller's own, newest first; `full_name` keeps those of that\n`owner/name`, ignoring case, as `se push --repo` asks.",
         "operationId": "listSources",
         "parameters": [
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "maximum": 200,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
           {
             "in": "query",
             "name": "full_name",
@@ -55619,7 +55607,7 @@
     },
     "/sync/token": {
       "post": {
-        "description": "Exchange a signed-in session for a five-minute replica-only token; the generation\nnamed is a lower bound on the permission list the token's queries will read.",
+        "description": "Exchange a signed-in session for a five-minute replica-only token; the generation\nnamed is a lower bound on the permission list the token's queries will read, and the\nkey prefix lets the owner's page show a key's visible start without a REST read.",
         "operationId": "token",
         "responses": {
           "200": {
