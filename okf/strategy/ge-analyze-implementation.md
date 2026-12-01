@@ -533,7 +533,14 @@ file tree and viewer (`AnalysisReport` in `analysis-report.tsx`, shared by both)
 no file until it is expanded, then opens on the results table (the sheet already shows the
 master summary; on the full report page the summary is its entry), and a link in the master analysis or a task report to a
 retained report file (`results.csv`, a section or a task) opens that file there instead
-of navigating (`useCitations`, resolved from the citing file's own path). In Model groups,
+of navigating (`useCitations`, resolved from the citing file's own path). `AnalysisReport`
+groups each task unit's `summary.md` and numerically ordered `attempt-N.md` files into one
+entry: a single-task report with no capability-group summaries collapses its sidebar to
+Summary and Results table and renders a compact Run summary table (from `results.csv`) above
+the task summary and attempts on one sheet, while group reports keep the master and group
+summaries at the top and combine each task's summary table, prose summary and attempts under
+one task entry, with trailing typed-fields JSON blocks collapsed behind a `Typed fields (JSON)`
+button (STA-119, works on stored reports without regeneration). In Model groups,
 the benchmark's SE Analyze workspace keeps that panel's expansion and file selection for
 the same row, evidence and report when it rereads a renamed sibling.
 Metrics cards and charts are `.paper` too: white in both themes, inside a mat

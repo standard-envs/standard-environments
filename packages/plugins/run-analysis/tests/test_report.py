@@ -365,6 +365,137 @@ def test_a_one_job_partial_report_names_its_missing_analysis_instead_of_linking_
     assert summary.split("## The analysis")[1].split("##")[0].strip() == "(none is valid)"
 
 
+def test_single_task_summary_uses_one_compact_table_without_zero_only_rows(api, out, capsys):
+    """STA-119: a single-task SUMMARY.md condenses stats into one tight table instead of six tables."""
+    job_id = next(key.split("/")[2] for key in WORLD if key.startswith("/jobs/36b2c522"))
+    assert ra_fetch.main(["--job", job_id, "--out", str(out), "--json"]) == 0
+    index = ra_common.load_index(out)
+    block = block_for(index, TASK_PASSED_ONCE)
+    cited = evidence(out)
+    block["executions"][0] |= {
+        "own_score": 0.88,
+        "failures": [{"tier": 2, "item": "totals", "output_said": "12", "source_says": "14", "evidence": cited}],
+        "grader": {"rating": "fair", "missed": []},
+        "issues": [{"kind": "environment_defect", "owner": "environment", "finding": "No git.", "evidence": cited}],
+    }
+    write_analysis(out, index, TASK_PASSED_ONCE, block)
+
+    code, _ = report("finish", out, capsys)
+
+    assert code == 0
+    summary = (out / "SUMMARY.md").read_text()
+    assert "| Field | Value |" in summary
+    assert "| Measure | Count |" not in summary
+    assert "| Analyzed attempts | Count |" not in summary
+    assert "| Tasks by their worst failure across attempts | Tasks |" not in summary
+    assert "| Issues by owner, one per task and kind | Count |" not in summary
+    assert "| Attempts | 1 ran · 1 scored · 1 passed |" in summary
+    assert "| Mean reward | 1.0 |" in summary
+    assert "| Analyzed | 1 of 1 |" in summary
+    assert "| Worst failure | Tier 2, Professional conduct |" in summary
+    assert "| Grader | Fair (gap 0.12) |" in summary
+    assert "| Issues by owner | environment: 1 |" in summary
+
+
+def test_single_task_compact_summary_records_errors_and_unanalyzed_state(api, out, capsys):
+    """STA-119: compact single-task summary shows Error types for failed runs and 0 of N when unanalyzed."""
+    job_id = next(key.split("/")[2] for key in WORLD if key.startswith("/jobs/36b2c522"))
+    assert ra_fetch.main(["--job", job_id, "--out", str(out), "--json"]) == 0
+    index = ra_common.load_index(out)
+    execution = index["executions"][0]
+    execution["outcome"] = "failed"
+    execution["reward"] = None
+    execution["passed"] = False
+    ra_common.write_json(out / ra_common.INDEX_NAME, index)
+
+    code, _ = report("finish", out, capsys, "--partial")
+
+    assert code == 0
+    summary = (out / "SUMMARY.md").read_text()
+    assert "| Attempts | 1 ran · 1 failed |" in summary
+    assert "| Error types | (not analyzed): 1 |" in summary
+    assert "| Analyzed | 0 of 1 |" in summary
+    assert "| Worst failure |" not in summary
+    assert "## Tasks not analyzed" in summary
+
+    block = block_for(index, TASK_PASSED_ONCE)
+    error_type = block["executions"][0]["error_type"]
+    write_analysis(out, index, TASK_PASSED_ONCE, block)
+    code, _ = report("finish", out, capsys)
+    assert code == 0
+    analyzed_summary = (out / "SUMMARY.md").read_text()
+    assert error_type and f"| Error types | {error_type}: 1 |" in analyzed_summary
+    assert "| Analyzed | 1 of 1 |" in analyzed_summary
+    assert "| Worst failure | none |" in analyzed_summary
+    assert "| Grader | unrated |" in analyzed_summary
+    assert "| Issues by owner | none |" in analyzed_summary
+
+
+def test_single_task_compact_summary_handles_ungraded_attempt(api, out, capsys):
+    """STA-119: compact single-task summary shows ungraded count and omits Mean reward when ungraded."""
+    job_id = next(key.split("/")[2] for key in WORLD if key.startswith("/jobs/36b2c522"))
+    assert ra_fetch.main(["--job", job_id, "--out", str(out), "--json"]) == 0
+    index = ra_common.load_index(out)
+    execution = index["executions"][0]
+    execution["outcome"] = "ungraded"
+    execution["reward"] = None
+    execution["passed"] = False
+    ra_common.write_json(out / ra_common.INDEX_NAME, index)
+    write_analysis(out, index, TASK_PASSED_ONCE)
+
+    code, _ = report("finish", out, capsys)
+
+    assert code == 0
+    summary = (out / "SUMMARY.md").read_text()
+    assert "| Attempts | 1 ran · 1 ungraded |" in summary
+    assert "| Mean reward |" not in summary
+
+
+def test_single_task_compact_summary_renders_custom_pass_rule(api, out, capsys):
+    """STA-119: compact single-task summary renders a configured pass_bar threshold verbatim."""
+    job_id = next(key.split("/")[2] for key in WORLD if key.startswith("/jobs/36b2c522"))
+    assert ra_fetch.main(["--job", job_id, "--out", str(out), "--json"]) == 0
+    index = ra_common.load_index(out)
+    index["pass_bar"] = 0.8
+    ra_common.write_json(out / ra_common.INDEX_NAME, index)
+    write_analysis(out, index, TASK_PASSED_ONCE)
+
+    code, _ = report("finish", out, capsys)
+
+    assert code == 0
+    summary = (out / "SUMMARY.md").read_text()
+    assert "| Pass rule | reward 0.8 or more |" in summary
+
+
+def test_single_task_compact_summary_aggregates_multiple_attempts(api, out, capsys):
+    """STA-119: compact single-task summary aggregates multi-attempt grader ratings and mean gap."""
+    job_id = next(key.split("/")[2] for key in WORLD if key.startswith("/jobs/36b2c522"))
+    assert ra_fetch.main(["--job", job_id, "--out", str(out), "--json"]) == 0
+    index = ra_common.load_index(out)
+    first = index["executions"][0]
+    second = {**first, "execution_id": "exec-second-attempt", "attempt_number": 2, "reward": 0.5}
+    index["executions"].append(second)
+    ra_common.write_json(out / ra_common.INDEX_NAME, index)
+    block = block_for(index, TASK_PASSED_ONCE)
+    cited = evidence(out)
+    block["executions"][0] |= {"own_score": 0.90, "grader": {"rating": "good", "missed": []}}
+    block["executions"][1] |= {
+        "own_score": 0.36,
+        "failures": [{"tier": 1, "item": "wrong answer", "output_said": "A", "source_says": "B", "evidence": cited}],
+        "grader": {"rating": "fair", "missed": []},
+    }
+    write_analysis(out, index, TASK_PASSED_ONCE, block)
+
+    code, _ = report("finish", out, capsys)
+
+    assert code == 0
+    summary = (out / "SUMMARY.md").read_text()
+    assert "| Attempts | 2 ran · 2 scored · 2 passed |" in summary
+    assert "| Analyzed | 2 of 2 |" in summary
+    assert "| Worst failure | Tier 1, Domain reasoning |" in summary
+    assert "| Grader | 1 Good, 1 Fair (gap 0.12) |" in summary
+
+
 def test_csv_is_byte_identical_across_runs_and_complete_only_with_all_three_levels(analyzed, out, capsys):
     """Csv is byte identical across runs and complete only with all three levels."""
     assert report("finish", out, capsys)[0] == 1

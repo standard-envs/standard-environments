@@ -1,0 +1,12 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "lane9/sta-119-single-task-report-layout"
+  at: "2026-12-01T06:30:24.871208Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/analyze-board.md for AnalysisReport, analysis-report, write_single_summary, compact_single_markdown, analyze.json, SUMMARY.md, and Typed fields (0 hits); the note's other sections outside those searches were not read in full."
+- note: "okf/architectures/docs-authoring.md"
+  by: "lane9/sta-119-single-task-report-layout"
+  at: "2026-12-01T06:30:24.871208Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/docs-authoring.md for AnalysisReport, analysis-report, write_single_summary, compact_single_markdown, analyze.json, SUMMARY.md, and Typed fields (0 hits); the note's other sections outside those searches were not read in full."
