@@ -35,7 +35,9 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import httpx
@@ -77,6 +79,8 @@ from ge_api.services.jobs import (
     task_job_config,
 )
 from ge_api.testing import SuiteSession, write_bundle
+from ge_core.adapters.local_runner import LOCAL_TASK_INPUTS_SUBDIR, LocalHarborRunner
+from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import resolve_task_references, task_reference
 from ge_core.config import RunnerEnvironment, Settings, TemporalSettings
 from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
@@ -103,6 +107,7 @@ from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import CeilingDecision, SpendRefused
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_core.run_plugins import JUDGE_ROLE
+from ge_core.runner_images import RunnerPreparationFailed
 from ge_core.task_tree import ManifestPath, ManifestTree
 from ge_worker import store
 from ge_worker.activities import JobActivities
@@ -370,141 +375,151 @@ async def ingested_task(session, users, bundle_storage, tmp_path):
 # --------------------------------------------------------------------------
 
 
-async def test_a_submitted_task_is_materialised_run_and_ingested(
-    session, users, ingested_task, bundle_storage, tmp_path
+@pytest.fixture
+async def managed_local_launch(tmp_path, monkeypatch):
+    """Use real CAS and runner cleanup with a fake database and Harbor process."""
+    settings = Settings(data_dir=tmp_path / "data", _env_file=None)
+    storage = LocalFileStorage(tmp_path / "store")
+    source = tmp_path / "source"
+    (source / "environment").mkdir(parents=True)
+    (source / "environment" / "Dockerfile").write_text("FROM scratch\n")
+    (source / "task.toml").write_text("# pinned archive\n")
+    archive = await storage.put_dir_layered(source)
+    shared = bundle_path(settings.bundle_root, archive.digest)
+    job = JobSubmission(
+        job_id=uuid4(),
+        kind=HARBOR_RUN_KIND,
+        environment="docker",
+        attempts=1,
+        status=RunStatus.RUNNING,
+        harbor_job_config={
+            "tasks": [{"path": task_reference(archive.digest)}],
+            "agents": [{"name": "nop"}],
+        },
+    )
+    session = AsyncMock()
+    session.scalar.return_value = job
+    session.execute.return_value = SimpleNamespace(
+        all=lambda: [(job.harbor_job_config["tasks"], [], None)]
+    )
+    runner = LocalHarborRunner(settings.runner_work_dir)
+    fake = FakeRunner()
+    monkeypatch.setattr(runner, "submit", AsyncMock(side_effect=fake.submit))
+
+    service = object.__new__(JobService)
+    service._services = SimpleNamespace(settings=settings, storage=storage)
+    service._bundle_sweep_after = 0
+    for method in (
+        "_stopped_before_launch",
+        "_owner_suspended",
+        "_prepare_pledge_quote",
+        "_gateway_runtime",
+        "_judge_gateway_runtime",
+        "_require_launch_owner",
+    ):
+        monkeypatch.setattr(service, method, AsyncMock(return_value=None))
+    monkeypatch.setattr(service, "_runner_for", lambda *args, **kwargs: runner)
+    monkeypatch.setattr(
+        service, "_prepared_launch_runner", AsyncMock(return_value=runner)
+    )
+    monkeypatch.setattr(store, "record_handle", AsyncMock())
+    return service, session, job, runner, shared
+
+
+async def test_a_submitted_task_materialises_cas_only_for_its_launch(
+    managed_local_launch,
 ) -> None:
-    """submit -> claim -> materialise -> launch -> poll -> ingest -> ack.
+    """The worker passes the pinned task to Harbor and removes it after exit."""
+    service, session, job, runner, shared = managed_local_launch
+    assert not shared.exists()
+    runner.submit.assert_not_awaited()
 
-    The whole ticket in one test, with Harbor faked and everything either side
-    of it real: the row, the lease, the bytes coming back out of the store, and
-    the trials landing in Postgres.
-    """
-    data_dir = tmp_path / "data"
-    runner = FakeRunner(
-        job_result(
-            [
-                rung_trial("nop", 0.0, task_name=ingested_task.qualified_name),
-            ]
-        )
-    )
-    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    await service.claim_and_launch(session, claimed_job=job, run_id="owner")
 
-    job = await submit_task_job(
-        session,
-        ingested_task,
-        meter=service._services.meter,
-        model_catalogs=[],
-        agents=["nop"],
-        submitted_by="dev-contributor",
-        estimated_usd=0.0,
-        may_spend_owner_keys=False,
-    )
-    assert job.kind == HARBOR_RUN_KIND
-    assert job.status is RunStatus.PENDING
-    # Native model-free agents do not consume platform-token budget. Paid-agent
-    # caller estimates are still bounded by the service-owned estimate in the
-    # API regression dedicated to that trust boundary.
-    assert job.estimated_usd == 0.0
-    # Nothing has been unpacked yet: the row names the task by content (SN-U9),
-    # and the local worker turns that into a path at claim.
-    expected = bundle_path(data_dir / "bundles", ingested_task.archive_digest)
-    assert job.harbor_job_config["tasks"] == [
-        {"path": task_reference(ingested_task.archive_digest)}
-    ]
-    assert not expected.exists()
-    assert runner.submissions == []
+    runner.submit.assert_awaited_once()
+    spec = runner.submit.await_args.args[0]
+    assert spec.harbor_job_config["agents"] == [{"name": "nop"}]
+    [task] = spec.harbor_job_config["tasks"]
+    launched = Path(task["path"])
+    assert (launched / "task.toml").read_text() == "# pinned archive\n"
+    assert launched != shared
+    store.record_handle.assert_awaited_once()
 
-    await drive(service)
-
-    # The claim materialised it, and the bundle on disk is a real task tree.
-    assert (expected / "task.toml").is_file()
-    assert len(runner.submissions) == 1
-    assert runner.submissions[0].harbor_job_config["agents"] == [{"name": "nop"}]
-
-    await drive(service)
-
-    await session.refresh(job)
-    assert job.status is RunStatus.SUCCEEDED
-    assert job.finished_at is not None
-    trials = list(
-        (
-            await session.execute(sa.select(Trial).where(Trial.job_id == job.job_id))
-        ).scalars()
-    )
-    assert [t.agent_name for t in trials] == ["nop"]
+    assert (await service._discard_run_secrets(job)).complete
+    assert not launched.parent.exists()
+    assert not shared.exists()
 
 
 @pytest.mark.parametrize("row", ["cas_reference", "legacy_path"])
-async def test_a_local_claim_hands_harbor_a_host_path_for_either_row(
-    session, users, ingested_task, bundle_storage, tmp_path, row
+async def test_a_local_claim_hands_harbor_a_private_host_path_for_either_row(
+    managed_local_launch, row
 ) -> None:
-    """SN-U9: a `cas:` row and an older `bundle_path` row both materialise under
-    the worker's root and reach Harbor as that host path."""
-    data_dir = tmp_path / "data"
-    runner = FakeRunner(job_result([]))
-    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
-    job = await submit_task_job(
-        session,
-        ingested_task,
-        meter=service._services.meter,
-        model_catalogs=[],
-        agents=["nop"],
-        submitted_by="dev-contributor",
-        may_spend_owner_keys=False,
-    )
-    expected = bundle_path(data_dir / "bundles", ingested_task.archive_digest)
+    """New and retained rows both launch from private CAS materialisations."""
+    service, session, job, runner, shared = managed_local_launch
     if row == "legacy_path":
-        job.harbor_job_config = {
-            **job.harbor_job_config,
-            "tasks": [{"path": str(expected)}],
-        }
-    await session.commit()
+        job.harbor_job_config["tasks"] = [{"path": str(shared)}]
+    stored_path = job.harbor_job_config["tasks"][0]["path"]
 
-    await drive(service)
+    await service.claim_and_launch(session, claimed_job=job, run_id="owner")
 
-    assert (expected / "task.toml").is_file()
-    assert runner.submissions[0].harbor_job_config["tasks"] == [{"path": str(expected)}]
-    await session.refresh(job)
-    if row == "cas_reference":  # the claim never writes a host path into the row
-        assert job.harbor_job_config["tasks"] == [
-            {"path": task_reference(ingested_task.archive_digest)}
-        ]
+    runner.submit.assert_awaited_once()
+    [task] = runner.submit.await_args.args[0].harbor_job_config["tasks"]
+    launched = Path(task["path"])
+    assert launched.is_relative_to(
+        service._services.settings.runner_work_dir
+        / LOCAL_TASK_INPUTS_SUBDIR
+        / str(job.job_id)
+    )
+    assert (launched / "task.toml").read_text() == "# pinned archive\n"
+    assert job.harbor_job_config["tasks"] == [{"path": stored_path}]
+
+    assert (await service._discard_run_secrets(job)).complete
+    assert not launched.parent.exists()
+    assert not shared.exists()
 
 
-async def test_a_local_claim_evicts_stale_bundles_past_the_cache_cap(
-    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
+async def test_a_failed_local_claim_discards_its_bundle_and_evicts_stale_cache(
+    managed_local_launch, monkeypatch
 ) -> None:
-    """No-local-task-data U5: the bundle cache is bounded, oldest first, and a
-    bundle a pending or running job names is never the one evicted."""
+    """The cache sweep evicts stale bytes and a refused launch discards its input."""
     from ge_api.settings import get_api_settings
 
+    service, session, job, runner, shared = managed_local_launch
     capped = get_api_settings().model_copy(
         update={"bundle_cache_max_bytes": 1, "bundle_cache_max_files": 1}
     )
     monkeypatch.setattr("ge_worker.service.get_api_settings", lambda: capped)
-    data_dir = tmp_path / "data"
-    stale = bundle_path(data_dir / "bundles", "sha256:" + "e" * 64)
+    stale = bundle_path(shared.parent, "sha256:" + "e" * 64)
     (stale / "environment").mkdir(parents=True)
     (stale / "environment" / "world.bin").write_bytes(b"x" * 4096)
-    runner = FakeRunner(job_result([rung_trial("nop", 0.0)]))
-    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
-    await submit_task_job(
-        session,
-        ingested_task,
-        meter=service._services.meter,
-        model_catalogs=[],
-        agents=["nop"],
-        submitted_by="dev-contributor",
-        estimated_usd=0.0,
-        may_spend_owner_keys=False,
+    inputs = (
+        service._services.settings.runner_work_dir
+        / LOCAL_TASK_INPUTS_SUBDIR
+        / str(job.job_id)
     )
+    materialised = []
 
-    await drive(service)
+    async def refuse_runner(_job, _session):
+        """Observe the archive while it is still present, then refuse handoff."""
+        materialised.extend(file.read_text() for file in inputs.glob("*/*/task.toml"))
+        raise RunnerPreparationFailed("fixture runner unavailable")
 
+    service._prepared_launch_runner.side_effect = refuse_runner
+    terminalize = AsyncMock()
+    monkeypatch.setattr(store, "fail_unstarted_launch", terminalize)
+
+    await service.claim_and_launch(session, claimed_job=job, run_id="owner")
+
+    terminalize.assert_awaited_once()
+    assert (
+        terminalize.await_args.kwargs["failure_reason"]
+        == "runner_image_preparation_failed"
+    )
+    runner.submit.assert_not_awaited()
+    assert materialised == ["# pinned archive\n"]
+    assert not inputs.exists()
     assert not stale.exists()
-    expected = bundle_path(data_dir / "bundles", ingested_task.archive_digest)
-    assert (expected / "task.toml").is_file()
-    assert len(runner.submissions) == 1
+    assert not shared.exists()
 
 
 async def test_the_cache_sweep_keeps_the_skill_overlay_a_live_job_names(

@@ -103,3 +103,17 @@
   status: pass
   method: "Compared the bundle-cache and launch section with JobService claim, gate preparation, CAS materialisation, JobSpec path resolution and LocalHarborRunner terminal cleanup. Did not reread other sections."
   details: "Round four stages managed local task archives per launch, checks that tree and hands it to Harbor."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T09:55:07.452947Z"
+  kind: reread
+  status: pass
+  method: "Read the wrapper retry paragraph against prepare_trial_analysis, the worker claim and JobSpec resolution, and test_analysis_retry_materialises_its_saved_archive_for_launch. Did not re-read the rest of the note or launch a live runner."
+  details: "Describe the private per-attempt materialization of saved CAS analysis wrappers in Docker and GKE and the retained GCP Batch CAS reference."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T10:00:42.899531Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the survey for analysis, wrapper, saved CAS, materialization, launch paths, source artifacts and run-outcome-classification. Read the linked reward-contract paragraph. The remainder was not reread."
+  details: "The linked paragraph describes reward scoring and evidence; the wrapper retry storage change does not alter those claims."

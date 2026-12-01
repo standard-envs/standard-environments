@@ -2515,7 +2515,11 @@ Cancelled Harbor analyses retain their terminal error and timestamp in analysis 
 
 Harbor analysis admission uses the configured token/rate estimate and stores it on each new job before gateway execution. Default clicks reuse active jobs without another spend check; an explicit credential change conflicts with an active route. Readiness requires an available gateway and offers caller-owned provider API keys to repair a revoked BYOK credential on every lane.
 
-Analysis report downloads commit lazy Markdown retention and release the database session before streaming bytes. Wrapper retries reuse the saved CAS task reference without reading source artifacts; local retries rematerialize the bundle while remote retries keep the CAS reference.
+Analysis report downloads commit lazy Markdown retention and release the database
+session before streaming bytes. Wrapper retries reuse the saved CAS task reference
+without reading the source artifacts. Docker and GKE materialize the saved bundle in a
+private directory for each launch attempt. The worker checks that same directory and
+passes it to Harbor. GCP Batch retries keep the CAS reference.
 
 Analysis readiness resolves the same caller-specific previous target as launch, including its harness, model, route, and credential provenance. Readiness on the owner's keys applies the caller's `may_spend_owner_keys` authorization (a route is the caller's own key exactly when `route.is_byok`, that is when it names a credential); BYOK and self-hosted routes keep their existing funding rules on every lane.
 

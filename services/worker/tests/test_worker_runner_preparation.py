@@ -20,6 +20,7 @@ from temporalio.exceptions import (
 
 from ge_api.services.temporal_control import StartedImages
 from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
+from ge_core.bundle import task_reference
 from ge_core.ports.runner import RunStatus
 from ge_core.runner_build_admission import (
     issue_build_admission as real_issue_build_admission,
@@ -31,7 +32,7 @@ from ge_worker.service import HOLD_RETRY, JobService
 
 @pytest.fixture
 def preparation(monkeypatch):
-    """Use the real worker preparation routine with controlled external probes."""
+    """Exercise image preparation with task admission and registry probes mocked."""
     request = RunnerImageRequest(
         "gcpbatch", "registry.test/ge/runner", "a" * 16, "b" * 40
     )
@@ -52,6 +53,7 @@ def preparation(monkeypatch):
         cancel_requested_at=None,
         terminal_status=None,
         environment="gcpbatch",
+        harbor_job_config={"tasks": [{"path": task_reference("sha256:" + "d" * 64)}]},
         wait_reason="runner_image",
         last_error=None,
         runner_image_workflow_id=preparation_identity(
@@ -112,6 +114,7 @@ def preparation(monkeypatch):
         "ge_worker.service.build_request", lambda *_: request, raising=False
     )
     monkeypatch.setattr(service, "_relock_owned", AsyncMock(return_value=job))
+    monkeypatch.setattr(service, "_require_job_compose", AsyncMock(return_value=None))
     session = SimpleNamespace(flush=AsyncMock(), commit=AsyncMock())
     return service, job, runner, client, session, request
 
