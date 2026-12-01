@@ -65,7 +65,7 @@ def _configure_dotenv_isolation(config: pytest.Config) -> None:
         return
     patch = pytest.MonkeyPatch()
     config.add_cleanup(patch.undo)
-    if "GE_ENVIRONMENT_NAME" not in os.environ:
+    if not any(key.casefold() == "ge_environment_name" for key in os.environ):
         patch.setenv("GE_ENVIRONMENT_NAME", "local")
     for settings in defaults:
         patch.setitem(settings.model_config, "env_file", None)

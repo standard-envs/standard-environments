@@ -1,12 +1,15 @@
 """Operator dotenv files cannot influence hermetic tests."""
 
 import os
+import runpy
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from pydantic import ValidationError
 
 from ge_core.config import Settings
 
@@ -23,6 +26,29 @@ def test_fixture_dotenv_can_be_loaded_explicitly(tmp_path, monkeypatch):
     dotenv = tmp_path / ".env"
     dotenv.write_text(f"GE_DATA_DIR={tmp_path}/fixture-data\n")
     assert Settings(_env_file=dotenv).data_dir == tmp_path / "fixture-data"
+
+
+def test_hermetic_setup_preserves_lowercase_environment_label(monkeypatch):
+    """An explicit nonlocal process label survives hermetic pytest setup."""
+    monkeypatch.delenv("GE_ENVIRONMENT_NAME", raising=False)
+    monkeypatch.setenv("ge_environment_name", "production")
+    configure = runpy.run_path(
+        str(Path(__file__).resolve().parents[3] / "conftest.py")
+    )["_configure_dotenv_isolation"]
+    cleanup = []
+    config = SimpleNamespace(
+        option=SimpleNamespace(markexpr="not live"),
+        stash=pytest.Stash(),
+        add_cleanup=cleanup.append,
+    )
+    try:
+        configure(config)
+        assert os.environ.get("GE_ENVIRONMENT_NAME") is None
+        with pytest.raises(ValidationError, match="dev_header identity is local-only"):
+            Settings(_env_file=None)
+    finally:
+        for callback in reversed(cleanup):
+            callback()
 
 
 def _run_isolated_pytest(tmp_path, source, dotenv, *args):
