@@ -16,12 +16,14 @@ them.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import csv
 import errno
 import io
 import re
-from collections import OrderedDict
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -304,8 +306,22 @@ def _pick_sheet(workbook: Any, sheet: str | None, filename: str):
     return workbook.worksheets[0]
 
 
-_XLS_CACHE_MAX = 16
-_XLS_CACHE: OrderedDict[tuple[int, int, int, int, int], bytes] = OrderedDict()
+_XLS_CACHE: contextvars.ContextVar[
+    tuple[threading.Lock, dict[tuple[int, int, int, int, int], bytes]] | None
+] = contextvars.ContextVar("ge_criteria_xls_cache", default=None)
+
+
+@contextlib.contextmanager
+def xls_conversion_cache() -> Iterator[None]:
+    """Scope a thread-safe ``.xls``-to-``.xlsx`` conversion cache to one run."""
+    if _XLS_CACHE.get() is not None:
+        yield
+        return
+    token = _XLS_CACHE.set((threading.Lock(), {}))
+    try:
+        yield
+    finally:
+        _XLS_CACHE.reset(token)
 
 
 def _xlsx_stream(artifact: OpenedArtifact) -> io.BytesIO:
@@ -313,13 +329,14 @@ def _xlsx_stream(artifact: OpenedArtifact) -> io.BytesIO:
     if artifact.suffix.lower() != ".xls":
         return artifact.bytes_io()
 
-    # Key by verified descriptor fstat so repeated checks against the same .xls
-    # reuse one conversion without touching disk paths again.
-    cache_key = artifact.stat_key()
-    cached = _XLS_CACHE.get(cache_key)
-    if cached is not None:
-        _XLS_CACHE.move_to_end(cache_key)
-        return io.BytesIO(cached)
+    active = _XLS_CACHE.get()
+    cache_key = artifact.stat_key() if active is not None else None
+    if active is not None and cache_key is not None:
+        lock, cache = active
+        with lock:
+            cached = cache.get(cache_key)
+        if cached is not None:
+            return io.BytesIO(cached)
 
     from xls2xlsx import XLS2XLSX
 
@@ -331,9 +348,10 @@ def _xlsx_stream(artifact: OpenedArtifact) -> io.BytesIO:
         XLS2XLSX(str(source), dirname=str(temp_dir)).to_xlsx(str(destination))
         converted = destination.read_bytes()
 
-    _XLS_CACHE[cache_key] = converted
-    if len(_XLS_CACHE) > _XLS_CACHE_MAX:
-        _XLS_CACHE.popitem(last=False)
+    if active is not None and cache_key is not None:
+        lock, cache = active
+        with lock:
+            cache.setdefault(cache_key, converted)
     return io.BytesIO(converted)
 
 

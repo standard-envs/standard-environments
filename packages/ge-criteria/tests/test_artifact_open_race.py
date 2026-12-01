@@ -613,23 +613,42 @@ def test_verifier_probe_refuses_post_check_parent_swap(
 def test_xls_conversion_reused_across_criteria_on_same_descriptor(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Repeated criteria against the same .xls convert once per file identity."""
+    """Scoped XLS cache reuses one conversion across threads and clears on exit."""
+    import asyncio
+
     workspace = tmp_path / "workspace"
     private_root = tmp_path / "xls-cache"
     workspace.mkdir()
     _make_xls_html(workspace / "multi.xls", "cached-ok")
-    _sheets._XLS_CACHE.clear()
     seen_dirs = _track_private_temp_dirs(monkeypatch, _sheets, private_root)
 
-    assert (
-        rk.sheet_cell_matches("multi.xls", "A1", expected="cached-ok")(workspace)
-        is True
-    )
-    assert (
-        rk.sheet_cell_matches("multi.xls", "A1", expected="cached-ok")(workspace)
-        is True
-    )
+    async def run_parallel() -> list[bool]:
+        """Evaluate multiple .xls criteria concurrently under one run cache."""
+        crit = rk.sheet_cell_matches("multi.xls", "A1", expected="cached-ok")
+        with _sheets.xls_conversion_cache():
+            assert await asyncio.to_thread(crit, workspace) is True
+            return list(
+                await asyncio.gather(
+                    *(asyncio.to_thread(crit, workspace) for _ in range(4))
+                )
+            )
+
+    assert asyncio.run(run_parallel()) == [True] * 4
     assert len(seen_dirs) == 1
+    # Cache releases cleanly once the run scope exits.
+    assert (
+        rk.sheet_cell_matches("multi.xls", "A1", expected="cached-ok")(workspace)
+        is True
+    )
+    assert len(seen_dirs) == 2
+
+    # Parent symlink cycles raise NotRegularFileError cleanly via seen_symlinks.
+    (workspace / "loop_a").symlink_to("loop_b")
+    (workspace / "loop_b").symlink_to("loop_a")
+    from ge_criteria import _evidence
+
+    with pytest.raises(_evidence.NotRegularFileError, match="loop"):
+        _evidence.open_regular(workspace / "loop_a" / "x.txt", root=workspace)
 
 
 def test_temp_copy_streams_without_home_and_dir_fd_blocks_mid_open_swap(
@@ -728,3 +747,69 @@ def test_database_staging_retries_concurrent_mutation_and_refuses_instability(
         rk.db_query_matches("snap.sqlite", "SELECT v FROM items", expected="stable")(
             workspace
         )
+
+
+def test_parent_dotdot_resolves_after_directory_symlink(tmp_path: Path) -> None:
+    """Lexical '..' walks relative to expanded directory symlinks under root."""
+    workspace = tmp_path / "workspace"
+    child = workspace / "nested" / "child"
+    child.mkdir(parents=True)
+    (workspace / "data.txt").write_text("root", encoding="utf-8")
+    (workspace / "nested" / "data.txt").write_text("nested", encoding="utf-8")
+    (workspace / "link").symlink_to(workspace / "nested" / "child")
+
+    assert (
+        rk.document_text_matches("link/../data.txt", expected="nested")(workspace)
+        is True
+    )
+
+
+def test_database_wal_generation_swap_restarts_resolution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Atomic DB+WAL replacement between open and stage restarts resolution once."""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    def build_wal_db(path: Path, tag: str) -> sqlite3.Connection:
+        """Create a WAL-mode SQLite file with uncheckpointed *tag* state."""
+        conn = sqlite3.connect(path)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("CREATE TABLE meta (k TEXT)")
+        conn.execute("INSERT INTO meta VALUES (?)", (tag,))
+        conn.commit()
+        conn.execute("CREATE TABLE items (v TEXT)")
+        conn.execute("INSERT INTO items VALUES (?)", (tag,))
+        conn.commit()
+        return conn
+
+    db_path = workspace / "gen.sqlite"
+    gen1_conn = build_wal_db(db_path, "gen1")
+    gen2_tmp = tmp_path / "gen2.sqlite"
+    gen2_conn = build_wal_db(gen2_tmp, "gen2")
+    real_resolve = database.resolve_artifact
+    swapped = False
+
+    def swap_generation_once(ws: Path, rel: str):
+        """Swap gen1 DB and WAL for gen2 files once right after opening gen1."""
+        nonlocal swapped
+        opened = real_resolve(ws, rel)
+        if not swapped:
+            swapped = True
+            gen1_conn.close()
+            db_path.unlink()
+            workspace.joinpath("gen.sqlite-wal").unlink(missing_ok=True)
+            gen2_tmp.replace(db_path)
+            tmp_path.joinpath("gen2.sqlite-wal").replace(workspace / "gen.sqlite-wal")
+        return opened
+
+    try:
+        monkeypatch.setattr(database, "resolve_artifact", swap_generation_once)
+        query = rk.db_query_matches(
+            "gen.sqlite",
+            "SELECT m.k || ':' || i.v FROM meta m, items i",
+            expected="gen2:gen2",
+        )
+        assert query(workspace) is True
+    finally:
+        gen2_conn.close()

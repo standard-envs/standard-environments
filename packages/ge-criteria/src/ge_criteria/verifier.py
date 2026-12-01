@@ -48,6 +48,7 @@ from rewardkit.runner import (
 
 from ge_criteria import _evidence
 from ge_criteria._scrub import load_redaction_values, scrub_value
+from ge_criteria._sheets import xls_conversion_cache
 
 MAX_JUDGE_ATTEMPTS = 3
 OVERALL_JUDGE_DEADLINE_SECONDS = 570.0
@@ -536,14 +537,15 @@ async def _run_all_resilient(
         on_progress(list(completed_programmatic.values()), pending)
         return result
 
-    executions = list(
-        await asyncio.gather(
-            *(
-                execute_programmatic(index, reward)
-                for index, reward in enumerate(programmatic)
+    with xls_conversion_cache():
+        executions = list(
+            await asyncio.gather(
+                *(
+                    execute_programmatic(index, reward)
+                    for index, reward in enumerate(programmatic)
+                )
             )
         )
-    )
     completed: dict[int, RewardExecution] = {}
     if not programmatic:
         on_progress([], {reward.name for reward in judged})

@@ -16,8 +16,6 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import BinaryIO
 
-_MAX_DIR_SYMLINKS = 40
-
 
 class NotRegularFileError(OSError):
     """Raised when an evidence or artifact path is not a regular file."""
@@ -89,24 +87,28 @@ class OpenedArtifact:
 
 
 def _relative_to_root(path: Path, resolved_root: Path, raw_root: Path) -> Path:
-    """Compute *path* relative to *root* without resolving workspace segments."""
-    abs_path = Path(os.path.abspath(path))
-    abs_root = Path(os.path.abspath(raw_root))
-    if abs_path.is_relative_to(abs_root):
-        return abs_path.relative_to(abs_root)
+    """Compute *path* relative to *root* while preserving ``..`` after symlinks."""
+    raw_abs = path.absolute()
+    raw_root_abs = raw_root.absolute()
+    if raw_abs.is_relative_to(raw_root_abs):
+        return raw_abs.relative_to(raw_root_abs)
     # Callers may pass an already-resolved root (e.g. /private/var on macOS)
-    # alongside an unresolved path (/var); match root inode along ancestors.
+    # alongside an unresolved path (/var); match root inode before any '..'
+    # segment so later '..' hops run against dir_fd after symlink resolution.
+    parts = raw_abs.parts
+    dotdot = parts.index("..") if ".." in parts else len(parts)
     root_stat = os.stat(resolved_root)
-    for ancestor in abs_path.parents:
+    for idx in range(dotdot, 0, -1):
+        prefix = Path(*parts[:idx])
         try:
-            anc_stat = os.stat(ancestor)
+            anc_stat = os.stat(prefix)
         except OSError:
             continue
         if (anc_stat.st_dev, anc_stat.st_ino) == (
             root_stat.st_dev,
             root_stat.st_ino,
         ):
-            return abs_path.relative_to(ancestor)
+            return Path(*parts[idx:])
     raise NotRegularFileError("path escapes its allowed artifact root")
 
 
@@ -145,7 +147,7 @@ def _open_anchored(path: Path, root: Path, flags: int) -> BinaryIO:
     root_fd = os.open(resolved_root, dir_flags)
     fd_stack: list[tuple[int, str | None]] = [(root_fd, None)]
     pending = list(rel_path.parts)
-    symlinks_followed = 0
+    seen_symlinks: set[tuple[int, int]] = set()
     try:
         while len(pending) > 1:
             seg = pending.pop(0)
@@ -163,13 +165,15 @@ def _open_anchored(path: Path, root: Path, flags: int) -> BinaryIO:
             except OSError as exc:
                 if exc.errno not in (errno.ELOOP, errno.ENOTDIR, errno.EMLINK):
                     raise
-                if not stat.S_ISLNK(os.lstat(seg, dir_fd=cur_fd).st_mode):
+                link_stat = os.lstat(seg, dir_fd=cur_fd)
+                if not stat.S_ISLNK(link_stat.st_mode):
                     raise NotRegularFileError("path is not a regular file") from exc
-                symlinks_followed += 1
-                if symlinks_followed > _MAX_DIR_SYMLINKS:
+                link_id = (link_stat.st_dev, link_stat.st_ino)
+                if link_id in seen_symlinks:
                     raise NotRegularFileError(
-                        "too many symbolic links while opening path"
+                        "symbolic link loop while opening path"
                     ) from exc
+                seen_symlinks.add(link_id)
                 target = Path(os.readlink(seg, dir_fd=cur_fd))
                 if target.is_absolute():
                     target_abs = Path(os.path.abspath(target))

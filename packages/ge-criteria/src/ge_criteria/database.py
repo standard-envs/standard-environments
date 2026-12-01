@@ -44,7 +44,6 @@ _DUCKDB_SUFFIXES = frozenset({".duckdb", ".ddb"})
 # duckdb reads these directly, which is what makes it the right default for
 # "here is a dump, query it" without an import step.
 _DUCKDB_FILE_SUFFIXES = frozenset({".parquet", ".csv", ".tsv", ".json", ".jsonl"})
-_STAGE_SNAPSHOT_ATTEMPTS = 3
 
 
 class DatabaseError(ValueError):
@@ -70,19 +69,37 @@ def _infer_engine(target: str) -> str:
     )
 
 
+class _StaleDatabaseGeneration(Exception):
+    """Raised when a WAL-bearing database pathname moved to a new inode."""
+
+
+def _verify_db_generation(workspace: Path, artifact: OpenedArtifact) -> None:
+    """Ensure *artifact.path* still identifies the opened database inode."""
+    db_id = artifact.stat_key()[:2]
+    try:
+        with open_verified_artifact(workspace, artifact.path, artifact.name) as current:
+            if current.stat_key()[:2] != db_id:
+                raise _StaleDatabaseGeneration()
+    except MissingArtifact as exc:
+        raise _StaleDatabaseGeneration() from exc
+
+
 def _stat_wal_key(
-    workspace: Path, wal_path: Path
+    workspace: Path, artifact: OpenedArtifact, wal_path: Path
 ) -> tuple[int, int, int, int, int] | None:
     """Return verified WAL sidecar stat key if present, or ``None``."""
     try:
         wal_path.lstat()
     except FileNotFoundError:
         return None
+    _verify_db_generation(workspace, artifact)
     try:
         with open_verified_artifact(workspace, wal_path, wal_path.name) as wal_artifact:
-            return wal_artifact.stat_key()
+            key = wal_artifact.stat_key()
     except MissingArtifact:
         return None
+    _verify_db_generation(workspace, artifact)
+    return key
 
 
 def _copy_wal_sidecar(
@@ -94,11 +111,13 @@ def _copy_wal_sidecar(
         wal_path.lstat()
     except FileNotFoundError:
         return None
+    _verify_db_generation(workspace, artifact)
     try:
         with open_verified_artifact(workspace, wal_path, wal_path.name) as wal_artifact:
             before = wal_artifact.stat_key()
             wal_artifact.temp_copy(copy.parent, filename=f"{copy.name}{suffix}")
             after = wal_artifact.stat_key()
+            _verify_db_generation(workspace, artifact)
             if before != after:
                 # Signal caller to retry if the WAL sidecar changed mid-copy.
                 return (-1, -1, -1, -1, -1)
@@ -114,15 +133,15 @@ def _stage_database(
 ) -> Path:
     """Copy verified DB and optional WAL sidecar in chunks as a consistent pair."""
     wal_path = artifact.path.with_name(f"{artifact.name}{wal_suffix}")
-    for _attempt in range(_STAGE_SNAPSHOT_ATTEMPTS):
+    for _retrying in (False, True):
         db_before = artifact.stat_key()
-        wal_before = _stat_wal_key(workspace, wal_path)
+        wal_before = _stat_wal_key(workspace, artifact, wal_path)
         copy = artifact.temp_copy(temp_dir)
         wal_copy = copy.with_name(f"{copy.name}{wal_suffix}")
         wal_copy.unlink(missing_ok=True)
         wal_during = _copy_wal_sidecar(workspace, artifact, copy, wal_suffix)
         db_after = artifact.stat_key()
-        wal_after = _stat_wal_key(workspace, wal_path)
+        wal_after = _stat_wal_key(workspace, artifact, wal_path)
         if db_after == db_before and wal_during == wal_before == wal_after:
             return copy
     raise DatabaseError(f"{artifact.name} changed continuously while staging snapshot")
@@ -143,15 +162,24 @@ def _query(workspace: Path, target: str, sql: str, engine: str) -> list[Row]:
 
     # Stage the verified open bytes inside a private folder outside workspace so
     # path-only DB engines read an isolated copy and clean up immediately.
-    with (
-        resolve_artifact(workspace, target) as artifact,
-        private_temp_dir() as temp_dir,
-    ):
-        wal_suffix = "-wal" if engine == "sqlite" else ".wal"
-        copy = _stage_database(workspace, artifact, temp_dir, wal_suffix)
-        if engine == "sqlite":
-            return _query_sqlite(copy, sql)
-        return _query_duckdb(copy, sql)
+    wal_suffix = "-wal" if engine == "sqlite" else ".wal"
+    for retrying in (False, True):
+        with (
+            resolve_artifact(workspace, target) as artifact,
+            private_temp_dir() as temp_dir,
+        ):
+            try:
+                copy = _stage_database(workspace, artifact, temp_dir, wal_suffix)
+            except _StaleDatabaseGeneration:
+                if retrying:
+                    raise DatabaseError(
+                        f"{artifact.name} changed generation repeatedly while staging"
+                    ) from None
+                continue
+            if engine == "sqlite":
+                return _query_sqlite(copy, sql)
+            return _query_duckdb(copy, sql)
+    raise AssertionError("unreachable")
 
 
 def _glob_literal(text: str) -> str:
