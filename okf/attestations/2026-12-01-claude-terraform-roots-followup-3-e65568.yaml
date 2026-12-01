@@ -26,3 +26,10 @@
   status: pass
   method: "reread against code"
   details: "Reread the read-loop clause against _read_names: -n, -N and -d read part of a listed line, so they give no root."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup-3"
+  at: "2026-12-01T06:44:27.448046Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Read the registry-check bullet against scripts/terraform_roots.py after the round-1 #3082 fixes: per-substitution heredoc queues, decoded $'...' marker escapes, # glued to an escape or closed substitution, keyword-in-command-position case detection, escaped backticks in quotes inside backticks, and IO numbers that must touch their operator."

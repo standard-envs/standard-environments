@@ -4,10 +4,11 @@ list the roots Deploy's terraform job applies, in order."""
 from __future__ import annotations
 
 import argparse
+import codecs
 import re
 import shlex
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +49,8 @@ READ_LOOP = re.compile(r"\bwhile\b.*?\bread\b(.*)")
 READ_NAME = re.compile(r"[A-Za-z_]\w*(?:\[[^]]*\])?")
 #: `read` options whose next word is their argument rather than a variable.
 READ_ARGUMENT = set("dinNptu")
+#: A redirection's descriptor number, which must touch its operator (`2>`, not `2 >`).
+IO_NUMBER = re.compile(r"(?<!\S)(\d+)(?=[<>])")
 DONE = re.compile(r"^\s*done\b\s*(?:<\s*(\S+))?")
 #: A shell heredoc opener (`<<EOF`, `<<-'END-X'`, `<<E'OF'`, `<<\EOF`, `<<123`), not a
 #: `<<<` here-string: its whole delimiter word of quoted and bare parts.
@@ -108,6 +111,13 @@ class _Frame:
     arithmetic: bool = False
     closer: str | None = None
     cases: int = 0
+    heredocs: list[tuple[str, bool, bool]] = field(default_factory=list)
+
+
+def _close(frames: list[_Frame]) -> None:
+    """Close the innermost substitution; heredocs it opened with no newline inside it
+    have their bodies read after the enclosing line."""
+    frames[-2].heredocs += frames.pop().heredocs
 
 
 def _commands(run: str) -> list[str]:
@@ -117,23 +127,29 @@ def _commands(run: str) -> list[str]:
     code, i, n = "", 0, len(run)
     # The bottom frame is the line itself.
     frames = [_Frame()]
-    heredocs: list[tuple[str, bool, bool]] = []
+    # Where `code` ends on an escaped character or a closed substitution, whose next
+    # character continues the same word, so a `#` there starts no comment.
+    glued = -1
     while i < n:
         ch, frame = run[i], frames[-1]
         quote = frame.quote
         # An unquoted newline ends a command at any `$(` depth, since bash runs each
-        # line inside one, and the line's heredoc bodies follow it in turn.
+        # line inside one, and the heredocs opened in that frame follow it in turn.
         if ch == "\n" and quote is None:
             lines += [code] if code.strip() else []
-            code, i = "", i + 1
-            for heredoc in heredocs:
+            code, i, glued = "", i + 1, -1
+            for heredoc in frame.heredocs:
                 i = _heredoc_end(run, i, *heredoc)
-            heredocs = []
+            frame.heredocs = []
             continue
-        if ch == "\\" and quote != "'":
+        # Inside backticks bash removes the backslash of `\``, even within quotes.
+        backticked = run.startswith("`", i + 1) and any(f.closer == "`" for f in frames)
+        if ch == "\\" and (quote != "'" or backticked):
             # Bash drops a backslash-newline outside single quotes, joining the lines;
             # inside `$'...'` a backslash escapes the next character, `'` included.
-            code += " " if run.startswith("\n", i + 1) else run[i : i + 2]
+            joined = run.startswith("\n", i + 1)
+            code += " " if joined else run[i : i + 2]
+            glued = -1 if joined else len(code)
             i += 2
             continue
         if ch == "$" and quote is None and run.startswith("'", i + 1):
@@ -156,11 +172,13 @@ def _commands(run: str) -> list[str]:
             continue
         # A backtick substitution, unquoted or in `"..."`, ends at the next backtick.
         if ch == "`" and (frame.closer == "`" or quote in (None, '"')):
-            if frame.closer == "`":
-                frames.pop()
+            closing = frame.closer == "`"
+            if closing:
+                _close(frames)
             else:
                 frames.append(_Frame(closer="`"))
             code, i = code + ch, i + 1
+            glued = len(code) if closing else glued
             continue
         # An unpaired `'` (`echo it's`) takes later lines into one string in bash too,
         # so quote state carries across lines and such a step hides its apply from both.
@@ -174,8 +192,13 @@ def _commands(run: str) -> list[str]:
             frame.parens -= 1
         # Inside an open `case`, an unpaired `)` ends a pattern, not the substitution.
         elif ch == ")" and frame.closer == ")" and not frame.cases:
-            frames.pop()
-        elif ch == "#" and (not code or code[-1].isspace() or code[-1] in ";|&()<>"):
+            _close(frames)
+            glued = len(code) + 1
+        elif (
+            ch == "#"
+            and len(code) != glued
+            and (not code or code[-1].isspace() or code[-1] in ";|&()<>")
+        ):
             end = run.find("\n", i)
             i = n if end < 0 else end
             continue
@@ -189,20 +212,30 @@ def _commands(run: str) -> list[str]:
         ):
             # Any quoting in the word, a backslash included, keeps the body as written.
             word = opened.group(2)
-            marker = WORD_QUOTING.sub(lambda m: "".join(filter(None, m.groups())), word)
-            heredocs.append((marker, bool(opened.group(1)), marker != word))
+            marker = WORD_QUOTING.sub(_unquote, word)
+            frame.heredocs.append((marker, bool(opened.group(1)), marker != word))
         code += ch
         i += 1
     return lines + ([code] if code.strip() else [])
 
 
+def _unquote(part: re.Match[str]) -> str:
+    """One quoted part of a word as bash reads it, with `$'...'` escapes decoded."""
+    ansi, *rest = part.groups()
+    if ansi is None:
+        return "".join(filter(None, rest))
+    ansi = ansi.replace("\\e", "\\x1b").replace("\\E", "\\x1b")
+    return codecs.decode(ansi, "unicode_escape", "backslashreplace")
+
+
 def _starts_command(code: str) -> bool:
     """Whether a word after *code* starts a command: first on its line, or after an
-    operator or a keyword such as `then` that a command follows."""
+    operator or a keyword such as `then` that itself starts a command."""
     before = code.rstrip()
-    return (
-        not before or before[-1] in ";|&()`" or before.split()[-1] in COMMAND_KEYWORDS
-    )
+    if not before or before[-1] in ";|&()`":
+        return True
+    last = before.split()[-1]
+    return last in COMMAND_KEYWORDS and _starts_command(before[: -len(last)])
 
 
 def _heredoc_end(run: str, i: int, marker: str, tabs: bool, quoted: bool) -> int:
@@ -227,7 +260,10 @@ def _read_names(opener: re.Match[str] | None) -> set[str]:
     and redirections; none when it reads another file or descriptor than the loop's."""
     if opener is None:
         return set()
-    lexer = shlex.shlex(opener.group(1), posix=True, punctuation_chars=True)
+    # A descriptor number touching its `<` or `>` becomes `@N`, set apart from a
+    # numeric word, which shlex would otherwise read the same.
+    text = IO_NUMBER.sub(r"@\1", opener.group(1))
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     try:
         words = iter(list(lexer))
@@ -244,7 +280,7 @@ def _read_names(opener: re.Match[str] | None) -> set[str]:
             operand = next(words, "")
             # One replacing its input (no descriptor, or 0) other than `<&0` reads
             # something other than the listing.
-            stdin = previous == "0" or not previous.isdigit()
+            stdin = previous == "@0" or not previous.startswith("@")
             if "<" in word and stdin and (word, operand) != ("<&", "0"):
                 return set()
             previous = ""

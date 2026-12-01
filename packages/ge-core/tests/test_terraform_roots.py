@@ -311,6 +311,30 @@ jobs:
                 "          B",
             ),
         ),
+        # A `#` glued to a substitution's `)` or an escaped `;` is part of the word,
+        # so the `<<EOF` after it opens a heredoc and the `'` opens a string.
+        (
+            "gateway",
+            DEPLOY.replace(
+                '      - run: terraform -chdir="$TF_ROOT" apply -input=false '
+                "gateway.tfplan",
+                "      - run: |\n          echo $(date)#<<EOF > x\n"
+                '          terraform -chdir="$TF_ROOT" apply gateway.tfplan\n'
+                "          EOF",
+            ),
+        ),
+        (
+            "gateway",
+            DEPLOY.replace(
+                '      - run: terraform -chdir="$TF_ROOT" apply -input=false '
+                "gateway.tfplan",
+                "      - run: |\n          printf '%s' \\;#'\n"
+                '          terraform -chdir="$TF_ROOT" apply gateway.tfplan\n'
+                "          '",
+            ),
+        ),
+        # `2 <` passes `2` to read and replaces its input; only `2<` is a descriptor.
+        ("terraform", DEPLOY.replace("read -r root;", "read -r root 2 < /dev/null;")),
     ],
     ids=[
         "check-only",
@@ -343,6 +367,9 @@ jobs:
         "after-quoted-parens",
         "after-nested-arithmetic",
         "in-second-heredoc",
+        "comment-glued-to-substitution",
+        "comment-glued-to-escape",
+        "read-word-before-redirect",
     ],
 )
 def test_a_job_whose_apply_steps_were_removed_applies_nothing(
@@ -407,6 +434,8 @@ def test_a_listing_piped_into_the_apply_loop_applies_each_root(
         ("while read -r <&0 root; do", "$root"),
         # `read` assigns an array element the same way.
         ("while read -r roots[0]; do", "${roots[0]}"),
+        # A descriptor touching its `<` redirects that descriptor, not the input.
+        ("while read -r root 2</dev/null; do", "$root"),
     ],
     ids=[
         "first-read",
@@ -415,6 +444,7 @@ def test_a_listing_piped_into_the_apply_loop_applies_each_root(
         "attached-prompt",
         "redirect-first",
         "array-element",
+        "descriptor-redirect",
     ],
 )
 def test_the_loops_read_sets_its_root(
@@ -530,6 +560,18 @@ def test_a_job_that_exports_its_root_at_run_time_applies_that_root(
         ('echo "$(case a in a) echo "\'";; esac)"', ""),
         # A `#` right after `$(` starts a comment, so its `'` opens no string.
         ("out=$(# it's a comment\n          printf hi\n          )", ""),
+        # `do` passed to printf is an argument, so `case` there opens no `case`.
+        ('echo "$(printf %s do case)"', ""),
+        # In backticks `\` escapes a backtick even inside quotes, so it closes none.
+        ("echo `printf '%s' '\\`'`", ""),
+        # A heredoc inside `$(...)` is read before the one its line opened outside.
+        (
+            ': <<OUTER "$(cat <<INNER\n          inner\n          INNER\n          )"\n'
+            "          outer\n          OUTER",
+            "",
+        ),
+        # `$'...'` escapes are decoded, so `<<$'E\\x4fF'` closes on `EOF`.
+        ("cat <<$'E\\x4fF' > notes\n          body\n          EOF", ""),
     ],
     ids=[
         "in-substitution",
@@ -538,6 +580,10 @@ def test_a_job_that_exports_its_root_at_run_time_applies_that_root(
         "after-ansi-c-heredoc-marker",
         "after-case-in-substitution",
         "after-comment-opening-substitution",
+        "after-keyword-as-argument",
+        "after-escaped-backtick-in-quotes",
+        "after-heredoc-in-substitution",
+        "after-ansi-c-escaped-marker",
     ],
 )
 def test_an_apply_bash_runs_on_its_own_line_applies(
