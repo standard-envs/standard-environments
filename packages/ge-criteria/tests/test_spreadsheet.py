@@ -1244,7 +1244,7 @@ def test_mht_xls_refuses_nested_mht_write_escape(tmp_path, monkeypatch):
 
 
 def test_mht_xls_normal_converts(tmp_path):
-    """Valid local MHT workbook still stages, validates, and converts cleanly."""
+    """Valid local MHT workbook stages, validates, and converts to grid values."""
     from ge_criteria import _sheets
 
     ws = tmp_path / "ws"
