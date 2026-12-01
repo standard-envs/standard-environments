@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import threading
 import time
 from typing import Any
 
@@ -17,20 +16,23 @@ SLOW_SECONDS = 0.2
 
 
 class _RegionApi:
-    """Fake Batch API: region `bad` fails at once, `slow` answers after a wait."""
+    """Fake Batch API: `bad` fails now; `slow` and `late` finish after a wait."""
 
     def __init__(self) -> None:
-        """Start with the slow region not yet finished."""
-        self.slow_done = threading.Event()
+        """Start with no region finished."""
+        self.finished: set[str] = set()
 
     def list_jobs(self, *, request: Any) -> list[batch_v1.Job]:
-        """Raise for `bad`, wait `SLOW_SECONDS` for `slow`, answer each region once."""
+        """Run one region's list: fail now, wait then answer, or wait then fail."""
         region = request.parent.rsplit("/", 1)[-1]
         if region == "bad":
+            self.finished.add(region)
             raise RuntimeError("bad region unreachable")
-        if region == "slow":
+        if region in ("slow", "late"):
             time.sleep(SLOW_SECONDS)
-            self.slow_done.set()
+        self.finished.add(region)
+        if region == "late":
+            raise ValueError("late region refused")
         return [batch_v1.Job(name=f"{request.parent}/jobs/{region}", uid=region)]
 
 
@@ -49,7 +51,16 @@ async def test_list_jobs_waits_for_sibling_region_before_raising() -> None:
     client = _google_batch(api)
     with pytest.raises(RuntimeError, match="bad region unreachable"):
         await client.list_jobs("filter", regions=["bad", "slow"])
-    assert api.slow_done.is_set()
+    assert "slow" in api.finished
+
+
+async def test_list_jobs_raises_the_first_error_to_occur_not_the_first_region() -> None:
+    """The earlier failure in time is raised, once the later region has finished."""
+    api = _RegionApi()
+    client = _google_batch(api)
+    with pytest.raises(RuntimeError, match="bad region unreachable"):
+        await client.list_jobs("filter", regions=["late", "bad"])
+    assert "late" in api.finished
 
 
 async def test_list_jobs_keeps_region_order_when_no_region_fails() -> None:
