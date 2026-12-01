@@ -195,8 +195,8 @@ it("draws only the lineup on every chart while it is smaller than the board, and
 });
 
 it("draws Coverage and By task's chart through their own pickers, the lineup's bars or every run group's under All", async () => {
-  // Wall time, and turns copied from it, differing by run group: a measure with one value everywhere is not offered, so its card has no chart.
-  const wall = (config: string) => (config === A.key ? 30 : 90);
+  /** *config*'s wall time, copied below as the turns measure. It differs by run group because a measure with one value everywhere is not offered, so its card has no chart. */
+  const wall =(config: string) => (config === A.key ? 30 : 90);
   const cells = stored.cells.map((c) => (c.key === "wall_seconds" ? { ...c, mean: wall(c.config), lo: wall(c.config), hi: wall(c.config) } : c));
   serve({ board: { ...stored, configs: [...stored.configs, ...stored.configs.filter((r) => r.key === "wall_seconds").map((r) => ({ ...r, key: "turns" }))],
     cells: [...cells, ...cells.filter((c) => c.key === "wall_seconds").map((c) => ({ ...c, key: "turns" }))] } });
