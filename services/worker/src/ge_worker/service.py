@@ -3290,12 +3290,15 @@ class JobService:
 
     def _initial_agent_place(self, job: JobSubmission) -> bool:
         """The first agent place submits the stored digest and does not probe."""
-        if job.runner_image_started_at is not None or not job.external_ref:
+        if getattr(job, "wait_reason", None) == "runner_image":
+            return False
+        external_ref = getattr(job, "external_ref", None)
+        if not external_ref:
             return False
         from pydantic import ValidationError
 
         try:
-            handle = GcpBatchHandle.model_validate_json(job.external_ref)
+            handle = GcpBatchHandle.model_validate_json(external_ref)
         except ValidationError:
             return False
         return handle.phase is BatchPhase.AGENT and handle.live().job_name is None
@@ -3363,6 +3366,11 @@ class JobService:
                 raise RunnerPreparationFailed("stored runner digest is foreign")
             if self._initial_agent_place(job):
                 runner.select_runner_image(recovered)
+                job.runner_image_started_at = None
+                if getattr(job, "wait_reason", None) == "runner_image":
+                    job.wait_reason = None
+                    job.last_error = None
+                await session.flush()
                 return None
             reasons, verified = await self._runner_image_reasons(
                 runner, reference=recovered

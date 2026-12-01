@@ -1,5 +1,6 @@
 """A prepared runner launch pins the stored digest and does not call the registry."""
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -113,7 +114,7 @@ async def test_a_bound_launch_pins_the_stored_digest_without_a_probe(
 async def test_the_first_agent_place_submits_a_missing_digest(
     monkeypatch,
 ) -> None:
-    """A deleted digest is selected for Batch. The first place does not probe."""
+    """A deleted digest is selected for Batch after the phase checkpoint."""
     repository = "registry.test/ge/runner"
     digest = repository + "@sha256:" + "a" * 64
     runner = FakeRunner()
@@ -145,6 +146,7 @@ async def test_the_first_agent_place_submits_a_missing_digest(
     job = _bound_job(digest, identity)
     job.status = RunStatus.RUNNING
     job.runner_image_run_id = "run"
+    job.runner_image_started_at = datetime.now(UTC)
     job.external_ref = GcpBatchHandle(
         job_id=uuid4(),
         project="proj",
@@ -157,6 +159,56 @@ async def test_the_first_agent_place_submits_a_missing_digest(
 
     assert inspected == 0
     assert runner.selected_runner_image == digest
+    assert job.runner_image_started_at is None
+
+
+async def test_a_restored_agent_hold_still_probes(monkeypatch) -> None:
+    """A row already waiting on its runner image keeps that probe and deadline."""
+    repository = "registry.test/ge/runner"
+    digest = repository + "@sha256:" + "a" * 64
+    runner = FakeRunner()
+    inspected = 0
+
+    async def inspect(reference=None):
+        """Count a probe and report the stored digest missing."""
+        nonlocal inspected
+        del reference
+        inspected += 1
+        return [f"runner_image_missing: {digest}"], None
+
+    def request(_provider):
+        """The repository this stored digest belongs to."""
+        return RunnerImageRequest("gcpbatch", repository, "a" * 16, "b" * 40)
+
+    def runner_for(*_args, **_kwargs):
+        """The fake runner standing in for this job."""
+        return runner
+
+    runner.inspect_runner_image = inspect
+    runner.runner_image_request = request
+    service = make_service(SimpleNamespace(), runner, WorkerSettings())
+    identity = "workflow"
+    monkeypatch.setattr(service, "_runner_for", runner_for)
+    monkeypatch.setattr(
+        service, "_runner_policy_identity", AsyncMock(return_value=identity)
+    )
+    held_at = datetime.now(UTC)
+    job = _bound_job(digest, identity)
+    job.status = RunStatus.RUNNING
+    job.runner_image_run_id = "run"
+    job.runner_image_started_at = held_at
+    job.wait_reason = "runner_image"
+    job.external_ref = GcpBatchHandle(
+        job_id=uuid4(),
+        project="proj",
+        region="us-east1",
+        bucket="bucket",
+        agent=PhaseRecord(),
+    ).model_dump_json()
+
+    assert await service._prepare_runner_image(AsyncMock(), job) == HOLD_RETRY
+    assert inspected == 1
+    assert job.runner_image_started_at == held_at
 
 
 async def test_a_grader_place_still_probes_the_stored_digest(monkeypatch) -> None:
