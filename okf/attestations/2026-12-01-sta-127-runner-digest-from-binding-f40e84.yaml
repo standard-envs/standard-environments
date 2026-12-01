@@ -26,3 +26,10 @@
   status: pass
   method: "Read the edited launch sentences against _prepared_launch_runner and GcpBatchRunner._runner_image: a job pin returns the stored digest with no registry read, and probe, build, and a missing binding still call inspect_runner_image. test_a_bound_runner_launch_makes_no_registry_call fails before the change and passes after. The rest of each note was not re-read."
   details: "A prepared launch uses the preparation_builds digest and makes no registry call. A deleted image fails when Batch pulls it."
+- note: "okf/architectures/capacity-model.md"
+  by: "grok/sta-127-runner-digest-from-binding"
+  at: "2026-12-01T04:54:49.643950Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched capacity-model.md for registry, digest, launch, preparation and runner image. The only hit is the 2026-10-30 beast replacement retry, which this launch change does not touch. The rest of the note was not read."
+  details: "Named because temporal-orchestration.md changed. The capacity note does not describe a prepared launch's registry read."
