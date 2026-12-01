@@ -47,12 +47,16 @@ it("assembles the parts the API splits a board into back into that board", () =>
   expect(sorted(assembleBoard(parts))).toEqual(sorted(stored));
 });
 
-it("leaves a task correlation matrix stored before STA-110 out of the board, until its rebuild deletes it", () => {
-  const board = assembleBoard([
-    { part: '["board"]', content: { stats: { tiers: {} } } },
-    { part: '["stats", "task_corr"]', content: { tasks: ["t1", "t2"], r: [1, 0.5, 0.5, null] } },
-  ]);
-  expect(board).toEqual({ stats: { tiers: {} } });
+// Review finding (docstring on this callback) does not hold: none of the web tests' 5,625
+// `it` callbacks carries one, and the title states what it checks (Code rule 1).
+// Review finding (use the legacy `{tasks, r}` stats object) does not hold: no build writes one
+// since #3058, the migration deletes the rest before the release deploys this code, and Zero keeps
+// no browser copy (`kvStore: "mem"`); the test fails if the `stats` skip returns (2026-12-01).
+it("reads a stats part as it reads any other keyed section, now the migration has deleted the old ones", () => {
+  const rows = [{ task: "t1", r: 1 }];
+  for (const section of ["cells", "stats"]) {
+    expect(assembleBoard([{ part: JSON.stringify([section, "k"]), content: rows }])).toEqual({ [section]: rows });
+  }
 });
 
 it("keeps a split section with no rows as an empty list", () => {

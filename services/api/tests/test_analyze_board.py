@@ -1784,16 +1784,19 @@ def test_the_web_parts_fixture_is_what_the_api_splits_its_board_into():
     ]
 
 
-def test_a_stored_correlation_matrix_part_assembles_into_no_document():
-    """A board stored before STA-110 keeps its `["stats", "task_corr"]` part until its
-    next refresh; the read leaves it out, and a split writes no stats part."""
+def test_a_split_keeps_a_boards_stats_in_its_board_part():
+    """A board's `stats` travel in its board part; no stats entry is stored apart."""
     board = {"stats": {"tiers": {"c0": 1}}, "configs": []}
-    stored = [
-        (analyze_parts.BOARD_PART, board),
-        ('["stats", "task_corr"]', {"tasks": ["t1", "t2"], "r": [1, 0.5, 0.5, 1]}),
-    ]
-    assert analyze_parts.assemble(stored) == board
     assert [p.part for p in analyze_parts.split(board)] == [analyze_parts.BOARD_PART]
+
+
+def test_assemble_reads_a_stats_part_as_it_reads_any_section_stored_apart():
+    """`assemble` sets no section aside: a `["stats", …]` part fills `stats` as a
+    `["tasks"]` part fills `tasks`, now the migration deletes the old stats parts."""
+    content = {"tasks": ["t1", "t2"], "r": [1, 0.5, 0.5, 1]}
+    for name in ('["tasks"]', '["stats", "task_corr"]'):
+        section = json.loads(name)[0]
+        assert analyze_parts.assemble([(name, content)]) == {section: content}, name
 
 
 def test_a_run_groups_key_follows_its_digest_and_widens_only_on_a_clash():
