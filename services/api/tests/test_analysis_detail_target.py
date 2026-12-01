@@ -5,9 +5,10 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy.dialects import postgresql
 
 from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import AnalysisTarget
@@ -19,6 +20,8 @@ from ge_api.services.analyses import (
 )
 from ge_core.ports.identity import Principal, Role
 
+VIEWER = Principal(user_id="viewer-1", role=Role.CONTRIBUTOR)
+
 
 def _session_with_results(*results: list[tuple]) -> AsyncMock:
     """Build a mocked AsyncSession whose execute calls yield *results* in order."""
@@ -29,13 +32,51 @@ def _session_with_results(*results: list[tuple]) -> AsyncMock:
     return session
 
 
+def _job_row(
+    job_id: UUID,
+    task_id: UUID | None,
+    *,
+    config: dict | None = None,
+) -> tuple:
+    """Return one mocked JobSubmission row matching jobs_target_context's SELECT."""
+    return (job_id, task_id, config if config is not None else {})
+
+
+def _trial_row(
+    trial_id: UUID,
+    job_id: UUID,
+    task_id: UUID | None,
+    task_name: str,
+    agent_name: str,
+    model_name: str | None,
+    *,
+    trial_readable: bool = True,
+) -> tuple:
+    """Return one mocked Trial row matching jobs_target_context's SELECT."""
+    return (
+        trial_id,
+        job_id,
+        task_id,
+        task_name,
+        agent_name,
+        model_name,
+        trial_readable,
+    )
+
+
+def _task_row(task_id: UUID, org: str = "dev-admin", name: str = "task") -> tuple:
+    """Return one mocked Task visibility row matching jobs_target_context's SELECT."""
+    return (task_id, org, name)
+
+
 @pytest.mark.asyncio
 async def test_jobs_target_context_single_trial() -> None:
     """A single-job trial populates task id, task name, evaluated agent and model."""
     trial_id, job_id, task_id = uuid4(), uuid4(), uuid4()
     session = _session_with_results(
+        [_job_row(job_id, task_id)],
         [
-            (
+            _trial_row(
                 trial_id,
                 job_id,
                 task_id,
@@ -43,10 +84,11 @@ async def test_jobs_target_context_single_trial() -> None:
                 "codex",
                 "gpt-6.2-sol",
             )
-        ]
+        ],
+        [_task_row(task_id, "dev-admin", "remotion-video-gen")],
     )
 
-    found = await jobs_target_context(session, [job_id], [])
+    found = await jobs_target_context(session, VIEWER, [job_id], [])
 
     assert found == JobsTargetContext(
         task_id=task_id,
@@ -54,6 +96,13 @@ async def test_jobs_target_context_single_trial() -> None:
         target_agent="codex",
         target_model="gpt-6.2-sol",
     )
+    # Compile every SQL statement against PostgreSQL to catch correlation errors.
+    compiled = [
+        str(call.args[0].compile(dialect=postgresql.dialect()))
+        for call in session.execute.await_args_list
+    ]
+    assert len(compiled) == 3
+    assert "tasks.visibility" in compiled[2]
 
 
 @pytest.mark.asyncio
@@ -61,13 +110,17 @@ async def test_jobs_target_context_mixed_models_on_one_task() -> None:
     """Runs on one task with different configs keep task identity and clear config."""
     job_a, job_b, task_id = uuid4(), uuid4(), uuid4()
     session = _session_with_results(
+        [_job_row(job_a, task_id), _job_row(job_b, task_id)],
         [
-            (uuid4(), job_a, task_id, "org/task", "codex", "gpt-6.2-sol"),
-            (uuid4(), job_b, task_id, "org/task", "claude-code", "claude-sonnet-5-5"),
-        ]
+            _trial_row(uuid4(), job_a, task_id, "org/task", "codex", "gpt-6.2-sol"),
+            _trial_row(
+                uuid4(), job_b, task_id, "org/task", "claude-code", "claude-sonnet-5-5"
+            ),
+        ],
+        [_task_row(task_id, "org", "task")],
     )
 
-    found = await jobs_target_context(session, [job_a, job_b], [])
+    found = await jobs_target_context(session, VIEWER, [job_a, job_b], [])
 
     assert found == JobsTargetContext(
         task_id=task_id,
@@ -81,14 +134,17 @@ async def test_jobs_target_context_mixed_models_on_one_task() -> None:
 async def test_jobs_target_context_uniform_config_across_tasks() -> None:
     """Runs across tasks with one config clear task identity and keep config."""
     job_a, job_b = uuid4(), uuid4()
+    task_a, task_b = uuid4(), uuid4()
     session = _session_with_results(
+        [_job_row(job_a, task_a), _job_row(job_b, task_b)],
         [
-            (uuid4(), job_a, uuid4(), "org/task-a", "codex", "gpt-6.2-sol"),
-            (uuid4(), job_b, uuid4(), "org/task-b", "codex", "gpt-6.2-sol"),
-        ]
+            _trial_row(uuid4(), job_a, task_a, "org/task-a", "codex", "gpt-6.2-sol"),
+            _trial_row(uuid4(), job_b, task_b, "org/task-b", "codex", "gpt-6.2-sol"),
+        ],
+        [_task_row(task_a, "org", "task-a"), _task_row(task_b, "org", "task-b")],
     )
 
-    found = await jobs_target_context(session, [job_a, job_b], [])
+    found = await jobs_target_context(session, VIEWER, [job_a, job_b], [])
 
     assert found == JobsTargetContext(
         task_id=None,
@@ -104,11 +160,12 @@ async def test_jobs_target_context_falls_back_to_job_submission_before_ingest() 
     job_id, task_id = uuid4(), uuid4()
     config = {"agents": [{"name": "codex", "model_name": "openai/gpt-6.2-sol"}]}
     session = _session_with_results(
+        [_job_row(job_id, task_id, config=config)],
         [],
-        [(job_id, task_id, "dev-admin", "remotion-video-gen", config)],
+        [_task_row(task_id, "dev-admin", "remotion-video-gen")],
     )
 
-    found = await jobs_target_context(session, [job_id], [])
+    found = await jobs_target_context(session, VIEWER, [job_id], [])
 
     assert found == JobsTargetContext(
         task_id=task_id,
@@ -123,10 +180,15 @@ async def test_jobs_target_context_deleted_task_preserves_task_name() -> None:
     """A trial whose task row was deleted keeps task_name with task_id as None."""
     job_id = uuid4()
     session = _session_with_results(
-        [(uuid4(), job_id, None, "dev-admin/deleted-task", "codex", "gpt-6.2-sol")]
+        [_job_row(job_id, None)],
+        [
+            _trial_row(
+                uuid4(), job_id, None, "dev-admin/deleted-task", "codex", "gpt-6.2-sol"
+            )
+        ],
     )
 
-    found = await jobs_target_context(session, [job_id], [])
+    found = await jobs_target_context(session, VIEWER, [job_id], [])
 
     assert found == JobsTargetContext(
         task_id=None,
@@ -134,17 +196,20 @@ async def test_jobs_target_context_deleted_task_preserves_task_name() -> None:
         target_agent="codex",
         target_model="gpt-6.2-sol",
     )
+    assert session.execute.await_count == 2
 
 
 @pytest.mark.asyncio
-async def test_jobs_target_context_row_scoped_trials_do_not_fallback() -> None:
-    """Row-scoped trial_ids query only those trials without a fallback read."""
-    job_id, trial_id, task_id = uuid4(), uuid4(), uuid4()
+async def test_jobs_target_context_row_scoped_trials_ignore_sibling_jobs() -> None:
+    """Row-scoped trial_ids resolve only those trials when all jobs are readable."""
+    job_a, job_b, trial_id, task_id = uuid4(), uuid4(), uuid4(), uuid4()
     session = _session_with_results(
-        [(trial_id, job_id, task_id, "org/task", "codex", "gpt-6.2-sol")]
+        [_job_row(job_a, task_id), _job_row(job_b, task_id)],
+        [_trial_row(trial_id, job_a, task_id, "org/task", "codex", "gpt-6.2-sol")],
+        [_task_row(task_id, "org", "task")],
     )
 
-    found = await jobs_target_context(session, [job_id, uuid4()], [trial_id])
+    found = await jobs_target_context(session, VIEWER, [job_a, job_b], [trial_id])
 
     assert found == JobsTargetContext(
         task_id=task_id,
@@ -152,7 +217,6 @@ async def test_jobs_target_context_row_scoped_trials_do_not_fallback() -> None:
         target_agent="codex",
         target_model="gpt-6.2-sol",
     )
-    assert session.execute.await_count == 1
 
 
 @pytest.mark.asyncio
@@ -160,12 +224,100 @@ async def test_jobs_target_context_missing_scoped_trial_clears_context() -> None
     """A missing row-scoped trial prevents remaining rows from claiming uniformity."""
     job_id, present_trial, missing_trial, task_id = uuid4(), uuid4(), uuid4(), uuid4()
     session = _session_with_results(
-        [(present_trial, job_id, task_id, "org/task", "codex", "gpt-6.2-sol")]
+        [_job_row(job_id, task_id)],
+        [
+            _trial_row(
+                present_trial, job_id, task_id, "org/task", "codex", "gpt-6.2-sol"
+            )
+        ],
     )
 
-    found = await jobs_target_context(session, [job_id], [present_trial, missing_trial])
+    found = await jobs_target_context(
+        session, VIEWER, [job_id], [present_trial, missing_trial]
+    )
 
     assert found == JobsTargetContext()
+
+
+@pytest.mark.asyncio
+async def test_jobs_target_context_hides_private_task_from_non_reader() -> None:
+    """A viewer who can read the analysis but not its private task receives nulls."""
+    job_id, trial_id, private_task_id = uuid4(), uuid4(), uuid4()
+    session = _session_with_results(
+        [_job_row(job_id, private_task_id)],
+        [
+            _trial_row(
+                trial_id,
+                job_id,
+                private_task_id,
+                "owner/secret-task",
+                "codex",
+                "gpt-6.2-sol",
+            )
+        ],
+        [],
+    )
+
+    found = await jobs_target_context(session, VIEWER, [job_id], [])
+
+    assert found == JobsTargetContext()
+    task_sql = str(
+        session.execute.await_args_list[2].args[0].compile(dialect=postgresql.dialect())
+    )
+    assert "tasks.visibility" in task_sql
+
+
+@pytest.mark.asyncio
+async def test_jobs_target_context_hides_private_task_before_ingest() -> None:
+    """A pre-ingest job on a private task returns nulls when visible_to hides it."""
+    job_id, private_task_id = uuid4(), uuid4()
+    config = {"agents": [{"name": "codex", "model_name": "openai/gpt-6.2-sol"}]}
+    session = _session_with_results(
+        [_job_row(job_id, private_task_id, config=config)],
+        [],
+        [],
+    )
+
+    found = await jobs_target_context(session, VIEWER, [job_id], [])
+
+    assert found == JobsTargetContext()
+
+
+@pytest.mark.asyncio
+async def test_jobs_target_context_returns_nulls_for_unreadable_job() -> None:
+    """When any targeted job fails readability, all context fields return None."""
+    job_a, job_b, task_id = uuid4(), uuid4(), uuid4()
+    session = _session_with_results([_job_row(job_a, task_id)])
+
+    found = await jobs_target_context(session, VIEWER, [job_a, job_b], [])
+
+    assert found == JobsTargetContext()
+    assert session.execute.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_jobs_target_context_returns_nulls_for_unreadable_trial() -> None:
+    """When any targeted trial fails trial_readable_to, all fields return None."""
+    job_id, trial_id, task_id = uuid4(), uuid4(), uuid4()
+    session = _session_with_results(
+        [_job_row(job_id, task_id)],
+        [
+            _trial_row(
+                trial_id,
+                job_id,
+                task_id,
+                "owner/task",
+                "codex",
+                "gpt-6.2-sol",
+                trial_readable=False,
+            )
+        ],
+    )
+
+    found = await jobs_target_context(session, VIEWER, [job_id], [])
+
+    assert found == JobsTargetContext()
+    assert session.execute.await_count == 2
 
 
 @pytest.mark.asyncio
@@ -222,10 +374,11 @@ async def test_read_analysis_attaches_jobs_target_context() -> None:
         patch(
             "ge_api.routers.analyses.jobs_target_context",
             AsyncMock(return_value=expected),
-        ),
+        ) as mocked_context,
     ):
         detail = await read_analysis(principal, session, MagicMock(), analysis_id)
 
+    mocked_context.assert_awaited_once_with(session, principal, [job_id], [])
     assert detail.task_id == task_id
     assert detail.task_name == "dev-admin/remotion-video-gen"
     assert detail.target_agent == "codex"

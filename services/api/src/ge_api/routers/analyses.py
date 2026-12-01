@@ -616,6 +616,7 @@ async def read_analysis(
     target_context = (
         await jobs_target_context(
             session,
+            principal,
             facts.job_ids.get(row.analysis_id, []),
             facts.trial_ids.get(row.analysis_id, []),
         )

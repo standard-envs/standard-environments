@@ -502,13 +502,14 @@ page (`analysis-view.tsx`), `targetOf()` preserves `trialIds` for trial-scoped `
 reports so `Other analyses:` links exact `(jobIds, trialIds)` siblings instead of matching
 empty-`trialIds` reports on those jobs; `GET /analyses/{analysis_id}` (`AnalysisDetailRead`)
 also derives `task_id`, `task_name`, `target_agent` and `target_model` via
-`jobs_target_context` (from targeted trials, falling back to `JobSubmission` + `Task`
-before ingest), so a `jobs` report header titles the evaluated task and uniform harness/model
-and links its eyebrow back to `/tasks/<task_id>?job=<job_id>` (or `/tasks/<task_id>` for
-multi-job runs of one task), while `analyses.model` is labelled `analyst: <model>` on
-analysis reports (`model: <model>` on `event`/`refinement`) and in `ge-analysis-results.tsx`
-and `analyze-control.tsx`'s report picker so the analyst model cannot be mistaken for the
-evaluated run (STA-118). The list holds every analysis: `GET /analyses` and
+`jobs_target_context` (only when the viewer may read every targeted job, trial and task
+under `visible_to`; falling back to `JobSubmission` + `Task` before ingest and returning
+nulls if a private task or job is unreadable), so a `jobs` report header titles the
+evaluated task and uniform harness/model and links its eyebrow back to
+`/tasks/<task_id>?job=<job_id>` (or `/tasks/<task_id>` for multi-job runs of one task),
+while `analyses.model` is labelled `analyst: <model>` on analysis reports (`model: <model>`
+on `event`/`refinement`) and in `ge-analysis-results.tsx` and `analyze-control.tsx`'s
+report picker so the analyst model cannot be mistaken for the evaluated run (STA-118). The list holds every analysis: `GET /analyses` and
 `GET /rounds/{round_id}/analyses` return all of a target's analyses unless a `limit`
 is given (the old 50 default and 200 ceiling are gone). Deleting from the list also
 clears the pick and any comparison the delete removed, and a failed relaunch keeps the

@@ -548,12 +548,43 @@ def _sole_value[T](values: set[T | None]) -> T | None:
 
 async def jobs_target_context(
     session: AsyncSession,
+    principal: Principal,
     job_ids: Sequence[UUID],
     trial_ids: Sequence[UUID] = (),
 ) -> JobsTargetContext:
-    """Resolve the shared task and evaluated config for a jobs-targeted analysis."""
+    """Resolve the shared task and evaluated config when *principal* may read every
+    targeted job, trial and task; returns nulls otherwise."""
     if not job_ids:
         return JobsTargetContext()
+    from ge_api.services.visibility import (
+        campaign_job,
+        job_evidence_allowed,
+        job_owned,
+        trial_readable_to,
+        visible_to,
+    )
+
+    readable_job = sa.and_(
+        job_evidence_allowed(principal),
+        sa.or_(
+            job_owned(principal),
+            shared_job(principal, JobSubmission.job_id),
+            campaign_job(JobSubmission.job_id),
+        ),
+    )
+    job_rows = (
+        await session.execute(
+            sa.select(
+                JobSubmission.job_id,
+                JobSubmission.task_id,
+                JobSubmission.harbor_job_config,
+            ).where(JobSubmission.job_id.in_(job_ids), readable_job)
+        )
+    ).all()
+    jobs_by_id = {row[0]: row for row in job_rows}
+    if len(jobs_by_id) < len(set(job_ids)):
+        return JobsTargetContext()
+
     stmt = sa.select(
         Trial.trial_id,
         Trial.job_id,
@@ -561,6 +592,7 @@ async def jobs_target_context(
         Trial.task_name,
         Trial.agent_name,
         Trial.model_name,
+        trial_readable_to(principal).label("trial_readable"),
     )
     if trial_ids:
         stmt = stmt.where(Trial.job_id.in_(job_ids), Trial.trial_id.in_(trial_ids))
@@ -574,65 +606,70 @@ async def jobs_target_context(
     models: set[str | None] = set()
     seen_jobs: set[UUID] = set()
     seen_trials: set[UUID] = set()
+    referenced_task_ids: set[UUID] = {
+        task_id for _, task_id, _ in job_rows if task_id is not None
+    }
 
-    for trial_id, job_id, task_id, task_name, agent_name, model_name in trial_rows:
+    for (
+        trial_id,
+        job_id,
+        task_id,
+        task_name,
+        agent_name,
+        model_name,
+        trial_readable,
+    ) in trial_rows:
+        if not trial_readable:
+            return JobsTargetContext()
         seen_trials.add(trial_id)
         seen_jobs.add(job_id)
         task_ids.add(task_id)
+        if task_id is not None:
+            referenced_task_ids.add(task_id)
         task_names.add(task_name or None)
         agents.add(agent_name or None)
         models.add(model_name or None)
 
     if trial_ids and len(seen_trials) < len(set(trial_ids)):
-        task_ids.add(None)
-        task_names.add(None)
-        agents.add(None)
-        models.add(None)
+        return JobsTargetContext()
+
+    visible_tasks: dict[UUID, str | None] = {}
+    if referenced_task_ids:
+        visible_rows = (
+            await session.execute(
+                sa.select(Task.task_id, Task.org, Task.name).where(
+                    Task.task_id.in_(referenced_task_ids),
+                    visible_to(principal),
+                )
+            )
+        ).all()
+        visible_tasks = {
+            task_id: f"{org}/{name}" if org and name else None
+            for task_id, org, name in visible_rows
+        }
+        if len(visible_tasks) < len(referenced_task_ids):
+            return JobsTargetContext()
 
     missing_jobs = (
         [job_id for job_id in job_ids if job_id not in seen_jobs]
         if not trial_ids
         else []
     )
-    if missing_jobs:
-        fallback_rows = (
-            await session.execute(
-                sa.select(
-                    JobSubmission.job_id,
-                    JobSubmission.task_id,
-                    Task.org,
-                    Task.name,
-                    JobSubmission.harbor_job_config,
-                )
-                .outerjoin(Task, Task.task_id == JobSubmission.task_id)
-                .where(JobSubmission.job_id.in_(missing_jobs))
-            )
-        ).all()
-        found_jobs: set[UUID] = set()
-        for job_id, task_id, org, name, config in fallback_rows:
-            found_jobs.add(job_id)
-            task_ids.add(task_id)
-            task_names.add(f"{org}/{name}" if org and name else None)
-            configured = (
-                [
-                    entry
-                    for entry in (config.get("agents") or [])
-                    if isinstance(entry, dict)
-                ]
-                if isinstance(config, dict)
-                else []
-            )
-            if not configured:
-                agents.add(None)
-                models.add(None)
-            for entry in configured:
-                agents.add(entry.get("name") or None)
-                models.add(entry.get("model_name") or None)
-        if len(found_jobs) < len(set(missing_jobs)):
-            task_ids.add(None)
-            task_names.add(None)
+    for job_id in missing_jobs:
+        _, task_id, config = jobs_by_id[job_id]
+        task_ids.add(task_id)
+        task_names.add(visible_tasks.get(task_id) if task_id is not None else None)
+        configured = (
+            [entry for entry in (config.get("agents") or []) if isinstance(entry, dict)]
+            if isinstance(config, dict)
+            else []
+        )
+        if not configured:
             agents.add(None)
             models.add(None)
+        for entry in configured:
+            agents.add(entry.get("name") or None)
+            models.add(entry.get("model_name") or None)
 
     return JobsTargetContext(
         task_id=_sole_value(task_ids),
