@@ -39,6 +39,8 @@ def refusal(path: Path, root: Path) -> str | None:
         return type(exc).__name__
     if not resolved.is_relative_to(root):
         return "path escapes its allowed artifact root"
+    # The whole resolved path is tested on purpose: output under tests/reference is
+    # the answer key even when the workspace itself sits there, as for judge evidence.
     if is_reference_path(resolved):
         return "benchmark reference paths are not evidence"
     return None
@@ -50,8 +52,12 @@ def artifact_refusal(path: Path, workspace: Path) -> str | None:
     reason = refusal(path, workspace.resolve(strict=False))
     if reason is not None:
         return reason
-    # Hard links are not refused, as for judge evidence: STA-82 names four checks.
+    # Hard links are not refused, as for judge evidence: a link count above one does
+    # not show the file is borrowed.
     try:
+        # Checked by path, not descriptor: readers are libraries that open by path,
+        # and grading runs after the agent finishes, so a swap before the open needs
+        # a process the agent left running. Judge evidence opens with O_NOFOLLOW.
         if not stat.S_ISREG(path.lstat().st_mode):
             return "path is not a regular file"
     except OSError as exc:
