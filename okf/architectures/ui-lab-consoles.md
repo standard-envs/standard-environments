@@ -256,7 +256,8 @@ so a family past 50 runs shows its newest 50, and the section's count, mean dura
 those rows. A run on a version the viewer cannot read stays hidden, as does a task id the
 viewer cannot see. The paged `fetchTaskRuns` overload that the sharing flow uses stays on the
 exact version, because a share names runs of one task row. Bundled corpus trials join by the
-task ids and digests of the rows the same response returns. A run the platform failed before grading (`attempt_outcome: failed`)
+task ids and digests of the rows the same response returns, and take their `v<N>` chip from the
+row that names their task id, or else the row that names their digest. A run the platform failed before grading (`attempt_outcome: failed`)
 reads **Failed**, not a dash, and its Error cell names the `attempt_failure` code
 with the message in the tooltip; every lane and harness is shown the same way. The
 table scrolls sideways when it is wider than the pane. Each row offers GE analyze on

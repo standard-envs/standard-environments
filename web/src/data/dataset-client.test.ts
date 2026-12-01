@@ -66,6 +66,20 @@ vi.mock("./real", () => ({
       costUsd: 0.5,
       exceptionType: null,
     },
+    {
+      id: "8e2a4cb3-9d5f-4f30-9b4c-5e6d7f8091a2",
+      taskId: null,
+      taskDigest: `sha256:${"c".repeat(64)}`,
+      agent: "claude-code",
+      model: "claude-sonnet-5",
+      reward: 1,
+      stepCount: 4,
+      toolCallCount: 6,
+      startedAt: "2026-07-01T12:00:00Z",
+      finishedAt: "2026-07-01T12:01:00Z",
+      costUsd: 0.2,
+      exceptionType: null,
+    },
   ],
 }));
 
@@ -1565,6 +1579,31 @@ describe("fetchTaskRuns", () => {
       ["6d1f3ba2-8c4e-4e2f-8a3b-4d5c6e7f8091", 1],
       ["2c1d7e0a-4b6f-4a3d-8e5c-1f9a0b7d6c42", 1],
     ]);
+  });
+
+  /** A corpus trial that holds a digest and no task id takes its version from the row that names the digest. */
+  it("gives a digest-only corpus trial the version of the row with its digest", async () => {
+    const wireRow = {
+      trial_id: "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+      task_id: TASK_ID,
+      task_version: 2,
+      task_digest: `sha256:${"c".repeat(64)}`,
+      agent_name: "codex",
+      model_name: "gpt-6.1-sol",
+      exception_type: null,
+      started_at: "2026-11-20T12:00:00Z",
+      finished_at: "2026-11-20T12:01:00Z",
+      cost_usd: 0.4,
+      reward: 1,
+      reward_dimension: "reward",
+    };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(trialsPage([wireRow])));
+
+    const runs = await fetchTaskRuns(TASK_ID, null);
+
+    expect(
+      runs.items.find((run) => run.trialId === "8e2a4cb3-9d5f-4f30-9b4c-5e6d7f8091a2")?.taskVersion,
+    ).toBe(2);
   });
 
   /** The earlier version's corpus trial is not this version's run when the read names no run on it. */

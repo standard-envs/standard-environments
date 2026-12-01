@@ -1743,7 +1743,13 @@ export async function fetchTaskRuns(
   // A corpus run joins by the task ids and digests of the rows this read returned, so a version with none here has no corpus runs.
   const taskIds = new Set([taskId, ...wire.items.map((trial) => trial.task_id)]);
   const digests = new Set([taskDigest, ...wire.items.map((trial) => trial.task_digest)]);
-  const versions = new Map(wire.items.map((trial) => [trial.task_id, trial.task_version]));
+  // Task ids and digests never collide, so one map gives a corpus run its version by either.
+  const versions = new Map<string, number | null>();
+  for (const trial of wire.items) {
+    for (const key of [trial.task_id, trial.task_digest]) {
+      if (key !== null && !versions.has(key)) versions.set(key, trial.task_version);
+    }
+  }
   const corpus: TaskRun[] = (page ? [] : listCorpusTrials())
     .filter(
       (entry) =>
@@ -1754,7 +1760,7 @@ export async function fetchTaskRuns(
       trialId: entry.id,
       agent: entry.agent,
       model: entry.model,
-      taskVersion: entry.taskId === null ? null : (versions.get(entry.taskId) ?? null),
+      taskVersion: versions.get(entry.taskId ?? "") ?? versions.get(entry.taskDigest ?? "") ?? null,
       reward: entry.reward,
       stepCount: entry.stepCount,
       toolCallCount: entry.toolCallCount,
