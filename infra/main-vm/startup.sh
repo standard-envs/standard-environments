@@ -8,11 +8,29 @@ readonly DATA_ROOT=/mnt/ge-data
 readonly RUNTIME_UID=65532
 readonly CLOUDFLARED_VERSION=2026.10.4
 readonly CLOUDFLARED_SHA256=3d73cd9f085de5a947fce8a72d0acc34a6a18cb23f369549b1cd0efc51121e98
+# Docker release key 9DC858229FC7DD38854AE2D88D81803C0EBFCD88, pinned 2026-11-30.
+readonly DOCKER_GPG_SHA256=1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570
+DOCKER_KEYRING_DIR=${DOCKER_KEYRING_DIR:-/etc/apt/keyrings}
 metadata() {
   curl -fsS -H "Metadata-Flavor: Google" \
     "http://metadata.google.internal/computeMetadata/v1/instance/attributes/$1"
 }
 secret() { gcloud secrets versions access latest --secret="$1"; }
+
+install_docker_key() {
+  # Docker's release key is checked before apt trusts it (pen test 2026-11, STA-88).
+  local download="${DOCKER_KEYRING_DIR}/docker.asc.download"
+  local target="${DOCKER_KEYRING_DIR}/docker.asc"
+  curl -fsSL --proto '=https' https://download.docker.com/linux/debian/gpg \
+    -o "$download"
+  printf '%s  %s\n' "$DOCKER_GPG_SHA256" "$download" \
+    | sha256sum --check || {
+    rm -f "$download"
+    return 1
+  }
+  install -m 0644 "$download" "$target"
+  rm -f "$download"
+}
 
 install_runner_trust() {
   # Validate both runner halves before replacing the installed trust files.
@@ -62,10 +80,9 @@ if systemctl cat ge-release.service >/dev/null 2>&1; then
 fi
 
 if ! command -v docker >/dev/null || ! command -v jq >/dev/null || ! command -v nft >/dev/null; then
-  install -m 0755 -d /etc/apt/keyrings
-  curl -fsSL --proto '=https' https://download.docker.com/linux/debian/gpg \
-    -o /etc/apt/keyrings/docker.asc
-  echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian bookworm stable" \
+  install -m 0755 -d "$DOCKER_KEYRING_DIR"
+  install_docker_key
+  echo "deb [arch=amd64 signed-by=${DOCKER_KEYRING_DIR}/docker.asc] https://download.docker.com/linux/debian bookworm stable" \
     >/etc/apt/sources.list.d/docker.list
   apt-get update
   # Docker's repo floats; each pin was at least 14 days old when chosen. jq and nftables
@@ -93,6 +110,7 @@ table inet ge_web_egress {
   chain output {
     type filter hook output priority filter; policy accept;
     meta skuid 1000 ip daddr 169.254.169.254 tcp dport != 53 reject with tcp reset
+    meta skuid 1000 ip6 daddr fd20:ce::254 tcp dport != 53 reject with tcp reset
   }
 }
 NFT

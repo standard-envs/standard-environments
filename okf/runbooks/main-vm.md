@@ -150,12 +150,14 @@ file alone does not reproduce the production worker.
 
 | Piece | Where |
 |---|---|
-| `startup.sh` | every boot: Docker, jq, OpenSSL and the pinned `cloudflared` `.deb`, the scratch disk at `/mnt/ge-data`, environment files, runner trust and Temporal pairs from Secret Manager, then `ge-release.service` |
+| `startup.sh` | every boot: Docker (its release key checked against the pinned SHA-256 before apt trusts it), jq, OpenSSL and the pinned `cloudflared` `.deb`, the scratch disk at `/mnt/ge-data`, environment files, runner trust and Temporal pairs from Secret Manager, then `ge-release.service` |
 | `ge-release.sh` | `/usr/local/bin/ge-release`, a systemd service that polls `gs://<project>-main-vm-release/release.json` every 30 s and applies each new generation |
 | `compose.yaml`, `release.conf` | written at boot to `/opt/ge/compose.yaml` and `/etc/ge/release.conf` (registry, Cloud SQL instance, Temporal endpoint, release bucket); a release reads only its bucket object |
-| `ge-web-egress.service` | an nftables table loaded before `docker.service`: `web` (uid 1000, all capabilities dropped, no new privileges) gets DNS from the metadata server but a TCP reset on any other port, so it can never fetch the runtime account's token |
+| `ge-web-egress.service` | an nftables table loaded before `docker.service`: `web` (uid 1000, all capabilities dropped, no new privileges) gets DNS from the metadata server but a TCP reset on any other port at both metadata addresses (`169.254.169.254` and `fd20:ce::254`), so it can never fetch the runtime account's token. The interface is IPv4-only today, so the IPv6 rule is preventive until the subnet gains IPv6 |
 | Temporal pairs | `/etc/ge/temporal/{main-api,main-worker}/`, uid 65532, mode 0400, mounted read-only into the API and worker |
 | Logs | Cloud Logging through Docker's `gcplogs` driver, labelled `com.docker.compose.service` |
+
+If the Docker key check fails after a rotation, run `curl -fsSL https://download.docker.com/linux/debian/gpg | sha256sum` and `gpg --show-keys` on the downloaded key, put the digest in `DOCKER_GPG_SHA256` and the fingerprint in the comment beside it, then rerun the boot script.
 
 Terraform delivers the three files as instance metadata. A change to any of them reaches the
 VM only after a Terraform apply, and then at the next boot or through the VM step that kind of
