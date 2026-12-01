@@ -56,6 +56,9 @@ const EXCEPTION_PREFIX = /^[A-Z][\w.]*(?:Error|Exception):\s+/;
 /** Quoted spans, dropped before the reference phrase is read on that line. */
 const QUOTED_SPAN =
   /(?<!\w)'[^'\n]*'(?!\w)|"[^"\n]*"|‘[^’\n]*’|“[^”\n]*”|`[^`\n]*`/g;
+/** A refusal that explicitly says the reference failure was not confirmed. */
+const NEGATED_REFERENCE =
+  /\b(?:could not|cannot|can't|not)\s+(?:confirm|verify|establish)\b|\bno evidence\b|\bdid not fail\b/i;
 
 
 /** The reference-failure meaning when a grading phase reports *message*; null otherwise.
@@ -84,7 +87,8 @@ export function referenceFailureMeaning(
       }
     })
     .filter((line) => GRADER_FAILURE_LINE.test(line))
-    .map((line) => line.replace(QUOTED_SPAN, " ").toLowerCase());
+    .map((line) => line.replace(QUOTED_SPAN, " ").toLowerCase())
+    .filter((line) => !NEGATED_REFERENCE.test(line));
   return graderLines.some((line) =>
     REFERENCE_FAILURE_MARKS.some((mark) => line.includes(mark)),
   )
