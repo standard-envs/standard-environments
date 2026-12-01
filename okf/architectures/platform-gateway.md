@@ -349,7 +349,10 @@ behind the agent mint's job-row lock and run check, with the judge alias as its 
 (`_launch_gateway_runtimes`, `_activate_judge_key`). A failed launch that minted only the
 agent key drops its token (`_forget_agent_token_without_judge_key`), so the relaunch mints
 both again under that lock. It saves the token in `judge_token_id` and passes the key to
-the verifier as `judge_gateway_runtime`. Release revokes the agent's key first, then the
+the verifier as `judge_gateway_runtime`. Ingest reads that key's logged spend, or an own-key
+judge's route key's (below), and stores it in `jobs.judge_cost_usd`, never in the agent's
+`cost_usd` (`_judge_usage`, `_judge_cost_values`). A failed read leaves it unset, and ingest
+goes on. The automatic retry's spend ceiling counts it (`run-submission.md`). Release revokes the agent's key first, then the
 judge key, and tries each even when the other fails, so a judge cleanup that keeps failing
 never leaves the agent's key live; the route stays unreleased for the cleanup pass until both
 succeed. A pause hand-back drops both tokens. A route submitted before this change has no `judge_secret_ref`, so its

@@ -827,7 +827,7 @@ def _launch_estimate_usd(
     )
     judge = 0.0
     if intent is not None and _billed_gateway_judge(judge_selector):
-        # The judge spends on the same key: budget one more trial's worth each.
+        # The judge spends on its own key: budget one more trial's worth each.
         judge = estimate_task_job_usd(
             agents=["judge"],
             models=None,

@@ -1249,6 +1249,7 @@ async def ingest_job_result(
     _task_id_overrides: Mapping[UUID, UUID] | None = None,
     slot_task_id: UUID | None = None,
     gateway_usage: GatewayUsage | None = None,
+    judge_usage: GatewayUsage | None = None,
     canonical_model_name: str | None = None,
     canonical_model_provider: str | None = None,
     model_catalogs: ModelCatalogService | None = None,
@@ -1408,6 +1409,7 @@ async def ingest_job_result(
         and (reported_cost is None or reported_cost < previous_cost)
     ):
         values["cost_usd"] = previous_cost
+    values.update(_judge_cost_values(judge_usage))
 
     await session.execute(
         pg_insert(Job)
@@ -3417,6 +3419,14 @@ def _successful_gateway_requests(usage: GatewayUsage | None) -> int | None:
     if usage is None:
         return None
     return max(usage.requests - usage.failed_requests, 0)
+
+
+def _judge_cost_values(usage: GatewayUsage | None) -> dict[str, float]:
+    """The job row's judge spend, when its key answered any call; an empty read keeps
+    a stored value on re-ingest. Never part of the agent's `cost_usd` (TM-26)."""
+    if usage is None or usage.requests == 0:
+        return {}
+    return {"judge_cost_usd": usage.spend_usd}
 
 
 def _gateway_metered_cost(

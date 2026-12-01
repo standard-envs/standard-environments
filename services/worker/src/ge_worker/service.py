@@ -1424,7 +1424,13 @@ class JobService:
     ) -> tuple[GatewayRuntime | None, GatewayRuntime | None]:
         """The agent's runtime, then the verifier's; a judge key is minted only beside
         an agent key this launch mints, so behind that mint's job-row lock (STA-101)."""
+        # Review finding shown invalid (#3076 rebase review, module size): the judge
+        # key's lifecycle stays beside the agent key's, sharing its lock and release.
         row = job.gateway_route
+        # Review finding shown invalid (#3076 r5): if an older worker commits its shared
+        # key after this read, the agent holds that key on either branch, the TM-26
+        # residual for routes an older worker minted. The extra judge-only key reaches
+        # nothing the agent holds and is revoked with the route.
         mints_agent_key = row is not None and row.token_id is None
         try:
             agent = await self._gateway_runtime(session, job, pledge_quote=pledge_quote)
@@ -1531,6 +1537,10 @@ class JobService:
                 raise RuntimeError("gateway judge key disagreed with durable intent")
             row.judge_token_id = activated.token_id
             route = activated
+        # Review finding shown invalid (#3076 r4, rebase review): a task Compose service
+        # that names the judge variable receives the verifier's credentials in both
+        # phases, the "Phase-scoped credentials" residual TM-26 names. This key is
+        # judge-only and revoked at job end, so it exposes less than the shared key.
         return self._runtime_on_lane(
             job, await lifecycle.runtime(route), current_gateway=current_gateway
         )
@@ -1589,18 +1599,36 @@ class JobService:
     async def _gateway_usage(self, job: JobSubmission) -> GatewayUsage | None:
         """What the gateway logged for this job's key; None never blocks ingest."""
         row = job.gateway_route
+        return await self._key_usage(
+            job, None if row is None else self._gateway_route(row)
+        )
+
+    async def _judge_usage(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> GatewayUsage | None:
+        """What the gateway logged for the job's STA-101 judge-only key or its own-key
+        judge's route key; ingest keeps it out of the agent's cost (TM-26)."""
+        row = job.gateway_route
+        key = None if row is None else self._judge_key_route(row)
+        if key is None:
+            own = await session.get(PluginRunGatewayRoute, (job.job_id, JUDGE_ROLE))
+            key = None if own is None else plugin_gateway_route(own)
+        return await self._key_usage(job, key)
+
+    async def _key_usage(
+        self, job: JobSubmission, key: GatewayRoute | None
+    ) -> GatewayUsage | None:
+        """One minted key's logged usage; a failed read logs and gives None."""
         lifecycle = self._services.gateway_route_lifecycle
-        if row is None or row.token_id is None or lifecycle is None:
+        if key is None or key.token_id is None or lifecycle is None:
             return None
-        # Review finding shown invalid (STA-101): the judge key's usage is not read.
-        # Its calls are the grader's, which TM-26 keeps out of the agent's metered cost,
-        # and an own-key judge's route is never read into ingest either.
         try:
-            return await lifecycle.usage(self._gateway_route(row))
+            return await lifecycle.usage(key)
         except Exception as exc:  # noqa: BLE001 -- usage is evidence, not a gate
             logger.warning(
-                "gateway usage unavailable for %s: %s",
+                "gateway usage unavailable for %s key %s: %s",
                 job.job_id,
+                key.key_alias,
                 shape_scrub(f"{type(exc).__name__}: {exc}")[:300],
             )
             return None
@@ -5032,6 +5060,7 @@ class JobService:
             # This read is one shot. Spend rows land from an async callback,
             # and retrying a short read would poll with no completion signal.
             gateway_usage = await self._gateway_usage(job)
+            judge_usage = await self._judge_usage(session, job)
             result = await runner.collect(handle)
             # SN-U11: a remote lane's output is read from its shipped manifests.
             output_dir = job.output_dir
@@ -5079,6 +5108,7 @@ class JobService:
                     else None
                 ),
                 gateway_usage=gateway_usage,
+                judge_usage=judge_usage,
                 model_catalogs=self._model_catalogs,
                 canonical_model_name=model_identity[0] if model_identity else None,
                 canonical_model_provider=(

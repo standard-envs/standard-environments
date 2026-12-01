@@ -2352,6 +2352,7 @@ async def _retained_group_spend(
             await session.execute(
                 sa.select(
                     Job.cost_usd,
+                    Job.judge_cost_usd,
                     JobSubmission.estimated_usd,
                     lineage_jobs.c.attempt_number,
                 )
@@ -2361,10 +2362,13 @@ async def _retained_group_spend(
             )
         ).tuples()
     )
+    # A measured job's spend is its agent's plus its judge key's, metered apart (TM-26).
     return sum(
         (
-            Decimal(str(actual if actual is not None else estimate))
-            for actual, estimate, attempt_number in retained
+            Decimal(str(actual)) + Decimal(str(judge or 0))
+            if actual is not None
+            else Decimal(str(estimate))
+            for actual, judge, estimate, attempt_number in retained
             if (not initial_only or attempt_number == 0)
             and (actual is not None or (estimate is not None and attempt_number > 0))
         ),
