@@ -395,8 +395,9 @@ member (`security-threat-model.md`).
 `useZeroPersonNames` (`web/src/lib/zero-reads.tsx`) takes an empty complete answer as the answer
 and holds the rows before, unsettled, while a different set of ids waits; those held rows run the
 deadline too (`heldExpires`), so a new set the replica leaves unanswered goes to REST. The hook keeps
-the names last shown, from either source, until the set asked is answered (held replica rows never
-replace names REST added since), and drops empty ids, which the query refuses. A saved name or a role change reaches an open page as its row replicates,
+the names last shown, from either source, until the set asked is answered (only a new delivery
+replaces them: neither held replica rows nor a REST map cached from before does), and drops empty
+ids, which the query refuses. A saved name or a role change reaches an open page as its row replicates,
 with no request. The web calls
 `GET /identity/names` only where the first table above sends a read to REST (no replica mounted
 or coming, one that will not answer, one silent past `ZERO_WAIT_DEADLINE_MS`, or a revoked

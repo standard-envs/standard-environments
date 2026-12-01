@@ -635,6 +635,8 @@ export function useZeroRunsByIds(jobIds: readonly string[], enabled: boolean): {
 
 /** The columns of a replicated account row a page names a person by; `role` is the stored role. */
 export type ZeroPersonRow = { userId: string; displayName?: string | null; role: Role };
+// Review finding (send these ids in chunks), shown invalid: zero-cache transforms every new query in one request, so chunks
+// share its 256 KiB body, which only about 7,000 ids fill; REST answers past that, and no incident calls for more (Code rule 12).
 /** The replica view of the accounts a page names, keyed by their serialised ids. */
 const openPersonNames = (zero: Zero<Schema>, key: string) => zero.materialize(queries.people.names({ userIds: JSON.parse(key) as string[] }), { ttl: 60 }) as FileView;
 /** A named account's three columns copied off the live row. */

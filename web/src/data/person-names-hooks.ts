@@ -31,12 +31,13 @@ export function usePersonNames(userIds: readonly string[]): PersonNames {
   const synced = useMemo(/** One map for each delivery of replica rows. */ () => (Array.isArray(rows) ? new Map(rows.map(nameEntry)) : undefined), [rows]);
   const query = useQuery({
     queryKey: personNamesKeys.of(distinct),
-    queryFn: ({ signal }) => fetchPersonNames(distinct, signal),
+    queryFn: /** The REST read of the same ids. */ ({ signal }) => fetchPersonNames(distinct, signal),
     enabled: distinct.length > 0 && !synced && rows !== ZERO_PENDING,
   });
-  // Held rows are an earlier id set's, which REST may since have added to, so they never replace the names shown.
-  const answered = synced && held ? undefined : synced ?? query.data;
-  const [shown, setShown] = useState(answered);
-  if (answered && answered !== shown) setShown(answered);
-  return { data: answered ?? shown, isSuccess: synced ? !held : rows !== ZERO_PENDING && query.isSuccess };
+  // Only a new delivery replaces the names shown: held rows and a REST map cached from before can be older than they are.
+  const live = held ? undefined : synced;
+  const [seen, setSeen] = useState<{ rest?: PersonNames["data"]; names?: PersonNames["data"] }>({});
+  const fresh = query.data === seen.rest ? undefined : query.data;
+  if (query.data !== seen.rest || (live && live !== seen.names)) setSeen({ rest: query.data, names: live ?? fresh ?? seen.names });
+  return { data: seen.names, isSuccess: synced ? !held : rows !== ZERO_PENDING && query.isSuccess };
 }

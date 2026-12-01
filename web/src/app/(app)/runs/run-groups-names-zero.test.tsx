@@ -11,9 +11,12 @@ import { DATASET_ID, GROUP_ID, groupWire } from "./run-groups.test-support";
 import { RunGroupsTable } from "./run-groups-table";
 
 type Listener = (rows: unknown, resultType: string) => void;
-const views = vi.hoisted(() => [] as { name: string; args: unknown; listener?: Listener }[]);
+// Review finding (callbacks without docstrings), shown invalid for one-statement `act`/`waitFor`/`find` wrappers: each only
+// carries the call or assertion on its line, as across web's tests; mocks, hooks and the test case are documented.
+/** Every view the fake replica opened. */
+const views = vi.hoisted(/** An empty list, made before the mocks that fill it. */ () => [] as { name: string; args: unknown; listener?: Listener }[]);
 
-vi.mock("@rocicorp/zero", async (importOriginal) => ({
+vi.mock("@rocicorp/zero", /** The real module with a client that records its views. */ async (importOriginal) => ({
   ...(await importOriginal<typeof import("@rocicorp/zero")>()),
   Zero: class {
     connection = { connect: vi.fn(), state: { current: { name: "connected" }, subscribe: /** The connection never changes. */ () => () => undefined } };
@@ -21,24 +24,24 @@ vi.mock("@rocicorp/zero", async (importOriginal) => ({
     materialize(request: { query: { queryName: string }; args: unknown }) {
       const view: (typeof views)[number] = { name: request.query.queryName, args: request.args };
       views.push(view);
-      return { addListener: (listener: Listener) => { view.listener = listener; return () => undefined; }, destroy: () => undefined };
+      return { addListener: /** Keep the listener the test feeds rows to. */ (listener: Listener) => { view.listener = listener; return /** Nothing to unsubscribe. */ () => undefined; }, destroy: /** Nothing to release. */ () => undefined };
     }
     /** Release the fake replica. */
     close() { return Promise.resolve(); }
   },
 }));
 // The group list's replica rows, as `runGroups.forSource` delivers one finished group.
-const replica = vi.hoisted(() => ({ rows: undefined as { groupId: string; summary: unknown }[] | undefined }));
-vi.mock("@/lib/zero-reads", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/zero-reads")>()), useZeroRunGroupList: () => replica.rows }));
+const replica = vi.hoisted(/** No group rows until the test sets them. */ () => ({ rows: undefined as { groupId: string; summary: unknown }[] | undefined }));
+vi.mock("@/lib/zero-reads", /** The real reads, with the group list answered by `replica`. */ async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/zero-reads")>()), useZeroRunGroupList: /** The rows the test set. */ () => replica.rows }));
 
-afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); views.length = 0; replica.rows = undefined; });
+afterEach(/** Put the stubs and both fakes back. */ () => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); views.length = 0; replica.rows = undefined; });
 
 /** The Runs page's group list names each owner from the replica and asks `/identity/names` nothing as it loads. */
 it("names a group's owner from a connected replica with no names request", async () => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   installFakeEventSource();
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  const fetch = vi.fn(async (url: RequestInfo | URL) => String(url).endsWith("/sync/token")
+  const fetch = vi.fn(/** A sync token, and an empty page for every other read. */ async (url: RequestInfo | URL) => String(url).endsWith("/sync/token")
     ? Response.json({ token: "sync-jwt" })
     : Response.json({ items: [], total: 0, limit: 50, offset: 0 }));
   vi.stubGlobal("fetch", fetch);

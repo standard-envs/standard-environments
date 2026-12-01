@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { ZERO_WAIT_DEADLINE_MS } from "@/lib/zero-connection";
 import { ZeroReadProvider } from "@/lib/zero-reads";
-import { resetSync, sync } from "@/lib/zero-reads.test-support";
+import { connectTo, resetSync, sync } from "@/lib/zero-reads.test-support";
 import { fallbacks, visitFresh } from "@/test/beacons";
 
 import * as client from "./person-names-client";
@@ -63,11 +63,14 @@ it("keeps the names it has while a new set of ids loads", async () => {
   expect(result.current.data?.get("b")?.name).toBe("Bob");
 });
 
+/** The hook under test, given the ids a render passes. */
+const useNamesFor = ({ ids }: { ids: string[] }) => usePersonNames(ids);
+
 /** With a connected replica the names are its rows: a rename arrives on the open view and REST is never asked. */
 it("reads names from a connected replica and follows a rename, with no names request", async () => {
   stubReplica();
   const rest = vi.spyOn(client, "fetchPersonNames");
-  const { result, rerender } = renderHook(({ ids }) => usePersonNames(ids), { wrapper: replicaWrapper, initialProps: { ids: [] as string[] } });
+  const { result, rerender } = renderHook(useNamesFor, { wrapper: replicaWrapper, initialProps: { ids: [] as string[] } });
   await waitFor(() => expect(sync.options).toHaveLength(1));
   expect(sync.queries).toHaveLength(0);
 
@@ -89,7 +92,7 @@ it("reads names from a connected replica and follows a rename, with no names req
 it("keeps the replica's names while a new set of ids waits on it", async () => {
   stubReplica();
   const rest = vi.spyOn(client, "fetchPersonNames");
-  const { result, rerender } = renderHook(({ ids }) => usePersonNames(ids), { wrapper: replicaWrapper, initialProps: { ids: ["a"] } });
+  const { result, rerender } = renderHook(useNamesFor, { wrapper: replicaWrapper, initialProps: { ids: ["a"] } });
   await waitFor(() => expect(sync.listeners).toHaveLength(1));
   act(() => sync.listeners[0]([{ userId: "a", displayName: "Alice", role: "contributor" }], "complete"));
 
@@ -113,6 +116,8 @@ function Probe({ ids }: { ids: string[] }) {
   return <span data-testid="names">{`${[...(data?.values() ?? [])].map(/** One shown name. */ (person) => person.name).join(",")}|${isSuccess}`}</span>;
 }
 
+// Review finding (callbacks without docstrings), shown invalid for one-statement `act`/`waitFor` wrappers: each only
+// carries the call or assertion on its line, as across web's tests; test cases and helpers are documented.
 /** Render the probe over the fake replica on a stopped clock, and give a way to change its ids and read what it shows. */
 function watchNames(ids: string[]) {
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -121,14 +126,14 @@ function watchNames(ids: string[]) {
   /** The probe for *next* under one query client. */
   const tree = (next: string[]) => <QueryClientProvider client={queries}><ZeroReadProvider><Probe ids={next} /></ZeroReadProvider></QueryClientProvider>;
   const view = render(tree(ids));
-  return { ask: (next: string[]) => view.rerender(tree(next)), shown: () => screen.getByTestId("names").textContent };
+  return { ask: /** Show the probe a new set of ids. */ (next: string[]) => view.rerender(tree(next)), shown: /** What the probe renders now. */ () => screen.getByTestId("names").textContent };
 }
 
 /** A grown set the replica leaves unanswered goes to REST at the deadline; the names shown stay until REST answers. */
 it("reads REST for a grown id set the replica leaves unanswered, keeping the names shown meanwhile", async () => {
   visitFresh("/runs");
   let release: (names: ReturnType<typeof named>) => void = () => undefined;
-  const rest = vi.spyOn(client, "fetchPersonNames").mockImplementation(() => new Promise((resolve) => { release = resolve; }));
+  const rest = vi.spyOn(client, "fetchPersonNames").mockImplementation(/** Hold the REST read until the test releases it. */ () => new Promise((resolve) => { release = resolve; }));
   const { ask, shown } = watchNames(["a"]);
   await waitFor(() => expect(sync.listeners).toHaveLength(1));
   act(() => sync.listeners[0]([{ userId: "a", displayName: "Alice", role: "contributor" }], "complete"));
@@ -159,6 +164,22 @@ it("keeps REST's names when a later set waits beside the replica's older rows", 
   expect(shown()).toBe("Alice,Bob|false");
 });
 
+/** A REST map cached from before the replica answered never comes back over the replica's newer names. */
+it("keeps the replica's newer names when an older cached REST read comes back", async () => {
+  vi.spyOn(client, "fetchPersonNames").mockResolvedValueOnce(named(["a", "Alice"])).mockImplementation(/** A later read still in flight. */ () => new Promise(() => undefined));
+  const { ask, shown } = watchNames(["a"]);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  await elapse(ZERO_WAIT_DEADLINE_MS);
+  await elapse(100);
+  act(() => sync.listeners[0]([{ userId: "a", displayName: "Alicia", role: "contributor" }], "complete"));
+  act(() => connectTo("disconnected"));
+  expect(shown()).toBe("Alicia|true");
+
+  act(() => (sync.options[0].onUpdateNeeded as () => void)());
+  ask(["a"]);
+  expect(shown()).toBe("Alicia|true");
+});
+
 /** Names REST gave stay shown while the replica is waited on for a grown set. */
 it("keeps REST's names while the replica is waited on for a grown id set", async () => {
   vi.spyOn(client, "fetchPersonNames").mockResolvedValue(named(["a", "Alice"]));
@@ -176,7 +197,7 @@ it("keeps REST's names while the replica is waited on for a grown id set", async
 it("drops an empty id before asking either source", async () => {
   stubReplica();
   const rest = vi.spyOn(client, "fetchPersonNames");
-  const { rerender } = renderHook(({ ids }) => usePersonNames(ids), { wrapper: replicaWrapper, initialProps: { ids: [""] } });
+  const { rerender } = renderHook(useNamesFor, { wrapper: replicaWrapper, initialProps: { ids: [""] } });
   await waitFor(() => expect(sync.options).toHaveLength(1));
   expect(sync.queries).toHaveLength(0);
 
