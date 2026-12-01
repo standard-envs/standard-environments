@@ -27,6 +27,8 @@ const zero = vi.hoisted(() => ({
   client: {} as object | undefined,
   campaign: undefined as unknown,
   tiles: undefined as unknown,
+  comparison: undefined as unknown,
+  connected: true,
   groups: undefined as unknown,
   saving: undefined as Promise<void> | undefined,
 }));
@@ -38,6 +40,8 @@ vi.mock("@/lib/zero-reads", () => ({
   useZeroReadClient: () => zero.client,
   useZeroCampaign: () => zero.campaign,
   useZeroCampaignTasks: () => zero.tiles,
+  useZeroCampaignComparison: () => zero.comparison,
+  useZeroConnected: () => zero.connected,
   useZeroOwnRunGroupList: (source: unknown, enabled: boolean) => {
     groupLists(source, enabled);
     return enabled ? zero.groups : undefined;
@@ -244,6 +248,8 @@ beforeEach(() => {
   zero.client = {};
   zero.campaign = undefined;
   zero.tiles = undefined;
+  zero.comparison = undefined;
+  zero.connected = true;
   zero.groups = undefined;
   zero.saving = undefined;
   groupLists.mockClear();
@@ -252,6 +258,70 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("campaign standings", () => {
+  it.each([
+    { state: "no comparison row", rows: [] },
+    { state: "a row with no payload", rows: [{ payload: null }] },
+  ])("shows Building from $state and ranks when Zero supplies the payload", async ({ rows }) => {
+    zero.comparison = rows;
+    const { rerender, client } = renderBoard(campaign(), [finished(0, 1)]);
+    expect(await screen.findByText("Building")).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Ranked run groups" })).toBeNull();
+
+    zero.comparison = [{ payload: {
+      outside_trials: 0,
+      rows: [{
+        config_digest: "other",
+        harness: "codex",
+        harness_version: "1",
+        model_provider: "openai",
+        model_name: "other",
+        reasoning_effort: "high",
+        task_means: { 0: 0.5 },
+      }],
+    } }];
+    rerender(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("1st of 2 on these 1 tasks")).toBeInTheDocument();
+    expect(screen.queryByText("Building")).toBeNull();
+    expect(campaignsApi.fetchCampaignComparison).not.toHaveBeenCalled();
+  });
+
+  it("reads the stored standings if Zero disconnects while the comparison is Building", async () => {
+    zero.comparison = [{ payload: null }];
+    const { rerender, client } = renderBoard(campaign(), [finished(0, 1)], [run("other", 1, 0.5)]);
+    expect(await screen.findByText("Building")).toBeInTheDocument();
+
+    zero.connected = false;
+    rerender(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("1st of 2 on these 1 tasks")).toBeInTheDocument();
+    expect(campaignsApi.fetchCampaignComparison).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears the REST comparison error when Zero supplies a snapshot", async () => {
+    const { rerender, client } = renderBoard(campaign(), [finished(0, 1)], [], {
+      comparisonError: new Error("comparison unavailable"),
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("comparison unavailable");
+
+    zero.comparison = [{ payload: { rows: [], outside_trials: 0 } }];
+    rerender(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("reads third of nine and a difference for the tenth row (AE4)", async () => {
     const tiles = Array.from({ length: 57 }, (_unused, ordinal) => finished(ordinal, 0.5));
     const others = [
@@ -652,6 +722,27 @@ describe("the finish", () => {
     expect(screen.getByRole("region", { name: "Scoreboard" })).not.toHaveTextContent("running now");
     expect(screen.queryByText(/Live updates are paused/)).not.toBeInTheDocument();
     expect(screen.queryByText("Drag across open tasks to pick a range.")).not.toBeInTheDocument();
+  });
+
+  it("refreshes a finished REST comparison that is still building", async () => {
+    zero.client = {};
+    zero.tiles = [finished(0, 1)];
+    vi.spyOn(campaignsApi, "fetchCampaign").mockResolvedValue(campaign({ status: "complete", publishedAt: 5 }));
+    const comparison = vi.spyOn(campaignsApi, "fetchCampaignComparison")
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ rows: [run("other", 1, 0.5)], outsideTrials: 0 });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    render(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Building")).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Refresh" }));
+
+    expect(await screen.findByText("1st of 2 on these 1 tasks")).toBeInTheDocument();
+    expect(comparison).toHaveBeenCalledTimes(2);
   });
 
   it("marks the score provisional only while the campaign runs", async () => {

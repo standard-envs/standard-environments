@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from typing import Any
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -21,13 +22,21 @@ from ge_api.db.tables import (
     TrialOutcome,
 )
 from ge_api.services.ask_consumer import AskQueue, serve_asks
-from ge_api.services.campaign_cells import follow_jobs, recount_campaigns
+from ge_api.services.campaign_cells import (
+    follow_jobs,
+    read_follow_candidates,
+    recount_campaigns,
+)
+from ge_api.services.campaign_comparison import (
+    CAMPAIGN_COMPARISON_SUBJECT,
+    drain_campaign_comparisons,
+    mark_campaign_comparisons,
+    seed_campaign_comparisons,
+)
 from ge_api.services.lock_order import lock_families
 from ge_api.services.score_projection import project_before_locks
 
 logger = logging.getLogger(__name__)
-
-#: The worker wake a new ask sends, on the channel every live change uses.
 FOLLOW_SUBJECT = "queue:campaign-follows"
 
 
@@ -130,13 +139,19 @@ async def finish_ask(session: AsyncSession, ask_id: int) -> list[int]:
     if row is None:
         return []
     ask, planned_families = row
+    if ask.comparison_configs:
+        await mark_campaign_comparisons(session, configs=ask.comparison_configs)
+        await session.delete(ask)
+        return []
     families = set(zip(ask.family_orgs, ask.family_names, strict=True))
     # The drain already holds score-family locks. A replay must fence a newer grade
     # before it reads eligibility and takes its campaign and tile locks.
     locked = {(org, name) for org, name in planned_families or ()}
     await lock_families(session, locked)
     await project_before_locks(session)
-    unfenced_return = None
+    campaigns = set(ask.campaign_ids)
+    comparison_campaigns: set[UUID] = set()
+    withdrawing = bool(families)
     if ask.job_ids or families:
         current = _follow_families(
             uuid_array(ask.job_ids),
@@ -154,26 +169,34 @@ async def finish_ask(session: AsyncSession, ask_id: int) -> list[int]:
             )
             .exists()
         )
-    # Review finding shown invalid: no *extra* is kept. It locks FOR UPDATE only for its
-    # caller's later lock in that same transaction (`custom_benchmarks`), and this
-    # transaction has no such caller; its recount then takes the drain's own order.
-    moved = (
-        await follow_jobs(
+        # Review finding shown invalid: task hides and deletes drain via families.
+        # Replay has no extra campaigns to lock FOR UPDATE for a later benchmark write.
+        # Withdrawing can use KEY SHARE before recount in the drain's lock order.
+        found = await read_follow_candidates(
             session,
             ask.job_ids,
-            families=families,
-            # Review finding shown invalid: task hides/deletes drain via `families`
-            # without `withdrawing=True`, so persisting that flag misses them; with no
-            # *extra*, `withdrawing` uses the same key-share-then-recount lock order.
-            withdrawing=bool(families),
+            families,
+            withdrawing=withdrawing,
             unfenced_return=unfenced_return,
         )
-        if ask.job_ids or families
-        else set()
-    )
-    campaigns = moved | set(ask.campaign_ids)
+        comparison_campaigns = found.comparison_campaigns
+        campaigns.update(
+            await follow_jobs(
+                session,
+                ask.job_ids,
+                families=families,
+                withdrawing=withdrawing,
+                candidates=found,
+            )
+        )
     if campaigns:
         await recount_campaigns(session, campaigns, ask_for_publish=False)
+    await mark_campaign_comparisons(
+        session,
+        campaigns=campaigns | comparison_campaigns,
+        jobs=ask.job_ids,
+        withdrawing=withdrawing,
+    )
     due = list(
         await session.scalars(
             sa.select(Campaign.campaign_id)
@@ -250,13 +273,13 @@ async def drain_follow_asks(
 
 
 async def _nothing_stale() -> None:
-    """Write no asks at worker start, since every outstanding ask is already a row."""
+    """Write no follow asks at startup, since every outstanding ask is already a row."""
 
 
-async def campaign_follows(
+async def _campaign_follow_asks(
     factory: async_sessionmaker[AsyncSession], stop: asyncio.Event
 ) -> None:
-    """Serve each ask as it commits (`serve_asks`), with no gap between passes."""
+    """Follow and publish committed asks without waiting for comparison builds."""
     queue = AskQueue(
         "campaign follow",
         FOLLOW_SUBJECT,
@@ -264,3 +287,25 @@ async def campaign_follows(
         lambda: drain_follow_asks(factory),
     )
     await serve_asks(queue, stop)
+
+
+async def _campaign_comparisons(
+    factory: async_sessionmaker[AsyncSession], stop: asyncio.Event
+) -> None:
+    """Build pending comparison generations on their own event and failure backoff."""
+    queue = AskQueue(
+        "campaign comparison",
+        CAMPAIGN_COMPARISON_SUBJECT,
+        lambda: seed_campaign_comparisons(factory),
+        lambda: drain_campaign_comparisons(factory),
+    )
+    await serve_asks(queue, stop)
+
+
+async def campaign_follows(
+    factory: async_sessionmaker[AsyncSession], stop: asyncio.Event
+) -> None:
+    """Run follow and comparison queues together under the control worker lifecycle."""
+    async with asyncio.TaskGroup() as tasks:
+        tasks.create_task(_campaign_follow_asks(factory, stop))
+        tasks.create_task(_campaign_comparisons(factory, stop))

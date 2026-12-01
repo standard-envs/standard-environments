@@ -65,6 +65,7 @@ from ge_api.db.tables.blog_reviews import (
 )
 from ge_api.db.tables.campaigns import (
     Campaign,
+    CampaignComparison,
     CampaignFollowAsk,
     CampaignKey,
     CampaignKeyPending,
@@ -335,6 +336,7 @@ __all__ = [
     "DocProposal",
     "DocImage",
     "Campaign",
+    "CampaignComparison",
     "CampaignTask",
     "CampaignKey",
     "CampaignKeyPending",

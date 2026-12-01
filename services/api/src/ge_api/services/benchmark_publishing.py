@@ -62,6 +62,12 @@ async def set_published(
         await close_benchmark_pages(session, benchmark_id)
     await publication_changed(session)
     await session.flush()
+    if published:
+        from ge_api.services.campaign_comparison import mark_campaign_comparisons
+
+        await mark_campaign_comparisons(
+            session, benchmarks={benchmark_id}, withdrawing=True
+        )
     return benchmark
 
 

@@ -1,63 +1,91 @@
-"""What a campaign's board compares against: every other round identity on its
-benchmark, per task. The browser ranks them against live cells, so this reads once."""
+"""The stored shared standings a campaign's live cells are compared against."""
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Collection
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
+from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.plan_mode import plan_as
 from ge_api.db.tables import (
     Campaign,
+    CampaignComparison,
+    CampaignKey,
     CampaignTask,
-    CustomBenchmark,
+    CanonicalDatasetTask,
+    JobSubmission,
     RunGroup,
     Task,
+    TaskRunReturn,
+    Trial,
     TrialOutcome,
 )
 from ge_api.schemas import CampaignComparisonRead, CampaignComparisonRow
-from ge_api.services.campaign_cells import carried_tile
-from ge_api.services.campaigns import CampaignNotFound, CampaignSource
-from ge_api.services.custom_benchmark_run_scores import private_group_scope
+from ge_api.services.campaign_source import CampaignNotFound, CampaignSource
 from ge_api.services.dataset_leaderboard import community_scope, eligible_round_trials
 from ge_api.services.effective_effort import (
     effective_effort,
     logged_levels,
     observed_efforts,
 )
-from ge_api.services.run_group_membership import group_job_membership
+from ge_api.services.leaderboard_groups import shared_group_scope
+from ge_api.services.run_group_membership import (
+    credited_membership,
+    group_job_membership,
+)
 from ge_api.services.run_visibility import pinned_version_of
-from ge_api.services.visibility import campaign_readable
-from ge_core.ports.identity import Principal
+from ge_api.services.visibility import campaign_readable, carried_tile
+from ge_api.services.worker_wakes import LIVE_CHANNEL
+
+logger = logging.getLogger(__name__)
+CAMPAIGN_COMPARISON_SUBJECT = "queue:campaign-comparisons"
 
 
 async def read_campaign_comparison(
-    session: AsyncSession, principal: Principal, campaign_id: UUID
-) -> CampaignComparisonRead:
-    """Each other identity's mean per ordinal, in one read of the benchmark's pool (a
-    custom one as *principal* reads it), and outside trials of the campaign's digest."""
+    session: AsyncSession, campaign_id: UUID
+) -> CampaignComparisonRead | None:
+    """Read the saved comparison, with Building for an absent payload."""
+    row = (
+        await session.execute(
+            sa.select(CampaignComparison.payload)
+            .select_from(Campaign)
+            .outerjoin(CampaignComparison)
+            .where(Campaign.campaign_id == campaign_id, campaign_readable())
+        )
+    ).one_or_none()
+    if row is None:
+        raise CampaignNotFound(f"no campaign {campaign_id}")
+    (payload,) = row
+    return (
+        CampaignComparisonRead.model_validate(payload) if payload is not None else None
+    )
+
+
+async def build_campaign_comparison(
+    session: AsyncSession, campaign_id: UUID
+) -> CampaignComparisonRead | None:
+    """Calculate the mean per ordinal in the shared pool and count outside trials."""
     campaign = await session.scalar(
         sa.select(Campaign).where(
             Campaign.campaign_id == campaign_id, campaign_readable()
         )
     )
     if campaign is None:
-        raise CampaignNotFound(f"no campaign {campaign_id}")
-    if campaign.dataset_id is not None:
-        scope = community_scope(campaign.dataset_id)
+        return None
+    source = CampaignSource.of(campaign)
+    if source.dataset_id is not None:
+        scope = community_scope(source.dataset_id)
     else:
-        benchmark = await session.get_one(CustomBenchmark, campaign.custom_benchmark_id)
-        # Review finding shown invalid: a later revision's groups count here as on the
-        # leaderboard, whose `_matching_samples` takes every group's trials by task id
-        # and digest, the campaign's own historical revision included.
-        scope = private_group_scope(
-            benchmark.benchmark_id, benchmark.owner_id, principal
-        )
+        assert source.custom_benchmark_id is not None
+        scope = shared_group_scope(source.custom_benchmark_id)
     eligible = eligible_round_trials(scope, include_run_metrics=False)
-    members = CampaignSource.of(campaign).members(campaign.campaign_id)
+    members = source.members(campaign.campaign_id)
     own_jobs = group_job_membership(
         group_ids=sa.select(RunGroup.group_id).where(
             RunGroup.campaign_id == campaign_id
@@ -143,3 +171,214 @@ async def read_campaign_comparison(
         rows=sorted(others.values(), key=lambda row: row.config_digest),
         outside_trials=outside_trials,
     )
+
+
+def comparison_campaign_targets(
+    job_match: sa.ColumnElement[bool], families: Collection[tuple[str, str]]
+) -> sa.Select[tuple[UUID]]:
+    """Find comparisons reached by projected evidence or a whole-family change."""
+    outcomes = sa.exists().where(TrialOutcome.job_id == JobSubmission.job_id)
+    jobs = sa.select(JobSubmission.job_id).where(
+        job_match,
+        sa.or_(JobSubmission.purged_at.is_not(None), outcomes),
+    )
+    roots = sa.union(
+        jobs,
+        sa.select(JobSubmission.source_agent_job_id).where(
+            JobSubmission.job_id.in_(jobs),
+            JobSubmission.source_agent_job_id.is_not(None),
+        ),
+        sa.select(Trial.job_id)
+        .join(JobSubmission, JobSubmission.retry_of_trial_id == Trial.trial_id)
+        .where(JobSubmission.job_id.in_(jobs), Trial.job_id.is_not(None)),
+    ).subquery()
+    credited = credited_membership(sa.select(roots.c.job_id))
+    groups = (
+        sa.select(RunGroup.custom_benchmark_id)
+        .join(credited, credited.c.group_id == RunGroup.group_id)
+        .where(RunGroup.custom_benchmark_id.is_not(None))
+    )
+    ran = (
+        sa.select(Task.org, Task.name, Task.task_id)
+        .join(JobSubmission, JobSubmission.task_id == Task.task_id)
+        .where(JobSubmission.job_id.in_(jobs))
+        .union(
+            sa.select(
+                TrialOutcome.task_org, TrialOutcome.task_name, TrialOutcome.task_id
+            ).where(TrialOutcome.job_id.in_(jobs))
+        )
+        .subquery()
+    )
+    ordered = sorted(families)
+    names = in_arrays(
+        (Task.org, Task.name),
+        text_array(org for org, _ in ordered),
+        text_array(name for _, name in ordered),
+    )
+    returned = (
+        sa.select(TaskRunReturn.parent_org, TaskRunReturn.parent_name)
+        .join(Task, Task.task_id == TaskRunReturn.fork_task_id)
+        .where(sa.or_(Task.task_id.in_(sa.select(ran.c.task_id)), names))
+    )
+    library = (
+        sa.select(CanonicalDatasetTask.dataset_id)
+        .join(Task, Task.task_id == CanonicalDatasetTask.task_id)
+        .where(
+            sa.or_(
+                names,
+                sa.tuple_(Task.org, Task.name).in_(sa.select(ran.c.org, ran.c.name)),
+                sa.tuple_(Task.org, Task.name).in_(returned),
+            )
+        )
+    )
+    pinned = (
+        sa.select(CampaignTask.campaign_id)
+        .join(Task, Task.task_id == CampaignTask.task_id)
+        .where(names)
+    )
+    # On 2026-12-01 production held 40 campaigns, at most 36 in one pool.
+    # Repeated marks coalesce per campaign before the separate comparison drain starts.
+    return sa.select(Campaign.campaign_id).where(
+        Campaign.status != "starting",
+        sa.or_(
+            Campaign.dataset_id.in_(library),
+            Campaign.custom_benchmark_id.in_(groups),
+            Campaign.campaign_id.in_(pinned),
+        ),
+    )
+
+
+async def mark_campaign_comparisons(
+    session: AsyncSession,
+    *,
+    campaigns: Collection[UUID] = (),
+    benchmarks: Collection[UUID] = (),
+    configs: Collection[str] = (),
+    jobs: Collection[UUID] = (),
+    withdrawing: bool = False,
+) -> None:
+    """Coalesce affected campaigns into pending rows and wake the worker at commit."""
+    if not (campaigns or benchmarks or configs):
+        return
+    targets = [Campaign.campaign_id == sa.any_(uuid_array(campaigns))]
+    if benchmarks:
+        targets.append(Campaign.custom_benchmark_id == sa.any_(uuid_array(benchmarks)))
+    if configs:
+        # A pending build may have read the old label before publishing its payload.
+        scored = sa.select(TrialOutcome.job_id).where(
+            TrialOutcome.eligible,
+            TrialOutcome.evaluation_config_digest
+            == sa.any_(text_array(sorted(configs))),
+        )
+        pools = comparison_campaign_targets(JobSubmission.job_id.in_(scored), ())
+        matching = [
+            CampaignComparison.payload["rows"].contains([{"config_digest": digest}])
+            for digest in sorted(configs)
+        ]
+        targets.append(
+            sa.exists().where(
+                CampaignComparison.campaign_id == Campaign.campaign_id,
+                sa.or_(
+                    sa.and_(
+                        CampaignComparison.pending, Campaign.campaign_id.in_(pools)
+                    ),
+                    *matching,
+                ),
+            )
+        )
+    marked = insert(CampaignComparison).from_select(
+        ["campaign_id"],
+        sa.select(Campaign.campaign_id)
+        .where(Campaign.status != "starting", sa.or_(*targets))
+        .order_by(Campaign.campaign_id),
+    )
+    # A family change can hide evidence. A purged job still names its last pool.
+    invalidate = (
+        sa.true()
+        if withdrawing
+        else sa.exists().where(
+            JobSubmission.job_id == sa.any_(uuid_array(jobs)),
+            JobSubmission.purged_at.is_not(None),
+        )
+    )
+    changed = (
+        marked.on_conflict_do_update(
+            index_elements=[CampaignComparison.campaign_id],
+            set_={
+                "pending": True,
+                "generation": CampaignComparison.generation + 1,
+                "payload": sa.case(
+                    (invalidate, sa.null()), else_=CampaignComparison.payload
+                ),
+            },
+        )
+        .returning(CampaignComparison.campaign_id)
+        .cte()
+    )
+    await session.execute(
+        sa.select(sa.func.pg_notify(LIVE_CHANNEL, CAMPAIGN_COMPARISON_SUBJECT)).where(
+            sa.select(changed.c.campaign_id).exists()
+        )
+    )
+
+
+async def seed_campaign_comparisons(
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    """At worker start, queue readable campaigns created before this code deployed."""
+    # Campaign starts, task-family projection, and republication mark later grants.
+    missing = ~sa.exists().where(
+        CampaignComparison.campaign_id == CampaignKey.campaign_id
+    )
+    targets = (
+        sa.select(CampaignKey.campaign_id)
+        .where(missing)
+        .distinct()
+        .order_by(CampaignKey.campaign_id)
+    )
+    async with sessions.begin() as session:
+        await session.execute(
+            insert(CampaignComparison)
+            .from_select(["campaign_id"], targets)
+            .on_conflict_do_nothing(index_elements=[CampaignComparison.campaign_id])
+        )
+
+
+async def drain_campaign_comparisons(
+    sessions: async_sessionmaker[AsyncSession],
+) -> tuple[bool, bool]:
+    """Build each requested generation once, retaining failed or superseded work."""
+    async with sessions() as session:
+        pending = (
+            await session.execute(
+                sa.select(CampaignComparison.campaign_id, CampaignComparison.generation)
+                .where(CampaignComparison.pending)
+                .order_by(CampaignComparison.campaign_id)
+            )
+        ).all()
+    failed = False
+    for campaign_id, generation in pending:
+        try:
+            async with sessions.begin() as session:
+                comparison = await build_campaign_comparison(session, campaign_id)
+                await session.execute(
+                    sa.update(CampaignComparison)
+                    .where(
+                        CampaignComparison.campaign_id == campaign_id,
+                        CampaignComparison.generation == generation,
+                        CampaignComparison.pending,
+                    )
+                    .values(
+                        pending=False,
+                        payload=comparison.model_dump(mode="json")
+                        if comparison
+                        else None,
+                        computed_at=sa.func.now() if comparison else None,
+                    )
+                )
+        except Exception:  # noqa: BLE001 -- keep this request without blocking its peers
+            logger.exception(
+                "campaign comparison build failed campaign=%s", campaign_id
+            )
+            failed = True
+    return bool(pending), failed

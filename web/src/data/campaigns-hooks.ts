@@ -50,12 +50,12 @@ export function useCampaignTasks(userId: string, campaignId: string, enabled: bo
   });
 }
 
-/** The run groups a ladder ranks against, read per status so a finish ranks on current rows. */
-export function useCampaignComparison(userId: string, campaignId: string, status: Campaign["status"] | undefined) {
+/** The shared comparison when the replica cannot serve it. */
+export function useCampaignComparison(userId: string, campaignId: string, status: Campaign["status"] | undefined, enabled: boolean) {
   return useQuery({
     queryKey: [...campaignKeys.comparison(userId, campaignId), status],
     queryFn: ({ signal }) => fetchCampaignComparison(campaignId, signal),
-    enabled: status !== undefined,
+    enabled: enabled && status !== undefined,
   });
 }
 

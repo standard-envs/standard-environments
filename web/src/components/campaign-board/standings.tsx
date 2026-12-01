@@ -80,11 +80,13 @@ export function CampaignStandings({
   standing,
   provisional,
   loading,
+  building,
   children,
 }: {
   standing: CampaignStanding<CampaignComparisonRow>;
   provisional: boolean;
   loading: boolean;
+  building: boolean;
   /** Notes about the comparison, shown under the tables. */
   children?: ReactNode;
 }) {
@@ -96,13 +98,19 @@ export function CampaignStandings({
     });
   }
   const { position, outOf, finished, ladder, short } = standing;
+  let message: { text: string; className: string; role?: "status" } | undefined;
+  if (building) {
+    message = { text: "Building", className: "text-warn", role: "status" };
+  } else if (finished === 0) {
+    message = { text: "The ladder starts with the first finished task.", className: "text-faint" };
+  } else if (loading) {
+    message = { text: "loading…", className: "text-faint" };
+  }
   return (
     <section aria-label="Standings" className="flex flex-col gap-3 rounded-lg border border-border-soft bg-panel p-4">
       <h2 className="section-label">Standings{provisional ? " · provisional" : ""}</h2>
-      {finished === 0 ? (
-        <p className="font-mono text-[11.5px] text-faint">The ladder starts with the first finished task.</p>
-      ) : loading ? (
-        <p className="font-mono text-[11.5px] text-faint">loading…</p>
+      {message ? (
+        <p role={message.role} className={cn("font-mono text-[11.5px]", message.className)}>{message.text}</p>
       ) : (
         <>
           {position !== null ? (

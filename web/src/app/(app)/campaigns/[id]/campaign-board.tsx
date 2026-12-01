@@ -14,7 +14,7 @@ import { CampaignTaskGrid, notOnLeaderboard } from "@/components/campaign-board/
 import { CampaignTeamPanel } from "@/components/campaign-board/team-panel";
 import { Button } from "@/components/ui/button";
 import { WorkspaceHeader } from "@/components/workspace-header";
-import { endCampaign, type Campaign } from "@/data/campaigns-client";
+import { campaignComparisonFromWire, endCampaign, type Campaign } from "@/data/campaigns-client";
 import { campaignKeys, useCampaign, useCampaignComparison, useCampaignTasks } from "@/data/campaigns-hooks";
 import { sourceHref } from "@/data/run-groups-client";
 import { FIRST_RANGE, nextOpenRange, type CampaignRange } from "@/lib/campaign-range";
@@ -23,7 +23,7 @@ import { campaignBenchmarkName, campaignSource } from "@/lib/campaign-target";
 import { useIdentity } from "@/lib/identity";
 import { useMarkContent } from "@/lib/page-reads";
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { useZeroCampaign, useZeroCampaignTasks, useZeroReadClient } from "@/lib/zero-reads";
+import { useZeroCampaign, useZeroCampaignComparison, useZeroCampaignTasks, useZeroConnected, useZeroReadClient } from "@/lib/zero-reads";
 
 import { CampaignJoin } from "./campaign-join";
 
@@ -38,6 +38,11 @@ const LOCKED_FIELD: Readonly<Record<string, string>> = {
 /** When a replica read was taken away, if it was: its viewer may have lost access. */
 function revokedAt(read: object | null | undefined): number | undefined {
   return read && "zeroReadRevokedAt" in read ? Number(read.zeroReadRevokedAt) : undefined;
+}
+
+/** Whether the replica has no comparison payload yet. */
+function isPendingComparisonPayload(payload: unknown): boolean {
+  return payload === null || payload === undefined;
 }
 
 /** The finish line: where the team landed, and whether it has reached the leaderboard. */
@@ -153,7 +158,7 @@ export function CampaignBoard({
   // Review finding shown invalid: stored tiles carry no notice while a connected replica warms
   // up, since that view is moments old and the notice would flash on every load. A join claims
   // at most the count the form showed, and a claim skips taken tasks.
-  const paused = !replica || (liveTiles !== undefined && liveTiles !== ZERO_PENDING && !live);
+  const connected = useZeroConnected();
   const storedTiles = useCampaignTasks(identity.userId, campaignId, !live && liveTiles !== ZERO_PENDING);
   const liveStatus = liveCampaign && "status" in liveCampaign ? liveCampaign.status : undefined;
   const storedStatus = stored.data?.status;
@@ -161,10 +166,23 @@ export function CampaignBoard({
   useEffect(() => {
     if (storedStatus === "filling" && liveStatus === "open") void reread({ cancelRefetch: false });
   }, [liveStatus, storedStatus, reread]);
-  const comparison = useCampaignComparison(identity.userId, campaignId, liveStatus ?? stored.data?.status);
+  const liveComparison = useZeroCampaignComparison(campaignId, true);
+  const pendingWhileOffline = Array.isArray(liveComparison) && isPendingComparisonPayload(liveComparison[0]?.payload) && !connected;
+  const paused = !replica || pendingWhileOffline || (liveTiles !== undefined && liveTiles !== ZERO_PENDING && !live);
+  const comparisonUsesRest = liveComparison === undefined || pendingWhileOffline;
+  const comparison = useCampaignComparison(
+    identity.userId, campaignId, liveStatus ?? storedStatus, comparisonUsesRest && revoked === undefined,
+  );
+  const comparisonData = useMemo(() => {
+    if (pendingWhileOffline && (comparison.isFetching || comparison.isError)) return null;
+    if (comparisonUsesRest) return comparison.data;
+    if (!Array.isArray(liveComparison)) return undefined;
+    const payload = liveComparison[0]?.payload;
+    return isPendingComparisonPayload(payload) ? null : campaignComparisonFromWire(payload);
+  }, [liveComparison, comparison.data, comparison.isFetching, comparison.isError, pendingWhileOffline, comparisonUsesRest]);
   const tiles = useMemo(() => (live ? liveTiles : (storedTiles.data ?? [])), [live, liveTiles, storedTiles.data]);
   const tilesLoaded = live || storedTiles.data !== undefined;
-  const rows = comparison.data?.rows;
+  const rows = comparisonData?.rows;
   const standing = useMemo(() => campaignStanding(tiles, rows ?? []), [tiles, rows]);
   const [picked, setPicked] = useState<CampaignRange | null>(null);
   const [moving, setMoving] = useState(false);
@@ -200,7 +218,7 @@ export function CampaignBoard({
   const pledged = tiles.filter((tile) => tile.state !== "open").length;
   // Ending a campaign lets its started tasks finish, so its score can still move.
   const provisional = isLive || running > 0;
-  const outside = comparison.data?.outsideTrials ?? 0;
+  const outside = comparisonData?.outsideTrials ?? 0;
 
   /** Reread everything this viewer sees from the stored rows. */
   const refresh = () => queryClient.invalidateQueries({ queryKey: campaignKeys.detail(identity.userId, campaignId) });
@@ -220,7 +238,12 @@ export function CampaignBoard({
         <section aria-label="Setup" className="rounded-lg border border-border-soft bg-panel px-4 py-3">
           <CampaignSetupFields campaign={campaign} />
         </section>
-        {paused && isLive ? <LivePaused onRefresh={() => void refresh()} refreshing={stored.isFetching || storedTiles.isFetching} /> : null}
+        {(paused && isLive) || (comparisonUsesRest && comparisonData === null) ? (
+          <LivePaused
+            onRefresh={() => void refresh()}
+            refreshing={stored.isFetching || storedTiles.isFetching || comparison.isFetching}
+          />
+        ) : null}
         {duplicateOf ? (
           <p role="status" className="rounded-lg border border-warn/40 bg-panel p-3 font-mono text-[11.5px] text-text">
             This campaign already holds this setup, so no second one was made.
@@ -255,11 +278,12 @@ export function CampaignBoard({
             />
           </section>
           <div className="flex min-w-0 flex-col gap-2 lg:col-span-2">
-            {comparison.error && !rows ? null : (
+            {comparisonUsesRest && comparison.error && !rows ? null : (
               <CampaignStandings
                 standing={standing}
                 provisional={provisional}
-                loading={comparison.isPending}
+                loading={comparisonData === undefined}
+                building={comparisonData === null}
               >
                 {/* Review finding shown invalid: this note cannot vanish with a hidden panel, since
                     `outside` reads the comparison data and is 0 whenever a failed read hides it. */}
@@ -271,7 +295,7 @@ export function CampaignBoard({
                 ) : null}
               </CampaignStandings>
             )}
-            {comparison.error ? (
+            {comparisonUsesRest && comparison.error ? (
               <p role="alert" className="font-mono text-[11px] text-err">{comparison.error.message}</p>
             ) : null}
           </div>

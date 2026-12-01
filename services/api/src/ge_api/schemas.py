@@ -1593,6 +1593,12 @@ class CampaignComparisonRead(BaseModel):
     outside_trials: int
 
 
+class CampaignComparisonBuilding(BaseModel):
+    """A readable campaign whose shared comparison is being built."""
+
+    status: Literal["building"] = "building"
+
+
 class ComparisonOriginRequest(BaseModel):
     """What a comparison sets out to test: the report its launch came from, and the
     issue its measured verdict moves."""

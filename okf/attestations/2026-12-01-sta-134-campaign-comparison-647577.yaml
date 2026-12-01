@@ -1,0 +1,133 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T04:22:28.093163Z"
+  kind: reread
+  status: pass
+  method: "Read campaign comparison read/build/mark paths, the campaign worker, and Zero query, publication, and campaign board against these notes."
+  details: "Campaign standings are stored per campaign, refreshed after a write, and published with the existing campaign access key."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T04:22:28.093163Z"
+  kind: reread
+  status: pass
+  method: "Read campaign comparison read/build/mark paths, the campaign worker, and Zero query, publication, and campaign board against these notes."
+  details: "Campaign standings are stored per campaign, refreshed after a write, and published with the existing campaign access key."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T04:22:28.093163Z"
+  kind: reread
+  status: pass
+  method: "Read campaign comparison read/build/mark paths, the campaign worker, and Zero query, publication, and campaign board against these notes."
+  details: "Campaign standings are stored per campaign, refreshed after a write, and published with the existing campaign access key."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T04:22:29.534435Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the changed table exports, schemas, campaign guide seed and live-events note for these dependencies. The added comparison model and existing guide section affect none of their contracts. Full notes and unrelated schemas or guide blocks were not reread."
+  details: "Only campaign comparison behavior changed."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T04:22:29.534435Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the changed table exports, schemas, campaign guide seed and live-events note for these dependencies. The added comparison model and existing guide section affect none of their contracts. Full notes and unrelated schemas or guide blocks were not reread."
+  details: "Only campaign comparison behavior changed."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T04:22:29.534435Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the changed table exports, schemas, campaign guide seed and live-events note for these dependencies. The added comparison model and existing guide section affect none of their contracts. Full notes and unrelated schemas or guide blocks were not reread."
+  details: "Only campaign comparison behavior changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T04:22:29.534435Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the changed table exports, schemas, campaign guide seed and live-events note for these dependencies. The added comparison model and existing guide section affect none of their contracts. Full notes and unrelated schemas or guide blocks were not reread."
+  details: "Only campaign comparison behavior changed."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T04:22:29.534435Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the changed table exports, schemas, campaign guide seed and live-events note for these dependencies. The added comparison model and existing guide section affect none of their contracts. Full notes and unrelated schemas or guide blocks were not reread."
+  details: "Only campaign comparison behavior changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T04:22:29.534435Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the changed table exports, schemas, campaign guide seed and live-events note for these dependencies. The added comparison model and existing guide section affect none of their contracts. Full notes and unrelated schemas or guide blocks were not reread."
+  details: "Only campaign comparison behavior changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T04:22:29.534435Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the changed table exports, schemas, campaign guide seed and live-events note for these dependencies. The added comparison model and existing guide section affect none of their contracts. Full notes and unrelated schemas or guide blocks were not reread."
+  details: "Only campaign comparison behavior changed."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T04:54:24.115037Z"
+  kind: reread
+  status: pass
+  method: "Reread the campaign comparison section against score follow, republish, carry, label asks and web reconnect behavior. Read the campaign paragraph in live-events against the retained worker queue."
+  details: "Comparison rebuilds now cover republishing, carry adoption, and new observed levels. The no-work campaign follow stays one query."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T04:54:24.115037Z"
+  kind: reread
+  status: pass
+  method: "Reread the campaign comparison section against score follow, republish, carry, label asks and web reconnect behavior. Read the campaign paragraph in live-events against the retained worker queue."
+  details: "Comparison rebuilds now cover republishing, carry adoption, and new observed levels. The no-work campaign follow stays one query."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T05:05:49.461938Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign and worker passages against the follow failure path, wake subjects, queue startup and reconnect, and generation-conditional store."
+  details: "Failed follows defer discovery to their durable ask. Follow and comparison work drain under separate wake subjects in the same worker."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T05:05:49.461938Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign and worker passages against the follow failure path, wake subjects, queue startup and reconnect, and generation-conditional store."
+  details: "Failed follows defer discovery to their durable ask. Follow and comparison work drain under separate wake subjects in the same worker."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T05:05:49.461938Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign and worker passages against the follow failure path, wake subjects, queue startup and reconnect, and generation-conditional store."
+  details: "Failed follows defer discovery to their durable ask. Follow and comparison work drain under separate wake subjects in the same worker."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T05:13:36.462398Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign and event passages against follow_new_versions, finish_ask, and the comparison target selector. Measured production pool counts in a read-only transaction using API settings."
+  details: "Pin moves commit durable follow asks, and the worker recounts before taking comparison locks. Production held 40 campaigns across four pools, with a maximum of 36."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T05:13:36.462398Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign and event passages against follow_new_versions, finish_ask, and the comparison target selector. Measured production pool counts in a read-only transaction using API settings."
+  details: "Pin moves commit durable follow asks, and the worker recounts before taking comparison locks. Production held 40 campaigns across four pools, with a maximum of 36."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T05:34:29.955456Z"
+  kind: reread
+  status: pass
+  method: "Read the comparison and board passages against the eligible-evidence target query and Refresh behavior when REST says Building."
+  details: "Effort labels target eligible evidence pools; a REST comparison in Building can be refreshed in any campaign status."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T07:46:00.834038Z"
+  kind: reread
+  status: pass
+  method: "Read campaign source selection, score following, task visibility projection, worker replay, REST payload selection, and connected Zero comparison behavior against the edited note."
+  details: "Follow queries return comparison targets explicitly and retain discovered targets on later write failures. Additive scores keep the saved payload through rebuild; withdrawals clear it."

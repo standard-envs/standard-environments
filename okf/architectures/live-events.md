@@ -325,6 +325,13 @@ sends `community` from `custom_benchmarks` only for a row that is or was public
 migration `6b8e2a41c9f0`, after user-runs revision `8494e917aa03`, installs the
 worker's `users` function and update trigger described below.
 
+A campaign comparison (STA-134) marks one pending generation per campaign when its
+score pool, start, pinned tasks, carried trials, source publication, or observed levels change.
+Each marking transaction wakes `queue:campaign-comparisons`. Its consumer builds and
+stores the shared snapshot while the generation still matches. It runs alongside the
+follow and publication consumer. Zero delivers the stored payload. The campaign's GET
+reads it or answers Building without issuing a mark.
+
 A stored run group row (`okf/architectures/run-submission.md`) has its own asks, since what
 a group's numbers are built from is wider than what a page waits on: a cost, a reward or a
 regrade outside the group moves the row with no page notice. Each table in `ASK_TABLES`

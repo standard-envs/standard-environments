@@ -13,10 +13,13 @@ sources:
 depends_on: []
 covers:
   - "services/api/src/ge_api/services/campaigns.py"
+  - "services/api/src/ge_api/services/campaign_source.py"
   - "services/api/src/ge_api/services/campaign_cells.py"
   - "services/api/src/ge_api/services/campaign_reconcile.py"
   - "services/api/src/ge_api/services/campaign_expiry.py"
   - "services/api/src/ge_api/services/campaign_comparison.py"
+  - "services/api/src/ge_api/services/campaign_follow_asks.py"
+  - "services/api/migrations/versions/20261201_campaign_comparisons.py"
   - "services/api/src/ge_api/routers/campaigns.py"
   - "services/api/src/ge_api/db/tables/campaigns.py"
   - "services/api/migrations/versions/20261101_campaigns.py"
@@ -153,24 +156,56 @@ A reservation still `starting` expires 15 minutes after its creation. A claim st
 - **What is tested.** A board opens on a band naming the benchmark, model, harness and reasoning, which reads "default effort" when none was locked (since 2026-11-09 a start must name a level wherever its CLI or model offers them, `okf/architectures/run-submission.md`). The benchmark's name in that band is a button to the benchmark's page (`sourceHref(campaignSource(campaign))` in `campaign-setup.tsx`, 2026-11-12), `/benchmarks/<id>` for a Library benchmark and `/benchmarks/custom/<id>` for a Community one, in every status; the header title stays text, and a list tile's band leaves the benchmark out because the tile is already one link to the campaign. A campaign converted from a round recorded at the CLI's default locks no level; since 2026-11-11 a join to it sends none, as the server sets `keeps_default_effort` from the lock (`_kept_default`) and the launcher asks no level of its locked target (`keepsDefaultEffort`, `lockedTarget`). While it fills, the board shows pledge progress in place of the score.
 - **Who is up.** Running now groups the running tiles by contributor, each linking to its live run. Each contributor has one colour, derived from `contributor_ref` so no user id reaches the browser. That colour outlines their pledged tiles, fills their running ones, and marks their finished ones beside the score colour.
 
-`campaign_readable()` in `services/visibility.py` is the one read rule for REST, Zero, a join and the running-job grant: a campaign past `starting` on a Library benchmark whose members are all still public, or on a Community benchmark that is published and live (`public_benchmark()`). A Community campaign is hidden, finished ones too, while its benchmark is unpublished or archived, and shows again on a republish. Zero reads the rule as a stored key: `campaign_keys` holds `audience:signed_in` for a campaign while the rule serves it, rewritten by triggers in the commit that changes one of its inputs ([zero display sync](zero-display-sync.md), Campaign boards). Its comparison reads that benchmark's own run groups as the viewer may read them (`private_group_scope`), not a Library community pool.
+`campaign_readable()` in `services/visibility.py` is the one read rule for REST, Zero, a join and the running-job grant: a campaign past `starting` on a Library benchmark whose members are all still public, or on a Community benchmark that is published and live (`public_benchmark()`). A Community campaign is hidden, finished ones too, while its benchmark is unpublished or archived, and shows again on a republish. Zero reads the rule as a stored key: `campaign_keys` holds `audience:signed_in` for a campaign while the rule serves it, rewritten by triggers in the commit that changes one of its inputs ([zero display sync](zero-display-sync.md), Campaign boards). Its comparison counts the published benchmark's own shared run groups through `shared_group(None)`. Library comparisons count the canonical benchmark's public pool.
 
 - **Board.** Zero replicates `campaigns` and `campaign_tasks` through a named column list, which leaves out user ids and join keys, so a tile moves with no reload. A viewer the replica cannot serve gets the stored rows, a notice that live updates are paused, and Refresh, with no timer. A failed tile read replaces the board with its error, and a failed comparison read hides the standings, so neither shows an empty result as a fact. A board that loses a replica read rereads its stored row, as the task page does: the cached board stays hidden while that read is out, and a refusal replaces it. Other public trials of a campaign's setup pool with it on the leaderboard row, so while any exist the finished board says "On its own trials" rather than "Final standing", because its score can differ from that row.
 - **Size.** A 10,000-row campaign, measured 2026-10-31 on a laptop against a local Postgres and zero-cache: a first load took a median 202 ms over Zero and 219 ms over REST, one row reached 10 clients in 21 ms at worst, and a 500-row commit in 194 ms. A browser tile moved 96 ms after the commit.
 - **Viewer fields.** `viewer_ref`, `viewer_group_ids` and `viewer_can_end` come only from `GET /campaigns/{id}`. When the replica moves a stored `filling` campaign to `open`, the board rereads it, since who may end it changes at the fire, and hides the end action until the two agree. `setup` comes from both REST reads and never from the replica.
-- **Comparison.** `GET /campaigns/{id}/comparison` reads each other run group's mean per task, once per page load. A Community run group's slot is the task version it selected, so the read joins it to the campaign's tile of the same task at that version or a newer one (`pinned_version_of`, the rule `community_scope` applies for a Library campaign) and compares the newest version each setup's scores on that task were graded on (`TrialOutcome.task_version`; a counted regrade grades the newest version, so a regraded older slot pools with a run of the fix); a slot on a version newer than the tile's is left out. On production (read-only, 2026-11-12, old and new code alternated six times in one process on a 330-task Community campaign with 25 rows) the read took a median 881 ms before and 930 ms after, and of 2,228 task means one changed, a regraded score that now pools with a run of the same version. Each row carries `effective_reasoning_effort` (2026-11-09), the level that run group ran at, and a row's hover text names it so (`· medium`) where it stored `provider_default`; matching still reads `reasoning_effort`. The ladder is `campaignStanding`, a pure function of those rows and the live tiles, so a landed task asks the server nothing. On the largest public pool (2,238 trials) the read took 1,375 ms cold and about 467 ms warm from a laptop, above the 200 ms target; the cost is the shared `eligible_round_trials` read, and it runs once a page.
+- **Comparison.** `campaign_comparisons` stores one snapshot per campaign. It gives
+  each setup's mean per ordinal, its effective reasoning effort and the number of trials
+  on the campaign's setup outside its pledges and carried tiles. A Community run group's
+  slot counts on a pinned tile of the same task at that version or later. The newest
+  graded version per setup and tile supplies its mean.
 
-The comparison's aggregate `means` SELECT uses `plan_cache_mode=force_custom_plan`
-on both dataset and custom-benchmark campaigns (`campaign_comparison.py`), through the
-shared `plan_as` helper (`ge_api/db/plan_mode.py`, 2026-11-17). Only that SELECT is
-forced: the helper sets the transaction-local mode inside a savepoint and restores the
-caller's exact prior mode before `observed_efforts` is fetched. A query failure rolls
-the savepoint back, which restores the mode without ending the caller's transaction.
-Connections otherwise retain PostgreSQL's default `auto` planning.
-The endpoint retains its shared leaderboard admission slots, one read per principal
-and the existing process limit (`routers/campaigns.py`). This scope change removes
-the global override; it makes no new production latency or CPU claim and does not
-implement the pending comparison join rewrite.
+Campaign starts and projected evidence mark the comparisons they affect in the input
+commit. A pin change queues its campaign in the same commit. The follow worker recounts
+before marking its comparison, keeping campaign locks before comparison locks. The
+campaign follow query finds comparison ids, so a job with no campaign work still pays one
+read. If that query fails, the durable follow ask discovers its targets on replay. A later
+tile write failure keeps the already discovered comparison ids available for invalidation.
+Task visibility and review state changes mark campaigns through the affected task family.
+A join, expiry, or repair that carries an outside trial
+marks its comparison after recounting the campaign. Republishing marks the benchmark's
+historical campaigns by benchmark id, even if their pinned tasks differ from its members.
+New observed reasoning levels queue the digest. The follow worker marks saved comparisons
+that contain it and pending builds in pools reached by its eligible scores.
+
+The campaign follow worker runs separate follow and comparison queues under one lifecycle.
+Comparison marks send `queue:campaign-comparisons`; builds use the existing forced custom
+plan after commit, while follow and publication asks keep running. Each queue drains at
+startup and reconnect, waits for its own event when idle, and retries failures with its own
+backoff. A build is discarded if another mark arrived while it ran. An additive score keeps
+the last saved payload until the next build succeeds. Withdrawal and republication marks
+clear the saved payload in the same transaction. A failed build stays pending.
+At startup the comparison queue marks readable campaigns missing their first snapshot.
+
+A Community campaign's standings use the groups and evidence every signed-in reader
+can see. Previously the comparison could include a reader's own owner-only runs,
+draft revisions and private skill evidence. An operator or the benchmark owner
+could include groups admitted by their broader access, including groups with unapproved
+generated tasks. A reader's own task grants could also admit regrades on newer versions
+that other readers could not open. Those results no longer contribute comparison rows,
+per-task means or the outside-trial count unless the evidence is shared with every
+signed-in reader. This applies to Community campaigns in every status and on every lane.
+
+`GET /campaigns/{id}/comparison` returns the row or 202 Building, and still refuses
+unreadable campaigns. The GET keeps its existing admission slots. Zero publishes the
+same payload through the campaign's stored key.
+Standings show Building until the first result arrives, then rank the live tiles with
+`campaignStanding`. An empty comparison in a connected Zero view updates when the snapshot
+replicates. When Zero disconnects during Building, REST reads the stored snapshot.
+When REST still shows Building, Refresh is available for campaigns of any status.
+Neither read runs the aggregate or asks the worker to build.
 
 ## Joining
 

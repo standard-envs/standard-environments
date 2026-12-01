@@ -9,7 +9,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from itertools import groupby
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -41,6 +41,9 @@ from ge_api.services.lock_order import LockOrderError, lock_campaigns, note_key_
 from ge_api.services.run_group_settlement import awaiting_automatic_retry
 from ge_api.services.visibility import carried_tile, carried_trial_clause
 from ge_core.ports.runner import RunStatus
+
+if TYPE_CHECKING:
+    from ge_api.services.campaigns import FollowScoreCandidates
 
 logger = logging.getLogger(__name__)
 
@@ -321,6 +324,11 @@ async def follow_new_versions(
         )
         if (new_task_id := moved.scalar_one_or_none()) is not None:
             current_keys[campaign_id, task_id] = (campaign_id, new_task_id)
+    changed = {key[0] for key, moved in current_keys.items() if key != moved}
+    # Callers can still upgrade campaign locks on recount; the ask recounts before
+    # marking comparisons, including releases that have no inline recount.
+    if changed:
+        session.add(CampaignFollowAsk(job_ids=[], campaign_ids=sorted(changed)))
     return current_keys
 
 
@@ -803,19 +811,17 @@ async def _lock_follow_tiles(
     return moved, remaining
 
 
-async def follow_jobs(
+async def read_follow_candidates(
     session: AsyncSession,
     job_ids: Collection[UUID],
-    extra: Collection[UUID] = (),
     families: Collection[tuple[str, str]] = (),
     *,
     withdrawing: bool = False,
     unfenced_return: sa.ColumnElement[bool] | None = None,
-) -> set[UUID]:
-    """Recompute the cells these jobs or task families touch, locking campaigns before
-    tiles; *extra* campaigns take FOR UPDATE, others FOR KEY SHARE until recount."""
+) -> FollowScoreCandidates:
+    """Read tile work and comparison targets in a single snapshot."""
     # campaigns uses this module for recount and the returned-tile precedence read.
-    from ge_api.services.campaigns import adopt_follow_tiles, follow_score_candidates
+    from ge_api.services.campaigns import follow_score_candidates
 
     jobs = uuid_array(job_ids)
     # A carry whose own job or family changed without a new grade stops counting here.
@@ -916,10 +922,45 @@ async def follow_jobs(
             Campaign.status.in_(LIVE_STATUSES),
         ),
     ).subquery()
-    ordinary, candidates, setup_campaigns = await follow_score_candidates(
-        session, touched, setup_carries, jobs, families, unfenced_return=unfenced_return
+    return await follow_score_candidates(
+        session,
+        touched,
+        setup_carries,
+        jobs,
+        families,
+        unfenced_return=unfenced_return,
     )
-    if not (ordinary or candidates):
+
+
+async def follow_jobs(
+    session: AsyncSession,
+    job_ids: Collection[UUID],
+    extra: Collection[UUID] = (),
+    families: Collection[tuple[str, str]] = (),
+    *,
+    withdrawing: bool = False,
+    unfenced_return: sa.ColumnElement[bool] | None = None,
+    candidates: FollowScoreCandidates | None = None,
+) -> set[UUID]:
+    """Recompute the affected cells, reusing candidates already read in this session.
+
+    Lock campaigns before tiles. Extra campaigns take FOR UPDATE, and the others
+    take FOR KEY SHARE until recount.
+    """
+    from ge_api.services.campaigns import adopt_follow_tiles
+
+    if candidates is None:
+        candidates = await read_follow_candidates(
+            session,
+            job_ids,
+            families,
+            withdrawing=withdrawing,
+            unfenced_return=unfenced_return,
+        )
+    jobs = uuid_array(job_ids)
+    ordinary, outside_candidates = candidates.ordinary, candidates.outside
+    setup_campaigns = candidates.setup_campaigns
+    if not (ordinary or outside_candidates):
         if extra:
             await lock_campaigns(
                 session,
@@ -927,7 +968,9 @@ async def follow_jobs(
                 ending=True,
             )
         return setup_campaigns
-    touched_campaigns = {campaign_id for campaign_id, _ in ordinary | candidates.keys()}
+    touched_campaigns = {
+        campaign_id for campaign_id, _ in ordinary | outside_candidates.keys()
+    }
     if withdrawing:
         touched_campaigns |= setup_campaigns
     if extra:
@@ -939,12 +982,11 @@ async def follow_jobs(
         # score follows (stronger pre-tile locks deadlock joins), and recount keeps
         # a complete campaign complete by design; failed follows already commit asks.
         await hold_campaigns(session, touched_campaigns, any_status=True)
-    moved, outside = await _lock_follow_tiles(session, ordinary, candidates)
+    moved, outside = await _lock_follow_tiles(session, ordinary, outside_candidates)
     moved |= setup_campaigns
     if not ordinary:
-        return moved | (
-            await adopt_follow_tiles(session, outside) if outside else set()
-        )
+        moved |= await adopt_follow_tiles(session, outside) if outside else set()
+        return moved
     tiles = _tile_keys(ordinary)
     in_order = (CampaignTask.campaign_id, CampaignTask.ordinal)
     held, graded = aliased(TrialOutcome), aliased(TrialOutcome)
@@ -1164,6 +1206,7 @@ async def recount_campaigns(
     *,
     settle: bool = True,
     ask_for_publish: bool = True,
+    comparison_changed: Collection[UUID] = (),
 ) -> None:
     """Recount and settle campaigns, then ask to publish those complete.
     A racing miss is the sweep's to repair."""
@@ -1295,6 +1338,10 @@ async def recount_campaigns(
         for _, campaign_id, status, published_at in results:
             if status == "complete" and published_at is None:
                 session.add(CampaignFollowAsk(job_ids=[], campaign_ids=[campaign_id]))
+    if comparison_changed:
+        from ge_api.services.campaign_comparison import mark_campaign_comparisons
+
+        await mark_campaign_comparisons(session, campaigns=comparison_changed)
 
 
 # Review finding (fold *withdrawing* and *adding* into one mode) shown invalid: they
@@ -1314,12 +1361,22 @@ async def follow_queued_jobs(
     if not job_ids and not extra and not families:
         return False
     campaigns: set[UUID] = set()
+    comparison_campaigns: set[UUID] = set()
     added = False
     try:
         if job_ids or families:
             async with session.begin_nested():
+                found = await read_follow_candidates(
+                    session, job_ids, families, withdrawing=withdrawing
+                )
+                comparison_campaigns = found.comparison_campaigns
                 campaigns = await follow_jobs(
-                    session, job_ids, extra, families, withdrawing=withdrawing
+                    session,
+                    job_ids,
+                    extra,
+                    families,
+                    withdrawing=withdrawing,
+                    candidates=found,
                 )
         if campaigns or extra:
             async with session.begin_nested():
@@ -1347,6 +1404,7 @@ async def follow_queued_jobs(
             type(exc).__name__,
             asked,
         )
+        # Discovery failures leave targets to replay; known comparisons mark below.
         # Written outside the savepoints, so a failed insert fails the score's commit.
         if asked:
             await session.execute(
@@ -1357,4 +1415,12 @@ async def follow_queued_jobs(
                     family_names=[name for _, name in families],
                 )
             )
+    from ge_api.services.campaign_comparison import mark_campaign_comparisons
+
+    await mark_campaign_comparisons(
+        session,
+        campaigns=campaigns | comparison_campaigns | set(extra),
+        jobs=job_ids,
+        withdrawing=withdrawing or bool(families),
+    )
     return added

@@ -39,7 +39,7 @@ from ge_api.schemas import (
     LeaderboardGroupsWrite,
     LeaderboardGroupTaskChoice,
 )
-from ge_api.services.benchmark_access import benchmark_evaluation_access
+from ge_api.services.benchmark_access import benchmark_evaluation_access, shared_group
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     CustomBenchmarkInvalid,
@@ -151,6 +151,27 @@ def private_group_scope(
 ) -> RoundScope:
     """Authorized run groups of one benchmark: a trial joins by its lineage root job,
     which is a launched child or a slot replacement; the group id pools its rounds."""
+    return _group_round_scope(benchmark_id, principal)
+
+
+def shared_group_scope(benchmark_id: UUID) -> RoundScope:
+    """The published benchmark's round pool any signed-in reader can see."""
+    return _group_round_scope(benchmark_id, None)
+
+
+def _group_round_scope(benchmark_id: UUID, principal: Principal | None) -> RoundScope:
+    """Select the benchmark's slots and roots under the chosen audience's access."""
+    shared_benchmark = benchmark_id if principal is None else None
+
+    def group_access(group: Any) -> tuple[sa.ColumnElement[bool], ...]:
+        """Apply the same audience to each join of a run group."""
+        if principal is None:
+            return (shared_group(None, group),)
+        return (
+            benchmark_evaluation_access(principal, group),
+            run_group_evidence_allowed(principal, group),
+        )
+
     group = sa.orm.aliased(RunGroup, name="scored_group")
     member = sa.orm.aliased(RunGroupTask, name="scored_group_task")
     launched = group_job_membership(
@@ -173,10 +194,9 @@ def private_group_scope(
         .join(Task, pinned_version_of(ran=slot_task, pinned=Task))
         .where(
             RunGroup.custom_benchmark_id == benchmark_id,
-            benchmark_evaluation_access(principal),
-            run_group_evidence_allowed(principal),
+            *group_access(RunGroup),
             Task.task_id != slot_task.task_id,
-            task_visible_to(principal),
+            task_visible_to(principal, benchmark_id=shared_benchmark),
         )
         .cte("newer_versions")
         .prefix_with("MATERIALIZED")
@@ -211,8 +231,7 @@ def private_group_scope(
             .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
             .where(
                 RunGroup.custom_benchmark_id == benchmark_id,
-                benchmark_evaluation_access(principal),
-                run_group_evidence_allowed(principal),
+                *group_access(RunGroup),
             ),
             sa.select(newer.c.group_id, newer.c.task_id, newer.c.task_digest),
         ).subquery("lineage_slots")
@@ -246,8 +265,7 @@ def private_group_scope(
                 sa.and_(
                     group.group_id == launched.c.group_id,
                     group.custom_benchmark_id == benchmark_id,
-                    benchmark_evaluation_access(principal, group),
-                    run_group_evidence_allowed(principal, group),
+                    *group_access(group),
                 ),
             )
             .join(
