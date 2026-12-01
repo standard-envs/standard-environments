@@ -97,7 +97,8 @@ Three unrelated symptoms surfaced the same evening and were easy to blame on it:
   up at 113 of its 120 seconds while the VM was busy; a longer start limit or a
   baked image would remove that margin problem.
 - **Nothing alerted.** The outage ran nine hours and was found by a user. An alert
-  on the worker's Temporal connection errors would have caught it in minutes.
+  on the worker's Temporal connection errors would have caught it in minutes. Source
+  adds Temporal to the existing API uptime probe; deployment and alert delivery are unverified.
 - **The local tunnel.** Pointing the local runner-image endpoint at the tailnet
   (`ge-temporal:7233`, which the Mac reaches directly) removes it; the worker's
   mTLS handshake against that name is not yet tested.

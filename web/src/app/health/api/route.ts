@@ -1,9 +1,9 @@
-// The production uptime check's API probe: signed out, through the tunnel, to /health/ready.
+// The production uptime check's API probe: signed out, through the tunnel, to the API.
 import { authConfiguration } from "@/lib/auth-config";
 
 export const dynamic = "force-dynamic";
 
-// Concurrent probes share one API call (Codex security review): signed-out traffic
+// Concurrent probes share one check (Codex security review): signed-out traffic
 // holds at most one API database connection, and no answer outlives its call.
 let inFlight: Promise<boolean> | null = null;
 
@@ -11,19 +11,25 @@ let inFlight: Promise<boolean> | null = null;
 // answers 503 and the shared call clears for the next probe.
 const DEADLINE_MS = 8_000;
 
-/** Whether the API answers /health/ready with `status: "ok"`; the detail goes to the log. */
+/** Whether the API and Temporal are ready; the detail goes to the log. */
 async function apiReady(upstream: string): Promise<boolean> {
   const abort = new AbortController();
   const deadline = setTimeout(() => abort.abort(), DEADLINE_MS);
+  let path = "/health/ready";
   try {
-    const response = await fetch(`${upstream}/health/ready`, { cache: "no-store", signal: abort.signal });
-    const body = response.ok ? await response.json() : null;
-    const ready = body?.status === "ok";
-    // The detail stays in the web log; the public body says only ok or degraded.
-    if (!ready) console.error("API not ready", response.status, body);
-    return ready;
+    for (const probe of ["/health/ready", "/health/temporal"]) {
+      path = probe;
+      const response = await fetch(`${upstream}${path}`, { cache: "no-store", signal: abort.signal });
+      const body = response.ok ? await response.json() : null;
+      // The detail stays in the web log; the public body says only ok or degraded.
+      if (body?.status !== "ok") {
+        console.error("API not ready", path, response.status, body);
+        return false;
+      }
+    }
+    return true;
   } catch (error) {
-    console.error("API not ready", error);
+    console.error("API not ready", path, error);
     return false;
   } finally {
     clearTimeout(deadline);

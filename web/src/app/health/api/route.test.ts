@@ -9,11 +9,65 @@ afterEach(() => vi.unstubAllGlobals());
 function apiAnswers(response: Response | Error) {
   const fetch = vi.fn(async () => {
     if (response instanceof Error) throw response;
-    return response;
+    return response.clone();
   });
   vi.stubGlobal("fetch", fetch);
   return fetch;
 }
+
+it("answers 503 when Temporal is unavailable even if readiness is healthy", /** Keep a Temporal outage visible. */ async () => {
+  const fetch = vi.fn(/** Answer independently for each dependency. */ async (url: string) => Response.json({ status: url.endsWith("/health/temporal") ? "degraded" : "ok" }));
+  vi.stubGlobal("fetch", fetch);
+
+  const response = await GET();
+  expect(response.status).toBe(503);
+  expect(await response.json()).toEqual({ status: "degraded" });
+  expect(fetch).toHaveBeenCalledWith("http://localhost:8001/health/temporal", expect.objectContaining({ cache: "no-store" }));
+});
+
+it.each(["failure", "error"])("answers 503 when the Temporal request has a %s", /** Report a failed Temporal call. */ async (kind) => {
+  vi.stubGlobal("fetch", vi.fn(/** Fail only the Temporal request. */ async (url: string) => {
+    if (!url.endsWith("/health/temporal")) return Response.json({ status: "ok" });
+    if (kind === "failure") throw new TypeError("connection failed");
+    return new Response("unavailable", { status: 503 });
+  }));
+  const response = await GET();
+  expect(response.status).toBe(503);
+  expect(await response.json()).toEqual({ status: "degraded" });
+});
+
+it("names Temporal in the log when its request fails", /** Identify which dependency failed. */ async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(/** Suppress the expected failure log. */ () => {});
+  try {
+    vi.stubGlobal("fetch", vi.fn(/** Fail only the Temporal request. */ async (url: string) => {
+      if (url.endsWith("/health/temporal")) throw new TypeError("connection failed");
+      return Response.json({ status: "ok" });
+    }));
+    expect((await GET()).status).toBe(503);
+    expect(log).toHaveBeenCalledWith("API not ready", "/health/temporal", expect.any(TypeError));
+  } finally {
+    log.mockRestore();
+  }
+});
+
+it("gives up on a hung Temporal request within the existing deadline", /** Bound the complete probe. */ async () => {
+  vi.useFakeTimers();
+  try {
+    vi.stubGlobal("fetch", vi.fn(/** Hold the Temporal request until it is aborted. */ (url: string, init: RequestInit) => {
+      if (!url.endsWith("/health/temporal")) return Promise.resolve(Response.json({ status: "ok" }));
+      return new Promise<Response>(/** Fail the request on abort. */ (_resolve, reject) => {
+        init.signal?.addEventListener("abort", /** Propagate the timeout. */ () => reject(new DOMException("aborted", "AbortError")));
+      });
+    }));
+    const pending = GET();
+    await vi.advanceTimersByTimeAsync(8_000);
+    const response = await pending;
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ status: "degraded" });
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it("answers ok when the API is ready", async () => {
   const fetch = apiAnswers(Response.json({ status: "ok", version: "1.2.3" }));
@@ -24,6 +78,10 @@ it("answers ok when the API is ready", async () => {
   expect(await response.json()).toEqual({ status: "ok" });
   expect(response.headers.get("cache-control")).toBe("no-store");
   expect(fetch).toHaveBeenCalledWith("http://localhost:8001/health/ready", {
+    cache: "no-store",
+    signal: expect.any(AbortSignal),
+  });
+  expect(fetch).toHaveBeenCalledWith("http://localhost:8001/health/temporal", {
     cache: "no-store",
     signal: expect.any(AbortSignal),
   });
@@ -56,9 +114,11 @@ it("answers 503 when the API errors", async () => {
   expect(await response.json()).toEqual({ status: "degraded" });
 });
 
-it("shares one API call between concurrent probes", async () => {
+it("shares one readiness and one Temporal call between concurrent probes", async () => {
   let answer!: (response: Response) => void;
-  const fetch = vi.fn(() => new Promise<Response>((resolve) => { answer = resolve; }));
+  const fetch = vi.fn(/** Keep readiness pending and answer Temporal. */ (url: string) => url.endsWith("/health/temporal")
+    ? Promise.resolve(Response.json({ status: "ok" }))
+    : new Promise<Response>(/** Expose the readiness response. */ (resolve) => { answer = resolve; }));
   vi.stubGlobal("fetch", fetch);
 
   const probes = Promise.all([GET(), GET(), GET()]);
@@ -66,7 +126,7 @@ it("shares one API call between concurrent probes", async () => {
   answer(Response.json({ status: "ok" }));
   const responses = await probes;
 
-  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch).toHaveBeenCalledTimes(2);
   expect(responses.map((response) => response.status)).toEqual([200, 200, 200]);
 });
 
@@ -77,7 +137,7 @@ it("asks the API again once the shared call has finished", async () => {
   await GET();
   await GET();
 
-  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch).toHaveBeenCalledTimes(4);
 });
 
 it("gives up on a hung API before the uptime check does, then asks afresh", async () => {

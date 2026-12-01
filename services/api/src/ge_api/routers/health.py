@@ -14,6 +14,9 @@ able to ask.
 
 from __future__ import annotations
 
+import asyncio
+from datetime import timedelta
+
 import sqlalchemy as sa
 from fastapi import APIRouter
 
@@ -38,6 +41,8 @@ from ge_api.services.capabilities import (
     registry_capability,
     static_capabilities,
 )
+from ge_api.temporal_client import connect_temporal
+from ge_core.config import get_settings
 
 router = APIRouter(tags=["health"])
 
@@ -78,6 +83,20 @@ async def ready(
         database=database,
         object_storage=object_storage,
     )
+
+
+@router.get("/health/temporal", include_in_schema=False)
+async def temporal_health() -> dict[str, str]:
+    """Report the configured Temporal frontend's health without exposing its details."""
+    try:
+        async with asyncio.timeout(3):
+            client = await connect_temporal(get_settings().temporal, lazy=True)
+            healthy = await client.service_client.check_health(
+                timeout=timedelta(seconds=3)
+            )
+    except Exception:  # noqa: BLE001 -- a failed probe is degraded
+        healthy = False
+    return {"status": "ok" if healthy else "degraded"}
 
 
 @router.get("/health/whoami", response_model=PrincipalRead)
