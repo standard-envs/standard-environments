@@ -52,6 +52,8 @@ const devAsOf = import.meta.env.DEV ? "As of Nov 28, 2026" : "";
         <div role="listitem"><strong data-count={key}>{devCounts[key] ?? ""}</strong><span>{label}</span></div>
       ))}
     </div>
+    {/* No in-app guide covers this line: docs_seed documents the signed-in app, and the landing's
+        counts are documented in landing/README.md and okf/runbooks/main-vm.md. */}
     <p class="countsAsOf" data-as-of>{devAsOf}</p>
 
     <section id="problem" class="block" aria-labelledby="problem-title">
