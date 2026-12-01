@@ -1,0 +1,28 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agy/sta-165b-zero-runtime-tag"
+  at: "2026-12-01T16:50:36.140935Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Zero content-tag sentences and sources lists in zero-display-sync.md and main-vm.md against packages/ge-core/src/ge_core/zero_runtime_inputs.py (normalize_zero_input, zero_package_runtime_manifest, strip_js_comments), scripts/build_hosted_image.py (_listed_inputs, content_version), infra/zero/README.md, and test_build_hosted_image_script.py (109 passed in 16.54 s). Did not re-read the rest of either note."
+  details: "Added packages/ge-core/src/ge_core/zero_runtime_inputs.py to sources in both notes and updated Zero content-tag description for runtime-input normalization."
+- note: "okf/runbooks/main-vm.md"
+  by: "agy/sta-165b-zero-runtime-tag"
+  at: "2026-12-01T16:50:36.140935Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Zero content-tag sentences and sources lists in zero-display-sync.md and main-vm.md against packages/ge-core/src/ge_core/zero_runtime_inputs.py (normalize_zero_input, zero_package_runtime_manifest, strip_js_comments), scripts/build_hosted_image.py (_listed_inputs, content_version), infra/zero/README.md, and test_build_hosted_image_script.py (109 passed in 16.54 s). Did not re-read the rest of either note."
+  details: "Added packages/ge-core/src/ge_core/zero_runtime_inputs.py to sources in both notes and updated Zero content-tag description for runtime-input normalization."
+- note: "okf/architectures/campaigns.md"
+  by: "agy/sta-165b-zero-runtime-tag"
+  at: "2026-12-01T16:50:37.434644Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md, which they depend on, updated its Zero content-tag sentence and sources. Searched both notes for build_hosted_image, zero_runtime_inputs, content_version, content-, _ZERO_INPUTS, ca-certificates, and comment-stripped and found 0 matches. Not read otherwise."
+  details: "No text change needed."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agy/sta-165b-zero-runtime-tag"
+  at: "2026-12-01T16:50:37.434644Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md, which they depend on, updated its Zero content-tag sentence and sources. Searched both notes for build_hosted_image, zero_runtime_inputs, content_version, content-, _ZERO_INPUTS, ca-certificates, and comment-stripped and found 0 matches. Not read otherwise."
+  details: "No text change needed."

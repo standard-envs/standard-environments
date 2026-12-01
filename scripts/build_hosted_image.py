@@ -47,6 +47,7 @@ from ge_core.baked_clis import baked_rows, render_rows
 from ge_core.run_plugins import MANIFEST_NAME
 from ge_core.runner_code import build_wheels, workspace_members, write_manifest
 from ge_core.runner_contract import runner_contract_digest
+from ge_core.zero_runtime_inputs import normalize_zero_input
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_REGISTRY = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge"
@@ -222,8 +223,7 @@ _WEB_INPUTS = (
     "images/web/reuse-port.cjs",
 )
 
-#: Zero's manifest, lockfile, sources and pinned Node installer. The stage archives
-#: these paths at HEAD and the tag hashes them there, so the tag covers every file.
+#: Zero's manifest, lockfile, sources and Node pin; runtime/comment-stripped tag only.
 _ZERO_INPUTS = (
     "services/zero/package.json",
     "services/zero/package-lock.json",
@@ -232,6 +232,31 @@ _ZERO_INPUTS = (
     "images/web/fetch_node.py",
     "images/web/node-releases.json",
 )
+
+
+def _git_blobs(blobs: list[str]) -> dict[str, bytes]:
+    """Read `blobs` from git's object store in one batch call."""
+    if not blobs:
+        return {}
+    batch_in = "\n".join(blobs).encode() + b"\n"
+    raw = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "cat-file", "--batch"],
+        input=batch_in,
+        check=True,
+        capture_output=True,
+    ).stdout
+    contents: dict[str, bytes] = {}
+    pos = 0
+    for expected in blobs:
+        nl = raw.index(b"\n", pos)
+        header = raw[pos:nl].decode().split()
+        if len(header) != 3 or header[2] == "missing":
+            raise ValueError(f"missing git blob {expected}")
+        size = int(header[2])
+        start = nl + 1
+        contents[expected] = raw[start : start + size]
+        pos = start + size + 1
+    return contents
 
 
 def _stage_zero(context: Path) -> None:
@@ -282,6 +307,8 @@ class HostedImage:
     inputs: tuple[str, ...] = ()
     apt_packages: tuple[str, ...] = ()
     package_manager_manifest: Callable[[], bytes] | None = None
+    normalized_inputs: tuple[str, ...] = ()
+    normalize_input: Callable[[str, bytes], bytes | None] | None = None
 
 
 IMAGES: dict[str, HostedImage] = {
@@ -304,6 +331,8 @@ IMAGES: dict[str, HostedImage] = {
         REPO_ROOT / "services" / "zero" / "Dockerfile",
         _stage_zero,
         inputs=_ZERO_INPUTS,
+        normalized_inputs=("services/zero/package.json", "services/zero/src/"),
+        normalize_input=normalize_zero_input,
     ),
     "plugin-run": HostedImage(
         "plugin-run",
@@ -370,6 +399,57 @@ def offered_files(image: HostedImage) -> dict[str, str]:
     return {package: alpine_package_digest(base, package) for package in packages}
 
 
+def _listed_inputs(image: HostedImage) -> bytes:
+    """Return canonical tree entries for `image.inputs`, normalizing selected paths."""
+    if not image.inputs:
+        return b""
+    if not image.normalize_input or not image.normalized_inputs:
+        return subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "ls-tree", "-r", "HEAD", "--", *image.inputs],
+            check=True,
+            capture_output=True,
+        ).stdout
+    raw_tree = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(REPO_ROOT),
+            "ls-tree",
+            "-r",
+            "-z",
+            "HEAD",
+            "--",
+            *image.inputs,
+        ],
+        check=True,
+        capture_output=True,
+    ).stdout
+    entries: list[tuple[str, str, str, str]] = []
+    for record in raw_tree.split(b"\0"):
+        if not record:
+            continue
+        meta, raw_path = record.split(b"\t", 1)
+        mode, obj_type, blob = meta.decode().split()
+        entries.append((mode, obj_type, blob, raw_path.decode()))
+    target_blobs = sorted(
+        {
+            blob
+            for _mode, obj_type, blob, path in entries
+            if obj_type == "blob" and path.startswith(image.normalized_inputs)
+        }
+    )
+    contents = _git_blobs(target_blobs)
+    lines: list[str] = []
+    for mode, obj_type, blob, path in entries:
+        digest = blob
+        if obj_type == "blob" and path.startswith(image.normalized_inputs):
+            normalized = image.normalize_input(path, contents[blob])
+            if normalized is not None:
+                digest = "norm-" + hashlib.sha256(normalized).hexdigest()
+        lines.append(f"{mode} {obj_type} {digest}\t{path}\n")
+    return "".join(lines).encode()
+
+
 def content_version(
     image: HostedImage,
     offered: Mapping[str, str],
@@ -379,13 +459,7 @@ def content_version(
     """Hash the archived and checked-out files, resolved packages, and build inputs."""
     # `_archive` stages the inputs from HEAD, while buildx reads the Dockerfile and its
     # ignore file from the checkout, so an uncommitted edit to either names a new image.
-    listed = b""
-    if image.inputs:
-        listed = subprocess.run(
-            ["git", "-C", str(REPO_ROOT), "ls-tree", "-r", "HEAD", "--", *image.inputs],
-            check=True,
-            capture_output=True,
-        ).stdout
+    listed = _listed_inputs(image)
     dockerfile = image.dockerfile
     ignore = dockerfile.with_name(f"{dockerfile.name}.dockerignore")
     read = [path for path in (dockerfile, ignore) if path.exists()]

@@ -1196,30 +1196,244 @@ def test_two_commits_with_the_same_zero_inputs_name_the_same_image(
 
 
 @pytest.mark.parametrize(
-    "path",
+    ("path", "edit"),
     [
-        "services/zero/src/launcher.ts",
-        "services/zero/package.json",
-        "services/zero/package-lock.json",
-        ".nvmrc",
-        "images/web/fetch_node.py",
-        "images/web/node-releases.json",
-        "services/zero/Dockerfile",
-        "services/zero/Dockerfile.dockerignore",
+        ("services/zero/src/launcher.ts", "\nvoid 0;\n"),
+        ("services/zero/package.json", None),
+        ("services/zero/package-lock.json", "\n"),
+        (".nvmrc", "\n"),
+        ("images/web/fetch_node.py", "\n"),
+        ("images/web/node-releases.json", "\n"),
+        ("services/zero/Dockerfile", "\n"),
+        ("services/zero/Dockerfile.dockerignore", "\n"),
     ],
 )
 def test_one_changed_byte_in_any_zero_input_names_a_new_image(
-    path: str, tmp_path: Path, monkeypatch, capsys
+    path: str, edit: str | None, tmp_path: Path, monkeypatch, capsys
 ) -> None:
-    """Every file the build reads, including the ignore file BuildKit filters it with,
-    is in the tag, so a change to any of them builds and swaps Zero."""
+    """Every Zero input moves the tag when its runtime behavior changes."""
     mod = _load()
     repo = _zero_repo(tmp_path, monkeypatch, mod, ["20261020-r0"])
     first = _printed_tag(mod, capsys)
 
-    _commit(repo, path, (repo / path).read_text() + "\n")
+    if path == "services/zero/package.json":
+        data = json.loads((repo / path).read_text())
+        data["dependencies"]["zod"] = "0.0.0-test"
+        updated = json.dumps(data, indent=2) + "\n"
+    else:
+        assert edit is not None
+        updated = (repo / path).read_text() + edit
+    _commit(repo, path, updated)
 
     assert _printed_tag(mod, capsys) != first
+
+
+def test_zero_comment_and_formatting_edits_keep_the_same_tag(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Comment and blank-line edits outside templates keep the same Zero tag."""
+    mod = _load()
+    repo = _zero_repo(tmp_path, monkeypatch, mod, ["20261020-r0"])
+    first = _printed_tag(mod, capsys)
+
+    target = repo / "services/zero/src/config.ts"
+    original = target.read_text()
+    _commit(
+        repo,
+        "services/zero/src/config.ts",
+        "// header comment\n" + original + "\n/* trailing\n   note */\n",
+    )
+    assert _printed_tag(mod, capsys) == first
+
+    _commit(repo, "services/zero/src/config.ts", original + "\nvoid 0;\n")
+    assert _printed_tag(mod, capsys) != first
+
+
+def test_zero_added_or_renamed_src_file_names_a_new_image(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Adding or renaming a file under services/zero/src moves the Zero tag."""
+    mod = _load()
+    repo = _zero_repo(tmp_path, monkeypatch, mod, ["20261020-r0"])
+    first = _printed_tag(mod, capsys)
+
+    _commit(repo, "services/zero/src/extra.ts", "// comment only\n")
+    added = _printed_tag(mod, capsys)
+    assert added != first
+
+    (repo / "services/zero/src/extra.ts").unlink()
+    _commit(repo, "services/zero/src/renamed.ts", "// comment only\n")
+    assert _printed_tag(mod, capsys) != added
+
+
+@pytest.mark.parametrize(
+    ("mutate", "should_change"),
+    [
+        (lambda d: d["scripts"].__setitem__("test", "echo modified"), False),
+        (lambda d: d["devDependencies"].__setitem__("typescript", "9.9.9"), False),
+        (lambda d: d.__setitem__("version", "9.9.9"), False),
+        (lambda d: d["dependencies"].__setitem__("zod", "9.9.9"), True),
+        (lambda d: d["overrides"].__setitem__("undici@^7", "7.30.2"), True),
+        (
+            lambda d: d.__setitem__("peerDependenciesMeta", {"x": {"optional": True}}),
+            True,
+        ),
+        (lambda d: d.__setitem__("bundledDependencies", ["zod"]), True),
+        (lambda d: d.__setitem__("type", "commonjs"), True),
+        (lambda d: d.__setitem__("imports", {"#x": "./src/config.ts"}), True),
+        (lambda d: d["scripts"].__setitem__("preinstall", "echo hi"), True),
+        (lambda d: d["scripts"].__setitem__("install", "echo hi"), True),
+        (lambda d: d["scripts"].__setitem__("postinstall", "echo hi"), True),
+        (lambda d: d["scripts"].__setitem__("prepublish", "echo hi"), True),
+        (lambda d: d["scripts"].__setitem__("preprepare", "echo hi"), True),
+        (lambda d: d["scripts"].__setitem__("prepare", "echo hi"), True),
+        (lambda d: d["scripts"].__setitem__("postprepare", "echo hi"), True),
+    ],
+)
+def test_zero_package_json_hashes_only_runtime_and_lifecycle_fields(
+    mutate, should_change: bool, tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Non-runtime package.json edits keep the tag; runtime/lifecycle edits move it."""
+    mod = _load()
+    repo = _zero_repo(tmp_path, monkeypatch, mod, ["20261020-r0"])
+    first = _printed_tag(mod, capsys)
+
+    data = json.loads((repo / "services/zero/package.json").read_text())
+    mutate(data)
+    _commit(repo, "services/zero/package.json", json.dumps(data, indent=4) + "\n")
+
+    assert (_printed_tag(mod, capsys) != first) is should_change
+
+
+def test_zero_package_json_preserves_conditional_imports_order() -> None:
+    """Reordering conditional targets inside `imports` changes the manifest hash."""
+    from ge_core.zero_runtime_inputs import zero_package_runtime_manifest
+
+    first = zero_package_runtime_manifest(
+        json.dumps(
+            {"imports": {"#t": {"node": "./a.ts", "default": "./b.ts"}}}
+        ).encode()
+    )
+    swapped = zero_package_runtime_manifest(
+        json.dumps(
+            {"imports": {"#t": {"default": "./b.ts", "node": "./a.ts"}}}
+        ).encode()
+    )
+    assert first != swapped
+
+
+def test_zero_package_json_with_lifecycle_script_hashes_version_changes() -> None:
+    """When an install lifecycle script exists, changing `version` moves the hash."""
+    from ge_core.zero_runtime_inputs import zero_package_runtime_manifest
+
+    v1 = zero_package_runtime_manifest(
+        json.dumps({"version": "1.0.0", "scripts": {"postinstall": "echo x"}}).encode()
+    )
+    v2 = zero_package_runtime_manifest(
+        json.dumps({"version": "2.0.0", "scripts": {"postinstall": "echo x"}}).encode()
+    )
+    assert v1 != v2
+
+
+@pytest.mark.parametrize(
+    ("source", "expected", "fallback"),
+    [
+        (
+            "const a = '//' + \"http://x\"; // strip",
+            "const a = '//' + \"http://x\";",
+            False,
+        ),
+        ("const r = /\\/\\*/; // comment", "const r = /\\/\\*/;", False),
+        ("const r = /[/]/; /* block */", "const r = /[/]/;", False),
+        ("const z = a / b / c; // div", "const z = a / b / c;", False),
+        (
+            "const u = `${x + '//'} /* keep */ ${y /* strip */}`;",
+            "const u = `${x + '//'} /* keep */ ${y}`;",
+            False,
+        ),
+        ("return /*\nmulti\n*/ x;", "return\nx;", False),
+        (
+            "debugger\n/[//]/.exec(sideEffect()); // c",
+            "debugger\n/[//]/.exec(sideEffect());",
+            False,
+        ),
+        (
+            "const x = a.return / 1 + /[//]/.test(s); // c",
+            "const x = a.return / 1 + /[//]/.test(s);",
+            False,
+        ),
+        (
+            "for (const x of /[//]/.source) { console.log(1); }",
+            "for (const x of /[//]/.source) { console.log(1); }",
+            True,
+        ),
+        (
+            'let x\n/[//]/.test("x"); console.log("old");',
+            'let x\n/[//]/.test("x"); console.log("old");',
+            True,
+        ),
+        (
+            '\ufeff/[//]/.test("x"); console.log("old");',
+            '\ufeff/[//]/.test("x"); console.log("old");',
+            True,
+        ),
+        (
+            'const caf\u00e9 = 1;/[//]/.test("x");',
+            'const caf\u00e9 = 1;/[//]/.test("x");',
+            True,
+        ),
+        ('let x\v/[//]/.test("x");', 'let x\v/[//]/.test("x");', True),
+        ('let x\f/[//]/.test("x");', 'let x\f/[//]/.test("x");', True),
+        (
+            "const await = 4; console.log(await / 2 / /[//]a/.source.length);",
+            "const await = 4; console.log(await / 2 / /[//]a/.source.length);",
+            True,
+        ),
+        (
+            "const x = (a + b) / c; // ambiguous",
+            "const x = (a + b) / c; // ambiguous",
+            True,
+        ),
+        ("// note\rconst x = 1;\n", "// note\rconst x = 1;\n", True),
+        ("// note\u2028const x = 1;\n", "// note\u2028const x = 1;\n", True),
+        ("const s = 'unterminated; // raw", "const s = 'unterminated; // raw", True),
+        ("const c = 1; /* unterminated", "const c = 1; /* unterminated", True),
+    ],
+)
+def test_strip_js_comments_traps_and_safe_fallbacks(
+    source: str, expected: str, fallback: bool
+) -> None:
+    """Strings, regexes, template ${...}, division, ASI newlines behave safely."""
+    from ge_core.zero_runtime_inputs import strip_js_comments
+
+    out, fell_back = strip_js_comments(source.encode())
+    assert fell_back is fallback
+    assert out.decode() == expected
+
+
+def test_strip_js_comments_on_all_real_zero_sources() -> None:
+    """All real zero/src files strip without fallback, idempotently, keeping strings."""
+    from ge_core.zero_runtime_inputs import strip_js_comments
+
+    src_dir = SCRIPTS.parent / "services" / "zero" / "src"
+    files = sorted(src_dir.glob("*.ts"))
+    assert files
+    for path in files:
+        raw = path.read_bytes()
+        stripped, fell_back = strip_js_comments(raw)
+        assert not fell_back, f"{path.name} fell back to raw bytes"
+        again, fell_back2 = strip_js_comments(stripped)
+        assert not fell_back2 and again == stripped, f"{path.name} is not idempotent"
+        # Every quoted literal on non-comment lines must survive verbatim.
+        decoded = stripped.decode()
+        for line in raw.decode().splitlines():
+            s = line.lstrip()
+            if not s or s.startswith(("//", "/*", "*")) or "/*" in line or "//" in line:
+                continue
+            for lit in re.findall(
+                r"'[^'\\]*(?:\\.[^'\\]*)*'|\"[^\"\\]*(?:\\.[^\"\\]*)*\"", line
+            ):
+                assert lit in decoded, f"{path.name} lost string literal {lit}"
 
 
 @pytest.mark.parametrize("stage", [0, 1])
@@ -1280,7 +1494,11 @@ def test_the_staged_zero_files_are_the_files_its_tag_hashes(
     hashed = _git(
         repo, "ls-tree", "-r", "--name-only", "HEAD", "--", *mod.IMAGES["zero"].inputs
     )
-    assert staged == set(hashed.split())
+    listed = {
+        line.split("\t", 1)[1]
+        for line in mod._listed_inputs(mod.IMAGES["zero"]).decode().splitlines()
+    }
+    assert staged == set(hashed.split()) == listed
 
 
 @pytest.mark.parametrize(
