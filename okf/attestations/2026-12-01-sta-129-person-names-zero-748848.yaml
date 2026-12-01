@@ -1,0 +1,63 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-129-person-names-zero"
+  at: "2026-12-01T04:08:40.173886Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through a dependency. Searched each body for identity/names, usePersonNames, person names, saved name, scrubOwners, people.names, the published users table, keepWhilePending and KEYED_QUERIES; the matches (benchmark-builder's and analyze-board's saved names) still hold. live-events: also read its display-name wake passage, which is the server-joined dataset leaderboard name this diff leaves alone. The rest of these bodies was not re-read."
+  details: "STA-129 publishes users.display_name and role and reads person names over Zero (people.names); GET /identity/names stays."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-129-person-names-zero"
+  at: "2026-12-01T04:08:40.173886Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through a dependency. Searched each body for identity/names, usePersonNames, person names, saved name, scrubOwners, people.names, the published users table, keepWhilePending and KEYED_QUERIES; the matches (benchmark-builder's and analyze-board's saved names) still hold. live-events: also read its display-name wake passage, which is the server-joined dataset leaderboard name this diff leaves alone. The rest of these bodies was not re-read."
+  details: "STA-129 publishes users.display_name and role and reads person names over Zero (people.names); GET /identity/names stays."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-129-person-names-zero"
+  at: "2026-12-01T04:08:40.173886Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through a dependency. Searched each body for identity/names, usePersonNames, person names, saved name, scrubOwners, people.names, the published users table, keepWhilePending and KEYED_QUERIES; the matches (benchmark-builder's and analyze-board's saved names) still hold. live-events: also read its display-name wake passage, which is the server-joined dataset leaderboard name this diff leaves alone. The rest of these bodies was not re-read."
+  details: "STA-129 publishes users.display_name and role and reads person names over Zero (people.names); GET /identity/names stays."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-129-person-names-zero"
+  at: "2026-12-01T04:08:40.173886Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through a dependency. Searched each body for identity/names, usePersonNames, person names, saved name, scrubOwners, people.names, the published users table, keepWhilePending and KEYED_QUERIES; the matches (benchmark-builder's and analyze-board's saved names) still hold. live-events: also read its display-name wake passage, which is the server-joined dataset leaderboard name this diff leaves alone. The rest of these bodies was not re-read."
+  details: "STA-129 publishes users.display_name and role and reads person names over Zero (people.names); GET /identity/names stays."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-129-person-names-zero"
+  at: "2026-12-01T04:08:40.173886Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through a dependency. Searched each body for identity/names, usePersonNames, person names, saved name, scrubOwners, people.names, the published users table, keepWhilePending and KEYED_QUERIES; the matches (benchmark-builder's and analyze-board's saved names) still hold. live-events: also read its display-name wake passage, which is the server-joined dataset leaderboard name this diff leaves alone. The rest of these bodies was not re-read."
+  details: "STA-129 publishes users.display_name and role and reads person names over Zero (people.names); GET /identity/names stays."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-129-person-names-zero"
+  at: "2026-12-01T04:08:40.173886Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through a dependency. Searched each body for identity/names, usePersonNames, person names, saved name, scrubOwners, people.names, the published users table, keepWhilePending and KEYED_QUERIES; the matches (benchmark-builder's and analyze-board's saved names) still hold. live-events: also read its display-name wake passage, which is the server-joined dataset leaderboard name this diff leaves alone. The rest of these bodies was not re-read."
+  details: "STA-129 publishes users.display_name and role and reads person names over Zero (people.names); GET /identity/names stays."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-129-person-names-zero"
+  at: "2026-12-01T04:08:40.173886Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through a dependency. Searched each body for identity/names, usePersonNames, person names, saved name, scrubOwners, people.names, the published users table, keepWhilePending and KEYED_QUERIES; the matches (benchmark-builder's and analyze-board's saved names) still hold. live-events: also read its display-name wake passage, which is the server-joined dataset leaderboard name this diff leaves alone. The rest of these bodies was not re-read."
+  details: "STA-129 publishes users.display_name and role and reads person names over Zero (people.names); GET /identity/names stays."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/sta-129-person-names-zero"
+  at: "2026-12-01T04:08:40.173886Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through a dependency. Searched each body for identity/names, usePersonNames, person names, saved name, scrubOwners, people.names, the published users table, keepWhilePending and KEYED_QUERIES; the matches (benchmark-builder's and analyze-board's saved names) still hold. live-events: also read its display-name wake passage, which is the server-joined dataset leaderboard name this diff leaves alone. The rest of these bodies was not re-read."
+  details: "STA-129 publishes users.display_name and role and reads person names over Zero (people.names); GET /identity/names stays."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-129-person-names-zero"
+  at: "2026-12-01T04:08:40.173886Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through a dependency. Searched each body for identity/names, usePersonNames, person names, saved name, scrubOwners, people.names, the published users table, keepWhilePending and KEYED_QUERIES; the matches (benchmark-builder's and analyze-board's saved names) still hold. live-events: also read its display-name wake passage, which is the server-joined dataset leaderboard name this diff leaves alone. The rest of these bodies was not re-read."
+  details: "STA-129 publishes users.display_name and role and reads person names over Zero (people.names); GET /identity/names stays."

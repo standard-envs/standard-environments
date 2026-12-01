@@ -40,7 +40,7 @@ const synced = vi.hoisted(() => ({ zero: undefined as unknown, invalidate: (clie
 // Task QA's launch switch lets the caller in; the tab's owner rule is what these cover.
 const qaAccess = vi.hoisted(() => ({ known: true, shown: true, needsPick: false, closed: false, failed: false }));
 vi.mock("@/data/chat-access", () => ({ useChatAccess: () => qaAccess }));
-vi.mock("@/lib/zero-reads", () => ({ useZeroRunGroupList: () => undefined, useZeroRepoSources: /** No replica repositories, so REST answers. */ () => undefined, useInvalidateZeroReadClient: () => synced.invalidate, useZeroReadClient: () => synced.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args } } }));
+vi.mock("@/lib/zero-reads", () => ({ useZeroRunGroupList: () => undefined, useZeroRepoSources: /** No replica repositories, so REST answers. */ () => undefined, useZeroPersonNames: () => ({ rows: undefined, held: false }), useInvalidateZeroReadClient: () => synced.invalidate, useZeroReadClient: () => synced.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args } } }));
 
 const routerPush = vi.hoisted(() => vi.fn());
 const routerReplace = vi.hoisted(() => vi.fn());

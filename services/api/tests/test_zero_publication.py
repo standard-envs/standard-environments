@@ -84,8 +84,8 @@ def test_a_table_the_schema_gained_is_published_and_granted(zero_connection) -> 
 def test_the_login_reads_a_viewers_list_that_no_browser_is_sent(
     zero_connection,
 ) -> None:
-    """Converging grants the server's own read of `users.permissions` and keeps it on
-    a second run, publishes no such column, and leaves an email unreadable."""
+    """Converging twice keeps the server's read of `users.permissions` and publishes of
+    an account only its id, name, role and counters; an email stays unreadable."""
     for _ in range(2):
         zero_publication.converge(zero_connection, document())
         readable = {
@@ -100,8 +100,10 @@ def test_the_login_reads_a_viewers_list_that_no_browser_is_sent(
         assert readable == {"user_id": True, "permissions": True, "email": False}
     published = zero_publication.published(zero_connection, PUBLICATION)
     assert published["users"] == [
+        "display_name",
         "display_scrub_generation",
         "permissions_generation",
+        "role",
         "user_id",
     ]
 

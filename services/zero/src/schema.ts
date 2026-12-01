@@ -1,11 +1,12 @@
 import {boolean, createBuilder, createSchema, definePermissions, json, number, relationships, string, table} from '@rocicorp/zero';
 import {publicBenchmarkParts} from './public-schema.ts';
 
-// The counter says an account's permission list changed; the list itself (`users.permissions`) is a server read, sent to no browser.
-// Review finding (a reader of another account's trial is sent that account's counter), left as designed: Zero sends a row whole and this
-// row already reaches that reader for `displayScrubGeneration`; the count names no key, benchmark or grant (`security-threat-model.md`).
+// `people.names` sends any signed-in account these rows whole, so no email, profile field or permission list is ever a column here.
+// Review finding (another account is sent this account's permission counter), left as designed: Zero sends a row whole, and the counter
+// says only that the list changed (the list is a server read, sent to no browser); it names no key or grant (`security-threat-model.md`).
 const scrubOwners = table('scrubOwners').from('users').columns({
-  userId: string().from('user_id'), displayScrubGeneration: number().from('display_scrub_generation'),
+  userId: string().from('user_id'), displayName: string().from('display_name').optional(), role: string(),
+  displayScrubGeneration: number().from('display_scrub_generation'),
   permissionsGeneration: number().from('permissions_generation'),
 }).primaryKey('userId');
 // One account's owner-only profile row and call-record switch, written by the database with

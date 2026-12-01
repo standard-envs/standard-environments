@@ -10,6 +10,7 @@ import { markFirstRows, markToken, useReportFallback, type FallbackReason } from
 import { ANALYSIS_FILE_PAGE, queries } from "../../../services/zero/src/queries";
 import type { BoardPart } from "@/data/analyze-board";
 import type { CampaignTask } from "@/data/campaigns-client";
+import type { Role } from "@/contracts";
 import { API_BASE_URL } from "@/lib/api-base";
 import { useIdentity } from "@/lib/identity";
 
@@ -629,6 +630,18 @@ export function useZeroActiveRuns(args: ZeroRunActiveArgs | undefined, enabled: 
 /** The listed runs a search named, so their rows stay live, and whether they are the ids before's, held while these wait; undefined (REST answers) when it named none. */
 export function useZeroRunsByIds(jobIds: readonly string[], enabled: boolean): { rows: ZeroRunRow[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; held: boolean } {
   return useZeroRowsHeld(jobIds.join(",") || undefined, openRunsByIds, pickRunRow, enabled, { emptyIsAnswer: true, keepWhilePending: true });
+}
+
+/** The columns of a replicated account row a page names a person by; `role` is the stored role. */
+export type ZeroPersonRow = { userId: string; displayName?: string | null; role: Role };
+/** The replica view of the accounts a page names, keyed by their serialised ids. */
+const openPersonNames = (zero: Zero<Schema>, key: string) => zero.materialize(queries.people.names({ userIds: JSON.parse(key) as string[] }), { ttl: 60 }) as FileView;
+/** A named account's three columns copied off the live row. */
+const pickPersonRow = ({ userId, displayName, role }: ZeroPersonRow): ZeroPersonRow => ({ userId, displayName, role });
+
+/** The account rows for the ids a page shows, `held` while they are still the previous set's; undefined (REST answers) when it shows none. */
+export function useZeroPersonNames(userIds: readonly string[]): { rows: ZeroPersonRow[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; held: boolean } {
+  return useZeroRowsHeld(userIds.length ? JSON.stringify(userIds) : undefined, openPersonNames, pickPersonRow, true, { emptyIsAnswer: true, keepWhilePending: true, read: "people.names" });
 }
 
 /** Remove a freshly rejected client from every display lane before attempting new credentials. */

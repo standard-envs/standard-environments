@@ -36,7 +36,7 @@ function replica(): {db: Database; delegate: QueryDelegate} {
   const db = new Database(silent, ':memory:');
   db.exec('CREATE TABLE "trialDisplay" ("trialId" TEXT, "artifactPath" TEXT, "revision" TEXT, "sourceRevision" TEXT, "projectorVersion" REAL, "scrubVersion" REAL, "scrubFingerprint" TEXT, "scrubOwnerId" TEXT, "scrubGeneration" REAL, "state" TEXT, "metadata" TEXT, "chunkCount" REAL, "totalBytes" REAL, "reason" TEXT, "updatedAt" REAL, PRIMARY KEY ("trialId", "artifactPath"))');
   db.exec('CREATE TABLE "trialKeys" ("trialId" TEXT, "key" TEXT, PRIMARY KEY ("trialId", "key"))');
-  db.exec('CREATE TABLE "scrubOwners" ("userId" TEXT PRIMARY KEY, "displayScrubGeneration" REAL, "permissionsGeneration" REAL)');
+  db.exec('CREATE TABLE "scrubOwners" ("userId" TEXT PRIMARY KEY, "displayName" TEXT, "role" TEXT, "displayScrubGeneration" REAL, "permissionsGeneration" REAL)');
   for (const id of EVERY) db.prepare('INSERT INTO "trialDisplay" VALUES (?, ?, ?, ?, 2, 2, ?, NULL, 0, ?, ?, 1, 1, NULL, 1)').run(id, PATH, 'r', 's', 'f', 'ready', '{}');
   for (const [id, keys] of Object.entries(HELD)) for (const key of keys) db.prepare('INSERT INTO "trialKeys" VALUES (?, ?)').run(id, key);
   return {db, delegate: new QueryDelegate(silent, db, schema)};
@@ -78,7 +78,7 @@ test('a trial document follows its trial\'s key rows as they change', async () =
 /** A held key opens no document that is unready or of another version, and stays open when the scrub generation moved on. */
 test('a held key gives no document that is unready or of another version, and keeps ready rows across scrub generations', async () => {
   const {db, delegate} = replica();
-  db.prepare('INSERT INTO "scrubOwners" VALUES (?, ?, ?)').run('stranger', 4, 0);
+  db.prepare('INSERT INTO "scrubOwners" VALUES (?, ?, ?, ?, ?)').run('stranger', null, 'contributor', 4, 0);
   db.prepare('UPDATE "trialDisplay" SET "state" = ? WHERE "trialId" = ?').run('pending', OPEN);
   db.prepare('UPDATE "trialDisplay" SET "scrubVersion" = 1 WHERE "trialId" = ?').run(OWN);
   db.prepare('UPDATE "trialDisplay" SET "scrubOwnerId" = ?, "scrubGeneration" = 3 WHERE "trialId" = ?').run('stranger', GRADING);

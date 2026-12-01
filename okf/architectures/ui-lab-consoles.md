@@ -402,15 +402,16 @@ events are the fallback when that API is unavailable. Only one request runs at a
 time, and an empty page or the reported total ends the list. A failed read keeps
 loaded rows and offers Retry tasks; task invalidations refresh every loaded page,
 and changing identity starts a separate list and selection.
-Author resolves each version's `contributor_id` through `/identity/names` and shows
-the saved account name and role. The own-list API filters every page to the same
+Author resolves each version's `contributor_id` through `usePersonNames` (Zero's
+`people.names`, or `/identity/names` where no replica answers; `zero-display-sync.md`,
+Person names) and shows the saved account name and role. The own-list API filters every page to the same
 contributor, so appending tasks adds no creator id to the lookup.
 An unnamed account shows Unnamed, and a missing creator id or an unfinished or failed name lookup
 shows a dash; the task's organization never supplies the author label.
 
 A task's `org/name` reads as the person when its org is an account's user id, the org a fork
-lands in when its caller cannot publish in the parent's org (`fork_org`, `okf/architectures/task-orgs.md`). The same `/identity/names` request that names the
-Author column also names every org the page shows (Evaluations, Forks and Drafts), one call for the
+lands in when its caller cannot publish in the parent's org (`fork_org`, `okf/architectures/task-orgs.md`). The same names read that names the
+Author column also names every org the page shows (Evaluations, Forks and Drafts), one read for the
 distinct ids. `OrgSlot` (`components/task-label.tsx`) then draws the saved name, Unnamed when there is
 none, in the body font and not the org's mono, so a name someone chose cannot pass for an org slug; a
 saved name holding `/` is not drawn, and the raw org shows instead. `TaskLabel` adds the raw `org/name`
