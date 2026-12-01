@@ -5835,25 +5835,41 @@ async def test_dataset_leaderboard_reads_its_status_before_its_scores(
 async def test_dataset_leaderboard_status_ignores_hidden_member_tasks(
     client, session, two_publications
 ) -> None:
-    """A member task its author made private never sets the public page's status, so
-    a visitor cannot learn whether that hidden family is being projected."""
+    """A member task its author made private answers Building until rebuild, then
+    serves the rebuilt board without letting hidden-family queue rows set updating."""
+    dataset = two_publications["alpha"]
+    await _complete_round(
+        session,
+        dataset,
+        seed="hidden-member",
+        finished_at=datetime(2026, 9, 20, tzinfo=UTC),
+    )
+    await drain_score_queue(session)
     session.info["score_projector"] = False
     members = list(
         await session.scalars(
             sa.select(CanonicalDatasetTask).where(
-                CanonicalDatasetTask.dataset_id == two_publications["alpha"]
+                CanonicalDatasetTask.dataset_id == dataset
             )
         )
     )
     hidden = await session.get(Task, members[0].task_id)
     hidden.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+    revoked = await client.get(
+        f"/datasets/{dataset}/leaderboard", headers=as_user(READER)
+    )
+    assert revoked.status_code == 200, revoked.text
+    assert revoked.json()["building"] is True
+    assert revoked.json()["items"] == []
     await drain_score_queue(session)
     session.add(ScoreRefreshQueue(task_org=hidden.org, task_name=hidden.name))
     await session.flush()
     response = await client.get(
-        f"/datasets/{two_publications['alpha']}/leaderboard", headers=as_user(READER)
+        f"/datasets/{dataset}/leaderboard", headers=as_user(READER)
     )
     assert response.status_code == 200, response.text
+    assert response.json()["building"] is False
     assert response.json()["scores_updating"] is False
 
 

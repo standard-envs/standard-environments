@@ -530,14 +530,14 @@ Since 2026-12-01 (STA-135, 34a PR 3/3), `GET /datasets/{id}/leaderboard` and
 and `stored_dataset_round_rows` (`stored_dataset_rounds.stored_dataset_leaderboard`) and
 never score trials or write marks on read. Every viewer (visitor or signed-in) receives the
 same stored board: one SQL statement anchored on `stored_dataset_rounds` reads header
-metadata (`stored_at`, `task_count`), dependency validity over `task_ids` and `trial_ids`,
+metadata (`stored_at`, `task_count`), dependency validity over `trial_ids`,
 round counts (excluding incomplete rounds whose remaining missing tasks all became
 non-public before counting and paging), the completed page, the nearest or `held_round`
 incomplete round, and SQL-filtered/SQL-paged public missing tasks (`public_task_clause()`
 before `LIMIT`/`OFFSET` plus the filtered count) so concurrent rebuilds cannot tear counts,
 rows, or task totals. A dataset with no built header (`stored_at` null), a `definition`
-mark, or any stored task/trial dependency that lost public visibility or was purged
-answers `building: true` (logged `leaderboard_building`, `reason=missing|definition|revoked`)
+mark, or any stored dependency trial whose task lost public visibility or whose job was
+purged answers `building: true` (logged `leaderboard_building`, `reason=missing|definition|revoked`)
 with empty items on every lane serving the public dataset Standard leaderboard (both REST
 routes, the Benchmarks Library page, which renders `BUILDING_PAGE`, skips the secondary
 progress read and does not persist the Building response in the browser cache, and the SE

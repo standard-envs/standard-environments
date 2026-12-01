@@ -396,20 +396,8 @@ def _has_public_missing_task(dataset_id: UUID) -> sa.ColumnElement[bool]:
     )
 
 
-def _dependencies_revoked_expr(dataset_id: UUID) -> sa.ColumnElement[bool]:
-    """Whether any stored task or trial dependency lost public visibility or purged."""
-    public_tasks = (
-        sa.select(sa.func.count(sa.distinct(CanonicalDatasetTask.task_id)))
-        .select_from(CanonicalDatasetTask)
-        .join(Task, pinned_task())
-        .where(
-            CanonicalDatasetTask.dataset_id == dataset_id,
-            CanonicalDatasetTask.task_id == sa.any_(StoredDatasetRounds.task_ids),
-            public_task_clause(),
-        )
-        .correlate(StoredDatasetRounds)
-        .scalar_subquery()
-    )
+def _dependencies_revoked_expr() -> sa.ColumnElement[bool]:
+    """Whether any stored dependency trial lost public visibility or was purged."""
     unpurged = ~sa.exists().where(
         JobSubmission.job_id == Trial.job_id,
         JobSubmission.purged_at.is_not(None),
@@ -425,11 +413,8 @@ def _dependencies_revoked_expr(dataset_id: UUID) -> sa.ColumnElement[bool]:
         .correlate(StoredDatasetRounds)
         .scalar_subquery()
     )
-    return sa.or_(
-        public_tasks
-        < sa.func.coalesce(sa.func.cardinality(StoredDatasetRounds.task_ids), 0),
-        public_trials
-        < sa.func.coalesce(sa.func.cardinality(StoredDatasetRounds.trial_ids), 0),
+    return public_trials < sa.func.coalesce(
+        sa.func.cardinality(StoredDatasetRounds.trial_ids), 0
     )
 
 
@@ -654,7 +639,7 @@ def _stored_snapshot_query(
         sa.select(
             StoredDatasetRounds.stored_at,
             StoredDatasetRounds.task_count,
-            _dependencies_revoked_expr(dataset_id).label("dependencies_revoked"),
+            _dependencies_revoked_expr().label("dependencies_revoked"),
             complete_total.label("total"),
             incomplete_total_sq.label("progress_total"),
             ranked_page.c.config_digest,

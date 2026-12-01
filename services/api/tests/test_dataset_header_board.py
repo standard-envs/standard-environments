@@ -226,7 +226,9 @@ async def test_a_publish_of_a_dataset_with_no_header_makes_it_marked(session, us
     assert header.stored_at is None and await _marks(session, dataset, owed=True)
 
 
-async def test_the_start_pass_makes_unbuilt_headers_in_one_statement(session, users):
+async def test_the_start_pass_makes_and_marks_unbuilt_headers_in_one_batch(
+    session, users
+):
     """Two headerless datasets get a header and an owed data mark in one batched pass,
     with no rows and no queue row; a second pass marks none."""
     one = await _publication(session, name="start-a", seed="a", task_count=1)
@@ -430,7 +432,7 @@ async def test_a_trial_with_a_nan_cost_stops_at_the_projection_for_every_board(
     assert len((await _header(session, dataset)).trial_ids) > len(kept[0])
 
 
-async def test_the_start_up_pass_makes_placeholders_and_marks_nothing(session, users):
+async def test_the_start_up_pass_makes_and_marks_unbuilt_headers(session, users):
     """The start-up pass gives each headerless dataset an unbuilt header marked owed,
     and the next start keeps those headers and asks nothing twice."""
     one = await _publication(session, name="boot-a", seed="a", task_count=1)
