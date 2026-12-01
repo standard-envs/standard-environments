@@ -35,3 +35,10 @@ def test_the_trial_rows_read_only_the_registrys_keys_and_reward_dimensions():
             m.key for m in STORED_METRICS
         }
         assert f"starts_with(x.metric_key, '{REWARD_PREFIX}')" in sql
+
+
+def test_no_cell_query_reads_the_criterion_results():
+    """No `judge:` cell is built: the cell SQL reads no `trial_criterion_results` row,
+    as BASE's judge branch did before STA-110."""
+    for sql in (q.BASE, q.KEYED_BASE, q.CELLS, analyze_cells.STORED):
+        assert "trial_criterion_results" not in sql

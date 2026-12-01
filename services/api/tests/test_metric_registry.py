@@ -1460,3 +1460,18 @@ def test_a_tool_call_whose_result_never_arrived_leaves_tool_errors_incomplete():
         {"tool_calls": [{"tool_call_id": "t1", "function_name": "Bash"}]},
     )
     assert _values(agent_name="claude-code", trace=trace)["tool_errors"] == (0.0, False)
+
+
+def test_no_judge_criterion_criteria_count_or_rubric_row_is_a_measure():
+    """STA-110 stopped computing them: the registry names none, so the projector stores
+    none and `BASE` reads none."""
+    for key in (
+        "criterion_pass_fraction",
+        "criterion_all_pass",
+        "criteria_passed:recall",
+        "criteria_scored:recall",
+        "criteria_pass:recall",
+        "judge:accuracy",
+    ):
+        assert metric_row(key) is None, key
+    assert all(m.group != "Rubric" for m in STORED_METRICS)
