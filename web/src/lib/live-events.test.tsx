@@ -198,6 +198,27 @@ describe("LiveEvents", () => {
     live.close();
   });
 
+  it("hands over again when the refreshed token reaches its own expiry", async () => {
+    const live = new LiveEvents(client, "/live");
+    const read = vi.fn();
+    live.add(["job:a"], read);
+    await tick();
+    const original = FakeSource.instances[0];
+    original.emit("ready");
+    read.mockClear();
+    original.emit("expiring", "1000");
+    const replacement = FakeSource.instances[1];
+    replacement.emit("ready");
+    replacement.emit("expiring", "2000");
+    expect(FakeSource.instances).toHaveLength(3);
+    const next = FakeSource.instances[2];
+    expect(replacement.closed).toBe(false);
+    next.emit("ready");
+    expect(replacement.closed).toBe(true);
+    expect(read).toHaveBeenCalledTimes(2);
+    live.close();
+  });
+
   it("hears a subject added during a handover and rereads it once on ready", async () => {
     const live = new LiveEvents(client, "/live");
     live.add(["job:a"], ["job", "a"]);
