@@ -11,7 +11,6 @@ import { orgKeys } from "@/data/orgs-hooks";
 import {
   addRepoSource,
   githubStart,
-  MAX_REPO_SOURCES,
   parseGithubConnection,
   removeRepoSource,
   type GithubConnection,
@@ -335,11 +334,6 @@ export function Repositories() {
               ))}
             </tbody>
           </table>
-        ) : null}
-        {sources.data && sources.data.length >= MAX_REPO_SOURCES ? (
-          <p className="text-[11.5px] text-faint">
-            {`Showing the newest ${MAX_REPO_SOURCES} repositories; remove some to see older ones.`}
-          </p>
         ) : null}
         {sources.data && sources.data.length === 0 ? (
           <p className="font-mono text-[11px] text-faint">

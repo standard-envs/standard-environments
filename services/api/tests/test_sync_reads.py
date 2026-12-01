@@ -107,6 +107,7 @@ async def test_the_token_reply_names_the_list_generation_it_was_minted_under(
     second = await client.post("/sync/token", headers=as_user(CB_OWNER))
 
     assert first.json()["permissions_generation"] == before
+    assert first.json()["api_key_prefix"] == "ge-sk-"
     assert second.json()["permissions_generation"] == before + 1
 
 

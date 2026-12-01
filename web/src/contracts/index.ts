@@ -39,6 +39,8 @@ export interface Identity {
   readonly role: Role;
   /** Reviewing is a capability, not a role (SPEC §6.2). */
   readonly canReview: boolean;
+  /** The sign-in email the verified session carries; absent for a local fixture. */
+  readonly email?: string | null;
 }
 
 /* ── Credentials (SPEC §5.3c, §8.4j — the vault) ──────────────────────── */

@@ -6,13 +6,13 @@ import type { ReactNode } from "react";
 import { useProfile } from "@/data/profile-hooks";
 import { useIdentity } from "@/lib/identity";
 
-import { settingsSectionHref } from "./settings/settings-sections";
+import { settingsSectionHref } from "@/app/(app)/settings/settings-sections";
 
 /** Every page is open to view; an account with no name sees a banner, since the
  * API refuses its writes until a first and last name are saved. */
 export function ProfileGate({ children }: { children: ReactNode }) {
   const { identity } = useIdentity();
-  const profile = useProfile(identity.userId);
+  const profile = useProfile(identity.userId, identity);
   const incomplete = profile.data !== undefined && !profile.data.profileComplete;
   return (
     <>

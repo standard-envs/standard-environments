@@ -12,6 +12,19 @@
   ],
   "tables": [
     {
+      "table": "account_profile_rows",
+      "columns": [
+        "first_name",
+        "github_username",
+        "last_name",
+        "linkedin_url",
+        "profile_complete",
+        "record_gateway_calls",
+        "user_id",
+        "website_url"
+      ]
+    },
+    {
       "table": "analysis_files",
       "columns": [
         "analysis_id",
@@ -104,6 +117,18 @@
       ]
     },
     {
+      "table": "api_keys",
+      "columns": [
+        "created_at",
+        "expires_at",
+        "label",
+        "last_used_at",
+        "prefix",
+        "revoked_at",
+        "user_id"
+      ]
+    },
+    {
       "table": "campaign_keys",
       "columns": [
         "campaign_id",
@@ -185,6 +210,28 @@
         "listing_id",
         "part",
         "value"
+      ]
+    },
+    {
+      "table": "repo_benchmarks",
+      "columns": [
+        "benchmark_id",
+        "import_id",
+        "manifest_path",
+        "source_id"
+      ]
+    },
+    {
+      "table": "repo_sources",
+      "columns": [
+        "created_at",
+        "default_branch",
+        "full_name",
+        "github_repo_id",
+        "installation_id",
+        "manifest_path",
+        "owner_id",
+        "source_id"
       ]
     },
     {

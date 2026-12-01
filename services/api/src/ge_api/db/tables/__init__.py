@@ -202,6 +202,7 @@ from ge_api.db.tables.human_reviews import (
     HumanReviewSample,
 )
 from ge_api.db.tables.identity import (
+    AccountProfileRow,
     Contributor,
     ContributorDomain,
     Identity,
@@ -611,6 +612,7 @@ __all__ = [
     "TrialTranscriptProjection",
     "HarnessRegistrySnapshot",
     "User",
+    "AccountProfileRow",
     "UserCredential",
     "StoredBenchmarkRoundRow",
     "StoredBenchmarkRounds",
