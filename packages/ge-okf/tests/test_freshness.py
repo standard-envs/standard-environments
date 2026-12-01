@@ -549,14 +549,15 @@ def test_a_retired_note_reports_no_drift_or_broken_reference(
     code_file = tmp_path / "packages" / "ge-core" / "models" / "service.py"
     code_file.parent.mkdir(parents=True, exist_ok=True)
     code_file.write_text("# Initial code", encoding="utf-8")
-    for name, resource in (
-        ("drifted", "packages/ge-core/models/service.py"),
-        ("gone", "packages/ge-core/non_existent_file.py"),
+    for name, mapping in (
+        ("drifted", "resource: packages/ge-core/models/service.py"),
+        ("gone", "resource: packages/ge-core/non_existent_file.py"),
+        ("gone_source", "sources:\n  - resource: packages/ge-core/also_gone.py"),
     ):
         (temp_okf_workspace / "architectures" / f"{name}.md").write_text(
             "---\ntype: architecture\n"
             f"title: {name}\ndescription: Tombstone.\nstatus: {status}\n"
-            f"resource: {resource}\ntimestamp: 2026-01-01T00:00:00Z\n"
+            f"{mapping}\ntimestamp: 2026-01-01T00:00:00Z\n"
             f"stale_after: 2026-12-31T00:00:00Z\n---\n# {name}\n",
             encoding="utf-8",
         )
