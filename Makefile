@@ -191,8 +191,11 @@ test-web: web/node_modules services/zero/node_modules
 # On-demand coverage and timing for every suite, never a gate (STA-107). A red test still
 # writes its reports; `coverage-map` adds per-test seconds and redundant tests.
 COVERAGE_DIR ?= $(HOME)/.cache/ge-coverage/$(notdir $(CURDIR))
+override COVERAGE_DIR := $(abspath $(COVERAGE_DIR))
 
-coverage: coverage-py coverage-web coverage-zero coverage-map
+# The report runs after the suites, so `make -j coverage` cannot summarize a half run.
+coverage: coverage-py coverage-web coverage-zero
+	$(MAKE) coverage-map
 
 coverage-py:
 	rm -rf $(COVERAGE_DIR)/py

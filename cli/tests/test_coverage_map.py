@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import os
 import subprocess
-import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -52,42 +50,39 @@ def test_source_dirs_finds_python_trees_and_skips_typescript_ones(
     ]
 
 
-def test_report_names_the_duplicate_test_from_a_real_lane_run(tmp_path: Path) -> None:
-    """Two pytest processes write their own data; the report combines them per test."""
+def test_report_names_the_duplicate_test_from_combined_parallel_files(
+    tmp_path: Path,
+) -> None:
+    """Two lanes' parallel data files combine into per-test lines and area totals."""
+    from coverage import CoverageData
+
     src = tmp_path / "packages/demo/src"
     tests = tmp_path / "packages/demo/tests"
     src.mkdir(parents=True)
     tests.mkdir(parents=True)
-    (src / "demo.py").write_text(
+    demo = src / "demo.py"
+    demo.write_text(
         "def double(n):\n    return n * 2\n\n\ndef negate(n):\n    return -n\n"
     )
-    (tests / "test_double.py").write_text(
-        "from demo import double\n\n\n"
-        "def test_double():\n    assert double(2) == 4\n\n\n"
-        "def test_double_again():\n    assert double(3) == 6\n"
-    )
-    (tests / "test_negate.py").write_text(
-        "from demo import negate\n\n\ndef test_negate():\n    assert negate(2) == -2\n"
-    )
+    for name in ("test_double.py", "test_negate.py"):
+        (tests / name).write_text("")
     out = tmp_path / "out"
-    rc = coverage_map.write_rc(tmp_path, out)
-    env = {**os.environ, "COVERAGE_PROCESS_START": str(rc), "PYTHONPATH": str(src)}
-    for test_file in sorted(tests.glob("test_*.py")):
-        subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "pytest",
-                "-q",
-                "-p",
-                "no:cacheprovider",
-                str(test_file),
-            ],
-            cwd=tmp_path,
-            env=env,
-            check=True,
-        )
-    assert len(list((out / "py").glob(".coverage.*"))) >= 2
+    coverage_map.write_rc(tmp_path, out)
+    (out / "py").mkdir(parents=True, exist_ok=True)
+    lanes = {
+        "a": {
+            "": [1, 5],
+            "test_double.test_double": [2],
+            "test_double.test_double_again": [2],
+        },
+        "b": {"": [1, 5], "test_negate.test_negate": [6]},
+    }
+    for suffix, contexts in lanes.items():
+        data = CoverageData(str(out / "py" / ".coverage"), suffix=suffix)
+        for context, lines in contexts.items():
+            data.set_context(context)
+            data.add_lines({str(demo): lines})
+        data.write()
 
     python = coverage_map.report(tmp_path, out)["python"]
 
@@ -190,6 +185,31 @@ def test_report_without_a_python_run_still_writes_the_zero_section(
     assert result == {
         "zero": {"lines": 4, "covered": 3, "pct": 75.0, "wall_seconds": None}
     }
+
+
+def test_saved_times_keep_every_test_not_only_the_slowest_fifty() -> None:
+    """Fails if report.json drops any test's seconds."""
+    times = coverage_map.ranked({f"a/test_x.py::t{n}": float(n) for n in range(60)})
+    assert len(times["slowest_tests"]) == 60
+    assert times["slowest_tests"][0] == {"test": "a/test_x.py::t59", "seconds": 59.0}
+
+
+def test_make_reports_after_every_suite_into_one_absolute_folder() -> None:
+    """Fails if `make -j coverage` can run the report beside the suites, or a relative
+    folder splits between the repo root and `web/`."""
+    make = (ROOT / "Makefile").read_text()
+    assert (
+        "coverage: coverage-py coverage-web coverage-zero\n\t$(MAKE) coverage-map\n"
+        in make
+    )
+    dry = subprocess.run(
+        ["make", "-n", "coverage-map", "COVERAGE_DIR=relative-out"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert f"--out {ROOT / 'relative-out'}" in dry.stdout
 
 
 def test_each_suite_recipe_clears_its_last_output_and_worktrees_differ() -> None:

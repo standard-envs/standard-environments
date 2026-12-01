@@ -17,9 +17,9 @@ related:
 ---
 
 `make coverage` runs the pytest, web Vitest and Zero suites under coverage, then
-`make coverage-map` summarizes them. Reports go to `COVERAGE_DIR`, which defaults to
-`~/.cache/ge-coverage/<worktree folder>`, so two worktrees never share one, and never the
-repo. Each suite's recipe clears its own output first, so a failed run leaves no stale
+`make coverage-map` summarizes them once all three finish, even under `make -j`. Reports
+go to `COVERAGE_DIR`, which defaults to `~/.cache/ge-coverage/<worktree folder>`, so two
+worktrees never share one, and never the repo; a relative value is made absolute first. Each suite's recipe clears its own output first, so a failed run leaves no stale
 report. `coverage-map` summarizes whichever suites ran. Coverage is report-only: no push, merge or gate
 reads it, and nothing sets a threshold (Dave, STA-107, 2026-11-30).
 
@@ -40,8 +40,8 @@ status), and Vitest writes its report on failure. Read the run's own output for 
 Each recipe writes its suite's wall-clock seconds to `<suite>/wall_seconds`. The pytest
 run passes `--durations=0 --durations-min=0` and keeps its output in `py/run.log`; Vitest
 adds its JSON reporter as `web/results.json`. `report.json` gives each suite a `times`
-section: total test seconds, seconds and test count per file (slowest first), and the 50
-slowest tests. A test's seconds add its setup, call and teardown, and a chunk the runner
+section: total test seconds, seconds and test count per file (slowest first), and every
+test's seconds, slowest first. A test's seconds add its setup, call and teardown, and a chunk the runner
 repeats a file at a time keeps the repeat's times. Zero gets its wall time only.
 `coverage-map` prints each suite's wall time and its 20 slowest files.
 

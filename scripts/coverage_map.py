@@ -157,7 +157,7 @@ def ranked(tests: dict[str, float]) -> dict[str, Any]:
         {"file": name, "seconds": round(sum(times), 2), "tests": len(times)}
         for name, times in files.items()
     ]
-    slowest = sorted(tests.items(), key=lambda item: -item[1])[:50]
+    slowest = sorted(tests.items(), key=lambda item: -item[1])
     return {
         "test_seconds": round(sum(tests.values()), 2),
         "files": sorted(by_file, key=lambda row: -row["seconds"]),
