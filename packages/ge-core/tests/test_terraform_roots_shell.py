@@ -577,6 +577,12 @@ from test_terraform_roots import (
                 # With pipefail a failure anywhere in a pipeline fails it.
                 ("set -o pipefail; false | tee /dev/null && ", ""),
                 ("set -o pipefail; ! false | true || ", ""),
+                # An `if` whose condition may fail may exit 0, so `||` may skip.
+                ('if [ -n "$X" ]; then false; fi || ', ""),
+                # A subshell's options apply inside it.
+                ("(set -o pipefail; false | true && ", ")"),
+                # A substitution's `if` ends with its known branch's status.
+                ("x=$(if true; then false; fi) && ", ""),
             )
         ),
     ],
@@ -685,6 +691,9 @@ from test_terraform_roots import (
         "apply-after-false-once-errexit-is-back-on",
         "apply-after-and-after-pipeline-with-false-under-pipefail",
         "apply-after-or-after-negated-pipeline-with-false-under-pipefail",
+        "apply-after-or-after-if-with-unknown-condition",
+        "apply-in-subshell-after-pipeline-under-its-pipefail",
+        "apply-after-and-after-substituted-if-ending-false",
     ],
 )
 def test_a_job_whose_apply_steps_were_removed_applies_nothing(
@@ -830,6 +839,32 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
         "|\n          set -o pipefail\n          set +o pipefail\n          "
         'false | true && terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # A compound whose body may not run has an unknown status, as any command.
+        'if [ -n "$X" ]; then false; fi && '
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        "for r in $(ls); do false; done && "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        'x=$(if [ -n "$X" ]; then false; fi) && '
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        '(if [ -n "$X" ]; then false; fi) && '
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # A definition counts only where it runs, never in a comment or after.
+        "|\n          # false() is mentioned\n          "
+        'false || terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        "|\n          "
+        "false || "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan'
+        "\n          false() { return 0; }",
+        # A function definition succeeds, whatever its body ends with.
+        "f() { false; } && "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # A subshell's or function body's options end with it.
+        "(set -o pipefail); false | true && "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        "|\n          (\n            set -o pipefail\n          )\n          "
+        'false | true && terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        "|\n          f() {\n            set -o pipefail\n          }\n          "
+        'false | true && terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
     ],
     ids=[
         "after-and",
@@ -881,6 +916,16 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         "after-false-with-errexit-off",
         "after-or-after-pipeline-with-false-under-pipefail",
         "after-and-after-pipeline-once-pipefail-is-off",
+        "after-and-after-if-with-unknown-condition",
+        "after-and-after-loop",
+        "after-and-after-substituted-if-with-unknown-condition",
+        "after-and-after-subshell-if-with-unknown-condition",
+        "after-or-after-false-named-in-comment",
+        "after-or-before-false-is-defined",
+        "after-and-after-function-definition",
+        "after-pipeline-once-subshell-pipefail-ended",
+        "after-pipeline-once-multiline-subshell-pipefail-ended",
+        "after-pipeline-after-function-setting-pipefail",
     ],
 )
 def test_an_apply_joined_to_another_command_applies(tmp_path: Path, run: str) -> None:
@@ -904,14 +949,29 @@ def test_an_apply_joined_to_another_command_applies(tmp_path: Path, run: str) ->
         ("bash --noprofile --norc -eo pipefail {0}", (True, True)),
         ("bash {0}", (False, False)),
         ("bash --noprofile {0}", (False, False)),
+        ("bash -o errexit {0}", (True, False)),
+        ("bash -o pipefail {0}", (False, True)),
+        ("bash -e +e {0}", (False, False)),
+        ("bash +e -o errexit {0}", (True, False)),
     ],
-    ids=["default", "bash", "sh", "custom-with-e", "custom-without-e", "long-option"],
+    ids=[
+        "default",
+        "bash",
+        "sh",
+        "custom-with-e",
+        "custom-without-e",
+        "long-option",
+        "named-errexit",
+        "named-pipefail",
+        "e-then-plus-e",
+        "plus-e-then-named-errexit",
+    ],
 )
 def test_a_step_shell_starts_with_errexit_as_github_runs_it(
     shell: str | None, options: tuple[bool, bool]
 ) -> None:
     """GitHub runs the default and `sh` shells with -e and `bash` with pipefail too;
-    a custom command has each only with its own flag."""
+    a custom command has each only by its own flags, read in order."""
     assert _roots()._shell_options(shell) == options
 
 
