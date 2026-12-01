@@ -598,7 +598,23 @@ from test_terraform_roots import (
                 # -e stops at a top-level compound that ends failed.
                 ("if true; then false; fi; ", ""),
                 ("{ false; }\n          ", ""),
+                # An `if` on a substitution of several commands still ends with
+                # its taken branch's status.
+                ("if x=$(true; true); then false; fi && ", ""),
+                # A subshell ends with its last command's status, under its own options.
+                ("(set -o pipefail; false | true) && ", ""),
+                ("(set -o pipefail; false | true)\n          ", ""),
+                # A function redefines `false` when called, here through another one.
+                ("f() { false() { :; }; }; g() { f; }; g; false || ", ""),
             )
+        ),
+        # The root is the apply's own argument, not another command's in its pipeline.
+        (
+            "terraform",
+            DEPLOY.replace(
+                'scripts/terraform_apply_root.sh "$root" < /dev/null',
+                'echo scripts/terraform_apply_root.sh "$root" | terraform apply',
+            ),
         ),
     ],
     ids=[
@@ -717,6 +733,11 @@ from test_terraform_roots import (
         "apply-inside-substitution-of-assignment",
         "apply-after-if-whose-body-fails-under-errexit",
         "apply-on-line-after-group-ending-false-under-errexit",
+        "apply-after-and-after-if-on-substitution-whose-body-fails",
+        "apply-after-and-after-subshell-ending-false-under-its-pipefail",
+        "apply-on-line-after-subshell-ending-false-under-its-pipefail",
+        "apply-after-or-after-false-redefined-by-function-called-through-another",
+        "root-only-in-another-command-of-the-apply-pipeline",
     ],
 )
 def test_a_job_whose_apply_steps_were_removed_applies_nothing(
@@ -906,6 +927,16 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         # A negated compound stops no -e shell.
         "|\n          ! { false; }; "
         'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # A compound led by a substitution of several commands is still tracked.
+        "|\n          f() {\n            if out=$(true; true); then true; fi\n"
+        "            set -o pipefail\n          }\n          false | true && "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # A subshell's `set +o pipefail` holds for its own last pipeline.
+        "|\n          set -o pipefail\n          (set +o pipefail; false | true) && "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # A function's own definitions run only when it is called.
+        "|\n          f() { false() { :; }; }\n          false || "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
     ],
     ids=[
         "after-and",
@@ -974,6 +1005,9 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         "after-pipeline-once-piped-pipefail-ended",
         "piped-from-line-before-under-pipefail",
         "after-negated-group-ending-false-under-errexit",
+        "after-pipeline-after-function-whose-if-holds-a-substitution",
+        "after-and-after-subshell-whose-pipefail-is-off",
+        "after-or-after-false-defined-only-in-uncalled-function",
     ],
 )
 def test_an_apply_joined_to_another_command_applies(tmp_path: Path, run: str) -> None:
@@ -1001,6 +1035,10 @@ def test_an_apply_joined_to_another_command_applies(tmp_path: Path, run: str) ->
         ("bash -o pipefail {0}", (False, True)),
         ("bash -e +e {0}", (False, False)),
         ("bash +e -o errexit {0}", (True, False)),
+        ("bash --rcfile /dev/null -e {0}", (True, False)),
+        ("bash --init-file /dev/null -o pipefail {0}", (False, True)),
+        ("bash -O extglob -e {0}", (True, False)),
+        ("bash +O extglob -o pipefail {0}", (False, True)),
     ],
     ids=[
         "default",
@@ -1013,6 +1051,10 @@ def test_an_apply_joined_to_another_command_applies(tmp_path: Path, run: str) ->
         "named-pipefail",
         "e-then-plus-e",
         "plus-e-then-named-errexit",
+        "rcfile-file-then-e",
+        "init-file-file-then-pipefail",
+        "shopt-option-then-e",
+        "unset-shopt-option-then-pipefail",
     ],
 )
 def test_a_step_shell_starts_with_errexit_as_github_runs_it(

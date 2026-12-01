@@ -93,6 +93,10 @@ ANSI_SIMPLE = {
 #: A redirection's descriptor number or `{name}`, touching its operator (`2>`, not
 #: `2 >`).
 IO_NUMBER = re.compile(r"(?<!\S)(\d+|\{[A-Za-z_]\w*\})(?=[<>])")
+#: Bash's long options that take the next word as a file.
+FILE_OPTIONS = ("--rcfile", "--init-file")
+#: The apply script's name, where `VARIABLE_ROOT` reads its root argument.
+APPLY_SCRIPT = "terraform_apply_root.sh"
 DONE = re.compile(r"^\s*done\b\s*(?:<\s*(\S+))?")
 #: A shell heredoc opener (`<<EOF`, `<<-'END-X'`, `<<E'OF'`, `<<\EOF`, `<<123`), not a
 #: `<<<` here-string: its whole delimiter word of quoted and bare parts.
@@ -329,7 +333,7 @@ def _fails(
     code: str,
     pattern: bool,
     failed: bool | None,
-    substituted: bool = False,
+    substituted: bool | None = None,
     known: frozenset[str] = KNOWN_STATUS,
     pipefail: bool = False,
 ) -> bool:
@@ -341,7 +345,7 @@ def _outcome(
     code: str,
     pattern: bool,
     failed: bool | None,
-    substituted: bool,
+    substituted: bool | None,
     known: frozenset[str],
     pipefail: bool,
 ) -> bool | None:
@@ -371,7 +375,7 @@ def _status(
     i: int,
     last: bool,
     failed: bool | None,
-    substituted: bool,
+    substituted: bool | None,
     known: frozenset[str],
 ) -> bool | None:
     """Whether the command at *i* is known to fail (True) or succeed (False): `false`
@@ -380,7 +384,7 @@ def _status(
     # A command of only assignments and redirections exits as its last substitution
     # did (*substituted*), and an `&` with nothing after it succeeds.
     if not words:
-        return True if last and substituted and code[i:].strip() else None
+        return substituted if last and code[i:].strip() else None
     if words[0] in CLOSERS:
         return failed
     # Bash runs `'false'` as `false`.
@@ -439,35 +443,63 @@ def _set_options(
 ) -> tuple[bool, bool]:
     """Whether `-e` and pipefail are on after *code*: a `set` turns each on with `-e`,
     `-o errexit` or `-o pipefail` and off with `+`; any other command keeps both."""
+    words = _own_words(code, pattern)
+    if words[:1] != ["set"]:
+        return errexit, pipefail
+    return _flags(words[1:], errexit, pipefail)
+
+
+def _own_words(code: str, pattern: bool) -> list[str]:
+    """The unquoted words of the last command in *code* when it runs in this shell,
+    else none: a subshell or a pipeline of more than one command runs apart."""
     stage, start = _last_pipeline(code, pattern)
     negated = NEGATED.match(code, stage)
-    words = [
+    # As in `(set -o pipefail)`, a subshell this text closes ends what ran in it, and
+    # so does a pipeline of more than one command, as in `: | set -e`.
+    if _closes(code, stage) or stage != start:
+        return []
+    return [
         WORD_QUOTING.sub(_unquote, word)
         for word in _words(
             code, _command_start(code, negated.end() if negated else stage, False)
         )
     ]
-    # A `set` in a subshell this text closes, as in `(set -o pipefail)`, ends with it,
-    # and so does one in a pipeline of more than one command, as in `: | set -e`.
-    if words[:1] != ["set"] or _closes(code, stage) or stage != start:
-        return errexit, pipefail
-    return _flags(words[1:], errexit, pipefail)
+
+
+def _call_name(code: str, pattern: bool) -> str:
+    """The name the last command in *code* calls in this shell, past the function heads
+    and `{` leading it, as `f` in `g() { f`; else ""."""
+    i = 0
+    while head := FUNCTION_HEAD.match(code, i) or OPENER.match(code, i):
+        i, pattern = head.end(), False
+    return (_own_words(code[i:], pattern) or [""])[0]
+
+
+def _redefined(heads: list[str]) -> frozenset[str]:
+    """The builtins with a known status that the function *heads* (marked `()`)
+    define, as `false() {` does."""
+    return frozenset(
+        m[1] or m[2] for head in heads if (m := REDEFINED.search(head[2:]))
+    )
 
 
 def _flags(words: list[str], errexit: bool, pipefail: bool) -> tuple[bool, bool]:
     """Whether `-e` and pipefail are on after the option *words*, read in order: `-e`
-    and `-o errexit` or `-o pipefail` turn one on, `+` off; long options are skipped."""
+    and `-o errexit` or `-o pipefail` turn one on, `+` off; others, and files, pass."""
     options = iter(words)
     for word in options:
         if word[:1] not in "-+" or len(word) < 2 or word == "--":
             break
         if word.startswith("--"):
+            next(options, "") if word in FILE_OPTIONS else None
             continue
-        named = next(options, "") if "o" in word[1:] else ""
-        if "e" in word[1:] or named == "errexit":
-            errexit = word[0] == "-"
-        if named == "pipefail":
-            pipefail = word[0] == "-"
+        # Each `o` or `O` in a bundle such as `-eo` takes the next word as its name.
+        for flag in word[1:]:
+            named = next(options, "") if flag in "oO" else ""
+            if flag == "e" or (flag == "o" and named == "errexit"):
+                errexit = word[0] == "-"
+            if flag == "o" and named == "pipefail":
+                pipefail = word[0] == "-"
     return errexit, pipefail
 
 
@@ -666,13 +698,18 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
     # A command ending inside a substitution cuts the enclosing one from `code`: its
     # text then, where in `code` it resumes, and the last substitution's status.
     head: tuple[str, int] | None = None
-    substituted = False
-    # A builtin the step defines as a function has no known status from there on.
+    substituted: bool | None = None
+    # A builtin the step defines as a function has no known status from there on, and
+    # one a function defines, from when it is called; the function being defined.
     known = KNOWN_STATUS
+    deferred: dict[str, frozenset[str]] = {}
+    defining: str | None = None
     # Whether the last command run in the current list is known to succeed.
     succeeded = False
-    # The options each open subshell started with, back in force when it closes.
+    # The options each open subshell started with, back in force when it closes, and
+    # those of the last one closed, restored once its last command's status is read.
     scopes: list[tuple[bool, bool]] = []
+    restore: tuple[bool, bool] | None = None
     # The line a `set -e` shell exits before, after a failed command.
     exited: int | None = None
 
@@ -700,9 +737,9 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
             # A compound the substitution's last command closes was opened in it.
             closer = _bodies(closed, _leading(inner, False), succeeded, False, failed)
             substituted = (
-                failed
+                (True if failed else False if succeeded else None)
                 if skipped
-                else _fails(inner, False, closer, False, known, pipefail)
+                else _outcome(inner, False, closer, None, known, pipefail)
             )
         if closed.split:
             head = (closed.outer + "x", len(code) + 1)
@@ -714,17 +751,21 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
         nonlocal head, substituted
         for opened in frames[1:]:
             opened.split = True
-        head, substituted = None, False
+        head, substituted = None, None
 
     def split(leads: bool, operator: str) -> None:
         """End the current command at *operator* (`;` is "", a newline "\\n"): keep it,
         then take its status, its `set -e` change and whether -e exits on it."""
-        nonlocal failed, succeeded, known, errexit, pipefail, exited
+        nonlocal failed, succeeded, known, errexit, pipefail, exited, restore, defining
         words = _leading(code, frames[0].start_pattern)
         nested = len(frames) > 1
-        kept, cleared, closer = _guard(
-            frames, code, failed, succeeded, nested or bool(head)
-        )
+        # A definition runs only outside a function body, and a head after the first
+        # is in its body, as in `f() { false() { :; }; }`.
+        outside = all(k != "()" for k, _ in frames[0].bodies)
+        # Until a command ends in its outermost `$(...)`, `code` starts with the outer
+        # command, as in `if x=$(a; b)`, whose leading words open its compounds.
+        outer = head is None and not (nested and frames[1].split)
+        kept, cleared, closer = _guard(frames, code, failed, succeeded, not outer)
         # A substitution's own compounds are tracked on its frame, from its own text.
         if nested and head is None:
             subwords = _leading(command_text(), False)
@@ -734,17 +775,28 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
             text = command_text()
             status = _outcome(text, leads, closer, substituted, known, pipefail)
             failed, succeeded = status is True, status is False
-            known -= {
-                m[1] or m[2]
-                for word in words
-                if word.startswith("()") and (m := REDEFINED.search(word[2:]))
-            }
+            heads = [word for word in words if word.startswith("()")]
+            if outside and heads:
+                known -= _redefined(heads[:1])
+                defining = heads[0][2:].split("(")[0].split()[-1]
+                deferred[defining] = frozenset()
+            # A call in a subshell, a pipeline or a substitution redefines nothing here.
+            name = "" if nested else _call_name(text, leads)
+            called = deferred.get(name, frozenset())
+            if outside and not heads:
+                known -= called
+            elif defining:
+                deferred[defining] |= _redefined(heads[outside:]) | called
+            errexit, pipefail = restore or (errexit, pipefail)
+            restore = None
             # A `set` in a function body runs only when it is called.
             if len(frames) == 1 and all(k != "()" for k, _ in frames[0].bodies):
                 errexit, pipefail = _set_options(text, leads, errexit, pipefail)
             if operator in ("", "\n") and errexit and failed and exited is None:
                 exited = len(lines) if _exits(frames, kept, text, leads) else None
         failed, succeeded = failed and not cleared, succeeded or cleared
+        errexit, pipefail = restore or (errexit, pipefail)
+        restore = None
         ended()
 
     while i < n:
@@ -860,7 +912,7 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
         elif ch == ")" and frame.parens:
             frame.parens -= 1
             if len(frames) == 1 and scopes:
-                errexit, pipefail = scopes.pop()
+                restore = scopes.pop()
         # Inside an open `case`, an unpaired `)` ends a pattern, not the substitution.
         elif ch == ")" and frame.closer == ")" and not frame.cases:
             glued = -1 if close().command else len(code) + 1
@@ -1141,9 +1193,7 @@ def _applies_listing(lines: list[str], roots: list[str]) -> bool:
                 continue
             done = DONE.match(later)
             if done is None:
-                root = VARIABLE_ROOT.search(later)
-                named = root and (root["braced"] or root["bare"])
-                applies |= bool(_line_applies(later) and named in names)
+                applies |= bool(_apply_root_names(later) & names)
             elif applies and done.group(1) == out:
                 return True
             else:
@@ -1156,11 +1206,25 @@ def _line_applies(line: str) -> bool:
     a skipped line (`|| ...`) runs none."""
     if line.lstrip().startswith("||"):
         return False
-    return any(_applies_at(line, start) for start, _ in _stages(line, 0))
+    return any(_apply_at(line, start) for start, _ in _stages(line, 0))
 
 
-def _applies_at(line: str, i: int) -> bool:
-    """Whether the command at *i* is an apply, past its leading keywords, case pattern
+def _apply_root_names(line: str) -> set[str]:
+    """The variables each apply on *line* takes as its root, read at that apply, as in
+    `terraform_apply_root.sh "$root"`, never from another command in its pipeline."""
+    if line.lstrip().startswith("||"):
+        return set()
+    applies = [_apply_at(line, start) for start, _ in _stages(line, 0)]
+    roots = [
+        VARIABLE_ROOT.match(line, apply.end() - len(APPLY_SCRIPT))
+        for apply in applies
+        if apply
+    ]
+    return {root["braced"] or root["bare"] for root in roots if root}
+
+
+def _apply_at(line: str, i: int) -> re.Match[str] | None:
+    """The apply command at *i*, past its leading keywords, case pattern
     and assignments, each assignment one shell word, as in `X=$(echo apply) true`."""
     while True:
         if lead := APPLY_LEAD.match(line, i):
@@ -1171,7 +1235,7 @@ def _applies_at(line: str, i: int) -> bool:
         ):
             i = end
         else:
-            return bool(APPLY.match(line, i))
+            return APPLY.match(line, i)
 
 
 def _shell_options(shell: str | None) -> tuple[bool, bool]:
