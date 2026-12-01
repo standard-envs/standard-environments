@@ -527,6 +527,21 @@ def run_family(name: str) -> sa.Subquery:
     ).subquery(name)
 
 
+async def family_versions(
+    session: AsyncSession, task_ids: Iterable[UUID]
+) -> dict[UUID, int]:
+    """Each task's version in its run family: a returned fork's is its parent's, as
+    `run_family` counts it."""
+    rows = await session.execute(
+        sa.select(
+            Task.task_id, sa.func.coalesce(TaskRunReturn.parent_version, Task.version)
+        )
+        .outerjoin(TaskRunReturn, TaskRunReturn.fork_task_id == Task.task_id)
+        .where(Task.task_id.in_(set(task_ids)))
+    )
+    return {task_id: version for task_id, version in rows}
+
+
 async def graded_counts(
     session: AsyncSession, principal: Principal | None, tasks: Iterable[Task]
 ) -> dict[tuple[str, str], tuple[int, int]]:

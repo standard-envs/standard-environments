@@ -2672,7 +2672,7 @@ runs once however many of its versions were asked for, then pages them per asked
 (`v3`) with no mark for the row's own version. Plain `GET /runs?task_id=` still reads one version.
 `GET /trials?task_id=&all_versions=true` (2026-11-30, STA-114) reads the trials of the same
 family through the same `family_task_ids` join, and `trial_visible_to` still filters each trial.
-Each `TrialRead` row names its `task_version` (a returned fork's is its parent's). The task
+Each `TrialRead` row names its `task_version` (`family_versions`, next to `run_family`: a returned fork's is its parent's). The task
 page's Runs section is the caller. Plain `GET /trials?task_id=` still reads one version.
 
 Two of these statements pin their plan with `plan_as` (`ge_api/db/plan_mode.py`,

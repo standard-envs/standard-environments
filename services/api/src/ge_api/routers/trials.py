@@ -37,8 +37,6 @@ from ge_api.db.session import get_sessionmaker
 from ge_api.db.tables import (
     ADDITIONAL_GRADING,
     JobSubmission,
-    Task,
-    TaskRunReturn,
     Trial,
     TrialAnalysis,
     TrialOutcome,
@@ -100,7 +98,7 @@ from ge_api.services.run_outputs import (
     LaneOutputUnavailable,
     LiveRelayStore,
 )
-from ge_api.services.run_visibility import family_task_ids
+from ge_api.services.run_visibility import family_task_ids, family_versions
 from ge_api.services.runs import trial_reward_summaries
 from ge_api.services.sandbox import version_admission
 from ge_api.services.task_qa_commands import command_listener_available
@@ -869,18 +867,9 @@ async def list_trials(
             )
         )
     }
-    # A returned fork reads at its parent's version, as `run_family` counts it.
-    versions: dict[UUID, int] = {
-        ran_id: version
-        for ran_id, version in await session.execute(
-            sa.select(
-                Task.task_id,
-                sa.func.coalesce(TaskRunReturn.parent_version, Task.version),
-            )
-            .outerjoin(TaskRunReturn, TaskRunReturn.fork_task_id == Task.task_id)
-            .where(Task.task_id.in_({row.task_id for row in rows if row.task_id}))
-        )
-    }
+    versions = await family_versions(
+        session, [row.task_id for row in rows if row.task_id]
+    )
     source_job_ids = {row.job_id for row in rows if row.job_id is not None}
     retained_job_ids = set(
         await session.scalars(

@@ -1724,6 +1724,7 @@ export async function fetchTaskRuns(
   const offset = page ? z.number().int().nonnegative().parse(page.offset) : 0;
   // The task page reads every version of the task; the paged sharing read stays on one.
   const family = page ? "" : "&all_versions=true";
+  // One page of 50, as this read always was: a family past 50 shows its newest 50 (STA-114 keeps the size).
   const wire = trialPageWireSchema.parse(
     await datasetJson(
       `/trials?task_id=${encodeURIComponent(taskId)}${family}&limit=50&offset=${offset}`,
@@ -1739,7 +1740,7 @@ export async function fetchTaskRuns(
   ) {
     throw new Error("Invalid task trial page");
   }
-  // A corpus run joins by the task ids and digests of the family rows this one read returned.
+  // A corpus run joins by the task ids and digests of the rows this read returned, so a version with none here has no corpus runs.
   const taskIds = new Set([taskId, ...wire.items.map((trial) => trial.task_id)]);
   const digests = new Set([taskDigest, ...wire.items.map((trial) => trial.task_digest)]);
   const versions = new Map(wire.items.map((trial) => [trial.task_id, trial.task_version]));
