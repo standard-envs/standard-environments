@@ -56486,6 +56486,52 @@
         ]
       }
     },
+    "/task-qa/sessions/{session_id}/open": {
+      "post": {
+        "description": "Queue a builder chat's runtime when its page opens, before a message.",
+        "operationId": "openConversation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Openconversation",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Open Conversation",
+        "tags": [
+          "task-qa"
+        ]
+      }
+    },
     "/task-qa/sessions/{session_id}/prompts": {
       "get": {
         "description": "List eligible prompt files for explicit selection by the user.",
