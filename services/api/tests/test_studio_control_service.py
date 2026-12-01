@@ -57,7 +57,7 @@ def test_a_loads_secrets_are_its_key_and_every_maskable_argument_token() -> None
             "9",
             "--lora-scaled",
             "/private/a.gguf",
-        ),
+        ).settings,
     )
     assert secrets[0] == "endpoint-key-123"
     # `--mlock`, `--port` and `9` are too short to replace safely; repeats count once.
@@ -71,11 +71,11 @@ def test_a_loads_secrets_are_its_key_and_every_maskable_argument_token() -> None
             "Tok3n-Value",
         ]
     )
-    assert _sent_secrets(None, _load_with()) == ()
+    assert _sent_secrets(None, _load_with().settings) == ()
 
     # No count of long paths pushes a shorter key out of the set.
     paths = [f"/models/private/adapter-{index:03d}.gguf" for index in range(40)]
-    many = _sent_secrets(None, _load_with(*paths, "--api-key=k3y-Sh0rter"))
+    many = _sent_secrets(None, _load_with(*paths, "--api-key=k3y-Sh0rter").settings)
     assert "k3y-Sh0rter" in many
     assert set(paths) <= set(many)
 

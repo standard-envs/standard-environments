@@ -100,9 +100,9 @@ async def test_a_saved_request_the_schema_now_refuses_keeps_studios_error(
     studio: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A saved request that no longer validates must not replace Studio's error with
-    a validation error; the key is still masked."""
+    a validation error, and its argument tokens are still masked with the key."""
     studio.requested_load_options = {**_SAVED, "retired_setting": "on"}
-    failure = StudioControlError(500, f"bad key {_KEY}")
+    failure = StudioControlError(500, f"bad key {_KEY} for --hf-token {_TOKEN}")
     monkeypatch.setattr(control, "fetch_status", AsyncMock(side_effect=failure))
 
     with pytest.raises(StudioControlError) as raised:
@@ -110,6 +110,7 @@ async def test_a_saved_request_the_schema_now_refuses_keeps_studios_error(
 
     assert raised.value.status_code == 500
     assert _KEY not in raised.value.message
+    assert _TOKEN not in raised.value.message
 
 
 async def test_settings_studio_did_not_apply_never_show_a_sent_argument(
