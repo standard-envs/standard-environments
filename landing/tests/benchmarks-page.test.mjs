@@ -61,7 +61,7 @@ function parsed(html) {
 /** A node as its tag, sorted attributes and children, so markup that differs only in attribute order compares equal. */
 function shape(node) {
   if (node.nodeType === 3) return node.textContent;
-  const attributes = [...node.attributes].map(attribute => `${attribute.name}=${attribute.value}`).sort().join(" ");
+  const attributes = [...node.attributes].map(/** Writes one attribute as name=value. */ attribute => `${attribute.name}=${attribute.value}`).sort().join(" ");
   return `<${node.localName} ${attributes}>${[...node.childNodes].map(shape).join("")}</${node.localName}>`;
 }
 
@@ -72,7 +72,7 @@ test("the catalog page holds one link per stored card, sorted by name, under the
   assert.equal(main.querySelector("h1").textContent, "Benchmarks");
   assert.match(main.textContent, /Some examples from the lab/);
   const links = [...list.querySelectorAll("a.benchmarkCard")];
-  assert.deepEqual(links.map(link => link.getAttribute("href")), [`/benchmarks/?listing=${ALPHA}`, `/benchmarks/?listing=${RANDOM}`]);
+  assert.deepEqual(links.map(/** Reads one card link's address. */ link => link.getAttribute("href")),[`/benchmarks/?listing=${ALPHA}`, `/benchmarks/?listing=${RANDOM}`]);
   assert.equal(links[1].querySelector(".cardName").textContent, "RandomBench");
   assert.equal(links[1].querySelector(".cardChip").textContent, "community");
   assert.equal(links[1].querySelector(".cardOwner").textContent, "by David Bednarczyk");
@@ -151,7 +151,7 @@ test("a missing KV binding serves the page as built", async () => {
 /** Checks the catalog is filled from KV alone, without a request to the app. */
 test("the catalog never calls the app", async () => {
   const realFetch = globalThis.fetch;
-  globalThis.fetch = () => { throw new Error("the catalog page must not call the app"); };
+  globalThis.fetch = /** Fails the test if the page asks the app for anything. */ () => { throw new Error("the catalog page must not call the app"); };
   try {
     const { env } = envWith();
     assert.match(await (await benchmarksPage(new Request(`${SITE}/benchmarks/`), env)).text(), /benchmarkCard/);
@@ -181,7 +181,7 @@ test("wrangler runs the Worker first for /benchmarks/, so the assets never bypas
 
 /** Checks the server-written heading, cards, name line and status line match what the live client draws. */
 test("the server-written cards are the markup the live client draws for the same rows", () => {
-  const rows = ROW.cards.map(card => ({ listingId: card.listing_id, part: "card", content: { name: card.name, owner: card.owner, task_count: card.task_count } }));
+  const rows = ROW.cards.map(/** Shapes one stored card as the row Zero delivers. */ card => ({ listingId: card.listing_id, part: "card", content: { name: card.name, owner: card.owner, task_count: card.task_count } }));
   const live = parsed(PAGE);
   mountCards(live.main).setCards(rows, true);
   const server = parsed(fillBenchmarks(PAGE, ROW.cards));
@@ -194,8 +194,8 @@ test("the server-written cards are the markup the live client draws for the same
 /** Checks a browser locale that sorts differently leaves the Worker's and the client's card order unchanged. */
 test("cards keep one order under any browser locale: the Worker and the live client both sort as English", () => {
   const ids = { "Ärlig": ALPHA, Bench: RANDOM, Zed: "99999999-2222-4333-8444-555555555555" };
-  const cards = Object.entries(ids).map(([name, listing_id]) => ({ listing_id, name, owner: null, task_count: 1 }));
-  const rows = cards.map(card => ({ listingId: card.listing_id, part: "card", content: { name: card.name, owner: null, task_count: 1 } }));
+  const cards = Object.entries(ids).map(/** Builds one stored card from a name and its listing id. */ ([name, listing_id]) => ({ listing_id, name, owner: null, task_count: 1 }));
+  const rows = cards.map(/** Shapes one stored card as the row Zero delivers. */ card => ({ listingId: card.listing_id, part: "card", content: { name: card.name, owner: null, task_count: 1 } }));
   const compare = String.prototype.localeCompare;
   // A Swedish browser: a call that names no locale answers as `sv`, which sorts "Ä" after "Z".
   // Review finding shown invalid: the body is synchronous, so nothing else runs while the patch
@@ -203,7 +203,7 @@ test("cards keep one order under any browser locale: the Worker and the live cli
   // LC_ALL change left it `en-US`), so the patch is how this test gives the sort a Swedish default.
   String.prototype.localeCompare = function (that, locales, options) { return compare.call(this, that, locales ?? "sv", options); };
   try {
-    const order = list => [...list.querySelectorAll(".benchmarkCard")].map(link => link.getAttribute("href").split("=")[1]);
+    const order = /** Reads the listing ids of the drawn cards, in order. */ list => [...list.querySelectorAll(".benchmarkCard")].map(/** Reads one card link's listing id. */ link => link.getAttribute("href").split("=")[1]);
     const live = parsed(PAGE);
     mountCards(live.main).setCards(rows, true);
     assert.deepEqual(order(parsed(fillBenchmarks(PAGE, cards)).list), [ALPHA, RANDOM, ids.Zed]);
@@ -222,7 +222,7 @@ test("the live client adopts the server-written page: one heading, the cards kep
   assert.equal(main.querySelectorAll(".benchmarkCard").length, 2);
   assert.equal(main.querySelector('[role="status"]').hidden, true);
   view.setCards([{ listingId: ALPHA, part: "card", content: { name: "Alpha", owner: null, task_count: 3 } }], true);
-  assert.deepEqual([...main.querySelectorAll(".cardCount")].map(count => count.textContent), ["3 tasks"]);
+  assert.deepEqual([...main.querySelectorAll(".cardCount")].map(/** Reads one card's task-count text. */ count => count.textContent), ["3 tasks"]);
 });
 
 /** Checks a partial first batch from Zero leaves the server cards in place until the complete batch replaces them. */
@@ -251,9 +251,9 @@ test("an empty partial batch keeps the server-written cards, and an empty comple
 /** Checks two cards with one name sort by listing id on the Worker and on the live client. */
 test("two cards with one name keep one order on the Worker and the live client: by listing id", () => {
   const later = "99999999-2222-4333-8444-555555555555";
-  const cards = [later, ALPHA].map(listing_id => ({ listing_id, name: "Same", owner: null, task_count: 1 }));
-  const rows = cards.map(card => ({ listingId: card.listing_id, part: "card", content: { name: card.name, owner: null, task_count: 1 } }));
-  const order = list => [...list.querySelectorAll(".benchmarkCard")].map(link => link.getAttribute("href").split("=")[1]);
+  const cards = [later, ALPHA].map(/** Builds one stored card from a listing id. */ listing_id => ({ listing_id, name: "Same", owner: null, task_count: 1 }));
+  const rows = cards.map(/** Shapes one stored card as the row Zero delivers. */ card => ({ listingId: card.listing_id, part: "card", content: { name: card.name, owner: null, task_count: 1 } }));
+  const order = /** Reads the listing ids of the drawn cards, in order. */ list => [...list.querySelectorAll(".benchmarkCard")].map(/** Reads one card link's listing id. */ link => link.getAttribute("href").split("=")[1]);
   const live = parsed(PAGE);
   mountCards(live.main).setCards(rows, true);
   assert.deepEqual(order(parsed(fillBenchmarks(PAGE, cards)).list), [ALPHA, later]);

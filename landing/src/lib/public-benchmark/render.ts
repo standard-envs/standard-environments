@@ -325,7 +325,7 @@ export function mountCards(root: HTMLElement) {
     const waiting = list.hasChildNodes() ? "" : CONNECTING;
     showStatus(status, connection === "unavailable" ? UNAVAILABLE : cards === null ? waiting : cards.length ? "" : "No benchmark is listed right now.");
     if (cards === null) return;
-    const shown = [...cards].sort((a, b) => (a.content as PublicCard).name.localeCompare((b.content as PublicCard).name, "en")
+    const shown = [...cards].sort(/** Orders cards by name in English, then listing id, as the Worker does. */ (a, b) => (a.content as PublicCard).name.localeCompare((b.content as PublicCard).name, "en")
       || a.listingId.localeCompare(b.listingId, "en"));
     redraw(list, ...shown.map(row => benchmarkCard(doc, row)));
   }
