@@ -1273,12 +1273,19 @@ def test_zero_added_or_renamed_src_file_names_a_new_image(
         (lambda d: d["devDependencies"].__setitem__("typescript", "9.9.9"), False),
         (lambda d: d.__setitem__("version", "9.9.9"), False),
         (lambda d: d["dependencies"].__setitem__("zod", "9.9.9"), True),
+        (lambda d: d.__setitem__("optionalDependencies", {"fsevents": "2.3.3"}), True),
+        (lambda d: d.__setitem__("peerDependencies", {"pg": "^8.0.0"}), True),
         (lambda d: d["overrides"].__setitem__("undici@^7", "7.30.2"), True),
         (
             lambda d: d.__setitem__("peerDependenciesMeta", {"x": {"optional": True}}),
             True,
         ),
+        (lambda d: d.__setitem__("bundleDependencies", ["zod"]), True),
         (lambda d: d.__setitem__("bundledDependencies", ["zod"]), True),
+        (lambda d: d.__setitem__("workspaces", ["packages/*"]), True),
+        (lambda d: d.__setitem__("cpu", ["x64"]), True),
+        (lambda d: d.__setitem__("os", ["linux"]), True),
+        (lambda d: d.__setitem__("libc", ["musl"]), True),
         (lambda d: d.__setitem__("type", "commonjs"), True),
         (lambda d: d.__setitem__("imports", {"#x": "./src/config.ts"}), True),
         (lambda d: d["scripts"].__setitem__("preinstall", "echo hi"), True),
@@ -1307,7 +1314,9 @@ def test_zero_package_json_hashes_only_runtime_and_lifecycle_fields(
 
 def test_zero_package_json_preserves_conditional_imports_order() -> None:
     """Reordering conditional targets inside `imports` changes the manifest hash."""
-    from ge_core.zero_runtime_inputs import zero_package_runtime_manifest
+    zero_package_runtime_manifest = _load(
+        "zero_runtime_inputs"
+    ).zero_package_runtime_manifest
 
     first = zero_package_runtime_manifest(
         json.dumps(
@@ -1324,7 +1333,9 @@ def test_zero_package_json_preserves_conditional_imports_order() -> None:
 
 def test_zero_package_json_with_lifecycle_script_hashes_version_changes() -> None:
     """When an install lifecycle script exists, changing `version` moves the hash."""
-    from ge_core.zero_runtime_inputs import zero_package_runtime_manifest
+    zero_package_runtime_manifest = _load(
+        "zero_runtime_inputs"
+    ).zero_package_runtime_manifest
 
     v1 = zero_package_runtime_manifest(
         json.dumps({"version": "1.0.0", "scripts": {"postinstall": "echo x"}}).encode()
@@ -1390,6 +1401,18 @@ def test_zero_package_json_with_lifecycle_script_hashes_version_changes() -> Non
             True,
         ),
         (
+            "const \\u{61}return = 4; "
+            "console.log(\\u{61}return / 2 / /[//]a/.source.length);",
+            "const \\u{61}return = 4; "
+            "console.log(\\u{61}return / 2 / /[//]a/.source.length);",
+            True,
+        ),
+        (
+            "class X extends /[//]/.constructor { value() { return 1; } } // c",
+            "class X extends /[//]/.constructor { value() { return 1; } }",
+            False,
+        ),
+        (
             "const x = (a + b) / c; // ambiguous",
             "const x = (a + b) / c; // ambiguous",
             True,
@@ -1404,7 +1427,7 @@ def test_strip_js_comments_traps_and_safe_fallbacks(
     source: str, expected: str, fallback: bool
 ) -> None:
     """Strings, regexes, template ${...}, division, ASI newlines behave safely."""
-    from ge_core.zero_runtime_inputs import strip_js_comments
+    strip_js_comments = _load("zero_runtime_inputs").strip_js_comments
 
     out, fell_back = strip_js_comments(source.encode())
     assert fell_back is fallback
@@ -1413,7 +1436,7 @@ def test_strip_js_comments_traps_and_safe_fallbacks(
 
 def test_strip_js_comments_on_all_real_zero_sources() -> None:
     """All real zero/src files strip without fallback, idempotently, keeping strings."""
-    from ge_core.zero_runtime_inputs import strip_js_comments
+    strip_js_comments = _load("zero_runtime_inputs").strip_js_comments
 
     src_dir = SCRIPTS.parent / "services" / "zero" / "src"
     files = sorted(src_dir.glob("*.ts"))
@@ -1434,6 +1457,85 @@ def test_strip_js_comments_on_all_real_zero_sources() -> None:
                 r"'[^'\\]*(?:\\.[^'\\]*)*'|\"[^\"\\]*(?:\\.[^\"\\]*)*\"", line
             ):
                 assert lit in decoded, f"{path.name} lost string literal {lit}"
+
+
+def test_zero_symlink_blob_is_hashed_raw_and_distinguishes_targets(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Symlink blobs (`120000`) hold link targets, not JS, so `//` is not stripped."""
+    mod = _load()
+    repo = _zero_repo(tmp_path, monkeypatch, mod, ["20261020-r0"])
+    link = repo / "services/zero/src/current.ts"
+    os.symlink("impl//a.ts", link)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "symlink a")
+    first = _printed_tag(mod, capsys)
+
+    link.unlink()
+    os.symlink("impl//b.ts", link)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "symlink b")
+
+    assert _printed_tag(mod, capsys) != first
+
+
+def test_listed_inputs_preserves_raw_path_framing_for_newlines_and_non_utf8(
+    monkeypatch,
+) -> None:
+    """Newline and non-UTF-8 paths in `ls-tree -z` do not collide or raise."""
+    mod = _load()
+    image = replace(mod.IMAGES["zero"], normalize_input=lambda _p, raw: raw)
+    sha_a = b"a" * 40
+    sha_b = b"b" * 40
+    split_records = (
+        b"100644 blob "
+        + sha_a
+        + b"\tservices/zero/a.txt\0"
+        + b"100644 blob "
+        + sha_b
+        + b"\tservices/zero/b.txt\0"
+    )
+    smuggled_newline = (
+        b"100644 blob "
+        + sha_a
+        + b"\tservices/zero/a.txt\n100644 blob "
+        + sha_b
+        + b"\tservices/zero/b.txt\0"
+    )
+    non_utf8 = b"100644 blob " + sha_a + b"\tservices/zero/src/bad\xff.ts\0"
+
+    monkeypatch.setattr(mod, "_git_blobs", lambda blobs: {b: b"code" for b in blobs})
+
+    def run_for(stdout: bytes) -> bytes:
+        """Run `_listed_inputs` with `git ls-tree -z` returning *stdout*."""
+
+        def fake_run(*_a, **_k):
+            """Return stubbed `ls-tree -z` stdout."""
+            return subprocess.CompletedProcess(["git"], 0, stdout=stdout, stderr=b"")
+
+        monkeypatch.setattr(mod.subprocess, "run", fake_run)
+        return mod._listed_inputs(image)
+
+    assert run_for(split_records) != run_for(smuggled_newline)
+    listed = run_for(non_utf8)
+    assert b"services/zero/src/bad\xff.ts\0" in listed
+
+
+def test_zero_runtime_inputs_lives_in_scripts_and_is_deployable() -> None:
+    """Zero normalization sits beside build_hosted_image.py and triggers deploys."""
+    assert (SCRIPTS / "zero_runtime_inputs.py").is_file()
+    assert not (
+        SCRIPTS.parent / "packages/ge-core/src/ge_core/zero_runtime_inputs.py"
+    ).exists()
+    spec = importlib.util.spec_from_file_location(
+        "deploy_decide", SCRIPTS / "deploy_decide.py"
+    )
+    assert spec and spec.loader
+    deploy_decide = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(deploy_decide)
+    assert deploy_decide.deployable(["scripts/zero_runtime_inputs.py"]) == [
+        "scripts/zero_runtime_inputs.py"
+    ]
 
 
 @pytest.mark.parametrize("stage", [0, 1])
@@ -1495,8 +1597,9 @@ def test_the_staged_zero_files_are_the_files_its_tag_hashes(
         repo, "ls-tree", "-r", "--name-only", "HEAD", "--", *mod.IMAGES["zero"].inputs
     )
     listed = {
-        line.split("\t", 1)[1]
-        for line in mod._listed_inputs(mod.IMAGES["zero"]).decode().splitlines()
+        record.split(b"\t", 1)[1].decode()
+        for record in mod._listed_inputs(mod.IMAGES["zero"]).split(b"\0")
+        if record
     }
     assert staged == set(hashed.split()) == listed
 
