@@ -1,0 +1,35 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-152"
+  at: "2026-12-01T14:51:03.065782Z"
+  kind: reread
+  status: pass
+  method: "Read landing deployment and seeded-guide sections against the changed fixture and custom benchmarks guide; searched the notes for fixture, landing and guide references."
+  details: "The fixture drops retired public measures and the guide matches the existing landing controls; deployment and guide-authoring procedures are unchanged."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-152"
+  at: "2026-12-01T14:51:03.065782Z"
+  kind: reread
+  status: pass
+  method: "Read landing deployment and seeded-guide sections against the changed fixture and custom benchmarks guide; searched the notes for fixture, landing and guide references."
+  details: "The fixture drops retired public measures and the guide matches the existing landing controls; deployment and guide-authoring procedures are unchanged."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-152"
+  at: "2026-12-01T14:51:09.452144Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact names these through custom-benchmarks.md; searched for public measures and rebuild references, but did not reread the notes in full."
+  details: "The changed dataset note names the existing startup shape rebuild and remaining public measures."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-152"
+  at: "2026-12-01T14:51:09.452144Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact names these through custom-benchmarks.md; searched for public measures and rebuild references, but did not reread the notes in full."
+  details: "The changed dataset note names the existing startup shape rebuild and remaining public measures."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-152"
+  at: "2026-12-01T14:51:09.452144Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact names these through custom-benchmarks.md; searched for public measures and rebuild references, but did not reread the notes in full."
+  details: "The changed dataset note names the existing startup shape rebuild and remaining public measures."

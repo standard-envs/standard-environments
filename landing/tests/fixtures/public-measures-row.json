@@ -47,30 +47,6 @@
       "value": 690.0,
       "tasks": 326,
       "median": 690.0
-    },
-    {
-      "key": "cache_write_tokens",
-      "value": 12881.5,
-      "tasks": 326,
-      "median": 12881.5
-    },
-    {
-      "key": "uncached_input_tokens",
-      "value": 12941.0,
-      "tasks": 327,
-      "median": 12941.0
-    },
-    {
-      "key": "thinking_share",
-      "value": 0.2542,
-      "tasks": 326,
-      "median": 0.2273
-    },
-    {
-      "key": "cache_hit_rate",
-      "value": 0.8811,
-      "tasks": 327,
-      "median": 0.8999
     }
   ],
   "rounds": [
