@@ -1,0 +1,7 @@
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-68-benchmark-search"
+  at: "2026-12-01T11:26:54.087513Z"
+  kind: reread
+  status: pass
+  method: "Read Catalog query work and checked it against list_publications and its run-count statements in dataset_reads.py."
+  details: "Documented that keyword searches scope scored-run eligibility to the tasks of matching publications, with one contribution per distinct matching pinned member."

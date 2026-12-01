@@ -121,7 +121,23 @@ async def list_publications(
 ) -> PublicationListing:
     """Current named publications ordered by scored runs, upstream date, and name."""
     filters = await with_text_counts(filters or PublicationFilters())
-    run_counts = _publication_run_counts(principal)
+    conditions = publication_conditions(principal, filters)
+    if filters.q:
+        publications = (
+            sa.select(CanonicalDatasetPublication.dataset_id)
+            .join(Dataset, Dataset.dataset_id == CanonicalDatasetPublication.dataset_id)
+            .where(*conditions)
+            .cte("catalog_matched_publications")
+            .prefix_with("MATERIALIZED")
+        )
+        run_counts = _matched_publication_run_counts(principal, publications)
+        conditions = [
+            CanonicalDatasetPublication.dataset_id.in_(
+                sa.select(publications.c.dataset_id)
+            )
+        ]
+    else:
+        run_counts = _publication_run_counts(principal)
     scored_run_count = sa.func.coalesce(run_counts.c.run_count, 0).label(
         "scored_run_count"
     )
@@ -136,7 +152,7 @@ async def list_publications(
                 run_counts,
                 run_counts.c.dataset_id == CanonicalDatasetPublication.dataset_id,
             )
-            .where(*publication_conditions(principal, filters))
+            .where(*conditions)
             .order_by(
                 sa.desc("scored_run_count"),
                 CanonicalDatasetPublication.source_published_at.desc().nulls_last(),
@@ -262,6 +278,50 @@ def _publication_run_counts(principal: Principal | None) -> sa.CTE:
         .join(pinned, pinned_version_of(ran.c, pinned))
         .join(members, members.c.task_id == pinned.task_id)
         .group_by(members.c.dataset_id)
+        .cte("catalog_run_counts")
+    )
+
+
+def _matched_publication_run_counts(
+    principal: Principal | None, publications: sa.CTE
+) -> sa.CTE:
+    """Count eligible runs only for the publications matched by a keyword search."""
+    # Materializing task families for all current publications slowed the unfiltered
+    # list in paired Cloud SQL runs (STA-68), so that path uses the global join.
+    members = (
+        sa.select(CanonicalDatasetTask.dataset_id, CanonicalDatasetTask.task_id)
+        .join(
+            publications,
+            publications.c.dataset_id == CanonicalDatasetTask.dataset_id,
+        )
+        .distinct()
+        .subquery()
+    )
+    ran = run_family("ran")
+    pinned = sa.orm.aliased(Task)
+    matched_members = (
+        sa.select(members.c.dataset_id, ran.c.task_id)
+        .select_from(members)
+        .join(pinned, pinned.task_id == members.c.task_id)
+        .join(ran, pinned_version_of(ran.c, pinned))
+        .cte("catalog_matched_members")
+        .prefix_with("MATERIALIZED")
+    )
+    jobs = (
+        sa.select(JobSubmission.job_id, JobSubmission.task_id)
+        .where(
+            JobSubmission.task_id.in_(sa.select(matched_members.c.task_id)),
+            *_scored_run_conditions(principal),
+        )
+        .cte("catalog_graded_jobs")
+        .prefix_with("MATERIALIZED")
+    )
+    # Distinct pinned members can map to the same ran task; each contributes a count.
+    return (
+        sa.select(matched_members.c.dataset_id, sa.func.count().label("run_count"))
+        .select_from(jobs)
+        .join(matched_members, matched_members.c.task_id == jobs.c.task_id)
+        .group_by(matched_members.c.dataset_id)
         .cte("catalog_run_counts")
     )
 
