@@ -1581,6 +1581,8 @@ async def test_agent_retry_readmits_the_frozen_self_hosted_alias(
 async def test_retries_refuse_a_judge_alias_that_lost_its_certification(
     client: httpx.AsyncClient, session, task, api_app
 ) -> None:
+    """Retry admission re-checks the judge's current certificate, so one withdrawn after
+    the first launch refuses the retry."""
     from ge_api.db.tables import EndpointModel
 
     endpoint = await _connected_endpoint(client, api_app)

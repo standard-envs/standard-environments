@@ -145,7 +145,7 @@ async def _slots_graded_on_newer_versions(
 @pytest.mark.parametrize("size", [1, 3])
 @pytest.mark.parametrize(
     "source, stored, read",
-    [("dataset", 11, 15), ("custom", 12, 16), ("custom, moved", 13, 17)],
+    [("dataset", 11, 9), ("custom", 12, 10), ("custom, moved", 13, 11)],
 )
 async def test_a_group_read_checks_a_moved_slots_version_in_one_more_statement(
     client, session, users, source: str, stored: int, read: int, size: int
@@ -333,7 +333,7 @@ async def test_a_grantee_gets_nothing_of_a_regrade_on_an_unapproved_version(
             child.outcomes,
             read.harbor_aggregates,
         ) == (False, None, None, [])
-    assert history == ((), None, None)
+    assert history == ((), 0, None)
     assert str(newer.task_id) not in json.dumps([row.summary, row.detail])
 
 
@@ -363,5 +363,5 @@ async def test_a_grantee_gets_nothing_once_a_regrades_version_leaves_the_benchma
         False,
         None,
         None,
-        ((), None, None),
+        ((), 0, None),
     )

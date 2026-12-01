@@ -35,7 +35,6 @@ from ge_api.services.endpoints import (
     detach_stale_deployments,
     edit_still_current,
     effective_status,
-    gguf_format,
     list_endpoints,
     read_endpoint,
     refresh_endpoint,
@@ -74,6 +73,7 @@ def _sampling_fields(model: EndpointModel) -> list[SamplingFieldRead]:
 
 
 def _model_read(model: EndpointModel, endpoint: ModelEndpoint) -> EndpointModelRead:
+    """One model as the endpoint read shows it."""
     options = load_options_for(endpoint, model)
     return EndpointModelRead(
         model_id=model.model_id,
@@ -97,9 +97,7 @@ def _model_read(model: EndpointModel, endpoint: ModelEndpoint) -> EndpointModelR
             if model.declared_quantization and not model.quantization_unrecognized
             else None
         ),
-        quantization_unrecognized=(
-            model.quantization_unrecognized and gguf_format(model) is not False
-        ),
+        quantization_unrecognized=model.build_refused,
         training_context_length=model.training_context_length,
         parameter_count=model.parameter_count,
         size_bytes=model.size_bytes,
@@ -402,7 +400,7 @@ async def refresh_user_endpoint(
 @router.patch(
     "/{endpoint_id}/models/{gateway_alias}",
     response_model=EndpointModelRead,
-    summary="Declare a model's quantization when the server advertises none",
+    summary="Declare a model's quantization: the override after a rejected report",
 )
 async def declare_user_endpoint_model(
     endpoint_id: UUID,

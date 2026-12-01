@@ -103,11 +103,10 @@ datasets = {
 }
 ```
 
-Initialize once with `terraform init -backend-config=bucket=<project>-tfstate` in `infra/gcpbatch`, then plan and apply with the Makefile targets. The principal reviews the plan and runs the apply:
+Initialize once with `terraform init -backend-config=bucket=<project>-tfstate` in `infra/gcpbatch` and read the plan with `make tf-plan`. Merging the tfvars change applies it: Deploy's `terraform` job plans and applies `infra/gcpbatch` on every merge and turns red if a fresh plan still shows changes ([main VM runbook](main-vm.md), "After a merge that changes the VM's config"). After a rebake with no merge, `gh workflow run migrate-database.yml` starts a Deploy that applies it. Never `make tf-apply` a root Deploy applies.
 
 ```bash
 make tf-plan
-make tf-apply
 ```
 
 `terraform output -json dataset_boot_images` feeds `GE_GCPBATCH__DATASET_BOOT_IMAGES` on the worker.

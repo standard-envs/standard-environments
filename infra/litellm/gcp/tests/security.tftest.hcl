@@ -232,10 +232,10 @@ run "database_transport_and_deletion_protection" {
 
   assert {
     condition = (
-      [for volume in google_cloud_run_v2_service.gateway.template[0].volumes : volume.name] == ["config", "cloudsql", "callbacks"] &&
-      [for mount in google_cloud_run_v2_service.gateway.template[0].containers[0].volume_mounts : mount.name] == ["config", "cloudsql", "callbacks"]
+      [for volume in google_cloud_run_v2_service.gateway.template[0].volumes : volume.name] == ["config", "callbacks", "cloudsql"] &&
+      [for mount in google_cloud_run_v2_service.gateway.template[0].containers[0].volume_mounts : mount.name] == ["config", "callbacks", "cloudsql"]
     )
-    error_message = "Gateway volumes and mounts must stay in Cloud Run's returned order (config, cloudsql, callbacks), or every plan shows them swapping."
+    error_message = "Gateway volumes and mounts must stay in Cloud Run's returned order (config, callbacks, cloudsql), or every plan shows them swapping."
   }
 }
 

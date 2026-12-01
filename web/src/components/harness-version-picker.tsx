@@ -4,7 +4,6 @@ import type { HarnessVersions } from "@/contracts";
 
 // Review #2845: Code rule 2 requires docstrings on functions, methods and classes.
 const requiredVersionHint = {
-  campaign: "Enter a cataloged release to start the campaign.",
   comparison: "Enter a cataloged release for this comparison card.",
 };
 

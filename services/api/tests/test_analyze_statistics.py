@@ -5,7 +5,6 @@ import math
 import statistics
 import warnings
 
-import numpy as np
 import pytest
 from scipy import stats as scipy_stats
 
@@ -16,7 +15,6 @@ from ge_api.services.analyze_statistics import (
     group_statistics,
     holm,
     judge_agreement,
-    length_bias,
     rasch,
 )
 from ge_api.services.analyze_stats import _judge_values
@@ -84,26 +82,47 @@ def test_rasch_standard_errors_count_the_coupling_between_ability_and_difficulty
     assert difficulty["t0"]["se"] == pytest.approx(expected, rel=1e-6)
 
 
-def test_repeated_attempts_add_pass_at_k_and_reliability():
-    """K >= 2 attempts per task switch on pass@k, pass^k, ICC and the bootstrap."""
+def test_repeated_attempts_add_pass_at_k_and_the_bootstrap():
+    """K >= 2 attempts per task switch on pass@k, pass^k and the bootstrap."""
     stats = group_statistics(_values(attempts=3), list(REWARDS), list(REWARDS))
     entry = stats["config"]["c1"]["pass"]["0.5"]
     assert entry["ci_method"] == "bootstrap over tasks"
     assert entry["k"] == 3 and set(entry["pass_at_k"]) == {"1", "2", "3"}
-    assert stats["config"]["c1"]["run_sd"] == pytest.approx(0.0, abs=1e-12)
-    assert entry["consistency"] == 1.0
-    assert stats["config"]["c1"]["stable_share"] == pytest.approx(0.2)
 
 
-def test_uneven_repeats_with_a_negative_icc_keep_every_attempt_effective():
-    """Ten split attempts on one task and one on another give an ICC below zero, which
-    adds no clustering penalty, so each task counts its attempts in full."""
-    values = [
-        TrialValue("c0", "t0", "reward", float(n % 2), f"c0-t0-{n}") for n in range(10)
-    ] + [TrialValue("c0", "t1", "reward", 0.5, "c0-t1-0")]
-    record = group_statistics(values, ["c0"], ["c0"])["config"]["c0"]
-    assert record["icc"] < 0
-    assert record["effective_attempts"] == pytest.approx(5.5)
+def test_the_statistics_hold_nothing_only_a_removed_card_read():
+    """STA-110 removed the reliability, paired-test, length-bias and task-correlation
+    cards, so no figure only they drew is computed; pass@k's and the Gap card's stay."""
+    stats = group_statistics(_values(attempts=3), list(REWARDS), list(REWARDS))
+    assert not {"task_corr", "task_corr_marks", "length_bias", "stable_solve"} & set(
+        stats
+    )
+    record = stats["config"]["c1"]
+    assert not {
+        "stable_share",
+        "cvar20",
+        "cvar20_flat",
+        "run_sd",
+        "best_minus_mean",
+        "resource_consistency",
+        "action_consistency",
+        "icc",
+        "effective_attempts",
+    } & set(record)
+    entry = record["pass"]["0.5"]
+    assert not {"consistency", "mixed_share", "retry_gain", "luck"} & set(entry)
+    assert {"pass_at_k", "pass_hat_k", "k"} <= set(entry)
+    row = stats["pairs"][0]
+    assert not {
+        "p_wilcoxon",
+        "mcnemar_a_only",
+        "mcnemar_b_only",
+        "p_mcnemar",
+        "normalized_gain",
+    } & set(row)
+    assert {"p_sign", "wins", "losses", "mde", "ci_low", "ci_high", "p_holm"} <= set(
+        row
+    )
 
 
 def test_incomplete_configuration_is_described_but_not_ranked():
@@ -159,24 +178,6 @@ def test_a_tie_keeps_fewer_run_groups_on_more_shared_tasks():
     """Three on four tasks and four on three both score twelve; more tasks win."""
     cover = {k: _covering(0, 3) for k in ("a", "b", "c")} | {"d": _covering(0, 2)}
     assert compared_set(cover, []) == (["a", "b", "c"], sorted(_covering(0, 3)))
-
-
-def test_length_bias_is_reward_against_output_tokens_on_five_trials():
-    """Within each task, reward's correlation with the trial's output tokens, which
-    every run records; a grader's findings dimension is not taken for a length."""
-    rows = []
-    for i in range(6):
-        rows.append(TrialValue("c0", f"t{i // 2}", "reward", i / 10, f"r{i}"))
-        rows.append(TrialValue("c0", f"t{i // 2}", "output_tokens", 1000 * i, f"r{i}"))
-    bias = length_bias(rows)
-    assert bias["n"] == 6 and bias["tasks"] == 3 and bias["rho"] == pytest.approx(1.0)
-    assert length_bias(rows[:8]) is None
-    findings = [
-        TrialValue("c0", f"t{i}", key, value, f"r{i}")
-        for i in range(6)
-        for key, value in (("reward", i / 10), ("reward:findings", i))
-    ]
-    assert length_bias(findings) is None
 
 
 def _document(configs, cells, cases, identity=None):
@@ -358,13 +359,6 @@ def test_only_paired_values_reach_the_judge_statistics():
     assert {v.config for v in values} == {"m-a|codex|high"}
 
 
-def test_one_attempt_per_task_carries_no_stability_values():
-    """A single attempt per task says nothing about consistency or stable solves."""
-    best = group_statistics(_values(), list(REWARDS), list(REWARDS))["config"]["c0"]
-    assert best["pass"]["0.5"]["consistency"] is None
-    assert best["stable_share"] is None
-
-
 def test_paired_gap_uses_student_t_for_its_interval_and_detectable_gap():
     """The gap's interval and smallest detectable gap use t at n - 1 degrees of
     freedom; no detectable yes/no or percentile bootstrap interval is stored."""
@@ -380,27 +374,24 @@ def test_paired_gap_uses_student_t_for_its_interval_and_detectable_gap():
     assert not {"detectable", "boot_low", "boot_high"} & set(pair)
 
 
-def test_a_task_every_configuration_scored_alike_stores_no_correlation_quietly():
-    """A constant task row has no correlation: stored as None, with no numpy warning."""
+def test_a_task_every_configuration_scored_alike_stores_no_discrimination_quietly():
+    """A constant task row stores no discrimination and raises no numpy warning."""
     rewards = {c: [v[0], v[1], 0.5, v[3], v[4]] for c, v in REWARDS.items()}
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         out = group_statistics(_values(rewards), list(rewards), list(rewards))
-    assert {
-        p["r"]
-        for p in out["task_corr"]
-        if "t2" in (p["a"], p["b"]) and p["a"] != p["b"]
-    } == {None}
+    flat = next(t for t in out["tasks"] if t["task"] == "t2")
+    assert flat["discrimination"] is None and flat["spread"] == 0
 
 
 def test_one_shared_task_stores_no_task_quality_instead_of_failing():
-    """Three complete configurations on one task leave no task correlation to store."""
+    """Three complete configurations on one task leave no task quality to store."""
     rewards = {c: [v[0]] for c, v in REWARDS.items()}
     values = [
         TrialValue(c, "t0", "reward", v[0], f"{c}-t0") for c, v in rewards.items()
     ]
     out = group_statistics(values, list(rewards), list(rewards))
-    assert out["tasks"] == [] and out["task_corr"] == []
+    assert out["tasks"] == []
 
 
 def test_a_compared_pair_is_tested_on_the_tasks_the_whole_compared_set_shares():
@@ -451,82 +442,6 @@ def test_benjamini_hochberg_adjusts_in_input_order():
     assert benjamini_hochberg([0.01, 0.04, 0.03]) == pytest.approx([0.03, 0.04, 0.04])
 
 
-def test_task_pairs_are_marked_duplicates_only_when_significant_for_the_group_count():
-    """Three run groups reach r >= 0.9 by chance and are not marked; the board states
-    how many such pairs chance gives. Eight run groups in step are marked."""
-    few = ["cd534c241", "c3f461fdc", "c6cec51f5"]
-    rows = {
-        "a": [0.9, 0.5, 0.1],
-        "b": [0.8, 0.55, 0.2],
-        "c": [0.2, 0.9, 0.3],
-    }
-    by_group = {g: {t: v[i] for t, v in rows.items()} for i, g in enumerate(few)}
-    marks = group_statistics(_scored(by_group, few), few, few)["task_corr_marks"]
-    assert marks["marks"] == [] and marks["groups"] == 3
-    assert marks["chance"] > 0
-    many = [f"c{i:08x}" for i in range(8)]
-    wide = {
-        f"t{k}": [0.1 * i + 0.002 * ((i * (k + 3)) % 5) for i in range(8)]
-        for k in range(4)
-    }
-    by_many = {g: {t: v[i] for t, v in wide.items()} for i, g in enumerate(many)}
-    marked = group_statistics(_scored(by_many, many), many, many)["task_corr_marks"]
-    assert len(marked["marks"]) == 6 and marked["groups"] == 8
-
-
-def test_two_tasks_five_groups_scored_alike_are_not_marked_duplicates():
-    """Five groups score two tasks 1, 1, 0, 0, 0: a t test reads r = 1 as p = 0, but 12
-    of the 120 orderings of the groups give that pattern too, so it is not marked."""
-    rows = {"a": [1.0, 1.0, 0.0, 0.0, 0.0], "b": [1.0, 1.0, 0.0, 0.0, 0.0]}
-    by_group = {g: {t: v[i] for t, v in rows.items()} for i, g in enumerate(GROUPS)}
-    marks = group_statistics(_scored(by_group), GROUPS, GROUPS)["task_corr_marks"]
-    assert marks["pairs"] == 1 and marks["marks"] == []
-    assert marks["chance"] == pytest.approx(0.1)
-
-
-def test_eight_groups_do_not_call_two_tasks_one_group_alone_solved_duplicates():
-    """Two tasks only c0 of eight solved read r = 1 and p = 0 to a t test; only 1 in 8
-    orderings of the groups puts the solve on the same group, so they are not marked."""
-    many = [f"c{i:08x}" for i in range(8)]
-    rows = {
-        "a": [1.0] + [0.0] * 7,
-        "b": [1.0] + [0.0] * 7,
-        "c": [0.1 * i for i in range(8)],
-    }
-    by_group = {g: {t: v[i] for t, v in rows.items()} for i, g in enumerate(many)}
-    marks = group_statistics(_scored(by_group, many), many, many)["task_corr_marks"]
-    assert marks["marks"] == []
-    # Chance gives that pair r = 1 one time in eight; a smooth t tail put it at 0.001.
-    assert marks["chance"] == pytest.approx(1 / 8, abs=0.03)
-
-
-def test_eight_groups_hold_two_balanced_rows_to_a_two_sided_floor():
-    """Two tasks eight groups score 1, 1, 1, 1, 0, 0, 0, 0 alike: 1 in 70 orderings
-    match them and 1 in 70 mirror them (r = -1), so p is 2/70 and survives no BH."""
-    many = [f"c{i:08x}" for i in range(8)]
-    rows = {
-        "a": [1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0],
-        "b": [1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0],
-        "c": [0.1, 0.9, 0.2, 0.8, 0.3, 0.7, 0.4, 0.6],
-    }
-    by_group = {g: {t: v[i] for t, v in rows.items()} for i, g in enumerate(many)}
-    marks = group_statistics(_scored(by_group, many), many, many)["task_corr_marks"]
-    assert marks["pairs"] == 3 and marks["marks"] == []
-
-
-def test_eight_groups_mark_a_real_duplicate_among_forty_tasks():
-    """Two tasks eight groups score in step, among 38 random ones: the pair holds after
-    correcting across 780 pairs, which needs a p under 0.05 / 780."""
-    many = [f"c{i:08x}" for i in range(8)]
-    rng = np.random.default_rng(7)
-    rows = {f"n{t}": rng.random(8).round(3).tolist() for t in range(38)}
-    rows["dup1"] = [0.05 + 0.11 * i for i in range(8)]
-    rows["dup2"] = [0.06 + 0.11 * i + 0.003 * (i % 2) for i in range(8)]
-    by_group = {g: {t: v[i] for t, v in rows.items()} for i, g in enumerate(many)}
-    marks = group_statistics(_scored(by_group, many), many, many)["task_corr_marks"]
-    assert ["dev-admin/dup1", "dev-admin/dup2"] in marks["marks"]
-
-
 def test_a_pair_of_equal_differences_stores_no_t_p_and_joins_holm_by_its_sign_test():
     """c0 beats c1 by exactly 0.5 on six tasks: no t p, and the pair joins the Holm
     family with its sign test p, 2 / 2**6."""
@@ -566,118 +481,6 @@ def test_a_group_behind_the_leader_by_a_constant_gap_is_its_own_tier():
     ]
     tiers = group_statistics(values, GROUPS[:3], GROUPS[:3])["tiers"]
     assert tiers[GROUPS[1]] != tiers[GROUPS[0]]
-
-
-def test_a_tail_of_one_value_is_flagged_flat():
-    """Half the attempts at 0 make the worst 20% all zeros: flat. Spread: not."""
-    zeros = {f"t{i}": 0.0 if i < 5 else 0.5 + 0.05 * i for i in range(10)}
-    spread = {f"t{i}": 0.1 * i for i in range(10)}
-    by_group = {g: zeros if i % 2 else spread for i, g in enumerate(GROUPS)}
-    out = group_statistics(_scored(by_group), GROUPS, GROUPS)["config"]
-    assert out[GROUPS[1]]["cvar20_flat"] is True
-    assert out[GROUPS[0]]["cvar20_flat"] is False
-
-
-def test_length_bias_reads_only_the_trials_a_judge_graded():
-    """A judge's length bias leaves out trials a deterministic grader scored, whose
-    reward rising with length says nothing of the judge; each point names its group."""
-    rows = []
-    for t in range(3):
-        for j in range(4):
-            trial, config = f"{t}-{j}", f"c{j % 2}"
-            judged = j < 2 or t == 0
-            reward = (0.2 * j) if judged else (1 - 0.2 * j)
-            rows += [
-                TrialValue(config, f"dev-admin/t{t}", "reward", reward, trial),
-                TrialValue(config, f"dev-admin/t{t}", "output_tokens", 100 * j, trial),
-            ]
-    judged = {f"0-{j}" for j in range(4)} | {f"{t}-{j}" for t in (1, 2) for j in (0, 1)}
-    bias = length_bias(rows, judged)
-    assert (bias["n"], bias["tasks"]) == (8, 3) and bias["rho"] == pytest.approx(1.0)
-    assert {p[2] for p in bias["points"]} == {"c0", "c1"}
-    assert length_bias(rows)["rho"] < 1
-
-
-def test_length_bias_ranks_tokens_inside_each_task_and_clusters_p_by_task():
-    """Harder tasks take more tokens and score lower, so pooled ranks run negative;
-    inside each task longer runs score higher, which the board reads, p over tasks."""
-    # The 0.025 swaps two trials' ranks in some tasks, so the tasks do not all agree.
-    noise = [0.0, 0.025, -0.024, 0.002]
-    rows = []
-    for t in range(8):
-        for j in range(4):
-            trial = f"{t}-{j}"
-            reward = 0.9 - 0.1 * t + 0.02 * j + noise[(t + j) % 4]
-            rows += [
-                TrialValue("c0", f"dev-admin/t{t}", "reward", reward, trial),
-                TrialValue(
-                    "c0",
-                    f"dev-admin/t{t}",
-                    "output_tokens",
-                    1000 * (t + 1) + 10 * j,
-                    trial,
-                ),
-            ]
-    bias = length_bias(rows)
-    pooled = scipy_stats.spearmanr(
-        [r.value for r in rows if r.key == "output_tokens"],
-        [r.value for r in rows if r.key == "reward"],
-    )[0]
-    assert pooled < -0.5 and bias["rho"] > 0.5
-    assert bias["p"] < 0.05 and bias["tasks"] == 8 and bias["n"] == 32
-
-
-def test_length_bias_takes_rho_over_tasks_whose_trials_differ_in_length():
-    """A task whose four trials all wrote 500 tokens has no length ranks; its rewards
-    no longer dilute rho, which matches the board without that task."""
-    rows = []
-    for t in range(6):
-        for j in range(4):
-            trial = f"{t}-{j}"
-            rows += [
-                TrialValue("c0", f"dev-admin/t{t}", "reward", 0.5 + 0.1 * j, trial),
-                TrialValue("c0", f"dev-admin/t{t}", "output_tokens", 900 + j, trial),
-            ]
-    alone = length_bias(rows)
-    for j, reward in enumerate([0.0, 1.0, 0.0, 1.0]):
-        rows += [
-            TrialValue("c0", "dev-admin/same", "reward", reward, f"s-{j}"),
-            TrialValue("c0", "dev-admin/same", "output_tokens", 500, f"s-{j}"),
-        ]
-    bias = length_bias(rows)
-    assert bias["rho"] == pytest.approx(alone["rho"])
-    # The label's counts describe one sample: the 24 trials in the 6 ranked tasks.
-    assert (bias["n"], bias["tasks"]) == (24, 6)
-
-
-def test_length_bias_ranks_rewards_as_well_as_tokens_inside_each_task():
-    """Rewards that rise with tokens but unevenly (0, 0.01, 1) are a rank correlation
-    of 1; ranking tokens against raw rewards read about 0.87."""
-    rows = []
-    for t, rewards in enumerate([[0.0, 0.01, 1.0], [0.0, 0.02, 0.9]]):
-        for j, reward in enumerate(rewards):
-            rows += [
-                TrialValue("c0", f"dev-admin/t{t}", "reward", reward, f"{t}-{j}"),
-                TrialValue(
-                    "c0", f"dev-admin/t{t}", "output_tokens", 900 + j, f"{t}-{j}"
-                ),
-            ]
-    assert length_bias(rows)["rho"] == pytest.approx(1.0)
-
-
-def test_length_bias_needs_five_ranked_trials_after_same_length_tasks_drop():
-    """Two tasks of two trials each and one single-trial task make five points but
-    four ranked trials, below the five the statistic needs."""
-    rows = []
-    for t, (tokens, rewards) in enumerate(
-        [([900, 950], [0.2, 0.6]), ([800, 990], [0.1, 0.9]), ([700], [0.5])]
-    ):
-        for j, (tok, reward) in enumerate(zip(tokens, rewards, strict=True)):
-            rows += [
-                TrialValue("c0", f"dev-admin/t{t}", "reward", reward, f"{t}-{j}"),
-                TrialValue("c0", f"dev-admin/t{t}", "output_tokens", tok, f"{t}-{j}"),
-            ]
-    assert length_bias(rows) is None
 
 
 def test_rasch_stores_how_many_tasks_place_each_group():

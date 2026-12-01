@@ -31,6 +31,7 @@ from ge_api.db.tables import (
     JobSubmission,
     ModelEndpoint,
 )
+from ge_api.db.tables.endpoints import gguf_format
 from ge_api.services.credentials import lock_secret_registry
 from ge_api.services.relay_slots import (
     RELAY_LIVE,
@@ -716,9 +717,13 @@ async def update_endpoint(
         endpoint.probe_reason = "edited; refresh models"
         # A new URL or token is a different server; a judge certified against
         # the old route must not keep grading through the new one.
+        endpoint.confirmed_server_kind = None
         for model in endpoint.models:
             model.quantization_unrecognized = False
             model.rejected_quantization_digest = None
+            # The next refresh cannot see a swap, so the old server's facts go now.
+            model.model_format = None
+            model.quantization = None
             if model.judge_certified_at is not None:
                 model.judge_certified_at = None
                 model.judge_certification_reason = (
@@ -871,6 +876,8 @@ async def _lock(
             "revoked_at",
             "last_seen_at",
             "slot",
+            "server_kind",
+            "confirmed_server_kind",
             "models",
             "label",
             "public_url",
@@ -1243,6 +1250,7 @@ async def refresh_endpoint(
             [
                 "status",
                 "server_kind",
+                "confirmed_server_kind",
                 "last_seen_at",
                 "relay_lapsed_at",
                 "relay_run_id",
@@ -1279,8 +1287,19 @@ async def refresh_endpoint(
         endpoint.status = EndpointStatus.CONNECTED
         endpoint.relay_lapsed_at = None
         endpoint.last_seen_at = now
-    # A mark a different kind of server earned says nothing about this one's report.
-    kind_changed = endpoint.server_kind not in (None, result.server_kind)
+    # A mark another server earned says nothing about this one's report; a generic read
+    # is a detector's fallback, so only a positively identified kind can differ.
+    identified = result.server_kind not in (None, ServerKind.OPENAI_COMPATIBLE)
+    # Review (PR 2997), shown invalid: an older release's route edit between migrate and
+    # deploy keeps the old build as every route edit before this column did, and no
+    # stored fact tells those rows apart, so there is nothing to reconcile them by.
+    kind_changed = (
+        identified
+        and endpoint.confirmed_server_kind is not None
+        and result.server_kind != endpoint.confirmed_server_kind
+    )
+    if identified:
+        endpoint.confirmed_server_kind = result.server_kind
     endpoint.server_kind = result.server_kind
     endpoint.anthropic_dialect = result.anthropic_dialect
     existing = {model.model_id: model for model in endpoint.models}
@@ -1356,14 +1375,27 @@ async def refresh_endpoint(
             if probed.efforts is not None
             else row.default_reasoning_effort
         )
-        quant_before = row.effective_quantization
-        model_format = probed.model_format or row.model_format
-        quantization = probed.quantization or row.quantization
+        quant_before = (row.effective_quantization, row.build_refused)
+        # Another server never earned the old format or build, nor the mark.
+        model_format = probed.model_format or (
+            None if kind_changed else row.model_format
+        )
+        quantization = probed.quantization or (
+            None if kind_changed else row.quantization
+        )
         # A rejected build is unknown unless the owner declared over this very text;
         # a silent report leaves the mark, which another server kind never earned.
         stored = (row.quantization_unrecognized, row.rejected_quantization_digest)
+        # A build only the `/props` folder names states nothing, so it clears nothing.
+        folder_only = (
+            probed.quantization_from_folder
+            and not kind_changed
+            and stored[1] is not None
+        )
+        if folder_only:
+            quantization = row.quantization
         unrecognized, digest = rejection_state(
-            probed.quantization,
+            None if folder_only else probed.quantization,
             probed.rejected_quantization_digest,
             stored=(False, None) if kind_changed else stored,
             declared=row.declared_quantization,
@@ -1453,14 +1485,13 @@ async def refresh_endpoint(
         row.quantization = quantization
         row.quantization_unrecognized = unrecognized
         row.rejected_quantization_digest = digest
-        # A certificate proves the effective build and that it is not refused, so a
-        # change in either voids one; the raw reported build alone does not.
-        # Review (PR 2994), shown invalid: a kind change alone must not void it, since
-        # llama.cpp reads as openai_compatible while /props is down (same server).
+        # A certificate proves this server's effective build and that it is not refused,
+        # so a new identified kind or a change in either voids it; generic reads do not.
         if row.judge_certified_at is not None and (
-            row.disappeared_at is not None
+            kind_changed
+            or row.disappeared_at is not None
             or facts != served_before
-            or (row.effective_quantization, unrecognized) != (quant_before, stored[0])
+            or (row.effective_quantization, row.build_refused) != quant_before
         ):
             row.judge_certified_at = None
             row.judge_certification_reason = "the served model changed; certify again"
@@ -1490,7 +1521,7 @@ async def refresh_endpoint(
                 row,
                 taken,
                 held,
-                build_changed=row.effective_quantization != quant_before,
+                build_changed=row.effective_quantization != quant_before[0],
             )
             if rename is not None:
                 renames.append(rename)
@@ -1545,14 +1576,12 @@ async def refresh_endpoint(
         if model_id in seen:
             continue
         if kind_changed:
-            # A listed model not in this catalog loses the mark too, as the listed ones.
-            before = (row.effective_quantization, row.quantization_unrecognized)
+            # A model missing from this catalog loses its mark, build and certificate.
             row.quantization_unrecognized = False
             row.rejected_quantization_digest = None
-            if row.judge_certified_at is not None and before != (
-                row.effective_quantization,
-                False,
-            ):
+            row.model_format = None
+            row.quantization = None
+            if row.judge_certified_at is not None:
                 row.judge_certified_at = None
                 row.judge_certification_reason = (
                     "the served model changed; certify again"
@@ -1738,36 +1767,16 @@ class SelfHostedAliasFacts:
 
 def judge_admission_refusal(facts: SelfHostedAliasFacts) -> str | None:
     """Why a self-hosted judge may not grade, in the one order submission and route
-    admission share; None when it may."""
-    if not facts.judge_certified:
-        return "self-hosted judge model is not certified; run certify-judge first"
+    admission share; an unknown build first, as certifying one is refused."""
     if facts.requires_quantization:
         return (
             "self-hosted GGUF judge quantization is unknown; "
             "refresh the endpoint or declare it"
         )
+    if not facts.judge_certified:
+        return "self-hosted judge model is not certified; run certify-judge first"
     if facts.copied_over_budget:
         return OVER_COPIED_BUDGET_REFUSAL
-    return None
-
-
-# Formats a probe or model id can name that are never GGUF builds.
-NON_GGUF_FORMATS = ("mlx", "safetensors")
-
-
-def gguf_format(model: EndpointModel) -> bool | None:
-    """The probed format decides; the model id is only a hint when it is absent.
-    True for GGUF, False for a known other format, None when nothing says."""
-    fmt = (model.model_format or "").casefold()
-    if fmt == "gguf":
-        return True
-    if fmt in NON_GGUF_FORMATS:
-        return False
-    name = model.model_id.casefold()
-    if "gguf" in name:
-        return True
-    if any(hint in name for hint in NON_GGUF_FORMATS):
-        return False
     return None
 
 
@@ -1777,7 +1786,7 @@ def model_reproducibility_refusal(model: EndpointModel) -> str | None:
     fmt = gguf_format(model)
     if model.effective_quantization:
         return None
-    if model.quantization_unrecognized and fmt is not False:
+    if model.build_refused:
         return (
             "the server stated a GGUF build this platform does not recognize; "
             "declare the build it serves before running"
@@ -1797,7 +1806,8 @@ async def declare_model_quantization(
     gateway_alias: str,
     value: str | None,
 ) -> EndpointModel:
-    """Record the owner's quantization for a model the server did not describe."""
+    """Record the owner's quantization; one made after a rejected report is the
+    override, and clearing it brings the mark back."""
     await _lock(session, endpoint)
     if endpoint.revoked_at is not None:
         raise EndpointRefused("endpoint is revoked")

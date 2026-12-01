@@ -1,0 +1,162 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/deploy-every-terraform-root"
+  at: "2026-11-30T23:56:10.190376Z"
+  kind: reread
+  status: pass
+  method: "Read 'After a merge that changes the VM's config', the Automatic builds and releases table, 'Tracing a merge's release' and Alerts against deploy.yml's terraform job, scripts/terraform_roots.py, scripts/terraform_apply_root.sh and infra/terraform-roots.toml. Did not reread the rest of the note."
+  details: "Deploy's terraform job applies infra/control-plane/dev then infra/gcpbatch from infra/terraform-roots.toml on every merge's tip, refuses unregistered roots and secret versions an apply would destroy, and fails red on drift after apply; the hand plan/apply steps now plan only."
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "claude/deploy-every-terraform-root"
+  at: "2026-11-30T23:56:11.372078Z"
+  kind: reread
+  status: pass
+  method: "Read the gcpbatch init/plan/apply paragraph against the Makefile tf-plan target and deploy.yml's terraform job. Did not reread the rest of the note."
+  details: "The dataset boot-image apply is now a merge (or a dispatched Migrate after a rebake), not make tf-apply."
+- note: "okf/architectures/network-topology.md"
+  by: "claude/deploy-every-terraform-root"
+  at: "2026-11-30T23:56:12.565645Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because infra/gcpbatch/README.md changed; searched the note for terraform and apply and found no passage about who applies infra/gcpbatch. Did not reread the note."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/deploy-every-terraform-root"
+  at: "2026-12-01T00:06:45.253491Z"
+  kind: reread
+  status: pass
+  method: "Reread the terraform job bullets in 'After a merge that changes the VM's config' against deploy.yml's terraform job, infra/main-vm/last-release.sh terraform-sha, deploy_decide.py superseded and scripts/terraform_apply_root.sh. Did not reread the rest of the note."
+  details: "Review fixes: the tip-only skip is replaced by terraform-release Deployment records read through last-release.sh terraform-sha and deploy_decide.py superseded; each root mints its own gcloud tokens."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "claude/deploy-every-terraform-root"
+  at: "2026-12-01T00:06:46.439914Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Apply only the reviewed saved plan' step against deploy.yml's terraform job and infra/terraform-roots.toml. Did not reread the rest of the note."
+  details: "The confirmed control-plane:tf:apply is named the one-time ge-dev-pg creation; Deploy applies the root on every merge since."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/deploy-every-terraform-root"
+  at: "2026-12-01T00:06:47.697690Z"
+  kind: reread
+  status: pass
+  method: "Searched the note for apply, tf:apply and saved plan; read the Zero pilot paragraphs at the two matches against deploy.yml's terraform job. Did not reread the rest of the note."
+  details: "The reviewed plan is now reviewed before merging, since Deploy applies infra/control-plane/dev on merge."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/deploy-every-terraform-root"
+  at: "2026-12-01T00:06:48.896840Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because a README it covers now says Deploy applies infra/control-plane/dev; searched the note for tf:apply, terraform apply, APPLY_CONFIRM and saved plan and found no hand-apply step. Did not reread the note."
+- note: "okf/runbooks/temporal-server.md"
+  by: "claude/deploy-every-terraform-root"
+  at: "2026-12-01T00:06:50.155214Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because a README it covers now says Deploy applies infra/control-plane/dev; searched the note for tf:apply, terraform apply, APPLY_CONFIRM and saved plan and found no hand-apply step. Did not reread the note."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/deploy-every-terraform-root"
+  at: "2026-12-01T00:06:51.336625Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because a README it covers now says Deploy applies infra/control-plane/dev; searched the note for tf:apply, terraform apply, APPLY_CONFIRM and saved plan and found no hand-apply step. Did not reread the note."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/deploy-every-terraform-root"
+  at: "2026-12-01T00:07:36.045943Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because gcp-control-plane.md changed one sentence (review the plan before merging, as Deploy applies on merge); searched this note for apply and control-plane and found no passage on who applies the root. Did not reread the note."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/deploy-every-terraform-root"
+  at: "2026-12-01T00:07:37.512016Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because gcp-control-plane.md changed one sentence (review the plan before merging, as Deploy applies on merge); searched this note for apply and control-plane and found no passage on who applies the root. Did not reread the note."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/deploy-every-terraform-root"
+  at: "2026-12-01T00:14:29.541332Z"
+  kind: reread
+  status: pass
+  method: "Read the two paragraphs after the config-edit paragraph (ABANDON, and the gateway job and its guard) against infra/litellm/gcp/main.tf's ten secret versions, scripts/gateway_plan_guard.py (_state_only, _kept) and its tests, and a read-only plan diff of infra/litellm/gcp with and without the edit. Did not reread the rest of the note."
+  details: "Secret versions are ABANDON; the guard admits a deletion_policy-only update of a mounted version and a replace only when state holds ABANDON; DISABLE is refused like DELETE."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/deploy-every-terraform-root-162f26"
+  at: "2026-12-01T00:17:11.763657Z"
+  kind: reread
+  status: pass
+  method: "Re-read Decision item 4 (Secrets in Secret Manager) against the ten deletion_policy lines added to infra/litellm/gcp/main.tf; read the rest of Decision for other secret-version claims and found none."
+  details: "Item 4 now says every secret version sets deletion_policy = \"ABANDON\" (2026-11-30), so a replaced version stays mountable, and that terraform_roots.py refuses one without it."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/deploy-every-terraform-root-162f26"
+  at: "2026-12-01T00:37:32.315038Z"
+  kind: reread
+  status: pass
+  method: "Re-read section 1's ABANDON and guard paragraphs against gateway_plan_guard.py's judge after the round 1 change."
+  details: "The guard paragraph now says a state-only change is admitted on any secret version, since -target brings the env-var secrets' versions in through depends_on."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/deploy-every-terraform-root-162f26"
+  at: "2026-12-01T00:37:33.606031Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'After a merge that changes the VM's config' against terraform_roots.py problems() and _applies()."
+  details: "The check list now names a job that does not apply its root (only terraform or a job whose TF_ROOT is that root) and scans module directories for secret versions too."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/deploy-every-terraform-root-162f26"
+  at: "2026-12-01T00:49:10.733871Z"
+  kind: reread
+  status: pass
+  method: "Re-read section 1's guard paragraph against _abandons in gateway_plan_guard.py."
+  details: "A state-only update is admitted only when it leaves deletion_policy on ABANDON; one lowering it goes by hand."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/deploy-every-terraform-root-162f26"
+  at: "2026-12-01T01:18:05.447140Z"
+  kind: reread
+  status: pass
+  method: "Re-read the terraform job's check list against terraform_roots.py _job_root and _applies after rebasing onto PR 3040."
+  details: "A job's TF_ROOT is read from its env or from a step writing it to $GITHUB_ENV, as the gateway job now does for its archived infra/litellm/gcp."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/deploy-every-terraform-root-162f26"
+  at: "2026-12-01T01:18:06.885805Z"
+  kind: reread
+  status: pass
+  method: "Re-read section 1's ABANDON and guard paragraphs after rebasing onto PRs 3040 and 3043, against gateway_plan_guard.py and deploy.yml's gateway job."
+  details: "No text change: the guard paragraph sits beside 3040's archived-tree sentence and still matches judge()."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/deploy-every-terraform-root-162f26"
+  at: "2026-12-01T01:22:31.619858Z"
+  kind: reread
+  status: pass
+  method: "Re-read the terraform job's check list and Deploy's table row against terraform_roots.py _own_lines and deploy.yml's apply needs."
+  details: "The scan counts only a version's own top-level deletion_policy; the release job now needs the terraform job and runs after it whatever its result."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/deploy-every-terraform-root-162f26"
+  at: "2026-12-01T01:43:08.496552Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'How a callback change reaches the gateway' against deploy.yml's gateway job (SERVICES, the plan step's -target list, the drift step) and scripts/terraform_apply_root.sh --check. Did not reread the rest of the note."
+  details: "The gateway job now plans and applies runtime_proxy beside the gateway, and a fresh whole-root plan that still shows changes turns the job red as Terraform drift instead of warning."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/deploy-every-terraform-root-162f26"
+  at: "2026-12-01T01:43:09.774721Z"
+  kind: reread
+  status: pass
+  method: "Re-read section 1 against deploy.yml's gateway job, scripts/gateway_provider_keys.sh, scripts/gateway_plan_guard.py judge() with repeated --service, and terraform_apply_root.sh --check."
+  details: "Both services in SERVICES are planned and applied; the whole-root --pending warning is replaced by a --check step that turns the job red on leftover drift, and the check runs only on a run that plans."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/deploy-every-terraform-root-162f26"
+  at: "2026-12-01T01:43:10.998975Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Terraform-roots paragraph and Deploy's table row against deploy.yml's gateway and terraform jobs. Did not reread the rest of the note."
+  details: "Both now say the gateway job applies the runtime facade too and fails red on drift left in infra/litellm/gcp."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/deploy-every-terraform-root-162f26"
+  at: "2026-12-01T01:53:25.377413Z"
+  kind: reread
+  status: pass
+  method: "Re-read the release healer's 'not served' passage against release_healer.py chain_decision, terraform_owes and main()."
+  details: "The healer also treats a live tip as owed while last-release.sh terraform-sha names another commit, and dispatches its Migrate once, as for the gateway."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/deploy-every-terraform-root-162f26"
+  at: "2026-12-01T02:02:27.388700Z"
+  kind: reread
+  status: pass
+  method: "Re-read the terraform job's check list against deploy.yml's new pre-registry skip step and the steps it gates."
+  details: "The job now skips a merge whose checkout has no infra/terraform-roots.toml before any script runs."

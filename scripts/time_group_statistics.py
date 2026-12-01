@@ -30,7 +30,6 @@ DEFAULT_FIXTURE = "10x330"
 REPETITIONS = 5
 #: The parts timed on their own, as `group_statistics` calls them.
 PARTS = (
-    "_duplicate_marks",
     "_field",
     "_task_quality",
     "rasch",

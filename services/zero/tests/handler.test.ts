@@ -254,11 +254,11 @@ test('streaming bodies stop at the byte limit and cancel without authorizing', a
 
 const pageId = '00000000-0000-4000-8000-0000000000aa';
 
-/** A stored page's key rows, matched to the viewer's stored keys through `analyze_page_keys` joined on *field*, with no alternative beside the match. */
-function requirePageKeys(ast: QueryAST, field: string, keys: string[] = KEYS): QueryAST {
-  const held = requireExists(ast, 'analyze_page_keys', [field], [field]);
+/** A stored page's key rows, matched to the viewer's stored keys through `analyze_page_keys` joined on *fields*, with no alternative beside the match. */
+function requirePageKeys(ast: QueryAST, fields: string[], keys: string[] = KEYS): QueryAST {
+  const held = requireExists(ast, 'analyze_page_keys', fields, fields);
   requireScalar(held, 'key', 'IN', keys);
-  assert.equal(conjuncts(ast.where).some(condition => condition.type === 'or'), false, `${ast.table} opens by nothing else`);
+  assert.equal(conjuncts(ast.where).some(/** An alternative beside the match. */ condition => condition.type === 'or'), false, `${ast.table} opens by nothing else`);
   return held;
 }
 
@@ -271,7 +271,7 @@ test('evidence opens by the stored keys of its page version on its board, with n
   assert.equal(ast.table, 'analyze_board_parts');
   requireScalar(ast, 'board_id', '=', deniedId);
   requireScalar(ast, 'part', '=', part);
-  requireScalar(requirePageKeys(ast, 'board_id'), 'page_id', '=', pageId);
+  requireScalar(requirePageKeys(ast, ['board_id']), 'page_id', '=', pageId);
 });
 
 test('an evidence board and page version written in upper case match the lowercase replica ids', /** Upper-case ids in the request, lowercase ids in the query. */ async () => {
@@ -283,7 +283,7 @@ test('an evidence board and page version written in upper case match the lowerca
     'https://api.example.test', noEndpoint);
   const ast: QueryAST = (await response.json()).queries[0].ast;
   requireScalar(ast, 'board_id', '=', board);
-  requireScalar(requirePageKeys(ast, 'board_id'), 'page_id', '=', version);
+  requireScalar(requirePageKeys(ast, ['board_id']), 'page_id', '=', version);
 });
 
 test('an evidence part cannot name another page version or a board document part', async () => {
@@ -298,11 +298,11 @@ test('an evidence part cannot name another page version or a board document part
 test('each evidence query of a batch is matched on its own page version', /** Two evidence queries in one request, each with its own page id. */ async () => {
   const page = {benchmarkId: taskId, groupId: null, partitionId: null};
   const versions = [pageId, 'abcdef00-0000-4000-8000-0000000000bb'];
-  const body = ['transform', versions.map((version, i) => ({id: `q${i}`, name: 'leaderboards.evidence',
+  const body = ['transform', versions.map(/** One evidence query per page version. */ (version, i) => ({id: `q${i}`, name: 'leaderboards.evidence',
     args: [{page, pageId: version, boardId: taskId, part: JSON.stringify(['pageEvidence', version, 'row'])}]}))];
   const input = new Request('http://localhost/query', {method: 'POST', headers: {Authorization: `Bearer ${TOKEN}`}, body: JSON.stringify(body)});
   const result = await (await handleRequest(input, 'https://api.example.test', noEndpoint)).json();
-  for (const [i, version] of versions.entries()) requireScalar(requirePageKeys(result.queries[i].ast, 'board_id'), 'page_id', '=', version);
+  for (const [i, version] of versions.entries()) requireScalar(requirePageKeys(result.queries[i].ast, ['board_id']), 'page_id', '=', version);
 });
 
 test('a leaderboard page opens by its stored keys, for any viewer, with no call to the endpoint', /** A benchmark group's page row, key-matched. */ async () => {
@@ -313,7 +313,7 @@ test('a leaderboard page opens by its stored keys, for any viewer, with no call 
   requireScalar(ast, 'benchmark_id', '=', taskId);
   requireScalar(ast, 'group_position', '=', 0);
   requireScalar(ast, 'is_default', '=', true);
-  requirePageKeys(ast, 'page_id');
+  requirePageKeys(ast, ['board_id', 'page_id']);
   assert.doesNotMatch(JSON.stringify(ast), /user_id|sync_read_grants|sync_authorization_epoch/);
 });
 
@@ -328,7 +328,7 @@ test('a named group and partition filter the page instead of the position and de
   const ast = (await response.json()).queries[0].ast;
   requireScalar(ast, 'group_id', '=', deniedId);
   requireScalar(ast, 'partition_id', '=', 'sha256:x');
-  requirePageKeys(ast, 'page_id');
+  requirePageKeys(ast, ['board_id', 'page_id']);
 });
 
 test('leaderboard work stays bounded before calling the permission endpoint', async () => {
@@ -367,16 +367,6 @@ test('no exported query reads a grant or epoch table, and each kind takes its li
       handler: (queryName, queryArgs) => mustGetQuery(queries, queryName).fn({args: queryArgs, ctx: {userId: 'u', [row.context]: [deniedId]}})});
     requireScalar((result as unknown as {queries: {ast: QueryAST}[]}).queries[0].ast, ({improvement_issue: 'issue_id', analysis: 'analysis_id'} as Record<string, string | undefined>)[row.kind] ?? `${row.kind}_id`, 'IN', [deniedId]);
   }
-});
-
-test('a campaign board requires the read grant', async () => {
-  const response = await handleRequest(request('campaigns.tasks', {campaignId: taskId}),
-    'https://api.example.test', authorize([{kind: 'campaign', id: taskId}]));
-  assert.equal(response.status, 200);
-  const ast: QueryAST = (await response.json()).queries[0].ast;
-  assert.equal(ast.table, 'campaign_tasks');
-  requireScalar(ast, 'campaign_id', '=', taskId);
-  requireAuthorization(ast, 'campaign_id', 'campaign');
 });
 
 test('analysis files require the read grant, and evidence rows its evidence grant', async () => {
@@ -469,7 +459,7 @@ for (const [query, owner, table] of [['leaderboards.modelPage', 'benchmark', 'an
     const ast: QueryAST = (await response.json()).queries[0].ast;
     assert.equal(ast.table, table);
     requireScalar(ast, 'settings_id', '=', taskId);
-    requirePageKeys(ast, 'page_id');
+    requirePageKeys(ast, ['board_id', 'page_id']);
   });
 }
 
@@ -506,7 +496,7 @@ test('a dataset page, named by its dataset and group, opens by its stored keys, 
   assert.equal(ast.table, 'analyze_dataset_stats');
   requireScalar(ast, 'dataset_id', '=', taskId);
   requireScalar(ast, 'group_id', '=', deniedId);
-  requirePageKeys(ast, 'page_id');
+  requirePageKeys(ast, ['board_id', 'page_id']);
 });
 
 test('a dataset page without its group is refused before authorization', async () => {
@@ -537,7 +527,7 @@ async function runsAsts(asked: {name: string; args: unknown}[], keys: string[] =
   return {asts: (await response.json()).queries.map((query: {ast: RunAST}) => query.ast) as RunAST[]};
 }
 
-const KEY_TABLES = ['run_list_keys', 'run_group_keys', 'task_keys', 'trial_keys', 'analyze_board_keys', 'analyze_page_keys'];
+const KEY_TABLES = ['run_list_keys', 'run_group_keys', 'task_keys', 'trial_keys', 'analyze_board_keys', 'analyze_page_keys', 'campaign_keys'];
 /** The test on `key` inside a key table's EXISTS, beside whatever else names its row (an evidence part's page version). */
 const keyTest = (condition: Predicate): Predicate | undefined => conjuncts(condition.related?.subquery.where).find(inner => inner.left?.name === 'key');
 /** A query's EXISTS conjuncts on the stored keys whose key test is *op*: `=` narrows to one key, `IN` opens to the viewer's. */
@@ -555,7 +545,8 @@ function requireOpenTo(ast: QueryAST, keys: string[]): void {
   assert.equal(conjuncts(ast.where).some(condition => condition.type === 'or'), false, `${ast.table} opens by nothing else`);
 }
 
-const everyRunsQuery = [{name: 'runs.list', args: {}}, {name: 'runs.active', args: {}}, {name: 'runs.byIds', args: {jobIds: [taskId]}}];
+const everyRunsQuery = [{name: 'runs.list', args: {}}, {name: 'runs.active', args: {}}, {name: 'runs.byIds', args: {jobIds: [taskId]}},
+  {name: 'runs.byFamily', args: {family: 'acme/sort'}}];
 const everyGroupQuery = [{name: 'runGroups.reviewEvents', args: {groupId: taskId}}, {name: 'runGroups.forSource', args: {datasetId: taskId}},
   {name: 'runGroups.idsForSource', args: {customBenchmarkId: benchmarkId}}, {name: 'runGroups.ownForSource', args: {customBenchmarkId: benchmarkId}}];
 
@@ -575,7 +566,9 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'trials.display', args: {trialId: taskId}}, {name: 'analyzeBoards.parts', args: {boardId: taskId}}, {name: 'viewer.generation', args: {}},
     {name: 'leaderboards.page', args: {benchmarkId}}, {name: 'leaderboards.datasetPage', args: {datasetId: taskId, groupId: deniedId}},
     {name: 'leaderboards.modelPage', args: {settingsId: taskId}}, {name: 'leaderboards.datasetModelPage', args: {settingsId: taskId}},
-    {name: 'leaderboards.evidence', args: {page: {benchmarkId, groupId: null, partitionId: null}, pageId, boardId: taskId, part: JSON.stringify(['pageEvidence', pageId, 'row'])}}];
+    {name: 'leaderboards.evidence', args: {page: {benchmarkId, groupId: null, partitionId: null}, pageId, boardId: taskId, part: JSON.stringify(['pageEvidence', pageId, 'row'])}},
+    {name: 'campaigns.get', args: {campaignId: taskId}}, {name: 'campaigns.viewport', args: {campaignIds: [taskId, deniedId]}},
+    {name: 'campaigns.tasks', args: {campaignId: taskId}}];
   assert.deepEqual(asked.map(query => query.name).sort(), Object.keys(KEYED_QUERIES).sort());
   // The own list opens by the viewer's own key alone, which no share moves; the viewer's counter row opens by no key.
   const expected = /** The keys each query opens to while the stored list is *held*. */ (held: string[]) =>
@@ -590,16 +583,31 @@ test('a key taken from the stored list between two transforms is gone from the s
   assert.deepEqual(await opened(), expected(kept));
 });
 
+/** Every `run_list_parts` subquery a runs query attaches. */
+const attachedParts = (ast: QueryAST & {related?: {subquery: QueryAST}[]}): QueryAST[] =>
+  (ast.related ?? []).map(related => related.subquery).filter(subquery => subquery.table === 'run_list_parts');
+/** The attached parts subquery that keeps only rows whose *flag* column is true. */
+const partsGatedBy = (attached: QueryAST[], flag: string): QueryAST | undefined => attached.find(parts => conjuncts(parts.where).some(condition =>
+  isDeepStrictEqual(condition, {type: 'simple', op: '=', left: {type: 'column', name: flag}, right: {type: 'literal', value: true}})));
+
 /** A preference part carries the key of the audience it was built for, so it attaches under the same list. */
 test('a run\'s preference parts attach under the viewer\'s stored keys alone', async () => {
   const keys = ['audience:public', `user:${ACCOUNT}`];
   const {asts} = await runsAsts(everyRunsQuery, keys);
   for (const ast of asts) {
-    const parts = ast.related?.find(related => related.subquery.table === 'run_list_parts')?.subquery;
-    assert.ok(parts, `${ast.table} must attach its preference parts`);
-    requireScalar(parts, 'has_preference', '=', true);
-    requireScalar(parts, 'key', 'IN', keys);
+    const attached = attachedParts(ast);
+    assert.ok(partsGatedBy(attached, 'has_preference'), `${ast.table} must attach its preference parts`);
+    for (const parts of attached) requireScalar(parts, 'key', 'IN', keys);
   }
+});
+
+/** An outcome part carries the key of the readers its trials are restricted to, so a family's runs attach it under the same list. */
+test('a family\'s outcome parts attach under the viewer\'s stored keys alone', async () => {
+  const keys = ['audience:public', `user:${ACCOUNT}`];
+  const {asts: [ast]} = await runsAsts([{name: 'runs.byFamily', args: {family: 'acme/sort'}}], keys);
+  const outcomes = partsGatedBy(attachedParts(ast), 'has_outcomes');
+  assert.ok(outcomes, 'runs.byFamily must attach its outcome parts');
+  requireScalar(outcomes, 'key', 'IN', keys);
 });
 
 /** The acceptance target of STA-71: a page's runs and jobs queries cost no call to Python. */

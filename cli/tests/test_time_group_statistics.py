@@ -66,7 +66,7 @@ def test_an_unknown_fixture_name_is_refused_with_the_names_to_choose_from(
 
 
 def test_a_revision_without_the_timed_parts_still_times_its_whole_call() -> None:
-    """An older module that lacks `_duplicate_marks` and the rest gets its whole-call
+    """An older module that lacks `_task_quality` and the rest gets its whole-call
     line and no part lines, not an AttributeError."""
     older = ModuleType("older")
     real = script.load_module(script.MODULE)
@@ -95,4 +95,4 @@ def test_the_timing_table_names_the_fixture_and_each_part_it_times() -> None:
     lines = script.table(module, ["edges"], repetitions=1, parts=True)
     assert lines[0].startswith("edges") and "group_statistics" in lines[0]
     named = " ".join(lines[1:])
-    assert all(part in named for part in ("_duplicate_marks", "rasch", "clean"))
+    assert all(part in named for part in ("_task_quality", "rasch", "clean"))

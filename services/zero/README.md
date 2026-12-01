@@ -2,13 +2,13 @@
 
 Zero is a read replica for task/trial display metadata and prepared task content. Cloud SQL remains authoritative, all mutations use the existing API, and large playback chunks stay on the bounded authenticated REST path.
 
-The exact `@rocicorp/zero` pin is **1.11.5**, published **2026-11-10T13:51:51.113Z** and resolved on 2026-11-16 under the principal's exception to the 14-day rule for advisory GHSA-5mv3-647j-j599 (critical, no CVE id, patched in 1.11.5). 1.11.5 declares the same dependencies as 1.11.3, so `npm install --save-exact @rocicorp/zero@1.11.5` (npm 11.19.1) rewrote only its own lockfile entry. Every other entry is still the one resolved with `npx npm@11.21.1 install --before=2026-10-27T00:00:00Z`, which keeps each Linux binding's `libc` (npm 10 drops it, and the musl image would then install glibc bindings too); those dependencies meet the repository's 14-day cutoff. The service pins `npm@10.9.9`, [released 2026-07-29](https://github.com/npm/cli/releases/tag/v10.9.9), matching the npm inside Zero's upstream image. Since 2026-10-26 the image runs that npm under `.nvmrc`'s Node 24.22.1 instead of the upstream Node 22.23.4; use Node 24.22.1 locally too, not the workstation's Node 26.
+The exact `@rocicorp/zero` pin is **1.12.0**, published **2026-11-12T11:06:54.833Z**. `npm install --save-exact --before=2026-11-17T00:00:00Z @rocicorp/zero@1.12.0` under npm 11.19.1 refreshes the lock. Use npm 11 to keep the native packages' Linux `libc` metadata. The service image runs the upstream npm 10.9.9 with the repository's Node 24.22.1. The `analyze-query` executable was removed upstream in 1.12. Use [`runAnalyzeCLI`](https://zero.rocicorp.dev/docs/debug/analyze-query-cli) from a script.
 
 ## Identity and authorization
 
 The main API must explicitly set `GE_API_ZERO_ENABLED=true` and a dedicated `GE_API_ZERO_SIGNING_SECRET` of at least 32 bytes. The Zero service holds the same value in its own environment, so its query server checks a sync token itself (`src/token.ts`); the secret differs from `ZERO_ADMIN_PASSWORD` and is never sent to the browser. Set `NEXT_PUBLIC_GE_ZERO_URL=https://<zero-hostname>` when building the web image; the hosted image builder forwards that one declared build argument, and an absent URL leaves the pilot off.
 
-The browser obtains a dedicated five-minute sync token from the authenticated `/sync/token` API bridge. WorkOS credentials stay on the web server. Zero forwards that scoped token to this service, which checks its signature, issuer, audience and expiry (`src/token.ts`; `services/api/tests/test_sync_token_zero_check.py` holds it to the API's own check) and reads the account's stored permission list, `users.permissions`, by primary key with its own database login (`src/permissions.ts`). An account with no list, which is every unknown or deactivated one, is answered 401.
+The browser obtains a dedicated five-minute sync token from the authenticated `/sync/token` API bridge. WorkOS credentials stay on the web server. Zero forwards that scoped token to this service, which checks its signature, issuer, audience and expiry (`src/token.ts`; `services/api/tests/test_sync_token_zero_check.py` holds it to the API's own check) and reads the account's stored permission list, `users.permissions`, by primary key with its own database login (`src/permissions.ts`). An account with no list, which is every unknown or deactivated one, is answered 401. The web client supplies its token with its user ID on connect and renewal. The signed-out landing client omits both. When Zero's built-in JWT verification is configured, 1.12 rejects a claimed `userID` without a token.
 
 The run, job, run group, task and trial queries (`KEYED_QUERIES` in `src/queries.ts`: `runs.list`, `runs.active`, `runs.byIds`, `jobs.viewport`, `runGroups.forSource`, `runGroups.idsForSource`, `runGroups.ownForSource`, `runGroups.reviewEvents`, `tasks.display`, `trials.display`) match that list against the keys stored beside each run (`runListKeys`), run group (`runGroupKeys`), task (`taskKeys`) or trial (`trialKeys`), and a request naming only those makes no call to Python. `viewer.generation` is keyed too and takes no argument: it reads the token's own account row, whose `permissionsGeneration` tells an open tab that its list changed, and the tab then asks `/sync/token` for a fresh token. Every other kind is still decided by the permission endpoint: the service submits at most 100 exact resource IDs to `/sync/authorize`, where Python resolves the current principal and applies the same task, trial, private-evidence and recursive benchmark grants as normal REST reads.
 
@@ -47,7 +47,7 @@ For isolated local development and every worktree stack, `mise run dev:zero` sta
 
 Local web development needs no install here: `mise run web` and the web checks link each package the shared sources import to web's copy (`make services/zero/node_modules`). `npm ci` above is for running this service. The hosted web image stages the shared Zero sources declared in [`images/web/Dockerfile`](../../images/web/Dockerfile), using its pinned Zero/Zod packages to compile them.
 
-The merge chain builds the image (`scripts/build_hosted_image.py zero`); for a local build, commit your change and run `uv run python scripts/build_hosted_image.py zero --no-push` from the repository root. It stages the inputs as committed at `HEAD`, passes the `GE_APK_SHA256_CA_CERTIFICATES_BUNDLE` build arg that the Dockerfile's bundle step checks, and loads the image locally; a bare `docker build` of the Dockerfile stops at that step. The base is the official Zero image at the npm pin's version (1.11.5), so its SQLite native runtime matches the cache version; `web/package.json` and `landing/package.json` pin the same client version, and `cli/tests/test_aikido_dependency_floors.py` fails when the four differ. Dependabot's `zero` group moves all three npm pins in one pull request; the base tag and its digest (`docker buildx imagetools inspect ghcr.io/rocicorp/zero:<version>`) move in that pull request by hand, since GHCR gives Dependabot no publish date to apply its 14-day cooldown to. The pilot image still needs an actual Linux build and provider-flow test before deployment acceptance; a TypeScript check does not prove replication.
+The merge chain builds the image (`scripts/build_hosted_image.py zero`); for a local build, commit your change and run `uv run python scripts/build_hosted_image.py zero --no-push` from the repository root. It stages the inputs as committed at `HEAD`, passes the `GE_APK_SHA256_CA_CERTIFICATES_BUNDLE` build arg that the Dockerfile's bundle step checks, and loads the image locally; a bare `docker build` of the Dockerfile stops at that step. The base is the official Zero image at the npm pin's version, so its SQLite native runtime matches the cache version. Web moves with zero-cache. The landing client stays on 1.11.5 for the first STA-112 release and moves to 1.12.0 after Zero's deployed version is verified. `cli/tests/test_aikido_dependency_floors.py` checks these pins. Dependabot's `zero` group moves all three npm pins in one pull request; the base tag and its digest (`docker buildx imagetools inspect ghcr.io/rocicorp/zero:<version>`) move in that pull request by hand, since GHCR gives Dependabot no publish date to apply its 14-day cooldown to. The pilot image still needs an actual Linux build and provider-flow test before deployment acceptance; a TypeScript check does not prove replication.
 
 ## Stored custom-benchmark leaderboard pages
 
@@ -62,7 +62,7 @@ A schema change reaches an existing pilot through the merge chain alone (publica
 ## Server authorization experiment
 
 `proof/auth-events.ts` tests a server authorization hook against the exact Zero
-1.11.5 package. It requires an isolated worktree, its own `npm ci`, and an existing
+1.12.0 package. It requires an isolated worktree, its own `npm ci`, and an existing
 loopback `ge_test_zero_events` database with logical WAL. SQLite and operator files
 go under `~/.cache/ge-zero-events-proof`; retained logs may go in `.notes`.
 
@@ -116,6 +116,11 @@ missing, unsafe and past expiry, the busy-lock send fence, and same-group expiry
 (socket closed 102 ms after expiry; both quiet clients reached `needs-auth` 4 ms
 after expiry). The command and its result lines are in the pull request that made
 this change.
+
+The Zero 1.12.0 rehearsal on 2026-11-30 repeated both the unpatched and patched runs.
+The unpatched cache made 12 authorization requests in each of three quiet windows.
+The patched cache made zero in each window and passed the revocation, expiry,
+outage recovery and restart checks.
 
 A separate raw-WebSocket case placed two sockets in one client group, with
 different fixed expiry times and independent message records. Earlier runs observed

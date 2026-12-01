@@ -508,34 +508,6 @@ async def test_start_up_pass_rebuilds_boards_stored_before_a_section(
     assert await backfill(_sessions(session)) == 0
 
 
-async def test_start_up_pass_rebuilds_boards_whose_statistics_predate_a_field(
-    client, session, users
-):
-    """A board whose stored statistics lack `task_corr_marks` is rebuilt once."""
-    from ge_api.db.tables import AnalyzeBoardPart
-    from ge_api.services.analyze_parts import BOARD_PART
-
-    await _saved(client, session)
-    built = AnalyzeBoardPart.part == BOARD_PART
-    stated = built & AnalyzeBoardPart.content.has_key("stats")
-    stored = await session.scalar(sa.select(sa.func.count()).where(stated))
-    # Statistics computed before the field: the key is gone and the digest is stale.
-    await session.execute(
-        sa.update(AnalyzeBoardPart)
-        .where(stated)
-        .values(
-            content=AnalyzeBoardPart.content.op("#-")(
-                sa.cast(["stats", "task_corr_marks"], ARRAY(sa.Text))
-            ),
-            digest="before-marks",
-        )
-    )
-    backfill = analyze_stats.backfill_board_sections
-    assert stored and await backfill(_sessions(session)) == stored
-    await rebuild_all_marked(worker_sessions(session))
-    assert await backfill(_sessions(session)) == 0
-
-
 async def test_start_up_pass_rebuilds_boards_whose_frontier_predates_complete(
     client, session, users
 ):

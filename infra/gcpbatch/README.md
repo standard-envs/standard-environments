@@ -13,6 +13,10 @@ cd .. && terraform init -backend-config=bucket=<project>-tfstate && terraform ap
 terraform output            # names -> GE_GCPBATCH__* (see below)
 ```
 
+That is a new project's first bring-up. After it, every merge's Deploy applies this root
+(`infra/terraform-roots.toml`, okf/runbooks/main-vm.md "After a merge that changes the VM's
+config"), so a change here goes live by merging it, not by a hand `terraform apply`.
+
 Runtime settings, all names:
 
 | Setting | Output |
@@ -63,7 +67,9 @@ from Artifact Registry (apex env is 5.57 GB: ~5.5 min per phase). Bake once:
 per dataset and a single family would grow without bound, so bake `--family
 ge-batch-<dataset>` (e.g. `ge-batch-apex-agents`) holding the runner plus that
 dataset's env/grader images, and list it under `datasets` in the tfvars.
-`make tf-apply` resolves the family; `terraform output -json dataset_boot_images`
+Deploy's apply of this root resolves the family: the next merge's, or, after a bake
+with no merge, the one a dispatched `gh workflow run migrate-database.yml` starts.
+`terraform output -json dataset_boot_images`
 feeds `GE_GCPBATCH__DATASET_BOOT_IMAGES`. The runner still pulls by digest; with the layers
 resident that is a manifest check. Rebake after every `scripts/push_task_image.py`.
 
@@ -193,7 +199,7 @@ us-east1, `ge-batch-subnet-<region>` elsewhere):
     terraform output -json subnetworks
     # {"us-east1":"ge-batch-subnet","us-east4":"ge-batch-subnet-us-east4", ...}
 
-Adding a region is one map entry plus `terraform apply`; the runtime picks it up when its
+Adding a region is one map entry, which the merge's Deploy applies; the runtime picks it up when its
 candidate is added to `GE_GCPBATCH__PLACEMENTS`.
 
 The poc estate declares all nine US regions in `poc.auto.tfvars` (applied 2026-09-03:

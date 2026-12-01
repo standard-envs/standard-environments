@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/gateway-socket-resolver"
+  at: "2026-12-01T00:13:59.879362Z"
+  kind: reread
+  status: pass
+  method: "Read Context, Decision 1-7, the Auth/BYOK and management isolation amendments, and Consequences against the main.tf diff (one env var, USE_V2_MIGRATION_RESOLVER=false, on the gateway service). Decision 2's Cloud SQL connector socket and Decision 3's v1.109.0 pin stay true. The GE-265 and 232 sections and later were not read."
+  details: "No note text changes: the gateway now runs LiteLLM's v1 migration resolver so its socket database URL keeps working on 1.109.0; nothing this ADR decides moved."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/gateway-socket-resolver"
+  at: "2026-12-01T00:14:01.245001Z"
+  kind: reread
+  status: pass
+  method: "Read the Deploy gateway-job, image mirroring and apply-failure sections against main.tf and the local socket-only Postgres runs of the 1.109.0 and 1.100.4 images; the rest of the runbook was searched for resolver, migration and DATABASE_URL, with no other hit."
+  details: "Adds the 1.109.0 v2-resolver startup failure and its USE_V2_MIGRATION_RESOLVER=false fix to the failure table, and a step to start a new LiteLLM image on a socket-only Postgres before moving litellm_image."

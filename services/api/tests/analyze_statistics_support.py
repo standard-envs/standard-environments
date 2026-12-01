@@ -5,19 +5,18 @@ import random
 from collections.abc import Callable, Sequence
 from typing import NamedTuple
 
-from ge_api.services.analyze_statistics import RESOURCES, SHARES, TrialValue
+from ge_api.services.analyze_statistics import TrialValue
 
 #: One 'org/name' task key per index, as the board stores them.
 TASK = "org/t{:03d}".format
 
 
 class Fixture(NamedTuple):
-    """The four arguments `group_statistics` takes."""
+    """The three arguments `group_statistics` takes."""
 
     values: list[TrialValue]
     ids: list[str]
     compared: list[str]
-    judged: set[str]
 
 
 def _ids(count: int) -> list[str]:
@@ -49,10 +48,8 @@ def _rows(
     ids: list[str],
     grid: Sequence[Sequence[float | None]],
     attempts: int = 1,
-    extras: bool = False,
 ) -> list[TrialValue]:
-    """Trial values for every cell of *grid* that is not None, a row per attempt; with
-    *extras*, the resources, tool shares and output tokens a repeated run records."""
+    """Trial values for every cell of *grid* that is not None, a row per attempt."""
     values = []
     for config, row in zip(ids, grid, strict=True):
         for index, score in enumerate(row):
@@ -63,38 +60,19 @@ def _rows(
                 jitter = 0.0 if attempts == 1 else 0.2 * (rng.random() - 0.5)
                 reward = min(1.0, max(0.0, round(score + jitter, 2)))
                 values.append(TrialValue(config, task, "reward", reward, trial))
-                if not extras:
-                    continue
-                shares = [rng.random() for _ in SHARES]
-                columns = {
-                    RESOURCES[0]: 0.1 + rng.random(),
-                    RESOURCES[1]: 60 + 100 * rng.random(),
-                    RESOURCES[2]: float(int(5 + 30 * rng.random())),
-                    "output_tokens": float(int(1000 + 4000 * rng.random())),
-                    **{k: s / sum(shares) for k, s in zip(SHARES, shares, strict=True)},
-                }
-                values += [
-                    TrialValue(config, task, k, v, trial) for k, v in columns.items()
-                ]
     return values
 
 
 def _grid_fixture(seed: int, configs: int, tasks: int) -> Fixture:
     """One attempt per task over *configs* groups, all of them compared."""
     rng, ids = random.Random(seed), _ids(configs)
-    return Fixture(_rows(rng, ids, _grid(rng, configs, tasks)), ids, ids, set())
+    return Fixture(_rows(rng, ids, _grid(rng, configs, tasks)), ids, ids)
 
 
 def _repeated() -> Fixture:
-    """Three attempts of every task with the extra measures, half the trials judged."""
+    """Three attempts of every task."""
     rng, ids = random.Random(4), _ids(6)
-    values = _rows(rng, ids, _grid(rng, 6, 40), attempts=3, extras=True)
-    return Fixture(values, ids, ids, {v.trial for v in values if hash_parity(v.trial)})
-
-
-def hash_parity(trial: str) -> bool:
-    """A fixed half of the trials: ids whose character codes sum to an even number."""
-    return sum(map(ord, trial)) % 2 == 0
+    return Fixture(_rows(rng, ids, _grid(rng, 6, 40), attempts=3), ids, ids)
 
 
 def _edges() -> Fixture:
@@ -108,7 +86,7 @@ def _edges() -> Fixture:
         row[5] = None
     grid[0][5] = 0.4
     grid[5][6:10] = [None] * 4
-    return Fixture(_rows(rng, ids, grid), ids, ids, set())
+    return Fixture(_rows(rng, ids, grid), ids, ids)
 
 
 def _missing() -> Fixture:
@@ -118,15 +96,13 @@ def _missing() -> Fixture:
     for config, step in ((7, 4), (8, 3), (9, 5)):
         for index in range(0, 80, step):
             grid[config][index] = None
-    return Fixture(_rows(rng, ids, grid), ids, ids[:6], set())
+    return Fixture(_rows(rng, ids, grid), ids, ids[:6])
 
 
 def _flat() -> Fixture:
     """Every reward 0.5."""
     ids = _ids(5)
-    return Fixture(
-        _rows(random.Random(0), ids, [[0.5] * 12 for _ in ids]), ids, ids, set()
-    )
+    return Fixture(_rows(random.Random(0), ids, [[0.5] * 12 for _ in ids]), ids, ids)
 
 
 #: Fixtures by name. Groups of seven or fewer take the exact ordering count, eight or

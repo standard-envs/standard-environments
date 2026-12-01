@@ -300,6 +300,18 @@ async def catalog_tasks(
     return {task.task_id: (task, name) for task, name in rows.tuples()}
 
 
+async def benchmark_tasks(session: AsyncSession, label: str) -> list[Task]:
+    """Every task a search under the benchmark *label* could return, runnable or not."""
+    hits = _members(
+        CatalogFilters(benchmarks=(label,), include_not_runnable=True)
+    ).subquery()
+    return list(
+        await session.scalars(
+            sa.select(Task).join(hits, hits.c.task_id == Task.task_id)
+        )
+    )
+
+
 async def _labels(
     session: AsyncSession, task_ids: list[UUID]
 ) -> dict[UUID, dict[str, tuple[str, ...]]]:

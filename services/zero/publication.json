@@ -40,6 +40,7 @@
     {
       "table": "analyze_dataset_model_stats",
       "columns": [
+        "board_id",
         "computed_at",
         "page",
         "page_id",
@@ -52,6 +53,7 @@
     {
       "table": "analyze_dataset_stats",
       "columns": [
+        "board_id",
         "computed_at",
         "dataset_id",
         "group_id",
@@ -67,6 +69,7 @@
       "table": "analyze_group_stats",
       "columns": [
         "benchmark_id",
+        "board_id",
         "computed_at",
         "group_id",
         "group_position",
@@ -82,6 +85,7 @@
     {
       "table": "analyze_model_stats",
       "columns": [
+        "board_id",
         "computed_at",
         "page",
         "page_id",
@@ -97,6 +101,13 @@
         "board_id",
         "key",
         "page_id"
+      ]
+    },
+    {
+      "table": "campaign_keys",
+      "columns": [
+        "campaign_id",
+        "key"
       ]
     },
     {
@@ -219,9 +230,11 @@
     {
       "table": "run_list_parts",
       "columns": [
+        "has_outcomes",
         "has_preference",
         "job_id",
         "key",
+        "outcomes",
         "part",
         "preference"
       ]

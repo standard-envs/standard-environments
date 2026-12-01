@@ -12,7 +12,6 @@ const versions = {
 
 describe("HarnessVersionPicker", () => {
   it.each([
-    ["campaign", "Enter a cataloged release to start the campaign."],
     ["comparison", "Enter a cataloged release for this comparison card."],
   ] as const)(
     "describes the required release on a blank %s card",

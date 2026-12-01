@@ -509,7 +509,6 @@ const agentVerdictWireSchema = z.object({
   compaction: z.boolean().default(false),
   compaction_least_context: z.number().int().nonnegative().default(0),
   compaction_most_context: z.number().int().positive().nullable().default(null),
-  release_pinnable: z.boolean().default(true),
   reason: z.string().min(1).nullable(),
   routing: harnessRoutingWireSchema,
 });
@@ -1332,7 +1331,6 @@ function agentVerdictFieldsFromWire(
       ? { satisfyingCredentialSource: agent.satisfying_credential_source }
       : {}),
     ...(agent.credential_choice_required ? { credentialChoiceRequired: true } : {}),
-    ...(agent.release_pinnable ? {} : { releasePinnable: false }),
     ...(agent.compaction
       ? {
           compaction: true,
@@ -2203,6 +2201,7 @@ const endpointCreatedWireSchema = z.object({
   connector: connectorWireSchema.nullable(),
 });
 
+/** One endpoint read from the wire, its snake_case fields mapped to camelCase. */
 function endpointFromWire(
   wire: z.infer<typeof endpointWireSchema>,
 ): ModelEndpoint {
@@ -2381,8 +2380,8 @@ export async function updateEndpoint(
   );
 }
 
-/** Declare (or clear, with null) the GGUF quantization of a model the server
-    did not describe; a probed value keeps precedence on the next refresh. */
+/** Declare (or clear, with null) a GGUF quantization; one made after a rejected
+    report is the override, and clearing it brings the mark back. */
 export async function declareEndpointModelQuantization(
   endpointId: string,
   gatewayAlias: string,

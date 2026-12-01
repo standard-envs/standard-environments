@@ -1041,16 +1041,8 @@
     ]
   },
   {
-    "part": "[\"stats\", \"task_corr\"]",
-    "digest": "391f3326d9256c6cb13b435f07b793e2506b768068b86c0a75c53fb48b9bea35",
-    "content": {
-      "tasks": [],
-      "r": []
-    }
-  },
-  {
     "part": "[\"board\"]",
-    "digest": "17b84cd6f1bc46988415b341cf3dcd4c20b63d927709d6452ce5b3f0669ffdd0",
+    "digest": "25fe14b6cb9ec806abf7c80f8773f6064b4c370e0af12c0b6ea78137638485ca",
     "content": {
       "cells": [],
       "group": {
@@ -1152,12 +1144,7 @@
             "ci_low": -0.24035369729992823,
             "p_holm": 0.12961172022151082,
             "p_sign": 0.25,
-            "ci_high": 0.9070203639665948,
-            "p_mcnemar": 0.5,
-            "p_wilcoxon": null,
-            "mcnemar_a_only": 2,
-            "mcnemar_b_only": 0,
-            "normalized_gain": 0.4545454545454545
+            "ci_high": 0.9070203639665948
           },
           {
             "a": "c1",
@@ -1169,12 +1156,7 @@
             "ci_low": -0.9070203639665948,
             "p_holm": 0.12961172022151082,
             "p_sign": 0.25,
-            "ci_high": 0.24035369729992823,
-            "p_mcnemar": 0.5,
-            "p_wilcoxon": null,
-            "mcnemar_a_only": 0,
-            "mcnemar_b_only": 2,
-            "normalized_gain": -0.8333333333333333
+            "ci_high": 0.24035369729992823
           }
         ],
         "power": {
@@ -1195,25 +1177,19 @@
                 "pass1": 0.6666666666666666,
                 "ci_low": 0.09429932405024613,
                 "ci_high": 0.9915962413403874,
-                "ci_method": "Clopper-Pearson over tasks",
-                "consistency": null,
-                "mixed_share": null
+                "ci_method": "Clopper-Pearson over tasks"
               },
               "0.5": {
                 "pass1": 0.6666666666666666,
                 "ci_low": 0.09429932405024613,
                 "ci_high": 0.9915962413403874,
-                "ci_method": "Clopper-Pearson over tasks",
-                "consistency": null,
-                "mixed_share": null
+                "ci_method": "Clopper-Pearson over tasks"
               },
               "0.7": {
                 "pass1": 0.3333333333333333,
                 "ci_low": 0.008403758659612645,
                 "ci_high": 0.9057006759497537,
-                "ci_method": "Clopper-Pearson over tasks",
-                "consistency": null,
-                "mixed_share": null
+                "ci_method": "Clopper-Pearson over tasks"
               }
             },
             "cover": {
@@ -1241,10 +1217,8 @@
             },
             "k_max": 1,
             "k_min": 1,
-            "cvar20": 0.2,
             "boot_low": 0.20000000000000004,
-            "boot_high": 1.0,
-            "stable_share": null
+            "boot_high": 1.0
           },
           "c1": {
             "n": 3,
@@ -1255,25 +1229,19 @@
                 "pass1": 0.6666666666666666,
                 "ci_low": 0.09429932405024613,
                 "ci_high": 0.9915962413403874,
-                "ci_method": "Clopper-Pearson over tasks",
-                "consistency": null,
-                "mixed_share": null
+                "ci_method": "Clopper-Pearson over tasks"
               },
               "0.5": {
                 "pass1": 0.0,
                 "ci_low": 0.0,
                 "ci_high": 0.7075982261787133,
-                "ci_method": "Clopper-Pearson over tasks",
-                "consistency": null,
-                "mixed_share": null
+                "ci_method": "Clopper-Pearson over tasks"
               },
               "0.7": {
                 "pass1": 0.0,
                 "ci_low": 0.0,
                 "ci_high": 0.7075982261787133,
-                "ci_method": "Clopper-Pearson over tasks",
-                "consistency": null,
-                "mixed_share": null
+                "ci_method": "Clopper-Pearson over tasks"
               }
             },
             "cover": {
@@ -1301,10 +1269,8 @@
             },
             "k_max": 1,
             "k_min": 1,
-            "cvar20": 0.0,
             "boot_low": 0.0,
-            "boot_high": 0.4000000000000001,
-            "stable_share": null
+            "boot_high": 0.4000000000000001
           }
         },
         "omnibus": null,
@@ -1350,8 +1316,6 @@
             "ability": -1.073093745561284
           }
         },
-        "length_bias": null,
-        "stable_solve": 0.85,
         "irt_difficulty": {
           "dev-contributor/t-9b9285": {
             "se": 1.5202611211494996,
@@ -2024,7 +1988,6 @@
           "config_aggregate": "mean"
         }
       ],
-      "repeats": [],
       "frontier": [
         {
           "cost": 0.25,

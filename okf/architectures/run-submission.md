@@ -3684,7 +3684,7 @@ launcher's agent selector. The submitted intent (`gateway: "litellm"`,
 
 ## Harness versions (2026-09-23)
 
-The benchmark launcher and campaign start submit the Version field's exact release in `harness_versions`. An uncataloged launch release returns 409 with the display text in `detail` and a `harness_version_refusal` object identifying the harness and release. For a comparison that object also carries the one-based `comparison_run` index. The launcher uses these fields to place the refusal on the card that submitted it. A campaign start needs a cataloged version to lock, and a campaign join keeps that pin. The start's Harness list greys out a harness with no release row (2026-11-26, [Campaigns](campaigns.md)).
+The benchmark launcher and campaign start submit the Version field's exact release in `harness_versions`. An uncataloged launch release returns 409 with the display text in `detail` and a `harness_version_refusal` object identifying the harness and release. For a comparison that object also carries the one-based `comparison_run` index. The launcher uses these fields to place the refusal on the card that submitted it. A campaign start locks the cataloged release it freezes, and a harness with no release to freeze starts an unpinned campaign. A join to a locked campaign keeps that pin; a join to an unpinned campaign launches on its own pick, and any release counts.
 
 Launch requests (`JobSubmitRequest`, `RunGroupLaunchRequest`) carry `harness_versions`, a harness to CLI release map. Before any child job exists, the job and run-group routers and the `ge-ingest job-submit` CLI call `freeze_launch_versions` (which freezes the launch's targets, else its agents, and re-raises a refusal as the caller's own error) once, so every child of one launch runs the same release: a cataloged pick is kept, a pickable harness left out takes its newest live release, and a harness with no release row or no catalog rows runs unpinned as before. The worker's hourly `harness-release-sync` Schedule keeps that newest release current; an unpinned trial runs whatever CLI its environment image baked in, which can be too old for a new model (a baked codex 0.153.4 refused gpt-6.1-sol). A pick outside the catalog, or any pick while `GE_HARNESS_VERSIONS_ENABLED` is off, is refused with 409, before sandbox resolution can start an image publish. A `/jobs` request that replays an active job keeps that job's frozen release for every harness it did not pick explicitly, so a newer catalog release does not turn the replay into a 409; run groups replay before any freeze. The `ge-ingest job-submit` CLI freezes the same way the API does. The catalog and release rows are described in [Harness release catalog](harness-release-catalog.md).
 
@@ -4012,10 +4012,13 @@ its own benchmark check (`_require_custom_benchmark_scope`).
 
 - key `(job_id, part, key)`, cascading from the run's row, indexed on `(key, job_id)`;
 - `part` names a `PARTS` entry, and `key` is the one key whose holder reads the part;
-- `body` holds the `RunRead` fields it changes: its `trial_rewards` join the row's, and any
-  other field replaces the row's (`assemble_run`);
+- `body` holds the `RunRead` fields it changes: its `trial_rewards` join the row's, its
+  `trial_outcomes` are left out of every REST read, and any other field replaces the row's
+  (`assemble_run`);
 - generated columns `has_preference` and `preference` expose only the presence and value of
-  `human_preference`, preserving an explicit null; one `ALTER TABLE` fills existing rows.
+  `human_preference`, preserving an explicit null; one `ALTER TABLE` fills existing rows;
+- generated columns `has_outcomes` and `outcomes` (2026-11-30, migration `5d81c3f9a2b7`) expose
+  only the body's `trial_outcomes`, for Zero's task-family totals, below.
 
 Parts are rows, never columns, because a reader that filters rows (Zero) cannot hide a column
 from someone who may read the row. `PARTS` in `services/run_list_rows.py` is the registry:
@@ -4052,6 +4055,19 @@ run holds a trial that is not open to every reader of the run (`_readers` return
 covering the run's `reach`), `row` stores `DERIVED_RUN_FIELDS` from the run's open trials alone
 (`subset_run_read`), and each key that opens a restricted trial stores its own
 `DERIVED_RUN_FIELDS` in `run_list_parts` where they differ from `row`. A
+`row` also stores `trial_outcomes` (2026-11-30, calculation version 5), which no REST read
+returns: per trial of the run whose stored outcome is filed under the job's own task, its public
+configuration digest, `eligible`, `graded` (a `score_reward`), `solved`, its `display_reward` and
+the grade trial ids of its root run trial (`TrialGrade.run_trial_id`). A trial goes in `row` or in
+its reader keys' parts as its reward does, and each grade trial follows its own `_readers`, so a
+key that reads a grade `row` does not carries the trial again with that grade. A key that reads a
+grade but not its restricted trial gets only `{"grades": [...]}` for it, which adds to an entry
+another key gave and opens no trial alone; a reader merges a trial's entries and unions the grade
+ids. `assemble_run` skips a part that holds nothing but `trial_outcomes`, since it is no share. Zero's `runs.byFamily` folds them into the totals and
+grade counts `POST /runs/by-tasks` computes per request (`run_totals.py`), held equal by
+`test_run_list_outcomes.py` for the run owner and a stranger. A grading job's share keys come
+from `_keys` on that job, and a `live:` share of it is never followed, so a run's parts do not
+change with the batch that stores it (`test_a_runs_outcome_parts_do_not_depend_on_its_batch`). A
 regrade's `human_preference` points at its source run's answer only in `row` when everyone reads
 the source trial; otherwise each reader key of the source trial gets the pointed answer in its
 part, written only where it differs from the run's own. `can_retry_agent` is never stored and
@@ -4137,6 +4153,10 @@ named each published benchmark until that pass had run; it now returns the store
 Version 4 (2026-11-29) asks for every row once more so each member run of a published
 benchmark gains `cb:open:<benchmark id>`; it needs no migration, because the
 `custom_benchmarks` ask already names a benchmark's member-task runs.
+Version 5 (2026-11-30) asks for every row once more so each gains `trial_outcomes`; its
+migration adds the `trial_outcomes` ask (`ASK_TABLES`, seeded by the outcome's own `job_id`,
+with JIT off like every ask function), so a projection that changes an outcome rewrites its
+run's row.
 Both this consumer and `run_group_summaries` run one loop,
 `serve_asks` in `services/ask_consumer.py`: start ask, drain, failure-only backoff, and an idle
 wait with no timer; only the summaries pass a gap after a pass that did work.
@@ -4246,6 +4266,14 @@ statements. The widest single write, one dataset's members, reaches 2,978 runs; 
 them took a median 14.4 s (3.8 to 22.4 s, 1,078 statements). One pass over all 10,670 runs,
 the backfill, took 22.2 s once. Those figures are for one commit over all the runs; a pass now
 commits every 500, and only a failing batch's runs go alone, 1 to 7 minutes at those medians.
+
+### Builder run times (2026-11-30)
+
+`run_visibility.account_run_keys()` names the stored keys every non-operator account holds
+whoever it is: its audiences (`audience:public`, `audience:signed_in`) and `bench:open`. The
+benchmark builder's `task_times`, which takes no principal, counts a run whose `run_list_keys`
+hold one of them ([benchmark builder](benchmark-builder.md), Run times), so it reads what any
+signed-in account could, for admins too.
 
 ### Member counts (2026-11-18)
 
@@ -5113,3 +5141,17 @@ custom benchmark rounds, leaderboard tables and round-completion views display j
 and model through `displayModelName` or `judgesText`. A `REWARDKIT_JUDGE` value shaped as
 `openai/byok/<provider>/<model>` loses only that prefix in the label; the stored judge
 snapshot and transcript retain the original fields.
+
+## Catalog harnesses in launch selectors (2026-11-30)
+
+Both trial-launch surfaces — `BenchmarkRunLauncher` (`web/src/app/(app)/runs/benchmark-run-launcher.tsx`)
+and `useTargetPick` (`web/src/components/run-setup.tsx`, when `pluginPicks` is false) — read
+`useAgentCatalog` (`web/src/data/agent-catalog-hooks.ts`) in addition to `usePickerRoster` and
+merge missing `GET /agents/catalog` items with `selectorVerdictsWithCatalog` / `withCatalogHarnesses`
+(`web/src/lib/harness-routing.ts`).
+Unintegrated catalog harnesses render as disabled `unavailable` options in `AgentSelector` with
+their catalog blockers or status in `title` and `Harness compatibility`, keeping every `/harnesses`
+library entry visible on launch forms while `GET /agents` remains the runtime-discoverable roster;
+a pending or failed initial roster read with empty cached `verdicts`/`unreadable` leaves the
+selector unpopulated (while a failed refetch preserves cached verdicts and catalog merges), and a
+pending or failed catalog read leaves the runtime roster intact without blocking launch.

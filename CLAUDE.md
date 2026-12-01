@@ -34,10 +34,11 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 2. Every fix has a test that fails before it and passes after it.
 3. Fixtures match the shape production writes.
 4. Never weaken an assertion to go green.
-5. Use your own test database: `postgresql+asyncpg://ge:ge@localhost:5432/ge_test_<ticket>` in `GE_API_TEST_DATABASE_URL`.
+5. A test that needs a database (rule 9) uses your own: `postgresql+asyncpg://ge:ge@localhost:5432/ge_test_<ticket>` in `GE_API_TEST_DATABASE_URL`.
 6. Before blaming a change for a red test, re-run it alone on a freshly created test database.
 7. Run each test suite and gate on one lane per 25 test files, up to four and only from free slots, at most ten lanes at a time, each on its slot's worker database, as [pre-push reviews](okf/runbooks/pre-push-reviews.md) describes.
 8. Never write a tautological test, one that still passes when the code under test is broken (it asserts only that a mock returned what it was given, or compares against a value the code itself computed); if you cannot write one that catches a real break, write none and hand the test to a Haiku subagent (Luna in Codex; an exception to Agents rule 1) that follows the `test-driven-development` skill and checks its work with `test-guard`.
+9. Every new test runs in under a second: unit-test the function with mocks, never build real database rows, boards or API flows where a mock exercises the same behavior, and an existing test file averaging over five seconds a test is deleted, not sped up, with its behavior rewritten later under this rule, and this rule wins over any skill that prefers real code to mocks, including rule 8's `test-driven-development` (STA-107).
 
 ## Evidence
 
@@ -81,9 +82,9 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 
 ## Plans
 
-1. A plan is written to `.notes/plans/` by absolute path, and a Claude Code session also publishes it as a private Claude doc the principal can comment on, gives the full URL, and applies each comment to the doc and the file together.
+1. A plan is written to `.notes/plans/` by absolute path and posted to its Linear issue (in the description, or in a Linear document linked from it), where the principal comments, and each comment is applied to that Linear copy and the file together.
 2. Start from what already runs: the first design offered is the smallest change to existing code and infrastructure, and a new component (proxy, service, platform, sidecar) is proposed only with the reason the existing pieces cannot do the job.
-3. Every piece of work keeps one logbook, a private Claude doc linked from its plan (a session that cannot make one writes `.notes/logbooks/<work>.md`), updated as the work happens and written like a tutorial someone could rebuild the work from: each step and its command, what was tried, what failed, why, and what fixed it, with secret values never written down.
+3. Every piece of work keeps one logbook, a Linear document linked from its issue (a session that cannot reach Linear writes `.notes/logbooks/<work>.md`), updated as the work happens and written like a tutorial someone could rebuild the work from: each step and its command, what was tried, what failed, why, and what fixed it, with secret values never written down.
 
 ## Git and pull requests
 
@@ -111,9 +112,9 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 10. Run a check only where it has something to judge: a code review, gate or suite is skipped for a change it cannot assess (prompt, skill or brief text, docs, rules files like this one, a version bump), the push goes up with `--no-verify` when the hook would demand it, and the PR body names what was skipped and why.
 11. Push through the pre-push hook, which selects the tests itself from the complete PR diff (the changed tests, every test that names a changed path, and the tests `scripts/surface_map.py` finds aimed at the code that changed, remapped before every push), and its printed selection is the record; outside a team lane under Agents rule 10, a red test, even one unrelated to the change, is fixed and the hook run again before the push, and `--no-verify` is only for a held gate lock or a change rule 10 exempts, named in the PR body.
 12. Review bots read the diff statically and are not always right about what runs, so check each finding against running behavior (its failing test, production data, or the page) before acting on it, and after any review round that changes what a page shows, walk that page again on worktree servers before calling the PR ready.
-13. A PR's fifth review round is its last (2026-11-16: PRs were taking whole days of review rounds): stop pushing fixes to it, tell the principal it is ready to merge and which valid findings remain (or merge it yourself when they have given you permission), and fix those findings in a follow-up PR, watched under rule 4.
-14. `uv run python scripts/merge_check.py <pr>` tests a PR on the main it will land on; whoever merges runs it at their discretion, such as when main has moved under the code the PR changes, and then merges with the `--match-head-commit` command it prints; once it runs, the PR merges only after a passing run, and a run that errors or stops because main moved is handled as "Merge-result check" in `okf/runbooks/pre-push-reviews.md` says.
-<!-- Review note (PR 2704): the principal made this check discretionary on 2026-11-23, so a review asking to make it mandatory again is answered, not applied;
+13. A PR's fifth review round is its last (2026-11-16: PRs were taking whole days of review rounds): stop pushing fixes to it, tell the principal it is ready to merge and which valid findings remain (or merge it yourself when they have given you permission), and fix those findings in a follow-up PR, watched under rule 4, except that when two or fewer valid findings remain, the session uses its judgment to fix them in the same PR instead.
+14. Merge with `gh pr merge <pr> --squash --match-head-commit <vetted head>` and no merge-result check: `scripts/merge_check.py` is not run before a merge (2026-11-30: it stopped on its own setup and on main moving instead of judging the PR).
+<!-- Review note: the principal retired the merge-result check on 2026-11-30, so a review asking to run it before a merge is answered, not applied;
      a required merge-result gate would belong server-side, not in this rule. -->
 
 ## After merge

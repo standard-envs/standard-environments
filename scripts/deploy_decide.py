@@ -33,6 +33,8 @@ DEPLOYABLE = (
     "scripts/release_healer.py",
     "okf/research/gateway-smokes.json",
 )
+#: Paths Deploy's gateway job applies with Terraform (infra/litellm/gcp mounts them).
+GATEWAY = ("infra/litellm/",)
 MIGRATION_RUNBOOK = "okf/runbooks/approved-database-migrations.md"
 BUILD_RUN_TITLE = re.compile(r"Build images ([0-9a-f]{40})")
 BUILD_ACTIVE_STATES = ("queued", "pending", "in_progress")
@@ -70,6 +72,50 @@ def pending_decision(
     paths = deployable(changed_since(since, head, cwd=cwd))
     if not paths:
         return False, f"nothing deployable changed in {since}...{head}"
+    return True, f"{since}...{head} changes {', '.join(paths)}"
+
+
+def gateway_decision(
+    since: str, head: str, *, failed: str = "", cwd: Path = REPO_ROOT
+) -> tuple[bool, str]:
+    """Whether Deploy applies the gateway for `head`: after a failed newest attempt it
+    contains, never when that attempt is newer, else when infra/litellm/ changed."""
+
+    def contains(newer: str, older: str) -> bool:
+        """Whether `newer` has `older` in its history (or is it)."""
+        ancestry = ["git", "merge-base", "--is-ancestor", older, newer]
+        done = subprocess.run(ancestry, cwd=cwd, check=False)
+        # Exit 1 is "not an ancestor"; any other status (an unknown commit, a signal)
+        # is an error.
+        if done.returncode not in (0, 1):
+            raise subprocess.CalledProcessError(done.returncode, ancestry)
+        return done.returncode == 0
+
+    # Main is linear, so a failed commit git cannot order against head is off main (a
+    # rewrite, its object perhaps still here); retrying head is the one way out of it.
+    known = ["git", "cat-file", "-e", f"{failed}^{{commit}}"]
+    placed = bool(failed) and (
+        subprocess.run(known, cwd=cwd, check=False).returncode == 0
+        and (contains(head, failed) or contains(failed, head))
+    )
+    if failed and not placed:
+        # A head older than the last success would still undo that success.
+        if since and contains(since, head) and not contains(head, since):
+            return False, f"the gateway apply at {since} already carries {head}"
+        return True, f"the newest gateway apply attempt, at {failed}, did not succeed"
+    if failed and contains(head, failed):
+        return True, f"the newest gateway apply attempt, at {failed}, did not succeed"
+    # A failed apply may leave a newer commit partly live; an older one would undo it.
+    if failed and contains(failed, head):
+        return (
+            False,
+            f"the newer gateway apply attempt at {failed} already carries {head}",
+        )
+    if not since:
+        return True, "no successful gateway apply on record"
+    paths = [p for p in changed_since(since, head, cwd=cwd) if p.startswith(GATEWAY)]
+    if not paths:
+        return False, f"nothing under infra/litellm/ changed in {since}...{head}"
     return True, f"{since}...{head} changes {', '.join(paths)}"
 
 
@@ -237,6 +283,10 @@ def main(argv: list[str] | None = None) -> int:
     pending.add_argument(
         "--retry", action="store_true", help="the last release attempt did not succeed"
     )
+    gateway = commands.add_parser("gateway", help="print gateway=true|false")
+    gateway.add_argument("--since", default="")
+    gateway.add_argument("--head", required=True)
+    gateway.add_argument("--failed", default="")
     stale = commands.add_parser("superseded", help="print SUPERSEDED=true|false")
     stale.add_argument("--commit", required=True)
     stale.add_argument("--last", action="append", default=[])
@@ -285,6 +335,11 @@ def main(argv: list[str] | None = None) -> int:
         decision, reason = pending_decision(args.since, args.head, retry=args.retry)
         print(f"deploy: {reason}", file=sys.stderr)
         print(f"deploy={'true' if decision else 'false'}")
+        return 0
+    if args.command == "gateway":
+        decision, reason = gateway_decision(args.since, args.head, failed=args.failed)
+        print(f"gateway: {reason}", file=sys.stderr)
+        print(f"gateway={'true' if decision else 'false'}")
         return 0
     if args.command == "superseded":
         # The newest success and the newest attempt: a failed one may have moved the VM.

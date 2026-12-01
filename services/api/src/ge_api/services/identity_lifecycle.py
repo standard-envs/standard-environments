@@ -154,7 +154,10 @@ class IdentityLifecycle:
     ) -> tuple[int, bool]:
         """One page in one transaction: its event count and whether the cursor moved."""
         # Imported here: the board rule's modules read principals through this one.
-        from ge_api.services.board_keys import store_account_board_keys
+        from ge_api.services.board_keys import (
+            lock_board_keys,
+            store_account_board_keys,
+        )
 
         async with self._sessions() as session, session.begin():
             await identity_lock(session, f"workos-deletion-feed\n{self._provider}")
@@ -178,6 +181,9 @@ class IdentityLifecycle:
             for row in ordered:
                 await identity_lock(session, f"{self._provider}\n{row.data.id}")
             if rows:
+                # Locked before the tombstones: an emptied list drops its account's keys
+                # in that statement, rows a key write in flight may be about to delete.
+                await lock_board_keys(session)
                 # One statement, so its trigger locks the page's accounts in id order.
                 await session.execute(
                     insert(IdentityDeletion)

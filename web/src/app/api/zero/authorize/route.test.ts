@@ -29,9 +29,9 @@ it("forwards only the scoped bearer and resource IDs without a WorkOS session", 
 });
 
 /** The bridge passes on each kind a Zero query still asks the endpoint about, whatever its table. */
-it("forwards every resource kind the Zero handler asks Python about: analyses and campaigns too", async () => {
+it("forwards every resource kind the Zero handler asks Python about: analyses and improvement issues", async () => {
   vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
-  const asked = [{ kind: "analysis", id: resources[0].id }, { kind: "campaign", id: resources[0].id }];
+  const asked = [{ kind: "analysis", id: resources[0].id }, { kind: "improvement_issue", id: resources[0].id }];
   const fetch = vi.fn(async () => Response.json({ user_id: "alice", allowed: asked, epoch: 1 }));
   vi.stubGlobal("fetch", fetch);
   const response = await POST(new Request("https://app.example/api/zero/authorize", { method: "POST", headers: { Authorization: token }, body: JSON.stringify({ resources: asked }) }));
@@ -57,7 +57,7 @@ it.each([
   ["dataset model", { settingsId: resources[0].id, owner: "dataset" as const }],
 ] as const)("still forwards a bounded %s page selection, with or without its board, for an earlier Zero service", /** The selection reaches the endpoint unchanged, alone and with its board. */ async (_kind, page) => {
   vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
-  const fetch = vi.fn(async () => Response.json({ user_id: "alice", allowed: [], pages: [] }));
+  const fetch = vi.fn(/** The endpoint allows nothing and names no page. */ async () => Response.json({ user_id: "alice", allowed: [], pages: [] }));
   vi.stubGlobal("fetch", fetch);
   for (const pages of [[page], [{ ...page, includeBoard: true }]]) {
     const response = await POST(new Request("https://app.example/api/zero/authorize", { method: "POST", headers: { Authorization: token }, body: JSON.stringify({ resources: [], pages }) }));
@@ -111,14 +111,14 @@ it("forwards every resource kind a Zero query names, analyses included", async (
   vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
   const fetch = vi.fn(async () => Response.json({ user_id: "alice", allowed: [], pages: [] }));
   vi.stubGlobal("fetch", fetch);
-  const kinds = ["campaign", "analysis"];
+  const kinds = ["improvement_issue", "analysis"];
   const response = await POST(new Request("https://app.example/api/zero/authorize", { method: "POST", headers: { Authorization: token },
     body: JSON.stringify({ resources: kinds.map((kind) => ({ kind, id: resources[0].id })) }) }));
   expect(response.status).toBe(200);
 });
 
 /** The bridge admits only the kinds a Zero query still names, so a moved kind is no longer forwarded. */
-it.each(["task", "trial", "analyze_board"])("refuses the %s kind, which Zero reads from stored keys", async (kind) => {
+it.each(["task", "trial", "analyze_board", "campaign"])("refuses the %s kind, which Zero reads from stored keys", async (kind) => {
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   const response = await POST(new Request("https://app.example/api/zero/authorize", { method: "POST", headers: { Authorization: token },

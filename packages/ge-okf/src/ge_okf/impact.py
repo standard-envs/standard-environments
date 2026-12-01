@@ -18,6 +18,7 @@ from ge_okf.attestations import (
     load_attestations,
     parse_records,
 )
+from ge_okf.models import RETIRED_STATUSES
 from ge_okf.parser import OKFParser, ParserError
 
 
@@ -75,8 +76,11 @@ class _CoverageRule:
 
 @dataclass(frozen=True)
 class _CoverageIndex:
+    """Each live note's coverage rules, every note's path, and the retired notes."""
+
     rules: tuple[_CoverageRule, ...]
     concept_paths: frozenset[str]
+    retired_paths: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -273,29 +277,37 @@ def _coverage_patterns(value: object, concept_path: str) -> tuple[str, ...]:
 
 
 def _coverage_index(okf_root: Path, workspace_root: Path) -> _CoverageIndex:
+    """Validate every note's coverage and keep the rules of the notes not retired."""
     try:
         documents = OKFParser(workspace_root).parse_directory(okf_root)
     except ParserError as exc:
         raise ImpactConfigurationError(str(exc)) from exc
     rules: set[_CoverageRule] = set()
+    retired: set[str] = set()
     for document in documents:
         concept_path = document.relative_path
         frontmatter = document.frontmatter
+        note_rules: set[_CoverageRule] = set()
         if frontmatter.resource:
             resource = _local_exact_path(frontmatter.resource, concept_path)
             if resource:
-                rules.add(_CoverageRule(resource, concept_path, False))
+                note_rules.add(_CoverageRule(resource, concept_path, False))
         for source in frontmatter.sources:
             value = source.resource if hasattr(source, "resource") else str(source)
             source_path = _local_exact_path(value, concept_path)
             if source_path:
-                rules.add(_CoverageRule(source_path, concept_path, False))
+                note_rules.add(_CoverageRule(source_path, concept_path, False))
         for pattern in _coverage_patterns(frontmatter.covers, concept_path):
-            rules.add(
+            note_rules.add(
                 _CoverageRule(
                     _validate_pattern(pattern, concept_path), concept_path, True
                 )
             )
+        # A tombstone records code that once was; live code it names owes it nothing.
+        if frontmatter.status in RETIRED_STATUSES:
+            retired.add(concept_path)
+        else:
+            rules |= note_rules
     return _CoverageIndex(
         rules=tuple(
             sorted(
@@ -304,6 +316,7 @@ def _coverage_index(okf_root: Path, workspace_root: Path) -> _CoverageIndex:
             )
         ),
         concept_paths=frozenset(document.relative_path for document in documents),
+        retired_paths=frozenset(retired),
     )
 
 
@@ -519,16 +532,21 @@ def check_impact(
                 }
             )
         )
-        removed_covering = tuple(sorted(set(base_covering) - set(covering)))
+        dropped = set(base_covering) - set(covering)
         added_covering = tuple(sorted(set(covering) - set(base_covering)))
+        exists = os.path.lexists(workspace / source_path)
         # A deleted file (lexists: a dangling symlink still exists) leaves `covers:`
         # with its notes, which must change with it; it then needs no mapping.
-        if (
-            removed_covering
-            and not os.path.lexists(workspace / source_path)
-            and set(base_covering) <= set(changed_concepts)
-        ):
+        if dropped and not exists and set(base_covering) <= set(changed_concepts):
             continue
+        # A note this diff retired was edited by that diff, which meets its old claim.
+        retired_here = dropped & current_coverage.retired_paths & changed_concepts
+        if retired_here and not exists:
+            # Retiring drops coverage: a deleted file still owes every unchanged note.
+            stale = tuple(sorted(set(base_covering) - changed_concepts))
+            missing.append(MissingConceptUpdate(source_path, stale))
+            continue
+        removed_covering = tuple(sorted(dropped - retired_here))
         coverage_rehomed = bool(
             removed_covering
             and added_covering
@@ -538,7 +556,7 @@ def check_impact(
             missing.append(MissingConceptUpdate(source_path, removed_covering))
         elif not covering:
             unmapped.append(source_path)
-        elif changed_concepts.isdisjoint(covering):
+        elif changed_concepts.isdisjoint(covering) and not retired_here:
             missing.append(MissingConceptUpdate(source_path, covering))
 
     required_unmapped = tuple(

@@ -1567,10 +1567,10 @@ reading the runs of every version sharing its `org/name` (2026-10-12),
 fetches one look-ahead row to report `has_more`, and caps both task count and
 total requested rows. The UI requests up to 20 rows per task initially, reducing
 that size when necessary to keep the batch within 2,500 rows. Completion eligibility is materialized once across the
-requested tasks before their per-task limits are applied. The route serializes
-reads per principal, admits at most four process-wide, and applies one ten-second
-deadline to slot wait plus query and hydration; expiry returns `503` with a
-one-second retry hint. Each expanded task has its own keyboard-accessible scroll
+requested tasks before their per-task limits are applied. Since 2026-11-30 (STA-94)
+the route holds no per-principal or process-wide slot and no deadline: they carried
+no dated incident (Code rule 12), and the ten-second deadline returned `503` for
+reads that complete. Each expanded task has its own keyboard-accessible scroll
 region, sized to its header and first four measured rows, with sticky column headers. Scrolling near the
 bottom automatically appends older runs through `POST /runs/by-tasks` with an
 `offset` within PostgreSQL bigint range; there are no Previous/Next controls. The query limits run IDs before

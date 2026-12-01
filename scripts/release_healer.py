@@ -9,12 +9,12 @@ import os
 import subprocess
 import sys
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from deploy_decide import changed_since, should_deploy
+from deploy_decide import changed_since, gateway_decision, should_deploy
 
 REPO = "davidbzyk/general-environments"
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -50,6 +50,13 @@ class Snapshot:
     live: str = ""
     #: Workflows this healer already dispatched for the tip, from its own record.
     dispatched: frozenset[str] = field(default_factory=frozenset)
+    #: Whether Deploy's gateway job still owes the tip an apply (`gateway_decision`).
+    gateway_owed: bool = False
+    #: Whether Deploy's terraform job has yet to attempt the tip (`terraform_owes`).
+    terraform_owed: bool = False
+    #: The tip's newest Deploy run when an owed lane's job (terraform or gateway) was
+    #: cancelled while it waited in its apply group (`displaced_deploy`); else None.
+    displaced: int | None = None
 
 
 @dataclass(frozen=True)
@@ -60,6 +67,8 @@ class Decision:
     reason: str
     #: The run of `dispatch` to re-run instead of dispatching a new one.
     rerun: int | None = None
+    #: A second record a sent repair also writes, such as one displaced Deploy's retry.
+    marker: str | None = None
 
 
 def _when(value: object) -> datetime:
@@ -124,8 +133,9 @@ def _owner_ci(snap: Snapshot) -> tuple[Run | None, str]:
 def chain_decision(
     snap: Snapshot, now: datetime, owes: Callable[[str, str], bool]
 ) -> Decision:
-    """Repair the tip's chain once when, STALL after it stopped, the tip is not live;
-    `owes(live, tip)` says whether the tip carries anything deployable since `live`."""
+    """Repair the tip's chain once, STALL after it stopped, unless the tip is live and
+    owes no gateway or Terraform apply; `owes` says if anything deployable changed."""
+    applies_owed = snap.gateway_owed or snap.terraform_owed
     ci, why = _owner_ci(snap)
     if ci is None:
         return Decision(None, why)
@@ -137,11 +147,11 @@ def chain_decision(
     ]
     if moving:
         return Decision(None, f"run {moving[0]['id']} is still moving")
-    if snap.live == snap.tip:
+    if snap.live == snap.tip and not applies_owed:
         return Decision(None, f"{snap.tip} is live")
     # Review note (gitar, PR 1167): no ancestry check. The tip is main's newest commit
     # and a release needs a merged commit, so the live release never descends from it.
-    if snap.live and not owes(snap.live, snap.tip):
+    if snap.live and not applies_owed and not owes(snap.live, snap.tip):
         return Decision(
             None, f"nothing deployable changed since the live release {snap.live}"
         )
@@ -150,6 +160,8 @@ def chain_decision(
     build = _newest(
         run for run in snap.runs[BUILD] if str(run["display_title"]).endswith(snap.tip)
     )
+    # Review finding declined (follow-up r2): a live, gateway-owed tip always has its
+    # Build here, since the tip is main's newest commit and fetch() reads the newest 30.
     if build is None:
         stalled = f"no Build images run for {snap.tip}; re-running CI run {ci['id']}"
         return _repair(snap, now, _when(ci["updated_at"]), stalled, CI, int(ci["id"]))
@@ -197,15 +209,28 @@ def chain_decision(
             stalled = f"Deploy never started for {snap.tip}"
         else:
             since = max(since, _when(deploy["updated_at"]))
+            missing = f"{snap.tip} is not live"
+            if snap.live == snap.tip:
+                owner = "the gateway" if snap.gateway_owed else "Terraform"
+                missing = f"{owner} has not applied {snap.tip}"
             stalled = (
-                f"{snap.tip} is not live after Deploy run {deploy['id']} "
-                f"({deploy['conclusion']})"
+                f"{missing} after Deploy run {deploy['id']} ({deploy['conclusion']})"
             )
-    if MIGRATE in snap.dispatched or any(
-        run["event"] == "workflow_dispatch" for run in migrates
+    # A displaced job never ran, so dispatching again cannot repeat a failed apply; its
+    # own record keeps that retry to one per displaced Deploy when its run lists late.
+    retry = f"{MIGRATE}@{snap.displaced}"
+    again = (
+        (snap.terraform_owed or snap.gateway_owed)
+        and snap.displaced is not None
+        and retry not in snap.dispatched
+    )
+    if not again and (
+        MIGRATE in snap.dispatched
+        or any(run["event"] == "workflow_dispatch" for run in migrates)
     ):
         return Decision(None, f"Migrate was already dispatched for {snap.tip}")
-    return _repair(snap, now, since, f"{stalled}; dispatching {MIGRATE}", MIGRATE)
+    reason = f"{stalled}; dispatching {MIGRATE}"
+    return _repair(snap, now, since, reason, MIGRATE, marker=retry if again else None)
 
 
 def _repair(
@@ -215,13 +240,15 @@ def _repair(
     reason: str,
     workflow: str,
     rerun: int | None = None,
+    marker: str | None = None,
 ) -> Decision:
-    """The one repair for the tip, once STALL has passed since the chain stopped."""
-    if workflow in snap.dispatched:
+    """The one repair for the tip, once STALL has passed since the chain stopped; a
+    `marker` repeats it for a displaced Deploy, recorded under that marker."""
+    if workflow in snap.dispatched and marker is None:
         return Decision(None, f"{workflow} was already repaired for {snap.tip}")
     if now - since < STALL:
         return Decision(None, f"{snap.tip}'s chain is still inside {STALL}")
-    return Decision(workflow, reason, rerun)
+    return Decision(workflow, reason, rerun, marker)
 
 
 def landing_decision(
@@ -275,6 +302,8 @@ def act(
     if decision.dispatch and send(decision):
         state.mkdir(parents=True, exist_ok=True)
         (state / f"{tip}:{decision.dispatch}").touch()
+        if decision.marker:
+            (state / f"{tip}:{decision.marker}").touch()
 
 
 def _gh(*args: str) -> Any:
@@ -327,18 +356,86 @@ def served_release(sha: str, newest_state: str) -> str:
     return sha if newest_state in ("", "success") else ""
 
 
-def live_release(repo: str, checkout: Path) -> str:
-    """The release live on production, read by last-release.sh as Deploy reads it."""
+def last_release(repo: str, checkout: Path, mode: str) -> str:
+    """One last-release.sh answer, read as Deploy reads it."""
     script = checkout / "infra" / "main-vm" / "last-release.sh"
     env = {**os.environ, "GITHUB_REPOSITORY": repo}
+    return subprocess.run(
+        [str(script), mode], check=True, capture_output=True, text=True, env=env
+    ).stdout.strip()
 
-    def read(mode: str) -> str:
-        """One last-release.sh answer."""
-        return subprocess.run(
-            [str(script), mode], check=True, capture_output=True, text=True, env=env
-        ).stdout.strip()
 
-    return served_release(read("sha"), read("newest-state"))
+def live_release(repo: str, checkout: Path) -> str:
+    """The release live on production, read by last-release.sh as Deploy reads it."""
+    return served_release(
+        last_release(repo, checkout, "sha"),
+        last_release(repo, checkout, "newest-state"),
+    )
+
+
+def gateway_owes(repo: str, checkout: Path, tip: str) -> bool:
+    """Whether Deploy's gateway job would still apply the tip; a failed read counts as
+    not owing, so a blip never re-releases a live tip, and the next tick reads again."""
+    try:
+        since = last_release(repo, checkout, "gateway-sha")
+        failed = last_release(repo, checkout, "gateway-failed")
+        subprocess.run(
+            ["git", "-C", str(checkout), "fetch", "--quiet", "origin"], check=True
+        )
+        return gateway_decision(since, tip, failed=failed, cwd=checkout)[0]
+    except (subprocess.CalledProcessError, OSError) as exc:
+        print(f"release-healer: gateway check failed ({exc}); not owing", flush=True)
+        return False
+
+
+def terraform_owes(repo: str, checkout: Path, tip: str) -> bool:
+    """Whether Deploy's terraform job has yet to attempt the tip, as every merge's job
+    records one; a failed read counts as not owing, as for the gateway."""
+    try:
+        return last_release(repo, checkout, "terraform-sha") != tip
+    except (subprocess.CalledProcessError, OSError) as exc:
+        print(f"release-healer: terraform check failed ({exc}); not owing", flush=True)
+        return False
+
+
+def displaced_deploy(
+    repo: str, snap: Snapshot, lanes: set[str], gh: Callable[..., Any] = _gh
+) -> int | None:
+    """The tip's newest Deploy run, started after its newest Migrate, when one of its
+    `lanes` jobs was cancelled before any step ran; else (or on a failed read) None."""
+    deploy = _newest(
+        run
+        for run in snap.runs[DEPLOY]
+        if run["event"] == "workflow_run"
+        and run["status"] == "completed"
+        and str(run["display_title"]).endswith(snap.tip)
+    )
+    migrate = _newest(
+        run
+        for run in snap.runs[MIGRATE]
+        if str(run["display_title"]).endswith(snap.tip)
+    )
+    # A Migrate newer than the Deploy is a retry that started no Deploy: wait for it.
+    if deploy is None or (migrate and migrate["created_at"] > deploy["created_at"]):
+        return None
+    try:
+        path = f"repos/{repo}/actions/runs/{deploy['id']}/jobs?per_page=100"
+        jobs = [
+            job for page in gh(path, "--paginate", "--slurp") for job in page["jobs"]
+        ]
+        unstarted = [
+            job
+            for job in jobs
+            if job["conclusion"] == "cancelled" and not job.get("steps")
+        ]
+        # Any other unfinished job, the VM release included, owes the one repair.
+        displaced = any(job["name"] in lanes for job in unstarted) and all(
+            job in unstarted or job["conclusion"] in SUCCEEDED for job in jobs
+        )
+    except (subprocess.CalledProcessError, OSError, ValueError, KeyError) as exc:
+        print(f"release-healer: job read failed ({exc!r}); not displaced", flush=True)
+        return None
+    return int(deploy["id"]) if displaced else None
 
 
 def fetch(repo: str) -> Snapshot:
@@ -414,7 +511,16 @@ def main(argv: list[str] | None = None) -> int:
         # in fetch() does, and the 5-minute timer runs the next one; nothing is sent.
         live=live_release(args.repo, args.checkout),
         dispatched=recorded(state, snap.tip),
+        # Review finding declined (follow-up r1, per-tick cost): fetch() above reads
+        # every chain run each tick, paused or not; two reads and a fetch match it.
+        gateway_owed=gateway_owes(args.repo, args.checkout, snap.tip),
+        terraform_owed=terraform_owes(args.repo, args.checkout, snap.tip),
     )
+    # Both lanes wait in a one-slot apply group that an older merge's job can take.
+    lanes = {"terraform"} if snap.terraform_owed else set()
+    lanes |= {"gateway"} if snap.gateway_owed else set()
+    if lanes:
+        snap = replace(snap, displaced=displaced_deploy(args.repo, snap, lanes, _gh))
 
     def send(decision: Decision) -> bool:
         """Send the decision's repair for this tick's tip."""

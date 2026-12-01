@@ -223,12 +223,6 @@ function needsExactRelease(row: AgentRosterEntry): boolean {
     row.modelCatalog.userListed === true && row.modelCatalog.reason === "listing_unsupported";
 }
 
-/** The version rules a picker applies to a harness: pick a release, or require one. */
-interface HarnessVersionRules {
-  readonly pickHarnessVersions?: boolean;
-  readonly requireHarnessVersion?: boolean;
-}
-
 /** An option's refusal from its verdict; the model checks need its full row,
  *  so an unpicked option defers them to the pick. */
 function harnessReason(
@@ -237,7 +231,7 @@ function harnessReason(
   targets: readonly RunTargetSelection[],
   targetRows: readonly AgentRosterEntry[],
   credentials?: readonly Credential[],
-  { pickHarnessVersions = false, requireHarnessVersion = false }: HarnessVersionRules = {},
+  pickHarnessVersions = false,
 ): string | undefined {
   if (agent.name === "nop" || agent.name === "oracle") {
     // Gate probes run through the task's gate button, never as a chosen
@@ -254,11 +248,6 @@ function harnessReason(
       ).join("; ");
     }
     return agent.reason;
-  }
-  // A card already picked is refused at Start by the launcher's campaignVersionRefusal
-  // (benchmark-run-launcher.tsx), so only the option list needs this check.
-  if (requireHarnessVersion && agent.releasePinnable === false) {
-    return "no pinnable CLI release";
   }
   const own = targets.filter((target) => target.harness === agent.name);
   const cards = own.length;
@@ -630,7 +619,6 @@ export function AgentSelector({
   onModelSamplingPending,
   onModelSettingsReady,
   pickHarnessVersions = false,
-  requireHarnessVersion = false,
   harnessVersionError,
   ownRoutesOnly = false,
   targetLocked = false,
@@ -699,8 +687,6 @@ export function AgentSelector({
   ) => void;
   /** Version picker and same-CLI A/B; only the benchmark launcher forwards picks. */
   pickHarnessVersions?: boolean;
-  /** Campaign start must pin a release even without live suggestions. */
-  requireHarnessVersion?: boolean;
   /** Launch refusal associated with the attempted pin on one card. */
   harnessVersionError?: { index: number; message: string };
   /** A campaign launch or a plugin pick: the caller's own routes only, each with why it
@@ -930,10 +916,10 @@ export function AgentSelector({
           peers,
           targetRows,
           credentials,
-          { pickHarnessVersions, requireHarnessVersion },
+          pickHarnessVersions,
         ),
       })),
-    [agents, rows, peers, targetRows, credentials, pickHarnessVersions, requireHarnessVersion],
+    [agents, rows, peers, targetRows, credentials, pickHarnessVersions],
   );
 
   // What a pick resolves against once its models arrive: the latest targets,
@@ -1132,7 +1118,7 @@ export function AgentSelector({
       others,
       roster,
       credentials,
-      { pickHarnessVersions, requireHarnessVersion },
+      pickHarnessVersions,
     );
     if (reason) {
       setPendingHarness("");
@@ -1588,12 +1574,8 @@ export function AgentSelector({
           const cardVersion = resolvedHarnessVersion(targetRows, target);
           const comparisonCard = targets.some((other, otherIndex) =>
             otherIndex !== index && other.harness === target.harness);
-          let pinRequiredFor: "campaign" | "comparison" | undefined;
-          if (requireHarnessVersion) {
-            pinRequiredFor = "campaign";
-          } else if (comparisonCard) {
-            pinRequiredFor = "comparison";
-          }
+          // A campaign start needs no pin: with no release to pick it runs unpinned.
+          const pinRequiredFor = comparisonCard ? "comparison" : undefined;
           const listedElsewhere =
             listedCatalog?.freshness === "fresh" &&
             listedCatalog.listedRelease !== undefined &&

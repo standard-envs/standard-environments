@@ -61,7 +61,71 @@ terraform -chdir="$REPO_ROOT/infra/litellm/gcp" apply
 
 An edit to `infra/litellm/config.yaml` creates a config secret version and changes
 the gateway service template to that version. Apply rolls a new revision so
-LiteLLM loads the changed configuration at startup. The callbacks secret holds
+LiteLLM loads the changed configuration at startup.
+
+Every secret version in this root sets `deletion_policy = "ABANDON"` (2026-11-30).
+The apply of 3535a75 replaced config version 8 and callbacks versions 4 and 5 and
+destroyed them before its new revision was Ready. That revision then failed to start,
+so traffic stayed on the old revision, which mounted the destroyed versions and could
+not start another instance. Terraform now only forgets a replaced version, which stays
+enabled in Secret Manager for any revision still mounting it; destroy one by hand
+(`gcloud secrets versions destroy`) once no revision mounts it. `DISABLE` would strand
+the revision too, since a disabled version cannot be mounted, and Deploy's `terraform`
+job refuses a secret version in any root without `ABANDON`. Terraform destroys a
+replaced version with the policy in its state, not the one being applied, so a hand
+apply that replaces a version whose state still holds `DELETE` applies the policy alone
+first. `-target` picks the resource, not the attribute: with its other inputs (such as
+`secret_data`) put back to their applied values, plan that version (`-target`) and apply
+only when the plan's one change is the in-place `deletion_policy` update, then restore
+the inputs and apply the replacement.
+
+A merge that changes anything under `infra/litellm/` is applied by Deploy's `gateway`
+job (2026-11-30); before that no workflow applied this root, and the callbacks secret
+stayed at its 2026-11-11 version while main moved on. The job runs on beast with
+beast's own gcloud login and reads both provider keys from the state's secret
+versions (`scripts/gateway_provider_keys.sh`), masked in the run's log. The keys still
+reach beast: they sit in the plan and drift steps' environment, and Terraform writes them
+in cleartext into the saved plan file under `$RUNNER_TEMP`, which the job deletes when it
+ends. It plans only the two services in the job's `SERVICES`,
+`google_cloud_run_v2_service.gateway` and `google_cloud_run_v2_service.runtime_proxy`
+(the runtime facade, since 2026-12-01), and what they depend on. It runs
+`last-release.sh`, `deploy_decide.py` and the guard from the workflow's own revision, as
+the `apply` job does, and plans the merge's own `infra/litellm/` files, taken with `git archive`, with the
+Terraform that merge's `mise.toml` pins, since its root requires that exact version.
+`scripts/gateway_plan_guard.py` admits the plan only when every change is a new
+version of a secret either service mounts, a change to any secret version that only
+Terraform's state holds (its `deletion_policy` set to `ABANDON`, never lowered, with
+nothing else changed or unknown;
+the env-var secrets' versions are in the plan through the service's `depends_on`),
+or an in-place update of either service. It admits a replaced version only when the state
+already holds `ABANDON` for it. Any
+other change (a provider key, the database, a bucket, a replaced service) fails the
+job, and you apply it by hand with the commands above. Each apply is a GitHub
+Deployment with task `gateway-release`. The job diffs its commit against the last
+successful one (`last-release.sh gateway-sha`). When the newest attempt did not succeed
+(`last-release.sh gateway-failed`), any later merge applies again even if its diff from
+the last success is empty, as after a revert of the failed change; a merge older than
+that attempt applies nothing, since the failure may have left the newer commit partly
+live, and one older than the last apply applies nothing either. A failed attempt's commit
+that git cannot place in the job's full-history checkout is off main, so the job retries the
+merge's commit; any other git error stops the decision. When an older merge's job replaces a newer one
+waiting in `gateway-apply`, beast's release healer dispatches the tip's chain once, so the tip
+is applied (`okf/runbooks/main-vm.md`). The job holds only
+`contents: read` and `deployments: write` (no OIDC grant, since beast's own gcloud login
+applies), and only its three Deployment steps get the GitHub token. It does not run on a rollback
+dispatch or while `DEPLOY_PAUSED` is set. The catalog-sync jobs, the call-records bucket,
+Pub/Sub and IAM are outside the target. After the targeted apply, and also when the guard
+found nothing to apply, the job plans the whole root again with
+`scripts/terraform_apply_root.sh --check`, as the `terraform` job checks its roots: a
+plan that still shows any change, or that fails, turns the job red with a `Terraform drift`
+error, and you apply what it names by hand with the commands above. Until 2026-12-01 that
+plan only warned, and `runtime_proxy`'s image pinned by #2479 went unapplied for ten days.
+The check runs only on a run that plans, so a hand-made change to the root that no merge
+under `infra/litellm/` follows is not caught until the next one.
+An in-place service update is admitted whole: an image, env or scaling change merged to
+`main.tf` rolls out like an image release, its PR being the review.
+
+The callbacks secret holds
 `ge_callbacks.py` and, as further versions, `ge_call_records.py` (2026-11-10)
 and `ge_cache_rules.json` (2026-11-11), all mounted at `/callbacks` (Cloud Run
 cannot nest them under `/config`) with `PYTHONPATH=/callbacks`. Each version is
@@ -158,15 +222,16 @@ the job only when `catalog_sync_image` moves. Trigger it with the
 `openrouter_catalog_sync_job` output the same way as `catalog_sync_job`.
 
 A fresh apply takes about 12 minutes; Cloud SQL is 10 of them. Three apply
-failures met on the first deploy, and one recurring plan diff, each with its fix
-already in `main.tf`:
+failures met on the first deploy, one met on a version bump, and one recurring
+plan diff, each with its fix already in `main.tf`:
 
 | Symptom | Cause | Fix in place |
 | --- | --- | --- |
 | `Invalid Tier (db-f1-micro) for (ENTERPRISE_PLUS) Edition` | The API defaults new instances to Enterprise Plus, which has no shared-core tiers | `edition = "ENTERPRISE"` (the ordinary edition, about $9/month) |
 | `Image '…@sha256:…' not found` | `docker push` to Artifact Registry stores a different manifest digest than the ghcr.io one Docker shows locally | `litellm_image` is the digest from `gcloud artifacts docker images describe` |
+| The revision exits 2 at startup: `Lost or could not establish v2 migration coordination with the database: P1001: Can't reach database server at `localhost:5432` | LiteLLM 1.109.0's v2 migration resolver (litellm-proxy-extras 0.4.113) drops the database URL's `host` query parameter before it connects with psycopg, so the `?host=/cloudsql/...` socket URL dials TCP on localhost | `USE_V2_MIGRATION_RESOLVER=false` on the service: the v1 resolver runs `prisma migrate deploy`, which keeps the socket. Its repair of indexes an interrupted `CREATE INDEX CONCURRENTLY` left invalid still drops `host`, logs a warning and is skipped, so rebuild such an index by hand with `REINDEX INDEX CONCURRENTLY` (2026-11-30) |
 | `The user-provided container ran out of memory` | LiteLLM plus Prisma generation needs more than 1 GiB at startup | `memory = "2Gi"` |
-| Every plan shows the gateway's `config` and `cloudsql` volumes swapping places | Cloud Run returns the volumes as `config`, `cloudsql`, and Terraform compares them by position | `main.tf` declares the volumes and their mounts in that order (2026-10-12) |
+| Every plan shows the gateway's volumes or their mounts swapping places | Cloud Run returns the volumes and mounts in its own order, `config`, `callbacks`, `cloudsql` since the callbacks volume was added, and Terraform compares them by position | `main.tf` declares the volumes and their mounts in that order (2026-10-12 for `config` and `cloudsql`; `callbacks` moved ahead of `cloudsql` 2026-12-01, when the plan for PR 3044 showed them swapping) |
 
 Mirroring a new LiteLLM version:
 
@@ -178,6 +243,12 @@ docker push us-east1-docker.pkg.dev/<project>/ge/litellm-database:v$V
 gcloud artifacts docker images describe us-east1-docker.pkg.dev/<project>/ge/litellm-database:v$V \
   --format="value(image_summary.digest)"                   # this digest goes in variables.tf
 ```
+
+Before moving `litellm_image`, start the mirrored image against a Postgres that
+listens only on a unix socket, with a `?host=` URL like the service's: 1.109.0
+passed review and CI and still could not start on Cloud Run (2026-11-30). Start it
+once without `USE_V2_MIGRATION_RESOLVER=false` too, and drop that env from `main.tf`
+once a release's v2 resolver keeps `?host=`.
 
 Keep the version equal to `infra/litellm/pyproject.toml`; the two must stay one
 pin. Only tags of the form `v<ver>` exist on ghcr.io for `litellm-database`

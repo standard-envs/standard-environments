@@ -22,7 +22,7 @@ test('the login that is granted the columns is named once, beside the list', () 
 });
 
 test('model setup pages replicate their page columns, and no setup definition', /** Publish each setup table's page columns only. */ () => {
-  const page = ['computed_at', 'page', 'page_id', 'page_orders', 'scores_stale', 'scores_updating', 'settings_id'];
+  const page = ['board_id', 'computed_at', 'page', 'page_id', 'page_orders', 'scores_stale', 'scores_updating', 'settings_id'];
   for (const name of ['analyze_model_stats', 'analyze_dataset_model_stats']) {
     assert.deepEqual(committed.tables.find(/** Locate the setup table. */ (entry: {table: string}) => entry.table === name).columns, page);
   }
@@ -35,12 +35,12 @@ test('the public site replicates its stored documents and nothing that links the
   assert.equal(committed.tables.find(/** The listing row is not published. */ (entry: {table: string}) => entry.table === 'public_benchmarks'), undefined);
 });
 
-test('run list rows and preference parts replicate approved columns only', /** Pin the run-list allowlist, so a widened schema fails here. */ () => {
+test('run list rows and their preference and outcome parts replicate approved columns only', /** Pin the run-list allowlist, so a widened schema fails here. */ () => {
   const table = /** Locate a published table's columns. */ (name: string) => committed.tables.find((entry: {table: string}) => entry.table === name)?.columns;
   assert.deepEqual(table('run_list_rows'), ['best_reward', 'computed_at', 'graded', 'grouped', 'has_reward', 'job_id', 'purged', 'row', 'status', 'status_rank',
     'submitted_at', 'submitted_by', 'task_id']);
   assert.deepEqual(table('run_list_keys'), ['job_id', 'key']);
-  assert.deepEqual(table('run_list_parts'), ['has_preference', 'job_id', 'key', 'part', 'preference']);
+  assert.deepEqual(table('run_list_parts'), ['has_outcomes', 'has_preference', 'job_id', 'key', 'outcomes', 'part', 'preference']);
   assert.equal(table('run_list_asks'), undefined);
 });
 
@@ -69,6 +69,12 @@ test('analyze_page_keys replicates the three columns a stored page and its evide
 
 test('analyze_board_keys replicates the two columns a board is read through', /** Pin the board key allowlist. */ () => {
   assert.deepEqual(committed.tables.find(/** The board keys table. */ (entry: {table: string}) => entry.table === 'analyze_board_keys')?.columns, ['board_id', 'key']);
+});
+
+test('campaign_keys replicates the two columns a campaign is read through, and its pending rows stay out', /** Pin the campaign key allowlist. */ () => {
+  const columns = /** One table's published columns. */ (name: string) => committed.tables.find(/** The table of that name. */ (entry: {table: string}) => entry.table === name)?.columns;
+  assert.deepEqual(columns('campaign_keys'), ['campaign_id', 'key']);
+  assert.equal(columns('campaign_key_pending'), undefined);
 });
 
 // Review finding (docstrings sit inline before the callbacks), shown invalid: Code rule 2 asks a docstring of every function, an inline callback included.

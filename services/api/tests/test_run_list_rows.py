@@ -213,18 +213,15 @@ def _migration(path: Path = MIGRATION) -> Any:
 
 
 def _unmarked_registry() -> tuple[tuple[str, str, tuple[str, ...]], ...]:
-    """The live registry as its first migration installed it: no benchmark ask, and
-    the tasks ask before it tracked the mark."""
+    """The live registry as its first migration installed it: no benchmark or outcome
+    ask, the tasks ask before it tracked the mark, and grades before their job."""
+    later = {"tasks": "generated_origin", "trial_grades": "grading_job_id"}
     return tuple(
-        (
-            table,
-            seeds,
-            tuple(column for column in columns if column != "generated_origin"),
-        )
-        if table == "tasks"
+        (table, seeds, tuple(column for column in columns if column != later[table]))
+        if table in later
         else (table, seeds, columns)
         for table, seeds, columns in stored.ASK_TABLES
-        if table != "custom_benchmarks"
+        if table not in ("custom_benchmarks", "trial_outcomes")
     )
 
 
@@ -1014,6 +1011,50 @@ async def test_empty_open_subset_and_cross_submitter_shares_match_live_reads(
     assert [c["model_name"] for c in revoked_stored["evaluation_configurations"]] == [
         "model-b"
     ]
+
+
+async def test_every_share_marker_beside_a_shared_fix_opens_the_run(
+    session, users
+) -> None:
+    """Beside a `_shared` fix, each share and evidence part carries the marker, so no
+    such part reads as outcome-only and `assemble_run` opens the run on it."""
+    from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+
+    benchmark, tasks = await _benchmark(session, 1)
+    task = tasks[0]
+    task.visibility = TaskVisibility.PRIVATE
+    session.add(
+        CustomBenchmarkShare(
+            benchmark_id=benchmark.benchmark_id,
+            user_id=STRANGER,
+            granted_by=OWNER,
+            can_edit=False,
+        )
+    )
+    group = await _group(session, benchmark, tasks, submitted_by=OWNER)
+    shared, _trial = await _graded_trial(
+        session, group, task, submitted_by=OWNER, model="model-a", reward=0.9
+    )
+    shared.submitted_by = STRANGER
+    other, own_trial = await _graded_trial(
+        session, group, task, submitted_by=STRANGER, model="model-b", reward=0.2
+    )
+    own_trial.job_id = shared.job_id
+    own_trial.owner_only = True
+    await session.delete(other)
+    await session.flush()
+    await project_family(session, task.org, task.name)
+    await stored.store_runs(session, [shared.job_id])
+
+    bodies = {
+        part.key: part.body
+        for part in await session.scalars(
+            sa.select(RunListPart).where(RunListPart.job_id == shared.job_id)
+        )
+    }
+    assert any("_shared" in body and body["_shared"] for body in bodies.values())
+    markers = [f"bench:{benchmark.benchmark_id}", "audience:evidence"]
+    assert all("_shared" in bodies[key] for key in markers), bodies.keys()
 
 
 async def test_multi_family_subset_ranking_keeps_per_family_counted_fallback(

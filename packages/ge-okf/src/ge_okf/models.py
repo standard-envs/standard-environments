@@ -20,6 +20,12 @@ class OKFStatus(StrEnum):
     ARCHIVED = "archived"
 
 
+#: Statuses of a note kept only as history: it governs no source and earns no trust.
+RETIRED_STATUSES = frozenset(
+    {OKFStatus.DEPRECATED, OKFStatus.SUPERSEDED, OKFStatus.ARCHIVED}
+)
+
+
 class OKFConceptType(StrEnum):
     """Recognized top-level concept types and domain taxonomies."""
 

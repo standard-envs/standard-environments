@@ -13,7 +13,9 @@ depends_on: []
 covers:
   - "services/api/src/ge_api/services/benchmark_builder_tools.py"
   - "services/api/src/ge_api/services/task_catalog_search.py"
+  - "services/api/src/ge_api/services/task_run_times.py"
   - "services/api/tests/test_benchmark_builder_tools.py"
+  - "services/api/tests/test_builder_run_times.py"
   - "services/api/tests/test_task_catalog_search.py"
   - "packages/plugins/benchmark-builder/plugin.toml"
   - "web/src/app/(app)/tasks/build/page.tsx"
@@ -45,6 +47,7 @@ broker checks on every call.
 | `search_tasks` | One page of public tasks, the total, and the total per benchmark. A row shows the generated summary when there is one and a compact `metadata` block. |
 | `grep_tasks` | The same filters and paging, narrowed by regular expressions over generated metadata. A hit carries the lines that matched. |
 | `read_task` | The first instruction, `task.toml` and whole metadata document of a task a search can return, labelled untrusted. |
+| `task_times` | How long tasks took to run (see Run times): for `task_ids`, each task a search can return, and the rest under `not_in_catalog`; for one `benchmark` name or Community label, its figures, `timed_tasks` (how many lineages they come from) and then its tasks longest first, agent-timed before `whole_trial`, one `PAGE_SIZE` page per `offset`. Neither or both is a 422, as is `offset` beside `task_ids`, and an unknown benchmark a 404. |
 | `show_picks` | Stores the list the user answers. |
 | `build_benchmark` | Reconciles the benchmark to that list, up to `FORK_BATCH_LIMIT` forks a call. |
 | `chat_state` | The latest list, each pick's status, and the benchmark's state. |
@@ -99,6 +102,47 @@ with no index. The page is `PAGE_SIZE` rows, the same as a search's. A grep uses
 A tool call the API takes too long to answer is reported to the agent once and never sent again, and
 the route cancels the handler when the broker goes away, which cancels its query. A connection failure
 still counts as an API that is away, as during a deploy.
+
+## Run times
+
+`task_times` (STA-90, 2026-11-30) reads per-trial times the metric registry already stores in
+`trial_metric_values`: `agent_execution_seconds` first, and `wall_seconds`, labelled
+`whole_trial`, only for a task none of whose counted runs has agent time
+(`task_run_times.TIMINGS`). A task's runs are those of every task whose fork lineage starts at
+the same `org/name`: `forked_from_digest` is followed up to a task with none, or one naming no
+row, since the column has no foreign key. So every version, every fork, edited or not (Dave,
+2026-11-30: "i am using the updated versions"), a Community member and the builder's forks of it
+pool one set of runs and answer alike. Trials are read only for the families
+`_descendants` finds below the asked tasks' roots (`ix_tasks_forked_from_digest`,
+`ix_trial_outcomes_family`): on production that day a one-task call fell from 1.0–1.25 s to
+0.09 s warm, RandomBench's 362 tasks from 2.1–2.5 s to 1.0–1.3 s. On 2026-11-30, 9,582 of the 9,719 fork trials in
+production were visible, 6,118 of them RandomBench's.
+
+A run counts when the builder's audience could read it with no principal: its stored keys
+(`run_list_keys`) hold one of `run_visibility.account_run_keys()`, the keys every non-operator
+account holds (`audience:public`, `audience:signed_in`, `bench:open`). An owner-only, unshared
+or draft run, a purged job, an attempt a retry replaced (`agent_receipts.replaced_by_retry`, as
+graded-run counts apply it), a regrade's extra trial (only `authoritative` trials count), a
+`void` trial, a platform (`system`) failure and a trial marked `owner_only` are left out; run
+keys are stored per job, so a hidden trial inside a shared run is excluded on the trial itself.
+The root trial's own job must be unpurged too, so a regrade does not bring a purged run back,
+and a failed regrade, which stays `authoritative` beside the run it graded, does not count that
+run twice: each `root_trial_id` counts once, under its root trial's own task, even when the
+regrade graded a newer version (69 of 474 on 2026-12-01). A no-answer counts only when its agent produced
+output, as `answered_or_worked` scores it. A counted run is timed by its `root_trial_id`, the
+trial its agent ran in: a regrade moves the grade to a grading trial, and on 2026-11-30 309 of
+production's 474 authoritative regrade trials carried no agent time. Any other trial that is
+not `scored` counts only when its agent produced output (`trial_policy.agent_worked_sql`): a
+timeout after real work is a long run, while `agent_no_model_calls` or a failed image build
+says nothing of the task. A task answers `runs`, `median_seconds` and `p90_seconds`
+(`percentile_cont`, to a tenth), `timing`, and its declared agent timeout; with no counted run
+it answers `runs: 0` and no figures. A benchmark's figures are the median and p90 of its
+lineages' medians under the first timing any task has (`benchmark_run_times`), interpolated as
+`percentile_cont` does, each lineage once, so two members forked from one task do not count its
+runs twice; `timed_tasks` says how many lineages that is. Whole-trial time adds setup (on GCP
+Batch it is the agent VM's window, without grading), so the list ranks agent-timed tasks first
+and never orders one timing against the other. The eval world's snapshot holds no runs, so it
+answers every task untimed.
 
 ## The list and the build
 
@@ -193,6 +237,11 @@ tab.
   every harness, since the broker tool enforces it and none of it reads the lane.
 - A search result shows the model-written summary when one exists. It can be wrong, and the agent
   is told it is untrusted. Every builder chat on every harness gets this; none of it reads the lane.
+- Asked for long, short or quick tasks, the agent ranks by measured run time. Only runs every
+  signed-in user can see count, so admins get the same figures; a task with none says so and gets
+  no guessed number. A task's times pool every version and fork of it, edited or not. Purged,
+  replaced, `void` and platform-failed runs, and failures with no model output, are left out. This holds
+  in every builder chat on every harness, since none of it reads the lane.
 - The list shows first, even when the first message is a complete brief.
 - A build writes the last shown list exactly; any change needs a new list and another confirmation.
 - A benchmark that is published, archived or being deleted takes no new list and no build from chat,

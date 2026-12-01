@@ -365,6 +365,67 @@ class World:
             "metadata": json.loads(zlib.decompress(row["document"])) if row["document"] else None,
         }
 
+    def _untimed(self, row: sqlite3.Row) -> dict[str, Any]:
+        """One task with no runs, as `task_times` lists it; the snapshot holds no runs."""
+        found = json.loads(row["row"])
+        return {
+            "task_id": row["task_id"],
+            "name": found["name"],
+            "declared_agent_timeout_sec": found["declared"]["declared_agent_timeout_sec"],
+            "runs": 0,
+            "median_seconds": None,
+            "p90_seconds": None,
+            "timing": None,
+        }
+
+    def task_times(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Run times as the app answers them, where every task has no visible run."""
+        # Neither key is refused here too, so `{}` never reaches `args["task_ids"]`. The schema
+        # leaves this to the handler: strict validation is off so a refused attempt is logged.
+        if ("task_ids" in args) == ("benchmark" in args):
+            raise Refused(422, "task_times takes task_ids or benchmark, not both")
+        untrusted = self.constants["untrusted"]
+        if "benchmark" not in args:
+            if "offset" in args:
+                raise Refused(422, "offset pages a benchmark; task_ids lists all")
+            asked = list(dict.fromkeys(str(UUID(value)) for value in args["task_ids"]))
+            # One primary-key read per id, as `_catalog` does: 10,000 took 14 ms (2026-11-30), so
+            # no batching and no `maxItems`, a cap no measured incident asks for.
+            rows = {
+                task_id: row
+                for task_id in asked
+                if (row := self.db.execute("select * from tasks where task_id = ?", (task_id,)).fetchone())
+            }
+            return {
+                "items": [self._untimed(rows[task_id]) for task_id in asked if task_id in rows],
+                "not_in_catalog": [task_id for task_id in asked if task_id not in rows],
+                "untrusted": untrusted,
+            }
+        label = args["benchmark"]
+        held = [
+            self._untimed(row)
+            for row in self.db.execute("select * from tasks")
+            if label in json.loads(row["benchmarks"])
+        ]
+        if not held:
+            raise Refused(404, "No public benchmark has that name")
+        held.sort(key=lambda item: item["name"])
+        offset = args.get("offset", 0)
+        size = self.constants["page_size"]
+        return {
+            "benchmark": label,
+            "task_count": len(held),
+            "tasks_with_runs": 0,
+            "timed_tasks": 0,
+            "runs": 0,
+            "median_seconds": None,
+            "p90_seconds": None,
+            "timing": None,
+            "items": held[offset : offset + size],
+            "next_offset": self._next_offset(offset, len(held)),
+            "untrusted": untrusted,
+        }
+
     def _form_problems(self, args: dict[str, Any]) -> str | None:
         """What the benchmark form would refuse, in `CustomBenchmarkWrite`'s words."""
         problems = []

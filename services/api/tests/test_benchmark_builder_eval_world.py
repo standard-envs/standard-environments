@@ -369,6 +369,58 @@ async def test_a_benchmark_search_reads_the_same(
     assert world.call("search_benchmarks", args) == found
 
 
+@pytest.mark.parametrize(
+    "subject",
+    [
+        "benchmark",
+        "page",
+        "tasks",
+        "neither",
+        "both",
+        "unknown",
+        "paged_tasks",
+        "malformed_id",
+        "no_ids",
+        "empty_benchmark",
+        "negative_offset",
+        "extra_argument",
+    ],
+)
+async def test_run_times_read_the_same(
+    session, users, bundle_storage, tmp_path, subject
+) -> None:
+    """The frozen catalog holds no runs, so both sides answer every task untimed."""
+    rows, chat, world = await _worlds(session, bundle_storage, tmp_path)
+    tools = await _turn(session, bundle_storage, chat)
+    picked = [str(rows["p"][0].task_id), str(rows["q"][1].task_id), str(uuid4())]
+    args = {
+        "benchmark": {"benchmark": "b-p"},
+        "page": {"benchmark": "b-p", "offset": 1},
+        "tasks": {"task_ids": picked},
+        "neither": {},
+        "both": {"task_ids": picked, "benchmark": "b-p"},
+        "unknown": {"benchmark": "nowhere"},
+        "paged_tasks": {"task_ids": picked, "offset": 1},
+        "malformed_id": {"task_ids": ["nope"]},
+        "no_ids": {"task_ids": []},
+        "empty_benchmark": {"benchmark": ""},
+        "negative_offset": {"benchmark": "b-p", "offset": -1},
+        "extra_argument": {"task_ids": picked, "colour": "red"},
+    }[subject]
+    refused = {
+        "malformed_id": "task_ids",
+        "no_ids": "task_ids",
+        "empty_benchmark": "benchmark",
+        "negative_offset": "offset",
+        "extra_argument": "colour",
+    }
+
+    answer = await _app(tools, "task_times", args)
+    assert world.call("task_times", args) == answer
+    if subject in refused:
+        assert answer["status"] == 422 and refused[subject] in answer["error"]
+
+
 async def test_the_taxonomy_and_a_task_read_the_same(
     session, users, bundle_storage, tmp_path
 ) -> None:

@@ -240,6 +240,13 @@ host = "DT"
 reason = "the ge-api operator CLI, run from a checkout"
 
 [[allow]]
+module = "services/worker/src/ge_worker/call_record_backfill.py"
+function = "_reader.read"
+names = ["download_as_bytes"]
+host = "DT"
+reason = "the one-shot call-record backfill, run by hand from a checkout; each object is one call's JSON record"
+
+[[allow]]
 module = "services/api/src/ge_api/services/ingest.py"
 names = ["bundle_root", "put_dir", "put_dir_layered", "tempfile"]
 host = "DT"

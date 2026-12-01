@@ -22,29 +22,21 @@ const metricSchema = z.object({
   config_aggregate: z.enum(["mean", "median"]),
 });
 const passSchema = z.object({
-  pass1: num, ci_low: num.optional(), ci_high: num.optional(), ci_method: z.string().optional(), consistency: num, mixed_share: num,
+  pass1: num, ci_low: num.optional(), ci_high: num.optional(), ci_method: z.string().optional(),
   k: z.number().optional(), pass_at_k: z.record(z.string(), num).optional(), pass_hat_k: z.record(z.string(), num).optional(),
-  retry_gain: num.optional(), luck: num.optional(),
 });
 const configStatsSchema = z.object({
   n: z.number(), mean: num, se: num, k_min: z.number(), k_max: z.number(), boot_low: num.optional(), boot_high: num.optional(),
-  pass: z.record(z.string(), passSchema), cover: z.record(z.string(), num), stable_share: num, cvar20: num, cvar20_flat: z.boolean().optional(),
-  run_sd: num.optional(), best_minus_mean: num.optional(), resource_consistency: num.optional(),
-  action_consistency: num.optional(), icc: num.optional(), effective_attempts: num.optional(),
+  pass: z.record(z.string(), passSchema), cover: z.record(z.string(), num),
 });
 const statPairSchema = z.object({
   a: z.string(), b: z.string(), n: z.number(), delta: z.number(), ci_low: num, ci_high: num, p_t: num, p_holm: num.optional(),
-  p_wilcoxon: num, p_sign: num, mcnemar_a_only: z.number(), mcnemar_b_only: z.number(), p_mcnemar: num, mde: num,
-  normalized_gain: num,
+  p_sign: num, mde: num,
 });
 const omnibusSchema = z.object({
   configs: z.number(), tasks: z.number(), friedman_chi2: num, friedman_df: z.number(), friedman_p: num, kendall_w: num,
   anova_f: num, anova_df: z.tuple([z.number(), z.number()]), anova_p: num, holm_family: z.number(),
 });
-// A board stored before the within-task statistic has `spearman` (pooled) and no `tasks`. Review finding
-// (PR 1437, model the two shapes as a union) left as is: one build of `length_bias` writes each board, so
-// the shapes never mix, and a union would refuse a whole board over a coefficient the card shows as a dash.
-const lengthBiasSchema = z.object({ rho: num.optional(), spearman: num.optional(), p: num, n: z.number(), tasks: z.number().optional(), points: z.array(z.union([z.tuple([num, num]), z.tuple([num, num, z.string()])])) });
 /** A board's sector section: the gate's counts, then per taxonomy axis its terms and per-run-group figures. */
 const sectorsSchema = z.object({
   gate: z.object({ ok: z.boolean(), tasks: z.number(), labelled: z.number(), sectors: z.number(), min_tasks: z.number(), min_sectors: z.number(), thin: z.number() }),
@@ -66,8 +58,6 @@ const judgingSchema = z.object({
   fleiss: z.object({ runs: z.number(), judges: z.number(), kappa: num, line: z.number() }).nullable(),
   groups: z.array(z.object({ config: z.string(), runs: z.number() })),
 });
-/** The task pairs called possible duplicates and what chance alone would give; a board stored before it has none. */
-const duplicateMarksSchema = z.object({ threshold: z.number(), groups: z.number(), pairs: z.number(), chance: num, marks: z.array(z.tuple([z.string(), z.string()])) });
 
 /** One stored board, of a custom group, a public dataset or a model setup (`kind: "model"`), as `analyze_stats` writes it. */
 export const boardSchema = z.object({
@@ -77,8 +67,8 @@ export const boardSchema = z.object({
   // `task` is the `org/name` key every cell and statistic uses; `name` is what the page shows.
   tasks: z.array(z.object({ task: z.string(), org: z.string().nullable(), name: z.string(), case: z.string().nullable() })),
   cells: z.array(z.object({ config: z.string(), task: z.string(), key: z.string(), mean: z.number(), n: z.number(), lo: num, hi: num, sd: num })),
-  // Each run group's one-round usage with its retried attempts' spend beside it, and each pair's sums
-  // over the tasks both ran; a board stored before them, or with retries inside its totals, has none until its rebuild.
+  // Each run group's one-round usage with its retried attempts' spend beside it; a board stored before
+  // it, or with retries inside its totals, has none until its rebuild.
   // Figures by each task's taxonomy sector (`analyze_sectors`); a board built before them has none.
   sectors: sectorsSchema.optional(),
   // Per run group, each tool name and MCP server its read traces called; a board built before it has none.
@@ -87,7 +77,6 @@ export const boardSchema = z.object({
   usage: z.object({
     rounds: z.array(z.object({ config: z.string(), key: z.string(), total: z.number(), tasks: z.number(),
       retried: z.number().optional(), retried_tasks: z.number().optional() })),
-    shared: z.array(z.object({ a: z.string(), b: z.string(), key: z.string(), tasks: z.number(), a_total: z.number(), b_total: z.number() })),
   // Review finding (PR 1418, a round with `retried` but no `retried_tasks`) does not hold: `usage_totals`
   // writes both keys in one dict and no build before it wrote either, so a stored round has both or
   // neither (production, read-only, 2026-11-02: 13 boards with neither, none with one). `retried` alone
@@ -101,7 +90,6 @@ export const boardSchema = z.object({
   task_field: z.array(z.object({ key: z.string(), task: z.string(), mean: num, ...spread })),
   frontier: z.array(z.object({ config: z.string(), reward: num, cost: num, wall: num, cost_frontier: z.boolean(), time_frontier: z.boolean(), cost_per_tenth: num })),
   metric_field: z.array(z.object({ key: z.string(), ...spread })),
-  repeats: z.array(z.object({ config: z.string(), key: z.string(), mean_task_sd: num, repeated_tasks: z.number(), max_attempts: z.number() })),
   stats: z.object({
     config: z.record(z.string(), configStatsSchema),
     pairs: z.array(statPairSchema),
@@ -109,11 +97,8 @@ export const boardSchema = z.object({
     ranks: z.record(z.string(), z.object({ point: z.number(), low: z.number(), high: z.number(), p_first: z.number() })),
     tiers: z.record(z.string(), z.number()),
     tasks: z.array(z.object({ task: z.string(), field_mean: num, spread: num, discrimination: num, discrimination_significant: z.boolean().optional(), snr: num.optional(), saturated: z.boolean() })),
-    task_corr: z.array(z.object({ a: z.string(), b: z.string(), r: num })),
-    task_corr_marks: duplicateMarksSchema.nullable().optional(),
     irt_ability: z.record(z.string(), z.object({ ability: num, se: num, tasks: z.number().optional() })),
     irt_difficulty: z.record(z.string(), z.object({ difficulty: num, se: num })),
-    length_bias: lengthBiasSchema.nullable(),
     pass_taus: z.array(z.number()),
     regrades: z.object({ regraded: z.number(), graded: z.number() }),
     judging: judgingSchema.nullable().optional(),
@@ -212,30 +197,22 @@ export const documentParts = <T extends Pick<BoardPart, "part">>(parts: readonly
 /** Whether the parts hold a built document: a group just saved holds only its mark until its first rebuild. */
 export const isBuilt = (parts: readonly Pick<BoardPart, "part">[]): boolean => parts.some((p) => p.part === '["board"]');
 
-/** The pair rows a stored task correlation matrix holds (its tasks and row-major values), or
-    stored rows as they are. */
-function pairRows(stored: unknown): unknown {
-  if (!stored || typeof stored !== "object" || Array.isArray(stored)) return stored;
-  const { tasks, r } = stored as { tasks: string[]; r: unknown[] };
-  return r.map((value, k) => ({ a: tasks[Math.floor(k / tasks.length)], b: tasks[k % tasks.length], r: value }));
-}
-
 /** The document a board's parts assemble to, as the API's `analyze_parts.assemble` builds it: a
-    part named with keys is a run of its section's rows, a `stats` part one entry, `board` the rest. */
+    part named with keys is a run of its section's rows, `board` the rest. */
 export function assembleBoard(parts: readonly Omit<BoardPart, "digest">[]): Record<string, unknown> {
   const document: Record<string, unknown> = {};
   const runs = new Map<string, [string, unknown[]][]>();
-  const stats: Record<string, unknown> = {};
   for (const { part, content } of documentParts(parts)) {
     const [section, ...keys] = JSON.parse(part) as string[];
     if (section === "board") Object.assign(document, content);
-    else if (section === "stats") stats[keys[0]] = pairRows(content);
+    // A `["stats", "task_corr"]` part, no longer built, stays until the board's next store or the
+    // STA-110 follow-up migration deletes it; it never overwrites `stats`.
+    else if (section === "stats") continue;
     else if (keys.length) runs.set(section, [...(runs.get(section) ?? []), [part, content as unknown[]]]);
     else document[section] = content;
   }
   // Rows join by key, so a split section's order is only made the same as the API's.
   for (const [section, named] of runs) document[section] = named.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).flatMap(([, rows]) => rows);
-  if (Object.keys(stats).length) document.stats = { ...(document.stats as object), ...stats };
   return document;
 }
 

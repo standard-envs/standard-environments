@@ -107,7 +107,8 @@ files and follow their own structures.
 `resource` and local `sources[].resource` entries establish exact source
 coverage; glob metacharacters in those paths remain literal. The GE-only
 `covers` extension adds repository-relative glob coverage for a concept whose
-boundary spans multiple files. Absolute paths, parent traversal, URLs, empty
+boundary spans multiple files. A retired note (deprecated, superseded or archived)
+establishes no coverage through any of the three. Absolute paths, parent traversal, URLs, empty
 entries, and backslashes are rejected by the impact gate.
 Use an explicit `./` prefix when a local path's first segment contains `:` so it
 is not interpreted as a URI. OKF concept files may themselves be governed

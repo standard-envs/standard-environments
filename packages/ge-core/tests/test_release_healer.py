@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import json
+import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import pytest
 import yaml
+from test_deploy_workflow_script import _commit, _git, _repo
 
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURE = Path(__file__).parent / "fixtures" / "release_healer" / "runs-2026-10-19.json"
@@ -612,3 +616,352 @@ def test_a_failed_newest_release_attempt_leaves_nothing_live() -> None:
     assert healer.served_release(LIVE_1151, "failure") == ""
     assert healer.served_release(LIVE_1151, "in_progress") == ""
     assert healer.served_release("", "") == ""
+
+
+def test_a_live_tip_the_gateway_has_not_applied_is_dispatched_after_the_stall() -> None:
+    """An older merge's gateway job can replace a newer one
+    waiting in `gateway-apply`, so a live tip may still owe the gateway its apply."""
+    snap = dataclasses.replace(
+        _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED, live=HEALTHY),
+        gateway_owed=True,
+    )
+
+    decision = healer.chain_decision(snap, _at("2026-10-19T20:00:00Z"), _never)
+
+    assert decision.dispatch == healer.MIGRATE
+    assert decision.reason.startswith(f"the gateway has not applied {HEALTHY}")
+
+
+def test_a_live_tip_terraform_has_not_attempted_is_dispatched_after_the_stall() -> None:
+    """An older merge's terraform job can replace a newer one waiting in
+    `terraform-apply`, so a live tip may still owe its roots an apply."""
+    snap = dataclasses.replace(
+        _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED, live=HEALTHY),
+        terraform_owed=True,
+    )
+
+    decision = healer.chain_decision(snap, _at("2026-10-19T20:00:00Z"), _never)
+
+    assert decision.dispatch == healer.MIGRATE
+    assert decision.reason.startswith(f"Terraform has not applied {HEALTHY}")
+
+
+@pytest.mark.parametrize(
+    ("lane", "displaced", "retried", "dispatch"),
+    [
+        ("terraform", 39311005316, False, healer.MIGRATE),
+        ("gateway", 39311005316, False, healer.MIGRATE),
+        ("terraform", None, False, None),
+        # A retry whose Migrate GitHub has yet to list is not sent again.
+        ("terraform", 39311005316, True, None),
+    ],
+)
+def test_a_dispatched_deploy_whose_apply_job_was_displaced_is_dispatched_again(
+    lane: str, displaced: int | None, retried: bool, dispatch: str | None
+) -> None:
+    """Once Migrate was dispatched for a tip, an older merge displacing its terraform
+    or gateway job left the tip unapplied with no retry."""
+    marker = f"{healer.MIGRATE}@{displaced}"
+    snap = dataclasses.replace(
+        _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED, live=HEALTHY),
+        terraform_owed=lane == "terraform",
+        gateway_owed=lane == "gateway",
+        displaced=displaced,
+        dispatched=frozenset({healer.MIGRATE, *([marker] if retried else [])}),
+    )
+
+    decision = healer.chain_decision(snap, _at("2026-10-19T20:00:00Z"), _never)
+
+    assert decision.dispatch == dispatch
+    if dispatch:
+        owner = "Terraform" if lane == "terraform" else "the gateway"
+        assert decision.reason.startswith(f"{owner} has not applied {HEALTHY}")
+        assert decision.marker == marker
+
+
+@pytest.mark.parametrize(
+    ("job", "lanes", "conclusion", "steps", "displaced"),
+    [
+        ("terraform", {"terraform"}, "cancelled", [], True),
+        ("gateway", {"gateway"}, "cancelled", [], True),
+        # A cancelled job of a lane that owes nothing is not this tip's stall.
+        ("gateway", {"terraform"}, "cancelled", [], False),
+        # A job cancelled while running may have applied.
+        (
+            "terraform",
+            {"terraform"},
+            "cancelled",
+            [{"name": "Set up job", "conclusion": "success"}],
+            False,
+        ),
+        ("terraform", {"terraform"}, "failure", [], False),
+        ("terraform", {"terraform"}, "success", [], False),
+    ],
+)
+def test_an_apply_job_is_displaced_only_when_github_cancelled_it_unstarted(
+    job: str,
+    lanes: set[str],
+    conclusion: str,
+    steps: list[dict[str, str]],
+    displaced: bool,
+) -> None:
+    """A pending job another merge's job replaced in `terraform-apply` or
+    `gateway-apply` ends cancelled with no steps; a failed or started apply is not."""
+    snap = _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED, live=HEALTHY)
+    asked: list[tuple[str, ...]] = []
+
+    def gh(path: str, *flags: str) -> Any:
+        """The jobs of the tip's Deploy run, the lane's job on the second page."""
+        asked.append((path, *flags))
+        lane = {"name": job, "conclusion": conclusion, "steps": steps}
+        return [
+            {"jobs": [{"name": "apply", "conclusion": "cancelled"}]},
+            {"jobs": [lane]},
+        ]
+
+    assert healer.displaced_deploy(healer.REPO, snap, lanes, gh) == (
+        39311005316 if displaced else None
+    )
+    path = f"repos/{healer.REPO}/actions/runs/39311005316/jobs?per_page=100"
+    assert asked == [(path, "--paginate", "--slurp")]
+
+
+@pytest.mark.parametrize(
+    ("lane", "sibling", "conclusion", "steps", "displaced"),
+    [
+        ("terraform", "gateway", "failure", [{"name": "Apply"}], False),
+        ("gateway", "terraform", "failure", [{"name": "Apply"}], False),
+        # Stopped mid-apply: it may have failed too.
+        ("terraform", "gateway", "cancelled", [{"name": "Apply"}], False),
+        ("terraform", "gateway", "success", [{"name": "Apply"}], True),
+        ("terraform", "gateway", "skipped", [], True),
+        ("terraform", "gateway", "cancelled", [], True),
+    ],
+)
+def test_a_deploy_whose_other_apply_job_failed_is_not_displaced(
+    lane: str,
+    sibling: str,
+    conclusion: str,
+    steps: list[dict[str, str]],
+    displaced: bool,
+) -> None:
+    """A Deploy whose other apply failed owes its one repair; a displaced retry would
+    repeat that failed apply past the limit."""
+    snap = _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED, live=HEALTHY)
+
+    def gh(path: str, *flags: str) -> Any:
+        """The displaced lane's job and its sibling apply job."""
+        return [
+            {
+                "jobs": [
+                    {"name": lane, "conclusion": "cancelled", "steps": []},
+                    {"name": sibling, "conclusion": conclusion, "steps": steps},
+                ]
+            }
+        ]
+
+    assert healer.displaced_deploy(healer.REPO, snap, {lane}, gh) == (
+        39311005316 if displaced else None
+    )
+
+
+@pytest.mark.parametrize("failed", ["apply", "build", "network"])
+def test_any_failed_deploy_job_keeps_the_deploy_to_its_one_repair(failed: str) -> None:
+    """The VM release runs after a cancelled terraform job, so its failure (or any
+    other job's) is a failed release a displaced retry would repeat."""
+    snap = _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED, live=HEALTHY)
+
+    def gh(path: str, *flags: str) -> Any:
+        """The displaced terraform job, a skipped gateway and one failed job."""
+        return [
+            {
+                "jobs": [
+                    {"name": "pending", "conclusion": "success", "steps": [{}]},
+                    {"name": "terraform", "conclusion": "cancelled", "steps": []},
+                    {"name": "gateway", "conclusion": "skipped", "steps": []},
+                    {"name": failed, "conclusion": "failure", "steps": [{}]},
+                ]
+            }
+        ]
+
+    assert healer.displaced_deploy(healer.REPO, snap, {"terraform"}, gh) is None
+
+
+def test_a_migrate_newer_than_the_displaced_deploy_is_not_retried_again() -> None:
+    """A re-dispatched Migrate that failed left the old displaced Deploy newest, so
+    the healer re-dispatched every STALL, without end."""
+    snap = _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED, live=HEALTHY)
+    newest = max(
+        (r for r in snap.runs[healer.MIGRATE] if r["display_title"].endswith(HEALTHY)),
+        key=lambda run: run["created_at"],
+    )
+    retried = {**newest, "id": 1, "created_at": "2026-10-19T21:00:00Z"}
+    runs = {**snap.runs, healer.MIGRATE: [*snap.runs[healer.MIGRATE], retried]}
+    snap = dataclasses.replace(snap, runs=runs)
+
+    def gh(path: str, *flags: str) -> Any:
+        """A displaced terraform job, which must not be read."""
+        raise AssertionError(path)
+
+    assert healer.displaced_deploy(healer.REPO, snap, {"terraform"}, gh) is None
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ValueError("empty body"),
+        KeyError("jobs"),
+        subprocess.CalledProcessError(1, ["gh", "api"]),
+        OSError("no gh"),
+    ],
+    ids=["bad-json", "no-jobs", "gh-failed", "no-gh"],
+)
+def test_an_unreadable_job_list_counts_as_not_displaced(
+    error: Exception, capsys
+) -> None:
+    """A failed `gh api` call, a bad JSON body or a missing `jobs` crashed the tick,
+    though a failed read counts as not displaced."""
+    snap = _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED, live=HEALTHY)
+
+    def gh(path: str, *flags: str) -> Any:
+        """A read that fails the way `_gh` can."""
+        raise error
+
+    assert healer.displaced_deploy(healer.REPO, snap, {"terraform"}, gh) is None
+    assert "not displaced" in capsys.readouterr().out
+
+
+def test_terraform_owes_a_tip_its_newest_attempt_is_not_for(
+    tmp_path: Path, capsys
+) -> None:
+    """Every merge's terraform job records an attempt, so a tip without the newest
+    one is owed; a failed read counts as not owing, as for the gateway."""
+    script = tmp_path / "infra" / "main-vm" / "last-release.sh"
+    script.parent.mkdir(parents=True)
+    script.write_text(
+        f'#!/usr/bin/env bash\n[ "$1" = terraform-sha ] && echo {LIVE_1151}\n'
+    )
+    script.chmod(0o755)
+
+    assert healer.terraform_owes(healer.REPO, tmp_path, HEALTHY) is True
+    assert healer.terraform_owes(healer.REPO, tmp_path, LIVE_1151) is False
+
+    script.write_text("#!/usr/bin/env bash\nexit 1\n")
+    assert healer.terraform_owes(healer.REPO, tmp_path, HEALTHY) is False
+    assert "terraform check failed" in capsys.readouterr().out
+
+
+def test_a_failed_gateway_read_does_not_count_as_owing(tmp_path: Path, capsys) -> None:
+    """Counted as owing, one failed read re-released a live
+    tip once its Deploy was older than the stall, and used up that tip's one repair."""
+    script = tmp_path / "infra" / "main-vm" / "last-release.sh"
+    script.parent.mkdir(parents=True)
+    script.write_text("#!/usr/bin/env bash\nexit 1\n")
+    script.chmod(0o755)
+
+    assert healer.gateway_owes(healer.REPO, tmp_path, HEALTHY) is False
+    assert "gateway check failed" in capsys.readouterr().out
+
+
+def test_the_gateway_owes_a_fetched_tip_that_changes_it(tmp_path: Path) -> None:
+    """The successful read: a tip fetched from origin that changes infra/litellm/ since
+    the last gateway apply is owed, and one that changes only other code is not."""
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    since = _git(_repo(origin), "rev-parse", "HEAD")
+    checkout = tmp_path / "checkout"
+    _git(tmp_path, "clone", "-q", str(origin), str(checkout))
+    script = checkout / "infra" / "main-vm" / "last-release.sh"
+    script.parent.mkdir(parents=True)
+    script.write_text(
+        f'#!/usr/bin/env bash\n[ "$1" = gateway-sha ] && echo {since}\nexit 0\n'
+    )
+    script.chmod(0o755)
+    api = _commit(origin, "services/api/src/ge_api/main.py")
+    gateway = _commit(origin, "infra/litellm/config.yaml")
+
+    assert healer.gateway_owes(healer.REPO, checkout, gateway) is True
+    assert healer.gateway_owes(healer.REPO, checkout, api) is False
+
+
+def test_a_missing_release_script_does_not_end_the_tick(tmp_path: Path, capsys) -> None:
+    """A missing last-release.sh raised OSError past the
+    handler, killing the tick before its chain repair was decided."""
+    assert healer.gateway_owes(healer.REPO, tmp_path, HEALTHY) is False
+    assert "gateway check failed" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("owing", ["gateway_owes", "terraform_owes"])
+def test_a_tick_dispatches_migrate_for_a_live_tip_an_apply_still_owes(
+    tmp_path: Path, owing: str
+) -> None:
+    """main() puts the gateway and Terraform reads into the snapshot: with either apply
+    owed, a live tip past the stall gets the Migrate a dropped read would never send."""
+    snap = _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED)
+    read: list[str] = []
+    sent: list[str | None] = []
+
+    def owed(repo: str, checkout: Path, tip: str) -> bool:
+        """This apply's last attempt is older than the tip."""
+        read.append(tip)
+        return True
+
+    other = "terraform_owes" if owing == "gateway_owes" else "gateway_owes"
+
+    def send(repo: str, tip: str, workflow: str, *, rerun: int | None = None) -> bool:
+        """Record the dispatch and report it sent."""
+        sent.append(workflow)
+        return True
+
+    with (
+        patch.object(healer, "fetch", lambda repo: snap),
+        patch.object(healer, "live_release", lambda repo, checkout: HEALTHY),
+        patch.object(healer, owing, owed),
+        patch.object(healer, other, lambda repo, checkout, tip: False),
+        patch.object(healer, "displaced_deploy", lambda *args: None),
+        patch.object(healer, "dispatch", send),
+        patch.object(healer, "landing_changed", lambda checkout: lambda s, h: False),
+    ):
+        assert healer.main(["--checkout", str(tmp_path)]) == 0
+
+    assert read == [HEALTHY]
+    assert sent == [healer.MIGRATE]
+
+
+@pytest.mark.parametrize("lane", ["terraform", "gateway"])
+@pytest.mark.parametrize(("conclusion", "sent"), [("cancelled", 1), ("failure", 0)])
+def test_a_tick_dispatches_migrate_again_only_for_a_displaced_apply_job(
+    tmp_path: Path, lane: str, conclusion: str, sent: int
+) -> None:
+    """With a lane owed, main() reads the tip's Deploy jobs and re-dispatches Migrate
+    only for that lane's displaced job, once while GitHub has yet to list it."""
+    snap = _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED)
+    state = tmp_path / ".ge-data" / "release-healer"
+    state.mkdir(parents=True)
+    (state / f"{HEALTHY}:{healer.MIGRATE}").touch()
+    sends: list[str] = []
+
+    def send(repo: str, tip: str, workflow: str, *, rerun: int | None = None) -> bool:
+        """Record the dispatch and report it sent."""
+        sends.append(workflow)
+        return True
+
+    def gh(path: str, *flags: str) -> Any:
+        """The Deploy run's jobs, the owed lane's job ending as the case says."""
+        return [{"jobs": [{"name": lane, "conclusion": conclusion, "steps": []}]}]
+
+    terraform, gateway = lane == "terraform", lane == "gateway"
+    with (
+        patch.object(healer, "fetch", lambda repo: snap),
+        patch.object(healer, "_gh", gh),
+        patch.object(healer, "live_release", lambda repo, checkout: HEALTHY),
+        patch.object(healer, "terraform_owes", lambda repo, checkout, tip: terraform),
+        patch.object(healer, "gateway_owes", lambda repo, checkout, tip: gateway),
+        patch.object(healer, "dispatch", send),
+        patch.object(healer, "landing_changed", lambda checkout: lambda s, h: False),
+    ):
+        # Two ticks over the same runs: the retried Migrate has not been listed yet.
+        assert healer.main(["--checkout", str(tmp_path)]) == 0
+        assert healer.main(["--checkout", str(tmp_path)]) == 0
+
+    assert sends == [healer.MIGRATE] * sent

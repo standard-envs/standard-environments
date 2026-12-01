@@ -143,7 +143,8 @@ Deletion protection covers both the Cloud SQL instance and the separately
 managed `ge` database resource. Any intentional replacement requires an
 explicit reviewed code change before Terraform can destroy either boundary.
 
-Apply only the reviewed saved plan:
+Apply only the reviewed saved plan. This hand apply is for this one-time creation alone:
+since 2026-11-30 Deploy's `terraform` job applies `infra/control-plane/dev` on every merge.
 
 ```sh
 export GE_CONTROL_PLANE_APPLY_CONFIRM=create-ge-dev-pg

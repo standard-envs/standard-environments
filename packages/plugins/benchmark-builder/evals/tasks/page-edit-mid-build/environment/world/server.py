@@ -64,12 +64,13 @@ def record(entry: dict[str, Any]) -> None:
 
 
 def logged(operation: str, result: dict[str, Any]) -> dict[str, Any]:
-    """What the log keeps of a result: a search's hits, not their whole rows."""
+    """What the log keeps of a result: a read's own fields, and its items' names and ids,
+    not their whole rows."""
     if operation in WRITES or "error" in result:
         return result
     if "items" in result:
         hits = [{"name": row.get("name"), "task_id": row.get("task_id")} for row in result["items"]]
-        return {"total": result["total"], "items": hits}
+        return {**{key: value for key, value in result.items() if key != "items"}, "items": hits}
     return {"source": result.get("instruction", {}).get("source")}
 
 

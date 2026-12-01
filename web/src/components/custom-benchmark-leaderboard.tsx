@@ -49,6 +49,8 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
     );
   }
   const data = query.data!;
+  // A disabled button drops focus, so paging stays enabled while placeholder rows show the prior page's total.
+  const settled = !query.isPlaceholderData;
   if (data.building) return <section aria-label="Overall leaderboard" className="space-y-4 p-4">{settings}<p role="status">{BUILDING_PAGE}</p></section>;
 
   return (
@@ -98,7 +100,7 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
         <nav aria-label="Leaderboard pages">
           <button disabled={offset === 0} onClick={/** Load the preceding leaderboard page. */ () => setOffset(Math.max(0, offset - data.limit))}>Previous</button>
           {" "}<span>{data.items.length ? `${offset + 1}–${Math.min(offset + data.limit, data.total)} of ${data.total}` : `No results on this page · ${data.total} total`}</span>{" "}
-          <button disabled={offset + data.limit >= data.total} onClick={/** Load the next leaderboard page. */ () => setOffset(offset + data.limit)}>Next</button>
+          <button disabled={settled && offset + data.limit >= data.total} onClick={/** Load the next leaderboard page once the shown one has settled. */ () => { if (settled) setOffset(offset + data.limit); }}>Next</button>
         </nav>
       ) : null}
       {data.incomplete.length > 0 ? (

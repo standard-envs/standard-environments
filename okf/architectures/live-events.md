@@ -453,7 +453,8 @@ A stored leaderboard page's keys are asked for the same way (revision `f4b8d2e6a
 narrows a page, append asks to `analyze_page_key_asks` in the dropping commit (a row names
 a board, a benchmark or a task), and the row's trigger sends `queue:analyze-page-keys`. A
 change to an account's stored list (`users.permissions`) appends an ask naming the account
-the same way (row trigger `analyze_page_keys_account`). The
+the same way (row trigger `analyze_page_keys_account`), after deleting the account's own
+page and board keys when the list lost a key (revision `a5c9e1f3b7d2`). The
 worker's control consumer `page_key_asks` reads every ask, takes the board key lock, lists
 the boards those asks cover, makes their page keys the calculated ones, keys each asked
 account's own boards and pages again and deletes the asks it read, in one commit

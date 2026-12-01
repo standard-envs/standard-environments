@@ -94,20 +94,6 @@ export function WeakTasks({ v }: { v: View }) {
   </div>;
 }
 
-/** Task pairs whose scores move together at the duplicate line, strongest first, and how many chance gives. */
-export function DuplicatePairs({ v }: { v: View }) {
-  const s = v.m.d.stats, marks = s.task_corr_marks, threshold = marks?.threshold ?? 0.9;
-  const held = new Set((marks?.marks ?? []).flatMap(([a, b]) => [`${a}|${b}`, `${b}|${a}`]));
-  const pairs = s.task_corr.filter((r) => !bad(r.r) && r.a < r.b && r.r! >= threshold);
-  const rows = pairs.map((r): TaskRow => ({ key: `${r.a}|${r.b}`, search: `${v.m.taskName(r.a)} ${v.m.taskName(r.b)}`, sort: { r: r.r! },
-    cells: [`${v.m.taskShort(r.a)} · ${v.m.taskShort(r.b)}`, r.r!.toFixed(2), held.has(`${r.a}|${r.b}`) ? "yes" : "no, within chance"] }));
-  return <div className="space-y-2">
-    {marks ? <p className="text-sm">{say(v.m, `${pairs.length} task pairs correlate at ${threshold} or more; ${marks.marks.length} hold after correcting for ${marks.pairs} pairs, and chance alone gives about ${Math.round(marks.chance ?? 0)}.`)}</p> : null}
-    <PagedTable v={v} noun="pairs" headers={["Task pair", "r", "Significant"]} rows={rows} sorts={[["r", "Strongest first"]]}
-      empty={`No task pair correlates at ${threshold} or more.`} />
-  </div>;
-}
-
 /** Each tool name or MCP server the run groups *ids* called, as mean calls per read trace, busiest first. */
 export function ToolTable({ v, ids }: { v: View; ids: readonly string[] }) {
   const [kind, setKind] = useState<"tool" | "server">("tool");

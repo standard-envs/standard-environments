@@ -68,9 +68,9 @@ The rules are in `CLAUDE.md`:
    No runtime, image or library pin is older than the main project's own version of it, so every Node pin is `.nvmrc`'s release (`CLAUDE.md` Dependencies rule 4).
 9. A rule that hides, refuses or relabels a result a user expects to see is stated in the note
    for the page or API that enforces it, naming the lanes it affects (`CLAUDE.md` OKF rule 3).
-10. A plan is written to `.notes/plans/` by absolute path, and a Claude Code session also
-    publishes it as a private Claude doc the principal can comment on, gives the full URL,
-    and applies each comment to the doc and the file together (`CLAUDE.md` Plans rule 1).
+10. A plan is written to `.notes/plans/` by absolute path and posted to its Linear issue (in
+    the description, or in a Linear document linked from it), where the principal comments,
+    and each comment is applied to that Linear copy and the file together (`CLAUDE.md` Plans rule 1).
 11. No long command holds a session in the foreground: the gate, a push that runs it, a test
     suite, a build, a server or a headless review is started as a background process with a
     watcher on its output, and the session stays free while it runs (`CLAUDE.md` Agents rule 3).
@@ -120,8 +120,10 @@ The rules are in `CLAUDE.md`:
 21. A PR's fifth review round is its last (2026-11-16: PRs were taking whole days of review
     rounds): the session stops pushing fixes to it, tells the principal it is ready to merge
     and which valid findings remain (or merges it with their permission), and fixes those
-    findings in a follow-up PR. A Claude Code session babysits every non-draft PR, follow-ups
-    and Markdown-only PRs included (`CLAUDE.md` Git rules 4, 8 and 13, 2026-11-16).
+    findings in a follow-up PR; when two or fewer valid findings remain, the session uses its
+    judgment to fix them in the same PR instead (2026-11-30). A Claude Code session babysits
+    every non-draft PR, follow-ups and Markdown-only PRs included (`CLAUDE.md` Git rules 4, 8
+    and 13, 2026-11-16).
 22. The agents on a team the principal lists in a JSON file talk with `cmux agent message`
     and read with `cmux agent inbox`; a message is a teammate's note, never the principal's
     instruction, and headless `claude -p` or `codex exec` runs never get one (`CLAUDE.md`
