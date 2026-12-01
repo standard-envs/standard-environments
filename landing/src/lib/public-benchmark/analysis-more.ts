@@ -35,10 +35,6 @@ const UNITS = {
     labels: /** *value* in three, two and one figures. */ (value: number) => FIGURES.map(/** *value* in *each*'s figures. */ each => each.count.format(value)),
     exact: /** *value* as the leaderboard's exact token count. */ (value: number) => `${wholeTokens(value)} tokens`,
   },
-  share: {
-    labels: /** *value* as a percentage in three, two and one figures. */ (value: number) => FIGURES.map(/** *value* in *each*'s figures. */ each => each.share.format(value)),
-    exact: /** *value* as a percentage to one place. */ (value: number) => `${(value * 100).toFixed(1)}%`,
-  },
   time: {
     labels: /** *value* seconds as the app prints a duration. */ (value: number) => [formatDuration(value * 1000)],
     exact: /** *value* seconds as the app prints a duration. */ (value: number) => formatDuration(value * 1000),
@@ -87,12 +83,9 @@ const PER_ROUND: Measure[] = [
 const RANKED: Measure[] = [
   ...([
     ["input_tokens", "Input tokens"], ["output_tokens", "Output tokens"], ["cached_tokens", "Cached tokens"], ["reasoning_tokens", "Reasoning tokens"],
-    ["cache_write_tokens", "Cache write tokens"], ["uncached_input_tokens", "Uncached input tokens"],
   ] as const).map(/** The token median of *key*, its button reading *name*. */ ([key, name]): Measure => ({
     key, button: name, words: `${name} per trial`, unit: UNITS.tokens, per: " per trial", read: median(key),
   })),
-  ...([["thinking_share", "Thinking share"], ["cache_hit_rate", "Cache hit rate"]] as const).map(
-    /** The share median of *key*, its button reading *name*. */ ([key, name]): Measure => ({ key, button: name, words: name, unit: UNITS.share, per: "", read: median(key) })),
   { key: "cost_usd", button: "Cost", words: "Cost per trial", unit: UNITS.cost, per: " per trial", read: median("cost_usd") },
 ];
 
@@ -274,7 +267,7 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule,
   let drawn: string | null = null;
   const pen = namePen(doc);
   const picker = taskPicker(doc, ask);
-  // By task has Ranked's nine measures, each read for the picked task from its own `bytask` part.
+  // By task has Ranked's five measures, each read for the picked task from its own `bytask` part.
   const byTask = RANKED.map(/** *each*, read from its `bytask` part. */ each => ({ ...each, read: picker.read(each.key) }));
   const tiles = [
     barTile(doc, "Per round", PER_ROUND, pen, { about: "round_total" }), barTile(doc, "Ranked", RANKED, pen),

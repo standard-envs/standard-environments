@@ -685,10 +685,9 @@ and See more) prints a cost in cents, four places under a cent, and two signific
 Per round's switch is Cost, Total tokens, Input tokens, Cached tokens, Output tokens and Reasoning tokens, Cost picked
 first: the first five read the `leaderboard` part's `cost_per_round`, `tokens_per_round`, `input_tokens_per_round`,
 `cached_tokens_per_round` and `output_tokens_per_round`, and Reasoning tokens reads the `measures` part's
-`reasoning_tokens` round total. Ranked's nine buttons, in the app card's order (Input, Output, Cached, Reasoning, Cache
-write and Uncached input tokens, Thinking share, Cache hit rate, Cost), and Wall time per trial each draw the `measures`
-part's stored `median` for that key (the median of the group's task means, not of its trials), the shares as percentages and wall time as the app prints a duration.
-Score per $100 is a group's `mean_score` over its `cost_per_round`, times 100. By task has Ranked's nine buttons and
+`reasoning_tokens` round total. Ranked's five buttons, in the app card's order (Input, Output, Cached and Reasoning tokens, and Cost), and Wall time per trial each draw the `measures`
+part's stored `median` for that key (the median of the group's task means, not of its trials), and wall time as the app prints a duration. The cache-write, uncached-input, thinking-share and cache-hit-rate measures STA-110 removed from the app are gone from Ranked and By task too (2026-12-01, STA-151).
+Score per $100 is a group's `mean_score` over its `cost_per_round`, times 100. By task has Ranked's five buttons and
 reads one measure's `bytask:<key>` part or its `bytask:<key>:<n>` chunks, joined into one part, through the `publicBenchmark.bytask` query (`client.ts` keeps one view, drops
 the last measure's on a switch, and never asks twice for the same measure; the `page` query skips `bytask:%`). It asks
 when the tile first draws or its switch moves. Where it reads from follows the `page` result, so the page, Zero and the API

@@ -133,8 +133,7 @@ export async function opened(parts = listing(), options = {}) {
 /** Ranked's buttons in the app card's order, each with the measures part's key it reads. */
 export const RANKED_KEYS = [
   ["Input tokens", "input_tokens"], ["Output tokens", "output_tokens"], ["Cached tokens", "cached_tokens"], ["Reasoning tokens", "reasoning_tokens"],
-  ["Cache write tokens", "cache_write_tokens"], ["Uncached input tokens", "uncached_input_tokens"], ["Thinking share", "thinking_share"],
-  ["Cache hit rate", "cache_hit_rate"], ["Cost", "cost_usd"],
+  ["Cost", "cost_usd"],
 ];
 /** The stored measures row's median of *key*. */
 export const storedMedian = key => fixture("public-measures-row.json").measures.find(/** Whether *each* is *key*. */ each => each.key === key).median;

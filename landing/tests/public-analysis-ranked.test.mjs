@@ -5,20 +5,17 @@ import { tokens } from "../src/lib/public-benchmark/analysis.ts";
 import { costText, formatDuration, wholeTokens } from "../src/lib/public-benchmark/leaderboard.ts";
 import { RANKED_KEYS, TITLES, analysisContent, barsOf, fixture, listing, measure, opened, perRound, scoreBars, storedMedian, tile, tileBars, values } from "./see-more-page.mjs";
 
-test("Ranked's nine buttons each draw the measures part's stored median per trial, fewest first, its exact figure in the hover card and table", /** Fails if a button reads another key, the median is recomputed, or the order or exact text drifts. */ async () => {
+test("Ranked's five buttons each draw the measures part's stored median per trial, fewest first, its exact figure in the hover card and table", /** Fails if a button reads another key, the median is recomputed, or the order or exact text drifts. */ async () => {
   const { root, charts } = await opened();
   const chart = barsOf(root, charts, "Ranked");
   for (const [name, key] of RANKED_KEYS) {
     measure(root, name, "Ranked").click();
     const data = chart.last.series[0].data;
     assert.deepEqual(values(data), Array.from({ length: 10 }, /** Group *index*'s scaled median. */ (_, index) => storedMedian(key) * (index + 1)), name);
-    const words = ["thinking_share", "cache_hit_rate"].includes(key) ? name : `${name} per trial`;
-    assert.ok(tile(root, "Ranked").querySelector(`table[aria-label='${words} by model']`), name);
+    assert.ok(tile(root, "Ranked").querySelector(`table[aria-label='${name} per trial by model']`), name);
   }
   measure(root, "Input tokens", "Ranked").click();
   assert.equal(chart.last.series[0].data[0].figures, `${wholeTokens(storedMedian("input_tokens"))} tokens per trial`);
-  measure(root, "Thinking share", "Ranked").click();
-  assert.equal(chart.last.series[0].data[0].figures, `${(storedMedian("thinking_share") * 100).toFixed(1)}%`, "a share prints as a percentage, with no per");
   measure(root, "Cost", "Ranked").click();
   assert.equal(chart.last.series[0].data[0].figures, `${costText(storedMedian("cost_usd"))} per trial`);
 });
@@ -36,10 +33,10 @@ test("Ranked matches the measures rows to the tile's groups by model group, not 
 
 test("Reasoning tokens per round reads the measures part's round total, and a group that recorded none has no bar there or in Ranked", /** Fails if a group with no reasoning round draws a zero bar, or Per round reads a median instead of the round total. */ async () => {
   const kept = fixture("public-measures-row.json");
-  /** The first group as a model with no reasoning: no reasoning round, no reasoning or thinking-share median. */
+  /** The first group as a model with no reasoning: no reasoning round or median. */
   const none = index => (index === 0 ? {
     rounds: kept.rounds.filter(/** Whether *each* is not the reasoning round. */ each => each.key !== "reasoning_tokens"),
-    measures: kept.measures.map(/** *each*, emptied for reasoning. */ each => (["reasoning_tokens", "thinking_share"].includes(each.key) ? { ...each, value: null, tasks: 0, median: null } : each)),
+    measures: kept.measures.map(/** *each*, emptied for reasoning. */ each => (each.key === "reasoning_tokens" ? { ...each, value: null, tasks: 0, median: null } : each)),
   } : {});
   const { root, charts } = await opened(listing(undefined, analysisContent(), none));
   const first = analysisContent().models[0].model;
