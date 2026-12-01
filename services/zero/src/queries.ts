@@ -339,8 +339,8 @@ export const queries = defineQueries({
     }),
   },
   customBenchmarks: {
-    // Read through `custom_benchmark_keys`; viewer share and admin listing timestamps stay scoped per viewer.
-    get: defineQuery(benchmarkArgs, /** One custom benchmark with viewer-scoped share and admin listing timestamps. */ ({args, ctx}) => {
+    // Read through `custom_benchmark_keys`; viewer share, behind-forks flag, and admin listing timestamps stay scoped per viewer.
+    get: defineQuery(benchmarkArgs, /** One custom benchmark with viewer-scoped share, owner behind-forks flag, and admin listing timestamps. */ ({args, ctx}) => {
       const keys = ctx?.keys;
       const userId = ctx?.userId;
       let row = zql.customBenchmarks.where('benchmarkId', args.benchmarkId);
@@ -351,6 +351,7 @@ export const queries = defineQueries({
       );
       if (!keys || userId) {
         row = row.related('viewerShare', /** Only the viewer's own grant row. */ share => userId ? share.where('userId', userId) : share);
+        row = row.related('behindForks', /** Only the benchmark owner's behind-forks row. */ behind => userId ? behind.where('ownerId', userId) : behind);
       }
       if (!keys || isAdmin) row = row.related('publicListing');
       return row.one();

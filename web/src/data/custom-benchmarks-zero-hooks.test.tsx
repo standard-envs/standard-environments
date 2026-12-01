@@ -9,7 +9,7 @@ import type { ZeroCustomBenchmark } from "@/lib/zero-reads";
 import * as customBenchmarksApi from "./custom-benchmarks-client";
 import { customBenchmark, zeroCustomBenchmark } from "./custom-benchmarks.test-support";
 import * as personNamesApi from "./person-names-client";
-import { useCustomBenchmark } from "./custom-benchmarks-hooks";
+import { useBehindForksSummary, useCustomBenchmark } from "./custom-benchmarks-hooks";
 
 const zeroBenchmarkMock = vi.hoisted(
   /** Allocate mutable Zero custom benchmark stub state for header mapping tests. */
@@ -152,4 +152,55 @@ it("resolves ownerName through usePersonNames for replicated public benchmarks o
     async () => { await client.invalidateQueries({ queryKey: ["person-names"] }); },
   );
   await waitFor(/** Wait for updated live owner name to take precedence. */ () => expect(hook.result.current.data?.ownerName).toBe("Grace Hopper"));
+});
+
+it("serves useBehindForksSummary from Zero for the owner and falls back to REST only when absent or mismatched", /** Verify Zero-first behind-forks summary skips REST for owner rows, suppresses while pending, and falls back when absent or mismatched. */ async () => {
+  const benchmarkId = "5d0c1e2f-0000-4000-8000-00000000c0de";
+  const fetchSummary = vi.spyOn(customBenchmarksApi, "fetchBehindForksSummary").mockResolvedValue(true);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Provide query cache wrapper for behind-forks summary hook test. */
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  }
+
+  // While Zero is pending, REST fallback stays suppressed.
+  zeroBenchmarkMock.value = ZERO_PENDING;
+  const hook = renderHook(
+    /** Render `useBehindForksSummary` for owner. */
+    () => useBehindForksSummary("owner-1", benchmarkId, true),
+    { wrapper: Wrapper },
+  );
+  expect(hook.result.current.isPending).toBe(true);
+  expect(fetchSummary).not.toHaveBeenCalled();
+
+  // Owner's replicated behindForks row answers true without REST.
+  zeroBenchmarkMock.value = zeroCustomBenchmark({
+    benchmarkId,
+    ownerId: "owner-1",
+    behindForks: { ownerId: "owner-1", hasUpdates: true },
+  });
+  hook.rerender();
+  expect(hook.result.current.data).toBe(true);
+  expect(hook.result.current.isPending).toBe(false);
+  expect(fetchSummary).not.toHaveBeenCalled();
+
+  // Live update to false propagates without REST.
+  zeroBenchmarkMock.value = zeroCustomBenchmark({
+    benchmarkId,
+    ownerId: "owner-1",
+    behindForks: { ownerId: "owner-1", hasUpdates: false },
+  });
+  hook.rerender();
+  expect(hook.result.current.data).toBe(false);
+  expect(fetchSummary).not.toHaveBeenCalled();
+
+  // Missing behindForks row falls back to REST.
+  zeroBenchmarkMock.value = zeroCustomBenchmark({
+    benchmarkId,
+    ownerId: "owner-1",
+    behindForks: null,
+  });
+  hook.rerender();
+  await waitFor(/** Wait for REST fallback when Zero row lacks behindForks. */ () => expect(hook.result.current.data).toBe(true));
+  expect(fetchSummary).toHaveBeenCalledTimes(1);
 });

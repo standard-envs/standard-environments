@@ -3208,3 +3208,25 @@ it("refetches and renders updated fields immediately after saveFields while serv
   await waitFor(() => expect(fetchDetail).toHaveBeenCalledTimes(1));
   expect(await screen.findByRole("heading", { name: "Saved Name Over Zero" })).toBeInTheDocument();
 });
+
+it("offers Update all from replicated Zero behindForks with 0 GET /behind-forks/summary calls", /** Confirm replicated Zero behind-forks flag renders Update all without REST summary fetches. */ async () => {
+  synced.benchmark = {
+    ...zeroCustomBenchmark({
+      benchmarkId: BENCHMARK_ID,
+      ownerId: identityStore.PRESETS.contributor.userId,
+      name: "Zero Behind Forks",
+    }),
+    behindForks: { ownerId: identityStore.PRESETS.contributor.userId, hasUpdates: true },
+  };
+  serve([member(1)]);
+  const fetchBehindSummary = vi.spyOn(customBenchmarksApi, "fetchBehindForksSummary");
+  fetchBehindSummary.mockClear();
+  const user = userEvent.setup();
+
+  renderDetail();
+
+  expect(await screen.findByRole("heading", { name: "Zero Behind Forks" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Benchmark actions" }));
+  expect(await screen.findByRole("menuitem", { name: "Update all to latest version" })).toBeVisible();
+  expect(fetchBehindSummary).not.toHaveBeenCalled();
+});

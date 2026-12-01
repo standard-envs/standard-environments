@@ -59,6 +59,10 @@ const publicBenchmarks = table('publicBenchmarks').from('public_benchmarks').col
   listingId: string().from('listing_id'), benchmarkId: string().from('benchmark_id'),
   listedAt: number().from('listed_at'), refreshedAt: number().from('refreshed_at').optional(),
 }).primaryKey('listingId');
+// Owner-only behind-forks summary flag; `owner_id` scopes Zero reads strictly to the benchmark owner.
+const customBenchmarkBehindForks = table('customBenchmarkBehindForks').from('custom_benchmark_behind_forks').columns({
+  benchmarkId: string().from('benchmark_id'), ownerId: string().from('owner_id'), hasUpdates: boolean().from('has_updates'),
+}).primaryKey('benchmarkId');
 const taskDisplay = table('taskDisplay').from('task_display_projections').columns({
   taskId: string().from('task_id'), sourceDigest: string().from('source_digest'),
   archiveDigest: string().from('archive_digest'), sourceRevision: string().from('source_revision'),
@@ -245,9 +249,10 @@ const customBenchmarkRelations = relationships(customBenchmarks, /** A custom be
   viewerShare: many({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: customBenchmarkShares}),
   unapprovedCounts: many({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: customBenchmarkUnapprovedCounts}),
   publicListing: one({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: publicBenchmarks}),
+  behindForks: one({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: customBenchmarkBehindForks}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, accountProfile, apiKeys, repoSources, repoBenchmarks, customBenchmarks, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, taskDisplay, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, accountProfile, apiKeys, repoSources, repoBenchmarks, customBenchmarks, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, taskDisplay, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
   relationships: [taskDisplayRelations, trialDisplayRelations, analyzeBoardPartRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, campaignRelations, campaignTaskRelations, campaignComparisonRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, repoSourcesRelations, repoBenchmarkRelations, customBenchmarkRelations]});
 export type Schema = typeof schema;
 /** `keys` is the viewer's stored permission list (`users.permissions`); a client evaluating a query has none. */

@@ -1,0 +1,77 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agy/sta-139-behind-forks-summary"
+  at: "2026-12-01T20:07:20.692515Z"
+  kind: reread
+  status: pass
+  method: "Read the updated custom benchmark header paragraph (zero-display-sync.md), ask-queue section (live-events.md), and Update-all behind-forks section (custom-benchmarks.md) against services/api/src/ge_api/services/behind_fork_state.py, migration 20261201_custom_benchmark_behind_forks.py, services/zero/src/{schema.ts,queries.ts}, and web/src/data/custom-benchmarks-hooks.ts; remaining sections of each note were not re-read."
+  details: "STA-139: documented stored custom_benchmark_behind_forks row, owner_id Zero scoping, behind_fork_asks / queue:behind-forks worker drain, AFTER DELETE prune trigger, and useBehindForksSummary Zero-first read with REST fallback."
+- note: "okf/architectures/live-events.md"
+  by: "agy/sta-139-behind-forks-summary"
+  at: "2026-12-01T20:07:20.692515Z"
+  kind: reread
+  status: pass
+  method: "Read the updated custom benchmark header paragraph (zero-display-sync.md), ask-queue section (live-events.md), and Update-all behind-forks section (custom-benchmarks.md) against services/api/src/ge_api/services/behind_fork_state.py, migration 20261201_custom_benchmark_behind_forks.py, services/zero/src/{schema.ts,queries.ts}, and web/src/data/custom-benchmarks-hooks.ts; remaining sections of each note were not re-read."
+  details: "STA-139: documented stored custom_benchmark_behind_forks row, owner_id Zero scoping, behind_fork_asks / queue:behind-forks worker drain, AFTER DELETE prune trigger, and useBehindForksSummary Zero-first read with REST fallback."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agy/sta-139-behind-forks-summary"
+  at: "2026-12-01T20:07:20.692515Z"
+  kind: reread
+  status: pass
+  method: "Read the updated custom benchmark header paragraph (zero-display-sync.md), ask-queue section (live-events.md), and Update-all behind-forks section (custom-benchmarks.md) against services/api/src/ge_api/services/behind_fork_state.py, migration 20261201_custom_benchmark_behind_forks.py, services/zero/src/{schema.ts,queries.ts}, and web/src/data/custom-benchmarks-hooks.ts; remaining sections of each note were not re-read."
+  details: "STA-139: documented stored custom_benchmark_behind_forks row, owner_id Zero scoping, behind_fork_asks / queue:behind-forks worker drain, AFTER DELETE prune trigger, and useBehindForksSummary Zero-first read with REST fallback."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agy/sta-139-behind-forks-summary"
+  at: "2026-12-01T20:07:21.878258Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Grepped all 8 notes for behind-fork, behindFork, queue:behind, custom_benchmark_behind, and BehindForkAsk (0 matches); the rest of these notes were not re-read."
+  details: "STA-139 adds custom_benchmark_behind_forks and behind_fork_asks exports and updates behind-forks header sync only."
+- note: "okf/architectures/campaigns.md"
+  by: "agy/sta-139-behind-forks-summary"
+  at: "2026-12-01T20:07:21.878258Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Grepped all 8 notes for behind-fork, behindFork, queue:behind, custom_benchmark_behind, and BehindForkAsk (0 matches); the rest of these notes were not re-read."
+  details: "STA-139 adds custom_benchmark_behind_forks and behind_fork_asks exports and updates behind-forks header sync only."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agy/sta-139-behind-forks-summary"
+  at: "2026-12-01T20:07:21.878258Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Grepped all 8 notes for behind-fork, behindFork, queue:behind, custom_benchmark_behind, and BehindForkAsk (0 matches); the rest of these notes were not re-read."
+  details: "STA-139 adds custom_benchmark_behind_forks and behind_fork_asks exports and updates behind-forks header sync only."
+- note: "okf/architectures/analyze-board.md"
+  by: "agy/sta-139-behind-forks-summary"
+  at: "2026-12-01T20:07:21.878258Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Grepped all 8 notes for behind-fork, behindFork, queue:behind, custom_benchmark_behind, and BehindForkAsk (0 matches); the rest of these notes were not re-read."
+  details: "STA-139 adds custom_benchmark_behind_forks and behind_fork_asks exports and updates behind-forks header sync only."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agy/sta-139-behind-forks-summary"
+  at: "2026-12-01T20:07:21.878258Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Grepped all 8 notes for behind-fork, behindFork, queue:behind, custom_benchmark_behind, and BehindForkAsk (0 matches); the rest of these notes were not re-read."
+  details: "STA-139 adds custom_benchmark_behind_forks and behind_fork_asks exports and updates behind-forks header sync only."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "agy/sta-139-behind-forks-summary"
+  at: "2026-12-01T20:07:21.878258Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Grepped all 8 notes for behind-fork, behindFork, queue:behind, custom_benchmark_behind, and BehindForkAsk (0 matches); the rest of these notes were not re-read."
+  details: "STA-139 adds custom_benchmark_behind_forks and behind_fork_asks exports and updates behind-forks header sync only."
+- note: "okf/architectures/run-submission.md"
+  by: "agy/sta-139-behind-forks-summary"
+  at: "2026-12-01T20:07:21.878258Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Grepped all 8 notes for behind-fork, behindFork, queue:behind, custom_benchmark_behind, and BehindForkAsk (0 matches); the rest of these notes were not re-read."
+  details: "STA-139 adds custom_benchmark_behind_forks and behind_fork_asks exports and updates behind-forks header sync only."
+- note: "okf/architectures/task-qa.md"
+  by: "agy/sta-139-behind-forks-summary"
+  at: "2026-12-01T20:07:21.878258Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Grepped all 8 notes for behind-fork, behindFork, queue:behind, custom_benchmark_behind, and BehindForkAsk (0 matches); the rest of these notes were not re-read."
+  details: "STA-139 adds custom_benchmark_behind_forks and behind_fork_asks exports and updates behind-forks header sync only."

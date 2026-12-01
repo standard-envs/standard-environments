@@ -284,6 +284,7 @@ export type ZeroCustomBenchmark = {
   readonly viewerShare: Iterable<{ readonly userId: string; readonly canEdit: boolean }>;
   readonly unapprovedCounts?: Iterable<{ readonly key: string; readonly taskCount: number }>;
   readonly publicListing?: { readonly listedAt: number; readonly refreshedAt: number | null | undefined } | null;
+  readonly behindForks?: { readonly ownerId: string; readonly hasUpdates: boolean } | null;
 };
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

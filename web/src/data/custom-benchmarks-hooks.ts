@@ -854,14 +854,40 @@ export function useCustomBenchmark(devUserId: string, benchmarkId: string, readE
   };
 }
 
-/** Checks only whether the owner's header should offer Update all. */
+/** Checks only whether the owner's header should offer Update all, reading Zero when available. */
 export function useBehindForksSummary(devUserId: string, benchmarkId: string, enabled: boolean) {
-  return useQuery({
+  const zeroRaw = useZeroCustomBenchmark(benchmarkId, enabled);
+  const zeroPending = enabled && zeroRaw === ZERO_PENDING;
+  const zeroRow = enabled && zeroRaw && zeroRaw !== ZERO_PENDING && !isZeroRevoked(zeroRaw) ? zeroRaw : undefined;
+  const zeroBehind = zeroRow?.behindForks != null && zeroRow.behindForks.ownerId === devUserId
+    ? zeroRow.behindForks.hasUpdates
+    : undefined;
+  const query = useQuery({
     queryKey: customBenchmarkKeys.behindForksSummary(devUserId, benchmarkId),
-    enabled,
+    enabled: enabled && !zeroPending && zeroBehind === undefined,
     retry: false,
     queryFn: ({ signal }) => fetchBehindForksSummary(benchmarkId, signal),
   });
+  if (zeroBehind !== undefined) {
+    return {
+      ...query,
+      data: zeroBehind,
+      isPending: false as const,
+      isLoading: false as const,
+      isError: false as const,
+      error: null,
+      status: "success" as const,
+    };
+  }
+  if (zeroPending) {
+    return {
+      ...query,
+      data: undefined,
+      isPending: true as const,
+      isLoading: true as const,
+    };
+  }
+  return query;
 }
 
 /** Every member, paged through: saving an order posts the full list. */
