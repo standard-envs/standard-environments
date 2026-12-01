@@ -46,7 +46,7 @@ export function FailureTrace({
     .join(" · ");
   return (
     <div className={cn("grid gap-1", className)}>
-      <span className="section-label block">{heading}</span>
+      <span className="section-label block text-err">{heading}</span>
       {meaning ? (
         <p className="text-[11.5px] leading-relaxed text-muted">{meaning}</p>
       ) : null}

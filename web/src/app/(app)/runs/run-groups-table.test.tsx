@@ -865,6 +865,43 @@ it("renders a retained originating failure for the group and failed child", asyn
   expect(screen.queryByRole("button", { name: "Build log" })).toBeNull();
 });
 
+it("shows a child's stage and reason when no error text was stored (STA-67)", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      pageResponse(
+        groupWire({
+          children: [
+            {
+              task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+              job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+              status: "failed",
+              error: null,
+              failure_stage: "agent",
+              failure_reason: "runner_transport",
+            },
+          ],
+          progress: {
+            queued_count: 0,
+            running_count: 0,
+            terminal_count: 1,
+            succeeded_count: 0,
+            failed_count: 1,
+            cancelled_count: 0,
+          },
+        }),
+      ),
+    ),
+  );
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+
+  const heading = await screen.findByText(/agent failed · runner_transport/);
+  expect(heading).toBeVisible();
+  expect(heading.className).toContain("text-err");
+});
+
 it("traces a failed group to its task, stage, reason and verifier log (STA-67)", async () => {
   const rootError = "[grade] NOT SCORED: the reference fails here too";
   const trialId = "589eafc6-6cfd-4a09-9be4-0d2a4e0c2f11";
