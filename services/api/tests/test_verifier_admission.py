@@ -28,8 +28,15 @@ from ge_core.models.review import ReviewState
         (None, False, "gcpbatch"),
     ],
 )
-async def test_unapproved_verifier_refusal_precedes_image_resolution(
-    monkeypatch, tmp_path, provider, group, configured
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        VerifierApprovalRequired("requires reviewer approval or owner trust"),
+        ValueError("invalid Compose structure"),
+    ],
+)
+async def test_compose_refusal_precedes_image_resolution(
+    monkeypatch, tmp_path, provider, group, configured, refusal
 ):
     """Every launch selection checks approval even when source builds are trusted."""
     task_id = uuid4()
@@ -48,7 +55,7 @@ async def test_unapproved_verifier_refusal_precedes_image_resolution(
 
     def validate(_root, **_kwargs):
         """Represent a refusal from the Compose policy without a runnable bundle."""
-        raise VerifierApprovalRequired("requires reviewer approval or owner trust")
+        raise refusal
 
     monkeypatch.setattr(sandbox, "admission_view", view)
     monkeypatch.setattr(sandbox, "validate_task_compose", validate)
@@ -63,9 +70,7 @@ async def test_unapproved_verifier_refusal_precedes_image_resolution(
     }
     selection = SandboxSelection(provider=provider) if provider else None
 
-    with pytest.raises(
-        JobSubmissionRefused, match="requires reviewer approval or owner trust"
-    ):
+    with pytest.raises(JobSubmissionRefused, match=str(refusal)):
         if group:
             await sandbox.resolve_run_group_sandboxes(selection, tasks=[task], **kwargs)
         else:

@@ -169,9 +169,9 @@ agent; see TM-27 in `okf/architectures/security-threat-model.md`.
 
 A root or per-step separate verifier may use `privileged: true` or `cgroup: host` only
 when its exact task version is accepted by review or has an owner-trust receipt.
-Docker, including GKE workers, and GCP Batch check this at launch. A task with either
-setting can be uploaded for review. To run an unapproved draft, remove both settings
-from its separate verifier Compose files.
+Docker, including GKE workers, and GCP Batch check this at launch. Uploads can store
+the task version before approval. Remove both settings from a web draft to pass its
+pre-review gate, or use an accepted or owner-trusted committed version to keep them.
 
 Harbor 0.25 lets a task list paths in a `.harborignore` that its own checksum and lint skip.
 The platform's path check on a task tree (`compose_networks`, at import, admission and start)

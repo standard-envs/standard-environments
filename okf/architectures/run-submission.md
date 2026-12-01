@@ -3013,8 +3013,9 @@ task version or an exact owner-trust receipt. The rule covers root and step veri
 on Docker (including GKE workers) and GCP Batch. Uploads can stage a version for review.
 Admission names the Compose file and setting in the refusal. The worker applies the
 same rule to queued starts, including retries, regrades and jobs released from holds,
-and checks again before a new Batch phase. A draft revision requires its own reviewed
-or owner-trusted committed version before it can use either setting. See
+and checks again before a new Batch phase. A web draft with either setting cannot
+pass the required pre-review gate. Use an accepted or owner-trusted committed version
+when keeping the setting. See
 [TM-27](security-threat-model.md#threat-register).
 
 Every task read (detail, lists, dataset and custom benchmark members, forks) carries

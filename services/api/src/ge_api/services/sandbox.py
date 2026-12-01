@@ -138,8 +138,8 @@ class _GroupImageBudget(GroupImageBudget):
         )
 
 
-class PrivilegedVerifierRefused(JobSubmissionRefused):
-    """The job's task version has no approval for a host-authority verifier."""
+class TaskComposeRunRefused(JobSubmissionRefused):
+    """A readable task's Compose configuration cannot run on the lane."""
 
 
 async def _validate_task_compose_off_loop(
@@ -176,10 +176,10 @@ async def require_task_compose(
             await _validate_task_compose_off_loop(root)
         except VerifierApprovalRequired as exc:
             if approve_verifier is None or not await approve_verifier():
-                raise PrivilegedVerifierRefused(f"{lane} refused task: {exc}") from exc
+                raise TaskComposeRunRefused(f"{lane} refused task: {exc}") from exc
             await _validate_task_compose_off_loop(root, allow_privileged_verifier=True)
     except ValueError as exc:
-        raise JobSubmissionRefused(f"{lane} refused at submit: {exc}") from exc
+        raise TaskComposeRunRefused(f"{lane} refused at submit: {exc}") from exc
 
 
 async def _enter_view(
@@ -551,7 +551,7 @@ async def _resolve_sandbox(
         environment = settings.runner.environment.value
         if environment != RunnerEnvironment.DOCKER.value and task.archive_digest:
             # Preserve the configured runner's fallback for unavailable bundles.
-            # Refuse a readable bundle's verifier approval or Batch kernel failures.
+            # Propagate a readable bundle's Compose or Batch kernel refusals.
             kernel_min: str | None = None
             readable = True
             try:
@@ -569,7 +569,7 @@ async def _resolve_sandbox(
                     if environment == GCPBATCH and default_toml.is_file():
                         text = await asyncio.to_thread(default_toml.read_text)
                         kernel_min = parse_host_kernel_min(raw_host_kernel_min(text))
-            except PrivilegedVerifierRefused:
+            except TaskComposeRunRefused:
                 raise
             except (
                 JobSubmissionRefused,

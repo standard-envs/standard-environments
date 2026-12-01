@@ -7,8 +7,10 @@ from uuid import uuid4
 
 import pytest
 
-from ge_api.services.sandbox import PrivilegedVerifierRefused
+from ge_api.services import sandbox
+from ge_api.services.sandbox import TaskComposeRunRefused
 from ge_core.bundle import task_reference
+from ge_core.harbor.compose_networks import VerifierApprovalRequired
 from ge_core.runner_images import prepare_before_launch
 from ge_worker import service as worker
 
@@ -44,7 +46,7 @@ async def test_worker_refuses_unapproved_verifier_before_launch(
 
     async def refuse(*_args, **_kwargs):
         """Return the Compose policy's approval refusal for this job."""
-        raise PrivilegedVerifierRefused("requires reviewer approval or owner trust")
+        raise TaskComposeRunRefused("requires reviewer approval or owner trust")
 
     async def prepare(*_args, **_kwargs):
         """Fail if an unapproved job reaches grading preparation."""
@@ -65,8 +67,15 @@ async def test_worker_refuses_unapproved_verifier_before_launch(
     )
 
 
-async def test_batch_phase_checks_verifier_approval_before_preparation(monkeypatch):
-    """A parked Batch job cannot start another phase without verifier approval."""
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        VerifierApprovalRequired("requires reviewer approval"),
+        ValueError("invalid Compose structure"),
+    ],
+)
+async def test_batch_phase_cancels_a_compose_refusal(monkeypatch, tmp_path, refusal):
+    """A permanent Compose refusal cancels the job instead of retrying the phase."""
     job = SimpleNamespace(
         job_id=uuid4(),
         cancel_requested_at=None,
@@ -78,11 +87,17 @@ async def test_batch_phase_checks_verifier_approval_before_preparation(monkeypat
         last_error=None,
     )
     service = object.__new__(worker.JobService)
-    monkeypatch.setattr(
-        service,
-        "_require_job_compose",
-        AsyncMock(side_effect=PrivilegedVerifierRefused("requires reviewer approval")),
-    )
+
+    def validate(_root):
+        """Report the parser's failure without running a workload."""
+        raise refusal
+
+    async def check(_session, _job):
+        """Run the shared Compose check on the phase's admission view."""
+        await sandbox.require_task_compose(tmp_path, "gcpbatch", approve_verifier=None)
+
+    monkeypatch.setattr(sandbox, "validate_task_compose", validate)
+    monkeypatch.setattr(service, "_require_job_compose", check)
     monkeypatch.setattr(service, "_relock_owned", AsyncMock(return_value=job))
     monkeypatch.setattr(
         service,
@@ -98,5 +113,6 @@ async def test_batch_phase_checks_verifier_approval_before_preparation(monkeypat
     monkeypatch.setattr(service, "_runner_status", status)
     outcome = await service.poll(AsyncMock(), job)
 
-    assert outcome.error == "requires reviewer approval"
+    service._runner_cancel.assert_awaited_once()
+    assert str(refusal) in outcome.error
     assert job.last_error == outcome.error

@@ -202,7 +202,7 @@ from ge_api.services.run_outputs import (
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.sandbox import (
-    PrivilegedVerifierRefused,
+    TaskComposeRunRefused,
     demote_stale_images,
     local_image_references,
     registry_image_map,
@@ -2444,7 +2444,7 @@ class JobService:
                     bundle_root=self._services.settings.bundle_root,
                     storage=self._services.storage,
                 )
-        except PrivilegedVerifierRefused as exc:
+        except TaskComposeRunRefused as exc:
             await store.fail_unstarted_launch(
                 session,
                 job,
@@ -5681,6 +5681,8 @@ class JobService:
         if archive_digest is None:
             return False
         if job.kind == GATE_KIND:
+            # Web drafts need a passing gate to reach review. A privileged gate
+            # run requires an approved committed version.
             run = await session.get(ValidityGateRun, job.job_id)
             task_id = run.task_id if run and run.draft_revision_id is None else None
         else:
@@ -6167,7 +6169,7 @@ class JobService:
                     try:
                         await self._require_job_compose(session, job)
                         delay = await self._prepare_runner_image(session, job)
-                    except (ValueError, PrivilegedVerifierRefused) as exc:
+                    except (ValueError, TaskComposeRunRefused) as exc:
                         raise RunnerPreparationFailed(str(exc)) from exc
                     if delay is not None:
                         raise RunnerPreparationPending()

@@ -61,3 +61,24 @@
   status: unknown
   method: "Dependency-only: Searched the notes for separate verifier, privileged, host authority and owner trust. No matching body passages were found. The notes were not otherwise read."
   details: "Named by the new verifier approval sentence in task-qa.md."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T05:08:15.226188Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed launch and guide passages with the exact-revision check in review._open_draft_submission, ValidityGateRun and the worker approval lookup. Did not re-read unrelated sections."
+  details: "Clarify the web draft pre-review gate and the committed-version path."
+- note: "okf/schemas/task-toml.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T05:08:15.226188Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed launch and guide passages with the exact-revision check in review._open_draft_submission, ValidityGateRun and the worker approval lookup. Did not re-read unrelated sections."
+  details: "Clarify the web draft pre-review gate and the committed-version path."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-80-privileged-verifier-admission"
+  at: "2026-12-01T05:08:15.226188Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed launch and guide passages with the exact-revision check in review._open_draft_submission, ValidityGateRun and the worker approval lookup. Did not re-read unrelated sections."
+  details: "Clarify the web draft pre-review gate and the committed-version path."
