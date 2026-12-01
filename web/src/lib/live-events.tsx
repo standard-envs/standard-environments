@@ -175,7 +175,11 @@ export class LiveEvents {
     if (!force && set === this.streamSet && this.stream) return;
     this.waitingForStreamId = undefined;
     if (!force && this.handoverOwner) this.abandonHandover();
-    if (force) this.handoverOwner = this.stream;
+    if (force) {
+      this.handoverOwner = this.stream;
+      // An older stream may hold a change committed before this owner subscribed.
+      if (this.retiring.length > 0) this.handoverResync = true;
+    }
     if (this.stream) this.retiring.push(this.stream);
     this.streamSet = set;
     clearTimeout(this.retry);

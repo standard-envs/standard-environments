@@ -623,7 +623,8 @@ async def test_lifespan_closes_the_secret_store(monkeypatch, tmp_path) -> None:
     assert ClosingVault.closed
 
 
-async def test_lifespan_listens_for_task_qa_events(monkeypatch) -> None:
+@pytest.mark.parametrize("connected", [True, False])
+async def test_lifespan_listens_for_task_qa_events(monkeypatch, connected: bool) -> None:
     """Register live and worker channels with their connection lifecycle."""
     from ge_api.services.catalog_search import (
         CHANGED_CHANNEL,
@@ -641,11 +642,10 @@ async def test_lifespan_listens_for_task_qa_events(monkeypatch) -> None:
     class Listener:
         """Record what lifespan passes, connecting to nothing."""
 
-        connected = True
-
         def __init__(self, *_args, **kwargs) -> None:
             """Keep the keyword arguments for the assertion."""
             seen.update(kwargs)
+            self.connected = connected
 
         async def start(self) -> None:
             """Connect to nothing."""
@@ -663,13 +663,16 @@ async def test_lifespan_listens_for_task_qa_events(monkeypatch) -> None:
     monkeypatch.setattr(main_module, "TaskShareAuthorizationListener", Listener)
     monkeypatch.setattr(main_module, "dispose_engine", dispose_engine)
     worker_wakes.disconnect()
-    live_wakes.disconnect()
+    if connected:
+        live_wakes.disconnect()
+    else:
+        live_wakes.resync()
 
     async with lifespan(create_app(ApiSettings())):
         channels = seen["channels"]
-        assert worker_wakes.available
+        assert worker_wakes.available is connected
         with live_wakes.subscribe(frozenset({"docs"})) as stream:
-            assert stream.safe_to_end
+            assert stream.safe_to_end is connected
         with worker_wakes.subscription(["queue:test"]) as changed:
             channels[QUEUE_CHANNEL](None, 0, QUEUE_CHANNEL, "queue:test")
             assert changed.is_set()

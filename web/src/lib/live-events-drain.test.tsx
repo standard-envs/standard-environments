@@ -31,6 +31,34 @@ it("drains an unchanged stream without rereading its subscriptions", /** Wait fo
   live.close();
 });
 
+it.each(["ready-first", "end-first"])("recovers with %s when expiry starts while an older stream is retiring", /** An older queued change needs one recovery read. */ async (order) => {
+  installFakeEventSource();
+  const live = new LiveEvents(new QueryClient(), "/live");
+  const readA = vi.fn();
+  const readB = vi.fn();
+  live.add(["job:a"], readA);
+  await tick();
+  const first = FakeSource.instances[0];
+  first.emit("ready");
+  readA.mockClear();
+  live.add(["job:b"], readB);
+  await tick();
+  const second = FakeSource.instances[1];
+  second.emit("stream", "second-stream");
+  second.emit("expiring", "1000");
+  const third = FakeSource.instances[2];
+  first.changed(["job:a"]);
+  if (order === "ready-first") {
+    third.emit("ready");
+    second.emit("end");
+  } else {
+    second.emit("end");
+    third.emit("ready");
+  }
+  expect(readA).toHaveBeenCalledOnce();
+  live.close();
+});
+
 it.each([["docs", "docs_drafts"], ["docs"]])("recovers once when replacement refuses a requested subject previously hearing %s", /** A narrowed ready set cannot use the quiet handover. */ async (...heard) => {
   installFakeEventSource();
   const live = new LiveEvents(new QueryClient(), "/live");
