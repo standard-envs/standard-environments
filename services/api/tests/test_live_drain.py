@@ -137,6 +137,8 @@ async def test_replacement_commits_marker_after_subscribing_on_another_process(
     async def execute(statement):
         """Record the pending PostgreSQL notification."""
         assert len(new_wakes._streams) == 1
+        assert not old.retiring
+        assert LIVE_CHANNEL in statement.compile().params.values()
         payloads.extend(
             str(value)
             for value in statement.compile().params.values()

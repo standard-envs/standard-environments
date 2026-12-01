@@ -233,6 +233,11 @@ export class LiveEvents {
       // until then the old stream stays open and its frames feed `add`'s `missed` replay on a
       // remount. Test: "re-reads a subject that left the stream and came back".
       this.readySet = new Set(heard);
+      if (handover && subjects.some((subject) => !this.readySet.has(subject))) {
+        this.abandonHandover();
+        this.recoverHandover();
+        return;
+      }
       if (this.dropped) {
         this.recoveryRevision = ++this.revision;
         this.onChange();

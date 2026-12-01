@@ -1,4 +1,5 @@
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { LiveEvents } from "./live-events";
@@ -28,6 +29,63 @@ it("drains an unchanged stream without rereading its subscriptions", /** Wait fo
   expect(original.closed).toBe(true);
   expect(read).not.toHaveBeenCalled();
   live.close();
+});
+
+it.each([["docs", "docs_drafts"], ["docs"]])("recovers once when replacement refuses a requested subject previously hearing %s", /** A narrowed ready set cannot use the quiet handover. */ async (...heard) => {
+  installFakeEventSource();
+  const live = new LiveEvents(new QueryClient(), "/live");
+  const readPublic = vi.fn();
+  const readPrivate = vi.fn();
+  live.add(["docs"], readPublic);
+  live.add(["docs_drafts"], readPrivate);
+  await tick();
+  const old = FakeSource.instances[0];
+  old.emit("stream", "old-stream");
+  old.emit("ready", JSON.stringify(heard));
+  readPublic.mockClear();
+  readPrivate.mockClear();
+  old.emit("expiring", "1000");
+  const next = FakeSource.instances[1];
+  next.emit("ready", JSON.stringify(["docs"]));
+  expect(old.closed).toBe(true);
+  expect(readPublic).toHaveBeenCalledOnce();
+  expect(readPrivate).toHaveBeenCalledOnce();
+  old.emit("end");
+  next.emit("ready", JSON.stringify(["docs"]));
+  expect(readPublic).toHaveBeenCalledOnce();
+  expect(readPrivate).toHaveBeenCalledOnce();
+  live.close();
+});
+
+it("does not retry a denied recovery read on heartbeat", /** A fallback uses the existing refusal behavior. */ async () => {
+  installFakeEventSource();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  let denied = false;
+  const read = vi.fn(async () => {
+    if (denied) throw Object.assign(new Error("forbidden"), { status: 403 });
+    return "draft";
+  });
+  const observer = new QueryObserver(client, { queryKey: ["draft"], queryFn: read });
+  const stop = observer.subscribe(() => undefined);
+  await waitFor(() => expect(observer.getCurrentResult().isSuccess).toBe(true));
+  const live = new LiveEvents(client, "/live");
+  live.add(["docs_drafts"], ["draft"]);
+  await tick();
+  const old = FakeSource.instances[0];
+  old.emit("stream", "old-stream");
+  old.emit("ready");
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  denied = true;
+  read.mockClear();
+  old.emit("expiring", "1000");
+  const next = FakeSource.instances[1];
+  next.emit("ready", "[]");
+  await waitFor(() => expect(observer.getCurrentResult().error).toMatchObject({ status: 403 }));
+  next.emit("heartbeat");
+  await tick();
+  expect(read).toHaveBeenCalledOnce();
+  live.close();
+  stop();
 });
 
 it("buffers replacement changes and delivers the old queue before switching", /** Deliver each side of the barrier. */ async () => {

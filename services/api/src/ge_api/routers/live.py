@@ -10,7 +10,6 @@ from collections.abc import AsyncIterator
 from typing import Annotated
 from uuid import UUID, uuid4
 
-import sqlalchemy as sa
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import StreamingResponse
 
@@ -18,9 +17,8 @@ from ge_api.db.session import get_sessionmaker
 from ge_api.deps import CurrentUser, get_services
 from ge_api.services.live_changes import (
     BATCH_SECONDS,
-    LIVE_CHANNEL,
-    RETIRE_PREFIX,
     live_wakes,
+    notify_stream_retirement,
     privileged_subjects,
     readable_subjects,
     refresh_privileged_subjects,
@@ -75,12 +73,7 @@ async def stream_changes(
                     return
                 try:
                     async with factory() as db:
-                        payload = RETIRE_PREFIX + json.dumps(
-                            [principal.user_id, str(retire)]
-                        )
-                        await db.execute(
-                            sa.select(sa.func.pg_notify(LIVE_CHANNEL, payload))
-                        )
+                        await notify_stream_retirement(db, principal.user_id, retire)
                         if live.safe_to_end:
                             await db.commit()
                 except Exception:

@@ -45,6 +45,14 @@ logger = logging.getLogger(__name__)
 LANE_READINESS_SUBJECT = "lane_readiness"
 RETIRE_PREFIX = "__live_retire__:"
 
+
+async def notify_stream_retirement(
+    session: AsyncSession, user_id: str, stream_id: UUID
+) -> None:
+    """Queue an account-bound retirement marker for delivery at commit."""
+    payload = RETIRE_PREFIX + json.dumps([user_id, str(stream_id)])
+    await session.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, payload)))
+
 #: `sync` and `rest` follow read rules; `comparison` admits a public owner UUID or
 #: that UUID addressed to this account, and the other rules name their audiences.
 LIVE_KINDS: dict[
