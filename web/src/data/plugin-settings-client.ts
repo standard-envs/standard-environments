@@ -8,6 +8,7 @@ import {
   type AnalysisStatus,
   type AnalysisTargetKind,
 } from "@/data/analyses-client";
+import { ApiRequestError } from "@/data/client";
 import type { RunLaunchRequest } from "@/data/run-setup";
 import { API_BASE_URL } from "@/lib/api-base";
 
@@ -220,7 +221,7 @@ async function parsed(response: Response): Promise<unknown> {
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     const detail = (payload as { detail?: unknown } | null)?.detail;
-    throw new Error(typeof detail === "string" ? detail : `Plugin settings request failed (${response.status}).`);
+    throw new ApiRequestError(typeof detail === "string" ? detail : `Plugin settings request failed (${response.status}).`, response.status);
   }
   return payload;
 }

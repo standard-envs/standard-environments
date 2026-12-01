@@ -25,6 +25,7 @@ import type {
   RewardSummary,
   TaskTrials,
 } from "@/contracts";
+import { ApiRequestError } from "@/data/client";
 
 import gatesJson from "./gates.json";
 import manifestJson from "./manifest.json";
@@ -187,7 +188,7 @@ export function verifierArtifactsFor(trialId: string) {
 export async function fetchTrialRecord(trialId: string): Promise<RealTrialRecord> {
   const response = await fetch(`/trials/${encodeURIComponent(trialId)}.json`);
   if (!response.ok) {
-    throw new Error(`Trial ${trialId} not found (${response.status})`);
+    throw new ApiRequestError(`Trial ${trialId} not found (${response.status})`, response.status);
   }
   return (await response.json()) as RealTrialRecord;
 }

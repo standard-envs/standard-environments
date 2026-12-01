@@ -1,6 +1,6 @@
 import { API_BASE_URL } from "@/lib/api-base";
 import { refusalDelay } from "@/lib/stream-backoff";
-import { requestErrorDetail } from "./client";
+import { ApiRequestError, requestErrorDetail } from "./client";
 
 export interface QaEvidenceFilter {
   comparison_id: string; model: string; harness: string; version: string; run_id: string;
@@ -160,7 +160,7 @@ export async function qaRequest<T>(
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok)
-    throw new Error(requestErrorDetail(payload, response.status, "Task QA"));
+    throw new ApiRequestError(requestErrorDetail(payload, response.status, "Task QA"), response.status);
   return payload as T;
 }
 

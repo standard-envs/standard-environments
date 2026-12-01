@@ -910,6 +910,7 @@ export interface TaskListFilters {
   readonly forked?: boolean;
 }
 
+/** One page of the task list; a failed read throws `ApiRequestError` with its HTTP status. */
 export async function fetchTaskList(
   offset = 0,
   limit = 50,
@@ -930,7 +931,7 @@ export async function fetchTaskList(
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new Error(requestErrorDetail(payload, response.status, "Task"));
+    throw new ApiRequestError(requestErrorDetail(payload, response.status, "Task"), response.status);
   }
   const wire = taskPageWireSchema.parse(payload);
   if (wire.offset !== offset || wire.limit !== limit) {

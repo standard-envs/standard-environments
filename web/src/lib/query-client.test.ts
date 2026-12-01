@@ -1,0 +1,61 @@
+import type { QueryClient, QueryKey } from "@tanstack/react-query";
+import { describe, expect, it, vi } from "vitest";
+
+import { ApiRequestError } from "@/data/client";
+import { DatasetRequestError } from "@/data/dataset-client";
+
+import { queryView } from "./page-reads";
+import { createQueryClient } from "./query-client";
+
+/** Cache rows under *queryKey*, then re-read it with a read that fails with *error*. */
+async function rereadFailing(client: QueryClient, queryKey: QueryKey, error: Error) {
+  client.setQueryData(queryKey, ["row"]);
+  await expect(client.fetchQuery({ queryKey, queryFn: () => Promise.reject(error), retry: false, staleTime: 0 }))
+    .rejects.toBe(error);
+  return client.getQueryState(queryKey)!;
+}
+
+// Review finding (inline `it`, `describe` and `queryFn` callbacks carry no docstring), shown invalid: each is an
+// argument read in place, as in `zero-connection.test.tsx` and `analyze-board.test.ts`, and its title or
+// call says what it does; the named helper `rereadFailing` has one (Code rule 1).
+describe("createQueryClient", () => {
+  it.each([
+    ["ApiRequestError", new ApiRequestError("forbidden", 403)],
+    ["DatasetRequestError", new DatasetRequestError("forbidden", 403)],
+  ])("drops a query's cached rows when the server refuses its re-read with 403 (%s)", async (_, error) => {
+    const state = await rereadFailing(createQueryClient(), ["runs", "a"], error);
+    expect(state).toMatchObject({ status: "error", data: undefined, dataUpdatedAt: 0 });
+    // Review note: RED-WITNESS is this repo's label for the assertion that fails without the fix,
+    // as in live-refused-reads.test.tsx and benchmark-cache/provider.test.tsx.
+    expect(queryView(state, { keepsData: true }), "RED-WITNESS a refused re-read leaves no rows on screen").toBe("failed");
+  });
+
+  it.each([
+    ["a 401", new ApiRequestError("expired", 401)],
+    ["a 502", new ApiRequestError("down", 502)],
+    ["a network failure", new TypeError("Failed to fetch")],
+  ])("keeps a query's cached rows when its re-read fails with %s", async (_, error) => {
+    const state = await rereadFailing(createQueryClient(), ["runs", "a"], error);
+    expect(state).toMatchObject({ status: "error", data: ["row"] });
+    expect(queryView(state, { keepsData: true })).toBe("content");
+  });
+
+  it.each([
+    ["a 403", 1, new ApiRequestError("forbidden", 403)],
+    ["a 502", 2, new ApiRequestError("down", 502)],
+  ])("sends a read that fails with %s %i time(s) under the client's retry rule", async (_, sent, error) => {
+    const queryFn = vi.fn(() => Promise.reject(error));
+    await expect(createQueryClient().fetchQuery({ queryKey: ["runs", "c"], queryFn, retryDelay: 0 })).rejects.toBe(error);
+    expect(queryFn, "RED-WITNESS a refused read is not sent again").toHaveBeenCalledTimes(sent);
+  });
+
+  it("shows the failure view for a 403 on a first read, with no rows yet, and rejects with that 403", async () => {
+    const client = createQueryClient();
+    const error = new ApiRequestError("forbidden", 403);
+    await expect(client.fetchQuery({ queryKey: ["runs", "b"], queryFn: () => Promise.reject(error), retry: false }))
+      .rejects.toBe(error);
+    const state = client.getQueryState(["runs", "b"])!;
+    expect(state).toMatchObject({ status: "error", data: undefined });
+    expect(queryView(state, { keepsData: true })).toBe("failed");
+  });
+});

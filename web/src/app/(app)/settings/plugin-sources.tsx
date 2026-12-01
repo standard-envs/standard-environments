@@ -14,6 +14,7 @@ import {
 } from "@/data/plugin-sources-client";
 import type { PluginSourceField, PluginSources } from "@/data/plugin-settings-client";
 import { API_BASE_URL } from "@/lib/api-base";
+import { refusedAccess } from "@/lib/query-client";
 
 /** The form's text for one value: a list is comma-separated. */
 function shown(field: PluginSourceField, value: unknown): string {
@@ -44,13 +45,27 @@ function blank(fields: readonly PluginSourceField[], values: SourceValues = {}):
 export function PluginSourcesSection({ plugin, spec }: { plugin: string; spec: PluginSources }) {
   const queryClient = useQueryClient();
   const key = ["settings", "plugins", plugin, "sources"] as const;
-  const view = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchSources(plugin, signal) });
+  const suggestionsKey = [...key, "suggestions"] as const;
+  const [draft, setDraft] = useState<{ index: number | null; values: SourceValues } | null>(null);
+  // Both reads pass the same admin check, so a 403 on either closes the editor and resets the other
+  // read, which came through that access; resetting the list also reads it again.
+  /** Rethrow a failed read, first dropping what the section holds when it was refused with 403. */
+  const dropOnRefusal = (other: readonly unknown[]) => (error: unknown): never => {
+    if (refusedAccess(error)) {
+      setDraft(null);
+      void queryClient.resetQueries({ queryKey: other, exact: true });
+    }
+    throw error;
+  };
+  const view = useQuery({
+    queryKey: key,
+    queryFn: /** The saved list. */ ({ signal }) => fetchSources(plugin, signal).catch(dropOnRefusal(suggestionsKey)),
+  });
   const suggestions = useQuery({
-    queryKey: [...key, "suggestions"],
-    queryFn: ({ signal }) => fetchSourceSuggestions(plugin, signal),
+    queryKey: suggestionsKey,
+    queryFn: /** Senders found in the provider. */ ({ signal }) => fetchSourceSuggestions(plugin, signal).catch(dropOnRefusal(key)),
     enabled: false,
   });
-  const [draft, setDraft] = useState<{ index: number | null; values: SourceValues } | null>(null);
   const save = useMutation({
     mutationFn: (rows: SourceValues[]) => saveSources(plugin, rows),
     onSuccess: (saved: SourcesView) => {

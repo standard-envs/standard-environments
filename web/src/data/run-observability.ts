@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isActiveStatus, trialWireSchema } from "./client";
+import { ApiRequestError, isActiveStatus, trialWireSchema } from "./client";
 import { fromWire, groupWireSchema, lineageWireSchema, type RunGroup, type RunGroupAttemptExecution } from "./run-groups-client";
 import { API_BASE_URL } from "@/lib/api-base";
 import { metricsReportSchema, type ExecutionMetrics, type MetricsReport } from "./observability";
@@ -18,7 +18,7 @@ export class ObservabilitySizeError extends Error {
 async function read(path: string, signal: AbortSignal, body?: unknown): Promise<unknown> {
   const response = await fetch(`${API_BASE_URL}${path}`, body === undefined ? { signal } : { signal, method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (response.status === 413) throw new ObservabilitySizeError();
-  if (!response.ok) throw new Error(`Observability read failed (${response.status}): ${path}`);
+  if (!response.ok) throw new ApiRequestError(`Observability read failed (${response.status}): ${path}`, response.status);
   return response.json();
 }
 

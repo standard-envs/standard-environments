@@ -1,0 +1,97 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-160-clear-cache-on-403"
+  at: "2026-12-01T18:01:36.643449Z"
+  kind: reread
+  status: pass
+  method: "Read the sources list and the failed re-read paragraph (heartbeat retry, refusals, benchmark-cache purge) against web/src/lib/live-events.tsx refused(), web/src/lib/query-client.ts and web/src/lib/benchmark-cache/provider.tsx:257-261; the rest of the note was not re-read."
+  details: "A 403 on any read now drops that query's cached rows (createQueryClient's QueryCache onError); a 401, 5xx or network failure keeps them. Added web/src/lib/query-client.ts to sources."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-160-clear-cache-on-403"
+  at: "2026-12-01T18:01:38.579182Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because it sources live-events.md. Searched it for live events, 403, refusal, cached rows, query-client, queryView and keepsData: it covers documentation persistence and the docs API, not a client's cached rows after a refusal. Not re-read in full."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/sta-160-clear-cache-on-403"
+  at: "2026-12-01T18:11:59.650093Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/data/client.ts changed (fetchTaskList's error). Read the Studio load/unload passage, the only body text naming client.ts (EndpointModel.loadOptions), and searched for fetchTaskList, task list, 403 and refusal; the change only gives a failed read's error the response status (ApiRequestError) so a 403 drops the query's cached rows, which the note does not describe. The rest was not read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-160-clear-cache-on-403"
+  at: "2026-12-01T18:12:00.908885Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/data/client.ts and plugin-settings-client.ts changed. Both appear only in its sources list; searched the body for those files, fetchPluginSettings, settings/plugins and fetchTaskList and found only the conversations download route; the change only gives a failed read's error the response status (ApiRequestError) so a 403 drops the query's cached rows. The rest was not read."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/sta-160-clear-cache-on-403"
+  at: "2026-12-01T18:12:02.279473Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/data/harness-client.ts changed. Searched it for refusal, error, failure and status: it says catalog failures expose a retry action and invalid payloads show a retryable error, both still true; the change only gives a failed read's error the response status (ApiRequestError) so a 403 drops the query's cached rows. Not re-read in full."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/sta-160-clear-cache-on-403"
+  at: "2026-12-01T18:12:03.722468Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/data/run-observability.ts changed. Read the export passage naming fetchTrialSetObservability and loadRunTraces and the lines naming run-observability.ts; none describes the read's failure error; the change only gives a failed read's error the response status (ApiRequestError) so a 403 drops the query's cached rows. The rest was not read."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/sta-160-clear-cache-on-403"
+  at: "2026-12-01T18:12:05.005025Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/data/run-observability.ts changed; it lists that file only as a source and its body never names the read or its errors (searched run-observability, fetchTrialSetObservability, error); the change only gives a failed read's error the response status (ApiRequestError) so a 403 drops the query's cached rows. Not re-read in full."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-160-clear-cache-on-403"
+  at: "2026-12-01T18:12:06.320628Z"
+  kind: reread
+  status: pass
+  method: "Reread the failed re-read paragraph again after the review fix, against refused() in web/src/lib/live-events.tsx, createQueryClient in web/src/lib/query-client.ts and the reads listed in web/src/data/live-refused-reads.test.tsx; the rest of the note was not re-read."
+  details: "Every query read now puts the response status on its error (eight reads moved to ApiRequestError), and a 403 is not retried before its rows drop."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-160-clear-cache-on-403"
+  at: "2026-12-01T18:39:40.328538Z"
+  kind: reread
+  status: pass
+  method: "Reread the Person names passage (lines 392-418) against usePersonNames in web/src/data/person-names-hooks.ts after the review fix; the rest of the note was not re-read."
+  details: "A REST names read refused with 403 now drops the names the hook kept from earlier answers (refusedAccess from web/src/lib/query-client.ts), tested in person-names-hooks.test.tsx."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-160-clear-cache-on-403"
+  at: "2026-12-01T18:39:41.709711Z"
+  kind: reread
+  status: pass
+  method: "Reread the failed re-read bullet under Rules this sets for users against createQueryClient and refusedAccess in web/src/lib/query-client.ts, usePersonNames and PluginSourcesSection; the rest of the note was not re-read."
+  details: "Copies kept outside the query cache (the names hook's kept map, the plugin sources editor and found senders) now go on the same 403."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-160-clear-cache-on-403"
+  at: "2026-12-01T18:40:32.313129Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md changed (one sentence: a 403 on the REST names read drops the names usePersonNames kept). Searched it for person names, usePersonNames, names shown, 403 and refusal; its refusal lines are about campaign start and closing, not the names read. Not re-read in full."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-160-clear-cache-on-403"
+  at: "2026-12-01T18:40:33.654808Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md changed (one sentence on usePersonNames dropping kept names after a 403). Searched it for person names, usePersonNames, names shown, 403 and refusal and found none; a dated research note the change does not touch. Not re-read in full."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-160-clear-cache-on-403"
+  at: "2026-12-01T18:53:25.534790Z"
+  kind: reread
+  status: pass
+  method: "Reread the failed re-read bullet under Rules this sets for users against PluginSourcesSection after review round 2; the rest of the note was not re-read."
+  details: "A 403 on the plugin sources list now resets the cached found-senders query (resetQueries in the list's queryFn) instead of hiding it, so a later 502 cannot show them again."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-160-clear-cache-on-403"
+  at: "2026-12-01T19:03:05.333936Z"
+  kind: reread
+  status: pass
+  method: "Reread the failed re-read bullet under Rules this sets for users against PluginSourcesSection after review round 3, and the admin dependency on both plugin_sources.py routes; the rest of the note was not re-read."
+  details: "Both plugin sources reads share the Admin check, so a 403 on either now closes the editor and resets the other read (dropOnRefusal)."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-160-clear-cache-on-403"
+  at: "2026-12-01T19:29:01.354543Z"
+  kind: reread
+  status: pass
+  method: "Reread the failed re-read bullet under Rules this sets for users against live-refused-reads.test.tsx (its reads array and it.each body) after review round 4; the rest of the note was not re-read."
+  details: "The registry is now described by the behavior it checks: each listed read puts the refusal status on its error and is not asked again on a heartbeat."

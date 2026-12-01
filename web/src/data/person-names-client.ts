@@ -3,6 +3,8 @@ import { z } from "zod";
 import { ROLES, type Role } from "@/contracts";
 import { API_BASE_URL } from "@/lib/api-base";
 
+import { ApiRequestError } from "./client";
+
 /** `PersonNameRead` as `routers/identity.py` returns it. */
 const personNamesWireSchema = z.array(
   z.object({ user_id: z.string(), name: z.string().nullable(), role: z.enum(ROLES) }),
@@ -29,7 +31,7 @@ export async function fetchPersonNames(
       query.append("user_id", userId);
     }
     const result = await fetch(`${API_BASE_URL}/identity/names?${query}`, { signal });
-    if (!result.ok) throw new Error(`Names request failed with HTTP ${result.status}`);
+    if (!result.ok) throw new ApiRequestError(`Names request failed with HTTP ${result.status}`, result.status);
     for (const row of personNamesWireSchema.parse(await result.json())) {
       names.set(row.user_id, { name: row.name, role: row.role });
     }
