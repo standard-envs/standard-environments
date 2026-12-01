@@ -83,12 +83,6 @@
   status: pass
   method: "Re-read Decision item 4 (Secrets in Secret Manager) against the ten deletion_policy lines added to infra/litellm/gcp/main.tf; read the rest of Decision for other secret-version claims and found none."
   details: "Item 4 now says every secret version sets deletion_policy = \"ABANDON\" (2026-11-30), so a replaced version stays mountable, and that terraform_roots.py refuses one without it."
-- note: "okf/architectures/platform-gateway.md"
-  by: "claude/deploy-every-terraform-root-162f26"
-  at: "2026-12-01T00:17:13.205655Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Named only through ADR-0007. Searched the note for deletion_policy, secret version, destroy and abandon; the one hit (the config secret version pinned in the service template) still holds, since ABANDON changes only what happens to a replaced version. The rest of the body was not read."
 - note: "okf/runbooks/platform-gateway-cloud-run.md"
   by: "claude/deploy-every-terraform-root-162f26"
   at: "2026-12-01T00:37:32.315038Z"
@@ -131,3 +125,24 @@
   status: pass
   method: "Re-read the terraform job's check list and Deploy's table row against terraform_roots.py _own_lines and deploy.yml's apply needs."
   details: "The scan counts only a version's own top-level deletion_policy; the release job now needs the terraform job and runs after it whatever its result."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/deploy-every-terraform-root-162f26"
+  at: "2026-12-01T01:43:08.496552Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'How a callback change reaches the gateway' against deploy.yml's gateway job (SERVICES, the plan step's -target list, the drift step) and scripts/terraform_apply_root.sh --check. Did not reread the rest of the note."
+  details: "The gateway job now plans and applies runtime_proxy beside the gateway, and a fresh whole-root plan that still shows changes turns the job red as Terraform drift instead of warning."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/deploy-every-terraform-root-162f26"
+  at: "2026-12-01T01:43:09.774721Z"
+  kind: reread
+  status: pass
+  method: "Re-read section 1 against deploy.yml's gateway job, scripts/gateway_provider_keys.sh, scripts/gateway_plan_guard.py judge() with repeated --service, and terraform_apply_root.sh --check."
+  details: "Both services in SERVICES are planned and applied; the whole-root --pending warning is replaced by a --check step that turns the job red on leftover drift, and the check runs only on a run that plans."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/deploy-every-terraform-root-162f26"
+  at: "2026-12-01T01:43:10.998975Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Terraform-roots paragraph and Deploy's table row against deploy.yml's gateway and terraform jobs. Did not reread the rest of the note."
+  details: "Both now say the gateway job applies the runtime facade too and fails red on drift left in infra/litellm/gcp."

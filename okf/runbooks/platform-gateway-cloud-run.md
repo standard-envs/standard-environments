@@ -80,19 +80,21 @@ A merge that changes anything under `infra/litellm/` is applied by Deploy's `gat
 job (2026-11-30); before that no workflow applied this root, and the callbacks secret
 stayed at its 2026-11-11 version while main moved on. The job runs on beast with
 beast's own gcloud login and reads both provider keys from the state's secret
-versions, masked in the run's log. The keys still reach beast: they sit in the plan
-step's environment, and Terraform writes them in cleartext into the saved plan files
-under `$RUNNER_TEMP`, which the job deletes when it ends. It plans only
-`google_cloud_run_v2_service.gateway` and what it depends on. It runs
+versions (`scripts/gateway_provider_keys.sh`), masked in the run's log. The keys still
+reach beast: they sit in the plan and drift steps' environment, and Terraform writes them
+in cleartext into the saved plan file under `$RUNNER_TEMP`, which the job deletes when it
+ends. It plans only the two services in the job's `SERVICES`,
+`google_cloud_run_v2_service.gateway` and `google_cloud_run_v2_service.runtime_proxy`
+(the runtime facade, since 2026-12-01), and what they depend on. It runs
 `last-release.sh`, `deploy_decide.py` and the guard from the workflow's own revision, as
 the `apply` job does, and plans the merge's own `infra/litellm/` files, taken with `git archive`, with the
 Terraform that merge's `mise.toml` pins, since its root requires that exact version.
 `scripts/gateway_plan_guard.py` admits the plan only when every change is a new
-version of a secret the service mounts, a change to any secret version that only
+version of a secret either service mounts, a change to any secret version that only
 Terraform's state holds (its `deletion_policy` set to `ABANDON`, never lowered, with
 nothing else changed or unknown;
 the env-var secrets' versions are in the plan through the service's `depends_on`),
-or an in-place update of the service. It admits a replaced version only when the state
+or an in-place update of either service. It admits a replaced version only when the state
 already holds `ABANDON` for it. Any
 other change (a provider key, the database, a bucket, a replaced service) fails the
 job, and you apply it by hand with the commands above. Each apply is a GitHub
@@ -108,12 +110,15 @@ waiting in `gateway-apply`, beast's release healer dispatches the tip's chain on
 is applied (`okf/runbooks/main-vm.md`). The job holds only
 `contents: read` and `deployments: write` (no OIDC grant, since beast's own gcloud login
 applies), and only its three Deployment steps get the GitHub token. It does not run on a rollback
-dispatch or while `DEPLOY_PAUSED` is set. The runtime facade (`runtime_proxy`), the
-catalog-sync jobs, the call-records bucket, Pub/Sub and IAM are outside the target
-and still go by hand. Each run also plans the whole root, and the guard's `--pending`
-mode turns every change there it would not admit into a `::warning::` on the run, so
-a merge that changes only hand-applied resources says what is left for you to apply.
-That plan only warns: if it fails, the run says so in a warning and the admitted apply goes ahead.
+dispatch or while `DEPLOY_PAUSED` is set. The catalog-sync jobs, the call-records bucket,
+Pub/Sub and IAM are outside the target. After the targeted apply, and also when the guard
+found nothing to apply, the job plans the whole root again with
+`scripts/terraform_apply_root.sh --check`, as the `terraform` job checks its roots: a
+plan that still shows any change, or that fails, turns the job red with a `Terraform drift`
+error, and you apply what it names by hand with the commands above. Until 2026-12-01 that
+plan only warned, and `runtime_proxy`'s image pinned by #2479 went unapplied for ten days.
+The check runs only on a run that plans, so a hand-made change to the root that no merge
+under `infra/litellm/` follows is not caught until the next one.
 An in-place service update is admitted whole: an image, env or scaling change merged to
 `main.tf` rolls out like an image release, its PR being the review.
 
