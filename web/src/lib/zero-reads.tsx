@@ -43,6 +43,8 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
   // The generation this viewer's permission list last moved to past a token this tab held; a REST read that checks access asks again at each one.
   const [listChanged, setListChanged] = useState<{ userId: string; generation: number }>();
   // The list generation the last token named, kept across restarts of the effect below: a refused replica's next token can be the first to name a newer list.
+  // Review finding (`undefined` is no initializer for this ref type) shown invalid: React 19's types carry the overload
+  // `useRef<T>(initialValue: T | undefined): RefObject<T | undefined>`, and `tsc --noEmit` passes on this line.
   const lastMinted = useRef<{ userId: string; generation: number }>(undefined);
   /** Reject only the currently mounted client, then reauthorize a newly constructed replica. */
   const invalidate = useCallback((client: Zero<Schema>) => {

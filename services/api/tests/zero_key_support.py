@@ -5,7 +5,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 
-from ge_api.db.tables import AnalyzePageKey, RunGroupKey, User
+from ge_api.db.tables import RunGroupKey, User
 from ge_api.services.page_keys import page_keys
 from ge_api.services.run_group_keys import store_group_keys
 from ge_api.services.trial_keys import store_trial_keys
@@ -25,16 +25,6 @@ async def keyed_pages(session, user_id: str, board_ids: Collection[UUID]) -> set
     held = await _held(session, user_id)
     carried = await page_keys(session, set(board_ids))
     return {page for _board, page, key in carried if key in held}
-
-
-async def stored_pages(session, user_id: str, board_ids: Collection[UUID]) -> set[UUID]:
-    """The pages of *board_ids* whose stored key rows include one *user_id* holds: what
-    Zero matches, with no pass run and no rule asked here."""
-    carried = sa.select(AnalyzePageKey.page_id).where(
-        AnalyzePageKey.board_id.in_(board_ids),
-        AnalyzePageKey.key.in_(await _held(session, user_id)),
-    )
-    return set(await session.scalars(carried))
 
 
 async def keyed_groups(session, user_id: str, group_ids: Collection[UUID]) -> set[UUID]:
