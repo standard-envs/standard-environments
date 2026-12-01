@@ -19,10 +19,14 @@ const AS_OF_SLOT = /(<(\w+)\b[^>]*\bdata-as-of\b[^>]*>)(<\/\2>)/;
 /** The strip's `hidden`, removed once every slot has a number. */
 const HIDDEN_STRIP = /(<[^>]*\bdata-counts\b[^>]*?)\s+hidden(?=[\s>])/;
 
-/** "As of Nov 28, 2026" for the stored UTC timestamp, or null when it is not an ISO timestamp string. */
+/** "As of Nov 28, 2026" for the stored UTC timestamp, or null when it is not an ISO timestamp for a real day. */
 function asOfLabel(updatedAt: unknown): string | null {
-  if (typeof updatedAt !== "string" || !/^\d{4}-\d{2}-\d{2}T/.test(updatedAt)) return null;
-  const moved = new Date(updatedAt);
+  const written = typeof updatedAt === "string" ? /^(\d{4})-(\d{2})-(\d{2})T/.exec(updatedAt) : null;
+  if (!written) return null;
+  // Date rolls a day the month lacks (Feb 31) into the next month, so the written day must exist.
+  const [year, month, day] = written.slice(1).map(Number);
+  if (new Date(Date.UTC(year, month - 1, day)).getUTCDate() !== day) return null;
+  const moved = new Date(updatedAt as string);
   if (Number.isNaN(moved.getTime())) return null;
   return `As of ${moved.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}`;
 }

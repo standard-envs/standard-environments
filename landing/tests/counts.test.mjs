@@ -78,12 +78,19 @@ test("the as-of slot shows the UTC day the stored counts last moved, from the AP
   assert.match(await res.text(), /<p data-as-of>As of Nov 28, 2026<\/p>/);
 });
 
+test("the as-of slot keeps a February 29 that exists", async () => {
+  const res = await landingPage(new Request(`${SITE}/`), envWith(kvWith({ ...ROW, updated_at: "2028-02-29T09:00:00Z" })).env);
+  assert.match(await res.text(), /<p data-as-of>As of Feb 29, 2028<\/p>/);
+});
+
 for (const [name, updated_at] of [
   ["is missing", undefined],
   ["is empty", ""],
   ["is not a date", "last tuesday"],
   ["is a bare number that Date reads as a year or month", "5"],
   ["is not text", 1764352616],
+  ["names a day February lacks, which Date would roll into March", "2026-02-31T00:00:00Z"],
+  ["names a February 29 in a year that is not a leap year", "2026-02-29T12:00:00+00:00"],
 ]) {
   test(`the counts still show and the as-of slot stays empty when the stored date ${name}`, async () => {
     const res = await landingPage(new Request(`${SITE}/`), envWith(kvWith({ ...ROW, updated_at })).env);
