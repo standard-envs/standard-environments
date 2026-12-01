@@ -133,14 +133,15 @@ def upgrade() -> None:
         'DELETE FROM analyze_board_parts WHERE part = \'["stats", "task_corr"]\''
     )
     bind.execute(sa.text(SPLIT_ROWS), BINDS)
-    boards = bind.execute(
-        sa.text(
-            "SELECT board_id, value::text, digest FROM analyze_board_parts"
-            " WHERE part = :p"
-        ),
-        {"p": BOARD},
-    ).all()
-    for board_id, text, digest in boards:
+    # One part in memory at a time (Codex security review, #3074): the stored parts
+    # together have no bound on size.
+    after = (
+        "SELECT board_id, value::text, digest FROM analyze_board_parts"
+        " WHERE part = :p{key} ORDER BY board_id LIMIT 1"
+    )
+    row = bind.execute(sa.text(after.format(key="")), {"p": BOARD}).first()
+    while row is not None:
+        board_id, text, digest = row
         document = json.loads(text)
         trimmed = _trim(document)
         if trimmed != document:
@@ -155,6 +156,9 @@ def upgrade() -> None:
                 ),
                 {"v": json.dumps(trimmed), "b": board_id, "p": BOARD, "d": digest},
             )
+        row = bind.execute(
+            sa.text(after.format(key=" AND board_id > :b")), {"p": BOARD, "b": board_id}
+        ).first()
     # Review finding (batch these deletes) does not hold: production's 540,686
     # trial_metric_values rows scan in 0.5 s (2026-12-01), and a DELETE locks only
     # the 31,186 rows it removes, never the projector's other rows.
