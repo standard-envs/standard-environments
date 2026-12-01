@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "agy/sta-167-idle-retirement-test"
+  at: "2026-12-01T17:13:28.838781Z"
+  kind: reread
+  status: pass
+  method: "Read the API and browser live-stream sections of okf/architectures/live-events.md against routers/live.py, services/live_changes.py, and tests/test_live_drain.py; unrelated worker and polling sections were not rechecked."
+  details: "Added idle retirement route regression test to services/api/tests/test_live_drain.py; no production code or behavior changed."
