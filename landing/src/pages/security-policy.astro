@@ -1,0 +1,64 @@
+---
+import { SITE_NAME } from "../lib/brand";
+/** Public security policy: reporting guidance and controls verified in the hosted implementation. */
+import Header from "../components/Header.astro";
+import Base from "../layouts/Base.astro";
+import "../styles/blog.css";
+---
+<Base title={`Security policy · ${SITE_NAME}`} description={`How to report a security concern and what safeguards are implemented by ${SITE_NAME}.`}>
+  <Header />
+  <main id="main" class="post hasToc">
+    <header class="postHead">
+      <h1>Security policy</h1>
+      <p class="dek">How to report a concern, what our credential protections cover, and how to test responsibly.</p>
+    </header>
+    <aside class="tocRail">
+      <nav class="toc" aria-labelledby="policy-toc-heading">
+        <h2 id="policy-toc-heading">On this page</h2>
+        <ol role="list">
+          <li><a href="#introduction">Introduction</a></li>
+          <li><a href="#reporting">Reporting a security issue</a></li>
+          <li><a href="#research">Research boundaries</a></li>
+          <li><a href="#practices">Security practices</a></li>
+          <li><a href="#responsibilities">Your responsibilities</a></li>
+          <li><a href="#updates">Policy updates</a></li>
+          <li><a href="#contact">Contact</a></li>
+        </ol>
+      </nav>
+    </aside>
+    <div class="prose">
+      <h2 id="introduction">Introduction</h2>
+      <p>This policy covers the security of the Standard Environments public site and hosted evaluation platform. It explains how to report a concern and summarizes safeguards present in the hosted implementation.</p>
+      <p>Runs can use model providers, harnesses, and infrastructure selected by the account holder. Those services are operated by their providers, whose handling and security terms apply to their services.</p>
+
+      <h2 id="reporting">Reporting a security issue</h2>
+      <p>Email <a href="mailto:info@standardenvs.com">info@standardenvs.com</a> with the affected page or service, a description of the issue, its possible impact, and steps needed to reproduce it.</p>
+      <p>Share only evidence you are authorized to disclose. Remove passwords, API keys, access tokens, private keys, and other people's data from logs, screenshots, and examples. If a secret may have been exposed, revoke or rotate it before sharing sanitized evidence.</p>
+      <p>Please keep a report private while the team reviews it. Do not test accounts, data, or systems without authorization.</p>
+
+      <h2 id="research">Research boundaries</h2>
+      <p>Limit testing to systems, accounts, and data you own or have explicit permission to assess. Avoid disrupting service or changing or deleting data. Stop if you encounter information you are not authorized to access, and report the exposure without collecting more of it.</p>
+      <p>This page describes reporting expectations; it does not grant permission to test any system.</p>
+
+      <h2 id="practices">Security practices</h2>
+      <p>Saved provider credentials are stored by reference in application records. In the hosted deployment, the referenced secret is encrypted with AES-GCM and its data key is wrapped by Cloud KMS.</p>
+      <p>Credential operations are scoped to the account that owns the saved credential. Requests to read or change another account's credential are refused.</p>
+      <p>Before supported run logs and artifacts are returned, the platform filters known credential values and recognized token patterns. When it cannot build the required filter, affected material is withheld. The filter cannot identify every transformed or otherwise unknown secret, so it is not a substitute for keeping secrets out of task output.</p>
+
+      <h2 id="responsibilities">Your responsibilities</h2>
+      <ul>
+        <li>Protect your account and provider credentials, and revoke or rotate a credential if you believe it has been exposed.</li>
+        <li>Use only accounts, data, and systems you are authorized to use, and limit the permissions you grant to connected providers.</li>
+        <li>Review the data handling terms of each model provider and service you choose to connect.</li>
+        <li>Remove secrets and private information before sharing task output, logs, screenshots, or a security report.</li>
+      </ul>
+
+      <h2 id="updates">Policy updates</h2>
+      <p>Last updated: November 30, 2026.</p>
+
+      <h2 id="contact">Contact</h2>
+      <p>Send security reports to <a href="mailto:info@standardenvs.com">info@standardenvs.com</a>. For general questions, use the <a href="/contact/">contact page</a>.</p>
+    </div>
+  </main>
+  <footer class="footer"><span>© 2026 {SITE_NAME}</span><p><a href="/about/">About</a> · <a href="/contact/">Contact</a></p></footer>
+</Base>
