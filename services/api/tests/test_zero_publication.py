@@ -53,32 +53,27 @@ def document() -> dict:
 
 
 def test_a_table_the_schema_gained_is_published_and_granted(zero_connection) -> None:
-    """The 2026-10-24 outage: `analysis_files` in the schema, not the publication."""
-    assert "analysis_files" not in zero_publication.published(
+    """The 2026-10-24 outage, a table in the schema and not the publication: one the
+    list gained (`campaign_keys` here) is published with its columns and granted."""
+    assert "campaign_keys" not in zero_publication.published(
         zero_connection, PUBLICATION
     )
     zero_publication.converge(zero_connection, document())
     published = zero_publication.published(zero_connection, PUBLICATION)
-    assert published["analysis_files"] == [
-        "analysis_id",
-        "digest",
-        "narrative",
-        "path",
-        "size_bytes",
-    ]
+    assert published["campaign_keys"] == ["campaign_id", "key"]
     granted = {
         column
         for (column,) in zero_connection.execute(
             sa.text(
                 "SELECT attname FROM pg_attribute"
-                " WHERE attrelid = 'analysis_files'::regclass "
+                " WHERE attrelid = 'campaign_keys'::regclass "
                 "AND attnum > 0 AND NOT attisdropped "
-                "AND has_column_privilege(:login, 'analysis_files', attname, 'SELECT')"
+                "AND has_column_privilege(:login, 'campaign_keys', attname, 'SELECT')"
             ),
             {"login": GRANTEE},
         )
     }
-    assert granted == set(published["analysis_files"])
+    assert granted == set(published["campaign_keys"])
 
 
 def test_the_login_reads_a_viewers_list_that_no_browser_is_sent(
