@@ -1740,7 +1740,8 @@ export async function fetchTaskRuns(
   ) {
     throw new Error("Invalid task trial page");
   }
-  // A corpus run joins by the task ids and digests of the rows this read returned, so a version with none here has no corpus runs.
+  // A corpus run joins by the requested task's id and digest and those of the rows this read returned,
+  // so another version with no row here has no corpus runs; they add to the page, which is never trimmed.
   const taskIds = new Set([taskId, ...wire.items.map((trial) => trial.task_id)]);
   const digests = new Set([taskDigest, ...wire.items.map((trial) => trial.task_digest)]);
   // Task ids and digests never collide, so one map gives a corpus run its version by either.
