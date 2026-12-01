@@ -575,11 +575,11 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'leaderboards.modelPage', args: {settingsId: taskId}}, {name: 'leaderboards.datasetModelPage', args: {settingsId: taskId}},
     {name: 'leaderboards.evidence', args: {page: {benchmarkId, groupId: null, partitionId: null}, pageId, boardId: taskId, part: JSON.stringify(['pageEvidence', pageId, 'row'])}},
     {name: 'campaigns.get', args: {campaignId: taskId}}, {name: 'campaigns.viewport', args: {campaignIds: [taskId, deniedId]}},
-    {name: 'campaigns.tasks', args: {campaignId: taskId}}];
+    {name: 'campaigns.tasks', args: {campaignId: taskId}}, {name: 'people.names', args: {userIds: [ACCOUNT]}}];
   assert.deepEqual(asked.map(query => query.name).sort(), Object.keys(KEYED_QUERIES).sort());
   // The own list opens by the viewer's own key alone, which no share moves; the viewer's counter,
-  // profile, keys and repositories open by the token's account alone, and by no key.
-  const noKeys = ['viewer.generation', 'viewer.profile', 'apiKeys.own', 'repoSources.own'];
+  // profile, keys and repositories, and the account names, open by no key.
+  const noKeys = ['viewer.generation', 'viewer.profile', 'apiKeys.own', 'repoSources.own', 'people.names'];
   const expected = /** The keys each query opens to while the stored list is *held*. */ (held: string[]) =>
     asked.map(query => noKeys.includes(query.name) ? [] : [query.name === 'runGroups.ownForSource' ? [`user:${ACCOUNT}`] : held]);
   const kept = ['audience:public', `user:${ACCOUNT}`];
@@ -644,6 +644,24 @@ test('the viewer generation query reads the signed-in account\'s own counter row
     body: JSON.stringify(['transform', [{id: 'q0', name: 'viewer.generation', args: [{userId: 'someone-else'}]}]])}), 'https://api.example.test',
   noEndpoint, undefined, access(KEYS));
   assert.equal(named.status, 400);
+});
+
+/** Any signed-in account may read any account's name and role, as `GET /identity/names` answers (2026-10-07). */
+test('the person names query reads the asked account ids for any signed-in account, and for no one else', async () => {
+  // An id is whatever text the identity provider gave, and no count of them is refused.
+  const asked = ['dev-admin', 'user_01J8ZK', ...Array.from({length: 101}, (_, i) => `account-${i}`)];
+  const {asts} = await runsAsts([{name: 'people.names', args: {userIds: asked}}], ['audience:public']);
+  assert.equal(asts.length, 1);
+  assert.equal(asts[0].table, 'users');
+  assert.deepEqual(conjuncts(asts[0].where).map(condition => [condition.left?.name, condition.op, condition.right?.value]), [['user_id', 'IN', asked]]);
+  const ask = /** The status of one names request with *args*, by *viewer* holding *token*. */ async (args: unknown, token = TOKEN, viewer = access()) =>
+    (await handleRequest(request('people.names', args, token), 'https://api.example.test', noEndpoint, undefined, viewer)).status;
+  for (const args of [{}, {userIds: []}, {userIds: ['']}, {userIds: [7]}, {userIds: 'dev-admin'}, {userIds: ['dev-admin'], role: 'admin'}]) {
+    assert.equal(await ask(args), 400, JSON.stringify(args));
+  }
+  // A visitor with no token, and a deactivated account, whose stored list is empty.
+  assert.equal(await ask({userIds: ['dev-admin']}, ''), 401);
+  assert.equal(await ask({userIds: ['dev-admin']}, TOKEN, access([])), 401);
 });
 
 /** A kind not yet moved still asks the endpoint, which is told nothing about the runs beside it. */

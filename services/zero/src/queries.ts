@@ -89,7 +89,11 @@ const campaignArgs = z.object({campaignId: z.uuid()});
 const campaignViewportArgs = z.object({campaignIds: z.array(z.uuid()).min(1).max(100)});
 /** The viewer's own row takes no argument: the account is the token's, never one a client names. */
 const viewerArgs = z.strictObject({});
-/** Each query the viewer's stored keys or own id answer, with its arguments: none asks the permission endpoint. */
+// Review finding (send an oversized id set to REST before asking Zero), shown invalid: that is the same maximum by another route;
+// only about 7,000 account ids fill zero-cache's 256 KiB transform body, and no incident calls for it (Code rule 12).
+/** The account ids a page shows: the identity provider's text, with no maximum, as no incident asks for one (Code rule 12). */
+const personNamesArgs = z.strictObject({userIds: z.array(z.string().min(1)).min(1)});
+/** Each query a verified token and the viewer's stored list answer, with its arguments: none asks the permission endpoint. */
 // Review finding (keep the old limit of 8 distinct pages a request) does not hold: that limit sized the page list posted to the
 // permission endpoint, which a keyed page query no longer reaches, and it carried no dated incident (Code rule 12). A page query is one of
 // the 100 queries a request may name, as a run or task query is, and the handler answers with the query, never with the page's rows.
@@ -105,7 +109,7 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'viewer.profile': viewerArgs, 'apiKeys.own': viewerArgs, 'repoSources.own': viewerArgs,
   'analyzeBoards.parts': boardArgs, 'leaderboards.page': leaderboardPageArgs, 'leaderboards.datasetPage': datasetPageArgs,
   'leaderboards.modelPage': modelPageArgs, 'leaderboards.datasetModelPage': modelPageArgs, 'leaderboards.evidence': evidenceArgs,
-  'campaigns.get': campaignArgs, 'campaigns.viewport': campaignViewportArgs, 'campaigns.tasks': campaignArgs,
+  'campaigns.get': campaignArgs, 'campaigns.viewport': campaignViewportArgs, 'campaigns.tasks': campaignArgs, 'people.names': personNamesArgs,
 };
 // Review finding (RUN_WINDOW is a cap with no incident) does not hold: a page size refuses nothing, and every later page starts after its cursor row.
 // `GET /runs` pages with `limit` the same way: default 50 and no server maximum (routers/runs.py); the Runs table asks for 50 (PAGE_SIZE in
@@ -172,8 +176,8 @@ const analysisPage = z.object({analysisId: z.uuid(), after: z.string().min(1).ma
 /** Files a page holds, as `GET /analyses/{id}/files` returns at most. */
 export const ANALYSIS_FILE_PAGE = 1000;
 
-// A `KEYED_QUERIES` root ends in a match on `ctx.keys`, or on the token's own `ctx.userId` (`viewer.generation`); every other ends in `IN ctx.allowedX`,
-// the permission endpoint's lists. Revocation lands at the next retransform.
+// A `KEYED_QUERIES` root ends in a match on `ctx.keys` or `ctx.userId` (`viewer.generation`), bar `people.names`, open to any signed-in
+// account; every other root ends in `IN ctx.allowedX`, the permission endpoint's lists. Revocation lands at the next retransform.
 export const queries = defineQueries({
   analyses: {
     // Narrative files for every reader of the analysis; evidence only when the endpoint allowed it.
@@ -369,5 +373,11 @@ export const queries = defineQueries({
         .whereExists('benchmark', /** The linked benchmark is not archived; an archived one frees its set. */
           benchmark => benchmark.where('archivedAt', 'IS', null))
         .orderBy('manifestPath', 'asc'))),
+  },
+  people: {
+    // Review finding (rename `scrubOwners` to `users` for this read), left as is: the name predates it (`viewer.generation` reads a
+    // viewer's own row through the same table), and renaming a schema table is a refactor this read does not need.
+    // Any signed-in member may read any account's name and role, as `GET /identity/names` answers (2026-10-07); an unknown id has no row.
+    names: defineQuery(personNamesArgs, ({args}) => zql.scrubOwners.where('userId', 'IN', args.userIds)),
   },
 });

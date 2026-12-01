@@ -10,7 +10,7 @@ import * as repoSourcesApi from "@/data/repo-sources-client";
 import * as identityStore from "@/lib/identity-store";
 
 const synced = vi.hoisted(() => ({ zero: undefined as unknown }));
-vi.mock("@/lib/zero-reads", () => ({ useZeroRunGroupList: () => undefined, useZeroRepoSources: /** No replica repositories, so REST answers. */ () => undefined, useInvalidateZeroReadClient: () => () => undefined, useZeroReadClient: () => synced.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args } } }));
+vi.mock("@/lib/zero-reads", () => ({ useZeroRunGroupList: () => undefined, useZeroRepoSources: /** No replica repositories, so REST answers. */ () => undefined, useZeroPersonNames: /** No replica names, so REST answers. */ () => ({ rows: undefined, held: false }), useInvalidateZeroReadClient: () => () => undefined, useZeroReadClient: () => synced.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args } } }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), useSearchParams: () => new URLSearchParams(window.location.search), usePathname: () => window.location.pathname }));
 vi.mock("../../../runs/benchmark-run-launcher", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../runs/benchmark-run-launcher")>()),

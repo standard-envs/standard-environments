@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "Zero Display Sync Pilot"
-description: "Read-only task, trial, job, run-group, run-list, analysis-file, campaign and stored leaderboard-page sync, analysis files and improvement issues authorized by a stateless Python permission endpoint, every other row by the viewer's stored permission list."
+description: "Read-only task, trial, job, run-group, run-list, analysis-file, campaign and stored leaderboard-page sync, analysis files and improvement issues authorized by a stateless Python permission endpoint, every other row by the viewer's stored permission list, bar account names and roles, which every signed-in account reads."
 resource: "services/zero/src/launcher.ts"
 tags:
   - architecture
@@ -43,6 +43,7 @@ covers:
   - "web/src/data/profile-hooks.ts"
   - "web/src/data/api-keys-hooks.ts"
   - "web/src/components/repo-imports.tsx"
+  - "web/src/data/person-names-hooks.ts"
   - "services/zero/**"
   - "infra/zero/**"
   - "infra/control-plane/dev/zero.tf"
@@ -365,7 +366,7 @@ The list and the in-flight strip read REST whenever no replica is mounted or on 
 | --- | --- | --- | --- |
 | No `NEXT_PUBLIC_GE_ZERO_URL` (no Zero in the deployment: Shared and Developer mode, by design) | `ZeroReadProvider` mounts no client, `web/src/lib/zero-reads.tsx`; `useZeroReplica` | Reads REST (`viaRest` in `runs-hooks.ts`), page size and offset included | Nothing; a deployment setting |
 | The first start is in progress (token mint, first connect) | `starting` in `ZeroReadProvider` (`zero-reads.tsx`) | Waits, nothing shown, until the deadline below | The client mounts |
-| A client that is connected, or still starting, delivers nothing for `ZERO_WAIT_DEADLINE_MS` (3 s, set 2026-11-16 after a connected replica held the page on "loading…" for 14 s, measured against about 1 s for a normal load) | `useZeroSlow`, `web/src/lib/zero-connection.ts`, applied by `useZeroPendingDeadline` in `useZeroRows`, `useZeroDisplay` and `useZeroAnalysisFiles` (`zero-reads.tsx`) and in the leaderboard page's `fallbackReady` (`zero-leaderboard-page.ts`); one one-shot timer per viewer and read id (`useDeadlineKey`, which a display read's snapshot reuses, so it reads the viewer once): a viewer switch waits afresh, while a client that mounts for the same viewer after the deadline keeps REST on screen | Reads REST once, with no row shown yet. A read that takes an empty first answer as its grant still on the way (`emptyIsPending`, the Analyze board parts) is pending too, so it takes REST at the deadline as well. A read that already shows rows never takes it, nor does one awaiting a fresh read after a revocation. A `keepWhilePending` list's held rows count as rows shown; a held empty window does not, so that list takes REST at the deadline too. `useZeroReplica` stays true, so the runs refusals do not change | The replica's rows replace REST's when they arrive; the client is kept and nothing reconnects. The fallback logs as `slow`, once per page view and read; an overlay read logs nothing |
+| A client that is connected, or still starting, delivers nothing for `ZERO_WAIT_DEADLINE_MS` (3 s, set 2026-11-16 after a connected replica held the page on "loading…" for 14 s, measured against about 1 s for a normal load) | `useZeroSlow`, `web/src/lib/zero-connection.ts`, applied by `useZeroPendingDeadline` in `useZeroRows`, `useZeroDisplay` and `useZeroAnalysisFiles` (`zero-reads.tsx`) and in the leaderboard page's `fallbackReady` (`zero-leaderboard-page.ts`); one one-shot timer per viewer and read id (`useDeadlineKey`, which a display read's snapshot reuses, so it reads the viewer once): a viewer switch waits afresh, while a client that mounts for the same viewer after the deadline keeps REST on screen | Reads REST once, with no row shown yet. A read that takes an empty first answer as its grant still on the way (`emptyIsPending`, the Analyze board parts) is pending too, so it takes REST at the deadline as well. A read that already shows rows never takes it, nor does one awaiting a fresh read after a revocation. A `keepWhilePending` list's held rows count as rows shown; a held empty window does not, so that list takes REST at the deadline too, and so do the held rows of a read that sets `heldExpires` (person names, whose cells show no name for a set not yet answered). `useZeroReplica` stays true, so the runs refusals do not change | The replica's rows replace REST's when they arrive; the client is kept and nothing reconnects. The fallback logs as `slow`, once per page view and read; an overlay read logs nothing |
 | The token mint or the first connect fails | the catch in `ZeroReadProvider` (`zero-reads.tsx`) | Reads REST | The retry after 30 s; the hook leaves REST once a client is mounted |
 | The credential refresh or reconnect fails (every 4 minutes) | the same catch | Reads REST; rows shown from the replica are replaced by REST's page | The same 30 s retry |
 | A schema or protocol skew drops the client | `skewed`, `zero-reads.tsx` | Reads REST | The retry after 30 s, doubling for each repeated skew, or a reload onto current code |
@@ -378,13 +379,44 @@ The list and the in-flight strip read REST whenever no replica is mounted or on 
 
 Tests: a failed start reaching REST for a runs list is `zero-reads.test.tsx` "reads REST for a runs list only where no replica is mounted"; the skew falling to REST is tested there for the analysis-files read, and the refresh failure for the task and trial reads, not for the run readers; a revoked window reaching REST for the runs list is `runs-hooks.test.tsx` "reads REST and shows its page once a window it showed is revoked", and for the in-flight set it is not tested; the hooks' REST path itself is tested against a mocked replica in `runs-hooks.test.tsx`. The deadline is tested in `zero-connection.test.tsx` (the timer, its clearing and its per-read key) and `zero-reads-deadline.test.tsx` (one table of 22 cases by read state, viewer, client and lifecycle, each with a test, and a last test that fails for a row without one; the shared fake replica is `zero-reads.test-support.ts`), and for the leaderboard page in `zero-leaderboard-page.test.tsx`. A list, display or analysis-files read asks for the viewer once per render, counted by the fake identity in `zero-reads.test-support.ts` (`zero-reads.test.tsx` "asks for the viewer once per read").
 
+## Person names
+
+Since 2026-11-30 (STA-129) every page that names a person through `usePersonNames`
+(`web/src/data/person-names-hooks.ts`) reads the published `users.display_name` and
+`users.role` over `people.names({userIds})` (`services/zero/src/queries.ts`, a `KEYED_QUERIES`
+row). The query server admits any valid sync token whose account holds a non-empty stored list,
+asks `/sync/authorize` nothing, and matches the asked ids alone: inactive accounts are included
+and an id that is no account has no row, which is what `GET /identity/names` answers
+(2026-10-07). An id is the identity provider's text, not a UUID, and the query sets no maximum
+on them; REST keeps its 100 a request, and the web chunks by it. A visitor with no token is
+refused. Zero sends a row whole, so every published `users` column reaches every signed-in
+member (`security-threat-model.md`).
+
+`useZeroPersonNames` (`web/src/lib/zero-reads.tsx`) takes an empty complete answer as the answer
+and holds the rows before, unsettled, while a different set of ids waits; those held rows run the
+deadline too (`heldExpires`), so a new set the replica leaves unanswered goes to REST. The hook keeps
+the names last shown, from either source, until the set asked is answered (held replica rows never
+replace them, a replica answer drops every cached REST names map no reader has on, and while the
+replica's answer is pending no cached REST map is shown; one a reader still had on at that answer
+stays under the app's 30-second query cache for a later REST read), and drops empty ids, which the
+query refuses. A saved name or a role change reaches an open page as its row replicates,
+with no request. The web calls
+`GET /identity/names` only where the first table above sends a read to REST (no replica mounted
+or coming, one that will not answer, one silent past `ZERO_WAIT_DEADLINE_MS`, or a revoked
+client), each logged as a `read_fallback` of `people.names`. A profile save and a role change
+still invalidate the REST names queries (`personNamesKeys.all`), which only a page on REST holds.
+Settings → People (`/admin/people`) and names the API writes into its own answers (a leaderboard
+credit, a docs author, a review refusal) are not this read. Tests: `person-names-hooks.test.tsx`,
+`run-groups-names-zero.test.tsx`, and in `services/zero/tests`, `handler.test.ts` and
+`publication.test.ts`.
+
 ## What the Runs page still reads over REST
 
 | Read | Where | Sent to REST when |
 | --- | --- | --- |
 | `GET /runs` | `fetchRuns` in `web/src/data/runs-client.ts`, from `useRuns` in `runs-hooks.ts` | any row of the first table above says REST |
 | `GET /runs/active` | `fetchActiveRuns` in `runs-client.ts` (which pages by `next_cursor` through `everyActiveRun`), from `useActiveRuns` in `runs-hooks.ts` | the same cases |
-| `GET /identity/names` | `web/src/data/person-names-client.ts:31`, via `usePersonNames` in `runs-table.tsx` and `runs-activity.tsx:95` | always, for the people named on the rows |
+| `GET /identity/names` | `fetchPersonNames` in `web/src/data/person-names-client.ts`, from `usePersonNames` | no replica answers the names read ("Person names" above) |
 | `GET /trials/{id}/human-review` | `web/src/data/human-reviews-client.ts:116`, from `web/src/components/preference-votes.tsx:22` | a votes row is opened |
 | `POST /jobs/{id}/cancel`, `POST /jobs/{id}/retry-agent`, the delete menu | `cancelRun` and `retryAgentRun` in `web/src/data/client.ts`; `web/src/components/run-delete.tsx` | the viewer clicks; these are writes |
 

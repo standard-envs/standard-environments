@@ -322,7 +322,7 @@ For an `execution_integrity` launch the web relabels what a user expects to be a
   and Graded runs tables reads "Preferred n of m", with "· Leading" on the winner so far,
   or "Awaiting review" before any decision, linked to that section. Once a decision is
   saved, the cell instead opens the run's votes in a row under it, read from the trial's
-  decisions on open: each reviewer (by saved name through `GET /identity/names`, "Unnamed"
+  decisions on open: each reviewer (by saved name through `usePersonNames`, "Unnamed"
   when none, never the account id the read carries; this also holds for the trial page's
   section, since #1494), their round, decision and the run it chose, then the
   winner so far. The cell reads this way even when the grader wrote no reward (review

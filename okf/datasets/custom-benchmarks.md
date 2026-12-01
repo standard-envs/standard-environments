@@ -1416,7 +1416,7 @@ owner is not an admin). STA-107 deleted `test_follow_origin.py`, which covered e
   result link and failed-fork list, like each row of the table, show a task whose org is an
   account's user id under the person's saved name, with the raw `org/name` on hover
   (`TaskLabel`, ui-lab-consoles.md); the dialog reads the names for its own forks in one
-  `/identity/names` call, and the page reads them for its rows in another. Close
+  `usePersonNames` read, and the page reads them for its rows in another. Close
   stays available while forking and aborts the request in flight; forks that
   already landed show in Evaluations (`/tasks`). A chosen benchmark must still be in the live
   list, so one archived meanwhile is not resent. The dialog's heading counts the resolved tasks;

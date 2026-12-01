@@ -10,6 +10,7 @@ import { markFirstRows, markToken, useReportFallback, type FallbackReason } from
 import { ANALYSIS_FILE_PAGE, queries } from "../../../services/zero/src/queries";
 import type { BoardPart } from "@/data/analyze-board";
 import type { CampaignTask } from "@/data/campaigns-client";
+import type { Role } from "@/contracts";
 import { API_BASE_URL } from "@/lib/api-base";
 import { useIdentity } from "@/lib/identity";
 
@@ -379,7 +380,8 @@ export function useZeroReplica(): boolean {
 /** How a list read takes an empty or changing answer; each is off unless a list names it, and an empty answer is pending or an answer, never both.
  *  `read` names a read whose REST fallback is reported; an overlay that REST always answers beside leaves it out.
  *  Review finding shown invalid: names are free strings declared beside their query (ticket 02), so a lane adding a read edits no shared list. */
-type ZeroRowsOptions = { readonly keepWhilePending?: boolean | ((fromId: string, toId: string) => boolean); readonly read?: string } & (
+type ZeroRowsOptions = { readonly keepWhilePending?: boolean | ((fromId: string, toId: string) => boolean); readonly read?: string;
+  /** Held rows run the deadline too, for a read whose caller cannot show them as the asked id's answer. */ readonly heldExpires?: boolean } & (
   | { readonly emptyIsPending?: boolean; readonly emptyIsAnswer?: false }
   | { readonly emptyIsPending?: false; readonly emptyIsAnswer: true }
 );
@@ -393,9 +395,9 @@ export function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schem
 /** `useZeroRows`' answer, and whether its rows are held by `keepWhilePending` while this id waits rather than this id's complete answer. */
 function useZeroRowsHeld<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, options: ZeroRowsOptions): { rows: Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; held: boolean } {
   // Review finding (`keepWhilePending` holds a silent replica's old window) stands for held rows: they are rows shown, which the spec
-  // keeps through a silent replica. A held empty window shows nothing, so `KEPT_EMPTY` still runs the deadline.
+  // keeps through a silent replica. A held empty window shows nothing, so `KEPT_EMPTY` still runs the deadline, as `heldExpires` does.
   const { answer, held } = useZeroRowsAnswer(id, open, pick, enabled, options);
-  return { rows: useZeroPendingDeadline(answer, useDeadlineKey(id), answer === KEPT_EMPTY, options.read), held };
+  return { rows: useZeroPendingDeadline(answer, useDeadlineKey(id), answer === KEPT_EMPTY || (held && options.heldExpires), options.read), held };
 }
 
 /** The empty window `keepWhilePending` holds for an id still waiting; the one array the deadline takes for no rows shown. */
@@ -629,6 +631,20 @@ export function useZeroActiveRuns(args: ZeroRunActiveArgs | undefined, enabled: 
 /** The listed runs a search named, so their rows stay live, and whether they are the ids before's, held while these wait; undefined (REST answers) when it named none. */
 export function useZeroRunsByIds(jobIds: readonly string[], enabled: boolean): { rows: ZeroRunRow[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; held: boolean } {
   return useZeroRowsHeld(jobIds.join(",") || undefined, openRunsByIds, pickRunRow, enabled, { emptyIsAnswer: true, keepWhilePending: true });
+}
+
+/** The columns of a replicated account row a page names a person by; `role` is the stored role. */
+export type ZeroPersonRow = { userId: string; displayName?: string | null; role: Role };
+// Review finding (send these ids in chunks), shown invalid: zero-cache transforms every new query in one request, so chunks
+// share its 256 KiB body, which only about 7,000 ids fill; REST answers past that, and no incident calls for more (Code rule 12).
+/** The replica view of the accounts a page names, keyed by their serialised ids. */
+const openPersonNames = (zero: Zero<Schema>, key: string) => zero.materialize(queries.people.names({ userIds: JSON.parse(key) as string[] }), { ttl: 60 }) as FileView;
+/** A named account's three columns copied off the live row. */
+const pickPersonRow = ({ userId, displayName, role }: ZeroPersonRow): ZeroPersonRow => ({ userId, displayName, role });
+
+/** The account rows for the ids a page shows, `held` while they are still the previous set's; undefined (REST answers) when it shows none. */
+export function useZeroPersonNames(userIds: readonly string[]): { rows: ZeroPersonRow[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; held: boolean } {
+  return useZeroRowsHeld(userIds.length ? JSON.stringify(userIds) : undefined, openPersonNames, pickPersonRow, true, { emptyIsAnswer: true, keepWhilePending: true, heldExpires: true, read: "people.names" });
 }
 
 /** Remove a freshly rejected client from every display lane before attempting new credentials. */

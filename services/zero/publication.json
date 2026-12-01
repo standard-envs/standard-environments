@@ -362,8 +362,10 @@
     {
       "table": "users",
       "columns": [
+        "display_name",
         "display_scrub_generation",
         "permissions_generation",
+        "role",
         "user_id"
       ]
     }
