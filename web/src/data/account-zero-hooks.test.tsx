@@ -156,6 +156,7 @@ it("asks REST again when a profile save outlives its one shot", /** A cached sav
   await waitFor(() => expect(result.current.data?.firstName).toBe("Saved"));
   act(/** End its one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
   await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+  await waitFor(/** Wait for the read profile over the cached save. */ () => expect(result.current.data?.firstName).toBe("Alice"));
   vi.useRealTimers();
 });
 
@@ -174,6 +175,7 @@ it("asks REST again when a call-record save outlives its one shot", /** A cached
   await waitFor(() => expect(result.current.data).toBe(true));
   act(/** End its one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
   await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+  await waitFor(/** Wait for the read switch over the cached save. */ () => expect(result.current.data).toBe(false));
   vi.useRealTimers();
 });
 
@@ -265,5 +267,6 @@ it("asks REST after a key write outlives its one shot", /** Expiry falls back to
   }));
   act(/** End its one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
   await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+  await waitFor(/** Wait for the read key list over the written rows. */ () => expect(result.current.data).toEqual([]));
   vi.useRealTimers();
 });

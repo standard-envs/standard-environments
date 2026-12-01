@@ -24,7 +24,7 @@ import {
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { addPendingWrite, applyPending, lastWriteKind, usePendingWrites, useWriteExpired, writeConfirmed } from "@/lib/pending-writes";
+import { addPendingWrite, applyPending, onPendingWritesCleared, usePendingWrites, useWriteExpired } from "@/lib/pending-writes";
 import { zeroQueryStatus } from "@/lib/zero-query";
 import { useZeroRepoSources, type ZeroRepoSource } from "@/lib/zero-reads";
 import { formatRelative } from "@/lib/utils";
@@ -40,6 +40,28 @@ export const repoImportKeys = {
 
 /** The pending-write key for one account's repository list. */
 export const repoSourcesWriteKey = (userId: string) => `repo-sources:${userId}`;
+
+/** The latest kind marked for each repository subject, per account. */
+const writeKinds = new Map<string, Map<string, "add" | "remove">>();
+/** The repository subjects the replica showed since their latest connect, per account. */
+const confirmedSubjects = new Map<string, Set<string>>();
+
+/** The kind of the latest marked write for a subject. */
+function lastWriteKind(key: string, subject: string): "add" | "remove" | undefined {
+  return writeKinds.get(key)?.get(subject);
+}
+
+/** Whether the replica already showed this subject since its latest connect. */
+function writeConfirmed(key: string, subject: string): boolean {
+  return confirmedSubjects.get(key)?.has(subject) === true;
+}
+
+// The store's reset forgets the repository policy state for the key it clears.
+onPendingWritesCleared(/** Forget the repository write state the reset names. */ (key) => {
+  if (key === undefined) { writeKinds.clear(); confirmedSubjects.clear(); return; }
+  writeKinds.delete(key);
+  confirmedSubjects.delete(key);
+});
 
 /** The fields of a replica repository row, for telling two versions of one source apart. */
 function repoSourceFields(row: unknown): string {
@@ -60,10 +82,16 @@ export function markRepoWrite(
   const subject = `source:${source.source_id}`;
   const afterAdd = kind === "remove" && lastWriteKind(key, subject) === "add" && !writeConfirmed(key, subject);
   const seen = { value: false };
-  addPendingWrite<RepoSource[] | undefined>(key, {
+  const accepted = addPendingWrite<RepoSource[] | undefined>(key, {
     subject,
-    kind,
     sequence,
+    onMatched: /** A connect the replica showed, so its later remove can trust absence. */ kind === "add"
+      ? () => {
+        const held = confirmedSubjects.get(key) ?? new Set<string>();
+        held.add(subject);
+        confirmedSubjects.set(key, held);
+      }
+      : undefined,
     apply: /** Put or drop this source in the rows shown. */ (rows) => kind === "add"
       ? [source, ...(rows ?? []).filter(/** Every row but this source. */ (each) => each.source_id !== source.source_id)]
       : (rows ?? []).filter(/** Every row but this source. */ (each) => each.source_id !== source.source_id),
@@ -91,6 +119,11 @@ export function markRepoWrite(
       }
       : undefined,
   });
+  if (!accepted) return;
+  const heldKind = writeKinds.get(key) ?? new Map<string, "add" | "remove">();
+  heldKind.set(subject, kind);
+  writeKinds.set(key, heldKind);
+  if (kind === "add") confirmedSubjects.get(key)?.delete(subject);
 }
 
 /** Whether a replica row carries the fields this repository write returned; a reinstall

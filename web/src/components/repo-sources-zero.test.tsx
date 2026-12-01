@@ -63,7 +63,7 @@ it("ends an expired add when the source's fields changed after expiry", /** A st
   vi.useRealTimers();
 });
 
-beforeEach(/** Start each test with no replica rows or pending writes. */ () => {
+beforeEach(/** Start each test with no replica rows, pending writes or repository marks. */ () => {
   replica.sources = undefined;
   clearPendingWrites();
   vi.unstubAllGlobals();
@@ -98,7 +98,6 @@ it("keeps a repository write until the replica carries its fields", /** A stale 
   const stale = [{ ...SOURCE, installationId: 7, fullName: "acme/evals" }];
   const write = {
     subject: `source:${SOURCE.sourceId}`,
-    kind: "add" as const,
     apply: /** Put the written repository first. */ (rows: RepoSource[] | undefined) => [
       { ...PAGE_SOURCE }, ...(rows ?? []).filter((row) => row.source_id !== PAGE_SOURCE.source_id),
     ],
@@ -179,4 +178,34 @@ it("confirms a repository removal after seeing the row", /** Absence after prese
   expect(result.current).toHaveLength(1);
   rerender({ rows: [] });
   expect(result.current).toHaveLength(0);
+});
+
+it("ignores a rejected late write's kind", /** A response that lost the sequence race changes no repository policy state. */ () => {
+  markRepoWrite("alice", PAGE_SOURCE, "add", 2);
+  markRepoWrite("alice", PAGE_SOURCE, "remove", 1);
+  markRepoWrite("alice", PAGE_SOURCE, "remove", 3);
+  const { result } = renderHook(/** Render the removal override for an empty replica. */ ({ rows }) => usePendingWrites<RepoSource[] | undefined>(repoSourcesWriteKey("alice"), rows), {
+    initialProps: { rows: [] as ZeroRepoSource[] },
+  });
+  expect(result.current).toHaveLength(1);
+});
+
+it("forgets repository marks when the store resets", /** The global reset clears the policy state moved out of the store. */ () => {
+  markRepoWrite("alice", PAGE_SOURCE, "add");
+  clearPendingWrites();
+  markRepoWrite("alice", PAGE_SOURCE, "remove");
+  const { result } = renderHook(/** Render the removal override for an empty replica. */ ({ rows }) => usePendingWrites<RepoSource[] | undefined>(repoSourcesWriteKey("alice"), rows), {
+    initialProps: { rows: [] as ZeroRepoSource[] },
+  });
+  expect(result.current).toHaveLength(0);
+});
+
+it("keeps other keys' repository marks on a targeted reset", /** A keyed reset clears only that key's policy state. */ () => {
+  markRepoWrite("alice", PAGE_SOURCE, "add");
+  clearPendingWrites("profile:alice");
+  markRepoWrite("alice", PAGE_SOURCE, "remove");
+  const { result } = renderHook(/** Render the removal override for an empty replica. */ ({ rows }) => usePendingWrites<RepoSource[] | undefined>(repoSourcesWriteKey("alice"), rows), {
+    initialProps: { rows: [] as ZeroRepoSource[] },
+  });
+  expect(result.current).toHaveLength(1);
 });

@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { addPendingWrite, applyPending, clearPendingWrites, expiredWrites, PENDING_WRITE_MS, pendingWrites, usePendingWrites, useWriteExpired, writeConfirmed } from "./pending-writes";
+import { addPendingWrite, applyPending, clearPendingWrites, expiredWrites, onPendingWritesCleared, PENDING_WRITE_MS, pendingWrites, usePendingWrites, useWriteExpired } from "./pending-writes";
 
 beforeEach(/** Start each test with no pending writes. */ () => clearPendingWrites());
 afterEach(/** Restore real timers. */ () => { vi.useRealTimers(); });
@@ -25,6 +25,17 @@ it("drops a write once the replica matches it", /** A matching replica ends the 
   const { result } = renderHook(() => usePendingWrites<number>("probe", 2));
   expect(result.current).toHaveLength(0);
   expect(pendingWrites("probe")).toHaveLength(0);
+});
+
+it("confirms a pending write through its own callback", /** A consumer learns its write reached the replica. */ () => {
+  const matched = vi.fn();
+  addPendingWrite("probe", {
+    apply: /** Keep the shown value. */ (value: number) => value,
+    matches: /** The replica holds two. */ (replica) => replica === 2,
+    onMatched: matched,
+  });
+  renderHook(/** Render the pending-write view for a matching replica. */ () => usePendingWrites<number>("probe", 2));
+  expect(matched).toHaveBeenCalledTimes(1);
 });
 
 it("replaces an earlier write for the same row", /** A revoke supersedes the create it follows. */ () => {
@@ -116,17 +127,52 @@ it("does not supersede on a replica change before the one shot ends", /** Baseli
   expect(result.current).toBe(false);
 });
 
-it("records confirmed presence when an expired add matches", /** A later remove can trust an expired add's seen row. */ () => {
+it("confirms an expired write through its own callback", /** An expired write still tells its owner the replica showed it. */ () => {
   vi.useFakeTimers();
-  addPendingWrite("repos", {
-    subject: "source:x",
-    kind: "add",
-    apply: /** Keep the shown rows. */ (rows) => rows,
-    matches: /** The replica shows the added source. */ (replica) => replica === "seen",
+  const matched = vi.fn();
+  addPendingWrite("probe", {
+    apply: /** Keep the shown value. */ (value: number) => value,
+    matches: /** The replica holds two. */ (replica) => replica === 2,
+    onMatched: matched,
   });
   act(/** End its one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
-  renderHook(/** Render the expiry flag for the added source. */ () => useWriteExpired("repos", "seen"));
-  expect(writeConfirmed("repos", "source:x")).toBe(true);
+  renderHook(/** Render the expiry view for a matching replica. */ () => useWriteExpired("probe", 2));
+  expect(matched).toHaveBeenCalledTimes(1);
+});
+
+it("clears a matched write's watermark on a global reset", /** A completed write leaves no sequence behind. */ () => {
+  addPendingWrite("probe", {
+    subject: "row",
+    sequence: 5,
+    apply: /** Keep the shown value. */ (value: number) => value,
+    matches: /** The replica holds one. */ () => true,
+  });
+  renderHook(/** Render the pending-write view for the matched write. */ () => usePendingWrites<number>("probe", 1));
+  expect(pendingWrites("probe")).toHaveLength(0);
+  clearPendingWrites();
+  addPendingWrite("probe", {
+    subject: "row",
+    sequence: 4,
+    apply: /** Add one to the shown value. */ (value: number) => value + 1,
+    matches: /** Never matches in this test. */ () => false,
+  });
+  expect(pendingWrites("probe")).toHaveLength(1);
+});
+
+it("runs a consumer's reset when writes are cleared", /** A consumer's own metadata resets with the store. */ () => {
+  const cleared = vi.fn();
+  const stop = onPendingWritesCleared(cleared);
+  clearPendingWrites();
+  stop();
+  expect(cleared).toHaveBeenCalledWith(undefined);
+});
+
+it("passes a targeted reset's key to its consumer", /** A keyed reset names the key it clears. */ () => {
+  const cleared = vi.fn();
+  const stop = onPendingWritesCleared(cleared);
+  clearPendingWrites("probe");
+  stop();
+  expect(cleared).toHaveBeenCalledWith("probe");
 });
 
 it("waits for a defined replica before taking the expiry baseline", /** An absent row cannot be a supersession baseline. */ () => {
