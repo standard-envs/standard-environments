@@ -1,0 +1,42 @@
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/sta-83-escape-db-paths"
+  at: "2026-12-01T06:12:21.952290Z"
+  kind: reread
+  status: pass
+  method: "Read the Invariants for Judges bullet 'Evidence the agent cannot borrow', including the new database sentence, against _sql_literal, _query_sqlite and _query_duckdb in database.py; ran the seven new tests in test_database.py. The rest of the note was not re-read."
+  details: "Says database criteria pin the rubric's SQL to its own data file and quote file names into DuckDB SQL and the SQLite URI."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-83-escape-db-paths"
+  at: "2026-12-01T06:12:23.751823Z"
+  kind: reread
+  status: pass
+  method: "Read the new sentence and the Grading guide passage around it against grading.json (the added database sentence) and database.py; ran the docs seed tests. The rest of the note was not re-read."
+  details: "Names the database SQL restriction added to the Grading guide's Programmatic criteria paragraph."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/sta-83-escape-db-paths"
+  at: "2026-12-01T09:04:50.844065Z"
+  kind: reread
+  status: pass
+  method: "Review round 1: re-read the database sentence of the Evidence the agent cannot borrow bullet (now says the SQL writes no file and the rows load once into memory) against _query_duckdb in database.py, where the data file is loaded into an in-memory table before external access is disabled and no allowed path remains; ran test_database.py (46 passed, including the two COPY overwrite cases). The rest of the note was not re-read."
+  details: "Adds that rubric SQL on a data file loads it once into memory and writes no file."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-83-escape-db-paths"
+  at: "2026-12-01T09:04:52.685970Z"
+  kind: reread
+  status: pass
+  method: "Review round 1: re-read the sentence about the database check against grading.json (the Programmatic criteria paragraph now says the SQL reads only that file and writes no file) and _query_duckdb in database.py; ran the docs seed tests and test_database.py. The rest of the note was not re-read."
+  details: "Adds that a database check on a data file lets the SQL write no file and that a query that writes one errors."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/sta-83-escape-db-paths"
+  at: "2026-12-01T09:17:53.081761Z"
+  kind: reread
+  status: pass
+  method: "Review round 1, final wording: re-read the database sentence of the Evidence the agent cannot borrow bullet (rows load once into memory, no file written, file name a bound parameter in the DuckDB SQL and encoded into the SQLite URI) against _query_duckdb and _query_sqlite in database.py; ran test_database.py and the ge-criteria suite. The rest of the note was not re-read."
+  details: "Says a data-file name is a bound parameter in the DuckDB SQL rather than quoted into it."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/sta-83-escape-db-paths"
+  at: "2026-12-01T09:49:47.409384Z"
+  kind: reread
+  status: pass
+  method: "Review round 2: re-read the data-file type list in the database sentence of the Evidence the agent cannot borrow bullet against _DUCKDB_FILE_SUFFIXES in database.py (.parquet, .csv, .tsv, .json, .jsonl); the list now names JSONL. The grading-guide test that derives the same list from that constant is in the docs-seed run. The rest of the note was not re-read."
+  details: "Adds JSONL to the data-file types a database check's SQL restriction covers."

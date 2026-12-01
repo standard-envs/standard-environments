@@ -166,7 +166,8 @@ files goes out before the rest. In `batched` mode the judge returns the scores o
 (STA-82, STA-142) says an output that is a symbolic link, resolves outside the workspace, sits under `tests/reference` or is a
 directory scores 0.0 in the `ge_criteria` checks in every grading mode. Judge evidence that is a link, climbs out of the workspace, sits under `tests/reference` or is neither a file nor a folder errors its reward. RewardKit's own file-reading built-in
 checks such as `rk.file_exists` enforce the same four refusals on the agent path, `rk.file_not_exists` checks `lstat` so a dangling symlink counts as present and fails, and a rubric's own reference and schema files (such as `expected_path` and `rk.image_similarity` `path2`) still resolve
-(`ge_criteria/_evidence.py`, `resolve_artifact` in `_sheets.py`, RewardKit `_evidence.py`). The
+(`ge_criteria/_evidence.py`, `resolve_artifact` in `_sheets.py`, RewardKit `_evidence.py`). It also says (STA-83) that a database check on a data
+file lets the rubric's SQL read only that file and write no file, and a query that reads another file or writes one errors with a permission error. The
 Admin guide's Compute usage section lists the page's parts, which months the list holds, each line of the month's books, what a closed month
 shows (Invoice, Difference, Credits difference), the three amounts and the five states a missing amount names
 (`compute-usage-metering.md`). The Plugins guide's Skill refinement section says Refine skills

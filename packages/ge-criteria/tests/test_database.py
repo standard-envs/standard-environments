@@ -247,3 +247,138 @@ def test_unknown_engine_raises(workspace):
 def test_unknown_operator_raises(workspace):
     with pytest.raises(CheckError, match="unknown operator"):
         rk.db_query_matches("app.db", "SELECT 1", op="approximately")(workspace)
+
+
+# --- file names are data, never SQL or URI options (STA-83) -------------------
+
+
+def test_duckdb_reads_a_file_whose_name_carries_sql(tmp_path):
+    """A quote in the name stays part of the name; it cannot end it and run SQL."""
+    name = "out_'); CREATE OR REPLACE VIEW data AS SELECT 1; --.csv"
+    (tmp_path / name).write_text("a,b\n1,2\n3,4\n", encoding="utf-8")
+    # The injected statement follows a read of ``out_``, so that file must exist.
+    (tmp_path / "out_").write_text("a,b\n9,9\n", encoding="utf-8")
+
+    check = rk.db_query_row_count(name, "SELECT * FROM data", expected=2)
+
+    assert check(tmp_path) is True
+
+
+@pytest.mark.parametrize("name", ["out_?mode=rwc#.db", "my data %41 file.db"])
+def test_sqlite_reads_a_file_whose_name_looks_like_uri_options(tmp_path, name):
+    """'?', '#', '%' and spaces in the name are part of the path, not the URI."""
+    import sqlite3
+
+    with sqlite3.connect(tmp_path / name) as conn:
+        conn.execute("CREATE TABLE t (x INTEGER)")
+        conn.execute("INSERT INTO t VALUES (7)")
+
+    check = rk.db_query_row_count(name, "SELECT x FROM t", expected=1)
+
+    assert check(tmp_path) is True
+    assert not (tmp_path / "out_").exists()
+
+
+def test_sqlite_name_with_mode_option_stays_read_only(tmp_path):
+    """A name spelling ``?mode=rwc`` must not make the artifact writable."""
+    import sqlite3
+
+    name = "out_?mode=rwc#.db"
+    with sqlite3.connect(tmp_path / name) as conn:
+        conn.execute("CREATE TABLE t (x INTEGER)")
+
+    with pytest.raises(sqlite3.OperationalError, match="readonly"):
+        rk.db_query_matches(name, "INSERT INTO t VALUES (1)", expected="x")(tmp_path)
+
+
+def test_duckdb_query_reads_only_its_own_data_file(tmp_path):
+    """Rubric SQL on a data file cannot read a second file; it fails loudly."""
+    import duckdb
+
+    (tmp_path / "answer.csv").write_text("a\n1\n", encoding="utf-8")
+    (tmp_path / "other.csv").write_text("secret\n42\n", encoding="utf-8")
+
+    own = rk.db_query_row_count("answer.csv", "SELECT * FROM data", expected=1)
+    assert own(tmp_path) is True
+    other = rk.db_query_row_count(
+        "answer.csv", f"SELECT * FROM read_csv_auto('{tmp_path / 'other.csv'}')", 1
+    )
+    with pytest.raises(duckdb.PermissionException):
+        other(tmp_path)
+
+
+def test_a_native_duckdb_view_cannot_read_another_file(tmp_path):
+    """A view stored in the agent's database may not reach a file outside it."""
+    import duckdb
+
+    (tmp_path / "other.csv").write_text("secret\n42\n", encoding="utf-8")
+    with duckdb.connect(str(tmp_path / "agent.duckdb")) as conn:
+        conn.execute(
+            f"CREATE VIEW v AS SELECT * FROM read_csv_auto('{tmp_path / 'other.csv'}')"
+        )
+
+    check = rk.db_query_row_count("agent.duckdb", "SELECT * FROM v", expected=1)
+
+    with pytest.raises(duckdb.PermissionException):
+        check(tmp_path)
+
+
+def test_a_native_duckdb_still_answers_its_own_tables(tmp_path):
+    """The control: locking external access leaves the database's own data readable."""
+    import duckdb
+
+    with duckdb.connect(str(tmp_path / "agent.duckdb")) as conn:
+        conn.execute("CREATE TABLE t AS SELECT 5 AS x")
+
+    check = rk.db_query_row_count("agent.duckdb", "SELECT x FROM t", expected=1)
+
+    assert check(tmp_path) is True
+
+
+@pytest.mark.parametrize(
+    "name,sibling",
+    [("a?.csv", "ab.csv"), ("x[1].csv", "x1.csv"), ("s*.csv", "sone.csv")],
+)
+def test_duckdb_reads_a_data_file_whose_name_has_glob_characters(
+    tmp_path, name, sibling
+):
+    """'*', '?' and '[' in the name are literal, so a sibling file is never read."""
+    (tmp_path / name).write_text("a\n1\n", encoding="utf-8")
+    (tmp_path / sibling).write_text("a\n9\n9\n", encoding="utf-8")
+
+    check = rk.db_query_row_count(name, "SELECT * FROM data", expected=1)
+
+    assert check(tmp_path) is True
+
+
+# `SET enable_external_access=true` errors on an unlocked connection too, so a test of
+# it would pass without the lock; these two run unlocked and fail only when locked.
+@pytest.mark.parametrize(
+    "sql", ["SET allowed_paths=[]", "SET allowed_directories=['/']"]
+)
+def test_duckdb_query_cannot_loosen_the_lock(tmp_path, sql):
+    """Rubric SQL cannot widen the allowed paths or directories once locked."""
+    import duckdb
+
+    (tmp_path / "answer.csv").write_text("a\n1\n", encoding="utf-8")
+
+    check = rk.db_query_row_count("answer.csv", sql, expected=0)
+
+    with pytest.raises(duckdb.Error):
+        check(tmp_path)
+
+
+@pytest.mark.parametrize("options", ["HEADER", "HEADER, USE_TMP_FILE false"])
+def test_duckdb_query_cannot_overwrite_its_data_file(tmp_path, options):
+    """Rubric SQL cannot write the data file it grades, with or without a temp file."""
+    import duckdb
+
+    answer = tmp_path / "answer.csv"
+    answer.write_text("a\n1\n", encoding="utf-8")
+    sql = f"COPY (SELECT 99 AS a) TO '{answer}' (FORMAT CSV, {options})"
+
+    check = rk.db_query_row_count("answer.csv", sql, expected=0)
+
+    with pytest.raises(duckdb.PermissionException):
+        check(tmp_path)
+    assert answer.read_text(encoding="utf-8") == "a\n1\n"
