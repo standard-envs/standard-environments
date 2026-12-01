@@ -810,12 +810,20 @@ test("the terms page has no placeholder left, and names the Worker's contact add
   assert.ok(html.includes(`href="mailto:${contact}"`), "the contact link does not name the Worker's CONTACT_TO");
 });
 
-/** Checks each built footer, outside the terms page, links to /terms/. */
+/** Checks each built footer, outside the terms page, links to /terms/, and the named public pages keep a footer. */
 test("every built page with a footer other than the terms page links to the terms page", () => {
-  const pages = readdirSync(site.out, { recursive: true }).filter((file) => file.endsWith(".html"));
-  const withFooter = pages.filter((file) => /<footer\b/.test(readBuilt(site.out, file)));
+  /** Whether a built file is an HTML page. */
+  const isHtml = (file) => file.endsWith(".html");
+  /** Whether a built page has a footer element. */
+  const hasFooter = (file) => /<footer\b/.test(readBuilt(site.out, file));
+  /** Whether a page is not the terms page itself. */
+  const notTerms = (page) => page !== "terms/index.html";
+  for (const route of ["index.html", "about/index.html", "contact/index.html", "benchmarks/index.html", "security-policy/index.html"]) {
+    assert.ok(hasFooter(route), `${route} has no footer, so it cannot link the terms page`);
+  }
+  const withFooter = readdirSync(site.out, { recursive: true }).filter(isHtml).filter(hasFooter);
   assert.ok(withFooter.length >= 4, `only ${withFooter.length} built pages have a footer`);
-  for (const file of withFooter.filter((page) => page !== "terms/index.html")) {
+  for (const file of withFooter.filter(notTerms)) {
     const { document } = parseHTML(readBuilt(site.out, file));
     for (const footer of document.querySelectorAll("footer")) {
       assert.ok(footer.querySelector('a[href="/terms/"]'), `${file} footer does not link to /terms/`);
