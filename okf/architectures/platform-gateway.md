@@ -1716,8 +1716,9 @@ missing owner metadata, or failed storage operation leaves the request pending.
 
 The index insert excludes a tombstoned owner and an object at or before its owner's deletion
 cutoff. If a notice lacks its creation time and an owner has requested deletion, it is excluded
-because its age is unknown. A post-commit check requeues a deletion that raced the insert; the
-existing local reconcile recovers tombstoned owners and, when `GE_WORKER_GATEWAY_CALLS_RETENTION_DAYS`
+because its age is unknown. A post-commit check requeues a deletion that raced the insert; a generation compare-and-set
+keeps that requeue from being cleared by an older cleanup; the
+existing local reconcile recovers tombstoned owners with no request or surviving index rows and, when `GE_WORKER_GATEWAY_CALLS_RETENTION_DAYS`
 is set, expires objects by GCS creation time and removes missing index rows. The setting is unset
 by default: no retention duration is chosen here. Notices older than a configured cutoff are not
 indexed. Bucket object list/get/delete permissions are granted only on this bucket to the configured

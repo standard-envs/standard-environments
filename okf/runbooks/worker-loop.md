@@ -307,7 +307,8 @@ stamps `se_key_access.minted_at` for unconfirmed SE keys in the batch with one `
 ack; it never reads the object, and a redelivered notice adds nothing. Tombstoned owners,
 records through a requested deletion cutoff, and notices past a configured retention cutoff
 are excluded. A post-commit check requeues a deletion that raced the insert; the existing local
-reconcile also recovers tombstoned owners and runs the optional retention purge. The storage
+reconcile recovers tombstoned owners missing a request or retaining index rows and runs
+the optional retention purge. The storage
 worker keeps failed requests pending ([platform gateway](../architectures/platform-gateway.md)).
 That stamp is
 <!-- Review finding declined (PR 3039 r4): dated notes are this bundle's convention on main;

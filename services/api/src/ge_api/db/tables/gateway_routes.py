@@ -498,3 +498,6 @@ class GatewayCallDeletion(Base):
     pending: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, server_default=sa.true()
     )
+    generation: Mapped[int] = mapped_column(
+        sa.BigInteger, nullable=False, server_default="0"
+    )

@@ -410,3 +410,87 @@ def test_index_insert_rejects_late_notices_past_retention() -> None:
     statement = call_record_insert([row], retention_cutoff=NOW)
     sql = str(statement.compile(dialect=postgresql.dialect())).lower()
     assert "object_created_at" in sql and ">" in sql
+
+
+def test_nullable_values_are_cast_to_their_database_column_types() -> None:
+    """An all-null optional column must still insert as a timestamp or integer."""
+    from sqlalchemy.dialects import postgresql
+
+    row = {
+        "object_name": "users/u/a",
+        "user_id": "u",
+        "object_created_at": None,
+        "duration_ms": None,
+    }
+    sql = str(call_record_insert([row]).compile(dialect=postgresql.dialect())).lower()
+    assert "cast(call_notices.object_created_at as timestamp with time zone)" in sql
+    assert "cast(call_notices.duration_ms as bigint)" in sql
+
+
+async def test_completion_is_fenced_by_request_generation() -> None:
+    """A notice that requeues during cleanup must not be cleared by the old pass."""
+    from unittest.mock import AsyncMock
+
+    from ge_worker.call_record_deletion import settle_deletion
+
+    session = Mock()
+    session.get = AsyncMock(
+        return_value=Mock(
+            user_id="owner",
+            cutoff=NOW,
+            pending=True,
+            account_deleted=False,
+            generation=7,
+        )
+    )
+    session.scalars = AsyncMock(return_value=[])
+    session.execute = AsyncMock(return_value=Mock(rowcount=1))
+    bucket = Mock()
+    bucket.list_blobs.return_value = []
+    await settle_deletion(session, "owner", bucket)
+    statement = session.execute.await_args.args[0]
+    assert "gateway_call_deletions.generation" in str(statement).lower()
+    assert 7 in statement.compile().params.values()
+
+
+async def test_stale_completion_does_not_consume_the_requeued_request() -> None:
+    """A zero-row compare-and-set is retried after a later notice changed generation."""
+    from unittest.mock import AsyncMock
+
+    from ge_worker.call_record_deletion import settle_deletion
+
+    session = Mock()
+    session.get = AsyncMock(
+        return_value=Mock(
+            user_id="owner",
+            cutoff=NOW,
+            pending=True,
+            account_deleted=False,
+            generation=7,
+        )
+    )
+    session.scalars = AsyncMock(return_value=[])
+    session.execute = AsyncMock(return_value=Mock(rowcount=0))
+    bucket = Mock()
+    bucket.list_blobs.return_value = []
+    with pytest.raises(RuntimeError, match="changed"):
+        await settle_deletion(session, "owner", bucket)
+
+
+def test_recovery_selects_only_missing_requests_or_surviving_index_rows() -> None:
+    """Completed tombstones with no surviving index row cause no repeated scan."""
+    from ge_worker.call_record_deletion import tombstones_requiring_recovery
+
+    sql = str(tombstones_requiring_recovery()).lower()
+    assert "identity_deletions" in sql
+    assert "gateway_call_deletions" in sql
+    assert "gateway_call_records" in sql
+    assert "not (exists" in sql or "not exists" in sql
+
+
+def test_recovery_does_not_requeue_already_pending_requests() -> None:
+    """The sync queue retries failures; reconcile does not rewrite pending rows."""
+    from ge_worker.call_record_deletion import tombstones_requiring_recovery
+
+    sql = str(tombstones_requiring_recovery()).lower()
+    assert "gateway_call_deletions.pending is false" in sql

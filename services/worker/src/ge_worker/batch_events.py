@@ -314,7 +314,11 @@ def call_record_insert(
     source = sa.values(
         *(sa.column(key, table.c[key].type) for key in keys), name="call_notices"
     ).data([tuple(row[key] for key in keys) for row in rows])
-    created = source.c.object_created_at if "object_created_at" in keys else sa.null()
+    created = (
+        sa.cast(source.c.object_created_at, table.c.object_created_at.type)
+        if "object_created_at" in keys
+        else sa.null()
+    )
     deleted = sa.exists().where(
         GatewayCallDeletion.user_id == source.c.user_id,
         sa.or_(
@@ -332,9 +336,9 @@ def call_record_insert(
         insert(GatewayCallRecord)
         .from_select(
             keys,
-            sa.select(*(source.c[key] for key in keys)).where(
-                ~tombstoned(source.c.user_id), ~deleted, retained
-            ),
+            sa.select(
+                *(sa.cast(source.c[key], table.c[key].type) for key in keys)
+            ).where(~tombstoned(source.c.user_id), ~deleted, retained),
         )
         .on_conflict_do_nothing(index_elements=["object_name"])
     )

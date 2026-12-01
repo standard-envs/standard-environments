@@ -7,11 +7,12 @@ import re
 from collections.abc import Iterator
 from contextlib import suppress
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 import sqlalchemy as sa
 from google.api_core.exceptions import NotFound
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables.gateway_routes import GatewayCallDeletion, GatewayCallRecord
@@ -83,6 +84,7 @@ async def settle_deletion(session: AsyncSession, user_id: str, bucket: Any) -> N
         raise RuntimeError("call-record bucket is not configured")
     cutoff = request.cutoff
     account_deleted = request.account_deleted
+    generation = request.generation
     await asyncio.to_thread(
         _delete_objects, bucket, user_id, None if account_deleted else cutoff
     )
@@ -101,16 +103,19 @@ async def settle_deletion(session: AsyncSession, user_id: str, bucket: Any) -> N
                 GatewayCallRecord.object_name.in_(missing),
             )
         )
-    await session.execute(
+    result = await session.execute(
         sa.update(GatewayCallDeletion)
         .where(
             GatewayCallDeletion.user_id == user_id,
             GatewayCallDeletion.cutoff == cutoff,
             GatewayCallDeletion.account_deleted == account_deleted,
+            GatewayCallDeletion.generation == generation,
             GatewayCallDeletion.pending.is_(True),
         )
         .values(pending=False)
     )
+    if cast(CursorResult[Any], result).rowcount != 1:
+        raise RuntimeError("call-record deletion changed during cleanup")
 
 
 async def settle_from_subscription(
@@ -199,8 +204,19 @@ def tombstoned_owners() -> sa.Select[tuple[str]]:
     )
 
 
+def tombstones_requiring_recovery() -> sa.Select[tuple[str]]:
+    """Recover an unasked tombstone or an indexed record left after deletion."""
+    request = sa.exists().where(GatewayCallDeletion.user_id == Identity.user_id)
+    completed = sa.exists().where(
+        GatewayCallDeletion.user_id == Identity.user_id,
+        GatewayCallDeletion.pending.is_(False),
+    )
+    indexed = sa.exists().where(GatewayCallRecord.user_id == Identity.user_id)
+    return tombstoned_owners().where(sa.or_(~request, sa.and_(completed, indexed)))
+
+
 async def reconcile_tombstones(session: AsyncSession) -> int:
-    """Requeue tombstoned owners on the existing batched recovery pass."""
-    owners = list(await session.scalars(tombstoned_owners()))
+    """Recover missed tombstone asks and surviving rows on the existing pass."""
+    owners = list(await session.scalars(tombstones_requiring_recovery()))
     await queue_tombstone_owners(session, owners)
     return len(owners)

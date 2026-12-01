@@ -34,8 +34,18 @@ def upgrade() -> None:
             "account_deleted", sa.Boolean(), nullable=False, server_default=sa.false()
         ),
         sa.Column("pending", sa.Boolean(), nullable=False, server_default=sa.true()),
+        sa.Column("generation", sa.BigInteger(), nullable=False, server_default="0"),
     )
     op.execute("""
+        CREATE FUNCTION gateway_call_deletion_generation() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        BEGIN
+            NEW.generation := OLD.generation + 1;
+            RETURN NEW;
+        END; $$;
+        CREATE TRIGGER gateway_call_deletion_generation BEFORE UPDATE
+        ON gateway_call_deletions FOR EACH ROW
+        EXECUTE FUNCTION gateway_call_deletion_generation();
         CREATE FUNCTION gateway_call_deletion_ask() RETURNS trigger
         LANGUAGE plpgsql AS $$
         BEGIN
@@ -72,5 +82,6 @@ def downgrade() -> None:
     op.drop_table("gateway_call_deletions")
     op.drop_column("gateway_call_records", "object_created_at")
     op.execute("DROP FUNCTION gateway_call_deletion_ask()")
+    op.execute("DROP FUNCTION gateway_call_deletion_generation()")
     op.execute("DELETE FROM gateway_sync_asks WHERE kind = 'record_delete'")
     _kinds("kind IN ('saved_key', 'se_key', 'record_switch')")
