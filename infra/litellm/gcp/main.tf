@@ -311,6 +311,8 @@ resource "google_cloud_run_v2_service" "gateway" {
       }
       # LiteLLM 1.109.0's v2 migration resolver drops `?host=` from the database URL and
       # dials localhost:5432; the v1 resolver's Prisma keeps the socket (2026-11-30).
+      # Review finding declined (single-writer migrations): v1 is what 1.100.4 ran by
+      # default, and v2's lock cannot reach this socket; drop the env once v2 keeps it.
       env {
         name  = "USE_V2_MIGRATION_RESOLVER"
         value = "false"

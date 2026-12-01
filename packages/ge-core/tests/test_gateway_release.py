@@ -290,8 +290,17 @@ def test_the_socket_database_url_starts_on_the_v1_migration_resolver() -> None:
     """A drift check that main.tf keeps the v1 resolver beside its socket URL; the
     proof the flag works is a start against a socket-only Postgres (runbook)."""
     terraform = GATEWAY_TF.read_text()
+    gateway = _resource(terraform, "google_cloud_run_v2_service", "gateway")
+    url = _resource(terraform, "google_secret_manager_secret_version", "database_url")
 
-    assert "@localhost/litellm?host=/cloudsql/" in terraform
+    assert "@localhost/litellm?host=/cloudsql/" in url
+    assert re.search(r'\bDATABASE_URL\s*=\s*"database-url"', gateway)
     assert re.search(
-        r'name\s*=\s*"USE_V2_MIGRATION_RESOLVER"\s*\n\s*value\s*=\s*"false"', terraform
+        r'name\s*=\s*"USE_V2_MIGRATION_RESOLVER"\s*\n\s*value\s*=\s*"false"', gateway
     )
+
+
+def _resource(terraform: str, kind: str, name: str) -> str:
+    """The text of one top-level resource block, from its header to its closing brace."""
+    start = terraform.index(f'resource "{kind}" "{name}" {{')
+    return terraform[start : terraform.index("\n}\n", start)]
