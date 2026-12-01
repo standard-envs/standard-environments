@@ -68,3 +68,24 @@
   status: unknown
   method: "Dependency-only: Named only because credentials.py changed: this PR adds one row (JobGatewayRoute.judge_secret_ref) to _SECRET_REFERENCE_COLUMNS. Searched each body for _SECRET_REFERENCE_COLUMNS, orphan, secret sweep, collect_orphaned, judge_secret, job_gateway_routes and secret_ref; no passage outside earlier attestation text describes the secret sweep. The bodies were not otherwise re-read."
   details: "No claim in either ADR changes."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-101-agent-key-no-judge"
+  at: "2026-12-01T06:07:54.567377Z"
+  kind: reread
+  status: pass
+  method: "Read the judge-key paragraph (platform-gateway), the TM-26 row's pre-change sentence and the REWARDKIT_JUDGE bullet (self-hosted-model-relay) against _launch_gateway_runtimes, _judge_gateway_runtime's beside_agent_mint guard, _forget_agent_token_without_judge_key and _activate_judge_key in the worker's service.py; the rest of each note was not re-read."
+  details: "The judge key is minted only in a launch that also mints the agent key; a route whose agent key a pre-STA-101 worker minted keeps that key for its verifier until the job ends."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-101-agent-key-no-judge"
+  at: "2026-12-01T06:07:54.567377Z"
+  kind: reread
+  status: pass
+  method: "Read the judge-key paragraph (platform-gateway), the TM-26 row's pre-change sentence and the REWARDKIT_JUDGE bullet (self-hosted-model-relay) against _launch_gateway_runtimes, _judge_gateway_runtime's beside_agent_mint guard, _forget_agent_token_without_judge_key and _activate_judge_key in the worker's service.py; the rest of each note was not re-read."
+  details: "The judge key is minted only in a launch that also mints the agent key; a route whose agent key a pre-STA-101 worker minted keeps that key for its verifier until the job ends."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/sta-101-agent-key-no-judge"
+  at: "2026-12-01T06:07:54.567377Z"
+  kind: reread
+  status: pass
+  method: "Read the judge-key paragraph (platform-gateway), the TM-26 row's pre-change sentence and the REWARDKIT_JUDGE bullet (self-hosted-model-relay) against _launch_gateway_runtimes, _judge_gateway_runtime's beside_agent_mint guard, _forget_agent_token_without_judge_key and _activate_judge_key in the worker's service.py; the rest of each note was not re-read."
+  details: "The judge key is minted only in a launch that also mints the agent key; a route whose agent key a pre-STA-101 worker minted keeps that key for its verifier until the job ends."

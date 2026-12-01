@@ -344,13 +344,16 @@ its verifier (STA-101, TM-26). Submission stores that key's secret path in
 `job_gateway_routes.judge_secret_ref`, named by the job's judge role (`role_route_id`, as
 plugin role keys are). The agent's key then lists the agent's model alone. A route whose
 judge is its own model, as a regrade's is, stores none. The worker mints the judge key
-after the agent's, in the same transaction and so behind the agent mint's job-row lock and
-run check, with the judge alias as its only model (`_activate_judge_key`). A failed launch
-that minted only the agent key drops its token (`_forget_agent_token_without_judge_key`),
-so the relaunch mints both again under that lock and no judge key is minted outside it. It saves the token in `judge_token_id` and passes the
-key to the verifier as `judge_gateway_runtime`. Release revokes
-both keys and a pause hand-back drops both tokens. A route submitted before this change has
-no `judge_secret_ref`, so its one key still lists the judge through `extra_models`.
+only in a launch that also mints the agent's, right after it in the same transaction, so
+behind the agent mint's job-row lock and run check, with the judge alias as its only model
+(`_launch_gateway_runtimes`, `_activate_judge_key`). A failed launch that minted only the
+agent key drops its token (`_forget_agent_token_without_judge_key`), so the relaunch mints
+both again under that lock. It saves the token in `judge_token_id` and passes the key to
+the verifier as `judge_gateway_runtime`. Release revokes both keys and a pause hand-back
+drops both tokens. A route submitted before this change has no `judge_secret_ref`, so its
+one key still lists the judge through `extra_models`. A route whose agent key a worker from
+before this change minted has a `judge_secret_ref` but no judge token; that key lists the
+judge, so its verifier keeps it until the job ends and no judge key is minted for it.
 
 Before minting, `prepare` deletes any key under the alias `ge-job-<job id>`. Such a key exists
 only when a worker minted it and died before saving its token. `revoke_virtual_key_alias` first

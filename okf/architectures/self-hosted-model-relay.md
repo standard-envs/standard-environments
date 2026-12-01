@@ -580,7 +580,8 @@ rows are never rewritten.
   and only on a gateway-routed job; since STA-101 the worker mints the verifier
   a judge-only key for it, and the verifier receives `OPENAI_BASE_URL` plus that
   key (`local_runner._credential_channels`) while the agent's key never lists the
-  alias. A route submitted before then passes it as `extra_models` on its one key.
+  alias. A route submitted before then, or launched by a worker from before
+  then, passes it as `extra_models` on its one key.
 - The roster (`/agents`) publishes `routing.self_hosted_smoke_proven` and
   `self_hosted_models` (state `gateway_proven`, choices = aliases) per
   harness; `/judges/models` lists the `self-hosted` source with certified

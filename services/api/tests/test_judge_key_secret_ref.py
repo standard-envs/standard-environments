@@ -4,11 +4,15 @@ the agent's, on a fresh run and on every replacement. Mocked, no database."""
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
+import pytest
+
 from ge_api.db.tables import JobGatewayRoute
+from ge_api.services import jobs as job_service
 from ge_api.services.credentials import _SECRET_REFERENCE_COLUMNS
-from ge_api.services.jobs import judge_key_secret_ref
+from ge_api.services.jobs import PlatformGatewayIntent, judge_key_secret_ref
 from ge_api.services.run_group_retries import _clone_gateway_route
 from ge_core.run_plugins import JUDGE_ROLE, role_route_id
 
@@ -81,3 +85,55 @@ def test_a_run_group_replacement_keeps_its_judge_on_a_key_of_its_own() -> None:
 def test_the_orphan_sweep_keeps_a_live_judge_key() -> None:
     """The judge key's stored secret is one the secret sweep counts as owned."""
     assert JobGatewayRoute.judge_secret_ref in _SECRET_REFERENCE_COLUMNS
+
+
+def _intent(judge_model: str | None) -> PlatformGatewayIntent:
+    """A fresh run's platform route intent, with only the fields its row reads."""
+    plan = SimpleNamespace(
+        gateway_model=AGENT_MODEL, protocol=SimpleNamespace(value="openai_compatible")
+    )
+    return PlatformGatewayIntent(
+        lifecycle=_lifecycle(),
+        plan=plan,  # type: ignore[arg-type]
+        judge_model=judge_model,
+    )
+
+
+def test_a_fresh_run_stores_its_judge_key_apart_from_the_agents() -> None:
+    """Submission's route row names the judge-only key's secret path, so the agent
+    key the worker mints from it lists no judge."""
+    job_id = uuid4()
+
+    judged = _intent(JUDGE_MODEL).route_row(job_id=job_id)
+    plain = _intent(None).route_row(job_id=job_id)
+
+    judge_id: UUID = role_route_id(job_id, JUDGE_ROLE)
+    assert judged.judge_secret_ref == f"vault:gateway:{judge_id}"
+    assert judged.secret_ref == f"vault:gateway:{job_id}"
+    assert plain.judge_secret_ref is None
+
+
+@pytest.mark.parametrize(("agent_only", "judged"), [(False, True), (True, False)])
+async def test_a_run_retry_keeps_its_judge_on_a_key_of_its_own(
+    monkeypatch: pytest.MonkeyPatch, agent_only: bool, judged: bool
+) -> None:
+    """A retried run's route names its own judge key, and an agent-only retry,
+    which drops the judge, names none."""
+    monkeypatch.setattr(job_service, "_readmit_self_hosted_route", AsyncMock())
+    replacement = uuid4()
+
+    route = await job_service._retry_gateway_route(
+        None,  # type: ignore[arg-type]
+        _source(JUDGE_MODEL),
+        _lifecycle(),
+        replacement,
+        user_id="owner",
+        credential_override=False,
+        may_spend_owner_keys=True,
+        agent_only=agent_only,
+    )
+
+    assert route is not None
+    judge_id = role_route_id(replacement, JUDGE_ROLE)
+    assert route.judge_secret_ref == (f"vault:gateway:{judge_id}" if judged else None)
+    assert route.judge_token_id is None

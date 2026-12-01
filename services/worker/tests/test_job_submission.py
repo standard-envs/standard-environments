@@ -2743,7 +2743,9 @@ async def test_a_saved_key_judge_launches_on_its_own_gateway_key(
     assert route.ended_at is None
 
     # A relaunch keeps the frozen route and mints a fresh key.
-    await service._judge_gateway_runtime(session, job, judge.credential_id, selector)
+    await service._judge_gateway_runtime(
+        session, job, judge.credential_id, selector, beside_agent_mint=False
+    )
     assert sum(r.job_id == route.route_id for r in lifecycle.prepared) == 2
     assert asked == ["claude-opus-5-5"]
 

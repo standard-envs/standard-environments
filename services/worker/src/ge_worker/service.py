@@ -1406,17 +1406,51 @@ class JobService:
                 )
         return runtime
 
+    async def _launch_gateway_runtimes(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        *,
+        pledge_quote: _PledgeQuote | None,
+        judge_credential_id: UUID | None,
+        judge_selector: str | None,
+    ) -> tuple[GatewayRuntime | None, GatewayRuntime | None]:
+        """The agent's runtime, then the verifier's; a judge key is minted only beside
+        an agent key this launch mints, so behind that mint's job-row lock (STA-101)."""
+        row = job.gateway_route
+        mints_agent_key = row is not None and row.token_id is None
+        try:
+            agent = await self._gateway_runtime(session, job, pledge_quote=pledge_quote)
+            judge = await self._judge_gateway_runtime(
+                session,
+                job,
+                judge_credential_id,
+                judge_selector,
+                beside_agent_mint=mints_agent_key,
+            )
+        except Exception:
+            # A launch never stores an agent key whose judge key it failed to mint.
+            _forget_agent_token_without_judge_key(row)
+            raise
+        return agent, judge
+
     async def _judge_gateway_runtime(
         self,
         session: AsyncSession,
         job: JobSubmission,
         credential_id: UUID | None,
         selector: str | None,
+        *,
+        beside_agent_mint: bool,
     ) -> GatewayRuntime | None:
         """The grader's own gateway key: the route's judge-only key for a gateway judge,
         or one spending the saved API key its judge (*selector*) names."""
         row = job.gateway_route
         if row is not None and (judge_key := self._judge_key_route(row)) is not None:
+            if judge_key.token_id is None and not beside_agent_mint:
+                # A worker from before STA-101 minted this agent key with the judge on
+                # it, so the verifier keeps that key; minting here would take no lock.
+                return None
             return await self._activate_judge_key(job, row, judge_key)
         if selector is None or own_key_judge_row(selector) is None:
             return None
@@ -1588,6 +1622,10 @@ class JobService:
                 "gateway route manager is unavailable for release of %s", job.job_id
             )
             return False
+        # Review finding shown invalid (STA-101): no per-key release state is needed.
+        # Revoke and secret delete both accept a missing key, so the cleanup pass's
+        # retry finishes a partial release; until then the secret migration refuses
+        # before copying, as it does for a route whose agent key is not yet minted.
         try:
             if (judge_key := self._judge_key_route(row)) is not None:
                 await lifecycle.release(judge_key)
@@ -2722,18 +2760,21 @@ class JobService:
         if environment_kwargs:
             environment_kwargs["dataset"] = await store.task_org(session, job)
         try:
-            gateway_runtime = await self._gateway_runtime(
-                session, job, pledge_quote=pledge_quote
-            )
-            judge_gateway_runtime = await self._judge_gateway_runtime(
-                session, job, gateway_judge_credential, judge_selector
+            (
+                gateway_runtime,
+                judge_gateway_runtime,
+            ) = await self._launch_gateway_runtimes(
+                session,
+                job,
+                pledge_quote=pledge_quote,
+                judge_credential_id=gateway_judge_credential,
+                judge_selector=judge_selector,
             )
             if job.gateway_launch_retries:
                 job.gateway_launch_retries = 0
         except store.StaleRun:
             raise
         except Exception as exc:  # noqa: BLE001 -- missing route material refuses launch
-            _forget_agent_token_without_judge_key(job.gateway_route)
             transient = isinstance(exc, LiteLlmProxyError) and not isinstance(
                 exc, LiteLlmProxyContractError
             )

@@ -6,7 +6,6 @@ from __future__ import annotations
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 from gateway_route_stubs import GatewayRouteLifecycleStubs
@@ -139,7 +138,7 @@ async def test_the_verifier_gets_a_judge_only_key_minted_beside_the_agents() -> 
     judge_id = role_route_id(job_id, JUDGE_ROLE)
 
     runtime = await _service(gateway)._judge_gateway_runtime(
-        None, _job(route), None, None
+        None, _job(route), None, None, beside_agent_mint=True
     )
 
     assert gateway.prepared == [
@@ -161,7 +160,7 @@ async def test_a_relaunch_reuses_the_minted_judge_key() -> None:
     route = _route(gateway, job_id, judge_token_id=f"token-{judge_id}")
 
     runtime = await _service(gateway)._judge_gateway_runtime(
-        None, _job(route), None, None
+        None, _job(route), None, None, beside_agent_mint=True
     )
 
     assert gateway.prepared == []
@@ -183,7 +182,9 @@ async def test_a_judge_key_minted_under_another_name_is_revoked_and_refused() ->
     route = _route(gateway, uuid4())
 
     try:
-        await _service(gateway)._judge_gateway_runtime(None, _job(route), None, None)
+        await _service(gateway)._judge_gateway_runtime(
+            None, _job(route), None, None, beside_agent_mint=True
+        )
     except RuntimeError as exc:
         assert "disagreed" in str(exc)
     else:
@@ -198,7 +199,7 @@ async def test_a_route_without_a_judge_key_gives_the_verifier_none() -> None:
     route = _route(gateway, uuid4(), judge_key=False)
 
     runtime = await _service(gateway)._judge_gateway_runtime(
-        None, _job(route), None, None
+        None, _job(route), None, None, beside_agent_mint=True
     )
 
     assert runtime is None
@@ -253,16 +254,108 @@ def test_a_failed_launch_forgets_an_agent_token_minted_without_its_judge_key() -
     assert legacy.token_id == f"token-{job_id}"
 
 
-async def test_a_minted_agent_key_takes_no_lock_for_its_judge_key() -> None:
-    """Only an unminted agent key takes the job-row lock, as before STA-101."""
-    gateway = KeyMinter()
+class OrderedMinter(KeyMinter):
+    """Records each mint in *events*; fails the judge mint *failed_judge_mints* times
+    before minting it."""
+
+    def __init__(self, events: list[str], *, failed_judge_mints: int = 0) -> None:
+        """Share *events* with the session, so lock and mint order can be read."""
+        super().__init__()
+        self.events = events
+        self.failed_judge_mints = failed_judge_mints
+
+    async def prepare(self, request: GatewayRouteRequest) -> GatewayRoute:
+        """Record the mint, then mint, or fail it while the judge's mints fail."""
+        self.events.append(f"mint {request.job_id}")
+        if request.model == JUDGE_MODEL and self.failed_judge_mints:
+            self.failed_judge_mints -= 1
+            raise OSError("proxy unavailable")
+        return await super().prepare(request)
+
+
+def _locking_session(job: SimpleNamespace, events: list[str]) -> SimpleNamespace:
+    """A session that answers the locked job read, then the route re-read, recording
+    a FOR UPDATE read as "lock"; it has no commit, so none can run between mints."""
+    rows = iter([job, job.gateway_route])
+
+    async def scalar(statement: Any) -> Any:
+        """Record whether *statement* locks, and answer the next row."""
+        events.append("lock" if statement._for_update_arg is not None else "read")
+        return next(rows)
+
+    return SimpleNamespace(scalar=scalar)
+
+
+async def _launch(service: Any, job: SimpleNamespace, session: Any) -> Any:
+    """The launch's gateway step, as `claim_and_launch` calls it."""
+    return await service._launch_gateway_runtimes(
+        session,
+        job,
+        pledge_quote=None,
+        judge_credential_id=None,
+        judge_selector=None,
+    )
+
+
+async def test_a_launch_mints_the_judge_key_behind_the_agent_mints_lock() -> None:
+    """A fresh route takes the job-row lock, then mints the agent's key and the
+    judge's in that one transaction; the agent's lists no judge."""
+    events: list[str] = []
+    gateway = OrderedMinter(events)
+    job_id = uuid4()
+    judge_id = role_route_id(job_id, JUDGE_ROLE)
+    job = _job(_route(gateway, job_id, token_id=None, protocol="openai_compatible"))
+    job.workflow_run_id = "run-owner"
+
+    agent, judge = await _launch(_service(gateway), job, _locking_session(job, events))
+
+    assert events == ["lock", "read", f"mint {job_id}", f"mint {judge_id}"]
+    assert gateway.prepared[0].extra_models == ()
+    assert agent.key == f"sk-{job_id}"
+    assert judge.key == f"sk-{judge_id}"
+    assert job.gateway_route.token_id == f"token-{job_id}"
+    assert job.gateway_route.judge_token_id == f"token-{judge_id}"
+
+
+async def test_a_failed_judge_mint_never_leaves_a_launch_on_the_fallback() -> None:
+    """A launch whose judge mint fails keeps no agent token, so its relaunch takes
+    the lock and mints both keys instead of judging on the agent's key."""
+    events: list[str] = []
+    gateway = OrderedMinter(events, failed_judge_mints=1)
+    job_id = uuid4()
+    judge_id = role_route_id(job_id, JUDGE_ROLE)
+    job = _job(_route(gateway, job_id, token_id=None, protocol="openai_compatible"))
+    job.workflow_run_id = "run-owner"
+    service = _service(gateway)
+
+    try:
+        await _launch(service, job, _locking_session(job, events))
+    except OSError:
+        pass
+    else:
+        raise AssertionError("the failed judge mint was not raised")
+    assert job.gateway_route.token_id is None
+    events.clear()
+
+    agent, judge = await _launch(service, job, _locking_session(job, events))
+
+    assert events == ["lock", "read", f"mint {job_id}", f"mint {judge_id}"]
+    assert agent.key == f"sk-{job_id}"
+    assert judge is not None and judge.key == f"sk-{judge_id}"
+
+
+async def test_a_route_an_older_worker_launched_judges_on_its_agent_key() -> None:
+    """The in-flight fallback: an agent key minted before STA-101 lists the judge, so
+    the verifier keeps it, and no judge key is minted outside the lock."""
+    events: list[str] = []
+    gateway = OrderedMinter(events)
     route = _route(gateway, uuid4(), protocol="openai_compatible")
     job = _job(route)
     job.workflow_run_id = "run-owner"
-    session = SimpleNamespace(scalar=AsyncMock())
 
-    runtime = await _service(gateway)._gateway_runtime(session, job)
+    agent, judge = await _launch(_service(gateway), job, _locking_session(job, events))
 
-    assert runtime is not None and runtime.key == f"sk-{route.job_id}"
-    session.scalar.assert_not_awaited()
-    assert gateway.prepared == []
+    assert agent.key == f"sk-{route.job_id}"
+    assert judge is None
+    assert events == []
+    assert route.judge_token_id is None
