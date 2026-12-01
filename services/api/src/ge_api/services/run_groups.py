@@ -356,7 +356,7 @@ def _failed_execution(
     states: Sequence[ChildJobState], jobs: Sequence[UUID]
 ) -> tuple[ChildJobState, UUID] | None:
     """The failed execution and its job at one index: error text first, then a
-    stored stage or reason, then any erroring execution; a cancelled sibling loses."""
+    stored stage or reason; None if neither, and a cancelled sibling loses."""
     failed = [i for i, state in enumerate(states) if state.status is RunStatus.FAILED]
     index = next((i for i in failed if states[i].last_error is not None), None)
     if index is None:

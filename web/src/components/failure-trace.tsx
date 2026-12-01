@@ -1,7 +1,7 @@
 "use client";
 
 import { Download } from "@/components/run-folder";
-import { ApiRequestError, fetchApiTrial } from "@/data/client";
+import { fetchApiTrial } from "@/data/client";
 import {
   failureReasonSentence,
   referenceFailureMeaning,
@@ -68,24 +68,10 @@ export function FailureTrace({
               const trial = await fetchApiTrial(trialId, devUserId);
               if (!trial.trial_name) throw new Error("no trial folder");
               const step = /^step ([^:]+):/.exec(message ?? "")?.[1];
-              const root = trial.trial_name;
-              const paths = [
-                ...(step ? [`${root}/steps/${step}/verifier/test-stdout.txt`] : []),
-                `${root}/verifier/test-stdout.txt`,
-              ];
-              let last: unknown;
-              for (const path of paths) {
-                try {
-                  return await fetchTrialFileDownload(trialId, path);
-                } catch (error) {
-                  // Only a missing file moves on; a 5xx or network fault is the answer.
-                  if (!(error instanceof ApiRequestError) || error.status !== 404) {
-                    throw error;
-                  }
-                  last = error;
-                }
-              }
-              throw last;
+              const path = step
+                ? `${trial.trial_name}/steps/${step}/verifier/test-stdout.txt`
+                : `${trial.trial_name}/verifier/test-stdout.txt`;
+              return fetchTrialFileDownload(trialId, path);
             }}
           />
         </div>
