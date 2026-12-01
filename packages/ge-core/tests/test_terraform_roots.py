@@ -482,6 +482,41 @@ def test_an_older_merge_is_skipped_only_when_a_newer_apply_attempt_carries_it() 
     }
 
 
+def test_a_merge_from_before_the_registry_is_skipped_before_any_script_runs(
+    tmp_path: Path,
+) -> None:
+    """Greptile P1 (PR 3044): Deploy runs main's workflow, so a delayed Deploy for a
+    merge older than the registry checked out none of the scripts this job calls."""
+    steps = _job()["steps"]
+    skip = steps[1]
+    gitenv = tmp_path / "github_env"
+
+    assert skip["name"] == "Skip a merge from before Deploy applied Terraform roots"
+    for tree, registry, expected in (
+        ("old", False, "SUPERSEDED=true\n"),
+        ("new", True, ""),
+    ):
+        checkout = tmp_path / tree
+        checkout.mkdir()
+        if registry:
+            _write(checkout, {"infra/terraform-roots.toml": ""})
+        gitenv.write_text("")
+        subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", skip["run"]],
+            cwd=checkout,
+            env={**os.environ, "GITHUB_ENV": str(gitenv)},
+            check=True,
+        )
+        assert gitenv.read_text() == expected
+    scripted = [
+        s
+        for s in steps[2:]
+        if any(p in s.get("run", "") for p in ("scripts/", "infra/"))
+    ]
+    assert len(scripted) == 3
+    assert all(step.get("if") == "env.SUPERSEDED != 'true'" for step in scripted)
+
+
 def test_each_apply_is_recorded_as_a_terraform_release_deployment() -> None:
     """Each apply opens a terraform-release Deployment and records its outcome."""
     job, steps = _job(), _steps()

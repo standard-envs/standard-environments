@@ -349,6 +349,9 @@ On every merge (not a rollback, and not while `DEPLOY_PAUSED` is `true`) the `te
   replacing it would destroy (or, with `DISABLE`, disable) while a running revision still
   mounts it (2026-11-30: the gateway's first apply destroyed the config and callback versions
   its serving revision mounted);
+- skips a merge from before `infra/terraform-roots.toml` existed, since Deploy runs main's
+  workflow on that merge's checkout, which lacks the job's scripts, and the registry's own merge
+  applies every root after it;
 - skips a merge that the newest apply attempt already carries (`last-release.sh terraform-sha`,
   read by `deploy_decide.py superseded`), because each plan covers the whole root and an older
   merge's plan would undo a newer one. The newest attempt counts even when it failed, since it

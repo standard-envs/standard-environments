@@ -700,12 +700,20 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Deploy runs main's workflow, so a delayed merge from before the registry checks out
+      # none of the scripts below; the registry's own merge applies every root after it.
+      - name: Skip a merge from before Deploy applied Terraform roots
+        run: |
+          [ -f infra/terraform-roots.toml ] || echo "SUPERSEDED=true" >> "$GITHUB_ENV"
+
       - name: Refuse a Terraform root the registry does not name
+        if: env.SUPERSEDED != 'true'
         run: uv run python scripts/terraform_roots.py check
 
       # Plans are whole-root, so an older merge would undo a newer one. The newest attempt
       # counts even when it failed, since it may have applied part of its commit.
       - name: Skip a merge a newer Terraform apply already carries
+        if: env.SUPERSEDED != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

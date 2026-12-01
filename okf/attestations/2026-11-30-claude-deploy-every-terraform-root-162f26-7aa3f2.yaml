@@ -153,3 +153,10 @@
   status: pass
   method: "Re-read the release healer's 'not served' passage against release_healer.py chain_decision, terraform_owes and main()."
   details: "The healer also treats a live tip as owed while last-release.sh terraform-sha names another commit, and dispatches its Migrate once, as for the gateway."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/deploy-every-terraform-root-162f26"
+  at: "2026-12-01T02:02:27.388700Z"
+  kind: reread
+  status: pass
+  method: "Re-read the terraform job's check list against deploy.yml's new pre-registry skip step and the steps it gates."
+  details: "The job now skips a merge whose checkout has no infra/terraform-roots.toml before any script runs."
