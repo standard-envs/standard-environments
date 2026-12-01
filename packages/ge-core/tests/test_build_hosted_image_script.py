@@ -1378,6 +1378,18 @@ def test_zero_package_json_with_lifecycle_script_hashes_version_changes() -> Non
             True,
         ),
         (
+            'const caf\u00e9 = 1;/[//]/.test("x");',
+            'const caf\u00e9 = 1;/[//]/.test("x");',
+            True,
+        ),
+        ('let x\v/[//]/.test("x");', 'let x\v/[//]/.test("x");', True),
+        ('let x\f/[//]/.test("x");', 'let x\f/[//]/.test("x");', True),
+        (
+            "const await = 4; console.log(await / 2 / /[//]a/.source.length);",
+            "const await = 4; console.log(await / 2 / /[//]a/.source.length);",
+            True,
+        ),
+        (
             "const x = (a + b) / c; // ambiguous",
             "const x = (a + b) / c; // ambiguous",
             True,

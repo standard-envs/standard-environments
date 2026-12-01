@@ -37,8 +37,6 @@ _REGEX_PREFIX_KEYWORDS = frozenset(
         "delete",
         "void",
         "typeof",
-        "await",
-        "yield",
         "in",
         "instanceof",
         "else",
@@ -48,6 +46,7 @@ _REGEX_PREFIX_KEYWORDS = frozenset(
         "debugger",
     }
 )
+_AMBIGUOUS_KEYWORDS = frozenset({"of", "await", "yield"})
 _MULTI_CHAR_OPS = (
     ">>>=",
     "===",
@@ -356,7 +355,7 @@ def strip_js_comments(raw: bytes) -> tuple[bytes, bool]:
                 is_member = prev is not None and prev[1] in (".", "?.")
                 if is_member:
                     next_kind = "div_target"
-                elif ident == "of":
+                elif ident in _AMBIGUOUS_KEYWORDS:
                     next_kind = "ambiguous"
                 else:
                     next_kind = "ident"
