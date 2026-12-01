@@ -1,0 +1,100 @@
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, expect, it } from "vitest";
+import { boardSchema } from "@/data/analyze-board";
+import { buildModel } from "./board-model";
+import { CoverBars, PassBars, TaskBars } from "./board-bars";
+import type { Built, View } from "./board-charts";
+import stored from "./fixtures/stored-board.json";
+
+const T = { ink: "#000", muted: "#666", rule: "#ccc", panel: "#fff", bg: "#fff", grey: "#999", dot: "#333", font: "sans-serif", mono: "monospace" };
+// Every chart a picker handed the card's `draw`, in render order.
+const drawn: Built[] = [];
+/** The card's `draw` stand-in: it keeps the chart, since charts draw on canvas, which jsdom lacks. */
+const draw = (built: Built) => { drawn.push(built); return null; };
+
+afterEach(() => { cleanup(); drawn.length = 0; });
+
+/** The stored board with *patch* applied, viewed with every configuration in the lineup. */
+function patched(patch: Record<string, unknown> = {}): View {
+  const m = buildModel(boardSchema.parse({ ...stored, ...patch }));
+  return { m, lineup: [...m.ids], colorOf: () => "#3fa7d6", T, tau: "0.5" };
+}
+
+/** The last chart drawn, as run group and value per bar, left to right. */
+const bars = () => ((drawn.at(-1)!.opt.series as { data: { cfg: string; value: number }[] }[])[0].data.map((d) => [d.cfg, d.value]));
+/** The stored mean reward of each run group on *task*, best first, as By task's bars draw it. */
+const means = (task: string) => stored.cells.filter((c) => c.key === "reward" && c.task === task).map((c) => [c.config, c.mean]).sort((a, b) => (b[1] as number) - (a[1] as number));
+/** The task select and its options' tasks, in order. */
+const taskSelect = () => screen.getByRole("combobox", { name: "Task" }) as HTMLSelectElement;
+const options = () => [...taskSelect().options].map((o) => o.value);
+const [t0, t1, t2] = stored.tasks.map((t) => t.task);
+
+it("opens By task's chart on the task where the run groups differ most, the table's order, and redraws the task picked", () => {
+  render(<TaskBars v={patched()} metric="reward" draw={draw} />);
+  // Rewards 1.0 and 0.4 differ by 0.6 on the first task, 0.2 on the others, which keep the board's task order.
+  expect(options()).toEqual([t0, t1, t2]);
+  expect(taskSelect().value).toBe(t0);
+  expect(bars()).toEqual(means(t0));
+  fireEvent.change(taskSelect(), { target: { value: t2 } });
+  expect(bars()).toEqual(means(t2));
+});
+
+it("narrows the task select to the search, picks its first match, and draws no bars when nothing matches", () => {
+  render(<TaskBars v={patched()} metric="reward" draw={draw} />);
+  const search = screen.getByRole("searchbox", { name: "Find a task" });
+  fireEvent.change(search, { target: { value: stored.tasks[1].name.slice(-4).toUpperCase() } });
+  expect(options()).toEqual([t1]);
+  expect(bars()).toEqual(means(t1));
+  const before = drawn.length;
+  fireEvent.change(search, { target: { value: "no such task" } });
+  expect(screen.getByText("No task matches the search.")).toBeTruthy();
+  expect(taskSelect().disabled).toBe(true);
+  expect(drawn.length).toBe(before);
+});
+
+it("asks for a run group when the lineup is empty, rather than drawing an empty task", () => {
+  render(<TaskBars v={{ ...patched(), lineup: [] }} metric="reward" draw={draw} />);
+  expect(screen.getByText("Add a run group to see it task by task.")).toBeTruthy();
+  expect(drawn).toEqual([]);
+});
+
+it("says no values are recorded when the board has the measure but no lineup run group does, rather than blaming the search", () => {
+  // Only c0 has reward cells, and the lineup holds c1 alone.
+  const v = patched({ cells: stored.cells.filter((c) => c.key !== "reward" || c.config === "c0") });
+  render(<TaskBars v={{ ...v, lineup: ["c1"] }} metric="reward" draw={draw} />);
+  expect(screen.getByText("No values recorded for this measure.")).toBeTruthy();
+  expect(screen.queryByText("No task matches the search.")).toBeNull();
+  expect(drawn).toEqual([]);
+});
+
+it("opens Coverage at the line 0.50 in a select of every stored line, and redraws the shares at the line picked", () => {
+  render(<CoverBars v={patched()} draw={draw} />);
+  const select = screen.getByRole("combobox", { name: "Line τ" }) as HTMLSelectElement;
+  expect(select.options).toHaveLength(21);
+  expect(select.selectedOptions[0].textContent).toBe("0.50");
+  /** Each run group's stored share at line *tau*, best first. */
+  const shares = (tau: string) => Object.entries(stored.stats.config).map(([id, s]) => [id, (s.cover as Record<string, number>)[tau]]).sort((a, b) => (b[1] as number) - (a[1] as number));
+  expect(bars()).toEqual(shares("0.5"));
+  fireEvent.change(select, { target: { value: "1.0" } });
+  expect(bars()).toEqual(shares("1.0"));
+});
+
+/** The stored board where c0 reran every task three times and c1 twice, with their rates at the line 0.5. */
+function rerun(): View {
+  const config = stored.stats.config as Record<string, (typeof stored.stats.config)["c0"]>;
+  /** *id*'s stored stats with pass@k rates *at* and pass^k rates *hat* at the line 0.5. */
+  const withRates = (id: string, at: Record<string, number>, hat: Record<string, number>) =>
+    ({ ...config[id], k_min: Object.keys(at).length, pass: { ...config[id].pass, "0.5": { ...config[id].pass["0.5"], k: Object.keys(at).length, pass_at_k: at, pass_hat_k: hat } } });
+  return patched({ stats: { ...stored.stats, config: { c0: withRates("c0", { 1: 0.5, 2: 0.7, 3: 0.8 }, { 1: 0.5, 2: 0.3, 3: 0.2 }), c1: withRates("c1", { 1: 0.4, 2: 0.6 }, { 1: 0.4, 2: 0.25 }) } } });
+}
+
+it("opens pass@k on the largest k every reran run group stores, and redraws on the pass^k switch and the k picked", () => {
+  render(<PassBars v={rerun()} tau="0.5" draw={draw} />);
+  const ks = () => within(screen.getByRole("group", { name: "Attempts k" })).getAllByRole("button").map((b) => [b.textContent, b.getAttribute("aria-pressed")]);
+  expect(ks()).toEqual([["1", "false"], ["2", "true"], ["3", "false"]]);
+  expect(bars()).toEqual([["c0", 0.7], ["c1", 0.6]]);
+  fireEvent.click(screen.getByRole("button", { name: "pass^k" }));
+  expect(bars()).toEqual([["c0", 0.3], ["c1", 0.25]]);
+  fireEvent.click(screen.getByRole("button", { name: "3" }));
+  expect(bars()).toEqual([["c0", 0.2]]);
+});

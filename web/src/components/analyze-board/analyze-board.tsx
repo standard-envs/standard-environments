@@ -104,6 +104,12 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = fa
     {b.note ? <p className="text-xs text-muted">{say(v.m, b.note)}</p> : null}
     {b.listed ? <Listed summary={say(v.m, b.listed.summary)} items={b.listed.items} /> : null}
   </>;
+  /** The card's body, first that applies: its table while shown, its own chart, then the chart it built. */
+  const body = () => {
+    if (tabled) return card.table!(v, state, judge, draw);
+    if (card.chart) return card.chart(v, state, judge, draw);
+    return built ? draw(built) : null;
+  };
   /** A toggle chip's classes, pressed or not. */
   return <article className={`min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4 ${card.wide || alone ? "xl:col-span-2" : ""}`}>
     <div className="flex flex-wrap items-start justify-between gap-2">
@@ -122,7 +128,7 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = fa
       {card.taus ? <div role="group" aria-label="Pass line" className="flex items-center gap-1"><span className="text-xs text-muted">Line</span>{v.m.d.stats.pass_taus.map((t) =>
         <button key={t} type="button" aria-pressed={String(t) === tau} className={chip(String(t) === tau)} onClick={() => setTau(String(t))}>{t}</button>)}</div> : null}
     </div> : null}
-    {tabled ? card.table!(v, state, judge, draw) : built ? draw(built) : null}
+    {body()}
     {flatNote}
     {card.why ? <p className="text-xs text-muted"><b className="text-text">{card.why[0]}</b> {say(v.m, card.why[1])}</p> : null}
   </article>;

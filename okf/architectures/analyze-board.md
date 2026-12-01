@@ -1925,8 +1925,8 @@ a board where some run group retried.
 Money, tokens and time draw on a log axis; a count does when every drawn value is above 0 and
 the largest is ten or more times the smallest (`logScale`), so RandomBench's turns, 11 to 1,411
 per trial, draw as dots and skills used, 0 to 3, as bars; Failure signals follows the same rule.
-By task counts the field's bands among its drawn values, so a lineup under ten times against a
-wider field still gets the log axis (48 stored run group lines of turns did not).
+By task's chart draws upright bars from 0 on a linear axis, as the public page's By task does
+(2026-12-01, STA-109); its table still compares by ratio where `logScale` holds over the values it shows (`taskGaps`).
 Wall time per trial is a log axis too. Where the time goes draws each part as
 its share of the run group's total, with that total printed at the bar's end (it
 shares only setup, agent setup and the agent working, each out of the three together, not out of wall time; grading
@@ -1973,14 +1973,15 @@ one run group but fewer than the board, and every run group when the lineup is e
 holds them all, so narrowing the lineup to one run group shows that run group on its own.
 Pressing All or Lineup on a card keeps that card's choice as the lineup changes; the other
 cards keep following the lineup. With no lineup chosen, the lineup bar says every chart
-shows every run group "except one set to Lineup", which then asks for a run group. The cards that otherwise draw only the lineup (Coverage
-curve, the two By task cards, pass@k and Gap on shared tasks, `widens`) have the switch too: under All their lineup is every run group, so a viewer
+shows every run group "except one set to Lineup", which then asks for a run group. The cards that otherwise draw only the lineup (Coverage,
+the two By task cards, pass@k and Gap on shared tasks, `widens`) have the switch too: under All their lineup is every run group, so a viewer
 who has chosen no lineup sees them drawn instead of "Add a run group". The discrimination chart
 shows 30 tasks at a time with a slider, since RandomBench's 254 tasks drew a 7,780 px task heatmap. Long lists under a card (measures
 holding one value, saturated tasks) open from a one-line count. Rank intervals say "tied"
 where run groups share a stored rank, whose chance of first counts the ties.
-Since 2026-11-30 (STA-110) one picker offers reward: the Each run group in each sector card's
-(`sec-grid`), which lists the sector measures (`analyze_sectors.KEYS`). No picker offers a
+Since 2026-11-30 (STA-110) one picker offers reward: since 2026-12-01 (STA-109) the What the
+benchmark is made of card's (`sec-mix`), which lists the sector measures (`analyze_sectors.KEYS`); the
+Each run group in each sector table (`sec-grid`) that offered them before is gone. No picker offers a
 grader's reward dimensions, and the board stores no `judge:` criterion or Rubric row. Failure signals offers the failure rate and the registry's
 Reliability rows, Time and speed's By task offers the registry's timed Efficiency rows, Behaviour's
 cards offer its Behaviour rows, and Per round and Retries per round offer the round usage. The page's code names no grader criterion or
@@ -2003,16 +2004,20 @@ tool calls) still sorts largest first, and its subtitle says the
 order is by size alone. The Trial outcomes stack has a Scored, refusal segment beside Scored, no answer, and an Unscored
 segment for an attempt the projector classes `unscored`. A pair of graders too small for either agreement level
 (fewer than three run groups and five cases) gets a row naming its counts, and a pair with
-only one level gets a row naming what the other needs. Each "By task"
-line is named in a legend on the right with its run group, its stored median and, only where it
-measured fewer of its tasks than it ran, a count such as "3/5 measured"; an end label at a line's
-last task would sit mid-plot for a run group that ran only some, and collide. Clicking a legend
-name picks that run group, as clicking its line does, instead of hiding the line; the pick follows
-the line's series id, so a part's entry toggles it whatever its name. Tasks run by
-their field median, and one without a field median by the median of the lineup's own values; a
-lineup of one run group runs by that run group's own values instead, the tasks it did not
-measure last. A task neither the field nor the lineup measured is left off. Output speed is
-drawn in the Time and speed sector.
+only one level gets a row naming what the other needs. No card draws a line series but the
+frontiers' dashed step and the grader cases' y = x diagonal (`judgeCases`); Head to head also keeps its zero
+reference line (2026-12-01, STA-109; an interaction plot per task, a coverage curve and pass@k lines before). Each "By task" chart (`board-bars.TaskBars`) is a
+search box over a task select and one upright bar per lineup run group, its mean on the task picked
+(`board-charts.taskBars`), sized by `rowFit` as a ringless row; hover gives its trials there and, where the
+board stores them, the field's median and range on the task. The select lists the tasks some lineup run
+group has a value for, in the table's "Where they differ most" order (`taskGaps`), so both views open on
+one task; a pick stays while the search lists it. Coverage (`CoverBars`) is a Line τ select of every
+stored line, opening at 0.50, over each lineup run group's share of tasks reaching it (`coverBars`).
+pass@k (`PassBars`) is a pass@k / pass^k switch and a chip per stored k over each lineup run group's
+rate at the board's pass line (`passBars`), opening on the largest k every lineup run group that reran
+stores. A card's `chart` draws these pickers where `build`'s chart would be, handed the card's `draw`.
+These four cards show their title alone, with no sub or why line (UI rule 3, as the composition card
+since #1875); the board's other cards keep theirs. Output speed is drawn in the Time and speed sector.
 Each chart gives screen readers its data, or the
 reason it has none, under its card title (ECharts `aria`), and a grader-pair card's (i)
 explains the card, since the pair it shows has no description of its own. A frontier card with nothing to
@@ -2043,8 +2048,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   counted in the balanced score. For a viewer who cannot see one of a sector's tasks, a
   sector of fewer than three tasks keeps its count and loses its figures
   (`analyze_stats._trim_hidden_sectors`), since a mean over so few would reveal that task.
-- **"What the benchmark is made of" is one card: an axis switch and term chips, then a row of the ring beside the
-  picked term's bars (2026-11-14, pair chips until 2026-11-15; a table beside a ring, and a separate scores card, before).** Its
+- **"What the benchmark is made of" is one card: a measure switch, an axis switch and term chips, then a row of the ring beside the
+  picked term's bars (2026-11-14, pair chips until 2026-11-15; a table beside a ring, and a separate scores card, before;
+  the measure switch since 2026-12-01, STA-109, which removed the run group by sector table).** Its
   title is its only text about its figures: the card registry's `why` is optional and the frame
   draws no empty `sub` line, so this card has neither. The chips use `chip(on, { tight, muted })`, with less
   padding than the board's other chips; `muted` keeps a thin term's chip text grey, pressed or not. One function sizes the row, `board-charts.rowFit(n,
@@ -2065,11 +2071,17 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   above the chips, outside the ring (in the ring's hole from 2026-11-14 to 2026-11-15). The switch and
   chips are its controls: a pick redraws the bars and lights the term's slice in the ring
   (`axis.terms.indexOf(term)`, handed to `EChart`'s `highlight`); a switch of axis returns the chips to All, and a
-  pick left on one axis is gone when the switch comes back to it. Nothing in the ring is a click target. The ring shows
-  only on an axis with primaries (domain and capability), where each task counts once; the Axis switch offers only those
-  with terms (`ringAxes`), and the card is not shown (`sec-mix`'s `show`) on a board with none, since it has no
-  chip to draw without a ring axis. The sector table, the card naming one sector under the ring and the slice pick
-  are gone; a thin term's bar values print in the muted colour (`termScores`), as its grid row is greyed. Every sector is a slice, plus a grey "No label" slice for unlabelled tasks, so the
+  pick left on one axis is gone when the switch comes back to it. Nothing in the ring is a click target. The Axis switch
+  offers every axis with terms (`mixAxes`); the ring shows only on an axis with primaries (domain and capability), where
+  each task counts once, and an axis without primaries (environment) draws its chips and bars with no ring, and All's bars when no
+  term has a cell of the measure. The card is not shown (`sec-mix`'s `show`) on a board with no axis with terms. The measure
+  switch lists the measures the build stored sector cells for (`analyze_sectors.KEYS`) in the board's measure order
+  (`INFO`), so reward comes first even when the first cell stored is cost, as cells skip a measure a run group lacks, and
+  offers reward alone when no cell is stored, since a card with an empty list is dropped and the ring would go with it; a term gets a chip
+  once a run group has a cell of the measure picked, and its bars are those cells (`termScores`), All's each run group's
+  mean of task means over the board (`overallScores`). A term bar's hover names its scored tasks for reward or tasks
+  measured otherwise, and its 95% interval where the cell stores one. The sector table, the card naming one sector under
+  the ring and the slice pick are gone; a thin term's bar values print in the muted colour (`termScores`), as its chip is greyed. Every sector is a slice, plus a grey "No label" slice for unlabelled tasks, so the
   slices sum to the board's tasks (`board-sector-charts.sectorSlices`), and that total sits in the
   ring's middle. `board-sector-charts.sectorPie(v, axis, size, definitions)` draws the ring from 56%
   to 88% of its radius, starting at 90 degrees, `size` pixels square, the `ring` `rowFit`
@@ -2098,7 +2110,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   them, are gone (2026-11-14). The hues pass the palette checker only as neighbours in that order, so a
   sector's colour follows its place, not the sector, and can differ between boards. The ring
   keeps its own chart hub, so its hover highlights no run group elsewhere; `EChart` no longer
-  takes `onHover`. Every sector name on the Sector tab (the term chips, the run group grid,
+  takes `onHover`. Every sector name on the Sector tab (the term chips,
   the strong and weak list and the order table) shows the term's one-line registry definition on hover
   (2026-11-06, one `SectorName` helper). The definitions come from the taxonomy endpoint the
   benchmark form uses (`GET /custom-benchmarks/taxonomy`, `useTaxonomyRegistry`); if that
@@ -2206,8 +2218,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   readable.
 - **pass@k is left out where nothing reran.** It needs a run group that reran every task; on a
   board with none (every RandomBench model group ran each task once, 2026-11-02) the card would
-  only say so, and where one did, its subtitle says only run groups that reran every task are
-  drawn. Every lane's boards alike.
+  only say so, and where one did, a lineup run group with no rate at the k picked is named under
+  the bars. Every lane's boards alike.
 - **A model setup's board shows no judge pairing.** The pairing is built per
   configuration over all its runs, and model groups of one model share a configuration.
   It would land on one of those groups arbitrarily and cover runs the group's rules leave
@@ -2244,11 +2256,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   tasks would hide a narrower set that shares more. This applies to every lane alike.
 - **A task shows its name; where two orgs' tasks share one, it shows `org/name`.** The
   board lists every task the stored task list holds, complete configuration or not, and
-  the "By task" charts draw every task some configuration has a value for; the field's
-  bands and median come from the compared set's shared tasks, so a task outside it, or a group
-  with no compared set, shows its lines without them. Where the lineup draws a task with no field
-  median (outside the set, or a measure the set did not record there, as RandomBench's
-  read_edit_ratio on 6 shared tasks), the caption says those run by the lineup's own median.
+  the "By task" task select lists every task some lineup run group has a value for; the field's
+  median and range come from the compared set's shared tasks, so a task outside it, a measure the
+  set did not record there (as RandomBench's read_edit_ratio on 6 shared tasks), or a group with no
+  compared set gets bars whose hover names no field.
 - **A measure with one value everywhere is not offered.** Where a measure has two or more cells
   and every cell holds one value, the measure buttons of Ranked, By task and Failure signals
   leave it out, and the card names it with its value under the chart ("the same value wherever
@@ -2258,8 +2269,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   record its measure. This applies to every lane alike.
 - **A recorded zero cannot sit on a log axis**, so a log ranking leaves it off and names
   it under the chart in its own unit ("$0, self-hosted" for cost, "0 s" for time), as
-  the cost frontier does for a $0 run group; a "By task" log chart names each configuration's zeros the same way
-  ("$0 on 2 tasks"). Each chart states its own reason; the card adds none.
+  the cost frontier does for a $0 run group; "By task" draws on a linear axis from 0, so its $0
+  bar stands at zero. Each chart states its own reason; the card adds none.
 - **A task with no discrimination is named under the discrimination card**,
   not dropped (saturated, scored alike by every compared group, or ranked against other tasks that
   do not vary); where every task is one,

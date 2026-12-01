@@ -25,7 +25,8 @@ const row = (c: { id: string }) => `row:${c.id}`;
 vi.mock("./echart", () => ({
   /** Charts draw on canvas, which jsdom lacks; the board's own logic is what is tested. */
   EChart: ({ label, built }: { label: string; built: { h: number; opt?: { series?: { data?: unknown[] }[] } } }) =>
-    <div role="img" aria-label={label} data-height={built.h} data-rows={built.opt?.series?.[0]?.data?.length} />,
+    <div role="img" aria-label={label} data-height={built.h} data-rows={built.opt?.series?.[0]?.data?.length}
+      data-values={built.opt?.series?.[0]?.data?.map((d) => (d as { value?: unknown } | null)?.value).join(",")} />,
 }));
 
 beforeEach(() => { localStorage.clear(); HTMLCanvasElement.prototype.getContext = () => null; });
@@ -191,6 +192,39 @@ it("draws only the lineup on every chart while it is smaller than the board, and
   mount([]);
   await screen.findByRole("img", { name: "Rasch ability" });
   expect(drawn("Rasch ability")).toEqual({ rows: 2, pressed: "All" });
+});
+
+it("draws Coverage and By task's chart through their own pickers, the lineup's bars or every run group's under All", async () => {
+  // Wall time that differs by run group, since a measure with one value everywhere is not offered, so its card has no chart.
+  const wall = (config: string) => (config === A.key ? 30 : 90);
+  serve({ board: { ...stored, cells: stored.cells.map((c) => (c.key === "wall_seconds" ? { ...c, mean: wall(c.config), lo: wall(c.config), hi: wall(c.config) } : c)) } });
+  mount([row(A)]);
+  await screen.findByRole("img", { name: "Coverage (Cover@τ)" });
+  const cover = screen.getByRole("img", { name: "Coverage (Cover@τ)" }).closest("article")!;
+  expect(within(cover).getByRole("combobox", { name: "Line τ" })).toBeTruthy();
+  expect(drawn("Coverage (Cover@τ)")).toEqual({ rows: 1, pressed: "Lineup" });
+  fireEvent.click(within(cover).getByRole("button", { name: "All" }));
+  expect(drawn("Coverage (Cover@τ)")).toEqual({ rows: 2, pressed: "All" });
+  const byTask = within(screen.getByRole("region", { name: "Time and speed" })).getByRole("heading", { name: /^By task/ }).closest("article")!;
+  fireEvent.click(within(byTask).getByRole("button", { name: "Chart" }));
+  expect(within(byTask).getByRole("combobox", { name: "Task" })).toBeTruthy();
+  expect(Number(within(byTask).getByRole("img", { name: "By task" }).dataset.rows)).toBe(1);
+});
+
+it("redraws pass@k's bars from the pass line its chips pick", async () => {
+  const config = stored.stats.config as Record<string, (typeof stored.stats.config)["c0"]>;
+  /** *id*'s stored stats rerun twice, with pass@k rate *low* at the line 0.3 and *mid* at 0.5. */
+  const reran = (id: string, low: number, mid: number) => ({ ...config[id], k_min: 2, k_max: 2, pass: { ...config[id].pass,
+    "0.3": { ...config[id].pass["0.3"], k: 2, pass_at_k: { 1: low, 2: low }, pass_hat_k: { 1: low, 2: low } },
+    "0.5": { ...config[id].pass["0.5"], k: 2, pass_at_k: { 1: mid, 2: mid }, pass_hat_k: { 1: mid, 2: mid } } } });
+  serve({ board: { ...stored, stats: { ...stored.stats, config: { c0: reran("c0", 0.9, 0.6), c1: reran("c1", 0.8, 0.4) } } } });
+  mount([row(A), row(B)]);
+  const card = (await screen.findByRole("img", { name: "pass@k and pass^k" })).closest("article")!;
+  /** The pass@k bars' values, left to right. */
+  const bars = () => within(card).getByRole("img", { name: "pass@k and pass^k" }).getAttribute("data-values");
+  expect(bars()).toBe("0.6,0.4");
+  fireEvent.click(within(within(card).getByRole("group", { name: "Pass line" })).getByRole("button", { name: "0.3" }));
+  expect(bars()).toBe("0.9,0.8");
 });
 
 it("keeps a chart's own All or Lineup choice when the lineup changes, while the other charts follow it", async () => {
@@ -738,6 +772,36 @@ it("draws the term bars inside the composition card through the board's own char
   expect(within(card).queryByText(/Mean reward per run group/)).toBeNull();
   expect(within(card).queryByText(/Shows which sectors/)).toBeNull();
   expect(card.querySelectorAll("p.text-xs.text-muted:empty")).toHaveLength(0);
+});
+
+it("draws the composition card's ring alone when the board stores no sector cell for any measure", async () => {
+  /** A domain sector as the build stores it. */
+  const term = (key: string, tasks: number) => ({ key, label: key.toUpperCase(), tasks, thin: false, task_keys: [] });
+  const axis = { axis: "domain", primaries: true, unlabelled: 0, overall_order: [], terms: [term("s1", 20), term("s2", 16)], cells: [], marks: [], ranks: [], balanced: [] };
+  serve({ board: { ...stored, sectors: { gate: { ok: true, tasks: 36, labelled: 36, sectors: 2, min_tasks: 30, min_sectors: 2, thin: 5 }, axes: [axis], cross: [] } } });
+  mount([]);
+  const card = (await screen.findByRole("heading", { name: /^What the benchmark is made of/ })).closest("article")!;
+  expect(within(card).getByRole("img", { name: "What the benchmark is made of, by domain" })).toBeTruthy();
+});
+
+it("redraws the composition card's term bars on the measure its Metric chip picks, cost cheapest first", async () => {
+  const [a, b] = stored.configurations.map((c) => c.key);
+  /** A domain sector as the build stores it. */
+  const term = (key: string, tasks: number) => ({ key, label: key.toUpperCase(), tasks, thin: false, task_keys: [] });
+  /** A cell of *measure* on term s1 as the build stores it. */
+  const cell = (config: string, measure: string, mean: number) => ({ config, term: "s1", key: measure, mean, n_tasks: 20, sd: 0.1 });
+  // a scores higher and costs more, so the two measures rank the run groups in opposite orders.
+  const cells = [cell(a, "reward", 0.9), cell(b, "reward", 0.4), cell(a, "cost_usd", 2), cell(b, "cost_usd", 0.5)];
+  const axis = { axis: "domain", primaries: true, unlabelled: 0, overall_order: [a, b], terms: [term("s1", 20), term("s2", 16)], cells, marks: [], ranks: [], balanced: [] };
+  serve({ board: { ...stored, sectors: { gate: { ok: true, tasks: 36, labelled: 36, sectors: 2, min_tasks: 30, min_sectors: 2, thin: 5 }, axes: [axis], cross: [] } } });
+  mount([]);
+  const card = (await screen.findByRole("heading", { name: /^What the benchmark is made of/ })).closest("article")!;
+  fireEvent.click(within(card).getByRole("button", { name: "S1, 20 tasks" }));
+  /** The term bars' values, left to right. */
+  const bars = () => within(card).getByRole("img", { name: "What the benchmark is made of" }).getAttribute("data-values");
+  expect(bars()).toBe("0.9,0.4");
+  fireEvent.click(within(within(card).getByRole("group", { name: "Metric" })).getByRole("button", { name: "Cost" }));
+  expect(bars()).toBe("0.5,2");
 });
 
 /** The Sector section the board drew, for the docs reader's anchor. */

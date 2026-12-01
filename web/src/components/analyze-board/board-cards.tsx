@@ -2,13 +2,14 @@ import type { ReactNode } from "react";
 import type { BoardJudge } from "@/data/analyze-board";
 import type { DocsTargetKey } from "@/lib/docs-targets";
 import {
-  curveLine, curves, frontierScatter, headToHead, judgeCases, judgeDumbbell, linesByTask, logScale, metricRows, outcomes,
+  frontierScatter, headToHead, judgeCases, judgeDumbbell, logScale, metricRows, outcomes,
   pairName, rankChart, ranked, retriedTotals, roundTotals, scopeIds, spread, stacked, taskDifficulty, taskQuality, type Built, type View,
 } from "./board-charts";
-import { bad, failedBy, fewN, fmt, meta, pIs, say, setName, whatWhy, type Model } from "./board-model";
+import { CoverBars, PassBars, TaskBars } from "./board-bars";
+import { bad, failedBy, fewN, fmt, INFO, meta, pIs, say, setName, whatWhy, type Model } from "./board-model";
 import { JudgesCompared, TaskTable, ToolTable, WeakTasks } from "./board-tables";
 import { TD, TH } from "./board-ui";
-import { ringAxes, SectorBalanced, SectorGate, SectorGrid, SectorMarks, SectorMix, SectorRanks } from "./board-sectors";
+import { mixAxes, SectorBalanced, SectorGate, SectorMarks, SectorMix, SectorRanks } from "./board-sectors";
 
 /** A card's own settings: rows shown, chosen metric, and the board's pass line. */
 export interface CardState { scope: string; metric: string; tau: string }
@@ -24,6 +25,8 @@ export interface Card {
   sub?: (v: View, metric: string, tau: string) => string;
   show?: (v: View, judge: BoardJudge | null) => boolean;
   build?: (v: View, c: CardState, judge: BoardJudge | null) => Built;
+  /** A chart of its own markup, a picker over bars, drawn where `build`'s chart would be; *draw* draws the bars. */
+  chart?: (v: View, c: CardState, judge: BoardJudge | null, draw: (built: Built) => ReactNode) => ReactNode;
   /** A card of its own markup. *draw* puts a built chart in it, with the key and notes a chart card gets. */
   table?: (v: View, c: CardState, judge: BoardJudge | null, draw: (built: Built) => ReactNode) => ReactNode;
   /** A card with both: it opens on the table, and a switch draws the chart instead. */
@@ -32,16 +35,6 @@ export interface Card {
 
 /** A ranked card's subtitle: the measure per trial, then how the registry combines its tasks. */
 const perTrial = (v: View, k: string) => `${whatWhy(v.m, k).label}, per trial, ${v.m.reg[k]?.config_aggregate ?? "mean"} over tasks.${bySize(v, k)}`;
-/** A by-task card's subtitle; the field's range and median order are named only where the board stores
-    them (a group with no compared set has none, and one sharing some tasks has them there). */
-const byTask = (v: View, k: string, single: string, many: string) => {
-  const field = v.m.d.task_field.some((r) => r.key === k);
-  const rest = field && partial(v, k, v.lineup) ? ", then the tasks with no field median by the lineup's own median" : "";
-  return one(v) ? `${v.m.label[v.lineup[0]]}, tasks ${single}${field ? ", against the field's range" : ""}.`
-    : `One line per run group, tasks ${field ? many + rest : "from the lowest median across them to the highest"}. Hover a task to compare.`;
-};
-/** Whether a task of *k* drawn for run groups *ids* has no field median: outside the compared set, or not measured there. */
-const partial = (v: View, k: string, ids: readonly string[]) => v.m.tasks.some((t) => !v.m.taskField(k, t) && ids.some((id) => !bad(v.m.cell(k, id, t)?.mean)));
 /** The set the field statistics compare, as a caption opens it; nothing below three run groups. A model
     board compares every group with attempts, so it never adds Standard's "those covering the most tasks". */
 const overSet = (v: View) => (v.m.compared.length < 3 ? "" : `Over ${v.m.compared.length} ${setName(v.m, "run groups")} on ${v.m.shared ?? "their"} shared tasks${
@@ -54,9 +47,8 @@ const TIMED = new Set(["seconds", "tokens_per_second"]);
 /** The stored registry rows of one group, in registry order; `timed` splits time and speed from cost. */
 const registry = (v: View, group: string, timed?: boolean) =>
   v.m.d.metrics.filter((r) => r.group === group && (timed === undefined || TIMED.has(r.unit) === timed)).map((r) => r.key);
-/** A per-task card's subtitle: the table first, then what the chart draws. */
-const taskSub = (v: View, k: string, single: string, many: string) =>
-  `${whatWhy(v.m, k).label} on each task, opening on the tasks where the ${setName(v.m, "run groups")} differ most. Chart: ${byTask(v, k, single, many)}`;
+/** A per-task card's chart: a task picker over each run group's bar on the task. */
+const taskChart = (v: View, c: CardState, _judge: BoardJudge | null, draw: (built: Built) => ReactNode) => <TaskBars v={v} metric={c.metric} draw={draw} />;
 /** A per-task card's table: the lineup, or every run group when it is empty. */
 const taskTable = (v: View, c: CardState) => <TaskTable v={v} metric={c.metric} ids={v.lineup.length ? v.lineup : v.m.order} />;
 /** Failure signals: the agent failure rate and the registry's Reliability rows. */
@@ -115,13 +107,8 @@ export const CARDS: Card[] = [
       const p = v.m.d.stats.config[id].pass[c.tau];
       return { config: id, value: p?.pass1, low: p?.ci_low, high: p?.ci_high, extra: [["Interval", p?.ci_method ?? "–"]] as [string, string][] };
     }), "pass1", { ci: true, unit: "fraction" }) },
-  { sector: "outcome", id: "q-cover", scope: true, widens: true, info: "cover", title: "Coverage curve (Cover@τ)",
-    sub: () => "Share of tasks whose mean reward reaches each line τ. Curves further up and to the right solve more tasks fully.",
-    why: ["Line over a continuous threshold.", "One curve shows the whole distribution instead of one cut-off."],
-    build: (v) => curves(v, (id) => {
-      const s = v.m.d.stats.config[id];
-      return s ? [curveLine(v, id, v.m.label[id], Object.entries(s.cover).map(([t, x]) => [Number(t), x]).sort((a, b) => a[0]! - b[0]!))] : null;
-    }, { xName: "Line τ", yName: "Share of tasks", xMin: 0, xMax: 1, xFmt: (x) => x.toFixed(1), infoKey: "cover", emptyText: "Add a run group to see its curve" }) },
+  { sector: "outcome", id: "q-cover", scope: true, widens: true, info: "cover", title: "Coverage (Cover@τ)",
+    chart: (v, _c, _j, draw) => <CoverBars v={v} draw={draw} /> },
   { sector: "outcome", id: "q-irt", scope: true, info: "ability", title: "Rasch ability",
     sub: () => "Ability on one scale fitted over every run group and task, ±1.96 standard errors. Accounts for run groups that ran only some tasks.",
     why: ["Dot and interval, ranked.", "The same reading as the leaderboard, on a scale that adjusts for task difficulty."],
@@ -131,16 +118,7 @@ export const CARDS: Card[] = [
     }), "ability", { ci: true, unit: "plain", dir: "higher", label: "Ability θ" }) },
 
   { sector: "reliability", id: "r-passk", scope: true, widens: true, taus: true, info: "pass_at_k", title: "pass@k and pass^k", show: reranEvery,
-    sub: (_v, _k, tau) => `Solid: chance at least one of k attempts reaches ${tau}. Dashed: chance all k do. Only run groups that reran every task are drawn.`,
-    why: ["Lines over k.", "The gap between the two lines is how much a single run's score depends on luck."],
-    build: (v, c) => curves(v, (id) => {
-      const p = v.m.d.stats.config[id]?.pass[c.tau];
-      if (!p?.pass_at_k || !p.pass_hat_k) return null;
-      /** Chart points, k against its rate, from a stored map of k to rate. */
-      const pts = (r: Record<string, number | null>) => Object.entries(r).map(([k, x]) => [Number(k), x]);
-      return [curveLine(v, id, `${v.m.label[id]} pass@k`, pts(p.pass_at_k)), curveLine(v, id, `${v.m.label[id]} pass^k`, pts(p.pass_hat_k), true)];
-    }, { xName: "Attempts k", yName: "Probability", xMin: 1, xMinInterval: 1, xFmt: (x) => String(Math.round(x)), infoKey: "pass_at_k",
-      emptyText: `None of these run groups reran every task. Run groups that did: ${v.m.ids.filter((id) => (v.m.d.stats.config[id]?.k_min ?? 0) > 1).map((id) => v.m.label[id]).join(", ") || "none"}` }) },
+    chart: (v, c, _j, draw) => <PassBars v={v} tau={c.tau} draw={draw} /> },
   { sector: "reliability", id: "r-outcomes", scope: true, info: "trial_outcomes", title: "Trial outcomes",
     sub: (v) => (v.m.d.outcomes.every((o) => o.outcome_class === "scored" && !o.no_answer) ? "Counted attempts, including those a retry replaced, by outcome. Every counted attempt in this group scored." : "Counted attempts, including those a retry replaced, by outcome."),
     why: ["Stacked count.", "Failures and voids show up as coloured segments next to the scored ones."],
@@ -192,14 +170,13 @@ export const CARDS: Card[] = [
     sub: () => "Across tasks, on a log scale: box for the middle half, whiskers for the fastest and slowest task, a dot per task.",
     why: ["Box plot with the points.", "Times are skewed; the median and the slow tail matter more than the mean."], build: (v, c) => spread(v, "wall_seconds", c.scope) },
   { sector: "time", id: "t-split", scope: true, info: "time_split", title: "Where the time goes",
-    sub: () => "Environment setup, agent setup and the agent working, each as a share out of the three together; the label adds the three parts up (the tooltip names mean or median), where By task's legend gives a run group's median wall time. Grading runs after the agent finishes: it follows each bar as its own span.",
+    sub: () => "Environment setup, agent setup and the agent working, each as a share out of the three together; the label adds the three parts up (the tooltip names mean or median). Grading runs after the agent finishes: it follows each bar as its own span.",
     why: ["Stacked share.", "Separates the agent's own working time from overhead, however long a trial runs."],
     build: (v, c) => stacked(v, [{ key: "setup_seconds", label: "Environment setup", color: "#d7dce2" }, { key: "agent_setup_seconds", label: "Agent setup", color: "#a9b4c2" },
       { key: "agent_execution_seconds", label: "Agent working", color: "#3fa7d6" }], { scope: c.scope, sortKey: "wall_seconds", unit: "seconds", infoKey: "time_split", share: true,
       after: { key: "verifier_seconds", label: "Grading", color: "#8f7be0" } }) },
   { sector: "time", id: "t-task", wide: true, scope: true, widens: true, views: true, table: taskTable, list: (v) => avail(v, TIME), flat: (v) => flatOf(v, TIME), title: "By task",
-    sub: (v, k) => taskSub(v, k, "from fastest to slowest", "from the fastest field median to the slowest"),
-    why: ["Table, or an interaction plot.", "Names the tasks where a run group stalls."], build: (v, c) => linesByTask(v, c.metric) },
+    chart: taskChart },
 
   { sector: "behaviour", id: "b-rank", scope: true, list: (v) => avail(v, BEHAV), flat: (v) => flatOf(v, BEHAV), title: "Ranked",
     sub: (v, k) => perTrial(v, k),
@@ -215,18 +192,20 @@ export const CARDS: Card[] = [
     why: ["Table.", "Names the tools behind the mix, so a run group's reads, searches and MCP calls can be told apart."],
     table: (v, c) => <ToolTable v={v} ids={c.scope === "lineup" && v.lineup.length ? v.lineup : v.m.order} /> },
   { sector: "behaviour", id: "b-task", wide: true, scope: true, widens: true, views: true, table: taskTable, list: (v) => avail(v, BEHAV), flat: (v) => flatOf(v, BEHAV), title: "By task",
-    sub: (v, k) => taskSub(v, k, "from its lowest to its highest value", "from the lowest field median to the highest"),
-    why: ["Table, or an interaction plot.", "Names the tasks that make an agent loop or explore."], build: (v, c) => linesByTask(v, c.metric) },
+    chart: taskChart },
 
   { sector: "sectors", id: "sec-gate", wide: true, title: "Sectors", show: (v) => !v.m.d.sectors?.gate.ok, sub: () => "Why this board shows no sector figures.",
     why: ["Note.", "A sector figure on a few tasks is noise, so the section needs enough labelled tasks."], table: (v) => <SectorGate v={v} /> },
-  { sector: "sectors", id: "sec-mix", wide: true, title: "What the benchmark is made of", info: "reward", scope: true, show: (v) => !!v.m.d.sectors?.gate.ok && ringAxes(v).length > 0,
-    table: (v, c, _judge, draw) => <SectorMix v={v} scope={c.scope} draw={draw} /> },
-  { sector: "sectors", id: "sec-grid", wide: true, title: "Each run group in each sector", show: (v) => !!v.m.d.sectors?.gate.ok,
-    // The measures the build stored sector cells for (`analyze_sectors.KEYS`), in its order.
-    list: (v) => [...new Set(v.m.d.sectors?.axes.flatMap((a) => a.cells.map((c) => c.key)) ?? [])],
-    sub: (v, k) => `${whatWhy(v.m, k).label} by sector: a run group's mean over the sector's tasks, the best in each row in bold.`,
-    why: ["Table.", "Where each run group gains or loses, measure by measure."], table: (v, c) => <SectorGrid v={v} metric={c.metric} /> },
+  { sector: "sectors", id: "sec-mix", wide: true, title: "What the benchmark is made of", scope: true, show: (v) => !!v.m.d.sectors?.gate.ok && mixAxes(v).length > 0,
+    // The measures the build stored sector cells for, in the board's measure order (`INFO`), reward first: cells skip
+    // a measure a run group lacks on a term, so their own order could open the switch on cost.
+    list: (v) => {
+      const order = Object.keys(INFO);
+      const keys = [...new Set(v.m.d.sectors?.axes.flatMap((a) => a.cells.map((c) => c.key)) ?? [])];
+      // With no cell stored the card still opens on reward, so its ring stands alone instead of the card being dropped.
+      return keys.length ? keys.sort((a, b) => order.indexOf(a) - order.indexOf(b)) : ["reward"];
+    },
+    table: (v, c, _judge, draw) => <SectorMix v={v} scope={c.scope} metric={c.metric} draw={draw} /> },
   { sector: "sectors", id: "sec-marks", wide: true, title: "Strong and weak sectors", show: (v) => !!v.m.d.sectors?.gate.ok,
     sub: () => "Sectors where a run group's reward differs from its own other tasks, past a Benjamini-Hochberg correction over the sectors it was tested on.",
     why: ["Table.", "Says what a run group is good and bad at, beyond its overall score."], table: (v) => <SectorMarks v={v} /> },
