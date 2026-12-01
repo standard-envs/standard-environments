@@ -817,11 +817,12 @@ test("SiteFooter is the only source that renders a footer element", () => {
   assert.deepEqual(own, ["components/SiteFooter.astro"], "a source other than SiteFooter renders its own footer");
 });
 
-/** Checks every built page has the same footer of button links, and Blog shows only when the blog was built. */
+/** Checks every built page renders exactly one footer, the same on every page, of button links, and Blog shows only when the blog was built. */
 test("every built page renders one identical footer of button links", () => {
   const pages = readdirSync(site.out, { recursive: true }).filter((file) => file.endsWith(".html"));
-  assert.deepEqual(pages.filter((file) => !/<footer\b/.test(readBuilt(site.out, file))), [], "these built pages have no footer");
-  const footers = pages.map((file) => ({ file, html: parseHTML(readBuilt(site.out, file)).document.querySelector("footer").outerHTML }));
+  const parsed = pages.map((file) => ({ file, found: [...parseHTML(readBuilt(site.out, file)).document.querySelectorAll("footer")] }));
+  assert.deepEqual(parsed.filter(({ found }) => found.length !== 1).map(({ file }) => file), [], "these built pages do not render exactly one footer");
+  const footers = parsed.map(({ file, found }) => ({ file, html: found[0].outerHTML }));
   assert.ok(footers.length >= 4, `only ${footers.length} built pages have a footer`);
   const odd = footers.filter(({ html }) => html !== footers[0].html).map(({ file }) => file);
   assert.deepEqual(odd, [], `these pages render a footer that differs from ${footers[0].file}`);
