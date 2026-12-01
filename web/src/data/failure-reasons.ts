@@ -50,6 +50,9 @@ export const REFERENCE_FAILURE_MEANING =
 /** A line a grader emits as its own refusal or error, never quoted prose. */
 const GRADER_FAILURE_LINE =
   /^(?:\[[^\]\n]+\]\s+(?:NOT SCORED|HARD FAIL)\b|HARD FAIL\b)/i;
+/** Server-added prefixes: the failing step and the exception type. */
+const STEP_PREFIX = /^step .+?:\s+/;
+const EXCEPTION_PREFIX = /^[A-Z][\w.]*(?:Error|Exception):\s+/;
 /** Quoted spans, dropped before the reference phrase is read on that line. */
 const QUOTED_SPAN =
   /(?<!\w)'[^'\n]*'(?!\w)|"[^"\n]*"|‘[^’\n]*’|“[^”\n]*”/g;
@@ -72,6 +75,14 @@ export function referenceFailureMeaning(
   const graderLines = message
     .split(/\r?\n/)
     .map((line) => line.trim())
+    .map((line) => {
+      let rest = line;
+      for (;;) {
+        const stripped = rest.replace(STEP_PREFIX, "").replace(EXCEPTION_PREFIX, "");
+        if (stripped === rest) return rest;
+        rest = stripped;
+      }
+    })
     .filter((line) => GRADER_FAILURE_LINE.test(line))
     .map((line) => line.replace(QUOTED_SPAN, " ").toLowerCase());
   return graderLines.some((line) =>

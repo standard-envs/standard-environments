@@ -78,6 +78,20 @@ describe("failure-reasons", () => {
     ).toBeNull();
     expect(
       referenceFailureMeaning(
+        "step tests:unit: RewardFileNotFoundError: HARD FAIL: the reference solution failed",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBe(REFERENCE_FAILURE_MEANING);
+    expect(
+      referenceFailureMeaning(
+        "step tests:unit: RuntimeError: the reference failed previously, but this failure is caused by the agent",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBeNull();
+    expect(
+      referenceFailureMeaning(
         "HARD FAIL: the reference solution failed",
         "verifier",
         "verifier_not_scored",

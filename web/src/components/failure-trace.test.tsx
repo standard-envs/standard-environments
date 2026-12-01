@@ -94,6 +94,7 @@ it("falls back to the failed step's verifier log folder", async () => {
   expect(saveBlob).toHaveBeenCalledWith(file.filename, file.blob);
 });
 
+/** A grader exception keeps its retained verifier log available. */
 it("offers the verifier log for any grader failure with a linked trial", () => {
   render(
     <FailureTrace
@@ -109,6 +110,24 @@ it("offers the verifier log for any grader failure with a linked trial", () => {
   expect(
     screen.getByRole("button", { name: "Download verifier log" }),
   ).toBeVisible();
+});
+
+/** An agent failure never offers the verifier log, even with a linked trial. */
+it("withholds the verifier log from an agent failure", () => {
+  render(
+    <FailureTrace
+      stage="agent"
+      reason="runner_transport"
+      message="the runner dropped the stream"
+      trialId={TRIAL}
+      devUserId="dev-contributor"
+      canReadRunFolder
+    />,
+  );
+
+  expect(
+    screen.queryByRole("button", { name: "Download verifier log" }),
+  ).toBeNull();
 });
 
 it("reads a reference refusal as a task defect only at the grader stage", () => {

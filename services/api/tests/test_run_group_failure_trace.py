@@ -64,7 +64,7 @@ def test_a_failed_execution_without_error_text_keeps_its_reason() -> None:
     assert failed_execution([failed], [job]) == (failed, job)
 
 
-def test_a_cancelled_sibling_never_outranks_thefailed_execution() -> None:
+def test_a_cancelled_sibling_never_outranks_the_failed_execution() -> None:
     """Fail-fast writes the same text on a cancelled sibling; the failed row wins."""
     cancelled = ChildJobState(
         RunStatus.CANCELLED,
