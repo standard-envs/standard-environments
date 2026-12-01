@@ -1322,6 +1322,19 @@ def test_zero_package_json_preserves_conditional_imports_order() -> None:
     assert first != swapped
 
 
+def test_zero_package_json_with_lifecycle_script_hashes_version_changes() -> None:
+    """When an install lifecycle script exists, changing `version` moves the hash."""
+    from ge_core.zero_runtime_inputs import zero_package_runtime_manifest
+
+    v1 = zero_package_runtime_manifest(
+        json.dumps({"version": "1.0.0", "scripts": {"postinstall": "echo x"}}).encode()
+    )
+    v2 = zero_package_runtime_manifest(
+        json.dumps({"version": "2.0.0", "scripts": {"postinstall": "echo x"}}).encode()
+    )
+    assert v1 != v2
+
+
 @pytest.mark.parametrize(
     ("source", "expected", "fallback"),
     [
@@ -1357,6 +1370,11 @@ def test_zero_package_json_preserves_conditional_imports_order() -> None:
         (
             'let x\n/[//]/.test("x"); console.log("old");',
             'let x\n/[//]/.test("x"); console.log("old");',
+            True,
+        ),
+        (
+            '\ufeff/[//]/.test("x"); console.log("old");',
+            '\ufeff/[//]/.test("x"); console.log("old");',
             True,
         ),
         (

@@ -98,6 +98,12 @@ def zero_package_runtime_manifest(raw: bytes) -> bytes:
         return raw
     if not isinstance(manifest, dict):
         return raw
+    scripts = manifest.get("scripts")
+    if isinstance(scripts, dict) and any(
+        name in scripts for name in _ZERO_LIFECYCLE_SCRIPTS
+    ):
+        # Lifecycle scripts can read `npm_package_*` env vars or full package.json.
+        return raw
     # Preserve `imports` key order: Node resolves conditional targets in written order.
     parts: list[str] = []
     for field in _ZERO_PACKAGE_RUNTIME_FIELDS:
@@ -108,14 +114,6 @@ def zero_package_runtime_manifest(raw: bytes) -> bytes:
                 separators=(",", ":"),
             )
             parts.append(f"{json.dumps(field)}:{encoded}")
-    scripts = manifest.get("scripts")
-    if isinstance(scripts, dict):
-        lifecycle = {
-            name: scripts[name] for name in _ZERO_LIFECYCLE_SCRIPTS if name in scripts
-        }
-        if lifecycle:
-            encoded = json.dumps(lifecycle, sort_keys=True, separators=(",", ":"))
-            parts.append(f'"scripts":{encoded}')
     return ("{" + ",".join(parts) + "}").encode()
 
 
@@ -271,7 +269,7 @@ def strip_js_comments(raw: bytes) -> tuple[bytes, bool]:
                     i += 1
                     continue
                 raise _AmbiguousLex()
-            if ch in ("\u2028", "\u2029"):
+            if ch in ("\u2028", "\u2029", "\ufeff", "\v", "\f") or not ch.isascii():
                 raise _AmbiguousLex()
             if ch == "\n":
                 emit_newline()
@@ -348,11 +346,11 @@ def strip_js_comments(raw: bytes) -> tuple[bytes, bool]:
                 flush_token(text[i:j], ("div_target", text[i:j]))
                 i = j
                 continue
-            if ch.isalpha() or ch in "$_" or ord(ch) > 127:
+            if ch.isalpha() or ch in "$_":
                 j = i + 1
-                while j < n and (
-                    text[j].isalnum() or text[j] in "$_" or ord(text[j]) > 127
-                ):
+                while j < n and (text[j].isalnum() or text[j] in "$_"):
+                    if not text[j].isascii():
+                        raise _AmbiguousLex()
                     j += 1
                 ident = text[i:j]
                 is_member = prev is not None and prev[1] in (".", "?.")
