@@ -1,0 +1,14 @@
+- note: "okf/runbooks/incident-response.md"
+  by: "codex/sta-103"
+  at: "2026-12-01T06:48:57.416018Z"
+  kind: reread
+  status: pass
+  method: "Read the added runbook and TM-33 against the WorkOS identity lifecycle and API-key audit, GE operator cancellation, the main-VM logs and cutover controls, provider key procedures, runner trust, Temporal operations, relay containment and Aikido guidance. Other threat-model rows were outside the review."
+  details: "Documented incident ownership, containment, evidence, customer notification, recovery and the open security policy decision."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-103"
+  at: "2026-12-01T06:48:57.416018Z"
+  kind: reread
+  status: pass
+  method: "Read the added runbook and TM-33 against the WorkOS identity lifecycle and API-key audit, GE operator cancellation, the main-VM logs and cutover controls, provider key procedures, runner trust, Temporal operations, relay containment and Aikido guidance. Other threat-model rows were outside the review."
+  details: "Documented incident ownership, containment, evidence, customer notification, recovery and the open security policy decision."
