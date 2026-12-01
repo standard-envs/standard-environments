@@ -196,73 +196,23 @@ async def test_revoked_judge_key_prepares_ready_transcript_and_reads_grading_and
     assert "run log" in (logs.json()[0]["content"] or "")
     assert revoked_shaped not in logs.text
     assert remaining_live not in logs.text
+    await _assert_stranger_denied(client, trial_id, job_id, rev)
 
 
-async def test_stranger_cannot_read_revoked_key_trial_routes():
+async def _assert_stranger_denied(client, trial_id, job_id, rev: str) -> None:
     """Ruling 5 Guard 1: a stranger still receives 404 on every private trial route."""
-    from types import SimpleNamespace
-    from unittest.mock import AsyncMock, MagicMock
-
-    import pytest
-    from fastapi import HTTPException
     from test_trial_artifacts_api import STRANGER
 
-    from ge_api.db.tables import JobSubmission
-    from ge_api.routers.jobs import get_job_logs
-    from ge_api.routers.trials import (
-        get_trial_display,
-        get_trial_display_chunks,
-        get_trial_grading_details,
-    )
-    from ge_core.ports.identity import Principal, Role
+    from ge_api.testing import as_user
 
-    trial_id = uuid4()
-    job_id = uuid4()
-    stranger = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
-    private_job = SimpleNamespace(job_id=job_id, submitted_by=RUNNER)
-    seen_predicates: list[dict] = []
-
-    async def fake_get(model, ident, **_kwargs):
-        """Return the runner's private job so _readable_job evaluates ownership."""
-        return private_job if model is JobSubmission and ident == job_id else None
-
-    async def fake_execute(stmt):
-        """Record visibility query params and return no authorized row."""
-        seen_predicates.append(stmt.compile().params)
-        return SimpleNamespace(first=MagicMock(return_value=None))
-
-    async def fake_scalar(stmt):
-        """Record visibility/grant query params and deny access."""
-        seen_predicates.append(stmt.compile().params)
-        return None
-
-    session = SimpleNamespace(
-        get=AsyncMock(side_effect=fake_get),
-        execute=AsyncMock(side_effect=fake_execute),
-        scalar=AsyncMock(side_effect=fake_scalar),
-    )
-
-    calls = (
-        get_trial_display(stranger, session, trial_id),
-        get_trial_display_chunks(stranger, session, trial_id, revision="rev-1"),
-        get_trial_grading_details(
-            stranger,
-            session,
-            object(),
-            object(),
-            object(),
-            object(),
-            object(),
-            trial_id,
-        ),
-        get_job_logs(stranger, session, object(), job_id),
-    )
-    for coro in calls:
-        with pytest.raises(HTTPException) as exc_info:
-            await coro
-        assert exc_info.value.status_code == 404
-    assert len(seen_predicates) == 4
-    assert all(STRANGER in params.values() for params in seen_predicates)
+    for path, params in (
+        (f"/trials/{trial_id}/display", None),
+        (f"/trials/{trial_id}/display/chunks", {"revision": rev}),
+        (f"/trials/{trial_id}/grading-details", None),
+        (f"/jobs/{job_id}/logs", None),
+    ):
+        denied = await client.get(path, params=params, headers=as_user(STRANGER))
+        assert denied.status_code == 404, (path, denied.status_code, denied.text)
 
 
 async def _seed_ready_trial(session, tmp_path, secrets, *, name: str):
