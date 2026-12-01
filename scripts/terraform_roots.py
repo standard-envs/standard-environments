@@ -40,7 +40,7 @@ VARIABLE_ROOT = re.compile(r'terraform_apply_root\.sh\s+"?\$')
 READ_LOOP = re.compile(r"\bwhile\b.*\bread\b")
 DONE = re.compile(r"^\s*done\b\s*(?:<\s*(\S+))?")
 #: A shell heredoc opener (`<<EOF`, `<<-'EOF'`), not a `<<<` here-string.
-SHELL_HEREDOC = re.compile(r"(?<!<)<<-?(?!<)\s*(['\"]?)(\w+)\1")
+SHELL_HEREDOC = re.compile(r"(?<!<)<<(-?)(?!<)\s*(['\"]?)(\w+)\2")
 #: `TF_ROOT=<anything>/infra/<root>` as a step writes it to $GITHUB_ENV.
 EXPORTED_ROOT = re.compile(r"TF_ROOT=\S*?(infra/[\w./-]*\w)")
 
@@ -80,10 +80,14 @@ def _commands(run: str) -> list[str]:
     """A step's shell lines with continuations joined, without comment lines or
     heredoc bodies, which are data the step writes rather than commands it runs."""
     lines: list[str] = []
-    heredoc: str | None = None
+    heredoc: tuple[str, bool] | None = None
     for line in run.replace("\\\n", " ").splitlines():
         if heredoc is not None:
-            heredoc = None if line.strip() == heredoc else heredoc
+            # Bash ends `<<EOF` only on an exact `EOF` line; `<<-` strips only tabs.
+            marker, tabs = heredoc
+            heredoc = (
+                None if (line.lstrip("\t") if tabs else line) == marker else heredoc
+            )
             continue
         code, heredoc = _shell_code(line)
         if code.strip():
@@ -91,9 +95,9 @@ def _commands(run: str) -> list[str]:
     return lines
 
 
-def _shell_code(line: str) -> tuple[str, str | None]:
+def _shell_code(line: str) -> tuple[str, tuple[str, bool] | None]:
     """A shell line up to its comment, and the delimiter of the heredoc it opens with
-    an unquoted `<<`, if any; a `#` or `<<` inside quotes is text."""
+    an unquoted `<<` (and whether `<<-` strips its tabs); quoted `#` or `<<` is text."""
     quote, i, heredoc = None, 0, None
     while i < len(line):
         ch = line[i]
@@ -104,7 +108,7 @@ def _shell_code(line: str) -> tuple[str, str | None]:
         if ch == "#" and (i == 0 or line[i - 1].isspace()):
             return line[:i], heredoc
         opened = SHELL_HEREDOC.match(line, i) if ch == "<" and not heredoc else None
-        heredoc = opened.group(2) if opened else heredoc
+        heredoc = (opened.group(3), bool(opened.group(1))) if opened else heredoc
         quote = ch if ch in "'\"" else None
         i += 2 if ch == "\\" else 1
     return line, heredoc
@@ -189,7 +193,7 @@ def _block(text: str, start: int) -> str:
 
 def _string_end(text: str, i: int) -> int:
     """The index after the quoted string opening at `text[i]`, stepping over `${...}`
-    and `%{...}` templates and the strings and `/* */` comments in them."""
+    and `%{...}` templates and the strings and comments in them."""
     n = len(text)
     i += 1
     while i < n and text[i] not in '"\n':
@@ -204,6 +208,10 @@ def _string_end(text: str, i: int) -> int:
                 if text.startswith("/*", i):
                     close = text.find("*/", i + 2)
                     i = n if close < 0 else close + 2
+                    continue
+                if text.startswith(("//", "#"), i):
+                    close = text.find("\n", i)
+                    i = n if close < 0 else close + 1
                     continue
                 depth += {"{": 1, "}": -1}.get(text[i], 0)
                 i += 1

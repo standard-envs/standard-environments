@@ -81,3 +81,10 @@
   status: pass
   method: "Re-read the registry-check bullet against terraform_roots.py _shell_code and _applies_listing, and the healer passage against release_healer.py displaced_deploy and _repair(marker)."
   details: "The check ignores a trailing shell comment and accepts the loop opener on the line after a trailing pipe; the displaced retry now requires every other job in the Deploy, the VM release's apply included, to have succeeded, been skipped or been displaced."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup"
+  at: "2026-12-01T03:54:08.869797Z"
+  kind: reread
+  status: pass
+  method: "Re-read the registry-check bullet against terraform_roots.py _commands, _shell_code and _string_end."
+  details: "A shell heredoc now closes only on its exact marker line (<<- strips only tabs), and // and # line comments inside a ${...} template are skipped like /* */ ones."

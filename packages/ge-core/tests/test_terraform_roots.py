@@ -108,8 +108,6 @@ def test_an_entry_for_a_missing_root_is_refused(tmp_path: Path) -> None:
         ("", "names neither a job nor exempt with its reason"),
         ('exempt = "  "', "names neither a job nor exempt with its reason"),
         ('job = "nightly"', "names job nightly, which does not apply it"),
-        # Review finding 2026-11-30: a job that exists but applies no registered root,
-        # or another fixed root, left the entry passing and the root unapplied.
         ('job = "build"', "names job build, which does not apply it"),
         ('job = "gateway"', "names job gateway, which does not apply it"),
     ],
@@ -215,6 +213,15 @@ jobs:
                 "      - if: ${{false}}\n        run: terraform",
             ),
         ),
+        # Bash closes `<<EOF` only on an exact `EOF` line, so ` EOF` is still body.
+        (
+            "terraform",
+            DEPLOY.replace(
+                "          uv run",
+                "          cat <<'EOF' > later.sh\n           EOF\n          uv run",
+                1,
+            ).replace("done < roots.txt", "done < roots.txt\n          EOF"),
+        ),
     ],
     ids=[
         "check-only",
@@ -232,6 +239,7 @@ jobs:
         "check-after-root",
         "job-off",
         "step-off-unspaced",
+        "in-heredoc-indented-marker",
     ],
 )
 def test_a_job_whose_apply_steps_were_removed_applies_nothing(
@@ -286,8 +294,13 @@ def test_a_listing_piped_into_the_apply_loop_applies_each_root(
 
 @pytest.mark.parametrize(
     "line",
-    ['echo "<<EOF"', "echo 'a <<-EOF'", "true  # writes <<EOF later"],
-    ids=["double-quoted", "single-quoted", "in-comment"],
+    [
+        'echo "<<EOF"',
+        "echo 'a <<-EOF'",
+        "true  # writes <<EOF later",
+        "cat <<-EOF > notes\n          \tnote\n          \tEOF",
+    ],
+    ids=["double-quoted", "single-quoted", "in-comment", "tab-indented-close"],
 )
 def test_a_heredoc_marker_inside_quotes_or_a_comment_hides_no_apply(
     tmp_path: Path, line: str
@@ -428,8 +441,18 @@ def test_a_comment_marker_inside_a_string_or_comment_hides_no_policy(
         'pattern = "%{ if true }${"/*"}%{ endif }"',
         'pattern = "${{ a = "}" }.a}/*"',
         'pattern = "${format(/* } */ "%s/*", "project")}"',
+        'pattern = "${format( // } "/*\n    "%s", "project")}"',
+        'pattern = "${format( # } "/*\n    "%s", "project")}"',
     ],
-    ids=["join", "format", "directive", "brace-in-inner-string", "brace-in-comment"],
+    ids=[
+        "join",
+        "format",
+        "directive",
+        "brace-in-inner-string",
+        "brace-in-comment",
+        "brace-in-slash-comment",
+        "brace-in-hash-comment",
+    ],
 )
 def test_a_string_inside_an_interpolation_hides_no_later_resource(
     tmp_path: Path, local: str
