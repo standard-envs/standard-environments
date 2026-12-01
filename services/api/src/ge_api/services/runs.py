@@ -117,6 +117,11 @@ from ge_api.services.visibility import (
     visible_to,
 )
 from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY
+from ge_core.harbor.attempt_outcome import (
+    ATTEMPT_FAILURE_KEY,
+    MAX_MESSAGE_CHARS,
+    exception_detail,
+)
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.job_env import (
     refused_job_env_selector_names,
@@ -210,6 +215,74 @@ class RunRow:
     can_retry_agent: bool = False
     solved: bool | None = None
     human_preference: HumanPreferenceRead | None = None
+    failure_trial_id: UUID | None = None
+
+
+# Review note: raw truncation before whitespace collapse breaks correlation on
+# whitespace-heavy messages and adds an unsubstantiated cap; /runs reads stored
+# rows and live hydration gates this expression to failed jobs only.
+def _bounded_exception_message_sql(
+    expr: sa.ColumnElement[str | None],
+) -> sa.ColumnElement[str | None]:
+    """Collapse whitespace, trim, and keep head/tail `MAX_MESSAGE_CHARS` slices in
+    SQL so `exception_detail` matches without pulling raw oversized payloads."""
+    normalized = sa.func.btrim(sa.func.regexp_replace(expr, r"\s+", " ", "g"))
+    return sa.case(
+        (
+            sa.func.char_length(normalized) > MAX_MESSAGE_CHARS,
+            sa.func.left(normalized, MAX_MESSAGE_CHARS)
+            + " "
+            + sa.func.right(normalized, MAX_MESSAGE_CHARS),
+        ),
+        else_=normalized,
+    )
+
+
+def failure_evidence_columns() -> tuple[Any, Any, Any]:
+    """SQL expressions for platform attempt text and bounded Harbor exception text."""
+    return (
+        Trial.harbor_payload[ATTEMPT_FAILURE_KEY]["message"].astext.label(
+            "attempt_failure_message"
+        ),
+        Trial.exception_type,
+        _bounded_exception_message_sql(
+            Trial.harbor_payload["exception_info"]["exception_message"].astext
+        ).label("exception_message"),
+    )
+
+
+class FailureTrialEvidence(NamedTuple):
+    """One trial's stored failure text for correlating a run's `last_error`."""
+
+    trial_id: UUID
+    attempt_message: str | None
+    exception_type: str | None
+    exception_message: str | None
+
+
+def matching_failure_trial(
+    rows: Sequence[FailureTrialEvidence], error: str | None
+) -> UUID | None:
+    """The trial whose stored failure names *error*, or the lone trial;
+    None when several trials match or disagree."""
+    if error is not None:
+        ids = [
+            row.trial_id
+            for row in rows
+            if row.attempt_message == error
+            or (
+                row.exception_type is not None
+                and exception_detail(
+                    row.exception_type, {"exception_message": row.exception_message}
+                )
+                == error
+            )
+        ]
+        if len(ids) == 1:
+            return ids[0]
+        if ids:
+            return None
+    return rows[0].trial_id if len(rows) == 1 else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -613,6 +686,7 @@ def run_public_read(row: RunRow) -> RunRead:
         failure_stage=job.failure_stage,
         failure_reason=job.failure_reason,
         failure_retryable=job.failure_retryable,
+        failure_trial_id=row.failure_trial_id,
         can_retry_agent=row.can_retry_agent,
         retry_of_job_id=job.retry_of_job_id,
         retry_of_trial_id=job.retry_of_trial_id,
@@ -1322,6 +1396,9 @@ async def read_trial_summaries(
 
 
 #: The `RunRead` fields `_trial_evidence_by_job` and `best_of_trials` derive per trial.
+# Review note: Zero publishes no run_list_parts.body for any DERIVED_RUN_FIELDS
+# (tables/run_list_rows.py:127, zero-display-sync.md:328); non-mixed runs store
+# failure_trial_id in run_list_rows.row and REST overlays parts for mixed runs.
 DERIVED_RUN_FIELDS = (
     "best_reward",
     "solved",
@@ -1331,6 +1408,7 @@ DERIVED_RUN_FIELDS = (
     "reasoning_efforts",
     "retained_metrics",
     "cost_usd",
+    "failure_trial_id",
 )
 
 
@@ -1497,6 +1575,9 @@ def subset_run_read(
         ),
         retained_metrics=retained,
         retained_cost_usd=cost,
+        failure_trial_id=(
+            row.failure_trial_id if row.failure_trial_id in allowed else None
+        ),
         reasoning_efforts=(
             tuple(efforts)
             if efforts
@@ -1505,6 +1586,25 @@ def subset_run_read(
     )
     dumped = run_public_read(subset).model_dump(mode="json")
     return {name: dumped[name] for name in DERIVED_RUN_FIELDS}
+
+
+def _visible_failure_trial_id(
+    job: JobSubmission,
+    evidence: _PageTrialProjections,
+    *,
+    all_trials: bool,
+) -> UUID | None:
+    """Correlate a failed job's error to its trial when visible to the viewer."""
+    if not (job.last_error or job.failure_stage or job.failure_reason):
+        return None
+    matched = matching_failure_trial(
+        evidence.failure_evidence.get(job.job_id, ()), job.last_error
+    )
+    if matched is None:
+        return None
+    if all_trials or matched in evidence.visible_trials.get(job.job_id, ()):
+        return matched
+    return None
 
 
 async def _hydrate_run_rows(
@@ -1516,6 +1616,13 @@ async def _hydrate_run_rows(
 ) -> list[RunRow]:
     """Attach bounded trial/config/replacement projections to selected jobs."""
     job_ids = [row.job.job_id for row in fetched]
+    failed_job_ids = frozenset(
+        row.job.job_id
+        for row in fetched
+        if row.job.last_error is not None
+        or row.job.failure_stage is not None
+        or row.job.failure_reason is not None
+    )
     visible = (
         None
         if all_trials
@@ -1523,7 +1630,9 @@ async def _hydrate_run_rows(
         if principal
         else public_task_trial_clause()
     )
-    evidence = await _trial_evidence_by_job(session, job_ids, visible)
+    evidence = await _trial_evidence_by_job(
+        session, job_ids, visible, failed_job_ids=failed_job_ids
+    )
     readable_trial_ids = (
         [t for ids in evidence.trials.values() for t in ids]
         if all_trials
@@ -1557,6 +1666,9 @@ async def _hydrate_run_rows(
             can_retry_agent=row.can_retry_agent,
             solved=solved,
             human_preference=preferences.get(row.job.job_id),
+            failure_trial_id=_visible_failure_trial_id(
+                row.job, evidence, all_trials=all_trials
+            ),
             trial_ids=evidence.trials.get(row.job.job_id, ()),
             trial_rewards={
                 trial_id: grades[trial_id].display_reward
@@ -1746,18 +1858,42 @@ class _PageTrialProjections:
         default_factory=dict
     )
     has_hidden: frozenset[UUID] = frozenset()
+    failure_evidence: dict[UUID, tuple[FailureTrialEvidence, ...]] = dataclass_field(
+        default_factory=dict
+    )
+    visible_trials: dict[UUID, frozenset[UUID]] = dataclass_field(default_factory=dict)
 
 
 async def _trial_evidence_by_job(
     session: AsyncSession,
     job_ids: Sequence[UUID],
     visible: sa.ColumnElement[bool] | None = None,
+    *,
+    failed_job_ids: frozenset[UUID] = frozenset(),
 ) -> _PageTrialProjections:
     """Batch authoritative grade/config IDs apart from visible receipt usage, counting
     scored record-less trials by reason; a page does no per-row disk or network work."""
     if not job_ids:
         return _PageTrialProjections()
     is_visible = (sa.true() if visible is None else visible).label("is_visible")
+    if failed_job_ids:
+        failed_in = Trial.job_id.in_(sorted(failed_job_ids))
+        attempt_col, exc_type_col, exc_msg_col = failure_evidence_columns()
+        failure_cols: tuple[Any, Any, Any] = (
+            sa.case((failed_in, attempt_col), else_=sa.null()).label(
+                "attempt_failure_message"
+            ),
+            sa.case((failed_in, exc_type_col), else_=sa.null()).label("exception_type"),
+            sa.case((failed_in, exc_msg_col), else_=sa.null()).label(
+                "exception_message"
+            ),
+        )
+    else:
+        failure_cols = (
+            sa.null().label("attempt_failure_message"),
+            sa.null().label("exception_type"),
+            sa.null().label("exception_message"),
+        )
     trial_rows = await session.execute(
         sa.select(
             Trial.job_id,
@@ -1773,6 +1909,7 @@ async def _trial_evidence_by_job(
             authoritative_trial(Trial).label("is_authoritative"),
             Job.n_total_trials,
             is_visible,
+            *failure_cols,
         )
         .outerjoin(Job, Job.job_id == Trial.job_id)
         .where(Trial.job_id.in_(list(job_ids)))
@@ -1783,6 +1920,8 @@ async def _trial_evidence_by_job(
     summaries: dict[UUID, list[dict[str, Any]]] = {}
     expected_counts: dict[UUID, int | None] = {}
     hidden_counts: dict[UUID, int] = {}
+    failure_evidence: dict[UUID, list[FailureTrialEvidence]] = {}
+    visible_trials: dict[UUID, set[UUID]] = {}
     for (
         job_id,
         trial_id,
@@ -1793,14 +1932,24 @@ async def _trial_evidence_by_job(
         is_authoritative,
         expected_count,
         can_read,
+        attempt_message,
+        exception_type,
+        exception_message,
     ) in trial_rows.all():
         if job_id is not None:
             expected_counts[job_id] = expected_count
+            if job_id in failed_job_ids:
+                failure_evidence.setdefault(job_id, []).append(
+                    FailureTrialEvidence(
+                        trial_id, attempt_message, exception_type, exception_message
+                    )
+                )
             if is_authoritative:
                 trials.setdefault(job_id, []).append(trial_id)
             if not can_read:
                 hidden_counts[job_id] = hidden_counts.get(job_id, 0) + 1
                 continue
+            visible_trials.setdefault(job_id, set()).add(trial_id)
             summaries.setdefault(job_id, []).append(
                 summary
                 if isinstance(summary, dict)
@@ -1885,6 +2034,12 @@ async def _trial_evidence_by_job(
             is not None
         },
         has_hidden=frozenset(hidden_counts),
+        failure_evidence={
+            job_id: tuple(items) for job_id, items in failure_evidence.items()
+        },
+        visible_trials={
+            job_id: frozenset(ids) for job_id, ids in visible_trials.items()
+        },
     )
 
 
