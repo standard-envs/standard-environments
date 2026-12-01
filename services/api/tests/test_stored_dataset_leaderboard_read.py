@@ -660,6 +660,7 @@ async def test_missing_header_data_mark_single_snapshot_and_public_gap_paging(
     assert "tasks.visibility" in snapshot_sql and "tasks.state" in snapshot_sql
     assert "stored_dataset_rounds.trial_ids" in snapshot_sql
     assert "purged_at" in snapshot_sql and "owner_only" in snapshot_sql
+    assert "trial_outcomes.root_trial_id" in snapshot_sql
     # Both incomplete count and nearest CTE filter out rounds with no public gaps.
     nearest_cte = snapshot_sql[
         snapshot_sql.index("nearest_stored_incomplete") : snapshot_sql.index(

@@ -154,15 +154,20 @@ it("shows Building for a public dataset board and refreshes on its leaderboard w
     vi.mocked(fetchRunGroups).mockImplementation(originalGroups);
     vi.mocked(fetchAllDatasetLeaderboard).mockImplementation(originalLeaderboard);
   });
+  window.history.replaceState(null, "", `/?view=analyze&compare=${roundId}&baseline=${roundId}`);
   mount("dataset", undefined, undefined, true);
   await openAnalyze();
   expect(await screen.findByText(BUILDING_PAGE)).toBeInTheDocument();
+  // Saved round selections stay intact while the stored board is building.
+  expect(new URLSearchParams(window.location.search).getAll("compare")).toEqual([roundId]);
+  expect(new URLSearchParams(window.location.search).get("baseline")).toBe(roundId);
   act(() => { markReady(); });
   building = false;
   const subject = liveSubject.leaderboard(FIRST);
   expect(subject).not.toBeNull();
   act(() => { if (subject) emitChange([subject]); });
-  expect(await screen.findByRole("checkbox", { name: /ready-model · ready-harness@1\.0\.0 · high · Round 1/ })).toBeInTheDocument();
+  expect(await screen.findByRole("checkbox", { name: /ready-model · ready-harness@1\.0\.0 · high · Round 1/ })).toBeChecked();
+  expect(screen.getByRole("radio", { name: /Baseline ready-model · ready-harness@1\.0\.0 · high · Round 1/ })).toBeChecked();
   expect(screen.queryByText(BUILDING_PAGE)).not.toBeInTheDocument();
 });
 

@@ -5829,7 +5829,11 @@ async def test_dataset_leaderboard_reads_its_status_before_its_scores(
         if "stored_dataset_round_rows" in statement
     )
     assert status_idx < rows_idx
-    assert not any("trial_outcomes" in statement for statement in statements)
+    assert not any(
+        "complete_community_rounds" in statement
+        or "numbered_stored_trials" in statement
+        for statement in statements
+    )
 
 
 async def test_dataset_leaderboard_status_ignores_hidden_member_tasks(

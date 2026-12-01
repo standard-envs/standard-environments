@@ -709,7 +709,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   }
   useEffect(() => {
     // Remove unavailable saved selections together with their baseline configuration.
-    if (!list.data || savedSelection === null || unresolvedSelection || modelRows) return;
+    if (!list.data || savedSelection === null || unresolvedSelection || modelRows || rowsBuilding) return;
     const ids = available.map((c) => c.id);
     // Metrics shows a saved run pick as its row; the pick stays for GE Analyze until the lineup changes.
     const held = (id: string) => ids.includes(customBoard ? id.replace(/\/run:.*$/, "") : id);
@@ -726,7 +726,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     else url.searchParams.delete("baseline");
     replaceUrl(`${url.pathname}${url.search}`);
     rememberSelection(storageKey, url.searchParams);
-  }, [list.data, params, baseline, available, requested, savedSelection, storageKey, unresolvedSelection, customBoard, modelRows]);
+  }, [list.data, params, baseline, available, requested, savedSelection, storageKey, unresolvedSelection, customBoard, modelRows, rowsBuilding]);
   const savedLineup = savedRows.join("\n"), readLineup = askedRows.join("\n");
   useEffect(() => {
     // A lineup saved with board keys is rewritten once with the saved groups' ids, in the URL and the remembered selection.
