@@ -403,8 +403,8 @@ def _dependencies_revoked_expr() -> sa.ColumnElement[bool]:
         JobSubmission.job_id == Trial.job_id,
         JobSubmission.purged_at.is_not(None),
     ).correlate(Trial)
-    # A purged source job whose surviving regrade is still in `trial_ids` remains
-    # valid on rebuild (`_scoped_stored_trials` checks `purged_at` on the regrade).
+    # A lineage root whose surviving regrade is still in `trial_ids` remains admitted
+    # on rebuild (`_scoped_stored_trials` enforces visibility/purge on the regrade).
     root_of_kept_regrade = (
         sa.exists()
         .where(
@@ -419,8 +419,10 @@ def _dependencies_revoked_expr() -> sa.ColumnElement[bool]:
         .select_from(Trial)
         .where(
             Trial.trial_id == sa.any_(StoredDatasetRounds.trial_ids),
-            trial_readable_to(None),
-            sa.or_(unpurged, root_of_kept_regrade),
+            sa.or_(
+                sa.and_(trial_readable_to(None), unpurged),
+                root_of_kept_regrade,
+            ),
         )
         .correlate(StoredDatasetRounds)
         .scalar_subquery()

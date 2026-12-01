@@ -663,12 +663,24 @@ export function useDatasetLeaderboard(
     ...completed,
     refetch,
     isFetching: completed.isFetching || (allCompleted && progress.isFetching),
-    data: allCompleted && completed.data && progress.data ? {
-      ...completed.data,
-      nearestIncompleteRound: progress.data.nearestIncompleteRound,
-      incompleteRoundTotal: progress.data.incompleteRoundTotal,
-      incompleteRoundOffset: progress.data.incompleteRoundOffset,
-    } : completed.data,
+    data: allCompleted && completed.data && progress.data ? (
+      progress.data.building ? {
+        ...completed.data,
+        items: [],
+        total: 0,
+        nearestIncompleteRound: null,
+        incompleteRoundTotal: 0,
+        incompleteRoundOffset: 0,
+        scoresUpdating: false,
+        scoresStale: false,
+        building: true,
+      } : {
+        ...completed.data,
+        nearestIncompleteRound: progress.data.nearestIncompleteRound,
+        incompleteRoundTotal: progress.data.incompleteRoundTotal,
+        incompleteRoundOffset: progress.data.incompleteRoundOffset,
+      }
+    ) : completed.data,
     progressError: allCompleted ? progress.error : null,
     progressPending: allCompleted && progress.isPending,
     // True while the progress read shows the page cached under the other `heldRound` key until its own read answers.
