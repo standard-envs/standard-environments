@@ -24,3 +24,9 @@
   kind: reread
   status: pass
   method: "After Gitar's #3071 finding, searched the note for BASE's stored-key rule (projector inputs, retried_attempts, agent_failure, the STA-110 stale-row sentence) and read both passages against analyze_queries.RAW, _filled and metric_registry.STORED_METRICS. Passages naming neither were not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-110-board-parts-cleanup"
+  at: "2026-12-01T05:55:15.695671Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, one of its sources, changed. Searched the body for criteri, judge, rubric, grader, reward:, metric_key, trial_metric_values, STORED_METRICS and cells; the hits name only a campaign's locked judge and its tiles, none of the grader keys, judge cells, Rubric rows or BASE stored-key rule this PR changes. The note was not otherwise read."
