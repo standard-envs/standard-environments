@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import threading
 import time
 from typing import Any
@@ -77,3 +78,33 @@ async def test_list_jobs_keeps_region_order_when_no_region_fails() -> None:
         f"projects/{PROJECT}/locations/slow/jobs/slow",
         f"projects/{PROJECT}/locations/fast/jobs/fast",
     ]
+
+
+class _HeldRegionApi(_RegionApi):
+    """Fake Batch API whose one region blocks until the test releases it."""
+
+    def __init__(self) -> None:
+        """Start with the region not yet entered and not released."""
+        super().__init__()
+        self.entered = threading.Event()
+        self.release = threading.Event()
+
+    def list_jobs(self, *, request: Any) -> list[batch_v1.Job]:
+        """Enter the region, then block until the test releases it."""
+        self.entered.set()
+        self.release.wait(timeout=5)
+        return []
+
+
+async def test_cancelled_caller_returns_before_region_threads_finish() -> None:
+    """Cancellation reaches the caller while the region thread is still blocked."""
+    api = _HeldRegionApi()
+    client = _google_batch(api)
+    task = asyncio.ensure_future(client.list_jobs("filter", regions=["held"]))
+    try:
+        assert await asyncio.to_thread(api.entered.wait, 1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=1)
+    finally:
+        api.release.set()

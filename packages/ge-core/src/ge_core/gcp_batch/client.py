@@ -514,10 +514,7 @@ class GoogleBatchClient:
     async def list_jobs(
         self, label_filter: str, *, regions: Sequence[str]
     ) -> list[BatchJobView]:
-        """List matching jobs across *regions* concurrently, preserving region order.
-
-        The first error to occur is raised, but only after every region has finished.
-        """
+        """List matching jobs across *regions* concurrently, in region order."""
 
         def _list_region(region: str) -> list[BatchJobView]:
             """Fetch every matching job page in one *region*."""
