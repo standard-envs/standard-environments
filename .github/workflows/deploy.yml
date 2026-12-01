@@ -585,9 +585,15 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/target"
+          # Review 2026-12-01 asked to skip a merge without the registry, as the terraform job
+          # does: every gateway apply attempt since #3044 is on a merge with it, and the decide
+          # step refuses a merge the newest attempt contains, so none without it gets here.
           git archive "$COMMIT" infra/litellm infra/terraform-roots.toml | tar -x -C "$RUNNER_TEMP/target"
           root="$(uv run --no-project python scripts/terraform_roots.py deploy --job gateway --one \
             --repo "$RUNNER_TEMP/target")"
+          # Review 2026-12-01 (CWE-74, a newline in the registry path adds BASH_ENV): only a
+          # merge to main writes that path, and the terraform job already checks out that merge
+          # and runs its own scripts on beast, so the path grants nothing a merge does not.
           echo "TF_ROOT=$RUNNER_TEMP/target/$root" >> "$GITHUB_ENV"
 
       # mise.toml states the Terraform pin once; the merge's own pin, since its archived
@@ -681,9 +687,8 @@ jobs:
             -f state="$OUTCOME" \
             -f log_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
 
-  # Every root infra/terraform-roots.toml gives this job, in its order: each merge plans the
-  # whole root, checks the saved plan (terraform_roots.py check-plan), applies a non-empty
-  # plan, and fails red when a fresh plan still shows changes.
+  # Each root infra/terraform-roots.toml gives this job, in order: plan it whole, check the saved
+  # plan (terraform_roots.py check-plan), apply it if not empty, and fail red if a fresh plan differs.
   terraform:
     needs: pending
     # A rollback re-releases images only; Terraform is applied only from merges.

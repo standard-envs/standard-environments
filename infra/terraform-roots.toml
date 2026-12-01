@@ -1,6 +1,5 @@
-# Every directory of .tf files under infra/: each root, in the order Deploy applies them, with
-# its job (terraform or gateway) or why none applies it, and each module a root calls.
-# scripts/terraform_roots.py refuses a directory missing here and reads no .tf file.
+# Each directory of .tf files under infra/: a root (in Deploy's order, with its job or why none
+# applies it) or a module; scripts/terraform_roots.py refuses any other and reads no .tf file.
 
 [[roots]]
 path = "infra/control-plane/dev"

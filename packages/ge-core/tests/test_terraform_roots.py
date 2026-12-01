@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -640,6 +641,48 @@ def test_the_job_refuses_unregistered_roots_before_it_applies_any() -> None:
 
     assert check < apply
     assert "terraform_roots.py deploy" in runs[apply]
+
+
+def test_the_loop_applies_each_root_deploy_prints_in_registry_order(
+    tmp_path: Path,
+) -> None:
+    """Review 2026-12-01: run the step itself, so the loop applies exactly the
+    terraform job's registry roots, in order, and skips gateway and exempt roots."""
+    registry = (
+        '[[roots]]\npath = "infra/b"\njob = "terraform"\n'
+        '[[roots]]\npath = "infra/gw"\njob = "gateway"\n'
+        '[[roots]]\npath = "infra/a"\njob = "terraform"\n'
+        '[[roots]]\npath = "infra/boot"\nexempt = "one-time"\n'
+    )
+    repo = _write(tmp_path / "repo", {"infra/terraform-roots.toml": registry})
+    (repo / "scripts").mkdir()
+    shutil.copy(ROOT / "scripts" / "terraform_roots.py", repo / "scripts")
+    calls = tmp_path / "calls"
+    stubs = {
+        repo / "scripts" / "terraform_apply_root.sh": f'echo "$1" >> {calls}\n',
+        tmp_path / "bin" / "uv": (
+            'while [ "$1" != python ]; do shift; done\nshift\n'
+            f'exec {sys.executable} "$@"\n'
+        ),
+    }
+    for path, body in stubs.items():
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("#!/usr/bin/env bash\n" + body)
+        path.chmod(0o755)
+    (tmp_path / "runner").mkdir()
+    env = {
+        **os.environ,
+        "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+        "RUNNER_TEMP": str(tmp_path / "runner"),
+    }
+    run = _steps()["Plan, apply and re-plan each root"]["run"]
+
+    done = subprocess.run(
+        ["bash", "-c", run], cwd=repo, env=env, capture_output=True, text=True
+    )
+
+    assert done.returncode == 0, done.stderr
+    assert calls.read_text().splitlines() == ["infra/b", "infra/a"]
 
 
 def _steps() -> dict[str, dict]:
