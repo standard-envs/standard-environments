@@ -7,11 +7,11 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
-from test_analyses_api import GZIP, OWNER, STRANGER, _report
-from test_custom_benchmark_rounds_api import ADMIN
-from test_custom_benchmark_rounds_api import _benchmark as _custom_benchmark
-from test_custom_benchmark_rounds_api import _group as _custom_group
-from test_group_void_rerun import _shared_job
+from analyses_api_support import GZIP, OWNER, STRANGER, _report
+from custom_benchmark_rounds_api_support import ADMIN
+from custom_benchmark_rounds_api_support import _benchmark as _custom_benchmark
+from custom_benchmark_rounds_api_support import _group as _custom_group
+from group_void_rerun_support import _shared_job
 
 from ge_api.db.tables import (
     AnalysisTrial,
