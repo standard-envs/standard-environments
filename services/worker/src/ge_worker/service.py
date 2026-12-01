@@ -4610,27 +4610,8 @@ class JobService:
     async def _credential_provenance(
         self, session: AsyncSession, job: JobSubmission
     ) -> tuple[CredentialSource, Callable[[str], str], UUID | None]:
-        """The tier this job ran under, and a scrubber for its artifacts.
-
-        Two things from one lookup because they need the same row and the same
-        secrets, and doing them separately would read the vault twice per job.
-
-        The tier is the immutable pre-launch snapshot of what was injected.
-
-        **A scrubber is always returned, never None.** The exact-value half
-        needs the submitter's secrets; the *shape* half needs nothing and is
-        the only thing standing between an artifact and a credential the vault
-        has never seen -- which is exactly the platform-metered case, where the
-        token being echoed came from the host rather than from us. Returning
-        None there turned the shape pass off on precisely the path that has no
-        other defence.
-
-        **Revoked credentials and fallback residual.** Bound and submitter vault keys
-        that still exist are included via `_run_redaction_secrets`, and shape patterns
-        always run. Once revocation deletes a credential's vault blob and invalidates
-        any launch capture, this path falls back to remaining live keys plus shapes, so
-        an opaque revoked key with no recognized shape is not masked by exact value.
-        """
+        """Return the job's pre-launch tier and a live-key-plus-shape scrubber;
+        once a revoked opaque key's blob and capture are deleted, only shapes remain."""
         # **Any role, not just the agent.** The gate's oracle rung binds only a
         # judge -- all of its spend *is* the judge's -- and keying on AGENT
         # meant that job recorded OWNER_KEYS or UNKNOWN, built no scrubber for

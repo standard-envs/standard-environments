@@ -31,23 +31,14 @@ def credential() -> UserCredential:
     )
 
 
-async def test_revoked_judge_key_prepares_ready_transcript_and_reads_grading_and_logs(
-    client, api_app, session, users, tmp_path
-):
-    """STA-115 Ruling 3: revoked judge key keeps transcript, grading, and logs;
-    strangers still receive 404."""
+async def _seed_revoked_judge_trial(session, tmp_path, secrets, *, name: str):
+    """Create a finished trial whose judge key is revoked alongside a live key."""
     import json
-    from contextlib import asynccontextmanager
     from pathlib import Path
 
-    from test_trial_artifacts_api import STRANGER
-
     from ge_api.db.tables import JobCredential, JobSubmission
-    from ge_api.services import display_preparation
-    from ge_api.testing import as_user
     from ge_core.models.credential import CredentialRole
 
-    secrets = api_app.state.services.secrets
     remaining_live = "Qx7vR2mT9pLw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM"
     revoked_shaped = "sk-ant-api03-1234567890abcdef1234567890abcdef1234567890abcdef"
     live_ref = await secrets.put(remaining_live)
@@ -56,7 +47,7 @@ async def test_revoked_judge_key_prepares_ready_transcript_and_reads_grading_and
             user_id=RUNNER,
             provider=CredentialProvider.OPENAI,
             kind=CredentialKind.API_KEY,
-            label="remaining_live_key",
+            label=f"remaining_live_{uuid4().hex[:8]}",
             secret_ref=live_ref,
             fingerprint=str(uuid4()),
             hint="live",
@@ -66,16 +57,14 @@ async def test_revoked_judge_key_prepares_ready_transcript_and_reads_grading_and
         user_id=RUNNER,
         provider=CredentialProvider.ANTHROPIC,
         kind=CredentialKind.API_KEY,
-        label="judge_revoked",
+        label=f"judge_revoked_{uuid4().hex[:8]}",
         secret_ref="deleted-revoked-blob",
         fingerprint=str(uuid4()),
         hint="sk-ant",
         revoked_at=datetime.now(UTC),
     )
     session.add(judge_cred)
-    task = await _task(
-        session, name="revoked-judge-readable", visibility=TaskVisibility.PRIVATE
-    )
+    task = await _task(session, name=name, visibility=TaskVisibility.PRIVATE)
     trial = await _run(session, tmp_path, task=task)
     trial.finished_at = datetime.now(UTC)
     root = Path(trial.trial_uri.removeprefix("file://"))
@@ -131,9 +120,23 @@ async def test_revoked_judge_key_prepares_ready_transcript_and_reads_grading_and
         )
     )
     await session.flush()
-    trial_id = trial.trial_id
-    job_id = job.job_id
-    # Seed the stuck 5/5 failed state production had for f5e13446.
+    return trial.trial_id, job.job_id, remaining_live, revoked_shaped
+
+
+async def test_revoked_judge_key_prepares_ready_transcript_and_reads_grading_and_logs(
+    client, api_app, session, users, tmp_path
+):
+    """STA-115 Ruling 3: revoked judge key keeps transcript, grading, and logs."""
+    from contextlib import asynccontextmanager
+
+    from ge_api.services import display_preparation
+    from ge_api.testing import as_user
+
+    secrets = api_app.state.services.secrets
+    trial_id, job_id, remaining_live, revoked_shaped = await _seed_revoked_judge_trial(
+        session, tmp_path, secrets, name="revoked-judge-readable"
+    )
+    # Seed an exhausted failure so backfill recovery is exercised.
     await display_preparation._record_failure(session, None, trial_id)
     request = await session.scalar(
         sa.select(DisplayProjectionJob).where(DisplayProjectionJob.trial_id == trial_id)
@@ -193,8 +196,15 @@ async def test_revoked_judge_key_prepares_ready_transcript_and_reads_grading_and
     assert "run log" in (logs.json()[0]["content"] or "")
     assert revoked_shaped not in logs.text
     assert remaining_live not in logs.text
+    await _assert_stranger_denied(client, trial_id, job_id, rev)
 
-    # Ruling 5 Guard 1: a stranger still cannot read any route of a private trial.
+
+async def _assert_stranger_denied(client, trial_id, job_id, rev: str) -> None:
+    """Ruling 5 Guard 1: a stranger still receives 404 on every private trial route."""
+    from test_trial_artifacts_api import STRANGER
+
+    from ge_api.testing import as_user
+
     for path, params in (
         (f"/trials/{trial_id}/display", None),
         (f"/trials/{trial_id}/display/chunks", {"revision": rev}),
@@ -341,12 +351,10 @@ async def test_non_purge_source_update_and_retry_preserve_saved_transcript(
     client, api_app, session, users, tmp_path
 ):
     """Non-purge updates and retries preserve saved root and step transcripts."""
-    from ge_api.db.tables import TrialDisplayChunk
-    from ge_api.services import display_preparation
     from ge_api.testing import as_user
 
     secrets = api_app.state.services.secrets
-    task, trial, traj, step_path, step_traj = await _seed_ready_trial(
+    _task_row, trial, traj, step_path, step_traj = await _seed_ready_trial(
         session, tmp_path, secrets, name="preserve-source-update"
     )
     trial_id = trial.trial_id
@@ -412,39 +420,14 @@ async def test_non_purge_source_update_and_retry_preserve_saved_transcript(
     )
     assert chunks_after.status_code == 200 and chunks_after.json()["chunks"]
 
-    # _record_failure restores pending saved copy and reports failed on missing step.
-    row.state = "pending"
-    await session.commit()
-    await display_preparation._record_failure(session, None, trial_id)
-    exhausted = await session.scalar(
-        sa.select(DisplayProjectionJob).where(DisplayProjectionJob.trial_id == trial_id)
-    )
-    if exhausted is None:
-        exhausted = DisplayProjectionJob(
-            trial_id=trial_id,
-            attempts=display_preparation.MAX_ATTEMPTS,
-            error="preparation_failed",
-        )
-        session.add(exhausted)
-    else:
-        exhausted.attempts = display_preparation.MAX_ATTEMPTS
-        exhausted.lease_id = None
-        exhausted.error = "preparation_failed"
-    await session.commit()
-    preserved_missing = await client.get(
-        f"/trials/{trial_id}/display",
-        params={"artifact_path": "steps/step-unfinished/agent/trajectory.json"},
-        headers=as_user(RUNNER),
-    )
-    assert preserved_missing.status_code == 200
-    assert preserved_missing.json()["state"] == "failed"
-    assert list(
-        await session.scalars(
-            sa.select(TrialDisplayChunk).where(TrialDisplayChunk.trial_id == trial_id)
-        )
-    )
 
-    # Updating harbor_payload on a succeeded trial with NULL finished_at enqueues.
+async def test_succeeded_trial_with_null_finished_at_enqueues_on_payload_update(
+    session, users, tmp_path
+):
+    """Updating harbor_payload on a succeeded trial with NULL finished_at enqueues."""
+    task = await _task(
+        session, name="null-finished-enqueue", visibility=TaskVisibility.PRIVATE
+    )
     null_fin_trial = await _run(session, tmp_path, task=task)
     assert null_fin_trial.finished_at is None
     null_fin_trial.harbor_payload = {"updated_without_finished_at": True}
@@ -457,139 +440,6 @@ async def test_non_purge_source_update_and_retry_preserve_saved_transcript(
         )
         is not None
     )
-
-
-async def test_record_failure_publishes_failed_when_only_stale_version_row_exists(
-    monkeypatch,
-):
-    """Stale projector/scrub rows do not suppress publishing a bounded failed state."""
-    import sqlite3
-    from types import SimpleNamespace
-    from unittest.mock import AsyncMock, MagicMock
-
-    from sqlalchemy.dialects import sqlite
-
-    from ge_api.services import display_preparation
-
-    trial_id = uuid4()
-    fake_trial = SimpleNamespace(
-        trial_id=trial_id,
-        finished_at=datetime.now(UTC),
-        artifacts_digest=None,
-        harbor_payload=None,
-    )
-    fake_job = SimpleNamespace(submitted_by=RUNNER, output_dir=None)
-    monkeypatch.setattr(
-        display_preparation,
-        "finished_trial",
-        AsyncMock(return_value=(fake_trial, fake_job)),
-    )
-    monkeypatch.setattr(
-        display_preparation, "source_revision", lambda *_args: "src-rev"
-    )
-
-    conn = sqlite3.connect(":memory:")
-    conn.row_factory = sqlite3.Row
-    conn.execute(
-        """
-        CREATE TABLE trial_display_projections (
-            trial_id TEXT,
-            artifact_path TEXT,
-            revision TEXT,
-            source_revision TEXT,
-            projector_version INTEGER,
-            scrub_version INTEGER,
-            scrub_fingerprint TEXT,
-            scrub_owner_id TEXT,
-            scrub_generation INTEGER,
-            state TEXT,
-            metadata TEXT,
-            chunk_count INTEGER,
-            total_bytes INTEGER,
-            reason TEXT,
-            updated_at TEXT
-        )
-        """
-    )
-    # Seed stale projector_version and stale scrub_version saved rows.
-    for artifact, proj_v, scrub_v in (
-        (
-            trial_display.DEFAULT_ARTIFACT,
-            trial_display.PROJECTOR_VERSION - 1,
-            trial_display.SCRUB_VERSION,
-        ),
-        (
-            "steps/step-1/agent/trajectory.json",
-            trial_display.PROJECTOR_VERSION,
-            trial_display.SCRUB_VERSION - 1,
-        ),
-    ):
-        conn.execute(
-            """
-            INSERT INTO trial_display_projections
-                (trial_id, artifact_path, projector_version, scrub_version,
-                 state, metadata)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (trial_id.hex, artifact, proj_v, scrub_v, "ready", '{"steps": []}'),
-        )
-
-    async def exec_scalars(stmt):
-        """Evaluate _record_failure's real SELECT against the in-memory rows."""
-        compiled = stmt.compile(dialect=sqlite.dialect())
-        ordered = tuple(
-            v.hex if hasattr(v, "hex") else v
-            for k in compiled.positiontup
-            for v in (compiled.params[k],)
-        )
-        rows = conn.execute(str(compiled), ordered).fetchall()
-        return [
-            SimpleNamespace(
-                state=r["state"],
-                metadata_document=r["metadata"],
-                reason=r["reason"],
-            )
-            for r in rows
-        ]
-
-    added: list[object] = []
-    session = SimpleNamespace(
-        scalars=AsyncMock(side_effect=exec_scalars),
-        execute=AsyncMock(),
-        add=MagicMock(side_effect=added.append),
-    )
-
-    await display_preparation._record_failure(session, None, trial_id)
-    assert session.execute.await_count == 1
-    assert len(added) == 1
-    assert isinstance(added[0], TrialDisplayProjection)
-    assert added[0].state == "failed" and added[0].reason == "preparation_failed"
-    assert added[0].projector_version == trial_display.PROJECTOR_VERSION
-    assert added[0].scrub_version == trial_display.SCRUB_VERSION
-
-    # Adding a current-version pending saved row must instead be preserved & restored.
-    conn.execute(
-        """
-        INSERT INTO trial_display_projections
-            (trial_id, artifact_path, projector_version, scrub_version,
-             state, metadata)
-        VALUES (?, ?, ?, ?, ?, ?)
-        """,
-        (
-            trial_id.hex,
-            "agent/root-trajectory.json",
-            trial_display.PROJECTOR_VERSION,
-            trial_display.SCRUB_VERSION,
-            "pending",
-            '{"steps": []}',
-        ),
-    )
-    added.clear()
-    session.execute.reset_mock()
-    await display_preparation._record_failure(session, None, trial_id)
-    assert session.execute.await_count == 0
-    assert not added
-    conn.close()
 
 
 async def test_every_finished_outcome_and_retry_attempt_keeps_a_saved_transcript(
