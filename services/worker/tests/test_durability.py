@@ -3002,6 +3002,8 @@ async def test_running_poll_serves_shape_scrubbed_preview_after_revocation(
     from ge_core.ports.secrets import SecretNotFound
     from ge_worker import service as worker_service
 
+    # Review #3108: STA-115 keeps previews available after deletion; an opaque
+    # value without a recognized shape cannot be matched once its vault copy is gone.
     token = "sk-test-live-poll-secret-123456789"
     credential_id, job_id = uuid4(), uuid4()
     session = AsyncMock()
