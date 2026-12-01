@@ -542,6 +542,7 @@ describe("RunsSurface table", () => {
     ).toBeVisible();
   });
 
+  /** Verifies multi-trial failed runs download the correlated failed trial's log. */
   it("opens the correlated failed trial's verifier log on a multi-trial run (STA-67)", async () => {
     const passingTrialId = "11111111-1111-4111-8111-111111111111";
     const failedTrialId = "22222222-2222-4222-8222-222222222222";
@@ -586,6 +587,7 @@ describe("RunsSurface table", () => {
     });
   });
 
+  /** Verifies explicit null failureTrialId does not fall back to soleTrialId. */
   it("honors explicit null failureTrialId instead of falling back to a lone visible trial (STA-67)", async () => {
     const visibleTrialId = "11111111-1111-4111-8111-111111111111";
     vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(

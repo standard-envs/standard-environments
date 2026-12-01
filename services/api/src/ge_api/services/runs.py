@@ -214,37 +214,19 @@ class RunRow:
     failure_trial_id: UUID | None = None
 
 
-#: Max chars pulled per trial failure string in SQL (above 500-char `bounded_message`).
-_FAILURE_TEXT_BOUND = 4096
-
-
-def bounded_failure_text_sql(
-    expr: sa.ColumnElement[str | None],
-) -> sa.ColumnElement[str | None]:
-    """Keep head and tail of *expr* within `_FAILURE_TEXT_BOUND` chars in SQL so a
-    batch cannot materialize megabytes of exception text in Python."""
-    half = _FAILURE_TEXT_BOUND // 2
-    trimmed = sa.func.btrim(expr)
-    return sa.case(
-        (
-            sa.func.char_length(trimmed) > _FAILURE_TEXT_BOUND,
-            sa.func.left(trimmed, half) + " " + sa.func.right(trimmed, half),
-        ),
-        else_=trimmed,
-    )
-
-
+# Review note: Code rule 12 forbids length caps without a dated incident, and raw
+# SQL truncation before `exception_message` collapses whitespace breaks
+# `exception_detail` parity; select raw fields matching `run_groups._failure_trials`.
 def failure_evidence_columns() -> tuple[Any, Any, Any]:
-    """Bounded SQL expressions for a trial's failure text and exception detail."""
+    """SQL expressions for a trial's stored failure text and exception detail."""
     return (
-        sa.func.left(
-            Trial.harbor_payload[ATTEMPT_FAILURE_KEY]["message"].astext,
-            _FAILURE_TEXT_BOUND,
-        ).label("attempt_failure_message"),
+        Trial.harbor_payload[ATTEMPT_FAILURE_KEY]["message"].astext.label(
+            "attempt_failure_message"
+        ),
         Trial.exception_type,
-        bounded_failure_text_sql(
-            Trial.harbor_payload["exception_info"]["exception_message"].astext
-        ).label("exception_message"),
+        Trial.harbor_payload["exception_info"]["exception_message"].astext.label(
+            "exception_message"
+        ),
     )
 
 
@@ -1393,10 +1375,9 @@ async def read_trial_summaries(
 
 
 #: The `RunRead` fields `_trial_evidence_by_job` and `best_of_trials` derive per trial.
-# Review note (PR #3117, Zero read path for restricted failure_trial_id parts):
-# Zero intentionally never publishes run_list_parts.body for any DERIVED_RUN_FIELDS
-# (tables/run_list_rows.py:127, okf/architectures/zero-display-sync.md:328); normal
-# public/private runs store failure_trial_id in run_list_rows.row (0 mixed prod runs).
+# Review note: Zero publishes no run_list_parts.body for any DERIVED_RUN_FIELDS
+# (tables/run_list_rows.py:127, zero-display-sync.md:328); non-mixed runs store
+# failure_trial_id in run_list_rows.row and REST overlays parts for mixed runs.
 DERIVED_RUN_FIELDS = (
     "best_reward",
     "solved",

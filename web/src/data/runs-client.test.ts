@@ -191,6 +191,7 @@ describe("fetchRuns", () => {
     expect(result?.items[0]?.humanPreference).toEqual({ role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 1, leading: true });
   });
 
+  /** Verifies failure_trial_id preserves UUID, explicit null, and omitted states. */
   it("maps failure_trial_id on REST and Zero stored rows (STA-67)", async () => {
     const failedTrialId = "44444444-4444-4444-8444-444444444444";
     const wire = runWire({

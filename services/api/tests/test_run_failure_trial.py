@@ -240,26 +240,31 @@ def test_run_list_projector_shape_and_asks_cover_failure_trial_backfill() -> Non
     ]
 
 
-def test_failure_evidence_columns_bound_large_exception_text_in_sql() -> None:
-    """SQL projection caps failure strings to head+tail while keeping exact matches."""
+def test_failure_evidence_columns_preserve_whitespace_heavy_multi_trial_match() -> None:
+    """SQL projection avoids truncation so whitespace-heavy multi-trial errors match."""
     import sqlalchemy as sa
     from sqlalchemy.dialects import postgresql
 
     stmt = sa.select(*runs.failure_evidence_columns())
     compiled = str(stmt.compile(dialect=postgresql.dialect()))
-    assert "left(" in compiled
-    assert "right(" in compiled
-    assert "char_length(" in compiled
+    assert "left(" not in compiled
+    assert "right(" not in compiled
 
-    huge = "start failure " + ("x" * 10_000) + " tail stderr"
-    half = runs._FAILURE_TEXT_BOUND // 2
-    bounded = huge[:half] + " " + huge[-half:]
-    full_detail = exception_detail("VerifierError", {"exception_message": huge})
-    trial_id = uuid4()
+    whitespace_heavy = "start failure" + (" \n\t" * 2_000) + "tail stderr"
+    full_detail = exception_detail(
+        "VerifierError", {"exception_message": whitespace_heavy}
+    )
+    other_trial = uuid4()
+    failed_trial = uuid4()
     assert (
         matching_failure_trial(
-            [FailureTrialEvidence(trial_id, None, "VerifierError", bounded)],
+            [
+                FailureTrialEvidence(other_trial, None, None, None),
+                FailureTrialEvidence(
+                    failed_trial, None, "VerifierError", whitespace_heavy
+                ),
+            ],
             full_detail,
         )
-        == trial_id
+        == failed_trial
     )
