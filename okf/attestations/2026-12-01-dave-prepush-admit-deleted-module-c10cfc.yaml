@@ -40,3 +40,10 @@
   status: pass
   method: "Reread the deleted-module paragraph against _gone_unread in scripts/run_touched_tests.py after the review-round change: needles are the file name and dotted names, the pathspec excludes *.md and okf/attestations, and only exit 1 admits."
   details: "PR 3132 review round 1: the name search uses the file name instead of the full path, leaves out okf/attestations, and the paragraph says a failed search admits nothing."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "Claude (Fable 5.2)"
+  at: "2026-12-01T18:28:31.161945Z"
+  kind: reread
+  status: pass
+  method: "Reread the deleted-module paragraph against _gone_unread and _package_map in scripts/run_touched_tests.py after review round 2: a path with no dotted package name returns False before the search, and the search has no needle for a name built at run time."
+  details: "PR 3132 review round 2: the paragraph adds that a module outside any package is never admitted and that a run-time-built module name is not seen."

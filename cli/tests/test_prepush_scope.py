@@ -489,11 +489,21 @@ def test_a_deleted_module_stays_refused_when_the_name_search_fails(
     assert selected == []
 
 
+def test_a_deleted_module_outside_any_package_stays_refused(tmp_path: Path) -> None:
+    """A bare top-level name is too short to search for, so only a packaged module
+    with nothing left naming it is admitted."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    _commit(tmp_path, {"services/api/src/ge_api/__init__.py": ""})
+    assert not gate._gone_unread(str(tmp_path), "services/api/src/solo_ü.py")
+    assert gate._gone_unread(str(tmp_path), "services/api/src/ge_api/gone_ü.py")
+
+
 @pytest.mark.parametrize(
     "survivor,text",
     [
         ("services/api/src/ge_api/user.py", "from ge_api import legacy_ü\n"),
         ("services/api/src/ge_api/sibling.py", "from . import legacy_ü\n"),
+        ("services/api/src/ge_api/__init__.py", "from . import legacy_ü\n"),
         ("infra/tool.py", "from ge_api import legacy_ü\n"),
         ("infra/start.sh", "python -m ge_api.legacy_ü\n"),
         ("infra/run.sh", "python services/api/src/ge_api/legacy_ü.py\n"),

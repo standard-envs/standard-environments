@@ -780,12 +780,13 @@ def _module_present(tree: str, path: str) -> bool:
 @functools.cache
 def _package_map(tree: str) -> dict[str, str]:
     """Each tracked module file with its dotted name, for resolving relative imports."""
-    return {
-        path: name
-        for name, paths in _module_files(tree).items()
-        for path in paths
-        if "." in name
-    }
+    named: dict[str, str] = {}
+    for name, paths in _module_files(tree).items():
+        for path in paths:
+            # A top-level package's `__init__.py` has only a bare name; a dotted wins.
+            if "." in name or path not in named:
+                named[path] = name
+    return named
 
 
 @functools.cache
@@ -1288,8 +1289,14 @@ def _gone_unread(tree: str, path: str) -> bool:
         return False
     if _importers_of_deleted(tree, path, stray=True):
         return False
+    names = [name for name in _dotted_names(path, tree) if "." in name]
+    # A module outside any package has only a bare name, too short to search for.
+    if not names:
+        return False
     # The file name finds every path form, `cd pkg && python name.py` included.
-    names = (name for name in _dotted_names(path, tree) if "." in name)
+    # Review (PR 3132), shown not a defect: a module loaded by a name built at run time
+    # is not seen. Searching its quoted stem would refuse the deletion this was written
+    # for: a migration names the table "run_list_floors".
     needles = [Path(path).name, *names]
     named = subprocess.run(
         [
