@@ -146,7 +146,6 @@ from ge_api.services.leaderboard_scoring import (
 )
 from ge_api.services.lock_order import lock_owners
 from ge_api.services.metric_registry import (
-    GRADER_PREFIXES,
     REWARD_PREFIX,
     STORED_METRICS,
     USAGE_KEYS,
@@ -190,8 +189,6 @@ from ge_api.services.visibility import (
     visible_to,
 )
 from ge_api.services.worker_wakes import LIVE_CHANNEL
-from ge_core.harbor.reward_errors import JUDGE_KINDS
-from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
 from ge_core.ports.identity import Principal
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY
 
@@ -674,9 +671,6 @@ def _binds(chosen: Mapping[str, Any]) -> dict[str, Any]:
         "medians": [m.key for m in STORED_METRICS if m.config_aggregate == "median"],
         "lower": [m.key for m in STORED_METRICS if m.direction == "lower"],
         "run_keys": [m.key for m in STORED_METRICS if not m.graded],
-        "primary": PREFERRED_REWARD_DIMENSION,
-        "judge_kinds": sorted(JUDGE_KINDS),
-        "graders": list(GRADER_PREFIXES),
         "reward": REWARD_PREFIX,
         # The frontier ranks only these: complete rows, model groups with a full round.
         "finished": [m["key"] for m in chosen["meta"] if m["complete"]],

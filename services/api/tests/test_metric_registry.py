@@ -10,7 +10,6 @@ import pytest
 
 from ge_api.services.metric_registry import (
     STORED_METRICS,
-    CriterionInput,
     RewardInput,
     TrialMetricInput,
     extract_metrics,
@@ -60,13 +59,12 @@ def test_registry_rows_are_unique_and_fully_described():
         assert row.direction in {"higher", "lower", "neutral"}
         assert row.group in {
             "Quality",
-            "Rubric",
             "Reliability",
             "Efficiency and cost",
             "Behaviour",
         }
-        # A trial's own grade carries its Quality and Rubric values, never its run's.
-        assert row.graded or row.group not in {"Quality", "Rubric"}
+        # A trial's own grade carries its Quality values, never its run's.
+        assert row.graded or row.group != "Quality"
         assert row.needs == "stored"
         assert row.task_aggregate == "mean"
         assert row.config_aggregate in {"mean", "median"}
@@ -382,19 +380,6 @@ def test_gateway_counts_need_a_single_trial_job_when_job_scoped():
     assert scoped == {"gateway_requests": (4.0, True)}
 
 
-def _criterion(name: str, score: float | None, **fields: Any) -> CriterionInput:
-    """One `trial_criterion_results` row of a scored binary criterion."""
-    status = fields.pop("status", "scored")
-    return CriterionInput(
-        criterion_id=name,
-        dimension=fields.pop("dimension", "recall"),
-        score=score,
-        passed=None if score is None else score >= 1,
-        status=status,
-        error=fields.pop("error", None),
-    )
-
-
 def _recall_rewards(recall: float, findings: float) -> tuple[RewardInput, ...]:
     """The scored `recall` and `findings` reward dimensions of a code review."""
     return (
@@ -403,33 +388,12 @@ def _recall_rewards(recall: float, findings: float) -> tuple[RewardInput, ...]:
     )
 
 
-def test_a_graders_own_dimensions_and_criteria_become_measures_with_no_code():
-    """A made-up grader's `accuracy` reward and `steps` criteria are stored by name."""
-    criteria = tuple(
-        _criterion(f"s{i}", 1.0 if i < 2 else 0.0, dimension="steps") for i in range(3)
-    )
-    values = _values(
-        rewards=(RewardInput("accuracy", 0.8, "scored"),), criteria=criteria
-    )
-    assert values["reward:accuracy"] == (0.8, True)
-    assert values["criteria_passed:steps"] == (2.0, True)
-    assert values["criteria_scored:steps"] == (3.0, True)
-    assert values["criteria_pass:steps"][0] == pytest.approx(2 / 3)
-    row = metric_row("criteria_pass:steps")
-    assert row is not None and row.unit == "fraction" and row.group == "Rubric"
-    assert "steps" in row.label
-    assert metric_row("criteria_pass:") is None
-
-
 def test_no_measure_is_derived_from_a_named_grader_dimension():
     """A code review's `recall` and `findings` stay the grader's own, with no
     precision, F1 or bug counts computed from them by name."""
-    criteria = tuple(_criterion(f"bug-{i}", 1.0 if i < 3 else 0.0) for i in range(4))
-    values = _values(rewards=_recall_rewards(0.5, 5), criteria=criteria)
+    values = _values(rewards=_recall_rewards(0.5, 5))
     assert values["reward:recall"] == (0.5, True)
     assert values["reward:findings"] == (5.0, True)
-    assert values["criteria_passed:recall"] == (3.0, True)
-    assert values["criteria_scored:recall"] == (4.0, True)
     named = {
         "weighted_recall",
         "key_recall",
@@ -442,39 +406,6 @@ def test_no_measure_is_derived_from_a_named_grader_dimension():
     }
     assert not named & set(values)
     assert not named & {row.key for row in STORED_METRICS}
-
-
-def test_an_unscored_criterion_leaves_its_dimension_incomplete():
-    """Counts over the scored criteria, flagged incomplete while one is unscored."""
-    criteria = (
-        _criterion("a", 1.0, dimension="steps"),
-        _criterion("b", None, dimension="steps", status="errored", error="boom"),
-    )
-    values = _values(criteria=criteria)
-    assert values["criteria_passed:steps"] == (1.0, False)
-    assert values["criteria_scored:steps"] == (1.0, False)
-    assert values["criteria_pass:steps"] == (1.0, False)
-
-
-def test_criterion_fraction_and_all_pass_for_three_of_four():
-    """Three of four criteria passing is 0.75, and not all passed."""
-    criteria = tuple(
-        _criterion(f"c{i}", 1.0 if i < 3 else 0.0, dimension="reward") for i in range(4)
-    )
-    values = _values(criteria=criteria)
-    assert values["criterion_pass_fraction"] == (0.75, True)
-    assert values["criterion_all_pass"] == (0.0, True)
-
-
-def test_an_errored_criterion_makes_the_fraction_incomplete():
-    """Passed over scored criteria, flagged incomplete while one is unscored."""
-    criteria = (
-        _criterion("a", 1.0, dimension="reward"),
-        _criterion("b", None, dimension="reward", status="errored", error="boom"),
-    )
-    values = _values(criteria=criteria)
-    assert values["criterion_pass_fraction"] == (1.0, False)
-    assert "criterion_all_pass" not in values  # unknown while one is unscored
 
 
 def test_every_scored_reward_dimension_is_a_metric():

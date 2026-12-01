@@ -23,14 +23,12 @@ from ge_api.services.board_inputs import (
     retry_spend,
 )
 from ge_api.services.metric_registry import (
-    GRADER_PREFIXES,
+    REWARD_PREFIX,
     STORED_METRICS,
 )
 from ge_api.services.score_projection import projection_differences
 from ge_api.testing import drain_score_queue, worker_sessions
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
-from ge_core.harbor.reward_errors import JUDGE_KINDS
-from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
 
 
 async def _failed(session, group, task, reason):
@@ -91,9 +89,7 @@ async def test_agent_failure_rows_follow_the_counted_rule(session, users):
         "configs": ["c0"] * 3,
         "trials": [str(t.trial_id) for t in (scored, agent, platform)],
         "run_keys": [m.key for m in STORED_METRICS if not m.graded],
-        "primary": PREFERRED_REWARD_DIMENSION,
-        "judge_kinds": sorted(JUDGE_KINDS),
-        "graders": list(GRADER_PREFIXES),
+        "reward": REWARD_PREFIX,
     }
     cells = (await session.execute(sa.text(analyze_queries.CELLS), params)).all()
     [cell] = [c for c in cells if c.key == "agent_failure"]
@@ -169,9 +165,7 @@ async def test_stored_retry_rows_equal_the_retried_statement(session, users):
         "configs": ["c0"],
         "trials": trial_ids,
         "run_keys": [m.key for m in STORED_METRICS if not m.graded],
-        "primary": PREFERRED_REWARD_DIMENSION,
-        "judge_kinds": sorted(JUDGE_KINDS),
-        "graders": list(GRADER_PREFIXES),
+        "reward": REWARD_PREFIX,
         "usage": ["cost_usd", "input_tokens"],
     }
     read = {

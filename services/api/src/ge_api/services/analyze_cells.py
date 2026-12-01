@@ -20,13 +20,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import AnalyzeBoardCell, AnalyzeBoardConfig, AnalyzeBoardTrial
 from ge_api.services import analyze_queries as q
-from ge_api.services.metric_registry import GRADER_PREFIXES, STORED_METRICS
-from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
-from ge_core.harbor.reward_errors import JUDGE_KINDS
+from ge_api.services.metric_registry import STORED_METRICS
 
 logger = logging.getLogger(__name__)
 
-#: Cells of a board's configurations over the trials it counts, before the grader rule.
+#: A board's per-configuration cells over its counted trials, before the reward-key rule.
 STORED = q._filled(q.RAW, q.MEMBERS_FROM_ARRAYS) + q.STORED_CELLS
 
 
@@ -120,9 +118,6 @@ def stored_params(members: Sequence[tuple[str, str, Any, Any, bool]]) -> dict:
         "configs": [m[0] for m in members],
         "trials": [m[1] for m in members],
         "run_keys": [m.key for m in STORED_METRICS if not m.graded],
-        "primary": PREFERRED_REWARD_DIMENSION,
-        "judge_kinds": sorted(JUDGE_KINDS),
-        "graders": list(GRADER_PREFIXES),
     }
 
 
