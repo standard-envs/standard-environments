@@ -20,11 +20,15 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import (
+    ComputeMonthClose,
+    ComputePrice,
+    ComputeUsageAmount,
     ComputeUsageAttempt,
     ComputeUsageClose,
     ComputeUsageMeasurement,
     JobSubmission,
 )
+from ge_api.services.compute_usage import current_markup
 from ge_core.adapters.batch_plugin_jobs import JOB_PREFIX as BATCH_JOB_PREFIX
 from ge_core.adapters.cloud_run_jobs import (
     ExecutionState,
@@ -35,10 +39,29 @@ from ge_core.adapters.cloud_run_jobs import (
 from ge_core.bundle import task_reference_digest
 from ge_core.gcp_batch.gpus import GpuUnavailable, gpu_of
 from ge_core.gcp_batch.usage import PhaseUsage
-from ge_core.metering.payer import PAYER_RULE_VERSION, AttemptOutcome, payer_for
-from ge_core.metering.pricing import CLOUD_RUN_LANE
+from ge_core.metering.payer import (
+    PAYER_RULE_VERSION,
+    AttemptOutcome,
+    Payer,
+    payer_for,
+)
+from ge_core.metering.pricing import (
+    CLOUD_RUN_LANE,
+    AttemptShape,
+    PriceRow,
+    estimate_from_rate,
+    has_priced_parts,
+    rate_micros,
+)
 from ge_core.metering.shapes import machine_shape
-from ge_core.metering.usage import UsageSource
+from ge_core.metering.usage import (
+    BILL_DAY,
+    AmountKind,
+    UsageSource,
+    account_for,
+    month_of,
+    open_month,
+)
 from ge_core.ports.runner import LaunchRecord, PhaseEnding, RunStatus
 from ge_core.retry_policy import SystemErrorKind
 
@@ -73,8 +96,77 @@ class Launch:
     approximations: tuple[str, ...] = ()
 
 
+async def _launch_rates(
+    session: AsyncSession, shape: AttemptShape, started_at: datetime
+) -> tuple[Decimal | None, Decimal | None]:
+    """Cost and marked-up charge in micro-dollars per second for *shape* at launch."""
+    if not has_priced_parts(shape):
+        return None, None
+    on = started_at.astimezone(BILL_DAY).date()
+    prices = [
+        PriceRow(p.price_id, p.sku, p.region, p.unit, p.unit_price, p.effective_from)
+        # Oldest recorded first: `_price_for` gives a same-day tie to the later row.
+        for p in await session.scalars(
+            sa.select(ComputePrice)
+            .where(
+                ComputePrice.region.is_not_distinct_from(shape.region),
+                ComputePrice.effective_from <= on,
+            )
+            .order_by(ComputePrice.recorded_at)
+        )
+    ]
+    cost_rate = rate_micros(shape, prices, on)
+    if cost_rate is None:
+        return None, None
+    markup = await current_markup(session, on)
+    charge_rate = cost_rate * markup.multiplier if markup is not None else None
+    return cost_rate, charge_rate
+
+
+async def _record_estimate(
+    session: AsyncSession,
+    attempt: ComputeUsageAttempt,
+    payer: Payer,
+    running_at: datetime | None,
+    ended_at: datetime,
+) -> None:
+    """Write *attempt*'s pre-markup cost estimate from its fixed launch rate."""
+    if attempt.cost_micros_per_second is None:
+        return
+    seconds = (
+        Decimal(0)
+        if running_at is None
+        else Decimal(str(max((ended_at - running_at).total_seconds(), 0.0)))
+    )
+    cents = estimate_from_rate(
+        attempt.lane, Decimal(attempt.cost_micros_per_second), seconds
+    )
+    start_month = month_of(attempt.started_at.astimezone(BILL_DAY))
+    closed = set(
+        await session.scalars(
+            sa.select(ComputeMonthClose.invoice_month).where(
+                ComputeMonthClose.invoice_month >= start_month
+            )
+        )
+    )
+    await session.execute(
+        pg_insert(ComputeUsageAmount)
+        .values(
+            attempt_id=attempt.attempt_id,
+            kind=AmountKind.ESTIMATE,
+            account=account_for(payer, attempt.user_id or ""),
+            cents=cents,
+            booked_month=open_month(start_month, closed),
+        )
+        .on_conflict_do_nothing(
+            index_elements=["attempt_id"],
+            index_where=sa.text("kind = 'estimate'"),
+        )
+    )
+
+
 async def record_launch(session: AsyncSession, launch: Launch) -> None:
-    """Insert *launch*'s attempt unless its key is already recorded."""
+    """Insert *launch* with its fixed per-second rates unless already recorded."""
     vcpus, memory_mib = launch.vcpus, launch.memory_mib
     if vcpus is None and launch.machine_type:
         shape = machine_shape(launch.machine_type)
@@ -89,6 +181,20 @@ async def record_launch(session: AsyncSession, launch: Launch) -> None:
         if gpu is not None:
             gpu_type, gpu_count = gpu.gpu_type, gpu.gpus
     region = launch.region.rsplit("/", 1)[-1] if launch.region else None
+    attempt_shape = AttemptShape(
+        lane=launch.lane,
+        machine_type=launch.machine_type,
+        region=region,
+        provisioning_model=launch.provisioning_model,
+        vcpus=vcpus,
+        memory_mib=memory_mib,
+        boot_disk_gib=launch.boot_disk_gib,
+        gpu_type=gpu_type,
+        gpu_count=gpu_count,
+    )
+    cost_rate, charge_rate = await _launch_rates(
+        session, attempt_shape, launch.started_at
+    )
     await session.execute(
         pg_insert(ComputeUsageAttempt)
         .values(
@@ -109,6 +215,8 @@ async def record_launch(session: AsyncSession, launch: Launch) -> None:
             boot_disk_gib=launch.boot_disk_gib,
             region=region,
             provisioning_model=launch.provisioning_model,
+            cost_micros_per_second=cost_rate,
+            charge_micros_per_second=charge_rate,
             started_at=launch.started_at,
             approximations=list(launch.approximations),
         )
@@ -129,8 +237,8 @@ async def record_close(
     approximations: tuple[str, ...] = (),
     usage: Mapping[str, Any] | None = None,
 ) -> bool:
-    """Close the attempt named *attempt_key* once, with what its machine used when the
-    lane measured it; False when the attempt was never recorded."""
+    """Close *attempt_key* once and write its estimate from its launch rate;
+    False when the attempt was never recorded."""
     attempt = await session.scalar(
         sa.select(ComputeUsageAttempt).where(
             ComputeUsageAttempt.attempt_key == attempt_key
@@ -143,7 +251,7 @@ async def record_close(
         payer = payer_for(AttemptOutcome.NEVER_STARTED)
     if running_at is not None and running_at > ended_at:
         running_at = ended_at
-    await session.execute(
+    closed_id = await session.scalar(
         pg_insert(ComputeUsageClose)
         .values(
             attempt_id=attempt.attempt_id,
@@ -158,7 +266,10 @@ async def record_close(
             approximations=list(approximations),
         )
         .on_conflict_do_nothing(index_elements=["attempt_id"])
+        .returning(ComputeUsageClose.attempt_id)
     )
+    if closed_id is not None:
+        await _record_estimate(session, attempt, payer, running_at, ended_at)
     if usage:
         await _record_measurement(session, attempt, PhaseUsage.model_validate(usage))
     return True

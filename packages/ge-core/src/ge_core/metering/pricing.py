@@ -51,6 +51,13 @@ CLOUD_RUN_LANE = "cloudrun"
 #: The bill service each metered lane's machines are billed under.
 LANE_SERVICE = {CLOUD_RUN_LANE: "Cloud Run"}
 DEFAULT_SERVICE = "Compute Engine"
+#: Minimum billable seconds per service once an attempt runs; 0 s never-started stays 0.
+SERVICE_MINIMUM_SECONDS: dict[str, Decimal] = {
+    DEFAULT_SERVICE: Decimal(60),
+    LANE_SERVICE[CLOUD_RUN_LANE]: Decimal(0),
+}
+MICROS_PER_DOLLAR = Decimal(1_000_000)
+MICROS_PER_CENT = Decimal(10_000)
 #: The parts a bill line charges for; a GPU part names its model (`gpu:<SKU name>`).
 CPU_PART, MEMORY_PART, DISK_PART, OTHER_PART = "cpu", "memory", "disk", "other"
 GPU_PART = "gpu:{model}"
@@ -236,22 +243,70 @@ def _seconds_per(unit: str) -> int | None:
     return _SECONDS_PER.get(unit.rsplit(" ", 1)[-1])
 
 
-def estimate(
-    shape: AttemptShape, seconds: Decimal, prices: Iterable[PriceRow], on: date
-) -> Estimate | None:
-    """*shape* run for *seconds* at the prices in effect *on* its start; None when
-    any part is unpriced, so a partial number is never shown as the whole."""
+def service_for(lane: str) -> str:
+    """The bill service *lane*'s machines are billed under."""
+    return LANE_SERVICE.get(lane, DEFAULT_SERVICE)
+
+
+def billable_seconds(lane: str, seconds: Decimal) -> Decimal:
+    """Billable seconds for *lane*, applying its minimum only when the attempt ran."""
+    if seconds <= 0:
+        return Decimal(0)
+    minimum = SERVICE_MINIMUM_SECONDS.get(service_for(lane), Decimal(0))
+    return max(seconds, minimum)
+
+
+def has_priced_parts(shape: AttemptShape) -> bool:
+    """Whether *shape* names a known family, size and GPU that pricing can look up."""
+    return _parts(shape) is not None
+
+
+def _rate_with_ids(
+    shape: AttemptShape, prices: Iterable[PriceRow], on: date
+) -> tuple[Decimal, tuple[UUID, ...]] | None:
+    """Per-second cost in micro-dollars and the price rows used, or None if unpriced."""
     parts = _parts(shape)
     if parts is None:
         return None
     rows = list(prices)
-    total, used = Decimal(0), []
+    rate, used = Decimal(0), []
     for part in parts:
         row = _price_for(part, shape.region, rows, on)
         per = _seconds_per(row.unit) if row is not None else None
         if row is None or per is None:
             return None
-        total += part.amount * seconds / per * row.unit_price
+        rate += part.amount * row.unit_price * MICROS_PER_DOLLAR / per
         used.append(row.price_id)
-    cents = int((total * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
-    return Estimate(cents, tuple(used))
+    return rate, tuple(used)
+
+
+def rate_micros(
+    shape: AttemptShape, prices: Iterable[PriceRow], on: date
+) -> Decimal | None:
+    """*shape*'s cost in micro-dollars per second at the prices in effect *on*."""
+    found = _rate_with_ids(shape, prices, on)
+    return None if found is None else found[0]
+
+
+def estimate_from_rate(
+    lane: str, cost_micros_per_second: Decimal, seconds: Decimal
+) -> int:
+    """Whole cents (half up) for *seconds* at *cost_micros_per_second* on *lane*."""
+    billed = billable_seconds(lane, seconds)
+    return int(
+        (cost_micros_per_second * billed / MICROS_PER_CENT).quantize(
+            Decimal(1), rounding=ROUND_HALF_UP
+        )
+    )
+
+
+def estimate(
+    shape: AttemptShape, seconds: Decimal, prices: Iterable[PriceRow], on: date
+) -> Estimate | None:
+    """*shape* run for *seconds* at the prices in effect *on* its start; None when
+    any part is unpriced, so a partial number is never shown as the whole."""
+    found = _rate_with_ids(shape, prices, on)
+    if found is None:
+        return None
+    rate, used = found
+    return Estimate(estimate_from_rate(shape.lane, rate, seconds), used)

@@ -33,15 +33,16 @@ from ge_core.metering.cost_classes import CostClass
 from ge_core.metering.payer import Payer
 from ge_core.metering.pricing import (
     CLOUD_RUN_LANE,
-    DEFAULT_SERVICE,
     LANE_SERVICE,
     OTHER_PART,
     AttemptShape,
     PriceRow,
     estimate,
+    estimate_from_rate,
     is_gpu_part,
     part_of,
     part_uses,
+    service_for,
 )
 from ge_core.metering.usage import (
     BILL_DAY,
@@ -49,7 +50,7 @@ from ge_core.metering.usage import (
     AmountKind,
     account_for,
     month_of,
-    next_month,
+    open_month,
 )
 
 #: Machine size for the daily split: one GiB counts as this share of a vCPU, from
@@ -77,7 +78,7 @@ class _Attempt:
     @property
     def service(self) -> str:
         """The bill service its machine is billed under."""
-        return LANE_SERVICE.get(self.row.lane, DEFAULT_SERVICE)
+        return service_for(self.row.lane)
 
     def running(self, now: datetime) -> tuple[datetime, datetime] | None:
         """When its machine ran: running to end, or start to now while open."""
@@ -153,7 +154,7 @@ def _shape(row: ComputeUsageAttempt) -> AttemptShape:
 
 
 async def write_estimates(session: AsyncSession) -> int:
-    """An estimate for each closed attempt that has none and whose shape is priced."""
+    """Backfill estimates for closed attempts without one (pre-rate or priced late)."""
     # Review note: the same rows as `NOT IN`, because `attempt_id` is never NULL.
     estimated = sa.exists().where(
         ComputeUsageAmount.attempt_id == ComputeUsageAttempt.attempt_id,
@@ -165,46 +166,65 @@ async def write_estimates(session: AsyncSession) -> int:
     )
     if not pending:
         return 0
-    prices = [
-        PriceRow(p.price_id, p.sku, p.region, p.unit, p.unit_price, p.effective_from)
-        # Oldest recorded first: `_price_for` gives a same-day tie to the later row.
-        for p in await session.scalars(
-            sa.select(ComputePrice).order_by(ComputePrice.recorded_at)
-        )
-    ]
+    prices = (
+        [
+            PriceRow(
+                p.price_id, p.sku, p.region, p.unit, p.unit_price, p.effective_from
+            )
+            # Oldest recorded first: `_price_for` gives a same-day tie to the later row.
+            for p in await session.scalars(
+                sa.select(ComputePrice).order_by(ComputePrice.recorded_at)
+            )
+        ]
+        if any(a.row.cost_micros_per_second is None for a in pending)
+        else []
+    )
     closed = await _closed_months(session)
-    written = 0
+    amounts: list[dict[str, Any]] = []
     for attempt in pending:
         row = attempt.row
-        found = estimate(
-            _shape(row),
-            attempt.tracked_seconds(),
-            prices,
-            row.started_at.astimezone(BILL_DAY).date(),
-        )
-        if found is None:
-            continue  # unpriced: the accuracy view lists it
-        session.add(
-            ComputeUsageAmount(
-                attempt_id=row.attempt_id,
-                kind=AmountKind.ESTIMATE,
-                account=attempt.account,
-                cents=found.cents,
-                booked_month=_open_month(
+        if row.cost_micros_per_second is not None:
+            cents = estimate_from_rate(
+                row.lane,
+                Decimal(row.cost_micros_per_second),
+                attempt.tracked_seconds(),
+            )
+            price_ids: list[UUID] | None = None
+        else:
+            found = estimate(
+                _shape(row),
+                attempt.tracked_seconds(),
+                prices,
+                row.started_at.astimezone(BILL_DAY).date(),
+            )
+            if found is None:
+                continue  # unpriced: the accuracy view lists it
+            cents, price_ids = found.cents, list(found.price_ids)
+        amounts.append(
+            {
+                "attempt_id": row.attempt_id,
+                "kind": AmountKind.ESTIMATE,
+                "account": attempt.account,
+                "cents": cents,
+                "booked_month": open_month(
                     month_of(row.started_at.astimezone(BILL_DAY)), closed
                 ),
-                price_ids=list(found.price_ids),
-            )
+                "price_ids": price_ids,
+            }
         )
-        written += 1
-    return written
-
-
-def _open_month(month: str, closed: set[str]) -> str:
-    """*month*, or the first open month after it."""
-    while month in closed:
-        month = next_month(month)
-    return month
+    if not amounts:
+        return 0
+    added = await session.scalars(
+        insert(ComputeUsageAmount)
+        .on_conflict_do_nothing(
+            index_elements=["attempt_id"],
+            index_where=sa.text("kind = 'estimate'"),
+        )
+        .returning(ComputeUsageAmount.amount_id),
+        amounts,
+        execution_options={"render_nulls": True},
+    )
+    return len(added.all())
 
 
 async def write_billed(session: AsyncSession) -> int:
@@ -432,7 +452,7 @@ async def allocate_day(
                 kind=AmountKind.ALLOCATED,
                 account=attempt.account,
                 cents=cents,
-                booked_month=_open_month(month_of(day), closed),
+                booked_month=open_month(month_of(day), closed),
                 split_ratio=ratio,
                 allocation_run_id=run_id,
                 allocation_service=service,

@@ -35,6 +35,7 @@ covers:
   - "packages/ge-core/tests/test_metering_registries.py"
   - "services/api/migrations/versions/20261018_compute_usage_books.py"
   - "services/api/migrations/versions/20261114_compute_usage_stored_reads.py"
+  - "services/api/migrations/versions/20261201_compute_usage_launch_rates.py"
   - "services/api/src/ge_api/db/tables/compute_usage.py"
   - "services/api/src/ge_api/routers/compute_usage.py"
   - "services/api/src/ge_api/services/compute_usage.py"
@@ -50,6 +51,7 @@ covers:
   - "services/worker/tests/test_billing_job.py"
   - "services/worker/tests/test_billing_sync.py"
   - "services/worker/tests/test_compute_metering_batch.py"
+  - "services/worker/tests/test_metering_shadow_charges.py"
   - "services/worker/tests/test_usage_allocate.py"
   - "services/worker/tests/test_usage_backfill.py"
   - "infra/control-plane/dev/billing_export.tf"
@@ -99,8 +101,8 @@ references only, so a deleted job, analysis or user keeps its usage (R20):
 
 An estimate (`pricing.py`) prices each billable part of an attempt's shape (cores,
 RAM, boot disk, GPUs, Cloud Run CPU and memory) at the newest `compute_prices` row in
-effect when it started; a part with no row leaves the attempt unpriced, never partly
-priced. `INSTANCE_SKU`, `ACCELERATOR_SKU` and `CLOUD_RUN_SKU` name those SKUs once,
+effect when it started (`rate_micros`); a part with no row leaves the attempt unpriced, never partly
+priced. `SERVICE_MINIMUM_SECONDS` applies Compute Engine's 60-second minimum to any attempt that ran (`seconds > 0`), while `never_started` (0 s) stays 0 and Cloud Run bills exact seconds (`billable_seconds`, `estimate_from_rate`). `INSTANCE_SKU`, `ACCELERATOR_SKU` and `CLOUD_RUN_SKU` name those SKUs once,
 for the estimate and for deciding which SKUs' prices are worth learning.
 `FAMILY_SKU["a2"]` is `A2`, so an `a2-ultragpu-Ng` attempt prices `A2 Instance Core`, `A2 Instance Ram` and, through `GPU_SKU`, `Nvidia Tesla A100 80GB GPU`, and an `a2-highgpu-Ng` attempt prices the same core and RAM SKUs with `Nvidia Tesla A100 GPU`. `machine_shape` reads both from `gpus._NAMED_SIZES`: 12 vCPUs per GPU, with 170 GiB (`a2-ultragpu`) or 85 GiB (`a2-highgpu`) per GPU. A prefix the bill does not use leaves the attempt unpriced. The 2026-10-18 probe names n1 and g2 only.
 
@@ -125,7 +127,14 @@ same way and leaves the attempt open; Task QA backfill can close it when the
 generation has a broker heartbeat. A missed Batch record shows up as an
 unmatched bill line, and a missed Cloud Run record on the Cloud Run by day view.
 
-A close carries what the attempt used when its lane measured it. The Batch runner reads
+A close carries what the attempt used when its lane measured it. `record_launch` fixes
+`cost_micros_per_second` and `charge_micros_per_second` (exact `Numeric` micro-dollars per second,
+from `compute_prices` and `compute_markups` on the launch's bill day, NULL when unpriced) on the
+`compute_usage_attempts` row, so a mid-run price change never reprices a running attempt. When
+`record_close` closes an attempt that carries a stored rate, it appends its pre-markup `estimate`
+row to `compute_usage_amounts` in the same transaction (booked to the first open month, without
+reading `compute_prices`, `price_ids` left NULL), which immediately wakes `queue:compute-usage` to
+refresh `compute_usage_attempt_numbers`. The Batch runner reads
 each phase's `usage.json` with its `done.json` (`two-vm-gcp-batch.md`), and the phase's
 ending or its phase-report record hands it to `record_close`, which appends the
 measurement row in the same transaction; no file, no row. The grader's sizing lookup
@@ -194,7 +203,8 @@ a held key is a restatement, booked into the next open month when its own is clo
 Each window also learns unit prices for the SKUs an estimate prices, adding a row
 only when the price moves by more than the measured rounding jitter.
 
-The pass then writes each closed attempt's estimate, bills run-compute lines to
+The pass then backfills estimates for any closed attempt that still has none (pre-rate attempts or
+shapes priced late, `write_estimates`), bills run-compute lines to
 their exact `batch-job-id` attempt (or splits a label-only line by tracked seconds),
 and splits each day's run-compute pool per service, part by part. `pricing.part_of` names
 each bill line's part from its SKU: `gpu:<model>`, `cpu`, `memory`, `disk` or `other`. A

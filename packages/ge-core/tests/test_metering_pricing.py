@@ -331,3 +331,72 @@ def test_an_attempt_uses_each_part_it_ran_on() -> None:
         "disk": Decimal(50),
         "gpu:Nvidia L4 GPU": Decimal(1),
     }
+
+
+def test_compute_engine_minimum_bills_60s_and_matches_rate_micros() -> None:
+    """59 s bills 60 s on Compute Engine; 0 s stays 0; Cloud Run bills exact seconds."""
+    from ge_core.metering.pricing import (
+        SERVICE_MINIMUM_SECONDS,
+        billable_seconds,
+        estimate_from_rate,
+        rate_micros,
+    )
+
+    assert SERVICE_MINIMUM_SECONDS["Compute Engine"] == Decimal(60)
+    assert SERVICE_MINIMUM_SECONDS["Cloud Run"] == Decimal(0)
+    assert billable_seconds("gcpbatch", Decimal(59)) == Decimal(60)
+    assert billable_seconds("gcpbatch", Decimal(61)) == Decimal(61)
+    assert billable_seconds("gcpbatch", Decimal(0)) == Decimal(0)
+    assert billable_seconds("cloudrun", Decimal(59)) == Decimal(59)
+    assert billable_seconds("cloudrun", Decimal(0)) == Decimal(0)
+
+    shape = _batch()
+    rate = rate_micros(shape, PRICES, OCT)
+    assert rate is not None
+    short = estimate(shape, Decimal(59), PRICES, OCT)
+    minute = estimate(shape, Decimal(60), PRICES, OCT)
+    zero = estimate(shape, Decimal(0), PRICES, OCT)
+    assert short is not None and minute is not None and zero is not None
+    assert short.cents == minute.cents
+    assert zero.cents == 0
+    assert estimate_from_rate(shape.lane, rate, Decimal(59)) == short.cents
+    assert estimate_from_rate(shape.lane, rate, Decimal(7200)) == (
+        estimate(shape, Decimal(7200), PRICES, OCT).cents  # type: ignore[union-attr]
+    )
+    assert estimate_from_rate(shape.lane, rate, Decimal(0)) == 0
+
+    cloudrun = AttemptShape(
+        lane="cloudrun",
+        machine_type=None,
+        region="us-east1",
+        provisioning_model="STANDARD",
+        vcpus=Decimal(2),
+        memory_mib=8192,
+    )
+    cr_rate = rate_micros(cloudrun, PRICES, OCT)
+    cr_est = estimate(cloudrun, Decimal(59), PRICES, OCT)
+    assert cr_rate is not None and cr_est is not None
+    assert estimate_from_rate(cloudrun.lane, cr_rate, Decimal(59)) == cr_est.cents
+
+
+def test_rate_micros_returns_none_when_any_part_is_unpriced() -> None:
+    """Missing family, region or GPU row yields None so attempts stay unpriced."""
+    from ge_core.metering.pricing import rate_micros
+
+    assert rate_micros(_batch(machine_type="z9-standard-4"), PRICES, OCT) is None
+    assert rate_micros(_batch(region="europe-west1"), PRICES, OCT) is None
+    assert rate_micros(_batch(gpu_type="L4", gpu_count=1), PRICES, OCT) is None
+
+
+def test_rate_micros_uses_prices_in_effect_at_launch_date() -> None:
+    """A newer price row does not change an earlier launch's rate."""
+    from ge_core.metering.pricing import rate_micros
+
+    raised = [
+        *PRICES,
+        _row("N2 Instance Core running in Americas", "hour", "1", on=OCT),
+    ]
+    before = rate_micros(_batch(boot_disk_gib=None), raised, date(2026, 9, 1))
+    after = rate_micros(_batch(boot_disk_gib=None), raised, OCT)
+    assert before is not None and after is not None
+    assert after > before
