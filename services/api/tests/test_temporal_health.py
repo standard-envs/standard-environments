@@ -7,7 +7,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from ge_api import temporal_client
 from ge_api.routers import health
+from ge_api.services import temporal_control
 from ge_core.config import TemporalSettings
 
 
@@ -31,16 +33,20 @@ async def test_temporal_probe_reports_health(monkeypatch, result, expected) -> N
     connect = AsyncMock(
         return_value=SimpleNamespace(service_client=SimpleNamespace(check_health=check))
     )
-    monkeypatch.setattr(health, "connect_temporal", connect, raising=False)
+    monkeypatch.setattr(
+        health,
+        "dataset_workflow_client",
+        lambda _settings: SimpleNamespace(_client=connect),
+    )
     monkeypatch.setattr(
         health,
         "get_settings",
-        lambda: SimpleNamespace(temporal=settings),
+        lambda: SimpleNamespace(job_temporal=settings),
         raising=False,
     )
 
     assert await health.temporal_health() == {"status": expected}
-    connect.assert_awaited_once_with(settings, lazy=True)
+    connect.assert_awaited_once_with()
     check.assert_awaited_once_with(timeout=timedelta(seconds=3))
 
 
@@ -56,10 +62,14 @@ def test_temporal_probe_is_registered_for_get() -> None:
 async def test_temporal_connection_error_is_degraded(monkeypatch) -> None:
     """A failed connection cannot make the probe appear healthy."""
     monkeypatch.setattr(
-        health, "get_settings", lambda: SimpleNamespace(temporal=TemporalSettings())
+        health, "get_settings", lambda: SimpleNamespace(job_temporal=TemporalSettings())
     )
     monkeypatch.setattr(
-        health, "connect_temporal", AsyncMock(side_effect=ConnectionError("down"))
+        health,
+        "dataset_workflow_client",
+        lambda _settings: SimpleNamespace(
+            _client=AsyncMock(side_effect=ConnectionError("down"))
+        ),
     )
     assert await health.temporal_health() == {"status": "degraded"}
 
@@ -74,10 +84,38 @@ async def test_temporal_connection_is_bounded(monkeypatch) -> None:
         await asyncio.Event().wait()
 
     monkeypatch.setattr(
-        health, "get_settings", lambda: SimpleNamespace(temporal=TemporalSettings())
+        health, "get_settings", lambda: SimpleNamespace(job_temporal=TemporalSettings())
     )
-    monkeypatch.setattr(health, "connect_temporal", connect_forever)
+    monkeypatch.setattr(
+        health,
+        "dataset_workflow_client",
+        lambda _settings: SimpleNamespace(_client=connect_forever),
+    )
     monkeypatch.setattr(health.asyncio, "timeout", lambda _seconds: timeout(0.01))
     assert await asyncio.wait_for(health.temporal_health(), timeout=0.2) == {
         "status": "degraded"
     }
+
+
+@pytest.mark.asyncio
+async def test_two_temporal_probes_reuse_the_shared_connection(monkeypatch) -> None:
+    """Repeated probes use the same lazy client as workflow callers."""
+    settings = TemporalSettings(endpoint="temporal.test:7233")
+    check = AsyncMock(return_value=True)
+    connect = AsyncMock(
+        return_value=SimpleNamespace(service_client=SimpleNamespace(check_health=check))
+    )
+    shared = temporal_control.TemporalDatasetWorkflowClient(settings)
+    monkeypatch.setattr(temporal_client, "connect_temporal", connect)
+    monkeypatch.setattr(
+        health,
+        "get_settings",
+        lambda: SimpleNamespace(temporal=settings, job_temporal=settings),
+    )
+    monkeypatch.setattr(
+        health, "dataset_workflow_client", lambda _settings: shared, raising=False
+    )
+    assert await health.temporal_health() == {"status": "ok"}
+    assert await health.temporal_health() == {"status": "ok"}
+    connect.assert_awaited_once_with(settings, lazy=True)
+    assert check.await_count == 3

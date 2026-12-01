@@ -41,7 +41,7 @@ from ge_api.services.capabilities import (
     registry_capability,
     static_capabilities,
 )
-from ge_api.temporal_client import connect_temporal
+from ge_api.services.temporal_control import dataset_workflow_client
 from ge_core.config import get_settings
 
 router = APIRouter(tags=["health"])
@@ -90,7 +90,9 @@ async def temporal_health() -> dict[str, str]:
     """Report the configured Temporal frontend's health without exposing its details."""
     try:
         async with asyncio.timeout(3):
-            client = await connect_temporal(get_settings().temporal, lazy=True)
+            client = await dataset_workflow_client(
+                get_settings().job_temporal
+            )._client()
             healthy = await client.service_client.check_health(
                 timeout=timedelta(seconds=3)
             )
