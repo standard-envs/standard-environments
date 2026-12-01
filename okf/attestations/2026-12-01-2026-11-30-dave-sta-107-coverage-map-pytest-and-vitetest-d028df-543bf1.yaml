@@ -88,3 +88,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because a review-finding comment in comparison_verdicts.py now says STA-107 deleted the verdict tests it cited; no code changed. Searched the note for test_comparison_verdicts: not cited. The note was not re-read."
+- note: "okf/runbooks/coverage-map.md"
+  by: "claude/sta-107-coverage-map"
+  at: "2026-12-01T06:19:41.464767Z"
+  kind: reread
+  status: pass
+  method: "Read every paragraph against scripts/coverage_map.py (rc, report, test_module, by_test_file, pytest_times, vitest_times, wall), the Makefile coverage, coverage-py, coverage-web, coverage-zero and coverage-map recipes, and cli/tests/test_coverage_map.py (9 passing). Not checked: the measured timings quoted from run 3 and run 4 logs beyond the numbers the report printed."
+  details: "New runbook for the STA-107 coverage and timing map."
