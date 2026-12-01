@@ -37,6 +37,7 @@ case "$slot" in
     ;;
   *)
     legacy="$(sed -n 's/^GE_ZERO_IMAGE=//p' "$config_dir/.env" 2>/dev/null | head -n 1)"
+    [ -n "$legacy" ] || legacy="$(sed -n 's/^GE_ZERO_BLUE_IMAGE=//p' "$config_dir/.env" 2>/dev/null | head -n 1)"
     slot="blue"
     slot_image="$legacy"
     blue_img="$legacy"
@@ -56,7 +57,12 @@ GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
 "$release_bin" --redirect "$slot"
 
 if [ -z "$(cat "$config_dir/active-slot" 2>/dev/null || true)" ]; then
-  "$release_bin" --retire-legacy
+  if ! "$release_bin" --retire-legacy; then
+    "$release_bin" --clear-redirect
+    GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
+      docker compose --project-directory "$config_dir" stop "zero-$slot" >/dev/null 2>&1 || true
+    exit 1
+  fi
   if [ -n "$legacy" ]; then
     printf 'GE_ZERO_BLUE_IMAGE=%s\nGE_ZERO_GREEN_IMAGE=%s\n' "$legacy" "$legacy" >"$config_dir/.env.new.$$"
     mv "$config_dir/.env.new.$$" "$config_dir/.env"

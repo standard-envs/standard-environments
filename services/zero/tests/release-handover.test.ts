@@ -6,27 +6,107 @@ import {join} from 'node:path';
 import test from 'node:test';
 import {NEW, OLD, REGISTRY, THIRD, composed, script, trySwapLock, vm, waitStdoutHook} from './release-helpers.ts';
 
-test('compose.yaml binds distinct blue and green ports, shared local Litestream, and no grace override',
-  /** Verify each slot binds distinct ports and replica paths with no grace override. */
+/** Strip inline comments outside single or double quotes in one YAML line. */
+function stripYamlComment(raw: string): string {
+  let quote = '';
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (quote) {
+      if (ch === quote && raw[i - 1] !== '\\') quote = '';
+    } else if (ch === '\'' || ch === '"') {
+      quote = ch;
+    } else if (ch === '#' && (i === 0 || /\s/.test(raw[i - 1]))) {
+      return raw.slice(0, i);
+    }
+  }
+  return raw;
+}
+
+/** Parse one scalar or inline array token from YAML. */
+function parseYamlScalar(raw: string): unknown {
+  const s = raw.trim();
+  if (s === 'true') return true;
+  if (s === 'false') return false;
+  if (s.startsWith('[') && s.endsWith(']')) return JSON.parse(s);
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith('\'') && s.endsWith('\''))) return s.slice(1, -1);
+  return s;
+}
+
+/** Parse Compose YAML and resolve YAML anchors (&name) and merges (<<: *name). */
+function parseComposeServices(text: string): Record<string, Record<string, unknown>> {
+  const root: Record<string, unknown> = {};
+  const anchors: Record<string, Record<string, unknown>> = {};
+  type Frame = {indent: number; target: Record<string, unknown> | unknown[]; parentObj?: Record<string, unknown>; parentKey?: string};
+  const stack: Frame[] = [{indent: -1, target: root}];
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = stripYamlComment(rawLine).replace(/\s+$/, '');
+    if (!line.trim()) continue;
+    const indent = line.search(/\S/);
+    while (stack.length > 1 && indent <= stack[stack.length - 1].indent) stack.pop();
+    let top = stack[stack.length - 1];
+    const trimmed = line.trim();
+    if (trimmed.startsWith('- ')) {
+      if (!Array.isArray(top.target) && top.parentObj && top.parentKey) {
+        const arr: unknown[] = [];
+        top.parentObj[top.parentKey] = arr;
+        top.target = arr;
+      }
+      assert.ok(Array.isArray(top.target), `unexpected list item: ${rawLine}`);
+      top.target.push(parseYamlScalar(trimmed.slice(2)));
+      continue;
+    }
+    const colon = trimmed.indexOf(':');
+    assert.ok(colon > 0 && !Array.isArray(top.target), `invalid YAML line: ${rawLine}`);
+    const key = trimmed.slice(0, colon).trim();
+    const rest = trimmed.slice(colon + 1).trim();
+    if (key === '<<') {
+      assert.match(rest, /^\*\S+$/, `expected merge alias, got: ${rest}`);
+      const anchor = anchors[rest.slice(1)];
+      assert.ok(anchor, `missing YAML anchor ${rest.slice(1)}`);
+      Object.assign(top.target, structuredClone(anchor));
+      continue;
+    }
+    if (!rest || rest.startsWith('&')) {
+      const child: Record<string, unknown> = {};
+      if (rest.startsWith('&')) anchors[rest.slice(1)] = child;
+      (top.target as Record<string, unknown>)[key] = child;
+      stack.push({indent, target: child, parentObj: top.target as Record<string, unknown>, parentKey: key});
+      continue;
+    }
+    (top.target as Record<string, unknown>)[key] = parseYamlScalar(rest);
+  }
+  return root.services as Record<string, Record<string, unknown>>;
+}
+
+test('compose.yaml resolves both blue and green services cleanly with distinct ports, healthchecks, and shared Litestream',
+  /** Parse compose YAML anchors/merges and assert resolved slot service definitions. */
   () => {
   const compose = readFileSync(new URL('../../../infra/zero/compose.yaml', import.meta.url), 'utf8');
-  const blueSection = compose.slice(compose.indexOf('  zero-blue:'), compose.indexOf('  zero-green:'));
-  const greenSection = compose.slice(compose.indexOf('  zero-green:'));
-  assert.match(blueSection, /ZERO_PORT:\s*"14848"/);
-  assert.match(blueSection, /ZERO_CHANGE_STREAMER_PORT:\s*"14849"/);
-  assert.match(blueSection, /ZERO_LITESTREAM_PORT:\s*"14850"/);
-  assert.match(blueSection, /GE_ZERO_QUERY_PORT:\s*"14870"/);
-  assert.match(blueSection, /ZERO_REPLICA_FILE:\s*\/data\/blue\/replica\.db/);
-  assert.match(greenSection, /ZERO_PORT:\s*"24848"/);
-  assert.match(greenSection, /ZERO_CHANGE_STREAMER_PORT:\s*"24849"/);
-  assert.match(greenSection, /ZERO_LITESTREAM_PORT:\s*"24850"/);
-  assert.match(greenSection, /GE_ZERO_QUERY_PORT:\s*"24870"/);
-  assert.match(greenSection, /ZERO_REPLICA_FILE:\s*\/data\/green\/replica\.db/);
-  const commonSection = compose.slice(compose.indexOf('x-zero-common:'), compose.indexOf('services:'));
-  assert.match(commonSection, /http:\/\/127\.0\.0\.1:'\+process\.env\.ZERO_PORT\+'\/keepalive/);
-  assert.doesNotMatch(blueSection + greenSection, /healthcheck:|4848\/keepalive/);
-  assert.match(compose, /ZERO_LITESTREAM_BACKUP_URL:\s*file:\/\/\/data\/litestream\//);
-  assert.doesNotMatch(compose, /ZERO_UPSTREAM_PG_RESUME_ORPHANED_SLOT_GRACE_PERIOD_MS/);
+  const services = parseComposeServices(compose);
+  const blue = services['zero-blue'];
+  const green = services['zero-green'];
+  assert.ok(blue && green, 'both zero-blue and zero-green services must be defined');
+  for (const [name, svc, expected] of [
+    ['zero-blue', blue, {port: '14848', cs: '14849', ls: '14850', query: '14870', replica: '/data/blue/replica.db'}],
+    ['zero-green', green, {port: '24848', cs: '24849', ls: '24850', query: '24870', replica: '/data/green/replica.db'}],
+  ] as const) {
+    assert.equal(svc.network_mode, 'host', `${name} must use host network`);
+    assert.equal(svc.user, '1000:1000', `${name} must run as uid 1000`);
+    assert.equal(svc.read_only, true, `${name} must keep read-only rootfs`);
+    assert.equal(svc.env_file, '/etc/ge-zero/zero.env', `${name} must read operator env`);
+    assert.deepEqual(svc.volumes, ['/var/lib/ge-zero:/data'], `${name} must mount /var/lib/ge-zero:/data`);
+    const hc = svc.healthcheck as {test: string[]} | undefined;
+    assert.ok(hc?.test?.some(part => part.includes('process.env.ZERO_PORT')), `${name} healthcheck must target ZERO_PORT`);
+    assert.equal(hc?.test?.some(part => part.includes('127.0.0.1:4848')), false, `${name} healthcheck must not hardcode 4848`);
+    const env = svc.environment as Record<string, unknown>;
+    assert.equal(env.ZERO_PORT, expected.port);
+    assert.equal(env.ZERO_CHANGE_STREAMER_PORT, expected.cs);
+    assert.equal(env.ZERO_LITESTREAM_PORT, expected.ls);
+    assert.equal(env.GE_ZERO_QUERY_PORT, expected.query);
+    assert.equal(env.ZERO_REPLICA_FILE, expected.replica);
+    assert.equal(env.ZERO_LITESTREAM_BACKUP_URL, 'file:///data/litestream/');
+    assert.equal(env.ZERO_UPSTREAM_PG_RESUME_ORPHANED_SLOT_GRACE_PERIOD_MS, undefined);
+  }
 });
 
 test('a healthy swap prunes old Litestream lineages, keeping active and just-retired ones',
@@ -197,10 +277,17 @@ test('start.sh and ge-zero-release.sh serialize slot selection, container start,
     const gate = join(zero.directory, 'up-gate-zero-green');
     assert.equal(spawnSync('mkfifo', [gate]).status, 0);
     writeFileSync(join(zero.directory, 'signal-login'), '');
-    const releaseProc = spawn('bash', [script, '--once'], {env});
+    let releaseProc: ReturnType<typeof spawn> | undefined;
+    let startProc: ReturnType<typeof spawn> | undefined;
+    t.after(/** Unblock FIFO and terminate spawned processes on assertion failure. */ () => {
+      try { writeFileSync(gate, 'go\n'); } catch {}
+      releaseProc?.kill('SIGKILL');
+      startProc?.kill('SIGKILL');
+    });
+    releaseProc = spawn('bash', [script, '--once'], {env});
     await waitStdoutHook(releaseProc, 'HOOK_UP_zero-green');
     assert.notEqual(trySwapLock(lockFile), 0, 'release poller must hold shared swap lock while updating standby');
-    const startProc = spawn('bash', [startScript], {env});
+    startProc = spawn('bash', [startScript], {env});
     await waitStdoutHook(startProc, 'HOOK_LOGIN');
     assert.equal(zero.order().includes('stop:zero-green'), false);
     writeFileSync(gate, 'go\n');
@@ -226,6 +313,11 @@ test('start.sh holds the shared swap lock across slot selection through redirect
     const lockFile = join(zero.directory, 'ge-zero-swap.lock');
     const gate = join(zero.directory, 'up-gate-zero-blue');
     assert.equal(spawnSync('mkfifo', [gate]).status, 0);
+    let startProc: ReturnType<typeof spawn> | undefined;
+    t.after(/** Unblock FIFO and terminate start.sh child on failure. */ () => {
+      try { writeFileSync(gate, 'go\n'); } catch {}
+      startProc?.kill('SIGKILL');
+    });
     const env = {
       ...process.env,
       PATH: `${zero.bin}:${process.env.PATH}`,
@@ -235,7 +327,7 @@ test('start.sh holds the shared swap lock across slot selection through redirect
       GE_ZERO_RELEASE_BIN: script,
       TEST_STATE: zero.directory,
     };
-    const startProc = spawn('bash', [startScript], {env});
+    startProc = spawn('bash', [startScript], {env});
     await waitStdoutHook(startProc, 'HOOK_UP_zero-blue');
     assert.notEqual(trySwapLock(lockFile), 0, 'start.sh must hold shared swap lock during slot start and redirect');
     writeFileSync(gate, 'go\n');
@@ -538,4 +630,70 @@ test('nftables apply_redirect remains idempotent when table inet ge_zero_redirec
     zero.release(JSON.stringify({image: THIRD, commit: 'd'.repeat(40)}));
     assert.equal(zero.run().status, 0);
     assert.equal(zero.nftPort(), '14848');
+  });
+
+test('rollback to unchanged active image reconciles mismatched nft redirect before reporting',
+  /** Verify same-image path restores nft redirect back to active-slot and cleans unreferenced standby. */
+  t => {
+    const zero = vm(JSON.stringify({image: OLD, commit: 'c'.repeat(40), attempt: 'rollback'}));
+    t.after(zero.clean);
+    mkdirSync(join(zero.directory, 'data', 'green'), {recursive: true});
+    writeFileSync(join(zero.directory, 'containers', 'zero-green'), `${NEW}\n`);
+    writeFileSync(join(zero.directory, 'nft-port'), '24848\n');
+    writeFileSync(join(zero.directory, 'nft-rule'), 'table inet ge_zero_redirect {\n  chain prerouting { tcp dport 4848 redirect to :24848 }\n}\n');
+    const res = zero.run();
+    assert.equal(res.status, 0);
+    assert.equal(zero.nftPort(), '14848');
+    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
+    assert.match(zero.reports(), /running .*zero@sha256:a.* attempt rollback/);
+  });
+
+test('legacy retire failure in start.sh clears redirect and stops untracked blue container',
+  /** Verify start.sh does not leave 4848 redirected to untracked zero-blue when --retire-legacy fails. */
+  t => {
+    const startScript = new URL('../../../infra/zero/start.sh', import.meta.url).pathname;
+    const zero = vm(undefined, undefined, 'legacy');
+    t.after(zero.clean);
+    zero.breakTeardown('ge-zero-zero-1');
+    const res = spawnSync('bash', [startScript], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${zero.bin}:${process.env.PATH}`,
+        GE_ZERO_CONFIG_DIR: zero.config,
+        GE_ZERO_DATA_DIR: zero.dataDir,
+        GE_NFT_BIN: join(zero.bin, 'nft'),
+        GE_ZERO_RELEASE_BIN: script,
+        TEST_STATE: zero.directory,
+      },
+    });
+    assert.notEqual(res.status, 0);
+    assert.equal(zero.nftPort(), '');
+    assert.deepEqual(zero.runningContainers(), {'ge-zero-zero-1': OLD});
+    assert.equal(zero.activeSlot(), 'legacy');
+  });
+
+test('interrupted legacy migration with migrated .env and missing active-slot recovers on restart',
+  /** Verify start.sh falls back to GE_ZERO_BLUE_IMAGE if .env replaced GE_ZERO_IMAGE before active-slot landed. */
+  t => {
+    const startScript = new URL('../../../infra/zero/start.sh', import.meta.url).pathname;
+    const zero = vm(undefined, undefined, 'legacy');
+    t.after(zero.clean);
+    writeFileSync(join(zero.config, '.env'), `GE_ZERO_BLUE_IMAGE=${OLD}\nGE_ZERO_GREEN_IMAGE=${OLD}\n`);
+    const res = spawnSync('bash', [startScript], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${zero.bin}:${process.env.PATH}`,
+        GE_ZERO_CONFIG_DIR: zero.config,
+        GE_ZERO_DATA_DIR: zero.dataDir,
+        GE_NFT_BIN: join(zero.bin, 'nft'),
+        GE_ZERO_RELEASE_BIN: script,
+        TEST_STATE: zero.directory,
+      },
+    });
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(zero.activeSlot(), 'blue');
+    assert.equal(zero.nftPort(), '14848');
+    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
   });

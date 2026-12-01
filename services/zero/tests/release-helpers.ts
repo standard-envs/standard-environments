@@ -49,8 +49,8 @@ if [ "$1" = login ] && [ -f "$TEST_STATE/signal-login" ]; then
   echo "HOOK_LOGIN"
 fi
 case "$service" in
-  zero-blue) image="\${GE_ZERO_BLUE_IMAGE:-\$(sed -n 's/^GE_ZERO_BLUE_IMAGE=//p' "\$GE_ZERO_CONFIG_DIR/.env" 2>/dev/null | head -n 1)}" ;;
-  zero-green) image="\${GE_ZERO_GREEN_IMAGE:-\$(sed -n 's/^GE_ZERO_GREEN_IMAGE=//p' "\$GE_ZERO_CONFIG_DIR/.env" 2>/dev/null | head -n 1)}" ;;
+  zero-blue) image="\${GE_ZERO_BLUE_IMAGE-\$(sed -n 's/^GE_ZERO_BLUE_IMAGE=//p' "\$GE_ZERO_CONFIG_DIR/.env" 2>/dev/null | head -n 1)}" ;;
+  zero-green) image="\${GE_ZERO_GREEN_IMAGE-\$(sed -n 's/^GE_ZERO_GREEN_IMAGE=//p' "\$GE_ZERO_CONFIG_DIR/.env" 2>/dev/null | head -n 1)}" ;;
   *) image="\${GE_ZERO_BLUE_IMAGE:-\${GE_ZERO_GREEN_IMAGE:-${OLD}}}" ;;
 esac
 printf '%s | %s\\n' "$*" "$image" >>"$TEST_STATE/docker-calls"

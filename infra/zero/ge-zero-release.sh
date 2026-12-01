@@ -392,15 +392,25 @@ retire_active_slot() {
 # Apply a parsed zero.json release while holding the exclusive swap lock.
 apply_locked() {
   local image="$1" attempt="$2" commit="$3" release="$4" running="$5" token="$6" registry="$7"
-  local active_slot current standby retire_entry="" target_slot="" old_slot="" old_image="" verified_new_lineage=""
+  local active_slot current standby retire_entry="" target_slot="" old_slot="" old_image="" verified_new_lineage="" live_port=""
   active_slot="$(cat "$config_dir/active-slot" 2>/dev/null || true)"
   case "$active_slot" in
     blue) current="$(read_env_var GE_ZERO_BLUE_IMAGE)"; standby="green" ;;
     green) current="$(read_env_var GE_ZERO_GREEN_IMAGE)"; standby="blue" ;;
-    *) active_slot="legacy"; current="$(read_env_var GE_ZERO_IMAGE)"; standby="green" ;;
+    *) active_slot="legacy"; current="$(read_env_var GE_ZERO_IMAGE)"; [ -n "$current" ] || current="$(read_env_var GE_ZERO_BLUE_IMAGE)"; standby="green" ;;
   esac
 
   if [ "$image" = "$current" ]; then
+    live_port="$(redirected_port)"
+    if [ "$active_slot" = legacy ]; then
+      if [ -n "$live_port" ]; then
+        rollback_redirect legacy || return 0
+        teardown_slot green "$current" "$current" || true
+      fi
+    elif [ -n "$live_port" ] && [ "$live_port" != "$(slot_port "$active_slot")" ]; then
+      apply_redirect "$(slot_port "$active_slot")" || return 0
+      teardown_slot "$standby" "$current" "$current" || true
+    fi
     if [ -s "$config_dir/pending-retire" ]; then
       retire_entry="$(cat "$config_dir/pending-retire" 2>/dev/null || true)"
       IFS='|' read -r target_slot old_slot old_image verified_new_lineage <<<"$retire_entry"
@@ -473,6 +483,7 @@ case "${1:-}" in
   --lock-fd) acquire_lock 9<&9; exit $? ;;
   --ensure-slot-dirs) ensure_slot_dir "$data_dir/litestream" && ensure_slot_dir "$data_dir/${2:?slot required}"; exit $? ;;
   --retire-legacy) retire_active_slot legacy; exit $? ;;
+  --clear-redirect) rollback_redirect legacy || true; exit 0 ;;
   --redirect)
     if [ "${GE_ZERO_LOCK_HELD:-0}" = 1 ]; then
       apply_redirect "$(slot_port "${2:?slot required}")"
