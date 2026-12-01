@@ -31,7 +31,7 @@ function replicaWrapper({ children }: { children: ReactNode }) {
 /** Give the app a sync URL and a token to connect the fake replica with. */
 function stubReplica() {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(/** Every request answers with a sync token. */ async () => Response.json({ token: "sync-jwt" })));
 }
 
 /** The map `fetchPersonNames` returns for the given names. */
@@ -156,8 +156,8 @@ function watchNames(ids: string[]) {
 /** A grown set the replica leaves unanswered goes to REST at the deadline; the names shown stay until REST answers. */
 it("reads REST for a grown id set the replica leaves unanswered, keeping the names shown meanwhile", async () => {
   visitFresh("/runs");
-  let release: (names: ReturnType<typeof named>) => void = () => undefined;
-  const rest = vi.spyOn(client, "fetchPersonNames").mockImplementation(/** Hold the REST read until the test releases it. */ () => new Promise((resolve) => { release = resolve; }));
+  let release: (names: ReturnType<typeof named>) => void = /** Does nothing until the REST mock replaces it. */ () => undefined;
+  const rest = vi.spyOn(client, "fetchPersonNames").mockImplementation(/** Hold the REST read until the test releases it. */ () => new Promise(/** Keep the resolver for the test to call. */ (resolve) => { release = resolve; }));
   const { ask, shown } = watchNames(["a"]);
   await waitFor(() => expect(sync.listeners).toHaveLength(1));
   act(() => sync.listeners[0]([{ userId: "a", displayName: "Alice", role: "contributor" }], "complete"));
@@ -190,7 +190,7 @@ it("keeps REST's names when a later set waits beside the replica's older rows", 
 
 /** A REST map cached from before the replica answered never comes back over the replica's newer names. */
 it("keeps the replica's newer names when an older cached REST read comes back", async () => {
-  vi.spyOn(client, "fetchPersonNames").mockResolvedValueOnce(named(["a", "Alice"])).mockImplementation(/** A later read still in flight. */ () => new Promise(() => undefined));
+  vi.spyOn(client, "fetchPersonNames").mockResolvedValueOnce(named(["a", "Alice"])).mockImplementation(/** A later read still in flight. */ () => new Promise(/** Never settles. */ () => undefined));
   const { ask, shown } = watchNames(["a"]);
   await waitFor(() => expect(sync.listeners).toHaveLength(1));
   await elapse(ZERO_WAIT_DEADLINE_MS);
@@ -206,7 +206,7 @@ it("keeps the replica's newer names when an older cached REST read comes back", 
 
 /** Nor does one cached under an id set the page has since left and come back to. */
 it("keeps the replica's newer names when the page returns to an id set REST read earlier", async () => {
-  vi.spyOn(client, "fetchPersonNames").mockResolvedValueOnce(named(["a", "Alice"])).mockImplementation(/** Every later read still in flight. */ () => new Promise(() => undefined));
+  vi.spyOn(client, "fetchPersonNames").mockResolvedValueOnce(named(["a", "Alice"])).mockImplementation(/** Every later read still in flight. */ () => new Promise(/** Never settles. */ () => undefined));
   const { ask, shown } = watchNames(["a"]);
   await waitFor(() => expect(sync.listeners).toHaveLength(1));
   await elapse(ZERO_WAIT_DEADLINE_MS);
@@ -252,7 +252,7 @@ it("reads names over REST and logs why when the replica will not answer", async 
   stubReplica();
   sync.connection = "disconnected";
   const rest = vi.spyOn(client, "fetchPersonNames").mockResolvedValue(named(["a", "Alice"]));
-  const { result } = renderHook(() => usePersonNames(["a"]), { wrapper: replicaWrapper });
+  const { result } = renderHook(/** The names hook, asked for one account. */ () => usePersonNames(["a"]), { wrapper: replicaWrapper });
 
   await waitFor(() => expect(result.current.data?.get("a")?.name).toBe("Alice"));
   expect(result.current.isSuccess).toBe(true);

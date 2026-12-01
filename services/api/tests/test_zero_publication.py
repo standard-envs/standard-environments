@@ -121,6 +121,16 @@ def test_the_servers_own_read_is_granted_from_the_committed_list() -> None:
     assert grant not in zero_publication.grant_statements(unlisted, "zero")
 
 
+def test_the_login_is_granted_a_persons_published_name_and_role() -> None:
+    """`people.names` reads `users.display_name` and `role`, so the committed list must
+    grant both to the Zero login."""
+    committed = zero_publication.load_document()
+    grants = zero_publication.grant_statements(committed, "zero")
+    users = [grant for grant in grants if ' ON "users" ' in grant]
+    for column in ('"display_name"', '"role"'):
+        assert any(column in grant for grant in users), column
+
+
 def test_published_columns_are_the_client_columns_only(zero_connection) -> None:
     """The projection tables were whole-table; only the client's columns stay."""
     zero_publication.converge(zero_connection, document())

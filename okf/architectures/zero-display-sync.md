@@ -407,8 +407,9 @@ client), each logged as a `read_fallback` of `people.names`. A profile save and 
 still invalidate the REST names queries (`personNamesKeys.all`), which only a page on REST holds.
 Settings → People (`/admin/people`) and names the API writes into its own answers (a leaderboard
 credit, a docs author, a review refusal) are not this read. Tests: `person-names-hooks.test.tsx`,
-`run-groups-names-zero.test.tsx`, and in `services/zero/tests`, `handler.test.ts` and
-`publication.test.ts`.
+`run-groups-names-zero.test.tsx`, in `services/zero/tests`, `handler.test.ts` and
+`publication.test.ts`, and in `services/api/tests`, `test_zero_publication.py`, which checks
+with no database that the committed list grants the Zero login `display_name` and `role`.
 
 ## What the Runs page still reads over REST
 
