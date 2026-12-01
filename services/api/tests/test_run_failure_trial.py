@@ -335,6 +335,8 @@ def _project_bounded_exception(raw: str, pattern: str, limit: int) -> str:
     return norm
 
 
+# Review note: the projector applies the pattern and limit the compiled statement
+# binds. A database is barred; the match fails if the class regresses to POSIX \s.
 def test_bounded_exception_sql_collapses_python_split_whitespace_before_clip() -> None:
     """A no-break-space run Python collapses still correlates after the SQL bound."""
     import sqlalchemy as sa
@@ -350,7 +352,9 @@ def test_bounded_exception_sql_collapses_python_split_whitespace_before_clip() -
         dialect=postgresql.dialect()
     )
     pattern = compiled.params["regexp_replace_1"]
-    projected = _project_bounded_exception(raw, pattern, MAX_MESSAGE_CHARS)
+    limit = compiled.params["char_length_1"]
+    assert compiled.params["left_1"] == limit == compiled.params["right_1"]
+    projected = _project_bounded_exception(raw, pattern, limit)
     other_trial, failed_trial = uuid4(), uuid4()
     assert (
         matching_failure_trial(

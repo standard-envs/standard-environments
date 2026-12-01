@@ -20,9 +20,8 @@ from ge_core.harbor.attempt_outcome import (
 )
 
 
-# Review note: raw truncation before whitespace collapse breaks correlation on
-# whitespace-heavy messages and adds an unsubstantiated cap; /runs reads stored
-# rows and live hydration gates this expression to failed jobs only.
+# Review note: this bound moved with the helper from runs.py; it was not added here.
+# Truncating before the collapse drops text `exception_message` would keep whole.
 def _bounded_exception_message_sql(
     expr: sa.ColumnElement[str | None],
 ) -> sa.ColumnElement[str | None]:
