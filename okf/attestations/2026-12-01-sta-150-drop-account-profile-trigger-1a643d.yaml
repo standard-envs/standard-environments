@@ -1,0 +1,19 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/agent2-sta-150"
+  at: "2026-12-01T22:06:37.358339Z"
+  kind: reread
+  status: pass
+  method: "Re-read the profile-row paragraph and the covers list, and searched the note for account_profile and trigger; read against the new revision e5b8c2a7d419 and account_profile.py. The rest of the note was not re-read."
+  details: "STA-150: the profile trigger and its two SQL functions are dropped; the note names the revision and its downgrade."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/agent2-sta-150"
+  at: "2026-12-01T22:06:38.452369Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for account_profile, the profile trigger and its two functions, which these notes do not describe; the notes were not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/agent2-sta-150"
+  at: "2026-12-01T22:06:38.452369Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for account_profile, the profile trigger and its two functions, which these notes do not describe; the notes were not re-read."
