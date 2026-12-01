@@ -1,0 +1,14 @@
+- note: "okf/architectures/review-runners.md"
+  by: "claude/sta-146-batch-region-drain"
+  at: "2026-12-01T07:16:15.560427Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because client.py changed. Grepped both notes for client.py, list_jobs, gather and region. review-runners.md hits: line 16 (client.py as a source), 96 and 129 (the review relaunch row and the env settings, both naming the Batch lane's region). security-threat-model.md hits: line 37 (client.py as a source), 483 (TM-16 cloud-control drift row, unchanged), 723 (new-region checklist), 832 and 836 (GPU script and host CA refresh, unchanged). Neither note describes the region fan-out or its error path. Not re-read in full."
+  details: "list_jobs now raises the first error to occur only after the other regions finish; neither note states that behavior."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-146-batch-region-drain"
+  at: "2026-12-01T07:16:15.560427Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because client.py changed. Grepped both notes for client.py, list_jobs, gather and region. review-runners.md hits: line 16 (client.py as a source), 96 and 129 (the review relaunch row and the env settings, both naming the Batch lane's region). security-threat-model.md hits: line 37 (client.py as a source), 483 (TM-16 cloud-control drift row, unchanged), 723 (new-region checklist), 832 and 836 (GPU script and host CA refresh, unchanged). Neither note describes the region fan-out or its error path. Not re-read in full."
+  details: "list_jobs now raises the first error to occur only after the other regions finish; neither note states that behavior."

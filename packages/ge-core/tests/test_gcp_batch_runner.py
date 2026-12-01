@@ -1475,7 +1475,11 @@ async def test_reconcile_live_only_lists_only_live_jobs_and_preserves_full_defau
     live_report = await h.runner.reconcile(
         active_job_ids=[live.job_id], known_job_ids=known, live_only=True
     )
-    assert 'status.state="RUNNING"' in h.batch.listed_filters[-1]
+    label_filter = h.batch.listed_filters[-1]
+    for live_state in ("CANCELLATION_IN_PROGRESS", "QUEUED", "RUNNING", "SCHEDULED"):
+        assert f'status.state="{live_state}"' in label_filter
+    for terminal_state in ("CANCELLED", "FAILED", "SUCCEEDED"):
+        assert f'status.state="{terminal_state}"' not in label_filter
     assert live_report.deleted_jobs == []
     assert past_name in h.batch.jobs
     assert sorted(live_report.kept_jobs) == sorted([live_name, ghost_name])

@@ -1114,8 +1114,12 @@ Since 2026-11-30 (STA-128), the scheduled `remote-lane-reconcile` pass calls
 `GcpBatchRunner.reconcile(..., live_only=True)` with a lazy `known` lookup over only the
 non-active ids the provider returns (excluding `PENDING`/`RUNNING` rows so jobs launched
 after the active snapshot stay protected, with zero `known` database queries when idle).
-It lists only `LIVE_STATES` Batch jobs concurrently across candidate regions, pushes prefix
-filters to Compute reservations (`name eq "^ge-.*"`) and Secret Manager (`name:"ge-job-"`),
+It lists only `LIVE_STATES` Batch jobs concurrently across candidate regions. When a region
+fails, `GoogleBatchClient.list_jobs` raises the first error to occur (the transport check
+that replays the read depends on it) only after the other regions' lists have finished, so
+a sibling read does not outlive the client bundle the runner discards on a transport fault.
+A cancelled caller still returns before the region threads finish, as before. It pushes
+prefix filters to Compute reservations (`name eq "^ge-.*"`) and Secret Manager (`name:"ge-job-"`),
 and resolves/cleans jobs, reservations and secrets in independent phases (caching checked
 ids) so an outage in reservations or secrets never blocks lost-lease Batch cancellation.
 It still cancels lost-lease live jobs, reports foreign live jobs without touching them, and
