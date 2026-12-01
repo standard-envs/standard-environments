@@ -514,7 +514,10 @@ class GoogleBatchClient:
     async def list_jobs(
         self, label_filter: str, *, regions: Sequence[str]
     ) -> list[BatchJobView]:
-        """List matching jobs across *regions* concurrently, preserving region order."""
+        """List matching jobs across *regions* concurrently, preserving region order.
+
+        The first region error is raised only after every region has finished.
+        """
 
         def _list_region(region: str) -> list[BatchJobView]:
             """Fetch every matching job page in one *region*."""
@@ -523,9 +526,16 @@ class GoogleBatchClient:
             )
             return [_view(job) for job in self._client.list_jobs(request=request)]
 
-        pages = await asyncio.gather(
-            *(asyncio.to_thread(_list_region, region) for region in regions)
+        # Gather every region before raising, so no sibling read outlives the bundle.
+        results = await asyncio.gather(
+            *(asyncio.to_thread(_list_region, region) for region in regions),
+            return_exceptions=True,
         )
+        pages: list[list[BatchJobView]] = []
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
+            pages.append(result)
         return [view for page in pages for view in page]
 
 

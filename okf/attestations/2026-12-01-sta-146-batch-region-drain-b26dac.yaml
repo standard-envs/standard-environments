@@ -1,0 +1,14 @@
+- note: "okf/architectures/review-runners.md"
+  by: "claude/sta-146-batch-region-drain"
+  at: "2026-12-01T07:09:32.454322Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because client.py changed. Grepped both notes for client.py, list_jobs, gather and region: review-runners.md only lists client.py as a source; security-threat-model.md hits are the TM-16 cloud-control row (terminal error propagation, unchanged) and the host CA refresh section (unchanged). Neither note describes the region fan-out or its error path. Not re-read in full."
+  details: "client.py list_jobs now raises a region error only after all regions finish; neither note states that behavior."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-146-batch-region-drain"
+  at: "2026-12-01T07:09:32.454322Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because client.py changed. Grepped both notes for client.py, list_jobs, gather and region: review-runners.md only lists client.py as a source; security-threat-model.md hits are the TM-16 cloud-control row (terminal error propagation, unchanged) and the host CA refresh section (unchanged). Neither note describes the region fan-out or its error path. Not re-read in full."
+  details: "client.py list_jobs now raises a region error only after all regions finish; neither note states that behavior."
