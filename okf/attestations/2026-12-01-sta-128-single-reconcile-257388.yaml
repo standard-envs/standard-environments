@@ -46,3 +46,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched each note for list_jobs, list_reservations, list_secret_ids, pass_timing, ROW_FIELDS, reconcile_remote_lanes, local-recovery, recover_local, remote-lane-reconcile and reconcile; found zero matches. Did not re-read the rest of these notes."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "antigravity/sta-128-single-reconcile"
+  at: "2026-12-01T04:33:51.925199Z"
+  kind: reread
+  status: pass
+  method: "Read the State changes arrive as events section against GcpBatchRunner.reconcile (live_only, per-phase cached lazy known lookup, concurrent region listing, prefix filters) and JobService._maybe_reconcile_remote_lanes (status NOT IN PENDING/RUNNING). Did not re-read the rest of the note."

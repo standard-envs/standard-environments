@@ -512,6 +512,78 @@ async def test_lane_reconcile_lists_only_live_jobs_and_looks_up_known_lazily(
     assert past_name in h.batch.jobs
 
 
+async def test_lazy_known_lookup_excludes_live_rows_submitted_after_active_snapshot(
+    tmp_path,
+) -> None:
+    """A job created as PENDING/RUNNING after the active snapshot must not be treated
+    as a lost lease during the lazy ownership lookup."""
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    from ge_core.gcp_batch.client import RUNNING
+    from ge_core.gcp_batch.manifest import BatchPhase
+    from ge_core.gcp_batch.testing import Harness
+    from ge_worker.service import JobService
+    from ge_worker.settings import WorkerSettings
+
+    h = Harness(tmp_path)
+    new_job = h.spec()
+    await h.launch(new_job)
+    new_name = h.job_name(new_job.job_id, BatchPhase.AGENT)
+    h.batch.set_state(new_name, RUNNING)
+
+    ghost = h.spec()
+    await h.launch(ghost)
+    ghost_name = h.job_name(ghost.job_id, BatchPhase.AGENT)
+    h.batch.set_state(ghost_name, RUNNING)
+
+    rows = {new_job.job_id: RunStatus.RUNNING, ghost.job_id: RunStatus.CANCELLED}
+    lookup_sql: list[str] = []
+
+    class _ActiveSession:
+        """Simulates the active snapshot taken before `new_job` existed."""
+
+        async def scalars(self, _stmt) -> list[object]:
+            """Return no active rows at snapshot time."""
+            return []
+
+        async def commit(self) -> None:
+            """Match `AsyncSession.commit`."""
+
+    class _LookupSession:
+        """Filters returned ids according to whether the query excludes live rows."""
+
+        async def scalars(self, stmt) -> list[object]:
+            """Record SQL and honor a `status NOT IN` exclusion when present."""
+            sql = str(stmt)
+            lookup_sql.append(sql)
+            if "NOT IN" in sql:
+                return [
+                    jid
+                    for jid, st in rows.items()
+                    if st not in (RunStatus.PENDING, RunStatus.RUNNING)
+                ]
+            return list(rows)
+
+    @asynccontextmanager
+    async def sessionmaker():
+        """Yield the lookup session."""
+        yield _LookupSession()
+
+    service = JobService.__new__(JobService)
+    service._settings = WorkerSettings(_env_file=None, reconcile_interval_seconds=300)
+    service._services = SimpleNamespace(runners={"gcpbatch": h.runner})
+    service._sessionmaker = sessionmaker  # type: ignore[assignment]
+
+    await service._maybe_reconcile_remote_lanes(_ActiveSession())  # type: ignore[arg-type]
+
+    assert lookup_sql and "status NOT IN" in lookup_sql[0]
+    assert ghost_name in h.batch.cancelled
+    assert f"ge-job-{ghost.job_id}" not in h.secrets.payloads
+    assert new_name not in h.batch.cancelled
+    assert f"ge-job-{new_job.job_id}" in h.secrets.payloads
+
+
 async def test_legacy_runner_without_live_only_still_receives_iterable_known() -> None:
     """A runner using the older `reconcile(active, known)` signature gets a list."""
     from types import SimpleNamespace

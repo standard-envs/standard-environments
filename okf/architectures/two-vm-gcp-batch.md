@@ -1111,9 +1111,12 @@ list covered only the regions the settings name, so the reconcile counted that j
 the same way.
 Since 2026-11-30 (STA-128), the scheduled `remote-lane-reconcile` pass calls
 `GcpBatchRunner.reconcile(..., live_only=True)` with a lazy `known` lookup over only the
-non-active ids the provider returns (zero `known` database queries when idle), listing
-only `LIVE_STATES` Batch jobs concurrently across candidate regions and pushing prefix
-filters to Compute reservations (`name eq "^ge-.*"`) and Secret Manager (`name:"ge-job-"`).
+non-active ids the provider returns (excluding `PENDING`/`RUNNING` rows so jobs launched
+after the active snapshot stay protected, with zero `known` database queries when idle).
+It lists only `LIVE_STATES` Batch jobs concurrently across candidate regions, pushes prefix
+filters to Compute reservations (`name eq "^ge-.*"`) and Secret Manager (`name:"ge-job-"`),
+and resolves/cleans jobs, reservations and secrets in independent phases (caching checked
+ids) so an outage in reservations or secrets never blocks lost-lease Batch cancellation.
 It still cancels lost-lease live jobs, reports foreign live jobs without touching them, and
 cleans leaked reservations and secrets; terminal jobs past `job_retention_seconds` are no
 longer deleted by the 5-minute pass and are cleaned by Batch's retention TTL or by the

@@ -1536,6 +1536,31 @@ async def test_reconcile_resolves_known_lazily_and_skips_lookup_when_idle(
     assert report.deleted_secrets == [f"ge-job-{ghost.job_id}"]
 
 
+async def test_reconcile_cancels_lost_leases_even_when_secret_listing_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Secret Manager listing outage must not prevent cancelling lost-lease VMs."""
+    h = Harness(tmp_path)
+    ghost = h.spec()
+    await h.launch(ghost)
+    ghost_name = h.job_name(ghost.job_id, BatchPhase.AGENT)
+    h.batch.set_state(ghost_name, RUNNING)
+    monkeypatch.setattr(
+        h.secrets,
+        "list_secret_ids",
+        AsyncMock(side_effect=RuntimeError("secret manager unavailable")),
+    )
+
+    async def lookup(ids: set[UUID]) -> set[UUID]:
+        """Mark the ghost job id as known."""
+        return {job_id for job_id in ids if job_id == ghost.job_id}
+
+    with pytest.raises(RuntimeError, match="secret manager unavailable"):
+        await h.runner.reconcile([], lookup, live_only=True)
+
+    assert ghost_name in h.batch.cancelled
+
+
 async def test_google_batch_list_jobs_reads_regions_concurrently() -> None:
     """`GoogleBatchClient.list_jobs` queries candidate regions in parallel."""
     import threading

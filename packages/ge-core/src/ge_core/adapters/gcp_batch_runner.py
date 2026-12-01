@@ -13,14 +13,7 @@ import errno
 import json
 import logging
 import random
-from collections.abc import (
-    Awaitable,
-    Callable,
-    Collection,
-    Iterable,
-    Mapping,
-    Sequence,
-)
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -4412,13 +4405,24 @@ class GcpBatchRunner:
         jobs = await self._list_jobs(
             label_filter, regions=candidate_regions(self._settings)
         )
-        reservations = (
-            await self._list_reservations() if clients.reservations is not None else []
+        known: set[str] = (
+            set(active)
+            if callable(known_job_ids)
+            else ({str(job_id) for job_id in known_job_ids} | active)
         )
-        secret_ids = await self._list_secret_ids("ge-job-")
-        known = await _resolve_known(
-            active, known_job_ids, jobs, reservations, secret_ids
-        )
+        checked: set[UUID] = set()
+
+        async def resolve(raw_ids: Iterable[str]) -> None:
+            """Lazily resolve any unchecked non-active ids into *known*."""
+            if not callable(known_job_ids):
+                return
+            candidates = _unchecked_uuids(raw_ids, active, checked)
+            if not candidates:
+                return
+            checked.update(candidates)
+            known.update(str(job_id) for job_id in await known_job_ids(candidates))
+
+        await resolve(view.labels.get(JOB_LABEL) or "" for view in jobs)
         for view in jobs:
             if live_only and view.state not in LIVE_STATES:
                 continue
@@ -4438,12 +4442,17 @@ class GcpBatchRunner:
                 continue
             await self._delete_job(view.name)
             report.deleted_jobs.append(view.name)
-        for name, zone in reservations:
-            owner = name[3:39]  # ge-<uuid>-...
-            if owner in active or owner not in known:
-                continue
-            await self._release_reservation(name, zone=zone)
-            report.released_reservations.append(name)
+        if clients.reservations is not None:
+            reservations = await self._list_reservations()
+            await resolve(name[3:39] for name, _ in reservations)
+            for name, zone in reservations:
+                owner = name[3:39]  # ge-<uuid>-...
+                if owner in active or owner not in known:
+                    continue
+                await self._release_reservation(name, zone=zone)
+                report.released_reservations.append(name)
+        secret_ids = await self._list_secret_ids("ge-job-")
+        await resolve(secret_id.removeprefix("ge-job-") for secret_id in secret_ids)
         for secret_id in secret_ids:
             job_id = secret_id.removeprefix("ge-job-")
             if job_id in active or job_id not in known:
@@ -4453,32 +4462,21 @@ class GcpBatchRunner:
         return report
 
 
-async def _resolve_known(
-    active: set[str],
-    known_job_ids: (
-        Iterable[UUID] | Callable[[Collection[UUID]], Awaitable[Iterable[UUID]]]
-    ),
-    jobs: Sequence[BatchJobView],
-    reservations: Sequence[tuple[str, str]],
-    secret_ids: Sequence[str],
-) -> set[str]:
-    """Resolve known job ids eagerly or lazily for only the listed non-active ids."""
-    if not callable(known_job_ids):
-        return {str(job_id) for job_id in known_job_ids} | active
-    raw_ids = {
-        *(view.labels.get(JOB_LABEL) or "" for view in jobs),
-        *(name[3:39] for name, _ in reservations),
-        *(secret_id.removeprefix("ge-job-") for secret_id in secret_ids),
-    } - active
+def _unchecked_uuids(
+    raw_ids: Iterable[str], active: set[str], checked: set[UUID]
+) -> set[UUID]:
+    """Parse valid non-active UUIDs from *raw_ids* not yet present in *checked*."""
     candidates: set[UUID] = set()
     for raw in raw_ids:
+        if not raw or raw in active:
+            continue
         try:
-            candidates.add(UUID(raw))
+            parsed = UUID(raw)
         except ValueError:
             continue
-    if not candidates:
-        return set(active)
-    return {str(job_id) for job_id in await known_job_ids(candidates)} | active
+        if parsed not in checked:
+            candidates.add(parsed)
+    return candidates
 
 
 class BatchLook(NamedTuple):

@@ -1689,7 +1689,8 @@ class JobService:
                 _env: str = environment,
                 _kind: str | None = kind,
             ) -> set[UUID]:
-                """Check only the listed ids across every deployment sharing this DB."""
+                """Return only non-live ids matching *ids*, so rows created after the
+                active snapshot stay protected from destructive cleanup."""
                 if not ids:
                     return set()
                 async with self._sessionmaker() as lookup:
@@ -1699,6 +1700,9 @@ class JobService:
                                 JobSubmission.environment == _env,
                                 *([JobSubmission.kind == _kind] if _kind else []),
                                 JobSubmission.job_id.in_(ids),
+                                JobSubmission.status.not_in(
+                                    (RunStatus.PENDING, RunStatus.RUNNING)
+                                ),
                             )
                         )
                     )
