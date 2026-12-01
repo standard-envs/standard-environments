@@ -201,7 +201,7 @@ test("cards keep one order under any browser locale: the Worker and the live cli
   // Review finding shown invalid: the body is synchronous, so nothing else runs while the patch
   // is set, and `finally` restores it. Node reads its default locale once at start (a runtime
   // LC_ALL change left it `en-US`), so the patch is how this test gives the sort a Swedish default.
-  String.prototype.localeCompare = function (that, locales, options) { return compare.call(this, that, locales ?? "sv", options); };
+  String.prototype.localeCompare = /** Answers a call that names no locale as Swedish, which a Swedish browser does. */ function (that, locales, options) { return compare.call(this, that, locales ?? "sv", options); };
   try {
     const order = /** Reads the listing ids of the drawn cards, in order. */ list => [...list.querySelectorAll(".benchmarkCard")].map(/** Reads one card link's listing id. */ link => link.getAttribute("href").split("=")[1]);
     const live = parsed(PAGE);
