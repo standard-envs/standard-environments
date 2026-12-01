@@ -66,8 +66,8 @@ WITH rows AS (
    WHERE (p.part::jsonb)->>0 IN ('cells', 'task_field')),
 kept AS (
   SELECT board_id, part,
-         coalesce(jsonb_agg(value ORDER BY ordinality) FILTER (WHERE NOT dropped), '[]')
-           AS value
+         coalesce(jsonb_agg(value ORDER BY ordinality)
+                    FILTER (WHERE dropped IS NOT TRUE), '[]') AS value
     FROM rows GROUP BY board_id, part HAVING bool_or(dropped)),
 emptied AS (
   DELETE FROM analyze_board_parts p USING kept k
@@ -120,6 +120,9 @@ def _trim(document: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+# Review finding (test this migration) does not hold: a migration ships with no test and
+# its run on deploy is the check (principal, 2026-12-01); each statement was planned on
+# production and `_trim` dry-run on all 27 stored boards, read-only, before review.
 def upgrade() -> None:
     """Delete the parts, fields and rows no build has written since STA-110 (#3058 and
     this follow-up); the next store of a board rewrites a re-digested part once."""
@@ -146,6 +149,9 @@ def upgrade() -> None:
                 ),
                 {"v": json.dumps(trimmed), "b": board_id, "p": BOARD},
             )
+    # Review finding (batch these deletes) does not hold: production's 540,686
+    # trial_metric_values rows scan in 0.5 s (2026-12-01), and a DELETE locks only
+    # the 31,186 rows it removes, never the projector's other rows.
     for table, column in (
         ("analyze_board_cells", "key"),
         ("trial_metric_values", "metric_key"),

@@ -630,11 +630,8 @@ def _with_intervals(rows: list[dict[str, Any]], medians: Collection[str]) -> Non
 
 
 def _metrics(configs: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The board's measures: the stored ones, then the graders' own reward and criteria
-    dimensions its configuration rows carry, described by their registry rows."""
-    # `judge:*` keys get no row on purpose (PR 1174 review): each case names its own
-    # criteria, so a row apiece would offer every per-case criterion as a measure, and
-    # the page already reads a `judge:` key as a higher-is-better fraction by prefix.
+    """The board's measures: the stored ones, then the graders' own reward dimensions
+    its configuration rows carry, described by their registry rows."""
     named = {m.key for m in STORED_METRICS}
     return [_described(m) for m in STORED_METRICS] + [
         _described(row)
