@@ -1185,6 +1185,7 @@ async def test_a_progress_read_sends_no_endpoints_notice(isolated_engine, monkey
     from unittest.mock import AsyncMock, MagicMock
 
     from ge_api.services import studio_control
+    from ge_core.adapters.self_hosted_probe import ProbeTarget
     from ge_core.adapters.studio_control import StudioLoadProgress, StudioStatus
     from ge_core.models.self_hosted import ServerKind
 
@@ -1200,13 +1201,20 @@ async def test_a_progress_read_sends_no_endpoints_notice(isolated_engine, monkey
         "fetch_status",
         AsyncMock(return_value=StudioStatus(None, None, None, None)),
     )
-    monkeypatch.setattr(studio_control, "_target", AsyncMock(return_value=object()))
+    target = ProbeTarget(base_url="https://studio.test", resolved_ip="203.0.113.7")
+    monkeypatch.setattr(studio_control, "_target", AsyncMock(return_value=target))
+    model = SimpleNamespace(
+        gateway_alias="a",
+        disappeared_at=None,
+        model_id="m",
+        requested_load_options=None,
+    )
     endpoint = SimpleNamespace(
         endpoint_id=row.endpoint_id,
         revoked_at=None,
         server_kind=ServerKind.UNSLOTH_STUDIO,
         studio_load_expires_at=None,
-        models=[SimpleNamespace(gateway_alias="a", disappeared_at=None, model_id="m")],
+        models=[model],
     )
     async with _heard(isolated_engine) as heard, factory() as writer:
         view = await studio_control.progress(
