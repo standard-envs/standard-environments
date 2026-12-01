@@ -413,11 +413,11 @@ def test_an_outcome_only_part_opens_no_shared_overlay() -> None:
     assert assembled["best_reward"] == 0.2
 
 
-def test_an_empty_share_marker_still_opens_the_shared_overlay() -> None:
-    """The empty part `calculate_runs` leaves on a share key beside a `_shared` fix
-    marks the run shared, so a later part's `_shared` fields reach the REST read."""
+def test_a_share_marker_holding_outcomes_still_opens_the_shared_overlay() -> None:
+    """The marker `calculate_runs` leaves on a share key beside a `_shared` fix opens
+    the run even when that key also holds outcomes, so later `_shared` fields apply."""
     row = {"trial_rewards": {}, "best_reward": 0.2}
-    marker: dict[str, Any] = {}
+    marker = {"trial_outcomes": {"t": {"grades": ["g"]}}, "_shared": {}}
     own = {"redacted": True, "_shared": {"best_reward": 0.9}}
 
     assembled = stored.assemble_run(row, [marker, own])

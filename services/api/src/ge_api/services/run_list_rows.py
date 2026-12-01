@@ -714,13 +714,12 @@ def _shares(job_id: UUID | None, keys: Mapping[UUID, set[str]], live: bool) -> s
 
 def assemble_run(row: Mapping[str, Any], bodies: Iterable[Mapping[str, Any]]) -> dict:
     """A stored *row* with its viewer's part *bodies* over it: rewards added, outcomes
-    (Zero's alone) left out, a nonempty outcome-only part skipped, others replaced."""
+    (Zero's alone) left out, an outcome-only part skipped, any other field replaced."""
     read = {name: value for name, value in row.items() if name != "trial_outcomes"}
     rewards = dict(read["trial_rewards"])
     shared = False
     for body in bodies:
-        # An empty body is a share marker (`_shared` above), so it still opens the run.
-        if body and body.keys() <= {"trial_outcomes"}:
+        if body.keys() <= {"trial_outcomes"}:
             continue
         rewards.update(body.get("trial_rewards", {}))
         read.update(
@@ -1036,8 +1035,10 @@ async def calculate_runs(
                     }
                     if extra:
                         diff["_shared"] = extra
+                        # The marker names itself, so outcomes on its key never read
+                        # as an outcome-only part `assemble_run` skips.
                         for k in (*share_set, EVIDENCE_KEY):
-                            parts.setdefault(k, {})
+                            parts.setdefault(k, {}).setdefault("_shared", {})
                 if diff:
                     parts.setdefault(key, {}).update(diff)
         stored_parts = sorted(
