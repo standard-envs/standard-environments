@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import logging
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -76,7 +77,12 @@ class _Kv:
     def __init__(self, broken: bool = False) -> None:
         """Start with no pushes."""
         self.pushed: list[site_counts_service.SiteBenchmarksOut] = []
+        self.counts: list[site_counts_service.SiteCountsOut] = []
         self.broken = broken
+
+    async def put(self, counts: site_counts_service.SiteCountsOut) -> None:
+        """Keep the pushed counts."""
+        self.counts.append(counts)
 
     async def put_benchmarks(
         self, cards: site_counts_service.SiteBenchmarksOut
@@ -217,3 +223,50 @@ async def test_a_failed_card_read_pushes_nothing() -> None:
     )
     await publisher._push_benchmarks()
     assert kv.pushed == []
+
+
+class _PassSession(_Session):
+    """A session that also answers the count refresh and accepts the commit."""
+
+    def __init__(self, rows: list[tuple[UUID, Any]], changed: bool) -> None:
+        """Keep the cards' rows and whether the refresh found a count moved."""
+        super().__init__(rows)
+        self.changed = changed
+
+    async def scalar(self, _statement: Any) -> bool:
+        """The count refresh's answer."""
+        return self.changed
+
+    async def commit(self) -> None:
+        """Accept the commit; this session writes nothing."""
+
+
+async def test_a_whole_pass_pushes_the_cards_even_when_no_count_moved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Dropping the card push from `_pass` stops every automatic catalog update."""
+    counts = site_counts_service.SiteCountsOut(
+        benchmarks=1, tasks=2, harnesses=3, updated_at=datetime(2026, 12, 1, tzinfo=UTC)
+    )
+    rebuilt: list[int] = []
+
+    async def read_counts(_session: Any) -> site_counts_service.SiteCountsOut:
+        """The counts row, without a database."""
+        return counts
+
+    async def rebuild(_session: Any) -> None:
+        """Record the facet rebuild that follows the cards."""
+        rebuilt.append(1)
+
+    monkeypatch.setattr(site_counts_service, "read_site_counts", read_counts)
+    monkeypatch.setattr(site_counts_service, "rebuild_benchmark_facets", rebuild)
+    kv = _Kv()
+    publisher = site_counts_service.SiteCountsPublisher(
+        _lending(_PassSession([(RANDOM, CARD)], changed=False)), kv
+    )
+    await publisher._pass(False)
+    assert [[card.listing_id for card in cards.cards] for cards in kv.pushed] == [
+        [RANDOM]
+    ]
+    assert kv.counts == []
+    assert rebuilt == [1]
