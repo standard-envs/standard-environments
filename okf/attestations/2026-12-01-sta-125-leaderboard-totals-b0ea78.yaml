@@ -96,3 +96,17 @@
   status: pass
   method: "Re-read the Building sentence against stored_leaderboard_page's pending check and _blank_board after the Greptile round; the rest of the note was not re-read."
   details: "A custom group's read is Building while any of its boards is marked, whichever partition it names, so a blanked group's marked row (partition \"\") covers its old partitions."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-125-leaderboard-totals"
+  at: "2026-12-01T12:55:52.996074Z"
+  kind: reread
+  status: pass
+  method: "Read the stored-read paragraph on a saved custom group with no stored page against stored_leaderboard.stored_leaderboard_page (default-row read, viewer_may_read_stored_page, reads_live reasons), leaderboard_groups.group_page (GROUP_UNAVAILABLE before scoring), _visible_aliases and _partitions, analyze_stats._blank_board and migration 20261126_heal_holed_group_boards; test_leaderboard_store_only.py covers each case. The rest of the note was not re-read."
+  details: "STA-148 items 11-12 fixed in STA-125: a group with no stored page and no build coming reads live (unstored) as before STA-125, since a heal placeholder looks like a blanked row; only a partition missing from a stored page the viewer may read answers UNKNOWN_PARTITION from the store; a narrower viewer's missing partition reads live (viewer)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-125-leaderboard-totals"
+  at: "2026-12-01T12:55:54.262052Z"
+  kind: reread
+  status: pass
+  method: "Read the Zero leaderboard paragraph's STA-125 sentence against stored_leaderboard.stored_leaderboard_page; the rest of the note was not re-read."
+  details: "STA-148 items 11-12 fixed in STA-125: only a dropped partition answers its 404 from the store; a group with no stored page and no build coming reads live."

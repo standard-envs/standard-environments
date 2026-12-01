@@ -37,7 +37,6 @@ from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_evidence_parts import restore_evidence
 from ge_api.services.leaderboard_groups import (
-    GROUP_UNAVAILABLE,
     UNKNOWN_PARTITION,
     saved_groups,
     visible_run_scope,
@@ -408,24 +407,6 @@ async def answer_from_store[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPa
     )
 
 
-async def _no_page_coming(
-    session: AsyncSession,
-    benchmark: CustomBenchmark,
-    group_id: UUID,
-    partition_id: str | None,
-) -> str:
-    """Why a saved group's page is absent with no build coming: a partition its last
-    build dropped, else a group that build found unavailable (`_blank_board`)."""
-    built = sa.exists().where(
-        AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
-        AnalyzeGroupStats.group_id == group_id,
-        AnalyzeGroupStats.page_id.is_not(None),
-    )
-    if partition_id and await session.scalar(sa.select(built)):
-        return UNKNOWN_PARTITION
-    return GROUP_UNAVAILABLE
-
-
 async def stored_leaderboard_page(
     session: AsyncSession,
     benchmark: CustomBenchmark,
@@ -490,9 +471,28 @@ async def stored_leaderboard_page(
             if not await viewer_sees_no_extra_run(session, principal, benchmark):
                 reads_live(owner, "viewer")
                 return None
-            raise BenchmarkRevisionNotFound(
-                await _no_page_coming(session, benchmark, group_id, partition_id)
+            # With no partition named, the default row was just read and is absent.
+            default = (
+                await _flagged_row(
+                    session,
+                    AnalyzeGroupStats,
+                    (*rows, AnalyzeGroupStats.is_default.is_(True)),
+                )
+                if partition_id
+                else None
             )
+            # A heal placeholder (20261126) looks like a blanked row, so the live read
+            # answers both, as on main: the group's page or its unavailable 404.
+            if default is None or (coverage := coverage_of(default[0])) is None:
+                reads_live(owner, "unstored")
+                return None
+            # A viewer narrower than the page names partitions by their own aliases.
+            if not await viewer_may_read_stored_page(
+                session, principal, benchmark, coverage
+            ):
+                reads_live(owner, "viewer")
+                return None
+            raise BenchmarkRevisionNotFound(UNKNOWN_PARTITION)
     # Review finding (PR 3077, a page without `task_ids` 404s) does not hold: every
     # page writer since #1260 sets `page` and each coverage column in one update, and
     # nothing clears them, so this branch guards a row no writer produces.

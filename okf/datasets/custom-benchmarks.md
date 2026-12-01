@@ -1681,7 +1681,7 @@ admission; a disconnect keeps
 the page on screen until Zero reconnects (2026-11-06). A saved group with no stored page yet,
 or one whose definition just changed, answers Building and computes nothing until its build
 lands (2026-11-07, `okf/architectures/analyze-board.md`). Since STA-125 a page a build replaced between the read's two looks answers Building, and a
-saved group its last build found unavailable answers that 404 from the store without computing. A two-key or unstored-column sort re-reads
+named partition the group's last build dropped answers its 404 from the store without computing; a group with no stored page and no build coming, unavailable or never built, still reads live. A two-key or unstored-column sort re-reads
 it each time the stored row changes; revocation and identity changes drop the
 replica result and require a fresh authorized REST read. Background detail reads still
 authorize editing. Off-page Metrics, CSV exports, analysis history, public catalogs and

@@ -13,7 +13,7 @@ from ge_api.db.tables import AnalyzeGroupStats
 from ge_api.leaderboard_model_schemas import LeaderboardModelPage
 from ge_api.schemas import BenchmarkLeaderboardPage
 from ge_api.services import leaderboard_model_groups, stored_leaderboard
-from ge_api.services.leaderboard_groups import GROUP_UNAVAILABLE, UNKNOWN_PARTITION
+from ge_api.services.leaderboard_groups import UNKNOWN_PARTITION
 from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
 
 BENCHMARK, GROUP = uuid4(), uuid4()
@@ -187,12 +187,34 @@ async def test_an_older_revision_reads_live(saved, monkeypatch):
     assert await _read("sha256:older") is None
 
 
-async def test_unavailable_group_refuses_from_the_store(saved, monkeypatch):
-    """A saved group with no page and no build coming was blanked as unavailable; the
-    read refuses it as the live read did, scoring nothing."""
+def _covered_row() -> SimpleNamespace:
+    """A stored default row with every coverage column a page writer sets."""
+    row = SimpleNamespace(
+        trial_ids=[], run_group_ids=[], named_run_group_ids=[], task_ids=[]
+    )
+    row.page_trial_ids = None
+    return row
+
+
+async def test_a_never_built_group_reads_live_as_main_did(saved, monkeypatch, caplog):
+    """A group with no stored page and no build coming reads live as main did: a heal
+    placeholder looks like a blanked row, and the live read answers either one."""
     _no_build_coming(monkeypatch, None, None)
-    with pytest.raises(BenchmarkRevisionNotFound, match=GROUP_UNAVAILABLE):
-        await _read(None)
+    caplog.set_level(logging.INFO, logger=stored_leaderboard.logger.name)
+    assert await _read(None) is None
+    assert "reason=unstored" in caplog.text
+
+
+async def test_a_narrower_viewers_partition_reads_live(saved, monkeypatch, caplog):
+    """A viewer the stored page is too wide for names partitions by their own family
+    aliases (`_visible_aliases`), so one the store lacks reads live, not a 404."""
+    _no_build_coming(monkeypatch, None, None, (_covered_row(), (False, False)))
+    monkeypatch.setattr(
+        stored_leaderboard, "viewer_may_read_stored_page", AsyncMock(return_value=False)
+    )
+    caplog.set_level(logging.INFO, logger=stored_leaderboard.logger.name)
+    assert await _read(None, "theirs") is None
+    assert "reason=viewer" in caplog.text
 
 
 def _no_build_coming(monkeypatch, *found) -> None:
@@ -217,10 +239,11 @@ async def test_a_build_landing_between_the_reads_serves_its_page(saved, monkeypa
 
 
 async def test_a_dropped_partition_refuses_as_unknown(saved, monkeypatch):
-    """A partition id the group's last build dropped keeps its own 404."""
-    _no_build_coming(monkeypatch, None, None)
+    """A partition id the group's last build dropped, missing from a stored page the
+    viewer may read, keeps its own 404."""
+    _no_build_coming(monkeypatch, None, None, (_covered_row(), (False, False)))
     with pytest.raises(BenchmarkRevisionNotFound, match=UNKNOWN_PARTITION):
-        await _read(None, "gone", scalar=AsyncMock(return_value=True))
+        await _read(None, "gone")
 
 
 async def test_a_named_partition_waits_on_the_groups_marked_blank_row(

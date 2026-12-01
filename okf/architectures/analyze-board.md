@@ -578,15 +578,20 @@ whichever partition the read names (a definition mark, the marked placeholder a 
 which is not the default partition, or a blanked group's row, whose partition is `""`),
 or a model setup never built, answers an empty page with `building: true` and reads no evidence (`stored_leaderboard.building_page`, logged
 `leaderboard_building kind= owner= reason=definition|missing`). A dataset group with no row
-at all reads live. A saved custom group with no row or a blank row (no page, no parts, no
-mark) is one its last build found unavailable, so since STA-125 the read answers that 404,
-"saved tasks or runs are unavailable; edit the group to choose evidence"
-(`leaderboard_groups.GROUP_UNAVAILABLE`), from the store and scores nothing; before it the
-live read scored the group to reach the same 404. A named partition the group's last build
-dropped answers its own 404, "unknown comparison partition; reload group settings"
-(`UNKNOWN_PARTITION`), the same way, and a build that stores the page and clears its mark
-between the read's two looks is re-read once and served (`stored_leaderboard_page`;
-`_no_page_coming` picks which 404). Neither 404 reaches a viewer whose own owner-only or
+at all reads live. A saved custom group with no stored page and no build coming also reads
+live, logged `unstored`, as before STA-125: a blank row its last build left (no page, no
+parts, no mark) looks like the unmarked placeholder `20261126_heal_holed_group_boards`
+inserted for a group never built, so only the live read can answer it, with the group's page
+or its 404, "saved tasks or runs are unavailable; edit the group to choose evidence"
+(`leaderboard_groups.GROUP_UNAVAILABLE`), which `group_page` raises before it scores. A
+named partition missing from a stored default page the viewer may read is one the group's
+last build dropped, so since STA-125 it answers its 404 from the store, "unknown comparison
+partition; reload group settings" (`UNKNOWN_PARTITION`). A viewer the stored page is too
+wide for (`viewer_may_read_stored_page`) names partitions by their own family aliases
+(`leaderboard_groups._visible_aliases`, which a separate-versions partition id hashes), so
+their missing partition reads live, logged `viewer`. A build that stores the page and clears
+its mark between the read's two looks is re-read once and served (`stored_leaderboard_page`).
+The 404 never reaches a viewer whose own owner-only or
 draft run the owner cannot see (`viewer_sees_no_extra_run`): the owner's build cannot store
 a partition or evidence only that run adds, so that viewer reads live, logged `viewer`. A rebuild that finds a custom group's tasks or runs unavailable
 empties its row in place (`_blank_board`) and keeps its `board_id`. A dataset group's or model setup's rebuild still deletes its rows.
