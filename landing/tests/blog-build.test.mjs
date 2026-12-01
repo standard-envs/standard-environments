@@ -344,6 +344,12 @@ describe("the first article", () => {
     assert.match(readBuilt(site.out, "index.html"), /href="\/blog\/"/);
   });
 
+  test("dates its benchmark figure and sends the reader to the homepage count through a button link", () => {
+    const page = readBuilt(site.out, "blog/evaluation-refinement-loops/index.html");
+    assert.match(page, /258 open-source benchmarks as of Oct 30, 2026[^<]*The <a class="button" href="\/">homepage<\/a> shows the current benchmark count\./);
+    assert.doesNotMatch(page, /<a href="\/">homepage<\/a>/);
+  });
+
   test("lists every built /_astro/ file under the drafts gate, for the Worker to keep when the draft is shared", () => {
     const listed = JSON.parse(readBuilt(site.out, "blog/drafts/_review-assets.json"));
     const built = readdirSync(join(site.out, "_astro"), { recursive: true, withFileTypes: true }).filter((e) => e.isFile())
