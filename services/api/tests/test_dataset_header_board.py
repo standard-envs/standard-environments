@@ -21,7 +21,9 @@ from test_score_projection import _sessions
 from ge_api.db.session import SESSION_AUTOFLUSH
 from ge_api.db.tables import (
     AnalyzeBoardPart,
+    CanonicalDatasetTask,
     JobSubmission,
+    LeaderboardGroup,
     ScoreRefreshQueue,
     Skill2EnvTaskOrigin,
     StoredDatasetRoundRow,
@@ -40,6 +42,7 @@ from ge_api.services.analyze_rebuild import (
     rebuild_owner,
 )
 from ge_api.services.analyze_stats import backfill_dataset_headers
+from ge_api.services.group_owners import dataset_owner
 from ge_api.services.score_projection import project_queued
 from ge_api.services.stored_dataset_rounds import dataset_rounds_for_store
 from ge_api.testing import drain_score_queue, statement_log, worker_sessions
@@ -47,6 +50,27 @@ from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.identity import Role
+
+
+async def _dataset_copy(session, first: UUID, group: UUID, seed: str) -> UUID:
+    """Another published dataset pinning *first*'s member tasks and saving its public
+    group under the same id: a second holder of its families."""
+    definition = await session.scalar(
+        sa.select(LeaderboardGroup.definition).where(
+            LeaderboardGroup.dataset_id == first
+        )
+    )
+    second = await _publication(session, name=f"copy-{seed}", seed=seed, task_count=2)
+    pinned = await session.scalars(
+        sa.select(CanonicalDatasetTask).where(CanonicalDatasetTask.dataset_id == first)
+    )
+    columns = CanonicalDatasetTask.__table__.columns.keys()
+    for row in pinned.all():
+        values = {c: getattr(row, c) for c in columns}
+        session.add(CanonicalDatasetTask(**{**values, "dataset_id": second}))
+    session.add(dataset_owner(second, "public", None).row(group, 0, definition))
+    await session.flush()
+    return second
 
 
 async def _header(session, dataset):
@@ -566,7 +590,6 @@ async def test_headerless_datasets_cost_two_statements_more_however_many_there_a
 ):
     """Two datasets without headers, then five more at once, each add the one insert and
     one read that make them, and a header lookup costs the same for two or seven."""
-    from test_board_marks_many_holders import _dataset_copy  # a cycle at module level
 
     first, members, families = await _dataset(session)
     group = await _group(session, first, members)

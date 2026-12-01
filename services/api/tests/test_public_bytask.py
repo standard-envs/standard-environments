@@ -4,6 +4,8 @@ task and model group, behind the page's By task card, over the stranger's pool o
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 import sqlalchemy as sa
 from public_analysis_support import (
@@ -23,14 +25,78 @@ from test_public_benchmarks import (
     _second_run,
     _users,
 )
-from test_public_measures import _measured, _stranger_document, _unstored
 
 from ge_api.db.tables import CustomBenchmarkTask, PublicBenchmark, PublicBenchmarkPart
-from ge_api.services import public_benchmarks
+from ge_api.services import analyze_stats, public_benchmarks
+from ge_api.services.analyze_stats import BoardSource, _document, _group_windows
+from ge_api.services.custom_benchmark_run_scores import private_group_scope
 from ge_api.services.custom_benchmarks import set_member_order
 from ge_api.services.public_benchmarks import MEASURED, MEASURES, refresh_listing
+from ge_api.services.public_benchmarks import STRANGER as PUBLIC_VIEWER
+from ge_api.services.run_visibility import counted_trials
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
+
+
+async def _stranger_document(session, listing, benchmark):
+    """The app's board document built over the stranger's own leaderboard rows."""
+    items = await public_benchmarks._stranger_items(session, listing)
+    source = BoardSource(
+        private_group_scope(benchmark.benchmark_id, benchmark.owner_id, PUBLIC_VIEWER),
+        runs=True,
+        counted=counted_trials(PUBLIC_VIEWER),
+    )
+    _, _, document, _ = await _document(
+        session,
+        source,
+        [row for row in items if row.completed_rounds],
+        [row for row in items if not row.completed_rounds],
+        {"id": str(listing.settings_id), "kind": "model"},
+        await _group_windows(session, listing.settings_id),
+    )
+    return document
+
+
+@contextmanager
+def _executed(session) -> Iterator[list[str]]:
+    """Every SQL text run on the test's shared connection inside the block."""
+    seen: list[str] = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        """Keep the statement's text."""
+        seen.append(statement)
+
+    target = session.bind.sync_connection
+    sa.event.listen(target, "before_cursor_execute", record)
+    try:
+        yield seen
+    finally:
+        sa.event.remove(target, "before_cursor_execute", record)
+
+
+async def _measured(session, listing, benchmark):
+    """`public_measures` over the stranger's rows, with the statements it ran."""
+    items = await public_benchmarks._stranger_items(session, listing)
+    with _executed(session) as seen:
+        found = await analyze_stats.public_measures(
+            session,
+            benchmark,
+            listing.settings_id,
+            PUBLIC_VIEWER,
+            items,
+            public_benchmarks.MEASURED,
+        )
+    return found, seen
+
+
+def _unstored(monkeypatch) -> None:
+    """Leave `public_measures` no stored board to copy, so it reads keyed."""
+
+    async def unstored(*args, **kwargs):
+        """No stored board to copy."""
+        return None
+
+    monkeypatch.setattr(analyze_stats, "_stored_measures", unstored)
 
 
 def _rounded(value):

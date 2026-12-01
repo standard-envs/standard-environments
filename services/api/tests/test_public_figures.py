@@ -21,7 +21,7 @@ def _row(monkeypatch):
     """Stand a bare leaderboard row in for the one a database would read."""
     # Review finding (PR for #2007, stubbed row shape) does not hold: these tests read
     # only the figures; the real row and `public_measures` shapes run, end to end, in
-    # test_public_measures.py and test_public_bytask.py against the database.
+    # test_public_bytask.py against the database.
     monkeypatch.setattr(public_benchmarks, "_public_row", _bare_row)
 
 

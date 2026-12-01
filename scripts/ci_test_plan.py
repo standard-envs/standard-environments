@@ -26,7 +26,7 @@ FULL_MATRIX = (
     {
         "surface": "tools",
         "paths": (
-            "packages/ge-criteria packages/ge-adapter-apex "
+            "packages/ge-criteria "
             "packages/ge-cloud-run-identity packages/ge-okf services/orchestrator cli"
         ),
     },

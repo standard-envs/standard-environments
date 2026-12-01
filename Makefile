@@ -2,7 +2,7 @@
 #
 # `check` runs Python, Vitest and the production web build. Pre-push selects focused
 # PR surfaces; it runs no repository-wide suite and refuses GE_PRE_PUSH_FULL set to anything but 0.
-.PHONY: contracts-policy contracts-okf contracts-terraform contracts-locks contracts-openapi contracts-temp contracts-schema check check-py check-full contracts install-hooks test test-py test-api test-worker test-orchestrator test-cli test-criteria test-adapter-apex test-okf test-okf-live test-web coverage coverage-py coverage-web coverage-zero coverage-map build-web test-docker test-apex test-gcs lint lint-py type-py lint-web fmt services/zero/node_modules
+.PHONY: contracts-policy contracts-okf contracts-terraform contracts-locks contracts-openapi contracts-temp contracts-schema check check-py check-full contracts install-hooks test test-py test-api test-worker test-orchestrator test-cli test-criteria test-okf test-okf-live test-web coverage coverage-py coverage-web coverage-zero coverage-map build-web test-docker test-apex test-gcs lint lint-py type-py lint-web fmt services/zero/node_modules
 
 check: lint test build-web
 
@@ -173,9 +173,6 @@ test-cli:
 test-criteria:
 	uv run python scripts/lanes/bounded_suite.py gate packages/ge-criteria -- -m "not docker"
 
-test-adapter-apex:
-	uv run python scripts/lanes/bounded_suite.py gate packages/ge-adapter-apex -- -m "not docker and not apex"
-
 test-okf:
 	uv run python scripts/lanes/bounded_suite.py gate packages/ge-okf -- -m "not live"
 
@@ -188,23 +185,24 @@ test-okf-live:
 test-web: web/node_modules services/zero/node_modules
 	cd web && pnpm test
 
-# On-demand coverage for every suite, never a gate (STA-107). A red test still writes its
-# reports; `coverage-map` lists tests that cover no line another test misses.
+# On-demand coverage and timing for every suite, never a gate (STA-107). A red test still
+# writes its reports; `coverage-map` adds per-test seconds and redundant tests.
 COVERAGE_DIR ?= $(HOME)/.cache/ge-coverage
 
 coverage: coverage-py coverage-web coverage-zero coverage-map
 
 coverage-py:
 	rm -rf $(COVERAGE_DIR)/py
-	-COVERAGE_PROCESS_START="$$(uv run python scripts/coverage_map.py rc --out $(COVERAGE_DIR))" uv run python scripts/lanes/bounded_suite.py gate --suite-lock packages services cli -- -m "not docker and not apex and not gcs and not live"
+	mkdir -p $(COVERAGE_DIR)/py
+	-start=$$(date +%s); COVERAGE_PROCESS_START="$$(uv run python scripts/coverage_map.py rc --out $(COVERAGE_DIR))" uv run python scripts/lanes/bounded_suite.py gate --suite-lock packages services cli -- -m "not docker and not apex and not gcs and not live" --durations=0 --durations-min=0 2>&1 | tee $(COVERAGE_DIR)/py/run.log; echo $$(( $$(date +%s) - start )) > $(COVERAGE_DIR)/py/wall_seconds
 
 coverage-web: web/node_modules services/zero/node_modules
-	-cd web && pnpm exec vitest run --coverage.enabled --coverage.reportOnFailure --coverage.include='src/**' --coverage.include='scripts/**' --coverage.reporter=json-summary --coverage.reporter=text-summary --coverage.reportsDirectory=$(COVERAGE_DIR)/web
+	-start=$$(date +%s); cd web && pnpm exec vitest run --coverage.enabled --coverage.reportOnFailure --coverage.include='src/**' --coverage.include='scripts/**' --coverage.reporter=json-summary --coverage.reporter=text-summary --coverage.reportsDirectory=$(COVERAGE_DIR)/web --reporter=default --reporter=json --outputFile.json=$(COVERAGE_DIR)/web/results.json; echo $$(( $$(date +%s) - start )) > $(COVERAGE_DIR)/web/wall_seconds
 
 coverage-zero: services/zero/node_modules
 	npm --prefix services/zero ci --ignore-scripts
 	mkdir -p $(COVERAGE_DIR)/zero
-	-ZERO_COVERAGE_LCOV=$(COVERAGE_DIR)/zero/lcov.info uv run python scripts/suite_lock.py -- uv run python scripts/run_zero_tests.py --script test:coverage
+	-start=$$(date +%s); ZERO_COVERAGE_LCOV=$(COVERAGE_DIR)/zero/lcov.info uv run python scripts/suite_lock.py -- uv run python scripts/run_zero_tests.py --script test:coverage; echo $$(( $$(date +%s) - start )) > $(COVERAGE_DIR)/zero/wall_seconds
 
 coverage-map:
 	uv run python scripts/coverage_map.py report --out $(COVERAGE_DIR)

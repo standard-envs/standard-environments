@@ -47,7 +47,7 @@ The APEX adapter (`packages/ge-adapter-apex/src/ge_adapter_apex/adapter.py`) con
 ## Conversion Pipeline Details
 
 1. **Source Loading**: `ApexAdapter` reads `tasks_and_rubrics.json` and `world_descriptions.json` from the source directory. Selection is sorted by `task_name`, so task names are stable.
-2. **Task Directory Generation**: each task is a copy of `task-template/` with `%%TOKEN%%` placeholders filled in. The wheel ships `task-template/` once, as part of `packages = ["src/ge_adapter_apex"]`; a second `force-include` of it made hatchling refuse the build (`tests/test_wheel.py`). The adapter writes:
+2. **Task Directory Generation**: each task is a copy of `task-template/` with `%%TOKEN%%` placeholders filled in. The wheel ships `task-template/` once, as part of `packages = ["src/ge_adapter_apex"]`; a second `force-include` of it made hatchling refuse the build. The adapter writes:
    - `instruction.md` from the APEX prompt, plus the deliverable path. A file-producing task must save to `/app/outputs/<gold filename>`; every task writes its answer to `/app/response.md`.
    - `task.toml` with `[agent] timeout_sec` (3600 s for file outputs, 2700 s otherwise), a difficulty derived from the rubric criterion count, APEX provenance in `[metadata]`, and `[verifier] environment_mode = "separate"`. The `artifacts` list names `/app/response.md`, the output file when there is one, and `/logs/agent/trajectory.json`.
    - `tests/rubric/rubric.toml` with one binary `[[criterion]]` per APEX rubric item. Each criterion `id` is the upstream `verifier_id`. The judge defaults to `anthropic/claude-sonnet-4-6`.

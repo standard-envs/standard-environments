@@ -524,8 +524,8 @@ The bounded runner takes its slots after resource setup and target expansion, in
 `clone_gate` leaves its queue and lock descriptors open and puts their numbers in `GE_PRE_PUSH_CLONE_FDS`. The classifier passes them to its one `bounded_suite.py gate --suite-lock --clone-lock PATH` child, which checks that they still name the files at PATH. A push queued behind the clone lock, during contracts or static checks, holds `ge-prepush.lock.turn` while it waits. The pytest child releases that clone lock before it waits for a slot. It stops with "push again" if the lock file was replaced or a legacy gate now owns it when pytest takes the lock back.
 A chunk never
 holds two files that would import under one module name (`pytest_sessions`), as
-the package-less `test_compare.py` in `ge-criteria` and in the run-analysis plugin
-would. A failed test fails the gate after every chunk has run. A chunk confirmed over
+two package-less test files with one basename would; `cli/tests/test_test_basenames.py`
+refuses such a pair since STA-107 deleted the last three. A failed test fails the gate after every chunk has run. A chunk confirmed over
 its share runs again a file at a time. A raw signal exit stops the gate and reports the
 signal with `cause unknown`. A single file over its share also stops the gate.
 A skipped test exits 0, as a passed one does, so each lane also loads
@@ -676,9 +676,8 @@ from `PATH`. Tier 1 imports the entry points named on the import line
 of `images/control-plane/Dockerfile` from the merged source tree. Each wheel in that
 image packs its whole `src/<package>` folder, so the same modules load, and the
 wheels themselves are built and checked by Build images. It then runs
-`pytest --collect-only` on each `testpaths` suite in its own run, because the api
-and worker suites both hold a `test_human_reviews.py` and one run cannot collect
-both. A configured testpath that is not a directory fails tier 1 and is named in
+`pytest --collect-only` on each `testpaths` suite in its own run, so two suites'
+test files with one basename could not fail one combined collection. A configured testpath that is not a directory fails tier 1 and is named in
 the output. Collection needs no database and no `GE_` setting. Tier 2 takes the files where the merge result
 differs from the branch tip, which is the PR's effect on that branch. An edit that
 `git merge-tree` moved into a file the branch renamed counts at the new path, and

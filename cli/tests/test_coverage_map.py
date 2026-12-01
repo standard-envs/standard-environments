@@ -106,3 +106,56 @@ def test_lcov_lines_sums_every_files_found_and_hit_lines() -> None:
     """Zero's lcov file reports per file; the map adds them up."""
     text = "SF:a.ts\nLF:10\nLH:9\nend_of_record\nSF:b.ts\nLF:30\nLH:15\nend_of_record\n"
     assert coverage_map.lcov_lines(text) == {"lines": 40, "covered": 24, "pct": 60.0}
+
+
+def test_pytest_times_sums_each_tests_phases_and_ranks_files() -> None:
+    """A test's setup, call and teardown add up, a rerun file keeps its last times,
+    and other log lines are ignored."""
+    log = "\n".join(
+        [
+            "== slowest durations ==",
+            "4.00s call     a/test_x.py::test_one",
+            "1.50s setup    a/test_x.py::test_one",
+            "9.00s call     b/test_y.py::test_two[case 1]",
+            "bounded-suite: chunk exited 1: b/test_y.py",
+            "2.00s call     b/test_y.py::test_two[case 1]",
+            "0.25s teardown b/test_y.py::test_two[case 1]",
+            "(3 durations < 0.005s hidden.)",
+        ]
+    )
+    times = coverage_map.pytest_times(log)
+    assert times["test_seconds"] == 7.75
+    assert times["files"] == [
+        {"file": "a/test_x.py", "seconds": 5.5, "tests": 1},
+        {"file": "b/test_y.py", "seconds": 2.25, "tests": 1},
+    ]
+    assert times["slowest_tests"][0] == {
+        "test": "a/test_x.py::test_one",
+        "seconds": 5.5,
+    }
+
+
+def test_vitest_times_keys_tests_by_their_file_under_web(tmp_path: Path) -> None:
+    """Milliseconds become seconds, a missing duration counts zero, and paths are
+    relative to the web folder."""
+    results = {
+        "testResults": [
+            {
+                "name": str(tmp_path / "src" / "a.test.ts"),
+                "assertionResults": [
+                    {"fullName": "a works", "duration": 1500},
+                    {"fullName": "a skipped", "duration": None},
+                ],
+            },
+            {
+                "name": str(tmp_path / "src" / "b.test.ts"),
+                "assertionResults": [{"fullName": "b works", "duration": 3000}],
+            },
+        ]
+    }
+    times = coverage_map.vitest_times(results, tmp_path)
+    assert times["test_seconds"] == 4.5
+    assert times["files"] == [
+        {"file": "src/b.test.ts", "seconds": 3.0, "tests": 1},
+        {"file": "src/a.test.ts", "seconds": 1.5, "tests": 2},
+    ]

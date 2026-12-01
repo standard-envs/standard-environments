@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sqlite3
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -13,6 +14,8 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 #: Folders whose `src/` trees hold the Python the pytest suites import.
 PYTHON_ROOTS = ("packages", "services", "cli")
+#: A pytest `--durations` row: seconds, phase, node id.
+DURATION = re.compile(r"^(\d+(?:\.\d+)?)s (setup|call|teardown) +(\S.*)$")
 
 
 def source_dirs(root: Path) -> list[Path]:
@@ -137,6 +140,52 @@ def lcov_lines(text: str) -> dict[str, float]:
     }
 
 
+def ranked(tests: dict[str, float]) -> dict[str, Any]:
+    """Total, per-file and slowest-test seconds from seconds keyed by `file::test`."""
+    files: dict[str, list[float]] = defaultdict(list)
+    for test, seconds in tests.items():
+        files[test.split("::")[0]].append(seconds)
+    by_file = [
+        {"file": name, "seconds": round(sum(times), 2), "tests": len(times)}
+        for name, times in files.items()
+    ]
+    slowest = sorted(tests.items(), key=lambda item: -item[1])[:50]
+    return {
+        "test_seconds": round(sum(tests.values()), 2),
+        "files": sorted(by_file, key=lambda row: -row["seconds"]),
+        "slowest_tests": [{"test": t, "seconds": round(s, 2)} for t, s in slowest],
+    }
+
+
+def pytest_times(log: str) -> dict[str, Any]:
+    """Each test's setup, call and teardown seconds from `--durations=0` rows; a file
+    run again keeps its last times."""
+    phases = {}
+    for line in log.splitlines():
+        if found := DURATION.match(line.rstrip()):
+            phases[found[3], found[2]] = float(found[1])
+    tests: dict[str, float] = defaultdict(float)
+    for (node, _), seconds in phases.items():
+        tests[node] += seconds
+    return ranked(tests)
+
+
+def vitest_times(results: dict[str, Any], web: Path) -> dict[str, Any]:
+    """Each test's seconds from Vitest's JSON reporter, keyed by file under *web*."""
+    tests = {}
+    for file in results["testResults"]:
+        name = Path(file["name"]).resolve().relative_to(web.resolve())
+        for test in file["assertionResults"]:
+            tests[f"{name}::{test['fullName']}"] = (test.get("duration") or 0) / 1000
+    return ranked(tests)
+
+
+def wall(folder: Path) -> int | None:
+    """The suite's wall-clock seconds the Makefile recipe wrote, if it ran."""
+    path = folder / "wall_seconds"
+    return int(path.read_text()) if path.exists() else None
+
+
 def report(root: Path, out: Path) -> dict[str, Any]:
     """Combine the Python data under *out* and write report.json with every suite."""
     from coverage import Coverage
@@ -153,12 +202,24 @@ def report(root: Path, out: Path) -> dict[str, Any]:
             "no_unique_by_file": by_test_file(root, found["no_unique_lines"]),
         }
     }
+    log = out / "py" / "run.log"
+    if log.exists():
+        result["python"]["times"] = pytest_times(log.read_text())
     web = out / "web" / "coverage-summary.json"
     if web.exists():
         result["web"] = json.loads(web.read_text())["total"]
+    results = out / "web" / "results.json"
+    if results.exists():
+        times = vitest_times(json.loads(results.read_text()), root / "web")
+        result.setdefault("web", {})["times"] = times
     lcov = out / "zero" / "lcov.info"
     if lcov.exists():
         result["zero"] = lcov_lines(lcov.read_text())
+    for suite in ("python", "web", "zero"):
+        if suite in result:
+            result[suite]["wall_seconds"] = wall(
+                out / {"python": "py"}.get(suite, suite)
+            )
     (out / "report.json").write_text(json.dumps(result, indent=1))
     return result
 
@@ -173,12 +234,19 @@ def main() -> None:
     if args.step == "rc":
         print(write_rc(ROOT, out))
         return
-    python = report(ROOT, out)["python"]
+    result = report(ROOT, out)
+    python = result["python"]
     no_unique, groups = python["no_unique_lines"], python["identical_footprints"]
     print(
         f"{python['tests']} tests, {len(no_unique)} with no unique line, "
         f"{len(groups)} identical-footprint groups: {out / 'report.json'}"
     )
+    for suite, summary in result.items():
+        times = summary.get("times", {})
+        spent = times.get("test_seconds")
+        print(f"{suite}: wall {summary.get('wall_seconds')} s, tests {spent} s")
+        for row in times.get("files", [])[:20]:
+            print(f"  {row['seconds']:>9.1f} s  {row['tests']:>4} tests  {row['file']}")
 
 
 if __name__ == "__main__":

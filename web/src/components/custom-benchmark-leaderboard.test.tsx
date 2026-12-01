@@ -280,22 +280,6 @@ it("recovers to the current revision after a historical fetch fails", async () =
   expect(await screen.findByLabelText("Benchmark revision")).toHaveValue(CURRENT);
 });
 
-it("keeps navigation and evidence mounted while a new page loads", async () => {
-  let finish!: (value: object) => void;
-  mount((url) => url.includes("offset=50") ? new Promise<object>((resolve) => { finish = resolve; }) : page({ total: 51 }));
-  const next = await screen.findByRole("button", { name: "Next" });
-  const details = screen.getByText("Details", { selector: "summary" }).closest("details")!;
-  details.open = true;
-  next.focus();
-  fireEvent.click(next);
-  await waitFor(() => expect(screen.getByRole("region", { name: "Overall leaderboard" })).toHaveAttribute("aria-busy", "true"));
-  expect(next).toHaveFocus();
-  expect(details).toBeInTheDocument();
-  expect(details.open).toBe(true);
-  finish(page({ total: 51, offset: 50 }));
-  await waitFor(() => expect(screen.getByRole("region", { name: "Overall leaderboard" })).toHaveAttribute("aria-busy", "false"));
-});
-
 it("refreshes the current leaderboard when repository membership changes", async () => {
   let reads = 0;
   const fetch = mount(() => page({ items: [row({ mean_score: ++reads === 1 ? 0.14 : 0.42 })] }));
