@@ -1,0 +1,84 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-75a-campaigns-read-a-stored-key"
+  at: "2026-11-30T23:00:00.694198Z"
+  kind: reread
+  status: pass
+  method: "Read the description line and the Campaign boards paragraph against services/zero/src/kinds.ts (three kinds left), KEYED_QUERIES and the three campaigns queries in services/zero/src/queries.ts, campaignKeys in schema.ts and publication.json, services/api/src/ge_api/services/campaign_keys.py and migration 20261130_campaign_keys.py; ran tests/test_campaign_keys.py (13 tests, the two-session lock test among them), services/zero tests (210 pass) and the web authorize route test. The rest of the note was not re-read."
+  details: "The description now names analysis files and improvement issues as the kinds the endpoint still decides. Campaign boards says the three campaign queries read through campaign_keys (revision d2f7a9c4e6b1), which holds audience:signed_in while campaign_readable serves the campaign, kept by statement triggers on four tables behind a per-campaign advisory lock, and that Zero's registry no longer lists kind campaign while the API loader stays until STA-76."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/dave/sta-75a-campaigns-read-a-stored-key"
+  at: "2026-11-30T23:00:01.658915Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence added to the read-rule paragraph against _keys_select in services/api/src/ge_api/services/campaign_keys.py and campaign_readable in services/visibility.py; test_stored_keys_open_each_campaign_to_the_accounts_the_rule_does compares the two for five viewers. The rest of the note was not re-read."
+  details: "The paragraph now says Zero reads the rule as a stored key in campaign_keys, rewritten by triggers in the commit that changes one of its inputs."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/dave/sta-75a-campaigns-read-a-stored-key"
+  at: "2026-11-30T23:00:02.623476Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/in-app-docs.md with rg for campaign_keys, CampaignKey, campaign key, the three campaigns query names and kind campaign; no hit."
+  details: "Named because services/api/src/ge_api/db/tables/__init__.py gained the CampaignKey export. The note was not read against the code."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-75a-campaigns-read-a-stored-key"
+  at: "2026-11-30T23:00:03.606381Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/run-submission.md with rg for campaign_keys, CampaignKey, campaign key, the three campaigns query names and kind campaign; no hit."
+  details: "Named because services/api/src/ge_api/db/tables/__init__.py gained the CampaignKey export. The note was not read against the code."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/dave/sta-75a-campaigns-read-a-stored-key"
+  at: "2026-11-30T23:00:04.588526Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/skill2env-authoring.md with rg for campaign_keys, CampaignKey, campaign key, the three campaigns query names and kind campaign; no hit."
+  details: "Named because services/api/src/ge_api/db/tables/__init__.py gained the CampaignKey export. The note was not read against the code."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/dave/sta-75a-campaigns-read-a-stored-key"
+  at: "2026-11-30T23:00:05.554492Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/task-qa.md with rg for campaign_keys, CampaignKey, campaign key, the three campaigns query names and kind campaign; no hit."
+  details: "Named because services/api/src/ge_api/db/tables/__init__.py gained the CampaignKey export. The note was not read against the code."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-75a-campaigns-read-a-stored-key"
+  at: "2026-11-30T23:32:37.441163Z"
+  kind: reread
+  status: pass
+  method: "Read the description line and the Campaign boards paragraph against services/zero/src/kinds.ts (three kinds left), KEYED_QUERIES and the three campaigns queries in services/zero/src/queries.ts, campaignKeys in schema.ts and publication.json, services/api/src/ge_api/services/campaign_keys.py (refresh_campaign_keys, settle_campaign_keys, the campaign_keys_settle constraint trigger), migration 20261130_campaign_keys.py and the SET CONSTRAINTS ALL IMMEDIATE call in services/api/src/ge_api/services/harbor_dataset_publish.py; ran tests/test_campaign_keys.py (14 tests, the two two-session tests among them), services/zero tests (210 pass) and the web authorize route test. The rest of the note was not re-read."
+  details: "The description names analysis files and improvement issues as the kinds the endpoint still decides. Campaign boards says the three campaign queries read through campaign_keys (revision d2f7a9c4e6b1), which holds audience:signed_in while campaign_readable serves the campaign; that statement triggers on four tables name changed campaigns in campaign_key_pending and a deferred constraint trigger rewrites their keys at commit under a per-campaign advisory lock, with the reason it runs at commit; that a transaction setting constraints immediate rewrites there; and that Zero's registry no longer lists kind campaign while the API loader stays until STA-76."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/dave/sta-75a-campaigns-read-a-stored-key"
+  at: "2026-11-30T23:32:38.412725Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence added to the Zero pilot replica privilege paragraph, and the clause naming the kinds left on the endpoint, against services/zero/src/kinds.ts (analysis, analysis_evidence, improvement_issue), the three campaigns queries in services/zero/src/queries.ts and settle_campaign_keys in services/api/src/ge_api/services/campaign_keys.py. The rest of the note was not re-read."
+  details: "The paragraph now says campaign boards follow the stored list (campaign_keys, rewritten by database triggers as the writer's transaction commits), so an unpublish, archive, delete or a member going private reaches the replica with its commit, and names analysis files and improvement issues as the kinds Zero still asks the endpoint about."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-75a-campaigns-read-a-stored-key"
+  at: "2026-12-01T00:27:48.608923Z"
+  kind: reread
+  status: pass
+  method: "Read the Campaign boards paragraph against services/api/src/ge_api/services/campaign_keys.py (SOURCES, refresh_campaign_keys, refresh_campaign_sources, settle_campaign_keys, the campaign_keys_settle constraint trigger), CampaignKeyPending in db/tables/campaigns.py, migration 20261130_campaign_keys.py and the SET CONSTRAINTS ALL IMMEDIATE call in services/api/src/ge_api/services/harbor_dataset_publish.py; ran tests/test_campaign_keys.py (19 tests, seven on three connections) and removed each advisory lock in turn to see its test fail. The rest of the note was not re-read."
+  details: "Campaign boards now says the triggers queue the changed row's id in campaign_key_pending (txid, source, id), a campaign's own or that of a task, dataset or benchmark its rule reads; that the commit-time rewrite locks each dataset and benchmark those ids reach before it finds their campaigns, then locks each campaign; why campaigns are found at commit; that a transaction setting constraints immediate holds its dataset's lock until it commits; and the one order not held, a publication linking an already stored task to a new dataset."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-75a-campaigns-read-a-stored-key"
+  at: "2026-12-01T01:27:41.329052Z"
+  kind: reread
+  status: pass
+  method: "Read the Campaign boards paragraph against settle_campaign_keys in services/api/src/ge_api/services/campaign_keys.py (the FOR SHARE statement over a queued campaign's member task rows, the dataset and benchmark lock, the per-campaign lock), the one writer of CanonicalDatasetTask rows in services/api/src/ge_api/services/harbor_dataset_publish.py and the foreign key on that table in db/tables/canonical_datasets.py; ran tests/test_campaign_keys.py (22 tests, ten on three or four connections) and removed each of the three locks in turn to see its tests fail. The rest of the note was not re-read."
+  details: "Campaign boards no longer lists an order that is not held. It now says a dataset's lock orders only writers that can both see the dataset, that a publication can link a stored task to a new dataset after that task's writer looked up its datasets, and that a campaign's own rewrite therefore takes a share lock on its dataset's member task rows first, while task writes take none because two on one dataset would wait on each other's rows."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-75a-campaigns-read-a-stored-key"
+  at: "2026-12-01T02:09:13.081704Z"
+  kind: reread
+  status: pass
+  method: "Read the Campaign boards paragraph against settle_campaign_keys in services/api/src/ge_api/services/campaign_keys.py (the FOR SHARE statement in task_id order) and the multi-row task update in supersede in services/api/src/ge_api/services/bundles.py, which takes its rows in scan order. The rest of the note was not re-read."
+  details: "Campaign boards now states the lock cycle a task write can form with a campaign's rewrite when it takes two member rows out of id order, and that PostgreSQL ends one of the two with an error whose rollback leaves no key stale."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-75a-campaigns-read-a-stored-key"
+  at: "2026-12-01T02:53:25.917092Z"
+  kind: reread
+  status: pass
+  method: "Read the Campaign boards paragraph against settle_campaign_keys in services/api/src/ge_api/services/campaign_keys.py (the FOR SHARE statement, whose condition now also takes a queued dataset's campaigns) and the one place membership rows are built, services/api/src/ge_api/services/harbor_dataset_publish.py; ran the two-session tests in tests/test_campaign_keys.py as written and with that clause removed. The rest of the note was not re-read."
+  details: "Campaign boards now says a write to a dataset's membership takes the share lock on member task rows when the dataset already holds a campaign, and that a new dataset holds none, so a publication takes no such lock."

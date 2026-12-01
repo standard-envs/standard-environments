@@ -6,6 +6,5 @@ export const READ_KINDS: ReadKind[] = [
   {kind: 'analysis', prefix: 'analyses', ids: ['analysisId'], context: 'allowedAnalyses'},
   // Decided with its analysis, so no query names it.
   {kind: 'analysis_evidence', context: 'evidenceAnalyses'},
-  {kind: 'campaign', prefix: 'campaigns', ids: ['campaignId', 'campaignIds'], context: 'allowedCampaigns'},
   {kind: 'improvement_issue', prefix: 'improvementIssues', ids: ['issueIds'], context: 'allowedIssues'},
 ];

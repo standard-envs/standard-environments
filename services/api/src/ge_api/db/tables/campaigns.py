@@ -166,6 +166,32 @@ class CampaignTask(Base):
     )
 
 
+class CampaignKey(Base):
+    """One key a campaign carries while `campaign_readable` serves it; an account reads
+    its board from the replica when its stored permission list holds one."""
+
+    __tablename__ = "campaign_keys"
+
+    # No foreign key: its check locks the campaign's row `FOR KEY SHARE` behind a
+    # rewrite's advisory lock, where no row lock is asked; a delete trigger drops keys.
+    campaign_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+
+
+class CampaignKeyPending(Base):
+    """One id a transaction queued for the key rewrite at its commit, which deletes the
+    row: none is stored once a transaction ends."""
+
+    __tablename__ = "campaign_key_pending"
+
+    txid: Mapped[int] = mapped_column(
+        sa.BigInteger, primary_key=True, autoincrement=False
+    )
+    #: False for a campaign; true for a task, dataset or benchmark its rule reads.
+    source: Mapped[bool] = mapped_column(sa.Boolean, primary_key=True)
+    id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+
+
 class CampaignFollowAsk(Base):
     """A campaign follow or publication owed after its writer commits.
     No foreign key, so a failing follow waits on no other row."""
