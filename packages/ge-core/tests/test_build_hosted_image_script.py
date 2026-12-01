@@ -1307,13 +1307,14 @@ def test_zero_package_json_hashes_only_runtime_and_lifecycle_fields(
 
 def test_zero_package_json_preserves_conditional_imports_order() -> None:
     """Reordering conditional targets inside `imports` changes the manifest hash."""
-    mod = _load()
-    first = mod.zero_package_runtime_manifest(
+    from ge_core.zero_runtime_inputs import zero_package_runtime_manifest
+
+    first = zero_package_runtime_manifest(
         json.dumps(
             {"imports": {"#t": {"node": "./a.ts", "default": "./b.ts"}}}
         ).encode()
     )
-    swapped = mod.zero_package_runtime_manifest(
+    swapped = zero_package_runtime_manifest(
         json.dumps(
             {"imports": {"#t": {"default": "./b.ts", "node": "./a.ts"}}}
         ).encode()
@@ -1339,6 +1340,11 @@ def test_zero_package_json_preserves_conditional_imports_order() -> None:
         ),
         ("return /*\nmulti\n*/ x;", "return\nx;", False),
         (
+            "debugger\n/[//]/.exec(sideEffect()); // c",
+            "debugger\n/[//]/.exec(sideEffect());",
+            False,
+        ),
+        (
             "const x = a.return / 1 + /[//]/.test(s); // c",
             "const x = a.return / 1 + /[//]/.test(s);",
             False,
@@ -1363,23 +1369,25 @@ def test_strip_js_comments_traps_and_safe_fallbacks(
     source: str, expected: str, fallback: bool
 ) -> None:
     """Strings, regexes, template ${...}, division, ASI newlines behave safely."""
-    mod = _load()
-    out, fell_back = mod.strip_js_comments(source.encode())
+    from ge_core.zero_runtime_inputs import strip_js_comments
+
+    out, fell_back = strip_js_comments(source.encode())
     assert fell_back is fallback
     assert out.decode() == expected
 
 
 def test_strip_js_comments_on_all_real_zero_sources() -> None:
     """All real zero/src files strip without fallback, idempotently, keeping strings."""
-    mod = _load()
+    from ge_core.zero_runtime_inputs import strip_js_comments
+
     src_dir = SCRIPTS.parent / "services" / "zero" / "src"
     files = sorted(src_dir.glob("*.ts"))
     assert files
     for path in files:
         raw = path.read_bytes()
-        stripped, fell_back = mod.strip_js_comments(raw)
+        stripped, fell_back = strip_js_comments(raw)
         assert not fell_back, f"{path.name} fell back to raw bytes"
-        again, fell_back2 = mod.strip_js_comments(stripped)
+        again, fell_back2 = strip_js_comments(stripped)
         assert not fell_back2 and again == stripped, f"{path.name} is not idempotent"
         # Every quoted literal on non-comment lines must survive verbatim.
         decoded = stripped.decode()
