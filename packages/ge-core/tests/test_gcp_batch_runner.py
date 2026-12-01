@@ -7831,7 +7831,8 @@ async def test_fresh_probe_checks_replacement_after_contract_mismatch(
 async def test_fresh_tag_inspection_returns_the_digest_for_a_job_local_pin(
     tmp_path, monkeypatch
 ):
-    """A moved tag is inspected twice; the pinned launch reads the registry no further."""
+    """A moved tag is inspected twice.
+    The pinned launch reads the registry no further."""
     h, resolver, _, _, repository, old, new, _ = _fresh_probe_harness(
         tmp_path, monkeypatch
     )
