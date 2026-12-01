@@ -1,0 +1,13 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agy/sta-157-building-web-followups"
+  at: "2026-12-01T11:04:23.402035Z"
+  kind: reread
+  status: pass
+  method: "Read the Browser benchmark cache section against protocol.ts, client.ts, worker.ts, and provider.tsx (single-key generation-guarded delete on building: true success); verified by provider.test.tsx, worker.test.ts, and client.test.ts. The rest of the note was not re-read."
+  details: "Documented single-key eviction of persisted entries when a building: true leaderboard response arrives."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "agy/sta-157-building-web-followups"
+  at: "2026-12-01T11:04:24.691849Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for benchmark-cache, building, evict, indexeddb, useDatasetLeaderboard, hooks.ts, and mergeLeaderboard (0 matches); the body was not re-read."

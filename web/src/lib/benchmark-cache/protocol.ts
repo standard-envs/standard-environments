@@ -4,7 +4,7 @@ export const FRESH_MS = 30_000;
 export type CacheEntry = { key: string; value: unknown; updatedAt: number; epoch: number };
 export type WireResponse = { body: string; status: number; statusText: string; headers: [string, string][] };
 export type CacheCommand = {
-  id: number; scope: string; operation: "open" | "get" | "put" | "clear" | "synchronize" | "logout" | "fetch";
+  id: number; scope: string; operation: "open" | "get" | "put" | "delete" | "clear" | "synchronize" | "logout" | "fetch";
   key?: string; entry?: CacheEntry; epoch?: number; url?: string;
   /** The page that asked for a fetch, so the API log names it and not the worker script. */
   referrer?: string;

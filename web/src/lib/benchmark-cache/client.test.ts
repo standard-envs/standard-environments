@@ -73,6 +73,14 @@ it("names the asking page on a worker read", async () => {
   expect(commands.at(-1)).toMatchObject({ operation: "fetch", url: `${location.origin}/api/ge/datasets`, referrer: location.href });
 });
 
+it("sends a generation-guarded delete command for a single cache key", async () => {
+  const { BenchmarkCache } = await import("./client");
+  const cache = new BenchmarkCache("owner");
+  await cache.open();
+  await cache.delete("snapshot-key");
+  expect(commands.at(-1)).toMatchObject({ operation: "delete", key: "snapshot-key", epoch: 3 });
+});
+
 it("clears storage after the worker client fell back to direct network reads", async () => {
   const { BenchmarkCache, setBenchmarkCache, benchmarkFetch, clearBenchmarkCache } = await import("./client");
   const cache = new BenchmarkCache("owner");

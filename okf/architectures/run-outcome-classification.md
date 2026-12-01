@@ -2679,7 +2679,10 @@ A queued worker fetch exceeding the client deadline reports a request error with
 disabling the coordinator or starting a duplicate direct request.
 
 Stored payloads are capped at 500,000,000 bytes, reduced when the browser reports
-less available quota. Writes evict least recently accessed entries. Browser storage
+less available quota. Writes evict least recently accessed entries. A `building: true`
+leaderboard response is never persisted and evicts any previously stored entry for that
+query key (plus the paired completed snapshot when a dataset progress read answers `building: true`)
+in the current generation without clearing unrelated cached benchmarks. Browser storage
 remains expendable; a failed initialization falls back to in-memory queries.
 Scores older than 30 seconds remain visible during background refresh, with an
 update time and Refresh now action. A failed refresh keeps saved scores and shows

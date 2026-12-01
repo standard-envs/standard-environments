@@ -167,12 +167,17 @@ it("clears the active identity on logout even before the caller has opened it", 
 class TestDatabase {
   stores = new Map<string, Map<string, unknown>>();
   failReads = false;
+  failDeleteTx = false;
   /** Create the stores requested by the version upgrade. */
   createObjectStore(name: string) { this.stores.set(name, new Map()); }
   /** Schedule requests before completing each transaction. */
   transaction() {
+    let deleted = false;
     const tx = {
       oncomplete: null as (() => void) | null,
+      onerror: null as (() => void) | null,
+      onabort: null as (() => void) | null,
+      error: null as Error | null,
       /** Resolve a named store and expose the IDB operations used by the worker. */
       objectStore: (name: string) => {
         const store = this.stores.get(name);
@@ -188,12 +193,23 @@ class TestDatabase {
           get: (key: string) => request(store.get(key)),
           getAll: () => request([...store.values()]),
           put: (value: { key: string }) => store.set(value.key, structuredClone(value)),
-          delete: (key: string) => store.delete(key),
+          /** Track deletes and leave the store unchanged when simulating an aborted transaction. */
+          delete: (key: string) => {
+            deleted = true;
+            if (!this.failDeleteTx) store.delete(key);
+          },
           clear: () => store.clear(),
         };
       },
     };
-    setTimeout(() => tx.oncomplete?.(), 0);
+    setTimeout(() => {
+      if (deleted && this.failDeleteTx) {
+        tx.error = new Error("Delete transaction aborted");
+        tx.onabort?.();
+        return;
+      }
+      tx.oncomplete?.();
+    }, 0);
     return tx;
   }
   /** Deliver the upgrade before opening the same persistent database. */
@@ -236,4 +252,47 @@ it("adopts shared-worker invalidation without clearing another tab's fresh memor
   await send("put", { entry });
   expect(await send("synchronize")).toMatchObject({ epoch });
   expect(await send("get", { key: "fresh" })).toEqual(entry);
+});
+
+it("deletes one entry and its metadata in IndexedDB and memory while ignoring stale epochs", async () => {
+  const database = new TestDatabase();
+  await startWorker(database);
+  const { epoch } = await send<{ epoch: number }>("open");
+  const target = { key: "target", epoch, updatedAt: Date.now(), value: { score: 0.5 } };
+  const keep = { key: "keep", epoch, updatedAt: Date.now(), value: { score: 0.9 } };
+  await send("put", { entry: target });
+  await send("put", { entry: keep });
+
+  await send("delete", { key: "target", epoch: epoch - 1 });
+  expect(await send("get", { key: "target" })).toEqual(target);
+
+  await send("delete", { key: "target" });
+  expect(await send("get", { key: "target" })).toEqual(target);
+
+  await send("delete", { key: "target", epoch });
+  expect(await send("get", { key: "target" })).toBeUndefined();
+  expect(database.stores.get("entries")?.has("target")).toBe(false);
+  expect(database.stores.get("meta")?.has("target")).toBe(false);
+  expect(await send("get", { key: "keep" })).toEqual(keep);
+
+  // Memory fallback behaves the same when IndexedDB is unavailable.
+  await startWorker(undefined);
+  const memoryState = await send<{ epoch: number }>("open");
+  const memTarget = { key: "target", epoch: memoryState.epoch, updatedAt: Date.now(), value: "old" };
+  const memKeep = { key: "keep", epoch: memoryState.epoch, updatedAt: Date.now(), value: "keep" };
+  await send("put", { entry: memTarget });
+  await send("put", { entry: memKeep });
+  await send("delete", { key: "target", epoch: memoryState.epoch });
+  expect(await send("get", { key: "target" })).toBeUndefined();
+  expect(await send("get", { key: "keep" })).toEqual(memKeep);
+});
+
+it("rejects delete when the IndexedDB transaction aborts so callers do not trust an unevicted store", async () => {
+  const database = new TestDatabase();
+  await startWorker(database);
+  const { epoch } = await send<{ epoch: number }>("open");
+  const target = { key: "target", epoch, updatedAt: Date.now(), value: { score: 0.5 } };
+  await send("put", { entry: target });
+  database.failDeleteTx = true;
+  await expect(send("delete", { key: "target", epoch })).rejects.toThrow("Delete transaction aborted");
 });
