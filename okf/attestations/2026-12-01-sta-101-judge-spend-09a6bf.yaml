@@ -124,3 +124,10 @@
   status: pass
   method: "Read the TM-26 row against _paid_judge_spend and _retained_group_spend in run_group_retries.py and the launch's judge_estimated_usd write in jobs.py. Other rows were not re-read."
   details: "STA-101 judge spend (Rjqi): TM-26's mitigation now says the retry ceiling counts a paid judge never below its launch's budgeted judge share (job_submissions.judge_estimated_usd)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T20:56:00.484780Z"
+  kind: reread
+  status: pass
+  method: "Read the automatic-ceiling paragraph against _retained_group_spend's lineage join (run_group_attempt_executions), the execution writers in run_groups.py (attempt 0, jobs from submit_task_job) and run_group_retries.py (retry builders), and _paid_judge_spend. The rest of the note was not re-read."
+  details: "STA-101 judge spend: the ceiling paragraph's no-share sentence now says a row written before the share column counts judge_cost_usd alone, and that other submit paths store no share but never reach the sum, which reads only jobs with a run-group execution row."

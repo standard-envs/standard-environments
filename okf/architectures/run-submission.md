@@ -1582,8 +1582,9 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   slot's part (`_per_slot`, the divisor its estimate uses). A paid judge counts the larger
   of its `judge_cost_usd` and that share (`_paid_judge_spend`), since the worker reads the
   judge key once and that read can return nothing or less than the judge spent. A row
-  with no share (written before STA-101, or by a submit path that budgets no judge)
-  counts `judge_cost_usd` alone.
+  written before the share column has none and counts `judge_cost_usd` alone. Other
+  submit paths store no share, but the sum reads only jobs with a run-group execution
+  row, which only `submit_task_job` and the three retry builders write.
   A CheaperInference judge's calls therefore count against the ceiling on every lane,
   since the worker's terminal ingest records them. `judge_cost_usd` also records a
   self-hosted judge's key and an own-key judge's route, but no estimate budgets those, so
