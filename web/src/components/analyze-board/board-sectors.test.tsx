@@ -110,6 +110,14 @@ it("offers every measure the stored sector cells carry, in the order the build w
   expect(card.list!(v, null)).toEqual(["reward", "input_tokens"]);
 });
 
+it("lists a sector measure `INFO` lacks after the ones it names, so the switch still opens on reward", () => {
+  const v = view();
+  const [axis] = v.m.d.sectors!.axes;
+  const cell = { config: v.m.order[0], term: "s1", n_tasks: 20, sd: null };
+  axis.cells.push({ ...cell, key: "brand_new_count", mean: 3 }, { ...cell, key: "cost_usd", mean: 0.9 });
+  expect(CARDS.find((c) => c.id === "sec-mix")!.list!(v, null)).toEqual(["reward", "cost_usd", "brand_new_count"]);
+});
+
 it("draws the measure the card's switch picks: a chip per term with a cell of it, and that term's cells as bars", () => {
   const v = view();
   const [a, b] = v.m.order;

@@ -201,9 +201,11 @@ export const CARDS: Card[] = [
     // a measure a run group lacks on a term, so their own order could open the switch on cost.
     list: (v) => {
       const order = Object.keys(INFO);
+      /** A key's index in `INFO`; a key only the registry names sorts after every `INFO` key. */
+      const at = (key: string) => (order.includes(key) ? order.indexOf(key) : order.length);
       const keys = [...new Set(v.m.d.sectors?.axes.flatMap((a) => a.cells.map((c) => c.key)) ?? [])];
       // With no cell stored the card still opens on reward, so its ring stands alone instead of the card being dropped.
-      return keys.length ? keys.sort((a, b) => order.indexOf(a) - order.indexOf(b)) : ["reward"];
+      return keys.length ? keys.sort((a, b) => at(a) - at(b)) : ["reward"];
     },
     table: (v, c, _judge, draw) => <SectorMix v={v} scope={c.scope} metric={c.metric} draw={draw} /> },
   { sector: "sectors", id: "sec-marks", wide: true, title: "Strong and weak sectors", show: (v) => !!v.m.d.sectors?.gate.ok,

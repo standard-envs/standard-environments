@@ -195,9 +195,11 @@ it("draws only the lineup on every chart while it is smaller than the board, and
 });
 
 it("draws Coverage and By task's chart through their own pickers, the lineup's bars or every run group's under All", async () => {
-  // Wall time that differs by run group, since a measure with one value everywhere is not offered, so its card has no chart.
-  const wall = (config: string) => (config === A.key ? 30 : 90);
-  serve({ board: { ...stored, cells: stored.cells.map((c) => (c.key === "wall_seconds" ? { ...c, mean: wall(c.config), lo: wall(c.config), hi: wall(c.config) } : c)) } });
+  /** *config*'s wall time, copied below as the turns measure. It differs by run group because a measure with one value everywhere is not offered, so its card has no chart. */
+  const wall =(config: string) => (config === A.key ? 30 : 90);
+  const cells = stored.cells.map((c) => (c.key === "wall_seconds" ? { ...c, mean: wall(c.config), lo: wall(c.config), hi: wall(c.config) } : c));
+  serve({ board: { ...stored, configs: [...stored.configs, ...stored.configs.filter((r) => r.key === "wall_seconds").map((r) => ({ ...r, key: "turns" }))],
+    cells: [...cells, ...cells.filter((c) => c.key === "wall_seconds").map((c) => ({ ...c, key: "turns" }))] } });
   mount([row(A)]);
   await screen.findByRole("img", { name: "Coverage (Cover@τ)" });
   const cover = screen.getByRole("img", { name: "Coverage (Cover@τ)" }).closest("article")!;
@@ -205,10 +207,14 @@ it("draws Coverage and By task's chart through their own pickers, the lineup's b
   expect(drawn("Coverage (Cover@τ)")).toEqual({ rows: 1, pressed: "Lineup" });
   fireEvent.click(within(cover).getByRole("button", { name: "All" }));
   expect(drawn("Coverage (Cover@τ)")).toEqual({ rows: 2, pressed: "All" });
-  const byTask = within(screen.getByRole("region", { name: "Time and speed" })).getByRole("heading", { name: /^By task/ }).closest("article")!;
-  fireEvent.click(within(byTask).getByRole("button", { name: "Chart" }));
-  expect(within(byTask).getByRole("combobox", { name: "Task" })).toBeTruthy();
-  expect(Number(within(byTask).getByRole("img", { name: "By task" }).dataset.rows)).toBe(1);
+  for (const sector of ["Time and speed", "Behaviour"]) {
+    const byTask = within(screen.getByRole("region", { name: sector })).getByRole("heading", { name: /^By task/ }).closest("article")!;
+    fireEvent.click(within(byTask).getByRole("button", { name: "Chart" }));
+    expect(within(byTask).getByRole("combobox", { name: "Task" })).toBeTruthy();
+    expect(Number(within(byTask).getByRole("img", { name: "By task" }).dataset.rows)).toBe(1);
+    fireEvent.click(within(byTask).getByRole("button", { name: "All" }));
+    expect(Number(within(byTask).getByRole("img", { name: "By task" }).dataset.rows), sector).toBe(2);
+  }
 });
 
 it("redraws pass@k's bars from the pass line its chips pick", async () => {
