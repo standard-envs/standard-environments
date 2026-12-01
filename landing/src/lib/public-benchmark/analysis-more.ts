@@ -10,11 +10,10 @@ import { button, el, redraw } from "./dom.ts";
 import { costText, formatDuration, sharedNames, taskLabel, wholeTokens, type LeaderboardRow, type PublicMeasureRow } from "./leaderboard.ts";
 
 // Measured at 390px on 2026-11-15: "$229.25" (47px at 600 12px) outran the tile's 40px least slot into its neighbour's value.
-/** Compact costs, counts and shares in three, two and one figures, most first; a bar prints the first that fits its slot. */
+/** Compact costs and counts in three, two and one figures, most first; a bar prints the first that fits its slot. */
 const FIGURES = [3, 2, 1].map(/** The formats with *figures* significant figures. */ figures => ({
   cost: new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumSignificantDigits: figures }),
   count: new Intl.NumberFormat("en-US", { notation: "compact", maximumSignificantDigits: figures }),
-  share: new Intl.NumberFormat("en-US", { style: "percent", maximumSignificantDigits: figures }),
 }));
 
 /** The first of *labels* no wider than *room* px in the bars' value text (600 12px *font*), measured by *pen* or estimated
