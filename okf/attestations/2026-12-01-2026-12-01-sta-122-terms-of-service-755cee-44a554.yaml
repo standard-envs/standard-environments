@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-122-terms-of-service"
+  at: "2026-12-01T11:39:45.956581Z"
+  kind: reread
+  status: pass
+  method: "Read the runbook landing paragraph against the pages. grepped href=\"/terms/\" in landing/src/pages and landing/src/components: about, security-policy, contact, index, benchmarks/index and BlogFooter.astro link it. terms.astro footer links only /about/, /contact/ and /security-policy/, and landing-build.test.mjs excludes terms/index.html from the footer check. Not read: the rest of the runbook."
+  details: "Qualified the footer claim for /terms/: linked from every footer except its own page (the terms page footer does not link itself)."

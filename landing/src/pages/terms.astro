@@ -1,0 +1,72 @@
+---
+import { CONTACT_EMAIL, MAILING_ADDRESS, SITE_NAME } from "../lib/brand";
+/** Terms page: how the platform may be used, with its contact address read from the Worker's CONTACT_TO. */
+import Header from "../components/Header.astro";
+import Base from "../layouts/Base.astro";
+import "../styles/blog.css";
+---
+<Base title={`Terms of service · ${SITE_NAME}`} description={`The terms for using ${SITE_NAME}: access, your content, fees, privacy and how disputes are handled.`}>
+  <Header />
+  <main id="main" class="post">
+    <div class="postHead">
+      <h1>Terms of service</h1>
+      <p class="dek">How you may use {SITE_NAME}, what we provide, and how either side can end the arrangement.</p>
+    </div>
+    <div class="prose">
+      <p>Effective date: November 30, 2026</p>
+      <p>These terms govern your use of {SITE_NAME}: the website, the platform, the command-line tool and the task format. They form a contract between you and Standard Environments LLC, a Florida limited liability company, which runs {SITE_NAME}. Using the site or the platform means you accept them.</p>
+
+      <h2>Accounts and access</h2>
+      <p>Access is invite-only while compute capacity grows. Sign in only with an account you are allowed to use, keep its details to yourself, and tell us if you think someone else has used it.</p>
+
+      <h2>Your content and model providers</h2>
+      <p>You own the workflows, tasks and results you create. A model call runs through your own subscription with a vendor's command-line tool, an API key from a provider, or a model you serve yourself. You are responsible for those accounts and their terms. We use what you run only to produce your results.</p>
+
+      <h2>The platform and its library</h2>
+      <p>We own the platform and its software. Benchmarks in the library keep the license their source gives them. Every task follows the standard Harbor task format.</p>
+
+      <h2>Acceptable use</h2>
+      <p>Do not use the platform to break the law, to probe or attack systems you are not allowed to test, to get around access limits, or to interfere with other people's runs. We may suspend access for use that breaks these rules.</p>
+
+      <h2>Fees</h2>
+      <p>The command-line tool, the task format and the validity gate are free to use on your own Docker. Hosted runs are billed at cost plus a margin once early access ends.</p>
+
+      <h2>Privacy</h2>
+      {/* The privacy policy is named here without a link; the link is added with the policy page. */}
+      <p>How we collect and use personal information is set out in our privacy policy.</p>
+
+      <h2>Beta and early access</h2>
+      <p>During early access, features, limits and capacity may change while compute grows, and the platform is provided as it stands in that period.</p>
+
+      <h2>Availability and changes</h2>
+      <p>We may change, pause or remove parts of the platform. When these terms change, we will update this page, and the effective date above shows when the current version began.</p>
+
+      <h2>Disclaimers and liability</h2>
+      <p>To the extent the law allows, the platform is provided without warranties, and we are not liable for indirect or consequential losses.</p>
+
+      <h2>Indemnification</h2>
+      <p>You will defend us against claims that arise from your content or from your breach of these terms.</p>
+
+      <h2>Third-party services</h2>
+      <p>The platform depends on model providers and on sign-in, hosting and email services. Each has its own terms, which apply to your use of it.</p>
+
+      <h2>Feedback</h2>
+      <p>If you send us ideas or feedback, we may use them without paying you or owing you credit.</p>
+
+      <h2>Copyright complaints</h2>
+      <p>To report material you believe infringes your rights, write to Standard Environments LLC, {MAILING_ADDRESS}, with the details the law requires.</p>
+
+      <h2>Suspension and termination</h2>
+      <p>You may stop using the platform at any time. We may suspend or end access that breaks these terms. The sections on your content, fees, liability and disputes continue after that.</p>
+
+      <h2>Dispute resolution</h2>
+      <p>Governing law: Florida law governs these terms.</p>
+      <p>Disputes are resolved by binding arbitration on an individual basis. You waive any right to bring or join a class action or other representative proceeding.</p>
+
+      <h2>Contact us</h2>
+      <p>Questions about these terms go to <a class="button" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> or to {MAILING_ADDRESS}. You can also use the <a class="button" href="/contact/">contact page</a>.</p>
+    </div>
+  </main>
+  {/* Footer links get their button styling from the shared `.footer a` rule in landing.css, so this footer adds no styles. */}
+  <footer class="footer"><span>© 2026 {SITE_NAME}</span><p><a href="/about/">About</a> · <a href="/contact/">Contact</a> · <a href="/security-policy/">Security</a></p></footer>
+</Base>
