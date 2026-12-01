@@ -2,11 +2,13 @@ import {createHash} from 'node:crypto';
 import {readFile, realpath, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
+export const AUTH_EVENTS_PROOF_ZERO_VERSION = '1.12.0';
+
 type Edit = readonly [before: string, after: string];
 type Patch = {path: string; hash: string; edits: Edit[]};
 
 const patches: Patch[] = [
-  {path: 'zero-protocol/src/query-server.js', hash: 'daa80d7828bea45ae3260984d813ef1b854dd190bcfbca29658982d30aa9e661', edits: [
+  {path: 'zero-protocol/src/query-server.js', hash: 'e813b0448d1a6621a5ef95f343f9d3c9628d89bd2a00d8a2f2e8d13e9abc7a42', edits: [
     ['\tqueries: queryResponseBodySchema', '\tauthorizationExpiresAt: valita_exports.number().optional(),\n\tqueries: queryResponseBodySchema'],
   ]},
   {path: 'zero-cache/src/custom-queries/transform-query.js', hash: '34b073070331d3dbde8f81a055570f6490258fbb63490dbd0ce8056aa16efea8', edits: [
@@ -36,7 +38,7 @@ const patches: Patch[] = [
 \t\treturn minDefined(authorizationExpiresAt, this.#revalidateIntervalMs === void 0 ? void 0 : this.#now() + this.#revalidateIntervalMs);
 \t}`],
   ]},
-  {path: 'zero-cache/src/services/view-syncer/snapshotter.js', hash: 'a40ac4a3e3dd56877a12a714dfbe5661460c377781e24160c2e181e0693ae817', edits: [
+  {path: 'zero-cache/src/services/view-syncer/snapshotter.js', hash: 'ed77ba5e88aea6af7668cfd894b8eaecb20670463cc1361598fb6ecef5736301', edits: [
     ['\t\tthis.curr = curr;', `\t\tthis.curr = curr;
 \t\t// Check committed policy before observed-table filtering or any row changes.
 \t\tif (process.env.GE_ZERO_EVENT_PROOF === "1") {
@@ -46,7 +48,7 @@ const patches: Patch[] = [
 \t\t\tif (previous.revision !== current.revision) throw new ResetPipelinesSignal("Committed authorization changed", "ge-authorization-change");
 \t\t}`],
   ]},
-  {path: 'zero-cache/src/services/view-syncer/client-handler.js', hash: '8f527ae35da5efa6378774882f80c2691b7f64c27b611edec58e399d1b03d979', edits: [
+  {path: 'zero-cache/src/services/view-syncer/client-handler.js', hash: '2df664c46ec91df114e045b1adf0b27e95953962524236b491d27aeb28eb00fc', edits: [
     ['\t#everPoked = false;', '\t#everPoked = false;\n\t#authorizationAllowed;'],
     ['baseCookie, downstream) {', 'baseCookie, downstream, authorizationAllowed = /** Permit sends when no proof fence is provided. */ () => true) {'],
     ['\t\tthis.#downstream = downstream;', '\t\tthis.#downstream = downstream;\n\t\tthis.#authorizationAllowed = authorizationAllowed;'],
@@ -58,11 +60,11 @@ const patches: Patch[] = [
 \t\t}
 \t\tif (!this.#authorizationAllowed()) return;`],
   ]},
-  {path: 'zero-cache/src/services/view-syncer/view-syncer.js', hash: 'c00fcc6d8e8f69e01bae08e7c7d61b27d2f0184426034b9d1637144345f3c2a2', edits: [
+  {path: 'zero-cache/src/services/view-syncer/view-syncer.js', hash: 'e5c4ebf18d9aa5f7ca67e8dfaed365b6974a7578463b893ed904536b48701a9a', edits: [
     ['import { Internal, InvalidConnectionRequest,', 'import { Internal, Unauthorized, InvalidConnectionRequest,'],
     ['\t#authMaintenanceTimer = 0;', '\t#authMaintenanceTimer = 0;\n\t#geAuthorizationPending = false;\n\t#geAuthorizationRetry = 0;'],
     ['\t\t\tif (await this.#checkForShutdownConditionsInLock()) {', '\t\t\tthis.#expireAuthorization();\n\t\t\tif (await this.#checkForShutdownConditionsInLock()) {'],
-    ['\t\t\t\tif (reloaded && this.#resetPipelinesIfBehindCVR(lc, this.#cvr)) {', '\t\t\t\tif (this.#geAuthorizationPending && !await this.#resumeAuthorization(lc)) return;\n\t\t\t\tif (reloaded && this.#resetPipelinesIfBehindCVR(lc, this.#cvr)) {'],
+    ['\t\t\t\tif (reloaded && this.#resetPipelinesForReloadedCVR(lc, this.#cvr)) {', '\t\t\t\tif (this.#geAuthorizationPending && !await this.#resumeAuthorization(lc)) return;\n\t\t\t\tif (reloaded && this.#resetPipelinesForReloadedCVR(lc, this.#cvr)) {'],
     ['\t\t\t\t\t\t\tcase "permissions-change": break;', '\t\t\t\t\t\t\tcase "ge-authorization-change": this.#geAuthorizationPending = true; break;\n\t\t\t\t\t\t\tcase "permissions-change": break;'],
     ['\t\t\t\t\tconst backgroundConnCtx = this.connContextManager.getBackgroundConnectionContext();', '\t\t\t\t\tif (this.#geAuthorizationPending) {await this.#resumeAuthorization(lc); return;}\n\t\t\t\t\tconst backgroundConnCtx = this.connContextManager.getBackgroundConnectionContext();'],
     ['connCtx.baseCookie, downstream);', `connCtx.baseCookie, downstream, /** Check the live socket deadline before a send. */ () => {
@@ -139,7 +141,7 @@ export async function applyAuthEventsProofPatch(serviceRoot: string): Promise<vo
   const packageRoot = await realpath(join(root, 'node_modules/@rocicorp/zero'));
   if (!packageRoot.startsWith(root + '/')) throw new Error('Authorization proof refuses shared dependencies');
   const metadata = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8')) as {version: string};
-  if (metadata.version !== '1.11.5') throw new Error('Authorization proof requires Zero 1.11.5');
+  if (metadata.version !== AUTH_EVENTS_PROOF_ZERO_VERSION) throw new Error(`Authorization proof requires Zero ${AUTH_EVENTS_PROOF_ZERO_VERSION}`);
   const changes: {path: string; source: string}[] = [];
   for (const patch of patches) {
     const path = await realpath(join(packageRoot, 'out', patch.path));
