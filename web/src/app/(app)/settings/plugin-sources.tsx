@@ -45,7 +45,14 @@ function blank(fields: readonly PluginSourceField[], values: SourceValues = {}):
 export function PluginSourcesSection({ plugin, spec }: { plugin: string; spec: PluginSources }) {
   const queryClient = useQueryClient();
   const key = ["settings", "plugins", plugin, "sources"] as const;
-  const view = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchSources(plugin, signal) });
+  const view = useQuery({
+    queryKey: key,
+    queryFn: /** The saved list; a 403 on it also drops the senders found through the same access. */ ({ signal }) =>
+      fetchSources(plugin, signal).catch((error: unknown) => {
+        if (refusedAccess(error)) void queryClient.resetQueries({ queryKey: [...key, "suggestions"], exact: true });
+        throw error;
+      }),
+  });
   const suggestions = useQuery({
     queryKey: [...key, "suggestions"],
     queryFn: ({ signal }) => fetchSourceSuggestions(plugin, signal),
@@ -63,13 +70,11 @@ export function PluginSourcesSection({ plugin, spec }: { plugin: string; spec: P
   // and no new draft starts while a save is in flight (its success clears the draft).
   const loaded = view.data !== undefined;
   const busy = !loaded || save.isPending;
-  // A list read refused with 403 also closes the editor and drops the senders found in the provider,
-  // which the viewer reached through the same access.
-  const refused = refusedAccess(view.error);
-  if (draft && refused) setDraft(null);
+  // A list read refused with 403 also closes the editor, whose values came from the rows it dropped.
+  if (draft && refusedAccess(view.error)) setDraft(null);
   const rows = view.data?.rows.map((row) => row.values) ?? [];
   const savedKeys = new Set(rows.map((row) => String(row[spec.key])));
-  const offered = refused ? undefined : suggestions.data?.filter((item) => !savedKeys.has(String(item.values[spec.key])));
+  const offered = suggestions.data?.filter((item) => !savedKeys.has(String(item.values[spec.key])));
   const refusal = save.error instanceof SourceRefusal ? save.error : null;
 
   /** Save the list with the draft put in place, or with one row removed. */

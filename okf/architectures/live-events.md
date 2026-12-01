@@ -200,7 +200,8 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   A viewer who lost access (a run or benchmark made private, removal from an org, a revoked
   key) then sees the page's failure view instead of those rows. Copies a page keeps outside the
   cache are dropped on the same 403 (`refusedAccess`): `usePersonNames` drops the names it kept
-  from earlier answers, and the plugin sources section closes its editor and hides found senders.
+  from earlier answers, and the plugin sources section closes its editor and drops the senders it
+  found in the provider from the cache, so a later 502 cannot bring them back.
   A 401, a 5xx or a network
   failure keeps the rows, because a refreshed token or the next read brings them back. When
   the benchmark cache clears results after a 401, 403 or 404, it gives a query with no error

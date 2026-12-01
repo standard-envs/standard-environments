@@ -74,3 +74,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because zero-display-sync.md changed (one sentence on usePersonNames dropping kept names after a 403). Searched it for person names, usePersonNames, names shown, 403 and refusal and found none; a dated research note the change does not touch. Not re-read in full."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-160-clear-cache-on-403"
+  at: "2026-12-01T18:53:25.534790Z"
+  kind: reread
+  status: pass
+  method: "Reread the failed re-read bullet under Rules this sets for users against PluginSourcesSection after review round 2; the rest of the note was not re-read."
+  details: "A 403 on the plugin sources list now resets the cached found-senders query (resetQueries in the list's queryFn) instead of hiding it, so a later 502 cannot show them again."

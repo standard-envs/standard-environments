@@ -52,6 +52,30 @@ it("closes the editor and drops found senders once a re-read of the list is refu
   expect(screen.queryByRole("list", { name: "Suggested senders" }), "RED-WITNESS a refused list drops found senders").toBeNull();
 });
 
+it("keeps found senders gone when a read after the 403 fails another way", async () => {
+  vi.spyOn(sourcesApi, "fetchSources")
+    .mockResolvedValueOnce({ rows: [{ values: { address: "hello@aikido.dev" }, checks: [] }], needs_sign_in: false, sign_in: false })
+    .mockRejectedValueOnce(new ApiRequestError("forbidden", 403))
+    .mockRejectedValue(new ApiRequestError("bad gateway", 502));
+  vi.spyOn(sourcesApi, "fetchSourceSuggestions").mockResolvedValue([
+    { values: { address: "sc-noreply@google.com" }, detail: "New reasons prevent pages from being indexed" },
+  ]);
+  const client = createQueryClient();
+  client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retryDelay: 0 } });
+  renderSection(client);
+  const user = userEvent.setup();
+  await screen.findByText("hello@aikido.dev");
+  await user.click(screen.getByRole("button", { name: "Find senders" }));
+  await screen.findByRole("list", { name: "Suggested senders" });
+  const listKey = ["settings", "plugins", "alert-triage", "sources"];
+
+  await act(() => client.refetchQueries({ queryKey: listKey, exact: true }));
+  await act(() => client.refetchQueries({ queryKey: listKey, exact: true }));
+
+  await screen.findByText(/Could not read the sources: bad gateway/);
+  expect(screen.queryByRole("list", { name: "Suggested senders" }), "RED-WITNESS a later 502 brings back no refused senders").toBeNull();
+});
+
 it("offers no change until the saved list has loaded, so a failed read cannot replace it", async () => {
   vi.spyOn(sourcesApi, "fetchSources").mockRejectedValue(new Error("Gmail did not answer"));
   const save = vi.spyOn(sourcesApi, "saveSources");
