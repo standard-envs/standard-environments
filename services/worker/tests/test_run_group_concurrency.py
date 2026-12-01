@@ -1311,7 +1311,7 @@ async def test_a_paused_hand_back_drops_the_activated_gateway_key(
     session, users, bundle_storage, tmp_path
 ) -> None:
     """A pause has no end and a minted key lasts 16 days, so the hand-back clears the
-    route's token; the resumed launch's `prepare` mints a fresh key."""
+    route's agent and judge tokens; the resumed launch's `prepare` mints fresh keys."""
 
     from test_studio_lane_admission import _GATEWAY_ID
 
@@ -1331,6 +1331,8 @@ async def test_a_paused_hand_back_drops_the_activated_gateway_key(
         model="openai/gpt-4.1",
         secret_ref=f"secret://gateway/{job.job_id}",
         token_id="tok-activated",
+        judge_secret_ref=f"secret://gateway/{job.job_id}-judge",
+        judge_token_id="tok-judge-activated",
     )
     session.add(route)
     job.status = RunStatus.RUNNING
@@ -1347,6 +1349,7 @@ async def test_a_paused_hand_back_drops_the_activated_gateway_key(
 
     assert job.status is RunStatus.PENDING
     assert route.token_id is None
+    assert route.judge_token_id is None
 
 
 async def test_a_pause_during_runner_preparation_stops_the_submit(

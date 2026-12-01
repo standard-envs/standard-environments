@@ -1626,9 +1626,9 @@ class JobService:
         # Revoke and secret delete both accept a missing key, so the cleanup pass's
         # retry finishes a partial release; until then the secret migration refuses
         # before copying, as it does for a route whose agent key is not yet minted.
+        failure: Exception | None = None
         # The agent's key goes first and each key is tried on its own, so a judge
         # cleanup that keeps failing never leaves the key a hostile run holds live.
-        failure: Exception | None = None
         for key in (self._gateway_route(row), self._judge_key_route(row)):
             if key is None:
                 continue

@@ -223,16 +223,22 @@ async def test_release_revokes_the_judge_key_with_the_agents() -> None:
     assert route.released_at is not None
 
 
-async def test_a_failed_judge_revoke_keeps_the_route_unreleased() -> None:
-    """The route stays for the cleanup pass to retry when the judge revoke fails."""
+async def test_a_failed_agent_revoke_still_revokes_the_judge_key() -> None:
+    """A failed agent revoke still revokes the judge key, and the route stays for the
+    cleanup pass to retry."""
     gateway = KeyMinter(failed_releases=1)
     job_id = uuid4()
+    judge_id = role_route_id(job_id, JUDGE_ROLE)
     route = _route(gateway, job_id, judge_token_id="token-judge")
     route.release_attempts = 0
 
     released = await _service(gateway)._release_gateway_route(_job(route))
 
     assert released is False
+    assert [r.key_alias for r in gateway.released] == [
+        f"ge-job-{job_id}",
+        f"ge-job-{judge_id}",
+    ]
     assert route.released_at is None
     assert route.release_attempts == 1
 
