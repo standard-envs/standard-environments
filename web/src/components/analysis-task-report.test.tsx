@@ -5,6 +5,7 @@ import { useState, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AnalysisReport, reportFile, type OpenedFile } from "@/components/analysis-report";
+import { CSV_COLUMN_LIMIT, matchUnitCsvRows } from "@/components/analysis-report-layout";
 import { COMBINED_RENDER_BUDGET_BYTES } from "@/components/analysis-task-report";
 import * as analysesApi from "@/data/analyses-client";
 import type { ManifestEntry } from "@/data/dataset-client";
@@ -241,9 +242,9 @@ describe("CombinedTaskReport and single-task layout", () => {
     const fixtures: Record<string, string> = {
       "SUMMARY.md": "# Master",
       "results.csv":
-        "task_name,configuration,attempt_number,outcome,reward,passed,pass_rule,analysis_path,attempt_path\n" +
-        `org/alpha,codex · sol,0,scored,0.4,False,reward >= 0.8,${base}/summary.md,${base}/attempt-2.md\n` +
-        `org/alpha,codex · sol,0,scored,0.9,True,reward >= 0.8,${base}/summary.md,${base}/attempt-1.md\n`,
+        "task_name,configuration,attempt_number,outcome,reward,passed,pass_rule,error_type,failure_mode,analysis_path,attempt_path\n" +
+        `org/alpha,codex · sol,0,failed,0.4,False,reward >= 0.8,infra_error,sandbox timeout,${base}/summary.md,${base}/attempt-2.md\n` +
+        `org/alpha,codex · sol,0,scored,0.9,True,reward >= 0.8,,,${base}/summary.md,${base}/attempt-1.md\n`,
       [`${base}/summary.md`]: "## Unit overview",
       ...Object.fromEntries(attempts.map((p) => [p, `## Body for ${p.split("/").pop()}`])),
     };
@@ -260,6 +261,7 @@ describe("CombinedTaskReport and single-task layout", () => {
     expect(rows[0]).toHaveTextContent("Pass");
     expect(rows[1]).toHaveTextContent("2");
     expect(rows[1]).toHaveTextContent("Fail");
+    expect(rows[1]).toHaveTextContent("infra_error · sandbox timeout");
     expect(table).toHaveTextContent("reward >= 0.8");
 
     expect(await screen.findByRole("heading", { name: "Body for attempt-5.md" })).toBeInTheDocument();
@@ -452,5 +454,17 @@ describe("CombinedTaskReport and single-task layout", () => {
     rerender(<ReportHarness detail={nextDetail} />);
     const resetTable = await screen.findByRole("table", { name: "Run summary" });
     expect(within(resetTable).getAllByRole("row")).toHaveLength(501);
+  });
+
+  it("rejects untrusted results.csv headers wider than CSV_COLUMN_LIMIT without allocating row objects", () => {
+    const unit = {
+      label: "alpha",
+      path: "sections/tool_api_use/tasks/alpha/summary.md",
+      summaryPath: "sections/tool_api_use/tasks/alpha/summary.md",
+      attempts: [{ number: 1, path: "sections/tool_api_use/tasks/alpha/attempt-1.md" }],
+    };
+    const wideHeader = Array.from({ length: CSV_COLUMN_LIMIT + 5 }, (_, i) => `c${i}`).join(",");
+    const wideRow = Array.from({ length: CSV_COLUMN_LIMIT + 5 }, () => "x").join(",");
+    expect(matchUnitCsvRows(`${wideHeader}\n${wideRow}\n`, unit)).toEqual({ matched: [], total: 0 });
   });
 });

@@ -141,14 +141,18 @@ export function AnalysisReport({ analysisId, detail, opened, onOpen, lead }: {
     enabled: singleUnit !== null && hasResultsCsv,
   });
 
+  const singleUnitCsvMatch = useMemo(() => {
+    if (!singleUnit || !hasResultsCsv || !entryCsvQuery.data) return null;
+    return matchUnitCsvRows(entryCsvQuery.data.content, singleUnit);
+  }, [singleUnit, hasResultsCsv, entryCsvQuery.data]);
+
   const canCollapseSingle = useMemo(() => {
     if (!singleUnit) return false;
     if (!entrySummaryQuery.data || summaryHasUnanalyzed(entrySummaryQuery.data.content)) return false;
     if (!hasResultsCsv) return true;
-    if (!entryCsvQuery.data) return false;
-    const { matched, total } = matchUnitCsvRows(entryCsvQuery.data.content, singleUnit);
-    return total > 0 && matched.length === total;
-  }, [singleUnit, entrySummaryQuery.data, hasResultsCsv, entryCsvQuery.data]);
+    if (!singleUnitCsvMatch) return false;
+    return singleUnitCsvMatch.total > 0 && singleUnitCsvMatch.matched.length === singleUnitCsvMatch.total;
+  }, [singleUnit, entrySummaryQuery.data, hasResultsCsv, singleUnitCsvMatch]);
 
   const evidenceNotice = useMemo(
     () => (canCollapseSingle ? extractEvidenceCoverageNotice(entrySummaryQuery.data?.content) : null),
@@ -260,6 +264,7 @@ export function AnalysisReport({ analysisId, detail, opened, onOpen, lead }: {
             entryFile={detail.entryFile}
             unit={combinedUnit}
             hasResultsCsv={hasResultsCsv}
+            preparsedRows={canCollapseSingle && combinedUnit === singleUnit && singleUnitCsvMatch ? singleUnitCsvMatch.matched : undefined}
             fileSizes={fileSizes}
             evidenceNotice={evidenceNotice}
             citationPaths={citationPaths}

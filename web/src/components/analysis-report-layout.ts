@@ -1,9 +1,31 @@
 import type { ManifestEntry } from "@/data/dataset-client";
-import { csvRecords } from "@/lib/csv";
+import { parseCsv } from "@/lib/csv";
 
 /** Rows mounted at a time (security review 2026-12-01, PR #3085; pre-existing CSV table bound):
  *  a published CSV is untrusted and may hold huge row counts that freeze the browser DOM. */
 export const RESULT_PAGE = 500;
+/** Max CSV header columns parsed in combined views (security review 2026-12-01, PR #3085):
+ *  rejects wide untrusted headers before allocating per-row column maps. */
+export const CSV_COLUMN_LIMIT = 128;
+
+const COMPACT_CSV_COLUMNS: ReadonlySet<string> = new Set([
+  "trial_id",
+  "task_name",
+  "configuration",
+  "attempt_number",
+  "outcome",
+  "reward",
+  "passed",
+  "pass_rule",
+  "own_score",
+  "grader_gap",
+  "grader_rating",
+  "worst_tier",
+  "error_type",
+  "failure_mode",
+  "analysis_path",
+  "attempt_path",
+]);
 
 export interface NavFile {
   readonly path: string;
@@ -45,7 +67,7 @@ export function formatMetricCell(name: string, value: string | undefined): strin
     : value;
 }
 
-/** Format the grader rating and optional numeric gap without nested conditionals. */
+/** Format a grader rating with its optional numeric gap. */
 export function formatGraderCell(row: Record<string, string>): string {
   const rating = row.grader_rating?.trim();
   if (!rating) return "—";
@@ -82,17 +104,53 @@ export function extractEvidenceCoverageNotice(markdown: string | undefined): str
   return hasCaveat ? line : null;
 }
 
-/** Match results.csv rows that belong to *unit* via its recorded analysis or attempt paths. */
+/** Return whether the first CSV header record exceeds *CSV_COLUMN_LIMIT* columns. */
+function hasExcessiveCsvColumns(text: string): boolean {
+  let columns = 1;
+  let quoted = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i];
+    if (quoted) {
+      if (char === '"' && text[i + 1] === '"') i += 1;
+      else if (char === '"') quoted = false;
+    } else if (char === '"') {
+      quoted = true;
+    } else if (char === ",") {
+      columns += 1;
+      if (columns > CSV_COLUMN_LIMIT) return true;
+    } else if (char === "\n" || char === "\r") {
+      break;
+    }
+  }
+  return false;
+}
+
+/** Match results.csv rows belonging to *unit*, keeping only compact summary columns. */
 export function matchUnitCsvRows(csvText: string | undefined, unit: TaskUnit): { matched: Record<string, string>[]; total: number } {
   if (!csvText) return { matched: [], total: 0 };
-  const all = csvRecords(csvText);
+  const stripped = csvText.replace(/^\uFEFF/, "");
+  if (hasExcessiveCsvColumns(stripped)) return { matched: [], total: 0 };
+  const [header, ...rows] = parseCsv(stripped).filter((row) => !(row.length === 1 && row[0] === ""));
+  if (!header || header.length > CSV_COLUMN_LIMIT) return { matched: [], total: 0 };
+  const projected = header
+    .map((name, at) => ({ name, at }))
+    .filter(({ name }) => COMPACT_CSV_COLUMNS.has(name));
+  const analysisAt = header.indexOf("analysis_path");
+  const attemptAt = header.indexOf("attempt_path");
   const attemptSet = new Set(unit.attempts.map((a) => a.path));
-  const matched = all.filter(
-    (row) =>
-      (unit.summaryPath !== null && row.analysis_path?.trim() === unit.summaryPath) ||
-      (Boolean(row.attempt_path?.trim()) && attemptSet.has(row.attempt_path.trim())),
-  );
-  return { matched, total: all.length };
+  const matched: Record<string, string>[] = [];
+  for (const cells of rows) {
+    const analysisVal = analysisAt >= 0 ? (cells[analysisAt] ?? "").trim() : "";
+    const attemptVal = attemptAt >= 0 ? (cells[attemptAt] ?? "").trim() : "";
+    const belongs =
+      (unit.summaryPath !== null && analysisVal === unit.summaryPath) ||
+      (Boolean(attemptVal) && attemptSet.has(attemptVal));
+    if (!belongs) continue;
+    const record: Record<string, string> = {};
+    for (const { name, at } of projected) record[name] = cells[at] ?? "";
+    matched.push(record);
+  }
+  return { matched, total: rows.length };
 }
 
 /** Markdown with HTML comments removed: the shared renderer shows raw HTML as text. */

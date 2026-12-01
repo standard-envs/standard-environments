@@ -25,9 +25,8 @@ import { cn } from "@/lib/utils";
 /** Attempts fetched per page (security review 2026-12-01, PR #3085): a published
  *  manifest may hold up to 100,000 entries and must not fan out unbounded fetches. */
 const ATTEMPT_PAGE = 5;
-/** Cumulative initial Markdown byte budget (security review 2026-12-01, PR #3085,
- *  matching the 2 MiB single-file limit from PR #783): keeps combined initial fetch
- *  and DOM size no larger than the single-file view while normal reports load whole. */
+/** Initial combined Markdown byte budget (security review 2026-12-01, PR #3085):
+ *  matches the 2 MiB single-file cap from PR #783 so normal reports load whole. */
 export const COMBINED_RENDER_BUDGET_BYTES = 2 * 1024 * 1024;
 const UTF8 = new TextEncoder();
 
@@ -194,18 +193,16 @@ function SectionMarkdown({
   content,
   headingPrefix,
   citationPaths,
-  overrideCitations,
   onOpen,
 }: {
   path: string;
   content: string;
   headingPrefix: string;
   citationPaths: ReadonlySet<string>;
-  overrideCitations?: Components;
   onOpen: (next: OpenedFile) => void;
 }) {
   const ownCitations = useCitations(path, citationPaths, onOpen);
-  return <ReportMarkdown content={content} headingPrefix={headingPrefix} components={overrideCitations ?? ownCitations} />;
+  return <ReportMarkdown content={content} headingPrefix={headingPrefix} components={ownCitations} />;
 }
 
 /** Render one unit's summary and paginated attempts stacked below a compact summary table. */
@@ -214,6 +211,7 @@ export function CombinedTaskReport({
   entryFile,
   unit,
   hasResultsCsv,
+  preparsedRows,
   fileSizes,
   evidenceNotice,
   citationPaths,
@@ -225,6 +223,7 @@ export function CombinedTaskReport({
   entryFile: string;
   unit: TaskUnit;
   hasResultsCsv: boolean;
+  preparsedRows?: readonly Record<string, string>[];
   fileSizes: ReadonlyMap<string, number | null>;
   evidenceNotice?: string | null;
   citationPaths: ReadonlySet<string>;
@@ -263,12 +262,13 @@ export function CombinedTaskReport({
     });
     return allowed;
   }, [sectionPaths, normalizedOpenedPath, expandedPaths, fileSizes]);
+  const needsCsvFetch = hasResultsCsv && preparsedRows === undefined;
   const queryPaths = useMemo(
     () => [
-      ...(hasResultsCsv ? ["results.csv"] : []),
+      ...(needsCsvFetch ? ["results.csv"] : []),
       ...sectionPaths.filter((sectionPath) => fetchedSectionSet.has(sectionPath)),
     ],
-    [hasResultsCsv, sectionPaths, fetchedSectionSet],
+    [needsCsvFetch, sectionPaths, fetchedSectionSet],
   );
   const queries = useQueries({
     queries: queryPaths.map((filePath) => ({
@@ -310,10 +310,12 @@ export function CombinedTaskReport({
       return next;
     });
 
-  const csvEntry = byPath.get("results.csv");
-  const unitRows = useMemo(() => matchUnitCsvRows(csvEntry?.content, unit).matched, [csvEntry?.content, unit]);
+  const csvEntry = needsCsvFetch ? byPath.get("results.csv") : undefined;
+  const unitRows = useMemo(
+    () => preparsedRows ?? matchUnitCsvRows(csvEntry?.content, unit).matched,
+    [preparsedRows, csvEntry?.content, unit],
+  );
 
-  const summaryCitations = useCitations(unit.summaryPath ?? unit.path, citationPaths, onOpen);
   const containerRef = useRef<HTMLDivElement>(null);
   const lastScrolledRef = useRef<OpenedFile | null>(null);
 
@@ -358,14 +360,13 @@ export function CombinedTaskReport({
           {evidenceNotice}
         </p>
       ) : null}
-      {hasResultsCsv && csvEntry?.isError ? (
+      {needsCsvFetch && csvEntry?.isError ? (
         <p role="alert" className="mb-4 text-sm text-err">results.csv could not be read.</p>
       ) : null}
       <CompactTaskSummaryTable rows={unitRows} />
       <div className="report-prose max-w-[85ch] space-y-8">
         {sectionPaths.map((sectionPath, index) => {
           const entry = byPath.get(sectionPath);
-          const citations = sectionPath === unit.summaryPath ? summaryCitations : undefined;
           const deferred = !fetchedSectionSet.has(sectionPath) || (Boolean(entry?.content) && !renderedSectionSet.has(sectionPath));
           return (
             <div
@@ -391,7 +392,6 @@ export function CombinedTaskReport({
                       content={entry.content}
                       headingPrefix={`${headingPrefix}s${index}-`}
                       citationPaths={citationPaths}
-                      overrideCitations={citations}
                       onOpen={onOpen}
                     />
                   ) : null}
