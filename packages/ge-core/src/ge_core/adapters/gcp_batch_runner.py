@@ -2502,8 +2502,15 @@ class GcpBatchRunner:
         )
         if hold is not None:
             request = replace(request, zone=hold.zone, reservation=hold.name)
-        await admit_before_create()
         record = typed.live()
+        try:
+            await admit_before_create()
+        except Exception:
+            # On a hop the record can still name the old job. Terminal cleanup
+            # releases recorded holds, so release the new, unrecorded one here.
+            if hold is not None and hold.name != record.reservation:
+                await self._release_reservation(hold.name, zone=hold.zone)
+            raise
         # fobSz: a hold this record already tracks keeps its true time. fpFEU:
         # one `find()` just recovered carries Compute's own creation time too.
         acquired_at = (

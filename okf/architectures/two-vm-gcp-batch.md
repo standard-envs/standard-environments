@@ -980,6 +980,10 @@ A preparation wait releases both a recorded reservation retained for a cancelled
 
 Ordinary non-quota advances persist the cancelled phase's recorded reservation until deletion is confirmed, then place or adopt the target. An unavailable client, timed-out delete or missing zone keeps the target pending without a preparation pause or placement-clock credit, including when reserve-first is disabled. Cancellation and the original placement deadline still settle the job and retain any unconfirmed named hold for later cleanup.
 
+If admission refuses a replacement before Batch creation, the create path releases
+its new reservation through the same provider operation used by terminal cleanup.
+The cancelled phase's record can still name the old Batch job at this point.
+
 A queued agent or grader with an unused reservation releases it during a quota wait. The runner records an advance intent before requesting Batch cancellation. When Batch reports RUNNING, the job keeps its reservation and the runner waits for the outcome of the request. Success and failure settle normally unless a budget expiry was already recorded. A recorded expiry still settles as a retryable capacity failure. If the runner's quota-release request ends the attempt as CANCELLED before expiry, the runner releases the reservation and resumes placement. Once Compute confirms deletion, the waiting phase keeps its quota deadline but holds no Batch job, reservation or VM slot. It waits even when different quotas block different candidates. Existing sibling wakes and held-head recovery check eligibility and take a fresh reservation for the next attempt. A same-candidate quota-check retry can still use the bypass label. Recovery can adopt an older retry that was already created against its prior hold.
 
 A group Pause parks an unstarted agent phase. The worker reads the stored group flag before

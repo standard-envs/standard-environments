@@ -7544,6 +7544,47 @@ async def test_a_hop_waiting_on_its_runner_image_joins_the_held_sweep(tmp_path):
     assert handle.placement_held is False
 
 
+async def test_a_refused_replacement_releases_its_reservation(tmp_path):
+    """A refusal before replacement create leaves no reservation to bill."""
+    from ge_core.runner_images import (
+        RunnerPreparationFailed,
+        runner_launch_preparation,
+    )
+
+    h = _two_regions(tmp_path, ALL_TWO_REGION_ZONES)
+    reservations = h.reservations
+    observer = RecordingObserver()
+    handle = await h.launch(h.spec(), observer=observer)
+    first = _typed(handle).agent
+    assert first.job_name is not None and first.reservation is not None
+    h.batch.set_state(first.job_name, SCHEDULED, at=h.now)
+    observer.current_answer = 1
+    handle = await h.runner.status(handle, observer=observer)
+    assert first.job_name in h.batch.cancelled
+    h.batch.set_state(first.job_name, CANCELLED)
+
+    async def prepare():
+        """The runner image and VM slot are ready."""
+
+    async def refuse():
+        """Refuse after the replacement has obtained its own hold."""
+        assert list(reservations.held.values()) == [("us-central1-a", "e2-standard-4")]
+        assert first.reservation not in reservations.held
+        raise RunnerPreparationFailed("refused replacement inputs")
+
+    with (
+        runner_launch_preparation(prepare, admit=refuse),
+        pytest.raises(RunnerPreparationFailed, match="refused replacement inputs"),
+    ):
+        await h.runner.status(handle, observer=observer)
+
+    assert (
+        await h.runner.cancel(handle, observer=observer)
+    ).status is RunStatus.CANCELLED
+    assert len(h.batch.requests) == 1
+    assert reservations.held == {}
+
+
 async def test_preparation_cannot_revive_an_expired_placement_budget(tmp_path):
     """Capacity already spent before the image hold remains a terminal refusal."""
     from ge_core.runner_images import runner_launch_preparation
