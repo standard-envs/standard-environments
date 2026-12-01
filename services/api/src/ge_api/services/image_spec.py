@@ -92,6 +92,8 @@ TAG_HEX_LENGTH = 32
 
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
+#: A POSIX shell name: an env file is sourced, so a key is shell syntax.
+_ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 #: Deliberately strict. These strings are interpolated into a generated
 #: Dockerfile's `apt-get install` line, so anything that is not a package name
 #: is either a mistake or an injection, and neither should reach a shell.
@@ -381,6 +383,12 @@ def _resolve_descriptor(
     env_table = document.get("env", {})
     if not isinstance(env_table, dict):
         raise SpecError(f'{where}: `env` must be a table of KEY = "value"')
+    for key in env_table:
+        if not _ENV_KEY_RE.fullmatch(str(key)):
+            raise SpecError(
+                f"{where}: env key {key!r} is not a shell identifier; the env "
+                "file is sourced, so anything else is an injection."
+            )
     env = tuple(sorted((str(k), str(v)) for k, v in env_table.items()))
 
     roots = _string_list(document, "roots", where)

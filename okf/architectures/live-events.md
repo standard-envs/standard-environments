@@ -850,7 +850,7 @@ committed while the listener was disconnected.
 There is no idle state timer or new reconcile in this path. Other worker waits remain
 for later work; Zero's authorization timers remain unchanged.
 
-Image composition refuses a git-sourced MCP before any git command when its repo starts with `-` or its subdir is not a canonical relative path, naming the field. When rendering an env file for a new build, it refuses any env key that is not a shell identifier; cache hits skip this rendering step (2026-11-30, STA-87).
+Image composition refuses a git-sourced MCP before any git command when its repo starts with `-` or its subdir is not a canonical relative path, naming the field. It also refuses an env key that is not a shell identifier while resolving the descriptor, so a cache hit carries the same contract (2026-11-30, STA-87).
 
 The same worker listener also subscribes to private `ge_worker_queues` notices.
 The CLI listing consumer registers `queue:cli-model-listing` before reading its

@@ -64,7 +64,6 @@ from ge_api.services.image_spec import (
     SPEC_SCHEMA,
     TAG_HEX_LENGTH,
     McpSource,
-    ResolvedMcp,
     SpecError,
     canonical_json,
     directory_digest,
@@ -957,18 +956,18 @@ def test_the_env_file_quotes_values_for_sourcing() -> None:
 
 
 @pytest.mark.parametrize("key", ["BAD; touch /tmp/pwn", "reboot\n"])
-def test_an_env_key_that_is_not_an_identifier_is_refused(key: str) -> None:
+def test_an_env_key_that_is_not_an_identifier_is_refused(
+    key: str, tmp_path: Path
+) -> None:
     """The env file is sourced, so a key is shell syntax unless it is a name."""
-    mcp = _resolve("two-mcp.toml").mcps[0]
-    injected = ResolvedMcp(
-        name=mcp.name,
-        version=mcp.version,
-        source=mcp.source,
-        run=mcp.run,
-        env=((key, "value"),),
+    component = tmp_path / "wonky"
+    component.mkdir()
+    (component / "component.toml").write_text(
+        'name = "wonky"\nversion = "0.1.0"\nrun = "true"\n[env]\n'
+        f'{json.dumps(key)} = "value"\n'
     )
-    with pytest.raises(ComposeError, match="env key"):
-        render_env_file(injected)
+    with pytest.raises(SpecError, match="env key"):
+        resolve_catalog_component("wonky", catalog_root=tmp_path)
 
 
 def test_the_roots_file_declares_the_components_state(tmp_path: Path) -> None:

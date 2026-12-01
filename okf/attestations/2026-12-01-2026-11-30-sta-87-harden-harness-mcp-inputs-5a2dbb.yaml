@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: Searched this note and its docs sources for image composition, MCP input and env-key references. It depends on live-events.md, whose added composition-input sentence changes nothing here; the rest was not read."
   details: "Named only through its dependency on live-events.md."
+- note: "okf/architectures/live-events.md"
+  by: "deepseek/sta-87-harden-harness-mcp-inputs"
+  at: "2026-12-01T06:37:10.223906Z"
+  kind: reread
+  status: pass
+  method: "Read the image composition passage against image_spec.parse_git_entry and _resolve_descriptor, image_compose.fetch_git_component, and the new refusal tests; the rest of the note was not re-read."
+  details: "Moves env-key refusal to descriptor resolution so a cache hit carries the same input contract."
