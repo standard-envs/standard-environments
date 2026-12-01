@@ -1266,6 +1266,28 @@ def _importers_of_deleted(tree: str, path: str) -> set[str]:
     }
 
 
+def _gone_unread(tree: str, path: str) -> bool:
+    """Whether Python module *path* left *tree* with nothing left to break: no tracked
+    Python file imports its old name, and no tracked file but Markdown names it."""
+    if not path.endswith(".py") or Path(tree, path).exists():
+        return False
+    if _importers_of_deleted(tree, path):
+        return False
+    # A bare script stem is too short to search for; its path and imports cover it.
+    needles = [path, *(name for name in _dotted_names(path, tree) if "." in name)]
+    named = subprocess.run(
+        [
+            *("git", "-C", tree, "grep", "-l", "-I", "-F"),
+            *(part for needle in needles for part in ("-e", needle)),
+            *("--", ".", ":(exclude)*.md"),
+        ],
+        check=False,
+        capture_output=True,
+    )
+    # git grep exits 1 for no match; anything else (a match, an error) keeps it refused.
+    return named.returncode == 1
+
+
 def import_readers(path: str) -> list[str]:
     """Find import and plugin readers; root conftest selects all test roots."""
     tree = str(Path.cwd())
@@ -1492,6 +1514,14 @@ def _touched_surfaces(
             or import_readers(path)
         )
 
+    # Git's own `D` record: the old side of a rename or copy carries `R` or `C`.
+    deleted = {change[1] for change in changes if change[0] == "D" and len(change) == 2}
+
+    def deleted_unread(path: str) -> bool:
+        """Whether the push's record lists *path* as deleted and nothing still imports
+        or names it; a legacy manifest records no status, so it admits none."""
+        return path in deleted and _gone_unread(str(Path.cwd()), path)
+
     python_roots: list[str] = []
     web = False
     unknown: list[str] = []
@@ -1576,7 +1606,8 @@ def _touched_surfaces(
             python_roots.extend(launchers)
             python_roots.extend(plugin_readers(path))
             python_roots.extend(map_readers(path))
-            if not admitted(path):
+            # A module deleted with everything that read it has no test left to select.
+            if not admitted(path) and not deleted_unread(path):
                 unknown.append(path)
         else:
             unknown.append(path)
@@ -1981,10 +2012,11 @@ def execute_groups(
             _working_directory(tree),
             project_environment(tree),
         ):
-            renames = tuple(
-                change for change in group.changes if change[0].startswith("R")
+            # Renames for rename admission, deletions for a module gone with its readers
+            recorded = tuple(
+                change for change in group.changes if change[0].startswith(("R", "D"))
             )
-            execute_current(group.paths, renames, group.base)
+            execute_current(group.paths, recorded, group.base)
 
 
 def main() -> int:

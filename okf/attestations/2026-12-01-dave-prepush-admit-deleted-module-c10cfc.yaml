@@ -1,0 +1,14 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/dave/prepush-admit-deleted-module"
+  at: "2026-12-01T17:17:23.987855Z"
+  kind: reread
+  status: pass
+  method: "Re-read the rename-admission paragraph of pre-push-reviews.md and the version-2 manifest paragraph of agent-and-review.md against scripts/run_touched_tests.py (_gone_unread, deleted_unread in _touched_surfaces, execute_groups, _diff_changes, _importers_of_deleted, _import_names) and the new tests in cli/tests/test_prepush_scope.py. The rest of both runbooks was not re-read."
+  details: "The pre-push gate now admits a Python module the push deletes outright when git records it as D, no tracked Python file still imports its old dotted name and no tracked non-Markdown file names its path or dotted name; both runbooks say so, and a rename's or copy's old side and legacy manifests stay refused."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/dave/prepush-admit-deleted-module"
+  at: "2026-12-01T17:17:23.987855Z"
+  kind: reread
+  status: pass
+  method: "Re-read the rename-admission paragraph of pre-push-reviews.md and the version-2 manifest paragraph of agent-and-review.md against scripts/run_touched_tests.py (_gone_unread, deleted_unread in _touched_surfaces, execute_groups, _diff_changes, _importers_of_deleted, _import_names) and the new tests in cli/tests/test_prepush_scope.py. The rest of both runbooks was not re-read."
+  details: "The pre-push gate now admits a Python module the push deletes outright when git records it as D, no tracked Python file still imports its old dotted name and no tracked non-Markdown file names its path or dotted name; both runbooks say so, and a rename's or copy's old side and legacy manifests stay refused."
