@@ -17,6 +17,10 @@ COLUMNS = (
 )
 
 
+# Review note (pre-push, shown invalid): activations and refinement targets name the
+# plugin being refined; this one has no editable files, so none name it (0 rows on
+# 2026-12-01). A settings row already under the new name should abort the migration,
+# so the insert has no ON CONFLICT.
 def _rename(old: str, new: str) -> None:
     """Move every row keyed by plugin *old* to *new*; the settings row goes first
     because `plugin_role_settings` references it, and producers keep their version."""

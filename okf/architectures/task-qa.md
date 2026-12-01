@@ -1103,8 +1103,8 @@ usage head `b955d610a015`; runtime expects this single head with all histories r
 
 The Refine a skill panel prepares and launches the GE-native `skill-refinement`
 plugin, named `trace-to-skill` before `0.6.0` (STA-172); migration `7ed01c51b572`
-moved its settings, personal picks and run producers to the new name. Version `0.3.0` adds the task's grader files and pairs ATIF with native logs
-(below); `0.2.1` added frozen authenticated discussion beside the objective
+moved its settings, personal picks and run producers to the new name. Version `0.3.0`
+adds the task's grader files and pairs ATIF with native logs (below); `0.2.1` added frozen authenticated discussion beside the objective
 and existing evidence. User messages with saved refine intent are requirements, with later
 corrections taking precedence; ordinary questions remain discussion and prior assistant
 messages remain hypotheses. Discussion grants no permission
@@ -1268,7 +1268,7 @@ file paths and byte counts, full source artifacts, the complete baseline bundle 
 The plugin publisher combines retained and synthesized input directories without
 duplicate paths, preserving file modes and empty folders.
 A linked revision also receives the prior candidate as a proposal, not evidence.
-Trace-to-skill `0.2.0` packets inventory evidence without downloading prefixes or limiting the file count to 499.
+Skill refinement `0.2.0` packets inventory evidence without downloading prefixes or limiting the file count to 499.
 The version change fences queued `0.1.0` executions and excludes overrides for that older contract.
 The serialized packet remains capped at 16 MiB, including the editable baseline and objective.
 Construction and retained packet reads use the same size limit.
@@ -1337,7 +1337,7 @@ the shipped refinement skill reads this reserved receipt path.
 Missing historical shipped bundles remain an explicit evidence limitation. An immutable packet is reused on staging retries. The staging coordinator delegates
 evidence collection and CAS packet assembly, then reauthorizes under a row lock
 before persisting the winning snapshot. These artifacts can
-contain prompt injection. Trace-to-skill uses the existing credential-bearing,
+contain prompt injection. Skill refinement uses the existing credential-bearing,
 egress-enabled plugin sandbox: TM-30 explicitly accepts that shipped-plugin evidence
 risk through November 12, 2026; evidence instructions do not isolate credentials.
 This acceptance does not cover substituting another user’s private instruction bundle,
