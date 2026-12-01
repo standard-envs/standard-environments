@@ -17,6 +17,7 @@ for DOCX. ``part=None`` means the whole document.
 
 from __future__ import annotations
 
+import io
 from pathlib import Path
 from typing import Any
 
@@ -48,7 +49,10 @@ def _extract_parts(artifact: OpenedArtifact) -> list[str]:
     if suffix == ".pdf":
         return _extract_pdf(artifact)
     if suffix in {".txt", ".md"}:
-        return artifact.read_bytes().decode("utf-8", errors="replace").splitlines()
+        with io.TextIOWrapper(
+            artifact.stream(), encoding="utf-8", errors="replace", newline=None
+        ) as text:
+            return [line.rstrip("\n") for line in text]
 
     raise DocumentError(
         f"unsupported document type {suffix!r}; "
@@ -65,7 +69,7 @@ def _extract_docx(artifact: OpenedArtifact) -> list[str]:
     """
     from docx import Document
 
-    document = Document(artifact.bytes_io())
+    document = Document(artifact.stream())
     parts = [p.text for p in document.paragraphs]
     for table in document.tables:
         for row in table.rows:
@@ -78,7 +82,7 @@ def _extract_pptx(artifact: OpenedArtifact) -> list[str]:
     from pptx import Presentation
 
     slides = []
-    for slide in Presentation(artifact.bytes_io()).slides:
+    for slide in Presentation(artifact.stream()).slides:
         chunks = [
             shape.text_frame.text for shape in slide.shapes if shape.has_text_frame
         ]
@@ -95,9 +99,7 @@ def _extract_pdf(artifact: OpenedArtifact) -> list[str]:
     """
     from pypdf import PdfReader
 
-    return [
-        (page.extract_text() or "") for page in PdfReader(artifact.bytes_io()).pages
-    ]
+    return [(page.extract_text() or "") for page in PdfReader(artifact.stream()).pages]
 
 
 def _text_of(
@@ -208,7 +210,7 @@ def docx_table_cell_matches(
     from docx import Document
 
     with resolve_artifact(workspace, path) as artifact:
-        document = Document(artifact.bytes_io())
+        document = Document(artifact.stream())
 
     if not 0 <= table < len(document.tables):
         raise DocumentError(

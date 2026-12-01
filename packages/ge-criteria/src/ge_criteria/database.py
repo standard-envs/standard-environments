@@ -44,6 +44,7 @@ _DUCKDB_SUFFIXES = frozenset({".duckdb", ".ddb"})
 # duckdb reads these directly, which is what makes it the right default for
 # "here is a dump, query it" without an import step.
 _DUCKDB_FILE_SUFFIXES = frozenset({".parquet", ".csv", ".tsv", ".json", ".jsonl"})
+_SQLITE_HOT_JOURNAL_MAGIC = b"\xd9\xd5\x05\xf9\x20\xa1\x63\xd7"
 
 
 class DatabaseError(ValueError):
@@ -128,6 +129,27 @@ def _copy_wal_sidecar(
         return None
 
 
+def _check_rollback_journal(workspace: Path, artifact: OpenedArtifact) -> None:
+    """Refuse symlinked or hot SQLite rollback journals requiring recovery."""
+    journal_path = artifact.path.with_name(f"{artifact.name}-journal")
+    try:
+        journal_path.lstat()
+    except FileNotFoundError:
+        return
+    _verify_db_generation(workspace, artifact)
+    try:
+        with open_verified_artifact(workspace, journal_path, journal_path.name) as jr:
+            header = jr.stream().read(len(_SQLITE_HOT_JOURNAL_MAGIC))
+    except RefusedArtifact:
+        raise
+    except MissingArtifact:
+        return
+    if header == _SQLITE_HOT_JOURNAL_MAGIC:
+        raise DatabaseError(
+            f"{artifact.name} has an active rollback journal requiring recovery"
+        )
+
+
 def _stage_database(
     workspace: Path, artifact: OpenedArtifact, temp_dir: Path, wal_suffix: str
 ) -> Path:
@@ -135,11 +157,15 @@ def _stage_database(
     wal_path = artifact.path.with_name(f"{artifact.name}{wal_suffix}")
     for _retrying in (False, True):
         db_before = artifact.stat_key()
+        if wal_suffix == "-wal":
+            _check_rollback_journal(workspace, artifact)
         wal_before = _stat_wal_key(workspace, artifact, wal_path)
         copy = artifact.temp_copy(temp_dir)
         wal_copy = copy.with_name(f"{copy.name}{wal_suffix}")
         wal_copy.unlink(missing_ok=True)
         wal_during = _copy_wal_sidecar(workspace, artifact, copy, wal_suffix)
+        if wal_suffix == "-wal":
+            _check_rollback_journal(workspace, artifact)
         db_after = artifact.stat_key()
         wal_after = _stat_wal_key(workspace, artifact, wal_path)
         if db_after == db_before and wal_during == wal_before == wal_after:

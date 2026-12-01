@@ -26,7 +26,7 @@ import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from ._evidence import (
     NotRegularFileError,
@@ -226,25 +226,35 @@ def load_grid(workspace: Path, path: str, sheet: str | None = None) -> Grid:
 
         if suffix in {".csv", ".tsv"}:
             return _load_delimited(
-                artifact.read_bytes(), delimiter="\t" if suffix == ".tsv" else ","
+                artifact, delimiter="\t" if suffix == ".tsv" else ","
             )
         return _load_excel_values(artifact, sheet)
 
 
-def _load_delimited(raw: bytes, delimiter: str) -> Grid:
-    text = _decode_text(raw)
-    reader = csv.reader(text.splitlines(), delimiter=delimiter)
-    return Grid(rows=[[_coerce(cell) for cell in row] for row in reader])
-
-
-def _decode_text(raw: bytes) -> str:
-    """Decode bytes, trying the encodings that real-world CSV exports use."""
+def _load_delimited(artifact: OpenedArtifact, delimiter: str) -> Grid:
+    """Stream delimited rows from *artifact*, falling back across encodings."""
     for encoding in ("utf-8-sig", "utf-8", "cp1252", "latin-1"):
         try:
-            return raw.decode(encoding)
+            with io.TextIOWrapper(
+                artifact.stream(), encoding=encoding, newline=""
+            ) as text:
+                return Grid(
+                    rows=[
+                        [_coerce(cell) for cell in row]
+                        for row in csv.reader(text, delimiter=delimiter)
+                    ]
+                )
         except UnicodeDecodeError:
             continue
-    return raw.decode("utf-8", errors="replace")
+    with io.TextIOWrapper(
+        artifact.stream(), encoding="utf-8", errors="replace", newline=""
+    ) as text:
+        return Grid(
+            rows=[
+                [_coerce(cell) for cell in row]
+                for row in csv.reader(text, delimiter=delimiter)
+            ]
+        )
 
 
 def _coerce(value: str) -> Any:
@@ -324,10 +334,10 @@ def xls_conversion_cache() -> Iterator[None]:
         _XLS_CACHE.reset(token)
 
 
-def _xlsx_stream(artifact: OpenedArtifact) -> io.BytesIO:
+def _xlsx_stream(artifact: OpenedArtifact) -> io.BytesIO | BinaryIO:
     """Return an openpyxl stream, converting ``.xls`` in a private temp dir."""
     if artifact.suffix.lower() != ".xls":
-        return artifact.bytes_io()
+        return artifact.stream()
 
     active = _XLS_CACHE.get()
     cache_key = artifact.stat_key() if active is not None else None

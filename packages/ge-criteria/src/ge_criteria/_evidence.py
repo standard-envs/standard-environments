@@ -7,18 +7,88 @@ from __future__ import annotations
 
 import contextlib
 import errno
-import io
 import os
 import shutil
 import stat
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
-from typing import BinaryIO
+from typing import Any, BinaryIO, cast
 
 
 class NotRegularFileError(OSError):
     """Raised when an evidence or artifact path is not a regular file."""
+
+
+class _BorrowedBinaryStream:
+    """Non-closing seekable binary view over an already-open artifact handle."""
+
+    def __init__(self, handle: BinaryIO) -> None:
+        """Wrap *handle* and rewind to byte zero for a streaming parser."""
+        self._handle = handle
+        self._handle.seek(0)
+
+    @property
+    def closed(self) -> bool:
+        """Report open so parsers do not treat the borrowed fd as closed."""
+        return False
+
+    def readable(self) -> bool:
+        """Whether the underlying descriptor is readable."""
+        return self._handle.readable()
+
+    def seekable(self) -> bool:
+        """Whether the underlying descriptor supports seeking."""
+        return self._handle.seekable()
+
+    def writable(self) -> bool:
+        """Artifact descriptors are opened read-only."""
+        return False
+
+    def read(self, size: int = -1) -> bytes:
+        """Read up to *size* bytes from the verified descriptor."""
+        return self._handle.read(size)
+
+    def read1(self, size: int = -1) -> bytes:
+        """Read up to *size* bytes in a single underlying read."""
+        read1 = getattr(self._handle, "read1", None)
+        return read1(size) if read1 is not None else self._handle.read(size)
+
+    def readinto(self, buffer: Any) -> int:
+        """Read bytes directly into *buffer* without extra allocation."""
+        readinto = getattr(self._handle, "readinto", None)
+        if readinto is not None:
+            return readinto(buffer)
+        data = self._handle.read(len(buffer))
+        n = len(data)
+        buffer[:n] = data
+        return n
+
+    def readline(self, size: int = -1) -> bytes:
+        """Read one line from the verified descriptor."""
+        return self._handle.readline(size)
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        """Seek the underlying descriptor."""
+        return self._handle.seek(offset, whence)
+
+    def tell(self) -> int:
+        """Return current byte offset in the underlying descriptor."""
+        return self._handle.tell()
+
+    def flush(self) -> None:
+        """No-op flush for read-only streams."""
+
+    def close(self) -> None:
+        """Keep the underlying descriptor open until ``OpenedArtifact.close``."""
+
+    def __iter__(self) -> Iterator[bytes]:
+        """Yield lines from the underlying descriptor."""
+        return iter(self._handle)
+
+    def __getattr__(self, name: str) -> Any:
+        """Delegate remaining stream attributes to the open handle."""
+        return getattr(self._handle, name)
 
 
 class OpenedArtifact:
@@ -56,9 +126,9 @@ class OpenedArtifact:
         handle.seek(0)
         return handle.read()
 
-    def bytes_io(self) -> io.BytesIO:
-        """Return an independent seekable stream over the verified bytes."""
-        return io.BytesIO(self.read_bytes())
+    def stream(self) -> BinaryIO:
+        """Return a rewound non-closing stream backed directly by the open fd."""
+        return cast(BinaryIO, _BorrowedBinaryStream(self._require_handle()))
 
     def temp_copy(self, temp_dir: Path, *, filename: str | None = None) -> Path:
         """Stream verified bytes inside *temp_dir* for path-only engines."""
@@ -144,7 +214,18 @@ def _open_anchored(path: Path, root: Path, flags: int) -> BinaryIO:
 
     dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
     dir_nofollow = dir_flags | getattr(os, "O_NOFOLLOW", 0)
-    root_fd = os.open(resolved_root, dir_flags)
+    root_fd = os.open(resolved_root, dir_nofollow)
+    try:
+        root_lstat = os.stat(resolved_root, follow_symlinks=False)
+        root_fstat = os.fstat(root_fd)
+        if (root_fstat.st_dev, root_fstat.st_ino) != (
+            root_lstat.st_dev,
+            root_lstat.st_ino,
+        ):
+            raise NotRegularFileError("path escapes its allowed artifact root")
+    except BaseException:
+        os.close(root_fd)
+        raise
     fd_stack: list[tuple[int, str | None]] = [(root_fd, None)]
     pending = list(rel_path.parts)
     seen_symlinks: set[tuple[int, int]] = set()
@@ -206,31 +287,10 @@ def _open_anchored(path: Path, root: Path, flags: int) -> BinaryIO:
             os.close(fd)
 
 
-def open_regular(path: Path, *, root: Path | None = None) -> BinaryIO:
-    """Open *path* with ``O_NOFOLLOW`` and verify ``fstat`` reports a regular file."""
+def open_regular(path: Path, *, root: Path) -> BinaryIO:
+    """Open *path* under *root* with ``O_NOFOLLOW`` and ``fstat`` ``S_ISREG``."""
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    if root is not None:
-        return _open_anchored(path, root, flags)
-
-    # Reject special inodes before open and repeat on the descriptor so a swap
-    # cannot turn a reviewed path into a symlink or blocking FIFO unnoticed.
-    metadata = path.lstat()
-    if not stat.S_ISREG(metadata.st_mode):
-        raise NotRegularFileError("path is not a regular file")
-    descriptor = os.open(path, flags)
-    try:
-        handle = os.fdopen(descriptor, "rb")
-    except BaseException:
-        os.close(descriptor)
-        raise
-    try:
-        fd_stat = os.fstat(handle.fileno())
-        if not stat.S_ISREG(fd_stat.st_mode):
-            raise NotRegularFileError("path is not a regular file")
-    except BaseException:
-        handle.close()
-        raise
-    return handle
+    return _open_anchored(path, root, flags)
 
 
 @contextlib.contextmanager

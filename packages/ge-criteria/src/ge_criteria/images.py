@@ -20,6 +20,7 @@ from pathlib import Path
 
 from rewardkit import criterion
 
+from ._evidence import private_temp_dir
 from ._missing import missing_artifact_fails
 from ._sheets import Resolver, resolve_artifact, resolve_reference
 
@@ -33,7 +34,7 @@ def _open(workspace: Path, path: str, resolver: Resolver | None = None):
     from PIL import Image
 
     resolve = resolve_artifact if resolver is None else resolver
-    with resolve(workspace, path) as artifact, Image.open(artifact.bytes_io()) as img:
+    with resolve(workspace, path) as artifact, Image.open(artifact.stream()) as img:
         return img.convert("RGB")
 
 
@@ -133,11 +134,15 @@ def pdf_page_similarity(
     Requires poppler (``pdftoppm``) on PATH -- it is installed in the platform
     verifier image.
     """
-    from pdf2image import convert_from_bytes
+    from pdf2image import convert_from_path
 
-    with resolve_artifact(workspace, path) as artifact:
-        pages = convert_from_bytes(
-            artifact.read_bytes(), dpi=dpi, first_page=page + 1, last_page=page + 1
+    with (
+        resolve_artifact(workspace, path) as artifact,
+        private_temp_dir() as temp_dir,
+    ):
+        copy = artifact.temp_copy(temp_dir)
+        pages = convert_from_path(
+            copy, dpi=dpi, first_page=page + 1, last_page=page + 1
         )
     if not pages:
         raise ImageError(f"{path} has no page at index {page}")

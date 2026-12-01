@@ -14,6 +14,7 @@ are exactly what structured-output grading needs:
 
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
 from typing import Any
@@ -33,14 +34,16 @@ def _load_json(workspace: Path, path: str, resolver: Resolver | None = None) -> 
     """Parse *path* as JSON, found by *resolver* (the agent's output by default)."""
     resolve = resolve_artifact if resolver is None else resolver
     with resolve(workspace, path) as artifact:
-        text = artifact.read_bytes().decode("utf-8-sig", errors="replace")
         suffix = artifact.suffix.lower()
-    try:
-        if suffix in {".jsonl", ".ndjson"}:
-            return [json.loads(line) for line in text.splitlines() if line.strip()]
-        return json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise StructuredError(f"{path} is not valid JSON: {exc}") from exc
+        try:
+            with io.TextIOWrapper(
+                artifact.stream(), encoding="utf-8-sig", errors="replace"
+            ) as text:
+                if suffix in {".jsonl", ".ndjson"}:
+                    return [json.loads(line) for line in text if line.strip()]
+                return json.load(text)
+        except json.JSONDecodeError as exc:
+            raise StructuredError(f"{path} is not valid JSON: {exc}") from exc
 
 
 @criterion(description="{path} is valid JSON", shared=True)

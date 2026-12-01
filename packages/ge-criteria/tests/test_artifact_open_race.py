@@ -225,25 +225,27 @@ def test_image_and_pdf_page_readers_keep_original_bytes_on_swap(
     outside_pdf = tmp_path / "outside.pdf"
     pdf.write_bytes(b"%PDF-original")
     outside_pdf.write_bytes(b"%PDF-borrowed")
-    seen: list[bytes] = []
+    seen: list[tuple[Path, bytes]] = []
 
-    def fake_convert_from_bytes(data: bytes, **_kwargs):
-        """Capture PDF bytes passed to convert_from_bytes."""
-        seen.append(data)
+    def fake_convert_from_path(pdf_path: Path, **_kwargs):
+        """Capture temp copy path and bytes passed to convert_from_path."""
+        seen.append((Path(pdf_path), Path(pdf_path).read_bytes()))
         return [Image.new("RGB", (1, 1), color=(0, 0, 0))]
 
-    def fail_convert_from_path(*_args, **_kwargs):
-        """Fail if path-based PDF rasterization is called."""
-        raise AssertionError("convert_from_path must not be called")
+    def fail_convert_from_bytes(*_args, **_kwargs):
+        """Fail if in-memory PDF byte rasterization is called."""
+        raise AssertionError("convert_from_bytes must not be called")
 
-    monkeypatch.setattr(pdf2image, "convert_from_bytes", fake_convert_from_bytes)
-    monkeypatch.setattr(pdf2image, "convert_from_path", fail_convert_from_path)
+    monkeypatch.setattr(pdf2image, "convert_from_path", fake_convert_from_path)
+    monkeypatch.setattr(pdf2image, "convert_from_bytes", fail_convert_from_bytes)
     _swap_after_resolve(monkeypatch, images, pdf, outside_pdf)
 
     assert rk.pdf_page_similarity("out.pdf", str(ref_img))(workspace) == pytest.approx(
         1.0
     )
-    assert seen == [b"%PDF-original"]
+    assert len(seen) == 1
+    assert seen[0][0] != pdf
+    assert seen[0][1] == b"%PDF-original"
 
 
 @pytest.mark.parametrize(
@@ -813,3 +815,61 @@ def test_database_wal_generation_swap_restarts_resolution(
         assert query(workspace) is True
     finally:
         gen2_conn.close()
+
+
+def test_in_root_directory_symlinks_and_sqlite_hot_journal_and_root_swap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In-root links stay allowed while hot journals and root swaps fail closed."""
+    from ge_criteria import _evidence
+
+    workspace = tmp_path / "workspace"
+    real_dir = workspace / "real_dir"
+    real_dir.mkdir(parents=True)
+    (real_dir / "note.txt").write_text("in-root-ok", encoding="utf-8")
+    (workspace / "rel_link").symlink_to("real_dir")
+    (workspace / "abs_link").symlink_to(real_dir)
+
+    assert (
+        rk.document_text_matches("rel_link/note.txt", expected="in-root-ok")(workspace)
+        is True
+    )
+    assert (
+        rk.document_text_matches("abs_link/note.txt", expected="in-root-ok")(workspace)
+        is True
+    )
+
+    # SQLite hot rollback journal or symlinked -journal must be refused.
+    db_path = workspace / "roll.sqlite"
+    _make_sqlite(db_path, "committed")
+    outside_jr = tmp_path / "outside.journal"
+    outside_jr.write_bytes(b"\x00" * 16)
+    journal_path = workspace / "roll.sqlite-journal"
+    journal_path.symlink_to(outside_jr)
+    assert (
+        rk.db_query_matches("roll.sqlite", "SELECT v FROM items", expected="committed")(
+            workspace
+        )
+        is False
+    )
+    journal_path.unlink()
+    journal_path.write_bytes(b"\xd9\xd5\x05\xf9\x20\xa1\x63\xd7" + b"\x00" * 16)
+    with pytest.raises(database.DatabaseError, match="rollback journal"):
+        rk.db_query_matches("roll.sqlite", "SELECT v FROM items", expected="committed")(
+            workspace
+        )
+
+    # Mismatched root dir_fd inode vs resolved_root must raise NotRegularFileError.
+    outside_root = tmp_path / "outside_root"
+    outside_root.mkdir()
+    real_os_stat = _evidence.os.stat
+
+    def shifted_root_stat(p: Any, *args: Any, **kwargs: Any):
+        """Return outside_root stat when checking resolved_root after opening."""
+        if Path(p) == workspace.resolve() and kwargs.get("follow_symlinks") is False:
+            return real_os_stat(outside_root, *args, **kwargs)
+        return real_os_stat(p, *args, **kwargs)
+
+    monkeypatch.setattr(_evidence.os, "stat", shifted_root_stat)
+    with pytest.raises(_evidence.NotRegularFileError, match="escapes"):
+        _evidence.open_regular(real_dir / "note.txt", root=workspace)

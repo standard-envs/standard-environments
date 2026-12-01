@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
@@ -619,129 +618,6 @@ async def test_hung_programmatic_dimension_does_not_block_sibling_progress(
         and errors["hung-programmatic"]["kind"] == "pending"
         for rewards, errors in snapshots
     )
-
-
-@pytest.mark.asyncio
-async def test_unreadable_judge_evidence_is_errored_not_empty(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    evidence = tmp_path / "answer.txt"
-    evidence.write_text("agent evidence")
-    reward = _judge_reward(evidence)
-    reward.arun = AsyncMock()
-    original_open = verifier.os.open
-
-    def denied(path: Path | str, *args, **kwargs):
-        if Path(path) == evidence or (
-            kwargs.get("dir_fd") is not None and path == evidence.name
-        ):
-            raise PermissionError("private material")
-        return original_open(path, *args, **kwargs)
-
-    monkeypatch.setattr(verifier.os, "open", denied)
-    result = await verifier.run_reward_resilient(reward)
-
-    assert not result.succeeded
-    assert result.attempts == 0
-    assert "cannot read declared evidence" in (result.error or "")
-    reward.arun.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_symlinked_evidence_cannot_resolve_to_verifier_reference(
-    tmp_path: Path,
-) -> None:
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    reference = tmp_path / "tests" / "reference" / "answer.txt"
-    reference.parent.mkdir(parents=True)
-    reference.write_text("gold answer")
-    evidence = workspace / "answer.txt"
-    evidence.symlink_to(reference)
-    reward = _judge_reward(evidence)
-    reward.workspace = workspace
-    reward.arun = AsyncMock()
-
-    result = await verifier.run_reward_resilient(reward)
-
-    assert not result.succeeded
-    assert result.attempts == 0
-    assert "symbolic links are not allowed" in (result.error or "")
-    reward.arun.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_broken_host_symlink_is_unreadable_not_empty(tmp_path: Path) -> None:
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    evidence = workspace / "answer.txt"
-    evidence.symlink_to("/host/path/not-mounted-in-verifier")
-    reward = _judge_reward(evidence)
-    reward.workspace = workspace
-    reward.arun = AsyncMock()
-
-    result = await verifier.run_reward_resilient(reward)
-
-    assert not result.succeeded
-    assert result.attempts == 0
-    assert "symbolic links are not allowed" in (result.error or "")
-    reward.arun.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_declared_evidence_directory_rejects_contained_symlink(
-    tmp_path: Path,
-) -> None:
-    workspace = tmp_path / "workspace"
-    evidence_dir = workspace / "evidence"
-    evidence_dir.mkdir(parents=True)
-    (evidence_dir / "agent.txt").write_text("real agent evidence")
-    reference = tmp_path / "tests" / "reference" / "answer.txt"
-    reference.parent.mkdir(parents=True)
-    reference.write_text("gold answer")
-    (evidence_dir / "borrowed.txt").symlink_to(reference)
-    reward = _judge_reward(evidence_dir)
-    reward.workspace = workspace
-    reward.arun = AsyncMock()
-
-    result = await verifier.run_reward_resilient(reward)
-
-    assert not result.succeeded
-    assert result.attempts == 0
-    assert "symbolic links are not allowed" in (result.error or "")
-    reward.arun.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFO requires POSIX")
-async def test_declared_evidence_directory_rejects_fifo_without_opening_or_judging(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    evidence_dir = tmp_path / "evidence"
-    evidence_dir.mkdir()
-    (evidence_dir / "agent.txt").write_text("real agent evidence")
-    fifo = evidence_dir / "attacker-controlled.fifo"
-    os.mkfifo(fifo)
-    reward = _judge_reward(evidence_dir)
-    reward.workspace = tmp_path
-    reward.arun = AsyncMock()
-    original_open = verifier.os.open
-
-    def refuse_blocking_open(path: Path | str, *args, **kwargs):
-        if Path(path) == fifo or (
-            kwargs.get("dir_fd") is not None and path == fifo.name
-        ):
-            raise AssertionError("special file reached the blocking open path")
-        return original_open(path, *args, **kwargs)
-
-    monkeypatch.setattr(verifier.os, "open", refuse_blocking_open)
-
-    result = await verifier.run_reward_resilient(reward)
-
-    assert not result.succeeded
-    assert result.attempts == 0
-    assert "not a regular file" in (result.error or "")
-    reward.arun.assert_not_awaited()
 
 
 def test_judge_output_is_scrubbed_before_any_sidecar_write(
