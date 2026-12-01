@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import base64
 import struct
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
@@ -172,6 +173,18 @@ def run_filters(
 RunFilterQuery = Annotated[RunFilters, Depends(run_filters)]
 
 
+def with_failure_trial_ids(
+    items: Sequence[RunRead], matched: Mapping[UUID, UUID]
+) -> list[RunRead]:
+    """The page with each matched failure trial id attached."""
+    return [
+        item.model_copy(update={"failure_trial_id": matched[item.job_id]})
+        if item.job_id in matched
+        else item
+        for item in items
+    ]
+
+
 @router.get("", response_model=Page[RunRead], summary="Search runs")
 async def list_runs_route(
     principal: OptionalUser,
@@ -228,13 +241,7 @@ async def list_runs_route(
         if item.last_error is not None and len(item.trial_ids) > 1
     }
     if failures:
-        matched = await failure_trials(session, failures)
-        items = [
-            item.model_copy(update={"failure_trial_id": matched.get(item.job_id)})
-            if item.job_id in matched
-            else item
-            for item in items
-        ]
+        items = with_failure_trial_ids(items, await failure_trials(session, failures))
     return Page(items=items, total=total, limit=limit, offset=offset)
 
 

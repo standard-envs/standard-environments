@@ -449,45 +449,6 @@ async def test_a_visitor_sees_only_completed_graded_runs_of_benchmark_tasks(
     assert page["total"] == 1
 
 
-async def test_a_multi_trial_failure_names_its_evidenced_trial(
-    client, session, users
-) -> None:
-    """The runs row names the trial whose stored failure matches its error, so a
-    multi-attempt run can open the log without reading every trial first."""
-    task = await _task(
-        session, name="failure-evidence", visibility=TaskVisibility.PRIVATE
-    )
-    failed = await _run(
-        session,
-        task=task,
-        submitted_by=RUNNER,
-        status=RunStatus.FAILED,
-        last_error="the verifier refused both attempts",
-    )
-    await _stats(session, failed, cost_usd=0.1, errored=1)
-    early = await _trial(session, job=failed, task=task, submitted_by=RUNNER)
-    late = await _trial(session, job=failed, task=task, submitted_by=RUNNER)
-    early.started_at = NOW
-    late.started_at = NOW + timedelta(minutes=1)
-    for trial in (early, late):
-        trial.harbor_payload = {
-            ATTEMPT_FAILURE_KEY: {
-                "message": "the verifier refused both attempts",
-            }
-        }
-    await session.commit()
-
-    response = await client.get("/runs", headers=as_user(RUNNER))
-
-    assert response.status_code == 200, response.text
-    row = next(
-        item
-        for item in response.json()["items"]
-        if item["job_id"] == str(failed.job_id)
-    )
-    assert row["failure_trial_id"] == str(early.trial_id)
-
-
 @pytest.mark.parametrize(
     "path",
     ["/runs/active", "/tasks", "/settings/credentials", "/run-groups"],

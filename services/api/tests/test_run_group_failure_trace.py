@@ -168,3 +168,21 @@ async def test_the_failure_query_bounds_stored_failure_text() -> None:
     await failure_trials(session, {uuid4(): "boom"})  # type: ignore[arg-type]
     sql = str(session.statement)
     assert sql.count("left(") == 2
+    assert "ORDER BY trials.job_id, trials.started_at, trials.trial_id" in sql
+
+
+def test_a_page_attaches_only_the_matched_failure_trial() -> None:
+    """The runs page carries each matched trial id without touching other rows."""
+    from ge_api.routers.runs import with_failure_trial_ids
+    from ge_api.schemas import RunRead
+
+    failed, other = uuid4(), uuid4()
+    matched = uuid4()
+    page = [
+        RunRead(job_id=failed, kind="harbor_run", status="failed"),
+        RunRead(job_id=other, kind="harbor_run", status="succeeded"),
+    ]
+    attached = with_failure_trial_ids(page, {failed: matched})
+    assert attached[0].failure_trial_id == matched
+    assert attached[1].failure_trial_id is None
+    assert attached[1] is page[1]

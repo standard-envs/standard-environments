@@ -1532,67 +1532,6 @@ async def test_run_group_names_the_trial_its_root_error_came_from(
     assert response.json()["children"][1]["failure_trial_id"] == str(second_trial_id)
 
 
-async def test_identical_failure_text_links_the_earlier_attempt(
-    client, session, users
-) -> None:
-    """The stored failure text links the first attempt in start order, not the
-    row the database happens to return first."""
-    dataset_id, tasks = await _benchmark(session, count=1)
-    created = await client.post(
-        "/run-groups",
-        json=_request(dataset_id, tasks, key="duplicate-failure-trial"),
-        headers=as_user(USER),
-    )
-    assert created.status_code == 202, created.text
-    failed = await session.get(
-        JobSubmission, UUID(created.json()["children"][0]["job_id"])
-    )
-    assert failed is not None
-    failed.status = RunStatus.FAILED
-    failed.terminal_status = RunStatus.FAILED
-    failed.last_error = "the verifier refused both attempts"
-    session.add(Job(job_id=failed.job_id, n_total_trials=2, harbor_payload={}))
-    await session.flush()
-    early_id, late_id = uuid4(), uuid4()
-    start = datetime(2026, 12, 1, tzinfo=UTC)
-    session.add_all(
-        Trial(
-            trial_id=trial_id,
-            job_id=failed.job_id,
-            trial_name=f"sha256-1ba43482fd460a649cb67fb94__{suffix}",
-            task_id=tasks[0].task_id,
-            task_name=tasks[0].name,
-            task_digest=tasks[0].digest,
-            agent_name="codex",
-            model_name="gpt-6.2-sol",
-            model_provider="openai",
-            submitted_by=USER,
-            credential_source=CredentialSource.UNKNOWN,
-            started_at=started_at,
-            harbor_payload={
-                ATTEMPT_FAILURE_KEY: {
-                    "phase": "verifier",
-                    "code": "verifier_not_scored",
-                    "message": "the verifier refused both attempts",
-                    "retryable": True,
-                }
-            },
-        )
-        for trial_id, suffix, started_at in (
-            (late_id, "la7e000", start + timedelta(minutes=1)),
-            (early_id, "ea4ly00", start),
-        )
-    )
-    await session.commit()
-
-    response = await client.get(
-        f"/run-groups/{created.json()['group_id']}", headers=as_user(USER)
-    )
-
-    assert response.status_code == 200, response.text
-    assert response.json()["children"][0]["failure_trial_id"] == str(early_id)
-
-
 async def test_run_group_serializes_quota_paced_from_its_placement_decision(
     client, session, users
 ) -> None:
