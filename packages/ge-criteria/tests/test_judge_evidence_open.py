@@ -156,3 +156,33 @@ async def test_declared_evidence_directory_rejects_fifo_without_opening_or_judgi
     assert result.attempts == 0
     assert "not a regular file" in (result.error or "")
     reward.arun.assert_not_awaited()
+
+
+def test_open_root_dir_refuses_ancestor_symlink_swap_after_resolve(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Swapping an ancestor of resolved_root after resolve is refused."""
+    from ge_criteria import _evidence
+
+    parent = tmp_path / "holder"
+    root = parent / "workspace"
+    root.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    (outside / "workspace").mkdir(parents=True)
+    (outside / "workspace" / "secret.txt").write_text("leaked", encoding="utf-8")
+
+    real_check = _evidence.is_reference_path
+
+    def swap_ancestor_after_resolve(path: Path) -> bool:
+        """Swap resolved_root's parent for a symlink right before root open."""
+        if path == root.resolve(strict=False) and parent.is_dir():
+            parent.rename(tmp_path / "holder-old")
+            parent.symlink_to(outside)
+        return real_check(path)
+
+    monkeypatch.setattr(_evidence, "is_reference_path", swap_ancestor_after_resolve)
+    with (
+        pytest.raises(_evidence.NotRegularFileError, match="escapes"),
+        _evidence.open_root_dir(root),
+    ):
+        pass

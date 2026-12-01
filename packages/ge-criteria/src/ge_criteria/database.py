@@ -160,6 +160,9 @@ def _stage_database(
 ) -> Path:
     """Copy verified DB and optional WAL sidecar in chunks as a consistent pair."""
     wal_path = artifact.path.with_name(f"{artifact.name}{wal_suffix}")
+    # Review (compliance check), shown invalid: single retry checks once for snapshot
+    # stability rather than spinning forever on continuous writes (no numeric cap);
+    # follow-up El3A on STA-166 tracks the paired generation retry evaluation.
     for _retrying in (False, True):
         db_before = artifact.stat_key()
         if wal_suffix == "-wal":

@@ -213,15 +213,25 @@ def _open_leaf_from_fd(leaf: str, dir_fd: int, flags: int) -> BinaryIO:
 
 @contextlib.contextmanager
 def open_root_dir(root: Path) -> Iterator[tuple[Path, int]]:
-    """Pin *root* directory descriptor before validation with ``O_NOFOLLOW``."""
+    """Pin *root* directory descriptor via ``O_NOFOLLOW`` across every ancestor."""
     resolved_root = root.resolve(strict=True)
     if is_reference_path(resolved_root):
         raise NotRegularFileError("benchmark reference paths are not evidence")
-    dir_nofollow = (
-        os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
-    )
-    root_fd = os.open(resolved_root, dir_nofollow)
+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    dir_nofollow = dir_flags | getattr(os, "O_NOFOLLOW", 0)
+    root_fd = os.open(resolved_root.anchor, dir_flags)
     try:
+        for seg in resolved_root.parts[1:]:
+            try:
+                next_fd = os.open(seg, dir_nofollow, dir_fd=root_fd)
+            except OSError as exc:
+                if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                    raise NotRegularFileError(
+                        "path escapes its allowed artifact root"
+                    ) from exc
+                raise
+            os.close(root_fd)
+            root_fd = next_fd
         root_lstat = os.stat(resolved_root, follow_symlinks=False)
         root_fstat = os.fstat(root_fd)
         if (root_fstat.st_dev, root_fstat.st_ino) != (
