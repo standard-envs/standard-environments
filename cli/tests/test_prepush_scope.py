@@ -449,20 +449,27 @@ def test_a_module_deleted_with_its_readers_is_admitted(
         monkeypatch,
         operation="delete",
         linked=False,
-        kept={"docs/history.md": "`ge_api.legacy_ü` wrote the floors.\n"},
+        kept={
+            "docs/history.md": "`ge_api.legacy_ü` wrote the floors.\n",
+            "infra/sibling.sh": "python -m ge_api.legacy_ü_two\n",
+        },
     )
     selected = _capture_rename_gate(monkeypatch)
     paths, groups = gate.read_manifest(manifest)
     gate.execute_groups(paths, groups, gate=True)
     assert [chosen for chosen, _kwargs in selected] == [paths]
     assert old in paths
+    # The same push with no status record, as a legacy manifest gives it, is refused.
+    with pytest.raises(ValueError, match="unmapped code"):
+        gate.execute_gate(paths, base=groups[0].base)
 
 
 @pytest.mark.parametrize(
     "survivor,text",
     [
-        ("services/api/src/ge_api/user.py", "from ge_api.legacy_ü import VALUE_1\n"),
+        ("services/api/src/ge_api/user.py", "from ge_api import legacy_ü\n"),
         ("services/api/src/ge_api/sibling.py", "from . import legacy_ü\n"),
+        ("infra/tool.py", "from ge_api import legacy_ü\n"),
         ("infra/start.sh", "python -m ge_api.legacy_ü\n"),
         ("infra/run.sh", "python services/api/src/ge_api/legacy_ü.py\n"),
     ],

@@ -1255,12 +1255,27 @@ def _pytest_plugin_readers(path: str) -> list[str]:
     return list(dict.fromkeys(readers))
 
 
-def _importers_of_deleted(tree: str, path: str) -> set[str]:
-    """The files still importing a module *path* deleted, by the name it had."""
+@functools.cache
+def _stray_import_names(tree: str) -> dict[str, frozenset[str]]:
+    """Each tracked Python file `_import_names` leaves out (`infra/`, `images/` and
+    the like) with the dotted names it imports."""
+    scanned = _import_names(tree)
+    package = _package_map(tree)
+    return {
+        path: frozenset(_imports_for(_read(tree, path), _package(package, path)))
+        for path in _tracked_python_files(tree)
+        if path not in scanned
+    }
+
+
+def _importers_of_deleted(tree: str, path: str, *, stray: bool = False) -> set[str]:
+    """The files still importing a module *path* deleted, by the name it had; *stray*
+    also reads the tracked Python outside the test roots and `scripts/`."""
     gone = _dotted_names(path, tree)
+    imports = _import_names(tree) | (_stray_import_names(tree) if stray else {})
     return {
         file
-        for file, imported in _import_names(tree).items()
+        for file, imported in imports.items()
         for name in imported
         if any(name == old or name.startswith(f"{old}.") for old in gone)
     }
@@ -1271,13 +1286,14 @@ def _gone_unread(tree: str, path: str) -> bool:
     Python file imports its old name, and no tracked file but Markdown names it."""
     if not path.endswith(".py") or Path(tree, path).exists():
         return False
-    if _importers_of_deleted(tree, path):
+    if _importers_of_deleted(tree, path, stray=True):
         return False
     # A bare script stem is too short to search for; its path and imports cover it.
     needles = [path, *(name for name in _dotted_names(path, tree) if "." in name)]
     named = subprocess.run(
         [
-            *("git", "-C", tree, "grep", "-l", "-I", "-F"),
+            # Whole words only, so `pkg.foo` is not found inside `pkg.foo_bar`.
+            *("git", "-C", tree, "grep", "-l", "-I", "-F", "-w"),
             *(part for needle in needles for part in ("-e", needle)),
             *("--", ".", ":(exclude)*.md"),
         ],

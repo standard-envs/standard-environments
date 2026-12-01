@@ -473,8 +473,8 @@ such proof. Exact Git path spellings preserve case-only renames on case-insensit
 filesystems while retaining old-name import readers.
 A Python module the push deletes outright is admitted with no reader (2026-12-01) when the
 push's own record gives the path Git's `D` status, no tracked Python
-file under `packages/`, `services/`, `cli/` or `scripts/` still imports its old dotted name,
-and no tracked file other than Markdown names its path or that dotted name
+file anywhere in the repo still imports its old dotted name,
+and no tracked file other than Markdown names its path or that dotted name as a whole word
 (`_gone_unread` in `scripts/run_touched_tests.py`). Before that a module deleted together
 with its only tests could not be pushed through the hook at all, since no test can import
 a file that is gone. One that something still imports or names stays refused, as does the
