@@ -4,6 +4,7 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
 import { Markdown, MarkdownLink } from "@/components/ui/markdown";
 import type { Components } from "react-markdown";
 import type { ManifestEntry } from "@/data/dataset-client";
@@ -28,7 +29,8 @@ const RESULT_LAYOUTS = {
 const RESULT_PAGE = 500;
 /** A filter is offered only for a column this categorical: the CSV is untrusted. */
 const FILTER_CHOICES = 100;
-/** Attempts fetched at a time: a published manifest is untrusted and may list thousands of files. */
+/** Attempts fetched per page (security review 2026-12-01, PR #3085): a published
+ *  manifest may hold up to 100,000 entries and must not fan out unbounded fetches. */
 const ATTEMPT_PAGE = 5;
 
 interface NavFile {
@@ -65,11 +67,11 @@ function cell(name: string, value: string | undefined): string {
     : value;
 }
 
-/** Format a results.csv boolean pass field as Pass, Fail, or a dash. */
-function formatPassed(value: string | undefined): string {
+/** Render a results.csv boolean pass field with distinct ok/err status styling. */
+function renderPassed(value: string | undefined): ReactNode {
   const normalized = value?.trim().toLowerCase();
-  if (normalized === "true") return "Pass";
-  if (normalized === "false") return "Fail";
+  if (normalized === "true") return <Chip tone="ok">Pass</Chip>;
+  if (normalized === "false") return <Chip tone="err">Fail</Chip>;
   return "—";
 }
 
@@ -115,7 +117,7 @@ export function withoutComments(text: string): string {
 }
 
 /** Split a trailing typed-fields JSON code fence from report prose so it can collapse. */
-export function splitTypedJson(text: string): { prose: string; typedJson: string | null } {
+function splitTypedJson(text: string): { prose: string; typedJson: string | null } {
   const cleaned = withoutComments(text);
   const trimmedEnd = cleaned.trimEnd();
   const lines = trimmedEnd.split("\n");
@@ -375,7 +377,7 @@ function CompactTaskSummaryTable({ rows }: { rows: readonly Record<string, strin
                 <td className="px-3 py-1.5">{row.configuration || "—"}</td>
                 <td className="px-3 py-1.5">{row.outcome || "—"}</td>
                 <td className="px-3 py-1.5 tabular-nums">{cell("reward", row.reward)}</td>
-                <td className="px-3 py-1.5">{formatPassed(row.passed)}</td>
+                <td className="px-3 py-1.5">{renderPassed(row.passed)}</td>
                 {hasPassRule ? <td className="px-3 py-1.5">{row.pass_rule?.trim() || "—"}</td> : null}
                 <td className="px-3 py-1.5 tabular-nums">{cell("own_score", row.own_score)}</td>
                 <td className="px-3 py-1.5">{formatGraderCell(row)}</td>
@@ -480,11 +482,13 @@ function CombinedTaskReport({
   const { identity } = useIdentity();
   const [attemptLimit, setAttemptLimit] = useState(ATTEMPT_PAGE);
   const citedAttemptIndex = opened?.path ? unit.attempts.findIndex((attempt) => attempt.path === opened.path) : -1;
-  const effectiveLimit = citedAttemptIndex >= 0 ? Math.max(attemptLimit, citedAttemptIndex + 1) : attemptLimit;
-  const visibleAttempts = useMemo(
-    () => unit.attempts.slice(0, effectiveLimit),
-    [unit.attempts, effectiveLimit],
-  );
+  const visibleAttempts = useMemo(() => {
+    const paged = unit.attempts.slice(0, attemptLimit);
+    if (citedAttemptIndex >= attemptLimit) {
+      return [...paged, unit.attempts[citedAttemptIndex]];
+    }
+    return paged;
+  }, [unit.attempts, attemptLimit, citedAttemptIndex]);
   const sectionPaths = useMemo(
     () => [...(unit.summaryPath ? [unit.summaryPath] : []), ...visibleAttempts.map((a) => a.path)],
     [unit.summaryPath, visibleAttempts],
@@ -515,18 +519,21 @@ function CombinedTaskReport({
 
   const summaryCitations = useCitations(unit.summaryPath ?? unit.path, citationPaths, onOpen);
   const containerRef = useRef<HTMLDivElement>(null);
+  const lastScrolledRef = useRef<OpenedFile | null>(null);
 
   const openedContent = opened?.path ? byPath.get(opened.path)?.content : undefined;
   useEffect(() => {
-    if (!opened?.path) return;
+    if (!opened?.path || lastScrolledRef.current === opened) return;
     const sectionIndex = sectionPaths.indexOf(opened.path);
     if (sectionIndex === -1) return;
     if (opened.fragment) {
+      if (!openedContent) return;
       const targetId = `${headingPrefix}s${sectionIndex}-${opened.fragment}`;
       const heading = Array.from(containerRef.current?.querySelectorAll("[id]") ?? []).find(
         (node) => node.id === targetId,
       );
       if (heading) {
+        lastScrolledRef.current = opened;
         heading.scrollIntoView({ block: "start" });
         return;
       }
@@ -535,10 +542,13 @@ function CombinedTaskReport({
     const anchor = Array.from(containerRef.current?.querySelectorAll("[data-attempt-path]") ?? []).find(
       (node) => node.getAttribute("data-attempt-path") === opened.path,
     );
-    anchor?.scrollIntoView({ block: "start" });
+    if (anchor) {
+      lastScrolledRef.current = opened;
+      anchor.scrollIntoView({ block: "start" });
+    }
   }, [opened, openedContent, sectionPaths, headingPrefix, unit.summaryPath]);
 
-  const remainingAttempts = unit.attempts.length - visibleAttempts.length;
+  const remainingAttempts = Math.max(0, unit.attempts.length - Math.min(attemptLimit, unit.attempts.length));
   return (
     <div ref={containerRef} className="paper paper-report report rounded-xl border px-6 py-6">
       {hasResultsCsv && csvEntry?.isError ? (
@@ -576,7 +586,7 @@ function CombinedTaskReport({
             type="button"
             variant="default"
             size="sm"
-            onClick={() => setAttemptLimit(effectiveLimit + ATTEMPT_PAGE)}
+            onClick={() => setAttemptLimit((limit) => limit + ATTEMPT_PAGE)}
           >
             {`Show ${Math.min(ATTEMPT_PAGE, remainingAttempts)} more attempts (${remainingAttempts} remaining)`}
           </Button>

@@ -959,4 +959,91 @@ describe("AnalysisView", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("results.csv could not be read.");
   });
+
+  it("keeps SUMMARY.md when results.csv contains rows outside the sole manifested task unit", async () => {
+    const summaryPath = "sections/coding_software_maintenance/tasks/alpha/codex-sol-11111111/summary.md";
+    const attemptPath = "sections/coding_software_maintenance/tasks/alpha/codex-sol-11111111/attempt-1.md";
+    const mismatchDetail: analysesApi.AnalysisDetail = {
+      ...DETAIL,
+      targetKind: "jobs",
+      roundId: null,
+      roundNumber: null,
+      stale: false,
+      jobIds: ["2a07e380-8e5d-4365-8277-771c07f81f06"],
+      files: [file("SUMMARY.md"), file("results.csv"), file(summaryPath), file(attemptPath)],
+    };
+    const csvWithOtherTask =
+      "task_name,configuration,attempt_number,outcome,reward,passed,pass_rule,analysis_path,attempt_path\n" +
+      `org/alpha,codex · sol,1,scored,1.0,True,reward >= 0.5,${summaryPath},${attemptPath}\n` +
+      "org/beta,codex · sol,1,failed,0.0,False,reward >= 0.5,,\n";
+    renderView(mismatchDetail);
+    vi.mocked(analysesApi.fetchAnalysisFile).mockImplementation(async (_id, path) => ({
+      path,
+      content:
+        path === "SUMMARY.md"
+          ? "# Run analysis: two tasks\n\n## Overview\n\nMaster overview stays visible."
+          : path === "results.csv"
+            ? csvWithOtherTask
+            : "# Single task body",
+      digest: `sha256:${"a".repeat(64)}`,
+      sizeBytes: 100,
+      mode: "0644",
+    }));
+
+    expect(await screen.findByRole("heading", { name: "Overview" })).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Run summary" })).toBeNull();
+  });
+
+  it("fetches a cited late attempt without fetching skipped prefix attempts or replaying scroll on expand", async () => {
+    const user = userEvent.setup();
+    const base = "sections/tool_api_use/tasks/alpha/codex-sol-11111111";
+    const attempts = Array.from({ length: 7 }, (_, i) => `${base}/attempt-${i + 1}.md`);
+    const manyDetail: analysesApi.AnalysisDetail = {
+      ...DETAIL,
+      files: [
+        file("SUMMARY.md"),
+        file("results.csv"),
+        file("sections/tool_api_use/summary.md"),
+        file(`${base}/summary.md`),
+        ...attempts.map((p) => file(p)),
+      ],
+    };
+    const fetched: string[] = [];
+    const scrollSpy = vi.fn();
+    Element.prototype.scrollIntoView = scrollSpy;
+    renderView(manyDetail);
+    vi.mocked(analysesApi.fetchAnalysisFile).mockImplementation(async (_id, path) => {
+      fetched.push(path);
+      return {
+        path,
+        content:
+          path === "SUMMARY.md"
+            ? "# Master"
+            : path === "results.csv"
+              ? `task_name,configuration,attempt_number,outcome,reward,passed,analysis_path,attempt_path\norg/alpha,codex,0,scored,0.9,True,${base}/summary.md,${base}/attempt-1.md\n`
+              : path === `${base}/summary.md`
+                ? "See [late attempt](attempt-7.md)."
+                : `## Body for ${path.split("/").pop()}`,
+        digest: `sha256:${"a".repeat(64)}`,
+        sizeBytes: 100,
+        mode: "0644",
+      };
+    });
+
+    const nav = await screen.findByRole("navigation", { name: "Analysis files" });
+    await user.click(within(nav).getByText("tool api use"));
+    await user.click(within(nav).getByText("1 task reports"));
+    await user.click(within(nav).getByRole("button", { name: /alpha/ }));
+
+    const citeButton = await screen.findByRole("button", { name: "late attempt" });
+    await user.click(citeButton);
+
+    expect(await screen.findByRole("heading", { name: "Body for attempt-7.md" })).toBeInTheDocument();
+    expect(fetched).not.toContain(`${base}/attempt-6.md`);
+    expect(scrollSpy).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: "Show 2 more attempts (2 remaining)" }));
+    expect(await screen.findByRole("heading", { name: "Body for attempt-6.md" })).toBeInTheDocument();
+    expect(scrollSpy).toHaveBeenCalledTimes(1);
+  });
 });

@@ -201,15 +201,30 @@ class Run:
         lines += [f"| {name} | {count} |" for name, count in s["error_types"].items()] or ["| (none) | 0 |"]
         return "\n".join([*lines, "", self.diagnosis_markdown(task_ids)])
 
-    def diagnosis_markdown(self, task_ids: list[str]) -> str:
-        """The analysts' diagnosis counted: attempts by worst failure tier and grader rating with the mean
-        gap, tasks by their worst failure across attempts, and the merged issues by owner."""
-        registry = ra_common.diagnosis()
+    def _diagnosis_summary(
+        self, task_ids: list[str]
+    ) -> tuple[
+        list[dict[str, Any]],
+        list[tuple[dict[str, Any], dict[str, Any]]],
+        Counter[int | None],
+        Counter[str | None],
+        list[float],
+        Counter[str],
+    ]:
+        """Compute shared execution diagnosis counts for both full and compact summary renderers."""
         executions = [e for task_id in task_ids for e in self.by_task[task_id]]
         judged = [(e, self.judged[e["execution_id"]]) for e in executions if e["execution_id"] in self.judged]
         tiers = Counter(worst_tier(entry) for _, entry in judged)
         ratings = Counter((entry.get("grader") or {}).get("rating") for _, entry in judged)
         gaps = [gap for e, entry in judged if (gap := grader_gap(e, entry)) is not None]
+        issues = Counter(row["owner"] for row in self.findings(task_ids)["issues"])
+        return executions, judged, tiers, ratings, gaps, issues
+
+    def diagnosis_markdown(self, task_ids: list[str]) -> str:
+        """The analysts' diagnosis counted: attempts by worst failure tier and grader rating with the mean
+        gap, tasks by their worst failure across attempts, and the merged issues by owner."""
+        registry = ra_common.diagnosis()
+        executions, judged, tiers, ratings, gaps, issues = self._diagnosis_summary(task_ids)
         mean = f"{statistics.mean(gaps):.2f} over {len(gaps)} attempts" if gaps else "unknown"
         per_task: Counter[int | str | None] = Counter()
         for task_id in task_ids:
@@ -218,7 +233,6 @@ class Run:
             ]
             if self.by_task[task_id]:
                 per_task[min(filter(None, map(worst_tier, entries)), default=None) if entries else NOT_ANALYZED] += 1
-        issues = Counter(row["owner"] for row in self.findings(task_ids)["issues"])
         owners = [o for o in registry["owners"] if any(o in kind["owners"] for kind in registry["issues"].values())]
         return "\n".join(
             [
@@ -253,8 +267,7 @@ class Run:
         """One tight summary table for a single-task run, omitting zero-only bulk rows."""
         s = self.stats(task_ids)
         registry = ra_common.diagnosis()
-        executions = [e for task_id in task_ids for e in self.by_task[task_id]]
-        judged = [(e, self.judged[e["execution_id"]]) for e in executions if e["execution_id"] in self.judged]
+        executions, judged, tiers, ratings, gaps, issues = self._diagnosis_summary(task_ids)
         attempt_parts = [f"{s['executions']} ran"]
         for key, label in (("scored", "scored"), ("passed", "passed"), ("failed", "failed"), ("ungraded", "ungraded")):
             if s[key]:
@@ -270,13 +283,12 @@ class Run:
             rows.append(("Error types", errors))
         rows.append(("Analyzed", f"{len(judged)} of {len(executions)}"))
         if judged:
-            tiers = [tier for _, entry in judged if (tier := worst_tier(entry)) is not None]
-            if tiers:
-                worst = min(tiers)
+            named_tiers = [tier for tier in tiers if tier is not None]
+            if named_tiers:
+                worst = min(named_tiers)
                 rows.append(("Worst failure", f"Tier {worst}, {registry['tiers'][str(worst)]['label']}"))
             else:
                 rows.append(("Worst failure", "none"))
-            ratings = Counter((entry.get("grader") or {}).get("rating") for _, entry in judged)
             rated = [
                 f"{count} {registry['ratings'][key]['label']}" if len(judged) > 1 else registry["ratings"][key]["label"]
                 for key, count in ratings.items()
@@ -284,10 +296,8 @@ class Run:
             ]
             if ratings[None]:
                 rated.append(f"{ratings[None]} unrated" if len(judged) > 1 else "unrated")
-            gaps = [gap for e, entry in judged if (gap := grader_gap(e, entry)) is not None]
             gap_note = f" (gap {statistics.mean(gaps):.2f})" if gaps else ""
             rows.append(("Grader", (", ".join(rated) or "unrated") + gap_note))
-            issues = Counter(row["owner"] for row in self.findings(task_ids)["issues"])
             owner_parts = [f"{owner}: {issues[owner]}" for owner in registry["owners"] if issues[owner]]
             rows.append(("Issues by owner", ", ".join(owner_parts) or "none"))
         lines = ["| Field | Value |", "|---|---|", *(f"| {k} | {v} |" for k, v in rows)]
