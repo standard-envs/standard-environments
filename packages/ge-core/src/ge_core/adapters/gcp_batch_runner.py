@@ -163,6 +163,7 @@ from ge_core.runner_images import (
     RunnerImageRequest,
     RunnerPreparationPending,
     RunnerPreparationSlot,
+    admit_before_create,
     build_request,
     checkpoint_runner_preparation,
     compatible_publication,
@@ -2501,6 +2502,7 @@ class GcpBatchRunner:
         )
         if hold is not None:
             request = replace(request, zone=hold.zone, reservation=hold.name)
+        await admit_before_create()
         record = typed.live()
         # fobSz: a hold this record already tracks keeps its true time. fpFEU:
         # one `find()` just recovered carries Compute's own creation time too.

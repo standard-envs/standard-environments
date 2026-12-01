@@ -1,5 +1,6 @@
 """Launch admission uses exact version approval across the sandbox lanes."""
 
+import asyncio
 from contextlib import asynccontextmanager
 from functools import partial
 from types import SimpleNamespace
@@ -78,6 +79,76 @@ async def test_compose_refusal_precedes_image_resolution(
         else:
             await sandbox.resolve_sandbox(selection, task=task, **kwargs)
     inspect_sources.assert_not_called()
+
+
+async def test_batch_group_serializes_privileged_approval_on_the_shared_session(
+    monkeypatch, tmp_path
+):
+    """Both group members request approval before either lookup can finish."""
+    tasks = [
+        SimpleNamespace(
+            task_id=uuid4(),
+            archive_digest="sha256:" + character * 64,
+            state=ReviewState.ACCEPTED,
+            org="fixture",
+        )
+        for character in ("a", "b")
+    ]
+    both_entered = asyncio.Event()
+    entrants = 0
+    active_queries = 0
+    peak_queries = 0
+    approved = []
+
+    @asynccontextmanager
+    async def view(_storage, _digest):
+        yield tmp_path
+
+    async def validate(_root, _lane, *, approve_verifier):
+        nonlocal entrants
+        entrants += 1
+        if entrants == 2:
+            both_entered.set()
+        assert await approve_verifier()
+
+    async def lookup(query):
+        nonlocal active_queries, peak_queries
+        active_queries += 1
+        peak_queries = max(peak_queries, active_queries)
+        await both_entered.wait()
+        await asyncio.sleep(0)
+        active_queries -= 1
+        params = query.compile().params.values()
+        [task] = [task for task in tasks if task.task_id in params]
+        assert task.archive_digest in params
+        approved.append(task.task_id)
+        return task.task_id
+
+    def stop_after_approval(*_args):
+        """End inspection after approval without performing image work."""
+        raise RuntimeError("approval checked")
+
+    monkeypatch.setattr(sandbox, "admission_view", view)
+    monkeypatch.setattr(sandbox, "require_task_compose", validate)
+    monkeypatch.setattr(sandbox, "_admission_images", stop_after_approval)
+    monkeypatch.setattr(sandbox, "preflight_reasons", lambda *_a, **_kw: [])
+    monkeypatch.setattr(
+        sandbox, "_require_generated_validation", AsyncMock(return_value=set())
+    )
+    session = AsyncMock(scalar=AsyncMock(side_effect=lookup))
+    with pytest.raises(RuntimeError, match="approval checked"):
+        await asyncio.wait_for(
+            sandbox.resolve_run_group_sandboxes(
+                SandboxSelection(provider="gcpbatch"),
+                tasks=tasks,
+                settings=Settings(_env_file=None),
+                storage=object(),
+                session=session,
+            ),
+            timeout=5,
+        )
+    assert set(approved) == {task.task_id for task in tasks}
+    assert peak_queries == 1
 
 
 @pytest.mark.parametrize("draft", [False, True])

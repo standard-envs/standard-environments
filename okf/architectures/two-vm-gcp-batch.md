@@ -319,7 +319,9 @@ SN-U11 (2026-10-01) the worker keeps no phase tree at all: ingest reads the
 shipped manifests from the bucket (below).
 Submission applies ingestion's existing task-wide Compose validation to legacy
 stored bundles before image mapping or publication, preserving role-specific
-egress and dedicated-verifier permissions. Named-recipe discovery uses the same
+egress and dedicated-verifier permissions. The worker checks the pinned task
+again before Batch creates a VM for a new phase. Image, worker capacity and
+provider quota holds do not repeat that check. Named-recipe discovery uses the same
 bounded YAML parser before traversing service build options.
 Compose validation runs in a worker thread, drained before its view closes on
 cancellation. Source approval and the runtime backfill's task.toml reads run in worker

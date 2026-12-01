@@ -3028,8 +3028,12 @@ A separate verifier that requests `privileged: true` or `cgroup: host` needs an 
 task version or an exact owner-trust receipt. The rule covers root and step verifiers
 on Docker (including GKE workers) and GCP Batch. Uploads can stage a version for review.
 Admission names the Compose file and setting in the refusal. The worker applies the
-same rule to queued starts, including retries, regrades and jobs released from holds,
-and checks again before a new Batch phase. A web draft with either setting cannot
+same rule to queued starts, including retries, regrades and jobs released from holds.
+It checks Batch again at phase creation after runner image and capacity holds clear.
+If `restore-layered` repointed a version while a Docker or GKE job still names its
+legacy tarball, the worker can use the version's approval only when the private
+launch copy reproduces the current layered manifest digest, executable bits included.
+A web draft with either setting cannot
 pass the required pre-review gate. Use an accepted or owner-trusted committed version
 when keeping the setting. See
 [TM-27](security-threat-model.md#threat-register).

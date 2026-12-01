@@ -425,7 +425,8 @@ def parse_bundle(
     except InvalidHostKernelMin as exc:
         raise BundleError(str(exc)) from exc
 
-    # Check Compose structure while staging. Launch checks version approval.
+    # The canonical dry-run uses this parser too. Staging checks Compose structure;
+    # launch checks version approval.
     try:
         validate_task_compose(root, allow_privileged_verifier=True)
     except ValueError as exc:

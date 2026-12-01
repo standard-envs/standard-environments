@@ -76,6 +76,7 @@ from ge_api.services.gate import (
     gate_job_config,
     materialise_bundle,
 )
+from ge_api.services.sandbox import require_task_compose
 from ge_api.testing import SuiteSession, write_bundle
 from ge_core.adapters.local_runner import LOCAL_TASK_INPUTS_SUBDIR, LocalHarborRunner
 from ge_core.adapters.local_storage import LocalFileStorage
@@ -1618,12 +1619,15 @@ async def test_a_gate_launch_uses_its_pinned_bundle_then_discards_it(
         service, "_prepared_launch_runner", AsyncMock(return_value=runner)
     )
     monkeypatch.setattr(store, "record_handle", AsyncMock())
+    compose = AsyncMock(wraps=require_task_compose)
+    monkeypatch.setattr("ge_worker.service.require_task_compose", compose)
 
     await service.claim_and_launch(session, claimed_job=job, run_id="owner")
 
     runner.submit.assert_awaited_once()
-    [entry] = fake.submissions[0].harbor_job_config["tasks"]
+    [entry] = runner.submit.await_args.args[0].harbor_job_config["tasks"]
     launched = Path(entry["path"])
+    assert compose.await_args.args == (launched, "docker")
     assert launched.is_relative_to(
         settings.runner_work_dir / LOCAL_TASK_INPUTS_SUBDIR / str(job.job_id)
     )

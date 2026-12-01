@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -56,8 +57,10 @@ from ge_api.db.tables import (
     JobSubmission,
     PluginRunGatewayRoute,
     Trial,
+    TrialAnalysis,
     User,
 )
+from ge_api.services import trial_analysis
 from ge_api.services.authored_runs import authored_revision_run_status
 from ge_api.services.authoring import create_or_resume_new_draft
 from ge_api.services.bundles import ingest_bundle
@@ -78,6 +81,8 @@ from ge_api.services.jobs import (
     submit_task_job,
     task_job_config,
 )
+from ge_api.services.sandbox import require_task_compose
+from ge_api.services.trial_analysis import TRIAL_ANALYZE_KIND
 from ge_api.testing import SuiteSession, write_bundle
 from ge_core.adapters.local_runner import LOCAL_TASK_INPUTS_SUBDIR, LocalHarborRunner
 from ge_core.adapters.local_storage import LocalFileStorage
@@ -452,19 +457,22 @@ async def test_a_submitted_task_materialises_cas_only_for_its_launch(
 
 @pytest.mark.parametrize("row", ["cas_reference", "legacy_path"])
 async def test_a_local_claim_hands_harbor_a_private_host_path_for_either_row(
-    managed_local_launch, row
+    managed_local_launch, monkeypatch, row
 ) -> None:
     """New and retained rows both launch from private CAS materialisations."""
     service, session, job, runner, shared = managed_local_launch
     if row == "legacy_path":
         job.harbor_job_config["tasks"] = [{"path": str(shared)}]
     stored_path = job.harbor_job_config["tasks"][0]["path"]
+    compose = AsyncMock(wraps=require_task_compose)
+    monkeypatch.setattr("ge_worker.service.require_task_compose", compose)
 
     await service.claim_and_launch(session, claimed_job=job, run_id="owner")
 
     runner.submit.assert_awaited_once()
     [task] = runner.submit.await_args.args[0].harbor_job_config["tasks"]
     launched = Path(task["path"])
+    assert compose.await_args.args == (launched, "docker")
     assert launched.is_relative_to(
         service._services.settings.runner_work_dir
         / LOCAL_TASK_INPUTS_SUBDIR
@@ -476,6 +484,67 @@ async def test_a_local_claim_hands_harbor_a_private_host_path_for_either_row(
     assert (await service._discard_run_secrets(job)).complete
     assert not launched.parent.exists()
     assert not shared.exists()
+
+
+async def test_first_analysis_launch_checks_and_submits_its_private_copy(
+    managed_local_launch, monkeypatch
+) -> None:
+    """The first wrapper publish gives admission and Harbor the same saved task."""
+    service, session, job, runner, shared = managed_local_launch
+    from harbor.analyze import analyzer
+
+    job.kind = TRIAL_ANALYZE_KIND
+    job.harbor_job_config["tasks"] = []
+    trial = SimpleNamespace(
+        trial_id=uuid4(),
+        job_id=uuid4(),
+        owner_only=True,
+        trial_name="source",
+        agent_name="nop",
+        harbor_payload={},
+    )
+    analysis = SimpleNamespace(
+        source_trial_id=trial.trial_id, bundle_digest=None, wrapper_digest=None
+    )
+    rows = {(TrialAnalysis, job.job_id): analysis, (Trial, trial.trial_id): trial}
+    session.get.side_effect = lambda model, key: rows.get((model, key))
+    monkeypatch.setattr(
+        trial_analysis,
+        "_load_job",
+        AsyncMock(return_value=SimpleNamespace(output_dir="source")),
+    )
+    monkeypatch.setattr(
+        trial_analysis, "resolve_job_trial", AsyncMock(return_value=AsyncMock())
+    )
+    monkeypatch.setattr(trial_analysis, "trial_present", lambda _resolved: True)
+    monkeypatch.setattr(trial_analysis, "read_artifact", lambda *_args: None)
+
+    def assemble(*, dest, **_kwargs):
+        """Replace the upstream rubric assembly with a tiny Harbor task."""
+        dest.mkdir()
+        (dest / "task.toml").write_text("# first analysis\n")
+
+    monkeypatch.setattr(analyzer, "assemble_analyze_task", assemble)
+    compose = AsyncMock(wraps=require_task_compose)
+    monkeypatch.setattr("ge_worker.service.require_task_compose", compose)
+
+    await service.claim_and_launch(session, claimed_job=job, run_id="owner")
+
+    runner.submit.assert_awaited_once()
+    [task] = runner.submit.await_args.args[0].harbor_job_config["tasks"]
+    launched = Path(task["path"])
+    assert compose.await_args.args == (launched, "docker")
+    assert launched.is_relative_to(
+        service._services.settings.runner_work_dir
+        / LOCAL_TASK_INPUTS_SUBDIR
+        / str(job.job_id)
+    )
+    assert (launched / "task.toml").read_text() == "# first analysis\n"
+    assert analysis.bundle_digest
+    assert job.harbor_job_config["tasks"] == [
+        {"path": task_reference(analysis.bundle_digest)}
+    ]
+    assert not bundle_path(shared.parent, analysis.bundle_digest).exists()
 
 
 async def test_a_failed_local_claim_discards_its_bundle_and_evicts_stale_cache(
@@ -570,6 +639,66 @@ async def test_failed_local_submit_releases_only_proven_inactive_inputs(
     assert attempt.exists() is keep
     assert (attempt.parent / "older-attempt").is_dir()
     assert not shared.exists()
+
+
+@pytest.mark.parametrize("runtime", list(RuntimeState))
+async def test_cancelled_local_submit_releases_only_settled_inactive_inputs(
+    managed_local_launch, monkeypatch, runtime
+) -> None:
+    """Cancellation keeps the task readable until the runner's thread settles."""
+    service, session, job, runner, shared = managed_local_launch
+    loop = asyncio.get_running_loop()
+    entered, finished = asyncio.Event(), asyncio.Event()
+    release = threading.Event()
+    launch_paths = []
+
+    def setup(_spec):
+        """Model a setup thread that still needs the inputs after cancellation."""
+        loop.call_soon_threadsafe(entered.set)
+        try:
+            assert release.wait(timeout=5)
+            assert (launch_paths[0] / "task.toml").read_text() == "# pinned archive\n"
+            raise OSError("setup stopped")
+        finally:
+            loop.call_soon_threadsafe(finished.set)
+
+    async def submit(spec):
+        """Capture the input path at its actual handoff."""
+        launch_paths.append(Path(spec.harbor_job_config["tasks"][0]["path"]))
+        return await LocalHarborRunner.submit(runner, spec)
+
+    runner.submit.side_effect = submit
+    monkeypatch.setattr(runner, "_submit_sync", setup)
+    probe = Mock(return_value=runtime)
+    monkeypatch.setattr(runner, "_runtime_state_sync", probe)
+    launch = asyncio.create_task(
+        service.claim_and_launch(session, claimed_job=job, run_id="owner")
+    )
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        [launched] = launch_paths
+        older = launched.parent.parent / "older-attempt"
+        older.mkdir()
+        for _ in range(2):
+            launch.cancel()
+            await asyncio.sleep(0)
+            assert launched.is_dir()
+            probe.assert_not_called()
+    finally:
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await launch
+        await asyncio.wait_for(finished.wait(), timeout=5)
+
+    assert launched.exists() is (runtime is not RuntimeState.INACTIVE)
+    assert older.is_dir()
+    assert not shared.exists()
+    if runtime is not RuntimeState.INACTIVE:
+        assert not (await service._discard_run_secrets(job)).complete
+        assert launched.is_dir()
+        probe.return_value = RuntimeState.INACTIVE
+    assert (await service._discard_run_secrets(job)).complete
+    assert not launched.parent.exists()
 
 
 async def test_the_cache_sweep_keeps_the_skill_overlay_a_live_job_names(

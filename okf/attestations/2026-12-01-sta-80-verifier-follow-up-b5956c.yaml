@@ -1,0 +1,63 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T16:07:37.729199Z"
+  kind: reread
+  status: pass
+  method: "Read the launch admission and cleanup passages against JobService claim, poll, and GcpBatchRunner._create. Checked mocked held polls, restored archive matching, and runtime proof after cancelled setup. The other sections were not reread."
+  details: "Batch validates before phase creation after holds clear. Local launches match restored legacy bundles by the canonical manifest digest and reclaim failed cancelled attempts only after setup settles and runtime inactivity is proven."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T16:07:37.729199Z"
+  kind: reread
+  status: pass
+  method: "Read the launch admission and cleanup passages against JobService claim, poll, and GcpBatchRunner._create. Checked mocked held polls, restored archive matching, and runtime proof after cancelled setup. The other sections were not reread."
+  details: "Batch validates before phase creation after holds clear. Local launches match restored legacy bundles by the canonical manifest digest and reclaim failed cancelled attempts only after setup settles and runtime inactivity is proven."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T16:07:37.729199Z"
+  kind: reread
+  status: pass
+  method: "Read the launch admission and cleanup passages against JobService claim, poll, and GcpBatchRunner._create. Checked mocked held polls, restored archive matching, and runtime proof after cancelled setup. The other sections were not reread."
+  details: "Batch validates before phase creation after holds clear. Local launches match restored legacy bundles by the canonical manifest digest and reclaim failed cancelled attempts only after setup settles and runtime inactivity is proven."
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T16:07:39.496360Z"
+  kind: reread
+  status: pass
+  method: "Read Runner preparation and phase separation against GcpBatchRunner._create and the worker poll callback. The remaining sections were not reread."
+  details: "The extra admission check moved to the VM create path. Distinct VM phases and preparation image selection are preserved."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T16:07:41.150223Z"
+  kind: reread
+  status: pass
+  method: "Read Stage 6 admission and runner handoff against ge_worker service and GcpBatchRunner._create. The remaining stages were not reread."
+  details: "Phase creation now calls the worker admission check after hold decisions. Queueing, handle persistence and ingest are preserved."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T16:07:42.854741Z"
+  kind: reread
+  status: pass
+  method: "Read the task source and Compose admission passages against bundle.resolve_task_path, resolve_task_references and the worker JobSpec. The remaining sections were not reread."
+  details: "Resolver docstrings describe the existing per-launch task root and shared skill root."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T16:07:44.510074Z"
+  kind: reread
+  status: pass
+  method: "Read TM-27 staging and launch permissions, and the version-write guard table, against bundles.parse_bundle and canonical import. The remaining sections were not reread."
+  details: "The staging note records the shared canonical dry-run parser. Version authorization and the published threat controls keep their existing rules."
+- note: "okf/architectures/task-orgs.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T16:07:44.510074Z"
+  kind: reread
+  status: pass
+  method: "Read TM-27 staging and launch permissions, and the version-write guard table, against bundles.parse_bundle and canonical import. The remaining sections were not reread."
+  details: "The staging note records the shared canonical dry-run parser. Version authorization and the published threat controls keep their existing rules."
+- note: "okf/architectures/source-image-approval.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T16:07:46.131273Z"
+  kind: reread
+  status: pass
+  method: "Read the exact-version owner trust paragraph against privileged_verifier_approved and its mocked SQL predicate test. The remaining sections were not reread."
+  details: "The SQL note records the existing exact task, digest and current-owner assertions."
