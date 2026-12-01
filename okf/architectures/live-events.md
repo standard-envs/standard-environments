@@ -1300,7 +1300,7 @@ authorization and durable evidence rules.
   change a deployment's 10 s row found the chats and inactive people another stack's write
   had ended; now `remote-lane-reconcile` runs local recovery (marking and waking its own
   revoked plugin runs and Task QA chats) as an isolated step before live remote-lane scans,
-  so a provider scan that is slow, failing or disabled holds none of this back. The row runs
+  so a provider scan that is failing or disabled holds none of this back. The row runs
   every `reconcile_interval_seconds`
   (300 s by default and when set to 0, never under 60 s). Another deployment's chats, held
   launched runs and access lost with no write that marks or cancels the row wait up to that

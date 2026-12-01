@@ -739,7 +739,7 @@ there gets a `look_at` from the status trigger, and that deployment's next dispa
 marked, wait for `remote-lane-reconcile` (`JobActivities.reconcile_remote_lanes`), which
 runs `recover_local` (`mark_revoked_runs` for its own deployment, then the `exited`,
 `deleted` and `held` steps, signalling what they find) as an isolated step before
-`JobService.reconcile_remote_lanes`, so a scan that is slow, failing or disabled holds none
+`JobService.reconcile_remote_lanes`, so a scan that is failing or disabled holds none
 of those steps back, and later ER-5 slices fold into the same step list. It runs every
 `reconcile_interval_seconds` (300 s by default and when set to 0, never under 60 s); a run
 still open at a tick is not started again until it ends, within its activity's 30-minute

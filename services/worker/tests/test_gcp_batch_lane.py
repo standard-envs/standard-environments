@@ -512,6 +512,48 @@ async def test_lane_reconcile_lists_only_live_jobs_and_looks_up_known_lazily(
     assert past_name in h.batch.jobs
 
 
+async def test_legacy_runner_without_live_only_still_receives_iterable_known() -> None:
+    """A runner using the older `reconcile(active, known)` signature gets a list."""
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from ge_worker.service import JobService
+    from ge_worker.settings import WorkerSettings
+
+    known_id = uuid4()
+    seen: list[object] = []
+
+    class _LegacyRunner:
+        """Implements `reconcile(active, known)` without `live_only`."""
+
+        async def reconcile(self, active, known):
+            """Iterate *known* as a legacy runner does."""
+            seen.append(list(known))
+            return SimpleNamespace(deleted_jobs=[], deleted_secrets=[])
+
+    class _Session:
+        """Serves active then eager known rows."""
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def scalars(self, _stmt) -> list[object]:
+            """Return no active rows first, then one known id."""
+            self.calls += 1
+            return [] if self.calls == 1 else [known_id]
+
+        async def commit(self) -> None:
+            """Match `AsyncSession.commit`."""
+
+    service = JobService.__new__(JobService)
+    service._settings = WorkerSettings(_env_file=None, reconcile_interval_seconds=300)
+    service._services = SimpleNamespace(runners={"legacy": _LegacyRunner()})
+
+    await service._maybe_reconcile_remote_lanes(_Session())  # type: ignore[arg-type]
+
+    assert seen == [[known_id]]
+
+
 async def test_the_vm_ceiling_counts_vms_every_kind_holds(session, users) -> None:
     """Devin, PR 503: `max_concurrent_vms` is deployment-wide, so a VM another
     kind holds counts against it even for a dispatcher serving other kinds."""

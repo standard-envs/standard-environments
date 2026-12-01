@@ -33,7 +33,7 @@ from ge_worker.activities import _ACTIVITY_SWEEPS, JobActivities, start_dispatch
 from ge_worker.schedules import housekeeping, reconcile_input, tick
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
-from ge_worker.workflows.housekeeping import HousekeepingInput, HousekeepingWorkflow
+from ge_worker.workflows.housekeeping import HousekeepingInput
 from ge_worker.workflows.payloads import DispatcherInput, ReconcileInput, ReconcileRow
 from ge_worker.workflows.reconcile import (
     ADOPT_ITERATION_BOUND,
@@ -216,12 +216,12 @@ def test_every_default_row_runs_at_least_as_often_as_before() -> None:
 
 
 def test_batch_status_sweep_schedule_is_removed() -> None:
-    """The 10 s pass reread unchanged candidates; only 5 min reconcile rows remain."""
+    """The 10 s pass and separate local-recovery row are gone; one 5 min row remains."""
     rows = {row.schedule_id: row for row in ALL_ROWS}
 
     assert "batch-status-sweep" not in rows
-    for row_id in ("local-recovery", "remote-lane-reconcile"):
-        assert rows[row_id].every == timedelta(minutes=5), row_id
+    assert "local-recovery" not in rows
+    assert rows["remote-lane-reconcile"].every == timedelta(minutes=5)
 
 
 def test_the_dispatcher_nudge_is_a_signal_every_tick_not_a_registry_row() -> None:
@@ -282,47 +282,29 @@ async def test_a_slow_row_never_delays_another_row(temporal) -> None:
     assert STARTED.count("fast") >= 3
 
 
-async def test_an_open_remote_lane_scan_does_not_hold_back_local_recovery(
-    temporal,
-) -> None:
-    """A provider scan that never ends leaves recovery running on every due tick."""
-    recovered: asyncio.Queue[None] = asyncio.Queue()
+async def test_folded_local_recovery_runs_even_when_remote_lane_scan_fails() -> None:
+    """Folding `local-recovery` into `remote-lane-reconcile` runs local recovery first
+    and isolates a failing provider scan."""
+    order: list[str] = []
     service = AsyncMock()
-    service.reconcile_remote_lanes.side_effect = asyncio.Event().wait
-    service.mark_revoked_runs.side_effect = lambda: (
-        recovered.put_nowait(None) or ([], [])
-    )
+    service.mark_revoked_runs.side_effect = lambda: order.append("local") or ([], [])
     service.mark_exited_supervisors.return_value = []
     service.held_heads.return_value = []
-    activities = JobActivities(
-        service, temporal.client, TemporalSettings(), host_queue=None
-    )
-    registry = reconcile_input(housekeeping(WorkerSettings()), "prod", 120.0)
-    request = replace(
-        _input(),
-        rows=[
-            replace(row, every_ticks=1)
-            for row in registry.rows
-            if row.row_id in {"remote-lane-reconcile", "local-recovery"}
-        ],
-    )
-    async with Worker(
-        temporal.client,
-        task_queue=QUEUE,
-        workflows=[ReconcileWorkflow, HousekeepingWorkflow],
-        activities=[activities.housekeeping],
-        workflow_runner=UnsandboxedWorkflowRunner(),
-    ):
-        handle = await temporal.client.start_workflow(
-            ReconcileWorkflow.run, request, id=f"reconcile.{uuid4()}", task_queue=QUEUE
-        )
-        try:
-            async with asyncio.timeout(30):
-                for _tick in range(3):
-                    await recovered.get()
-        finally:
-            await handle.terminate()
-    service.reconcile_remote_lanes.assert_awaited_once()
+    service.reconcile_remote_lanes.side_effect = RuntimeError("provider failed")
+    client = AsyncMock()
+    client.list_workflows = lambda _query: _empty_async_iter()
+    activities = JobActivities(service, client, TemporalSettings(), host_queue=None)
+
+    await activities.housekeeping("reconcile_remote_lanes")
+
+    assert order == ["local"]
+    service.reconcile_remote_lanes.assert_awaited_once_with()
+
+
+async def _empty_async_iter():
+    """Yield zero workflow executions for deleted-row listing in unit tests."""
+    if False:
+        yield None
 
 
 async def test_a_failed_child_is_read_so_no_error_is_logged(temporal, caplog) -> None:

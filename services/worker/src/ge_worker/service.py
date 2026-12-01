@@ -1648,6 +1648,11 @@ class JobService:
             reconcile = getattr(runner, "reconcile", None)
             if reconcile is None:
                 continue
+            params = inspect.signature(reconcile).parameters
+            accepts_live_only = "live_only" in params or any(
+                p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
+            )
+            eager_known: list[UUID] | None = None
             with pass_lap("lane_rows"):
                 active = list(
                     await session.scalars(
@@ -1660,12 +1665,23 @@ class JobService:
                         )
                     )
                 )
+                if not accepts_live_only:
+                    eager_known = list(
+                        await session.scalars(
+                            sa.select(JobSubmission.job_id).where(
+                                JobSubmission.environment == environment,
+                                *([JobSubmission.kind == kind] if kind else []),
+                            )
+                        )
+                    )
             # Commit the read so no pool connection idles through the provider calls.
             # Review (2026-11-19), shown invalid: a failed commit stops the pass as a
             # failed read above does; its time falls in the row's untimed remainder.
             await session.commit()
             pass_count("lanes")
             pass_count("active", len(active))
+            if eager_known is not None:
+                pass_count("known", len(eager_known))
 
             async def _lookup_known(
                 ids: Collection[UUID],
@@ -1689,16 +1705,12 @@ class JobService:
                 pass_count("known", len(found))
                 return found
 
-            params = inspect.signature(reconcile).parameters
-            accepts_live_only = "live_only" in params or any(
-                p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
-            )
             try:
                 with pass_lap("lane_reconcile"):
                     if accepts_live_only:
                         report = await reconcile(active, _lookup_known, live_only=True)
                     else:
-                        report = await reconcile(active, _lookup_known)
+                        report = await reconcile(active, eager_known or [])
             except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
                 logger.exception("reconcile failed for lane %s", environment)
                 continue
