@@ -46,7 +46,7 @@ from ge_api.services.visibility import campaign_readable
 from ge_api.services.worker_wakes import LIVE_CHANNEL
 
 logger = logging.getLogger(__name__)
-FOLLOW_SUBJECT = "queue:campaign-follows"
+CAMPAIGN_COMPARISON_SUBJECT = "queue:campaign-comparisons"
 
 
 async def read_campaign_comparison(
@@ -255,13 +255,10 @@ async def mark_campaign_comparisons(
     benchmarks: Collection[UUID] = (),
     configs: Collection[str] = (),
     jobs: Collection[UUID] = (),
-    families: Collection[tuple[str, str]] = (),
     withdrawing: bool = False,
-    discover_pools: bool = True,
 ) -> None:
     """Coalesce affected campaigns into pending rows and wake the worker at commit."""
-    discover = discover_pools and bool(jobs or families)
-    if not (campaigns or benchmarks or configs or discover):
+    if not (campaigns or benchmarks or configs):
         return
     targets = [Campaign.campaign_id == sa.any_(uuid_array(campaigns))]
     if benchmarks:
@@ -278,12 +275,6 @@ async def mark_campaign_comparisons(
                 sa.or_(CampaignComparison.pending, *matching),
             )
         )
-    if discover:
-        targets.append(
-            Campaign.campaign_id.in_(
-                comparison_campaign_targets(uuid_array(jobs), families)
-            )
-        )
     marked = insert(CampaignComparison).from_select(
         ["campaign_id"],
         sa.select(Campaign.campaign_id)
@@ -293,7 +284,7 @@ async def mark_campaign_comparisons(
     # A family change can hide evidence. A purged job still names its last pool.
     invalidate = (
         sa.true()
-        if withdrawing or families
+        if withdrawing
         else sa.exists().where(
             JobSubmission.job_id == sa.any_(uuid_array(jobs)),
             JobSubmission.purged_at.is_not(None),
@@ -314,7 +305,7 @@ async def mark_campaign_comparisons(
         .cte()
     )
     await session.execute(
-        sa.select(sa.func.pg_notify(LIVE_CHANNEL, FOLLOW_SUBJECT)).where(
+        sa.select(sa.func.pg_notify(LIVE_CHANNEL, CAMPAIGN_COMPARISON_SUBJECT)).where(
             sa.select(changed.c.campaign_id).exists()
         )
     )

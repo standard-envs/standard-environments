@@ -328,10 +328,10 @@ worker's `users` function and update trigger described below.
 
 A campaign comparison (STA-134) marks one pending generation per campaign when its
 score pool, start, pinned tasks, carried trials, source publication, or observed levels change.
-Each marking transaction wakes
-`queue:campaign-follows`. That worker builds the shared snapshot and stores it only
-while the generation still matches. Zero delivers the stored payload. The campaign's
-GET can read it or answer Building without issuing a mark.
+Each marking transaction wakes `queue:campaign-comparisons`. Its consumer builds and
+stores the shared snapshot while the generation still matches. It runs alongside the
+follow and publication consumer. Zero delivers the stored payload. The campaign's GET
+reads it or answers Building without issuing a mark.
 
 A stored run group row (`okf/architectures/run-submission.md`) has its own asks, since what
 a group's numbers are built from is wider than what a page waits on: a cost, a reward or a

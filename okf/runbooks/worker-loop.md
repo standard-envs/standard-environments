@@ -532,7 +532,11 @@ already a stored row. Before reading eligibility and locking campaign tiles, the
 locks the ask's task families and the parent and fork families reached by those jobs and returns.
 It drains at startup, on reconnect and on each notice, finishing each ask in its own commit.
 It has no rest after work, and a pass with a failed ask rests one to 30 seconds, doubling,
-keeping that ask. A shared worker does not start it.
+keeping that ask. The same lifecycle runs a separate campaign comparison queue on
+`queue:campaign-comparisons`, which comparison marks send. It seeds missing readable
+snapshots at startup and drains pending generations at startup, reconnect and each notice.
+Each queue waits on its own event and has its own failure backoff, so a comparison build
+does not hold up a follow or publication ask. A shared worker starts neither queue.
 
 It runs the comparison ask consumer (`comparison_asks`, `okf/architectures/live-events.md`,
 added 2026-11-24) the same way, subscribed to `queue:comparison-asks`, which each insert into

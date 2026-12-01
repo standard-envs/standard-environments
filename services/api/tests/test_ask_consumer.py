@@ -42,11 +42,19 @@ CONSUMERS: dict[str, tuple[ModuleType, Any, str, str, list[float], str]] = {
     ),
     "campaign follows": (
         campaign_follow_asks,
-        campaign_follow_asks.campaign_follows,
-        "seed_campaign_comparisons",
-        "_drain_campaign_work",
+        campaign_follow_asks._campaign_follow_asks,
+        "_nothing_stale",
+        "drain_follow_asks",
         [],
         campaign_follow_asks.FOLLOW_SUBJECT,
+    ),
+    "campaign comparisons": (
+        campaign_follow_asks,
+        campaign_follow_asks._campaign_comparisons,
+        "seed_campaign_comparisons",
+        "drain_campaign_comparisons",
+        [],
+        campaign_follow_asks.CAMPAIGN_COMPARISON_SUBJECT,
     ),
     "comparison asks": (
         comparison_asks,
@@ -183,3 +191,45 @@ async def test_a_start_ask_that_fails_rests_one_backoff_and_runs_before_any_pass
     assert started.await_count == 2
     assert rests == [1.0]
     assert starts_at_pass == [2]
+
+
+async def test_follow_notice_runs_while_a_campaign_comparison_build_is_held(
+    monkeypatch,
+) -> None:
+    """A pending comparison must leave follow and publication asks free to run."""
+    wakes = WorkerWakes()
+    wakes.resync()
+    entered, release, followed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    passes = 0
+
+    async def follow(_factory: object) -> tuple[bool, bool]:
+        """Recognize the follow pass caused by the notification."""
+        nonlocal passes
+        passes += 1
+        if passes == 2:
+            followed.set()
+        return False, False
+
+    async def compare(_factory: object) -> tuple[bool, bool]:
+        """Hold the comparison build until the follow has had its chance to run."""
+        entered.set()
+        await release.wait()
+        return False, False
+
+    monkeypatch.setattr(ask_consumer, "worker_wakes", wakes)
+    monkeypatch.setattr(campaign_follow_asks, "seed_campaign_comparisons", AsyncMock())
+    monkeypatch.setattr(campaign_follow_asks, "drain_follow_asks", follow)
+    monkeypatch.setattr(campaign_follow_asks, "drain_campaign_comparisons", compare)
+    stop = asyncio.Event()
+    running = asyncio.create_task(campaign_follow_asks.campaign_follows(object(), stop))
+    try:
+        await asyncio.wait_for(entered.wait(), 0.2)
+        wakes.receive(None, 0, LIVE_CHANNEL, campaign_follow_asks.FOLLOW_SUBJECT)
+        await asyncio.wait_for(followed.wait(), 0.2)
+        assert not release.is_set()
+    finally:
+        stop.set()
+        release.set()
+        await asyncio.wait_for(running, 0.2)
+
+    assert passes == 2

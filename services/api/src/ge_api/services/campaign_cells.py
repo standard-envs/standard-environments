@@ -1334,7 +1334,6 @@ async def follow_queued_jobs(
     campaigns: set[UUID] = set()
     comparison_campaigns: set[UUID] = set()
     added = False
-    follow_failed = False
     try:
         if job_ids or families:
             async with session.begin_nested():
@@ -1366,7 +1365,6 @@ async def follow_queued_jobs(
         # With no jobs, families or moved campaigns, only *extra*'s lock can fail, and
         # its caller takes those campaigns FOR UPDATE again, so no ask is needed.
         asked = bool(job_ids or families or campaigns)
-        follow_failed = asked
         logger.warning(
             "campaign cells failed for %d jobs type=%s asked=%s",
             len(job_ids),
@@ -1389,8 +1387,6 @@ async def follow_queued_jobs(
         session,
         campaigns=campaigns | comparison_campaigns | set(extra),
         jobs=job_ids,
-        families=families,
-        withdrawing=withdrawing,
-        discover_pools=follow_failed,
+        withdrawing=withdrawing or bool(families),
     )
     return added

@@ -24,7 +24,7 @@ from ge_api.db.tables import (
 from ge_api.services.ask_consumer import AskQueue, serve_asks
 from ge_api.services.campaign_cells import follow_jobs, recount_campaigns
 from ge_api.services.campaign_comparison import (
-    FOLLOW_SUBJECT,
+    CAMPAIGN_COMPARISON_SUBJECT,
     drain_campaign_comparisons,
     mark_campaign_comparisons,
     seed_campaign_comparisons,
@@ -33,6 +33,7 @@ from ge_api.services.lock_order import lock_families
 from ge_api.services.score_projection import project_before_locks
 
 logger = logging.getLogger(__name__)
+FOLLOW_SUBJECT = "queue:campaign-follows"
 
 
 def _follow_families(
@@ -188,8 +189,7 @@ async def finish_ask(session: AsyncSession, ask_id: int) -> list[int]:
         session,
         campaigns=campaigns | comparison_campaigns,
         jobs=ask.job_ids,
-        families=families,
-        discover_pools=False,
+        withdrawing=bool(families),
     )
     due = list(
         await session.scalars(
@@ -266,23 +266,40 @@ async def drain_follow_asks(
     return bool(ask_ids), failed
 
 
-async def _drain_campaign_work(
-    factory: async_sessionmaker[AsyncSession],
-) -> tuple[bool, bool]:
-    """Apply campaign follow events before building snapshots from their results."""
-    followed, follow_failed = await drain_follow_asks(factory)
-    compared, comparison_failed = await drain_campaign_comparisons(factory)
-    return followed or compared, follow_failed or comparison_failed
+async def _nothing_stale() -> None:
+    """Write no follow asks at startup, since every outstanding ask is already a row."""
+
+
+async def _campaign_follow_asks(
+    factory: async_sessionmaker[AsyncSession], stop: asyncio.Event
+) -> None:
+    """Follow and publish committed asks without waiting for comparison builds."""
+    queue = AskQueue(
+        "campaign follow",
+        FOLLOW_SUBJECT,
+        _nothing_stale,
+        lambda: drain_follow_asks(factory),
+    )
+    await serve_asks(queue, stop)
+
+
+async def _campaign_comparisons(
+    factory: async_sessionmaker[AsyncSession], stop: asyncio.Event
+) -> None:
+    """Build pending comparison generations on their own event and failure backoff."""
+    queue = AskQueue(
+        "campaign comparison",
+        CAMPAIGN_COMPARISON_SUBJECT,
+        lambda: seed_campaign_comparisons(factory),
+        lambda: drain_campaign_comparisons(factory),
+    )
+    await serve_asks(queue, stop)
 
 
 async def campaign_follows(
     factory: async_sessionmaker[AsyncSession], stop: asyncio.Event
 ) -> None:
-    """Serve each ask as it commits (`serve_asks`), with no gap between passes."""
-    queue = AskQueue(
-        "campaign follow",
-        FOLLOW_SUBJECT,
-        lambda: seed_campaign_comparisons(factory),
-        lambda: _drain_campaign_work(factory),
-    )
-    await serve_asks(queue, stop)
+    """Run follow and comparison queues together under the control worker lifecycle."""
+    async with asyncio.TaskGroup() as tasks:
+        tasks.create_task(_campaign_follow_asks(factory, stop))
+        tasks.create_task(_campaign_comparisons(factory, stop))

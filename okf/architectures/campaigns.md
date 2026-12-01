@@ -168,16 +168,20 @@ A reservation still `starting` expires 15 minutes after its creation. A claim st
 
 Campaign starts, pin changes, and projected evidence mark the comparisons they affect
 in the input commit. The campaign follow query also finds comparison ids, so a job with no
-campaign work still pays one read. A join, expiry, or repair that carries an outside trial
+campaign work still pays one read. If that query fails, the durable follow ask discovers
+its targets on replay. A join, expiry, or repair that carries an outside trial
 marks its comparison after recounting the campaign. Republishing marks the benchmark's
 historical campaigns by benchmark id, even if their pinned tasks differ from its members.
 New observed reasoning levels queue the digest. The follow worker marks comparisons
 that include it or are still being built.
 
-The campaign follow worker builds the pending generation after commit, with the existing
-forced custom plan. It discards a build if another mark arrived while it ran. Access
-withdrawals and republishing clear the saved payload in their own commit. A failed build
-stays pending. At startup the worker marks readable campaigns missing their first snapshot.
+The campaign follow worker runs separate follow and comparison queues under one lifecycle.
+Comparison marks send `queue:campaign-comparisons`; builds use the existing forced custom
+plan after commit, while follow and publication asks keep running. Each queue drains at
+startup and reconnect, waits for its own event when idle, and retries failures with its own
+backoff. A build is discarded if another mark arrived while it ran. Withdrawal and
+republication marks clear the saved payload in the same transaction. A failed build stays pending.
+At startup the comparison queue marks readable campaigns missing their first snapshot.
 
 A Community campaign's standings use the groups and evidence every signed-in reader
 can see. Previously the comparison could include a reader's own owner-only runs,

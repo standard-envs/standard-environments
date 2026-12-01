@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from sqlalchemy.dialects import postgresql
 
+from ge_api.db.base import uuid_array
 from ge_api.routers.campaigns import read_campaign_comparison_route
 from ge_api.schemas import CampaignComparisonRead
 from ge_api.services import (
@@ -19,7 +20,9 @@ from ge_api.services import (
     score_projection,
 )
 from ge_api.services.campaign_comparison import (
+    CAMPAIGN_COMPARISON_SUBJECT,
     build_campaign_comparison,
+    comparison_campaign_targets,
     drain_campaign_comparisons,
     mark_campaign_comparisons,
 )
@@ -66,18 +69,48 @@ async def test_campaign_inputs_coalesce_and_withdraw_in_the_marking_commit():
         session,
         campaigns={CAMPAIGN_ID},
         jobs={UUID(int=2), UUID(int=3)},
-        families={("org", "task")},
+        withdrawing=True,
     )
     session.execute.assert_awaited_once()
-    sql = str(session.execute.await_args.args[0].compile(dialect=postgresql.dialect()))
+    mark = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    sql = str(mark)
     assert "ON CONFLICT (campaign_id) DO UPDATE" in sql
     assert "campaign_comparisons.generation +" in sql
     assert "CASE WHEN true THEN NULL" in sql
     assert "ELSE campaign_comparisons.payload END" in sql
     assert "ORDER BY campaigns.campaign_id" in sql
+    assert "pg_notify" in sql
+    assert CAMPAIGN_COMPARISON_SUBJECT in mark.params.values()
+
+
+def test_campaign_pool_discovery_includes_returns_and_credited_attempts():
+    """Projected evidence reaches returned forks and credited group attempts."""
+    query = comparison_campaign_targets(uuid_array([UUID(int=2)]), {("org", "task")})
+    sql = str(query.compile(dialect=postgresql.dialect()))
     assert "task_run_returns.parent_name" in sql
     assert "run_group_attempt_executions" in sql
-    assert "pg_notify" in sql
+
+
+async def test_failed_follow_leaves_pool_discovery_to_its_durable_ask(monkeypatch):
+    """A failed discovery leaves the score transaction only the replay ask to write."""
+    job_id = UUID(int=2)
+    session = AsyncMock()
+    session.begin_nested = Mock(return_value=AsyncMock())
+    monkeypatch.setattr(
+        campaign_cells,
+        "follow_jobs",
+        AsyncMock(side_effect=RuntimeError("follow discovery failed")),
+    )
+    assert not await campaign_cells.follow_queued_jobs(
+        session, {job_id}, families={("org", "task")}, withdrawing=True
+    )
+
+    session.execute.assert_awaited_once()
+    ask = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    assert "INSERT INTO campaign_follow_asks" in str(ask)
+    assert ask.params["job_ids"] == [job_id]
+    assert ask.params["family_orgs"] == ["org"]
+    assert ask.params["family_names"] == ["task"]
 
 
 async def test_failed_build_retains_its_request_and_other_generations_still_store(

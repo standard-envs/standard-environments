@@ -82,3 +82,24 @@
   status: pass
   method: "Reread the campaign comparison section against score follow, republish, carry, label asks and web reconnect behavior. Read the campaign paragraph in live-events against the retained worker queue."
   details: "Comparison rebuilds now cover republishing, carry adoption, and new observed levels. The no-work campaign follow stays one query."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T05:05:49.461938Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign and worker passages against the follow failure path, wake subjects, queue startup and reconnect, and generation-conditional store."
+  details: "Failed follows defer discovery to their durable ask. Follow and comparison work drain under separate wake subjects in the same worker."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T05:05:49.461938Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign and worker passages against the follow failure path, wake subjects, queue startup and reconnect, and generation-conditional store."
+  details: "Failed follows defer discovery to their durable ask. Follow and comparison work drain under separate wake subjects in the same worker."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T05:05:49.461938Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign and worker passages against the follow failure path, wake subjects, queue startup and reconnect, and generation-conditional store."
+  details: "Failed follows defer discovery to their durable ask. Follow and comparison work drain under separate wake subjects in the same worker."
